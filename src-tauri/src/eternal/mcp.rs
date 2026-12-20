@@ -8,7 +8,10 @@
 //! - every request must carry `Authorization: Bearer <token>`;
 //! - POST /mcp takes JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`); GET /health
 //!   answers without auth so a client can tell that the listener is up;
-//! - setting `ETERNAL_MCP=off` (or `0`) turns it off without touching code.
+//! - Settings › MCP: `settings.aster.eternal.mcpEnabled` (default on) turns the listener off/on, at
+//!   startup and live through `mcp_set_enabled`; `mcp_status` reports its state, port, URL and token;
+//! - setting `ETERNAL_MCP=off` (or `0`) turns it off without touching code — a hard kill switch that
+//!   wins over the Settings switch.
 //!
 //! Start order matters: the eternal plugin's `.setup` hook runs before lib.rs's own `.setup`, where
 //! `paths::init` and `AppState::load` happen. So this module never calls `crate::paths::get()` — it
@@ -17,9 +20,11 @@
 //! No upstream file is edited: this module is wired from eternal/mod.rs.
 
 use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -37,11 +42,146 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const STATE_WAIT: Duration = Duration::from_secs(60);
 /// How often to look for `AppState` while waiting.
 const STATE_POLL: Duration = Duration::from_millis(100);
+/// How often the accept loop checks whether it was stopped (Settings' switch, `mcp_set_enabled`).
+const STOP_POLL: Duration = Duration::from_millis(500);
+/// The settings key in `settings.aster.eternal` that turns the server off (Settings › MCP).
+const SETTING_OFF_KEY: (&str, &str) = ("eternal", "mcpEnabled");
 
 /// The token presented by the caller, and the port the listener took.
 struct Endpoint {
     token: String,
     port: u16,
+}
+
+/// The endpoint file written when the listener started, and where.
+struct Running {
+    port: u16,
+    token: String,
+    endpoint: std::path::PathBuf,
+}
+
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// What Settings › MCP shows: the setting, whether the listener is up, its port, URL and token, and
+/// whether `ETERNAL_MCP=off` overrides the switch.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStatus {
+    pub enabled: bool,
+    pub listening: bool,
+    pub port: Option<u16>,
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub endpoint: Option<String>,
+    pub env_off: bool,
+}
+
+/// The current state for Settings (the `mcp_status` command).
+pub fn status(app: &AppHandle) -> McpStatus {
+    let running = RUNNING.lock().ok().and_then(|running| running.as_ref().map(|r| (r.port, r.token.clone(), r.endpoint.clone())));
+    let (listening, port, token, endpoint) = match running {
+        Some((port, token, endpoint)) => (true, Some(port), Some(token), Some(endpoint.to_string_lossy().into_owned())),
+        None => (false, None, None, None),
+    };
+    McpStatus {
+        enabled: enabled_setting(app),
+        listening,
+        port,
+        url: port.map(|port| format!("http://127.0.0.1:{port}/mcp")),
+        token,
+        endpoint,
+        env_off: mcp_disabled(),
+    }
+}
+
+/// `settings.aster.eternal.mcpEnabled`, true unless the player turned it off.
+fn enabled_setting(app: &AppHandle) -> bool {
+    app.try_state::<crate::store::AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            let value = user.settings.aster.as_ref()?.get(SETTING_OFF_KEY.0)?.get(SETTING_OFF_KEY.1)?;
+            value.as_bool()
+        })
+        .unwrap_or(true)
+}
+
+/// Writes `settings.aster.eternal.mcpEnabled` into Core's settings (in memory and on disk), the way
+/// Settings' own save does. Leaves the setting alone when it already has that value.
+fn set_enabled_setting(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else { return Ok(()) };
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry(SETTING_OFF_KEY.0).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        if eternal.get(SETTING_OFF_KEY.1).and_then(Value::as_bool) == Some(enabled) { return Ok(()); }
+        eternal.insert(SETTING_OFF_KEY.1.into(), json!(enabled));
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Settings › MCP's switch: records the choice and starts or stops the listener now. While
+/// `ETERNAL_MCP=off` is set the choice is still recorded but the listener is never started.
+pub async fn set_enabled(app: &AppHandle, enabled: bool) -> McpStatus {
+    if let Err(error) = set_enabled_setting(app, enabled) {
+        crate::log::warn(&format!("mcp: could not save the switch: {error}"));
+    }
+    if !enabled || mcp_disabled() {
+        stop_listening();
+    } else if let Err(error) = ensure_listening(app).await {
+        crate::log::warn(&format!("mcp: could not start: {error}"));
+    }
+    status(app)
+}
+
+/// Start the listener if it is not up (the `mcp_set_enabled` toggle). Needs `AppState` for the data
+/// folder (`AppState::dir()`), which is managed at `state-loaded` + a few lines in lib.rs's setup.
+async fn ensure_listening(app: &AppHandle) -> Result<(), String> {
+    if RUNNING.lock().ok().is_some_and(|running| running.is_some()) { return Ok(()); }
+    let Some(state) = app.try_state::<crate::store::AppState>() else { return Err("Core is still starting".into()) };
+    let data_folder = state.dir().to_path_buf();
+    start_listener(app.clone(), data_folder).await
+}
+
+/// Binds the loopback listener, writes the endpoint file and serves until `stop_listening`.
+async fn start_listener(app: AppHandle, data_folder: std::path::PathBuf) -> Result<(), String> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|error| format!("could not bind loopback listener: {error}"))?;
+    let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
+    let token = new_token();
+    if token.is_empty() {
+        return Err("could not generate a token".into());
+    }
+    let endpoint = Arc::new(Endpoint { token: token.clone(), port });
+    let endpoint_file = endpoint_path(&data_folder);
+    match write_endpoint(&endpoint_file, &endpoint) {
+        Ok(()) => crate::log::info(&format!("mcp: endpoint written to {}", endpoint_file.display())),
+        Err(error) => crate::log::warn(&format!("mcp: could not write {}: {error}", endpoint_file.display())),
+    }
+    if let Ok(mut running) = RUNNING.lock() {
+        *running = Some(Running { port, token, endpoint: endpoint_file });
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    crate::log::info(&format!("mcp: listening on 127.0.0.1:{port} (token in the data folder's mcp-endpoint.json)"));
+    tauri::async_runtime::spawn(async move {
+        serve(listener, app, endpoint, generation).await;
+    });
+    Ok(())
+}
+
+/// Stops the listener (Settings › MCP's switch off) and removes its endpoint file. In-flight requests
+/// finish; new connections are refused once the accept loop returns and drops the listener.
+fn stop_listening() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    let running = RUNNING.lock().ok().and_then(|mut running| running.take());
+    if let Some(running) = running {
+        let _ = std::fs::remove_file(&running.endpoint);
+        crate::log::info(&format!("mcp: stopped listening on 127.0.0.1:{}", running.port));
+    }
 }
 
 /// Start the MCP listener for the app. Called once from the eternal plugin's setup hook, which runs
@@ -50,7 +190,8 @@ struct Endpoint {
 /// So the listener waits for `AppState` to be managed (bounded) and takes its data folder from
 /// `AppState::dir()`, the same folder as `user.json`.
 ///
-/// If `AppState` never appears within `STATE_WAIT`, the listener does not start: no endpoint file
+/// Starts only when `settings.aster.eternal.mcpEnabled` is not off and `ETERNAL_MCP` allows it. If
+/// `AppState` never appears within `STATE_WAIT`, the listener does not start: no endpoint file
 /// could be written to the real data folder, and tools would have no state to work with.
 pub fn start(app: &AppHandle) {
     if mcp_disabled() {
@@ -64,28 +205,15 @@ pub fn start(app: &AppHandle) {
             crate::log::warn("mcp: AppState was not ready in time; not listening");
             return;
         };
-        let endpoint_file = endpoint_path(&data_folder);
+        if !enabled_setting(&app) {
+            crate::log::info("mcp: turned off in Settings; not listening");
+            return;
+        }
+        let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
-                Ok(listener) => listener,
-                Err(error) => {
-                    crate::log::warn(&format!("mcp: could not bind loopback listener: {error}"));
-                    return;
-                }
-            };
-            let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
-            let token = new_token();
-            if token.is_empty() {
-                crate::log::warn("mcp: could not generate a token; not listening");
-                return;
+            if let Err(error) = start_listener(handle, data_folder).await {
+                crate::log::warn(&format!("mcp: could not start: {error}"));
             }
-            let endpoint = Arc::new(Endpoint { token, port });
-            match write_endpoint(&endpoint_file, &endpoint) {
-                Ok(()) => crate::log::info(&format!("mcp: endpoint written to {}", endpoint_file.display())),
-                Err(error) => crate::log::warn(&format!("mcp: could not write {}: {error}", endpoint_file.display())),
-            }
-            crate::log::info(&format!("mcp: listening on 127.0.0.1:{port} (token in the data folder's mcp-endpoint.json)"));
-            serve(listener, app, endpoint).await;
         });
     }).ok();
 }
@@ -137,22 +265,28 @@ fn write_endpoint(path: &std::path::Path, endpoint: &Endpoint) -> std::io::Resul
     std::fs::write(path, serde_json::to_vec_pretty(&body).unwrap_or_default())
 }
 
-/// Accept connections until the process ends. Each connection gets its own task.
-async fn serve(listener: TcpListener, app: AppHandle, endpoint: Arc<Endpoint>) {
+/// Accept connections until the process ends or `stop_listening` bumps the generation. Each
+/// connection gets its own task.
+async fn serve(listener: TcpListener, app: AppHandle, endpoint: Arc<Endpoint>, generation: u64) {
     loop {
-        match listener.accept().await {
-            Ok((socket, _)) => {
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        // The timeout wakes the loop to re-check the generation; `accept` is cancellation safe.
+        match tokio::time::timeout(STOP_POLL, listener.accept()).await {
+            Ok(Ok((socket, _))) => {
                 let app = app.clone();
                 let endpoint = endpoint.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = handle(socket, app, endpoint).await;
                 });
             }
-            Err(error) => {
+            Ok(Err(error)) => {
                 crate::log::warn(&format!("mcp: accept failed: {error}"));
                 // A transient accept error must not spin the loop at full speed.
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
+            Err(_) => {} // nothing arrived in STOP_POLL: loop and check the generation again
         }
     }
 }
@@ -356,5 +490,20 @@ mod tests {
         assert_eq!(written["url"], "http://127.0.0.1:61939/mcp");
         assert_eq!(written["token"], "t0ken");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn status_has_the_fields_settings_reads() {
+        let value = serde_json::to_value(super::McpStatus { enabled: true, listening: true, port: Some(61939),
+            url: Some("http://127.0.0.1:61939/mcp".into()), token: Some("t0ken".into()), endpoint: Some("mcp-endpoint.json".into()), env_off: false }).unwrap();
+        assert_eq!(value["enabled"], true);
+        assert_eq!(value["listening"], true);
+        assert_eq!(value["port"], 61939);
+        assert_eq!(value["url"], "http://127.0.0.1:61939/mcp");
+        assert_eq!(value["token"], "t0ken");
+        assert_eq!(value["envOff"], false);
+        let off = serde_json::to_value(super::McpStatus::default()).unwrap();
+        assert_eq!(off["listening"], false);
+        assert_eq!(off["url"], serde_json::Value::Null);
     }
 }

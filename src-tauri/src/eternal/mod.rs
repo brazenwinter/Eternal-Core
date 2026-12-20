@@ -896,6 +896,20 @@ async fn voice_start(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn voice_stop() { voice::stop(); }
 
+/// Settings › MCP: whether the server listens, its port, URL and token (read from the listener state;
+/// the endpoint file holds the same values).
+#[tauri::command]
+fn mcp_status(app: AppHandle) -> mcp::McpStatus {
+    mcp::status(&app)
+}
+
+/// Settings › MCP's switch: stores `settings.aster.eternal.mcpEnabled` and starts or stops the
+/// listener now. `ETERNAL_MCP=off` is a hard kill switch and wins over the switch.
+#[tauri::command]
+async fn mcp_set_enabled(app: AppHandle, enabled: bool) -> mcp::McpStatus {
+    mcp::set_enabled(&app, enabled).await
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::<Wry, ()>::new("eternal")
         .invoke_handler(tauri::generate_handler![hltb_lookup, steam_controller_state, steam_controller_start_steam,
@@ -927,7 +941,8 @@ pub fn init() -> TauriPlugin<Wry> {
             health_system, health_fix, backup_list, backup_create, backup_restore_settings, backup_restore_saves, backup_notes, core_started,
             ha_test, ha_publish, ha_fire, ha_listen, ha_stop, ha_status, ha_streaming,
             capture_configure, capture_button, capture_now, capture_overlay_state, capture_status, capture_game_bar_set,
-            captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop])
+            captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop,
+            mcp_status, mcp_set_enabled])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)

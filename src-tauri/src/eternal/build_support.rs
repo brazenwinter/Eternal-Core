@@ -35,6 +35,7 @@ tauri_build::try_build(
                 "ha_test", "ha_publish", "ha_fire", "ha_listen", "ha_stop", "ha_status", "ha_streaming",
                 "capture_configure", "capture_button", "capture_now", "capture_overlay_state", "capture_status", "capture_game_bar_set",
                 "captures_list", "capture_share", "capture_recycle", "pip_place", "pip_close", "voice_start", "voice_stop",
+                "mcp_status", "mcp_set_enabled",
             ])
             .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
     ),
