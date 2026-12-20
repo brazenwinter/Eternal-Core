@@ -10,14 +10,18 @@
 //!   answers without auth so a client can tell that the listener is up;
 //! - setting `ETERNAL_MCP=off` (or `0`) turns it off without touching code.
 //!
+//! Start order matters: the eternal plugin's `.setup` hook runs before lib.rs's own `.setup`, where
+//! `paths::init` and `AppState::load` happen. So this module never calls `crate::paths::get()` — it
+//! waits for `AppState` to be managed and takes the endpoint path from `AppState::dir()`.
+//!
 //! No upstream file is edited: this module is wired from eternal/mod.rs.
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -29,6 +33,10 @@ const MAX_BODY: usize = 1 << 20;
 const MAX_HEAD: usize = 64 * 1024;
 /// How long a client may take to send one request.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long to wait for `AppState` to be managed before giving up on the listener.
+const STATE_WAIT: Duration = Duration::from_secs(60);
+/// How often to look for `AppState` while waiting.
+const STATE_POLL: Duration = Duration::from_millis(100);
 
 /// The token presented by the caller, and the port the listener took.
 struct Endpoint {
@@ -36,35 +44,76 @@ struct Endpoint {
     port: u16,
 }
 
-/// Start the MCP listener for the app. Called once from the eternal plugin's setup hook.
+/// Start the MCP listener for the app. Called once from the eternal plugin's setup hook, which runs
+/// before lib.rs's own setup (`paths::init`, `AppState::load`, `app.manage(state)`). Nothing here may
+/// touch `crate::paths::get()` before that: the first call would freeze the throwaway temp layout.
+/// So the listener waits for `AppState` to be managed (bounded) and takes its data folder from
+/// `AppState::dir()`, the same folder as `user.json`.
+///
+/// If `AppState` never appears within `STATE_WAIT`, the listener does not start: no endpoint file
+/// could be written to the real data folder, and tools would have no state to work with.
 pub fn start(app: &AppHandle) {
-    if let Ok(flag) = std::env::var("ETERNAL_MCP") {
-        let lower = flag.trim().to_ascii_lowercase();
-        if lower == "off" || lower == "0" || lower == "false" {
-            crate::log::info("mcp: ETERNAL_MCP is off; not listening");
-            return;
-        }
+    if mcp_disabled() {
+        crate::log::info("mcp: ETERNAL_MCP is off; not listening");
+        return;
     }
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                crate::log::warn(&format!("mcp: could not bind loopback listener: {error}"));
+    let app = app.clone();
+    std::thread::Builder::new().name("core-mcp".into()).spawn(move || {
+        let started = Instant::now();
+        let Some(data_folder) = wait_for_data_folder(&app, started) else {
+            crate::log::warn("mcp: AppState was not ready in time; not listening");
+            return;
+        };
+        let endpoint_file = endpoint_path(&data_folder);
+        tauri::async_runtime::spawn(async move {
+            let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
+                Ok(listener) => listener,
+                Err(error) => {
+                    crate::log::warn(&format!("mcp: could not bind loopback listener: {error}"));
+                    return;
+                }
+            };
+            let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
+            let token = new_token();
+            if token.is_empty() {
+                crate::log::warn("mcp: could not generate a token; not listening");
                 return;
             }
-        };
-        let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
-        let token = new_token();
-        if token.is_empty() {
-            crate::log::warn("mcp: could not generate a token; not listening");
-            return;
+            let endpoint = Arc::new(Endpoint { token, port });
+            match write_endpoint(&endpoint_file, &endpoint) {
+                Ok(()) => crate::log::info(&format!("mcp: endpoint written to {}", endpoint_file.display())),
+                Err(error) => crate::log::warn(&format!("mcp: could not write {}: {error}", endpoint_file.display())),
+            }
+            crate::log::info(&format!("mcp: listening on 127.0.0.1:{port} (token in the data folder's mcp-endpoint.json)"));
+            serve(listener, app, endpoint).await;
+        });
+    }).ok();
+}
+
+/// `ETERNAL_MCP=off|0|false` skips the listener entirely.
+fn mcp_disabled() -> bool {
+    match std::env::var("ETERNAL_MCP") {
+        Ok(flag) => matches!(flag.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"),
+        Err(_) => false,
+    }
+}
+
+/// Wait until lib.rs's setup has managed `AppState`; this happens at `state-loaded` + a few lines,
+/// before `services-ready` and before the builder's setup returns. Returns `None` after `STATE_WAIT`.
+/// `try_state` is used so the wait can never panic on the unmanaged state window.
+fn wait_for_data_folder(app: &AppHandle, started: Instant) -> Option<std::path::PathBuf> {
+    loop {
+        if let Some(state) = app.try_state::<crate::store::AppState>() {
+            let folder = state.dir().to_path_buf();
+            crate::log::info(&format!("mcp: AppState ready after {} ms; endpoint folder {}", started.elapsed().as_millis(), folder.display()));
+            return Some(folder);
         }
-        let endpoint = Arc::new(Endpoint { token, port });
-        write_endpoint(&endpoint);
-        crate::log::info(&format!("mcp: listening on 127.0.0.1:{port} (token in the data folder's mcp-endpoint.json)"));
-        serve(listener, handle, endpoint).await;
-    });
+        if started.elapsed() >= STATE_WAIT {
+            crate::log::warn(&format!("mcp: AppState not managed after {} ms", started.elapsed().as_millis()));
+            return None;
+        }
+        std::thread::sleep(STATE_POLL);
+    }
 }
 
 /// A random token, 24 bytes, hex-encoded.
@@ -77,17 +126,15 @@ fn new_token() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Where the operator finds the port and token. Written beside Core's own data, never logged.
-fn endpoint_path() -> std::path::PathBuf {
-    crate::paths::get().data().join("mcp-endpoint.json")
+/// Where the operator finds the port and token. Written in the data folder (`AppState::dir()`, beside
+/// `user.json`), never logged. The token is written to disk only, never to the log.
+fn endpoint_path(data_folder: &std::path::Path) -> std::path::PathBuf {
+    data_folder.join("mcp-endpoint.json")
 }
 
-fn write_endpoint(endpoint: &Endpoint) {
-    let path = endpoint_path();
+fn write_endpoint(path: &std::path::Path, endpoint: &Endpoint) -> std::io::Result<()> {
     let body = json!({ "url": format!("http://127.0.0.1:{}/mcp", endpoint.port), "port": endpoint.port, "token": endpoint.token });
-    if let Err(error) = std::fs::write(&path, serde_json::to_vec_pretty(&body).unwrap_or_default()) {
-        crate::log::warn(&format!("mcp: could not write {}: {error}", path.display()));
-    }
+    std::fs::write(path, serde_json::to_vec_pretty(&body).unwrap_or_default())
 }
 
 /// Accept connections until the process ends. Each connection gets its own task.
@@ -294,5 +341,20 @@ mod tests {
         // dispatch is async and needs an AppHandle; the shape is tested by construction.
         let error = super::rpc_error(serde_json::json!(1), -32601, "Method not found");
         assert_eq!(error["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn endpoint_is_written_in_the_data_folder() {
+        let dir = std::env::temp_dir().join(format!("aster-mcp-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let endpoint = super::Endpoint { token: "t0ken".into(), port: 61939 };
+        let path = super::endpoint_path(&dir);
+        assert_eq!(path, dir.join("mcp-endpoint.json"));
+        super::write_endpoint(&path, &endpoint).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["port"], 61939);
+        assert_eq!(written["url"], "http://127.0.0.1:61939/mcp");
+        assert_eq!(written["token"], "t0ken");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
