@@ -334,3 +334,57 @@ Decision recorded: **not in the first MCP release.** Two things follow:
    - an "Ask Core" panel calling the same library tools
    - open questions: embedding model vs plain chat completions; where the model lives; whether
      the AI layer is a Core feature or an MCP-facing one only.
+
+## Requested addition: Home Assistant integration (20 Dec 18:41Z)
+
+"Integration with Home Assistant would be fucking amazing too."
+
+This is a natural fit for the same eternal/ layer: an `eternal/ha.rs`, no upstream edits.
+
+What is already there to hang it on (verified):
+- **Events Core already emits**: `game-started`, `game-stopped` (with seconds played),
+  `game-window-ready`, `game-launch-timeout`, `emulator-startup-failed`, `app-focus-returned`,
+  `front-app` (launcher.rs:2232, 2296, 2237, 2531, 1622, 3125, 2757). These are the outbound hook:
+  a game starting/stopping is exactly the "gaming mode" signal HA would want.
+- **Things HA could drive** (all already existing functions): `eternal::power::sleep`,
+  `display_modes::{set_hdr, settings}`, `eternal::mixer` (volume/mute), `gaming_mode` /
+  `shell_mode` (desktop/minimise), `launch_game` / `launch` by id, `eternal::lossless`.
+
+Two directions, and they are different jobs:
+
+**A. Core → HA (outbound, simplest, most useful).**
+Webhook or REST call to HA when a game starts/stops: e.g. fire a `webhook` automation
+("game started: <name>") so HA can dim the lamp, set the TV input, turn off the star projector,
+or fire a long-running "gaming mode" scene. Payload: game id, name, source, started/stopped,
+seconds played.
+Needs: a HA base URL + long-lived token (or webhook id) in Core's vault (`vault::NAMES` is a fixed
+list — the HA token would need a name added; that's an upstream file edit unless we keep the secret
+in a Core-owned JSON under the data folder + `mcp-endpoint.json`-style pattern... check before
+committing to that). `reqwest` is already a dependency, so the HTTP side is free.
+
+**B. HA → Core (inbound, the cleverer one).**
+HA calls the MCP server (or a dedicated endpoint) to ask about or change gaming state:
+- `ha_state` read: what is running, what is installed, is Aster/Core on screen, current mode
+  (Gaming Mode vs desktop), HDR on?
+- `ha_action`: launch a game, sleep the PC, mute, set volume, show desktop, minimise.
+The MCP endpoint already exists (127.0.0.1, token) — HA could call it directly with a shell
+command or `rest_command` if HA can reach 127.0.0.1 on the gaming PC (it can if HA is on a
+different box only via a LAN address — the MCP is loopback-only, so HA would need a small proxy or
+Core would need a LAN-published port gated by token. **That's a design decision**: keep loopback
+(MCP is for the local agent) and add a separate LAN endpoint, or let HA hit the MCP through the
+gateway box).
+
+Brainstorm of what it could look like (entities seen in
+`HA_QUICK_REFERENCE.md`: lamp scripts, TV switch buttons, star projector, fairy lights):
+- "On game start → dim lamp to 20%, TV to HDMI 2, star projector off" — an HA automation triggered
+  by Core's webhook. No code in HA beyond the automation.
+- "In Gaming Mode → HA input_boolean.gaming_mode on" so other automations (Telegram
+  quiet hours, etc.) know.
+- "Say 'launch <game name>' → HA assist → gateway → Core MCP `launch_game`" — a voice route.
+- "PC slept → turn off the desk lamp" — Core calls HA on `power_sleep` (mapping sleep -> event).
+
+Open questions to decide before building:
+1. Outbound webhook first (A) or the inbound read/action bridge (B)?
+2. Where the HA token lives (vault needs a NAMES entry, or a Core-owned secrets file).
+3. Which HA entities/scenes should Core name directly vs. leave to the user's automations?
+4. Does HA need to reach the gaming PC directly, or through the gateway box?
