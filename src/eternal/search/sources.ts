@@ -14,8 +14,8 @@ import type { SourceEntry } from "../emulation/sources";
 import { useRommLibrary } from "../romm/rommLibrary";
 import { coreSearchMatch } from "../search";
 import type { SettingsCategory as AsterCategory } from "../../settingsRoute";
-/** Settings › Controllers is Core's own category (Settings.tsx lists it; the route type predates it). */
-export type SettingsCategory = AsterCategory | "controllers";
+/** Settings › Controllers and Settings › MCP are Core's own categories (Settings.tsx lists them; the route type predates them). */
+export type SettingsCategory = AsterCategory | "controllers" | "mcp";
 
 export type GroupId = "games" | "apps" | "store" | "music" | "watch" | "settings" | "sources" | "jarvis";
 export const GROUPS: { id: GroupId | "all"; label: string }[] = [
@@ -115,6 +115,8 @@ const SETTINGS: [label: string, category: SettingsCategory, row?: string, words?
   ["Windows Game Bar settings", "gaming", "windows-game-bar"], ["Accounts", "accounts", undefined, "sign in steam xbox epic"],
   ["IsThereAnyDeal", "accounts", "core-itad", "prices key"], ["gg.deals", "accounts", "core-ggdeals", "prices key"],
   ["Core updates", "system", "aster-update", "update version"], ["Windows Update", "system", "windows-update"],
+  ["MCP", "mcp", undefined, "mcp server ai assistants token endpoint loopback"], // Core 1.4.0 (Eternal): Settings › MCP
+  ["Enable MCP server", "mcp", "core-mcp-enabled", "mcp server ai"],
   ["Artwork", "artwork", undefined, "covers steamgriddb box art"], ["Game themes", "gameThemes", undefined, "music themes"],
 ];
 
