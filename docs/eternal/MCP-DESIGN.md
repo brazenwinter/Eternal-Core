@@ -128,7 +128,7 @@ auth mandatory — the allowlist won't save us on a localhost port.
   confirm the exact builder method name at build time (no cargo on this box to compile-check).
 - No port is listening for Aster/Core at rest (checked: no TCP listeners on the 3 processes).
 
-## Implementation notes (tools) — corrected 18:55Z
+## Implementation notes (tools) — corrected (privacy assumption)
 
 > **Correction (custom games were first called "can't be done"):** the first pass's privacy
 > assumption was wrong. Rust items private to the crate root (lib.rs) **are** visible to
