@@ -181,3 +181,94 @@ Signatures relied on (verified by grep in the tree):
 
 The transport lane still needs to declare `pub mod mcp_tools;` in `src-tauri/src/eternal/mod.rs` (one
 line) and call `mcp_tools::list()` / `mcp_tools::call(&app, name, args)` from `mcp.rs`.
+
+## Requested additions (20 Dec 2026 18:36Z) — to scope after the first cut
+
+Three further directions requested on top of the first MCP cut. None is wired yet; this section records
+the shape of each and what exists in the tree to build on.
+
+### A. Better Steam Controller integration
+
+What is there now (`eternal/steam_controller.rs`): presence detection over raw HID (Valve 0x28de,
+products 1102/1142/1106/1302/1303/1304/1305 — 2015 pad, 2026 "Triton", dongles, Bluetooth), a
+`ControllerState { present, steam_running }` read, and `start_steam()` (`steam -silent`). The frontend
+prompts to start Steam when a pad is present but Steam isn't running. That is the whole of it.
+
+Direction (to design, not built):
+- Surface the controller in the MCP `tuning_read` (already returns `steamController`).
+- Wire the pad's own state into the shell: whether Steam Input is up, whether the pad is in
+  lizard-mode vs Steam Input, which pad (2015 vs Triton) — a `controller_state` tool.
+- Make "controller present but Steam closed" actionable from MCP: one `steam_start` call.
+- Look at `tauri-plugin-libmpv`/the existing input hooks for a pad-nav layer in the launcher.
+
+### B. Easier way to show the Windows desktop
+
+What is there: Gaming Mode owns the shell (`shell_mode.rs` — `register`, `desktop_open()`,
+`open_desktop()`), `gaming_mode.rs` has `ModeRequest::ReleaseDesktop` /
+`request_native_desktop(app)` which minimises Aster and frees Explorer. There is **no** direct
+"show me the desktop now" MCP tool yet.
+
+Direction: add an `show_desktop` MCP tool that calls `gaming_mode::request_native_desktop(&app)`
+(or `shell_mode::open_desktop()` when in Gaming Mode), plus a "restore Core" counterpart. This is
+the simplest of the three and could ship in the next patch.
+
+### C. AI functions — local models, recommendations, chat, genre
+
+Requested: "using local models would be immense — full integration with AI models, recommended games
+based on what I've played, chat to find games, AI genre, etc. etc." Brainstorm of what could be
+built and how it would show in the UI:
+
+- **Natural-language library search**: "a chill game I can finish in a weekend", "the one with the
+  blue cover from 2019" → MCP tool `library_search` backed by a local embedding model over
+  `Game.name/description/tags/genres/playtime`. UI: a search box in the library filter that falls
+  back to semantic match when keyword finds nothing, with "did you mean" suggestions.
+- **Recommended games**: read play history (play count, `installed_at`, `last_played`), build a
+  shortlist of unplayed-but-owned titles, rank by a local model. UI: a "Play next" row on the home
+  screen with a one-line why ("you liked X"). This is explicitly a *recommendation*, never a
+  purchase prompt.
+- **Genre/tag inference**: enrich the store metadata with inferred genres from the description for
+  games the stores tag thinly; write into `Game.tags` (the existing tag system) as e.g.
+  `ai:roguelike`.
+- **Play helper / chat**: a side panel ("Ask Core") that answers "what should I play tonight?" /
+  "which of my games have co-op?" by calling the same library tools.
+- **"What did I play this week"** digest from `last_played` — a natural fit with the weekday log.
+
+Where it would live, merge-safely: a new `src-tauri/src/eternal/ai.rs` that talks to a **local
+OpenAI-compatible endpoint** (the same pattern Core already uses for nothing else — no cloud key
+required), plus a small frontend `src/eternal/ai/` directory. Nothing upstream edited. This is the
+largest of the three and needs its own design note before any code.
+
+**Open questions** (worth a decision, not a wall):
+1. Which local model endpoint should AI use? (ds4 on 8889 / Ollama / llama.cpp / other)
+2. Is the AI layer in-scope for Core's first MCP release, or a later one?
+
+## Implementation notes (transport) — written when the lane timed out
+
+The `mcp-core-transport` dev lane burned its reasoning budget and returned nothing, so this module was
+written directly instead of by a lane.
+
+Files: `src-tauri/src/eternal/mcp.rs` (new, ~300 lines), `src-tauri/src/eternal/mod.rs` (+2 module
+lines, +4 lines for the plugin `.setup` hook).
+
+What it does:
+- `mcp::start(&app)` called from the `eternal` plugin's `.setup(|app, _api| ...)` hook.
+- `ETERNAL_MCP=off|0|false` skips the listener entirely.
+- Binds `TcpListener` on `(127.0.0.1, 0)` — ephemeral loopback port.
+- Writes `mcp-endpoint.json` to `crate::paths::get().data()` containing `{url, port, token}`; the
+  port is logged once, the token is never logged.
+- `GET /health` → `{"ok":true,...}` (no auth, so a client can probe liveness).
+- `POST /mcp`, `Authorization: Bearer <token>` required → JSON-RPC 2.0: `initialize`, `ping`,
+  `tools/list` (from `mcp_tools::list()`), `tools/call` (to `mcp_tools::call(app, name, args)`).
+  Notifications (no `id`) get 202 and an empty body. Unknown method → -32601. Parse failure → -32700.
+- Request cap 1 MiB body, 64 KiB head, 10 s read timeout. Every connection is its own task.
+- Tool results are returned as MCP `content: [{type:"text", text:"<json>"}]`; a tool error returns
+  `isError:true` with the error string (a protocol-level error is reserved for bad requests).
+
+Not verified: **no cargo/rustc on this box** — nothing here was compiled. Symbol usage was checked by
+hand against the tree: `tauri::plugin::Builder::setup` exists in 2.12.5; `crate::log::{info,warn}`;
+`crate::paths::get().data()`; `tauri::async_runtime::spawn`; `tokio::{net::TcpListener, io::{AsyncReadExt, AsyncWriteExt}}`.
+`mcp_tools::call` takes `&tauri::AppHandle` (the default `Wry` runtime), so the transport is written
+non-generic to match.
+
+Next: the build path (Rust on the rig, or CI) and a real compile — plus the three requested additions
+in the section above.

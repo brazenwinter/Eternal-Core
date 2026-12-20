@@ -42,6 +42,10 @@ pub mod retro;
 pub mod shell_takeover;
 pub mod power;
 
+// Core 1.4.0 (Eternal): the MCP server and its tools (docs/eternal/MCP-DESIGN.md).
+pub mod mcp;
+pub mod mcp_tools;
+
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
 
@@ -371,6 +375,10 @@ fn retro_extras(id: String) -> Option<retro::Extras> { retro::extras(&id) }
 
 pub fn init() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::<Wry, ()>::new("eternal")
+        .setup(|app, _api| {
+            mcp::start(app);
+            Ok::<(), Box<dyn std::error::Error>>(())
+        })
         .invoke_handler(tauri::generate_handler![hltb_lookup, steam_controller_state, steam_controller_start_steam,
             steam_wishlist, steam_store_open, itad_prices, secret_set, secret_status,
             romm_platforms, romm_download, romm_progress, romm_folder,
