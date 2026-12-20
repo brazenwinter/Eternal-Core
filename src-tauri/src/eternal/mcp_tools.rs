@@ -142,6 +142,38 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "custom_game_add",
+            "Adds a custom game (or app shortcut) to Core's library: an .exe, .lnk, .url or .bat/.cmd path. Same code path as Core's own Add a game button.",
+            json!({
+                "path": {"type": "string", "description": "Full path to the .exe, .lnk, .url, .bat or .cmd file to launch."},
+                "name": {"type": "string", "description": "Optional display name; defaults to the program name or file stem."},
+                "target": {"type": "string", "description": "Optional for shortcuts: the .exe they point at."}
+            }),
+            &["path"],
+        ),
+        spec(
+            "custom_game_remove",
+            "Removes a custom game from Core's library by its id (id starts with custom:).",
+            json!({
+                "id": {"type": "string", "description": "The custom game's library id (custom:<id>)."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "app_add",
+            "Adds an app from Core's own Add an app list (app_choices) to the Apps tab, by its target.",
+            json!({
+                "target": {"type": "string", "description": "The app's target, as app_choices_list reports it."}
+            }),
+            &["target"],
+        ),
+        spec(
+            "app_choices_list",
+            "Lists the apps Core's Add an app screen currently offers, with each one's target, name and kind. Read-only.",
+            json!({}),
+            &[],
+        ),
     ]
 }
 
@@ -163,6 +195,10 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "mixer_set" => mixer_set(&args).await,
         "mic_mute" => mic_mute(&args).await,
         "power_sleep" => power_sleep().await,
+        "custom_game_add" => custom_game_add(app, &args).await,
+        "custom_game_remove" => custom_game_remove(app, &args).await,
+        "app_add" => app_add(app, &args).await,
+        "app_choices_list" => Ok(app_choices_list(app).await?),
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -512,4 +548,47 @@ async fn power_sleep() -> Result<Value, String> {
         .await
         .map_err(|_| "Could not put the PC to sleep".to_owned())??;
     Ok(json!({"sleeping": true}))
+}
+
+async fn custom_game_add(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let path = required_id(args, "path")?;
+    let name = match args.get("name") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(clip(value.trim(), 180)),
+        _ => None,
+    };
+    let target = match args.get("target") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(clip(value.trim(), MAX_ID)),
+        _ => None,
+    };
+    let handle = app.clone();
+    let games = crate::add_custom_game(handle, path, name, target).await?;
+    Ok(json!({"ok": true, "count": games.len()}))
+}
+
+async fn custom_game_remove(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    if !id.starts_with("custom:") {
+        return Err("Only custom games can be removed with this tool".into());
+    }
+    let handle = app.clone();
+    let games = crate::remove_custom_game(handle, id).await?;
+    Ok(json!({"ok": true, "count": games.len()}))
+}
+
+async fn app_add(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let target = required_id(args, "target")?;
+    let handle = app.clone();
+    let games = crate::add_app(handle, target).await?;
+    Ok(json!({"ok": true, "count": games.len()}))
+}
+
+async fn app_choices_list(app: &AppHandle) -> Result<Value, String> {
+    // The list only exists after Core's own Add an app screen has asked for it, so ask the same
+    // function the screen calls; it fills state.app_choices and returns the entries.
+    let entries = crate::app_choices(app.clone()).await?;
+    let choices: Vec<Value> = entries
+        .into_iter()
+        .map(|entry| json!({"name": clip(&entry.name, 120), "kind": clip(&entry.kind, 32), "target": clip(&entry.target, MAX_ID)}))
+        .collect();
+    Ok(json!({"choices": choices}))
 }

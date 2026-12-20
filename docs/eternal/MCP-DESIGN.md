@@ -272,3 +272,56 @@ non-generic to match.
 
 Next: the build path (Rust on the rig, or CI) and a real compile — plus the three requested additions
 in the section above.
+
+## Requested addition: alternative launchers per game (20 Dec 18:38Z)
+
+"Allowing alternative launchers for games — starting a game through a mod manager, say."
+
+The ask: some games should be able to launch through a different program than their normal
+exe/shortcut — a game through a mod manager's client, for example.
+
+What exists to build on (verified):
+- `Game.launch` is `Launch::Exe { path, args, cwd } | Launch::Uri { uri }` (model.rs:125) — one
+  launch target per game, resolved by `launcher::launch` (launcher.rs:527).
+- Per-game launch options already exist in settings: `settings.aster.gameLaunchOptions[gameId]`
+  (string), read by `launch_arguments::configured_text` (launch_arguments.rs:65) and parsed into
+  argv by `parse`. That is the closest existing "per-game launch tweak" — an args string, not a
+  different executable.
+- Custom games (`CustomGame { id, name, path, args, rom_path, emulator_profile, target }`) are
+  how a non-store launch is represented; `library::custom_game` turns one into a `Game`.
+- The emulator path already swaps the launch target per game: `emulators::game_for_launch`
+  (emulators.rs:2569) returns an `EmulatorLaunch` that `launcher::launch` substitutes for the
+  stored target. That is the precedent for "a different launcher wins for this game".
+
+Proposed shape (not built):
+- a per-game **launcher override**: `{ id, program: "modman.exe", args: [...], cwd?: string }`
+  stored under the same settings blob as `gameLaunchOptions` (Core-owned key), read at launch
+  time *after* the emulator resolution and *before* the normal exe/uri target.
+- MCP tools: `launcher_get(id)`, `launcher_set(id, program, args)`, `launcher_clear(id)` — the
+  natural sibling of the `launch_game` tool. The MCP launch tool would then call the override
+  path when one is set.
+- UI: a row in the game's details/menu "Launch through…" with the program picker; "Use default"
+  resets it. Also a warning line when the program is missing on disk.
+- Emulator-style parity: a new launcher override is *not* the same as `emulator_profile`
+  (which is about a console/ROM); keep the two separate so an emulated game can still have its
+  own launcher.
+
+Not started. Needs a decision on where the override lives (settings blob vs a dedicated file
+under `Core/` in the data folder) and whether it replaces or wraps the normal launch.
+
+## AI layer — deferred to a later release (20 Dec 18:47Z)
+
+Decision: "AI layer is a later release, let's brainstorm it much more first. And honestly any openai
+compatible endpoint."
+
+Decision recorded: **not in the first MCP release.** Two things follow:
+1. The AI layer will use **any OpenAI-compatible endpoint** — no provider is baked in; a base URL
+   + optional key in settings (Core's vault for the key, like the other secrets).
+2. Brainstorm continues before any code. Notes from the first pass (to expand later):
+   - natural-language library search over name/description/tags/genres/playtime
+   - "Play next" recommendations from play history, with a one-line reason
+   - genre/tag inference for thinly-tagged titles (written into the existing `tags` as `ai:*`)
+   - "what did I play this week" digest
+   - an "Ask Core" panel calling the same library tools
+   - open questions: embedding model vs plain chat completions; where the model lives; whether
+     the AI layer is a Core feature or an MCP-facing one only.
