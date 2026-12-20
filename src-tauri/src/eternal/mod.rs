@@ -83,6 +83,10 @@ pub mod captures;
 pub mod pip;
 pub mod voice;
 
+// Core 1.4.0 (Eternal): the MCP server and its tools (docs/eternal/MCP-DESIGN.md).
+pub mod mcp;
+pub mod mcp_tools;
+
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
 
@@ -926,6 +930,7 @@ pub fn init() -> TauriPlugin<Wry> {
             captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
+            mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
             Ok(())
         })
         .build()
