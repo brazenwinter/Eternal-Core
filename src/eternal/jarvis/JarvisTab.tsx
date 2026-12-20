@@ -499,7 +499,7 @@ export function JarvisTab({ active }: { active: boolean }) {
   };
   const reelGame = landed;
   const heroKey = onSurprise ? `${SURPRISE}:${landed?.id ?? "waiting"}` : game?.id ?? "none";
-  return <main ref={stage} className="tonight core-jarvis" aria-label={t("Jarvis")} data-dir={dir}>
+  return <main ref={stage} className="tonight core-jarvis-tab" aria-label={t("Jarvis")} data-dir={dir}>
     <AnimatePresence mode="wait">
       {active && anchor && voice && <TonightBubble key={voice} voice={voice} anchor={anchor} reduced={reduced} />}
     </AnimatePresence>

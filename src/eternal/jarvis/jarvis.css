@@ -2,10 +2,10 @@
    in Core, on what is his: the bubble's hairline and tail, and his core. */
 
 /* The bubble comes out of Jarvis's core: Aster's bubble, edged in a quiet cyan instead of a grey hairline. */
-.core-jarvis .tonight-bubble.core-jarvis-bubble {
+.core-jarvis-tab .tonight-bubble.core-jarvis-bubble {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--core-jarvis-cyan) 38%, transparent), var(--ui-elev-1);
 }
-.core-jarvis .tonight-bubble.core-jarvis-bubble::before {
+.core-jarvis-tab .tonight-bubble.core-jarvis-bubble::before {
   box-shadow: inset 1px 1px 0 color-mix(in srgb, var(--core-jarvis-cyan) 38%, transparent);
 }
 
@@ -63,5 +63,5 @@
 :root.core-anim-hold .core-die3d-cube { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .core-die3d-cube { animation: none; } }
 /* Play and Pick again under the landed game, as Home's hero puts its buttons. */
-.core-jarvis .core-surprise-actions { margin-top: 2rem; }
-.core-jarvis .tonight-pick .hero-title h1 { margin: 0; }
+.core-jarvis-tab .core-surprise-actions { margin-top: 2rem; }
+.core-jarvis-tab .tonight-pick .hero-title h1 { margin: 0; }
