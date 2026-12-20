@@ -76,8 +76,7 @@ function TokenValue() {
 
 type McpRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
-  | { kind: "button"; id: string; label: string; detail?: string; value?: ReactNode; run: () => void;
-    choices?: { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void } }
+  | { kind: "button"; id: string; label: string; detail?: string; value?: ReactNode; run: () => void }
   | { kind: "group"; label: string };
 
 export function mcpRows(): McpRow[] {
@@ -86,7 +85,6 @@ export function mcpRows(): McpRow[] {
   if (!status && isTauri) void refreshMcpStatus();
   const token = status?.token ?? null;
   const url = status?.url ?? null;
-  const revealed = useMcp.getState().reveal;
   const rows: McpRow[] = [
     { kind: "group", label: "MCP" },
     { kind: "toggle", id: "core-mcp-enabled", label: t("Enable MCP server"),
@@ -103,16 +101,11 @@ export function mcpRows(): McpRow[] {
       detail: url ? t("POST JSON-RPC 2.0 here with the token. GET /health answers without it. Press to copy.") : undefined,
       run: () => { if (url) void copyText(url); } },
     { kind: "button", id: "core-mcp-token", label: t("Token"), value: <TokenValue />,
-      detail: t("In the data folder's mcp-endpoint.json. Never shown until you ask for it, never logged."),
-      run: () => {},
-      choices: {
-        selected: "",
-        options: [{ id: revealed ? "hide" : "show", label: revealed ? t("Hide") : t("Show") }, { id: "copy", label: t("Copy") }],
-        choose: (value) => {
-          if (value === "copy") { if (token) void copyText(token); return; }
-          useMcp.setState({ reveal: value === "show" });
-        },
-      } },
+      detail: t("In the data folder's mcp-endpoint.json. Press to show or hide; never logged."),
+      run: () => useMcp.setState({ reveal: !useMcp.getState().reveal }) },
+    { kind: "button", id: "core-mcp-token-copy", label: t("Copy token"),
+      detail: token ? t("Copies the token to the clipboard.") : undefined,
+      run: () => { if (token) void copyText(token); } },
   );
   return rows;
 }
