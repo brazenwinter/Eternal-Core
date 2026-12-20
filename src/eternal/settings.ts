@@ -122,6 +122,8 @@ export interface EternalSettings {
   captureFolder?: string;
   /** Game Bar's own captures were offered to be turned off once (so the offer doesn't come back). */
   captureGameBarAsked?: boolean;
+  /** Core 1.4.0 (Eternal), Settings › MCP: the MCP server for AI assistants on this PC. Off = not listening. */
+  mcpEnabled?: boolean;
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -198,6 +200,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   captureButton: true,
   captureFolder: "",
   captureGameBarAsked: false,
+  mcpEnabled: true,
 };
 
 export function eternalSettings(): Required<EternalSettings> {

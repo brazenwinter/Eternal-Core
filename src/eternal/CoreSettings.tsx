@@ -20,6 +20,7 @@ import { SystemFlow } from "./system/SystemFlows"; // Core 1.4.0
 import { refreshBackups } from "./system/backup";
 import { checkHealth, useHealth } from "./system/health";
 import { refreshHaStatus } from "./system/homeAssistant";
+import { refreshMcpStatus } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
 import { CaptureFolderFlow } from "./media/settingsRows";
 
 export const CORE_FLOWS = ["core:itad-key", "core:ggdeals-key", "core:romm-url", "core:romm-username", "core:romm-password", "core:club-name",
@@ -44,6 +45,7 @@ export function CoreSettings({ category, flow, active, onClose }: { category: st
     if (active && category === "system") { void refreshBackups(); if (!useHealth.getState().checkedAt) void checkHealth(); }
     if (active && category === "homeAssistant") { void refreshCoreSecrets(); void refreshHaStatus(); }
   }, [active, category]);
+  useEffect(() => { if (active && category === "mcp") void refreshMcpStatus(); }, [active, category]); // Core 1.4.0 (Eternal): Settings › MCP
   // Every hook above this line: the flows below return early.
   if (flow?.startsWith("core:devices:")) return <CoreDeviceFlow flow={flow} onClose={onClose} />;
   if (flow === "core:library-tabs") return <LibraryTabsManager onClose={onClose} />; // 1.4.0

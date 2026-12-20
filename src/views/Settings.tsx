@@ -156,6 +156,7 @@ const CATEGORIES = [
   ["music", "Music", "music"],
   ["cinema", "Stremio", "stremio"],
   ["homeAssistant", "Home Assistant", "home"], // Core 1.4.0: Settings › Home Assistant (src/eternal/system)
+  ["mcp", "MCP", "plug"], // Core 1.4.0 (Eternal): Settings › MCP (src/eternal/mcp)
   ["system", "System", "system"],
 ] as const;
 type Category = typeof CATEGORIES[number][0];
@@ -1050,6 +1051,7 @@ export function Settings({ active }: { active: boolean }) {
     controllers: [], // Core: rows from coreSettingsRows (src/eternal/devices/controllers.tsx)
     streaming: [], // Core 1.4.0: rows from coreSettingsRows (src/eternal/streaming)
     homeAssistant: [], // Core 1.4.0: rows from coreSettingsRows (src/eternal/system/rows.tsx)
+    mcp: [], // Core 1.4.0 (Eternal): rows from coreSettingsRows (src/eternal/mcp/rows.tsx)
     system: [
       { kind: "group", label: t("Devices") },
       ...(devices.controllers ?? []).map((controller): Row => ({ kind: "button", id: `device-${controller.id}`,

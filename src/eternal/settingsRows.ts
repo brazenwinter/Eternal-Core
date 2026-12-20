@@ -21,6 +21,7 @@ import { foundEmulatorRows, shortcutRows } from "./emulation/emulators";
 import { sourceRows } from "./emulation/sources";
 import { backupRows, healthRows, homeAssistantRows } from "./system/rows"; // Core 1.4.0
 import { captureRows } from "./media/settingsRows"; // Core 1.4.0
+import { mcpRows } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -174,6 +175,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     if (category === "streaming") out = streamingRows(all.gaming, setFlow);
   }
   if (category === "homeAssistant") out = [...out, ...(homeAssistantRows(setFlow) as unknown as R[])];
+  if (category === "mcp") out = [...out, ...(mcpRows() as unknown as R[])]; // Core 1.4.0 (Eternal): Settings › MCP
   // Core 1.4.0: the Library's tabs in any order (libraryTabs.tsx).
   if (category === "library") out = [...out, ...([{ kind: "button", id: "core-library-tabs", label: t("Library tabs"),
     detail: t("Put Steam, Favorites, VR, Complete, Installed and Other Stores in any order"),
