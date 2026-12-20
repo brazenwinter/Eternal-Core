@@ -174,6 +174,16 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "art_set",
+            "Sets a game's artwork: an https image URL or a local image file path (copied so it survives the original moving). Omit src (or null) to go back to the stores' art.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "kind": {"type": "string", "enum": ["cover", "square_cover", "hero", "logo", "icon"], "description": "Which piece of art to set."},
+                "src": {"type": ["string", "null"], "description": "An https image URL, a local image path, or null to clear."}
+            }),
+            &["id", "kind"],
+        ),
     ]
 }
 
@@ -199,6 +209,7 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "custom_game_remove" => custom_game_remove(app, &args).await,
         "app_add" => app_add(app, &args).await,
         "app_choices_list" => Ok(app_choices_list(app).await?),
+        "art_set" => art_set(app, &args).await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -550,8 +561,22 @@ async fn power_sleep() -> Result<Value, String> {
     Ok(json!({"sleeping": true}))
 }
 
+/// A full path argument: longer than an id, but still bounded and free of control characters.
+fn required_path(args: &Value, key: &str) -> Result<String, String> {
+    let value = args
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("Missing or invalid {key}"))?;
+    if value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err(format!("Invalid {key}"));
+    }
+    Ok(value.to_string())
+}
+
 async fn custom_game_add(app: &AppHandle, args: &Value) -> Result<Value, String> {
-    let path = required_id(args, "path")?;
+    let path = required_path(args, "path")?;
     let name = match args.get("name") {
         Some(Value::String(value)) if !value.trim().is_empty() => Some(clip(value.trim(), 180)),
         _ => None,
@@ -591,4 +616,25 @@ async fn app_choices_list(app: &AppHandle) -> Result<Value, String> {
         .map(|entry| json!({"name": clip(&entry.name, 120), "kind": clip(&entry.kind, 32), "target": clip(&entry.target, MAX_ID)}))
         .collect();
     Ok(json!({"choices": choices}))
+}
+
+async fn art_set(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let kind = required_id(args, "kind")?;
+    if !matches!(kind.as_str(), "cover" | "square_cover" | "hero" | "logo" | "icon") {
+        return Err("Unknown kind of art".into());
+    }
+    let src = match args.get("src") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some({
+            let value = value.trim();
+            if value.len() > 4096 || value.chars().any(char::is_control) {
+                return Err("Invalid src".into());
+            }
+            value.to_string()
+        }),
+        _ => None,
+    };
+    let artwork = crate::set_art(app.state::<AppState>(), id, kind, src, None).await?;
+    let value = serde_json::to_value(&artwork).unwrap_or(Value::Null);
+    Ok(json!({"ok": true, "art": value.get("picked").cloned().unwrap_or(Value::Null)}))
 }

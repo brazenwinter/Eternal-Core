@@ -128,6 +128,15 @@ auth mandatory — the allowlist won't save us on a localhost port.
   confirm the exact builder method name at build time (no cargo on this box to compile-check).
 - No port is listening for Aster/Core at rest (checked: no TCP listeners on the 3 processes).
 
+## Implementation notes (tools) — corrected 18:55Z
+
+> **Correction (custom games were first called "can't be done"):** the first pass's privacy
+> assumption was wrong. Rust items private to the crate root (lib.rs) **are** visible to
+> descendant modules — `eternal/lossless.rs:243` already calls `crate::find_game`. So the real
+> command fns are callable directly from `eternal/`, and `custom_game_add`, `custom_game_remove`,
+> `app_add`, `app_choices_list` and `art_set` are now wired (16 tools total). The skip list is
+> now only the arming-flag group (buy_on_steam, buy_at_shop, steam_activate_product, secret_set).
+
 ## Implementation notes (tools)
 
 `src-tauri/src/eternal/mcp_tools.rs` (owns the tool surface; `mcp.rs` owns the HTTP/JSON-RPC transport).
