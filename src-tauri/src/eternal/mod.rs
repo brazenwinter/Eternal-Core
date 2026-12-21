@@ -47,6 +47,11 @@ pub mod retro;
 pub mod shell_takeover;
 pub mod power;
 
+// Core 1.4.0 (Eternal): the MCP server and its tools (docs/eternal/MCP-DESIGN.md). These two lines were
+// lost in the 2.0.0 merge (f1c9eb0) and put back here; mcp_status/mcp_set_enabled/mcp::start need them.
+pub mod mcp;
+pub mod mcp_tools;
+
 // Core 1.4.0: Warp's close (no quit prompts, launchers after a game) and the LG TV.
 pub mod warp;
 pub mod warp_launchers; // Core 2.0.0: Warp stays over known launchers
@@ -89,6 +94,7 @@ pub mod health;
 pub mod backup;
 pub mod rollback;
 pub mod home_assistant;
+pub mod ha_control; // Core 2.0.0: turn the player's own Home Assistant entities on and off from Core
 // Core 1.4.0: capture, Media, picture in picture, voice in Search.
 pub mod capture;
 pub mod captures;
@@ -882,6 +888,21 @@ fn ha_status() -> home_assistant::Status { home_assistant::status() }
 #[tauri::command]
 async fn ha_streaming() -> Option<bool> { tauri::async_runtime::spawn_blocking(home_assistant::streaming).await.ok().flatten() }
 
+/// Core 2.0.0: calls a Home Assistant service on one of the player's entities (a light on or off, a script,
+/// a scene), chosen in Settings › Home Assistant. `entity` is `domain.object_id`; `data` is optional flat
+/// service data (brightness, transition...).
+#[tauri::command]
+async fn ha_service(address: String, domain: String, service: String, entity: Option<String>, data: Option<serde_json::Value>) -> Result<ha_control::Outcome, String> {
+    ha_control::service(&address, &domain, &service, entity.as_deref(), data).await
+}
+
+/// Core 2.0.0: one entity's state as Home Assistant reports it (state + friendly_name only), so the Entities
+/// widget's switch knows whether to turn it on or off.
+#[tauri::command]
+async fn ha_entity_state(address: String, entity: String) -> Result<ha_control::EntityState, String> {
+    ha_control::entity_state(&address, &entity).await
+}
+
 // Core 1.4.0, media: the capture button, the Media page, picture in picture, voice in Search.
 
 /// The capture button on or off, where captures go (None: Videos › Captures) and the running game's name.
@@ -1037,7 +1058,7 @@ pub fn init() -> TauriPlugin<Wry> {
             wiimote_pointer, emulator_hotkeys, emulator_action,
             sources_list, sources_test, sources_add, sources_remove, sources_search, sources_fetch, sources_jobs, sources_cancel, sources_clear_finished,
             health_system, health_fix, backup_list, backup_create, backup_restore_settings, backup_restore_saves, backup_notes, core_started,
-            ha_test, ha_publish, ha_fire, ha_listen, ha_stop, ha_status, ha_streaming,
+            ha_test, ha_publish, ha_fire, ha_listen, ha_stop, ha_status, ha_streaming, ha_service, ha_entity_state,
             capture_configure, capture_button, capture_now, capture_overlay_state, capture_status, capture_game_bar_set,
             captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop,
             forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice,

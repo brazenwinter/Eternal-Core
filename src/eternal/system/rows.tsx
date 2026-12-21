@@ -6,7 +6,8 @@ import { eternalSettings, setEternal, type EternalSettings } from "../settings";
 import { useCoreSecrets } from "../coreApi";
 import { backUpNow, sizeText, useBackups } from "./backup";
 import { problems, useHealth } from "./health";
-import { HA_ENTITIES, testHomeAssistant, useHaConfigured, useHomeAssistant } from "./homeAssistant";
+import { HA_ENTITIES, haConfigured, testHomeAssistant, useHaConfigured, useHomeAssistant } from "./homeAssistant";
+import { haEntities, haLabel, haToggle, haToggleServices, readHaEntityState, removeHaEntity, useHaControl } from "./haControl";
 
 type SystemRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -14,7 +15,7 @@ type SystemRow =
     choices?: { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void } }
   | { kind: "group"; label: string };
 
-export const SYSTEM_FLOWS = ["core:sys:health", "core:sys:restore", "core:sys:backup-folder", "core:ha-url", "core:ha-token"] as const;
+export const SYSTEM_FLOWS = ["core:sys:health", "core:sys:restore", "core:sys:backup-folder", "core:ha-url", "core:ha-token", "core:ha-entity"] as const;
 
 // ——— Live values (each subscribes itself, so the row stays current while Settings shows it) ———
 
@@ -53,6 +54,15 @@ function HaStatusValue() {
 function HaEntityValue({ entity }: { entity: string }) {
   const sent = useHomeAssistant((s) => s.sent[entity as keyof typeof s.sent]);
   return <>{sent ? sent.state : "—"}</>;
+}
+
+/** A controlled entity's switch (Settings › Home Assistant › Entities). The row is rebuilt when Settings
+ *  re-renders (a settings save), so `value` is the last state read; the toggle calls HA and refreshes it. */
+function HaControlledRow({ entity, label }: { entity: string; label: string }): SystemRow {
+  const state = useHaControl.getState().states[entity];
+  const on = state === "on" || state === "playing" || state === "open";
+  return { kind: "toggle", id: `core-ha-entity-ctl-${entity}`, label, detail: entity,
+    value: on, set: () => { if (!useHaControl.getState().busy[entity] && haToggleServices(entity)) void haToggle(entity); } };
 }
 
 // ——— System ———
@@ -124,6 +134,21 @@ const ALLOW: [AllowKey, string, string][] = [
   ["launch", "Jarvis can start a game", "Ask Jarvis anywhere in the house; the game opens on the TV"],
 ];
 
+/** The player's own entities (Control Center › Entities widget): one switch each, Add entity, Remove. */
+function controlledRows(setFlow: (flow: string) => void): SystemRow[] {
+  const list = haEntities();
+  if (haConfigured()) for (const entry of list) if (!useHaControl.getState().states[entry.entity]) void readHaEntityState(entry.entity);
+  const rows: SystemRow[] = [{ kind: "group", label: t("Entities") },
+    { kind: "button", id: "core-ha-entity-add", label: t("Add entity"),
+      detail: t("A light, switch, script or scene from your Home Assistant, for the Entities card in the Control Center"),
+      run: () => setFlow("core:ha-entity") }];
+  for (const entry of list) rows.push(HaControlledRow({ entity: entry.entity, label: haLabel(entry) }));
+  if (list.length) rows.push({ kind: "button", id: "core-ha-entity-remove", label: t("Remove an entity"), detail: t("Take one off the Entities card"),
+    run: () => {}, choices: { selected: "", options: list.map((entry) => ({ id: entry.entity, label: haLabel(entry) })),
+      choose: (entity) => void removeHaEntity(entity) } });
+  return rows;
+}
+
 export function homeAssistantRows(setFlow: (flow: string) => void): SystemRow[] {
   const prefs = eternalSettings();
   const token = useCoreSecrets.getState().set.includes("ha-token");
@@ -151,6 +176,7 @@ export function homeAssistantRows(setFlow: (flow: string) => void): SystemRow[] 
       detail: t("Never run from Core. Core can't see or send them; they stay on your phone, with confirmation."), run: () => {} },
     { kind: "button", id: "core-ha-how", label: t("Asking Core from Home Assistant"),
       detail: t("An automation fires the event core_command with action: sleep, or action: launch and game: the game's name."), run: () => {} },
+    ...controlledRows(setFlow),
     { kind: "group", label: t("What Latveria sees") },
     ...HA_ENTITIES.map(([entity]): SystemRow => ({ kind: "button", id: `core-ha-entity-${entity}`, label: entity,
       value: <HaEntityValue entity={entity} />, run: () => {} })));

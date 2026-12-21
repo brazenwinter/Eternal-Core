@@ -462,3 +462,23 @@ html:not(.core-aster-mode) .cc-widget-music .core-music-source-label { display: 
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: core-music-notice 5.6s ease-out both;
 }
 @keyframes core-music-notice { 0% { opacity: 0; } 6% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---- Entities (2.0.0): the player's Home Assistant entities, each a switch ---- */
+.core-entities { display: flex; flex-direction: column; gap: max(6px, .55rem); margin-top: .6rem; min-width: 0; }
+.core-entities-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+.core-entity {
+  display: flex; align-items: center; gap: .55rem; min-width: 0; padding: .42rem .55rem;
+  border-radius: var(--ui-radius-sm); corner-shape: var(--ui-corner);
+  background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink);
+}
+.cc-widget.is-entered .core-entity:is(:hover, :focus) { background: var(--glass-hi); }
+.core-entity.is-on { background: color-mix(in srgb, var(--cc-highlight, var(--ink)) 16%, transparent); }
+.core-entity.is-busy { opacity: .6; }
+.core-entity .cc-app-icon { flex: none; width: max(22px, 2.3rem); height: max(22px, 2.3rem); color: var(--ink-2); }
+.core-entity.is-on .cc-app-icon { color: var(--ink); }
+.core-entity-copy { display: grid; gap: .05rem; min-width: 0; flex: 1; text-align: start; }
+.core-entity-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: max(11px, .96rem); font-weight: 620; }
+.core-entity-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: max(9px, .8rem); }
+.core-entity .switch { flex: none; }
+.core-entities-more { margin: 0; color: var(--ink-3); font-size: max(10px, .86rem); }
+.core-entities-error { margin: 0; color: var(--ink-2); font-size: max(10px, .86rem); }
