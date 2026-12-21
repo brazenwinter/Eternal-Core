@@ -132,6 +132,9 @@ const ALLOW: [AllowKey, string, string][] = [
   ["movie", "Movie mode", "A video starts in Core: Latveria can dim the lights, and bring them back when it stops"],
   ["sleep", "Sleep with the house", "Latveria's sleep mode turns on: Core sleeps too (never while a game runs)"],
   ["launch", "Jarvis can start a game", "Ask Jarvis anywhere in the house; the game opens on the TV"],
+  ["micMute", "Mute the microphone in Core", "An automation toggles Core's mic mute, like the Microphone menu"],
+  ["volume", "Set the volume in Core", "An automation sets Core's own app volume with action: volume and level: 0-100"],
+  ["desktop", "Show the desktop or bring Core back", "action: show_desktop steps Core aside; action: restore_core brings it back to the front"],
 ];
 
 /** The player's own entities (Control Center › Entities widget): one switch each, Add entity, Remove. */
@@ -175,7 +178,7 @@ export function homeAssistantRows(setFlow: (flow: string) => void): SystemRow[] 
     { kind: "button", id: "core-ha-security", label: t("Locks, the garage and the alarm"),
       detail: t("Never run from Core. Core can't see or send them; they stay on your phone, with confirmation."), run: () => {} },
     { kind: "button", id: "core-ha-how", label: t("Asking Core from Home Assistant"),
-      detail: t("An automation fires the event core_command with action: sleep, or action: launch and game: the game's name."), run: () => {} },
+      detail: t("An automation fires the event core_command with action: sleep, action: launch and game: the game's name, action: mute, action: show_desktop, action: restore_core, or action: volume and level: 0-100."), run: () => {} },
     ...controlledRows(setFlow),
     { kind: "group", label: t("What Latveria sees") },
     ...HA_ENTITIES.map(([entity]): SystemRow => ({ kind: "button", id: `core-ha-entity-${entity}`, label: entity,
