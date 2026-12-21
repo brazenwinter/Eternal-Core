@@ -566,3 +566,9 @@ Added in 2.0.0 (Stremio: next episode and preferred source, src/eternal/streams)
   `closePlayer` and the torrent screen's B stop it; the player's key adds the stream address (a second source of the
   same episode mounts a fresh player); its `nextEpisode` plays the next episode instead of opening its sources; the
   add-on pills follow `sortByPreference(...)`.
+
+Added in 2.0.0 (Show desktop in the Control Center's action row, src/eternal/desktop.tsx), each marked `Core 2.0.0`:
+
+- `src/components/QuickMenu.tsx`: the `DESKTOP_ICON` / `useDesktopQuickItem` import, `"core-desktop"` in `ICONS`,
+  `coreDesktop` beside `coreEmulator` and `...coreDesktop` in the items after the "Switch to Desktop Mode" entry
+  (the Tools widget's two rows and the MCP tools are unchanged).

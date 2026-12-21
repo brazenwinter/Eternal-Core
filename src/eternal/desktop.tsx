@@ -7,6 +7,7 @@
 // in Gaming Mode it takes the screen again (fullscreen, shell takeover); otherwise it un-minimises and
 // focuses Core's window. Both answer whether anything changed.
 import { errorText, t } from "../i18n";
+import { useRuntimeMode } from "../runtimeMode";
 import { toast } from "../store";
 import { core } from "./coreApi";
 
@@ -25,6 +26,23 @@ export async function desktopAction(action: DesktopAction): Promise<boolean> {
     throw error;
   }
 }
+
+/**
+ * The Control Center's action row: "Show desktop" (Gaming Mode) / "Minimize" (Desktop Mode) beside
+ * "Switch to Desktop Mode". The Tools widget already has the two rows; this is the same desktop_show command.
+ * The label is the phrase for the mode in front of the player; the id stays the same in both modes.
+ * QuickMenu spreads the result into its items, and its activate() closes the panel (`leave(run)`) before the
+ * action runs: in Gaming Mode desktop_show releases the screen (Explorer comes back, Core minimises); in
+ * Desktop Mode it just minimises Core. "Back to Core" stays in the Tools widget and the MCP tools.
+ */
+export function useDesktopQuickItem(): { id: string; icon: string; label: string; run: () => void }[] {
+  const gaming = useRuntimeMode((state) => !!state.mode?.active);
+  return [{ id: "core-desktop", icon: "core-desktop", label: t(gaming ? "Show desktop" : "Minimize"),
+    run: () => void desktopAction("show-desktop").catch(() => {}) }];
+}
+
+/** The Show desktop button's mark: a monitor with an arrow leaving it (out to the desktop). */
+export const DESKTOP_ICON = <><rect x="3" y="5" width="18" height="11" rx="1.5" /><path d="M9.5 20.5h5M12 16v4.5M13.5 13l2-2-2-2M15.5 11H9.5" /></>;
 
 /** The two Tools rows: Show desktop first in Gaming Mode, Back to Core first otherwise. */
 export function desktopToolsRows(leave: (run: () => void, restore?: boolean, showMain?: boolean) => void,
