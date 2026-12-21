@@ -9,7 +9,9 @@ import type { Game } from "../../types";
 import { AsterIcon } from "../../components/AsterIcon";
 import { Img } from "../../components/Img";
 import { core } from "../coreApi";
+import { desktopToolsRows } from "../desktop"; // Core 2.0.0: Show desktop / Back to Core
 import { isSteamUtility } from "../utilities";
+import { useRuntimeMode } from "../../runtimeMode";
 import { CorePanel } from "./panel";
 
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
@@ -66,11 +68,14 @@ export function ToolsPreview({ leave }: { leave: Leave }) {
 
 export function ToolsPage({ back, leave, priority }: { back: () => void; leave: Leave; priority: number }) {
   const tools = useTools();
+  const gaming = useRuntimeMode((state) => !!state.mode?.active); // Core 2.0.0: Show desktop first in Gaming Mode
   const steam = tools.filter((tool) => tool.game);
   const system = tools.filter((tool) => !tool.game);
   const row = (tool: Tool) => ({ id: tool.id, kind: "action" as const, label: tool.name, leading: <ToolIcon tool={tool} />, run: () => open(tool, leave) });
   return <CorePanel title={t("Tools")} back={back} priority={priority} sections={[
     ...(steam.length ? [{ id: "steam", title: t("From Steam"), rows: steam.map(row) }] : []),
+    { id: "desktop", title: t("Desktop"), rows: desktopToolsRows(leave, gaming).map((item) =>
+      ({ id: item.id, kind: "action" as const, label: item.label, detail: item.detail, run: item.run })) },
     { id: "windows", title: t("Windows"), rows: system.map(row) },
   ]} />;
 }

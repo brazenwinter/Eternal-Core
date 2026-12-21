@@ -41,7 +41,12 @@
 //!   `control_profile_new(kind, name, base?)`, `control_show_all(enabled)` (shows controllers to every
 //!   program — security-ish), `control_live()` (keeps the pad loop reading for a few seconds);
 //! - Steam: `steam_install_begin(id, name?)` (starts a download of an owned game through Steam);
-//! - LG TV: `lgtv_open_firewall()` (opens Windows' firewall allow-list screen).
+//! - LG TV: `lgtv_open_firewall()` (opens Windows' firewall allow-list screen);
+//! - Desktop (2.0.0, "an easier way to show the Windows desktop"): `show_desktop()` puts the Windows
+//!   desktop in front (Gaming Mode releases the screen through `gaming_mode::switch(ReleaseDesktop)`;
+//!   Desktop Mode minimises Core), `restore_core()` brings Core back (Gaming Mode takes the screen again
+//!   through `switch(Gaming)`; Desktop Mode un-minimises and focuses Core). Both change what is on screen,
+//!   so both are gated.
 //! Still left out: `forge_install` (its request is built by the Browse screen; `forge_update` and
 //! `forge_install_framework` cover the rest), `forge_plugins` / `forge_swap` (need the whole plugin table or
 //! a clash rel from the UI), `forge_rom_choice`, `forge_legacy_import` (needs a legacy library the frontend
@@ -106,6 +111,8 @@ const WRITE_TOOLS: &[&str] = &[
     "control_live",
     "steam_install_begin",
     "lgtv_open_firewall",
+    "show_desktop",
+    "restore_core",
 ];
 
 /// Whether the player has armed the write tools (Settings › MCP › Allow changes, stored as
@@ -525,6 +532,18 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "show_desktop",
+            "CHANGES what is on screen — requires the arming flag. Puts the Windows desktop in front: in Gaming Mode it releases the screen (Explorer comes back and Core minimises through the same switch the recovery hotkey uses); in Desktop Mode it minimises Core. Use restore_core to come back.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "restore_core",
+            "CHANGES what is on screen — requires the arming flag. Brings Core back in front: in Gaming Mode it takes the screen again (fullscreen and shell takeover through Aster's own switch); otherwise it un-minimises, shows and focuses Core's window. Use show_desktop to go back to the desktop.",
+            json!({}),
+            &[],
+        ),
     ]
 }
 
@@ -586,6 +605,8 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "control_live" => control_live().await,
         "steam_install_begin" => steam_install_begin(app, &args).await,
         "lgtv_open_firewall" => lgtv_open_firewall().await,
+        "show_desktop" => show_desktop(app).await,
+        "restore_core" => restore_core(app).await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -1655,6 +1676,25 @@ async fn lgtv_open_firewall() -> Result<Value, String> {
     Ok(json!({"ok": true}))
 }
 
+/// Puts the Windows desktop in front. In Gaming Mode the switch waits for Explorer, so it runs on a
+/// blocking worker rather than the connection's async task (it takes seconds).
+async fn show_desktop(app: &AppHandle) -> Result<Value, String> {
+    let app = app.clone();
+    let changed = tauri::async_runtime::spawn_blocking(move || super::desktop::show(&app))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(json!({"ok": true, "changed": changed, "gamingMode": super::desktop::active(), "desktopOpen": super::desktop::desktop_open()}))
+}
+
+/// Brings Core back in front (same reason: the Gaming Mode path waits for the foreground).
+async fn restore_core(app: &AppHandle) -> Result<Value, String> {
+    let app = app.clone();
+    let changed = tauri::async_runtime::spawn_blocking(move || super::desktop::restore(&app))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(json!({"ok": true, "changed": changed, "gamingMode": super::desktop::active(), "desktopOpen": super::desktop::desktop_open()}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1676,7 +1716,7 @@ mod tests {
         }
         for name in ["forge_set_enabled", "forge_order", "forge_profile", "forge_remove", "forge_update",
             "forge_free", "forge_check_updates", "control_set_mode", "control_profile_choose",
-            "control_show_all", "steam_install_begin", "lgtv_open_firewall"] {
+            "control_show_all", "steam_install_begin", "lgtv_open_firewall", "show_desktop", "restore_core"] {
             assert!(gated.contains(name), "{} must be gated", name);
             let tool = tools.iter().find(|tool| tool.name == name).unwrap();
             assert!(tool.description.contains("arming flag"), "{} should say it needs the arming flag", name);
