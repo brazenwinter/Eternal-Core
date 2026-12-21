@@ -14,6 +14,18 @@
 //!
 //! `find_game` is file-private in lib.rs; the same lookup is repeated here so no upstream file changes.
 //! Every id, source and query is clipped and checked before use.
+//!
+//! Core 2.0.0 (Mark II) read-only tier, added on top of the first sixteen:
+//! - Forge reads: `forge_state(id)` (one game: summary, anti-cheat, profiles, frameworks, plugins, storage),
+//!   `forge_mods(id)` (the mod list), `forge_jobs()` (downloads/installs in flight), `forge_storage()`
+//!   (space Forge uses), `forge_nexus_status()` (key present, never the key);
+//! - Core Control reads: `control_state()`, `control_profiles(kind?)`, `control_profile(id, kind)`,
+//!   `control_game_mode(id)`; no profile writes;
+//! - 2.0 reads: `warp_launcher_state()`, `lgtv_status()` (paired + firewall blocking), `capture_status()`;
+//!   and a sibling read `fps_status()` (PresentMon readiness) so `tuning_read` stays one call.
+//! No new writes: Forge writes (install/update/remove/profile), Core Control writes (any `*_save`,
+//! `control_profile_choose`, `control_show_all`), `lgtv_firewall_open`, `warp_launcher_step_aside` and
+//! `steam_install_begin` are left out on purpose; see docs/eternal/MCP-DESIGN.md.
 
 use std::collections::HashSet;
 
@@ -21,7 +33,9 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
-use super::{mixer, performance, power, steam_controller};
+use super::control;
+use super::forge;
+use super::{lgtv, mixer, performance, power, presentmon, steam_controller, warp_launchers};
 use crate::launcher;
 use crate::model::Game;
 use crate::store::AppState;
@@ -184,6 +198,88 @@ pub fn list() -> Vec<ToolSpec> {
             }),
             &["id", "kind"],
         ),
+        // ——— Core 2.0.0 (Mark II), read-only ———
+        spec(
+            "forge_state",
+            "What Forge knows about one installed game: whether it is anti-cheat locked, its profiles and active one, mod counts, pending updates, frameworks, plugins, last-good point and whether changes are waiting for the game to close. Makes no record for a game Forge has never seen. Read-only.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "forge_mods",
+            "Lists a game's Forge mods with enabled state, load order, version, source, clashes, pending update and size. Read-only.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "forge_jobs",
+            "Lists Forge downloads and installs: state, progress, error and any FOMOD installer waiting for choices. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "forge_storage",
+            "How much space Forge uses (staged mods, save copies, patched ROMs) per game, and what could be freed. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "forge_nexus_status",
+            "Whether a Nexus Mods key is stored, and the account name and premium flag Nexus last gave. Never the key. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "control_state",
+            "Core Control's state: virtual-pad driver, HidHide and driver presence, whether controllers are hidden, the game owning the pads and the live pads. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "control_profiles",
+            "Lists Core Control controller profiles (optionally for one kind of controller), or one profile by id. Never returns the choices table. Read-only.",
+            json!({
+                "kind": {"type": "string", "description": "Optional controller kind (dualsense, xbox, steam, steam2026, pro3, arcade, n64, gamecube, wiimote, generic)."},
+                "profile": {"type": "string", "description": "Optional: return just this profile id instead of the list."}
+            }),
+            &[],
+        ),
+        spec(
+            "control_game_mode",
+            "Which controller mode a game gets right now (core, steam or direct), the player's own pick if any and why. Read-only.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "warp_launcher_state",
+            "Which launcher Warp is covering now, or stepped aside for in the last few seconds. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "lgtv_status",
+            "Whether an LG TV is paired, and whether Windows Firewall would keep its answers out. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "capture_status",
+            "Whether a clip is recording, where Core saves captures and whether Game Bar's captures are on. Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "fps_status",
+            "Whether frame rates can be read (PresentMon present, approved and running) and how. Read-only.",
+            json!({}),
+            &[],
+        ),
     ]
 }
 
@@ -210,6 +306,18 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "app_add" => app_add(app, &args).await,
         "app_choices_list" => Ok(app_choices_list(app).await?),
         "art_set" => art_set(app, &args).await,
+        "forge_state" => forge_state(app, &args).await,
+        "forge_mods" => forge_mods(app, &args).await,
+        "forge_jobs" => Ok(forge_jobs().await),
+        "forge_storage" => Ok(forge_storage().await),
+        "forge_nexus_status" => forge_nexus_status().await,
+        "control_state" => Ok(control_state().await),
+        "control_profiles" => control_profiles(&args).await,
+        "control_game_mode" => control_game_mode(app, &args).await,
+        "warp_launcher_state" => Ok(warp_launcher_state()),
+        "lgtv_status" => Ok(lgtv_status().await),
+        "capture_status" => capture_status().await,
+        "fps_status" => Ok(fps_status().await),
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -637,4 +745,298 @@ async fn art_set(app: &AppHandle, args: &Value) -> Result<Value, String> {
     let artwork = crate::set_art(app.state::<AppState>(), id, kind, src, None).await?;
     let value = serde_json::to_value(&artwork).unwrap_or(Value::Null);
     Ok(json!({"ok": true, "art": value.get("picked").cloned().unwrap_or(Value::Null)}))
+}
+
+// ——— Core 2.0.0 (Mark II): read-only tools ———
+
+/// Whether the game is running according to AppState (same source `running_games` reads).
+fn is_running(app: &AppHandle, id: &str) -> bool {
+    let state = app.state::<AppState>();
+    let running = state.running.lock().unwrap_or_else(|error| error.into_inner());
+    running.iter().any(|entry| entry.id == id)
+}
+
+/// A Forge GameRef built from a library row, the way the game page builds one (`src/eternal/forge/api.ts`).
+/// A ROM game Forge has already seen keeps the folder of its record; otherwise its ROM path is unknown here,
+/// so Forge answers as for a game without a folder (the record that exists is still read).
+fn forge_ref(app: &AppHandle, id: &str) -> Result<forge::game::GameRef, String> {
+    let game = find_game(app, id).ok_or_else(|| "Game not found".to_string())?;
+    if game.is_app() {
+        return Err("Forge only covers games, not apps".into());
+    }
+    let running = is_running(app, &game.id);
+    let rom = game.emulation_platform.is_some();
+    let dir = game.install_dir.clone();
+    let appid = game.steam_app_id.or_else(|| {
+        if game.source == "steam" { game.source_id.parse::<u32>().ok() } else { None }
+    });
+    let kind = if rom || dir.is_none() { "rom" } else { "pc" };
+    Ok(forge::game::GameRef {
+        id: game.id.clone(),
+        name: game.name.clone(),
+        dir,
+        appid,
+        kind: kind.into(),
+        rom: None,
+        platform: game.emulation_platform.clone(),
+        running,
+    })
+}
+
+/// What `forge_game` returns for a game Forge has no record of: an empty view built in memory (nothing is
+/// written), the same shape `forge_game` gives.
+fn empty_forge_view(game: &forge::game::GameRef) -> Result<forge::game::GameView, String> {
+    let mut scratch = forge::store::Db::default();
+    let record = forge::game::ensure(&mut scratch, game)?;
+    Ok(forge::game::view(&record, game.running))
+}
+
+async fn forge_state(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = forge_ref(app, &id)?;
+    let id = game.id.clone();
+    let view = tauri::async_runtime::spawn_blocking(move || -> Result<forge::game::GameView, String> {
+        match forge::store::read(|db| db.games.get(&id).cloned())? {
+            Some(record) => {
+                let running = game.running || forge::game::is_running(&record, false);
+                Ok(forge::game::view(&record, running))
+            }
+            None => empty_forge_view(&game),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    serde_json::to_value(&view).map_err(|error| error.to_string())
+}
+
+async fn forge_mods(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = forge_ref(app, &id)?;
+    let id = game.id.clone();
+    let view = tauri::async_runtime::spawn_blocking(move || -> Result<forge::game::GameView, String> {
+        match forge::store::read(|db| db.games.get(&id).cloned())? {
+            Some(record) => Ok(forge::game::view(&record, game.running)),
+            None => empty_forge_view(&game),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let mods: Vec<Value> = view
+        .mods
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            json!({
+                "order": index,
+                "id": clip(&entry.id, MAX_ID),
+                "name": clip(&entry.name, 200),
+                "version": clip(&entry.version, 60),
+                "author": clip(&entry.author, 120),
+                "category": clip(&entry.category, 60),
+                "source": clip(&entry.source, 32),
+                "kind": clip(&entry.kind, 32),
+                "on": entry.on,
+                "clashes": entry.clashes,
+                "update": entry.update.as_deref().map(|value| clip(value, 60)),
+                "warning": entry.warning.as_deref().map(|value| clip(value, 200)),
+                "sizeBytes": entry.size,
+                "files": entry.files
+            })
+        })
+        .collect();
+    Ok(json!({
+        "id": clip(&view.id, MAX_ID),
+        "name": clip(&view.name, 200),
+        "activeProfile": clip(&view.active, 60),
+        "profiles": view.profiles.iter().map(|profile| json!({
+            "name": clip(&profile.name, 60),
+            "mods": profile.mods,
+            "offline": profile.offline
+        })).collect::<Vec<_>>(),
+        "running": view.running,
+        "waiting": view.waiting,
+        "mods": mods,
+        "total": view.mods.len()
+    }))
+}
+
+async fn forge_jobs() -> Value {
+    // forge_jobs is a #[tauri::command] on the forge module; called directly, as the command calls jobs::jobs().
+    let jobs = forge::forge_jobs().await;
+    let rows: Vec<Value> = jobs
+        .iter()
+        .map(|job| {
+            json!({
+                "id": clip(&job.id, MAX_ID),
+                "gameId": clip(&job.game_id, MAX_ID),
+                "gameName": clip(&job.game_name, 200),
+                "name": clip(&job.name, 200),
+                "source": clip(&job.source, 32),
+                "state": clip(&job.state, 32),
+                "received": job.received,
+                "total": job.total,
+                "error": job.error.as_deref().map(|value| clip(value, 200)),
+                "waitingForChoices": job.installer.is_some(),
+                "at": job.at
+            })
+        })
+        .collect();
+    json!({"jobs": rows, "total": rows.len()})
+}
+
+async fn forge_storage() -> Value {
+    let space = forge::forge_storage().await;
+    let games: Vec<Value> = space
+        .games
+        .iter()
+        .map(|game| json!({
+            "id": clip(&game.id, MAX_ID),
+            "name": clip(&game.name, 200),
+            "stagedBytes": game.staged,
+            "saveBytes": game.saves
+        }))
+        .collect();
+    let spare: Vec<Value> = space
+        .spare
+        .iter()
+        .map(|item| json!({
+            "kind": clip(&item.kind, 32),
+            "gameId": clip(&item.game_id, MAX_ID),
+            "modId": item.mod_id.as_deref().map(|value| clip(value, MAX_ID)),
+            "label": clip(&item.label, 200),
+            "bytes": item.bytes
+        }))
+        .collect();
+    json!({"games": games, "patchedBytes": space.patched, "spare": spare, "totalBytes": space.total})
+}
+
+async fn forge_nexus_status() -> Result<Value, String> {
+    // check=false: never asks Nexus, only what Core already stored.
+    let status = forge::forge_nexus_status(None).await?;
+    Ok(json!({
+        "key": status.key,
+        "premium": status.premium,
+        "name": status.name.as_deref().map(|value| clip(value, 120))
+    }))
+}
+
+async fn control_state() -> Value {
+    let state = control::control_state().await;
+    let pads: Vec<Value> = state
+        .pads
+        .iter()
+        .map(|pad| json!({
+            "key": clip(&pad.key, 80),
+            "player": pad.player,
+            "kind": clip(pad.kind, 32),
+            "name": clip(&pad.name, 120),
+            "vendor": pad.vendor,
+            "product": pad.product
+        }))
+        .collect();
+    json!({
+        "driver": state.driver,
+        "vibeshine": state.vibeshine,
+        "vigem": state.vigem,
+        "hidhide": state.hidhide,
+        "steamXboxOff": state.steam_xbox_off,
+        "showAll": state.show_all,
+        "game": state.game.as_deref().map(|value| clip(value, MAX_ID)),
+        "gameName": state.game_name.as_deref().map(|value| clip(value, 200)),
+        "hidden": state.hidden,
+        "notice": state.notice.as_deref().map(|value| clip(value, 200)),
+        "pads": pads
+    })
+}
+
+async fn control_profiles(args: &Value) -> Result<Value, String> {
+    let kind = match args.get("kind") {
+        Some(Value::String(value)) if !value.trim().is_empty() => {
+            let value = value.trim().to_ascii_lowercase();
+            if value.len() > 32 || value.chars().any(char::is_control) {
+                return Err("Invalid kind".into());
+            }
+            Some(value)
+        }
+        Some(Value::Null) | None => None,
+        Some(Value::String(_)) => None,
+        Some(_) => return Err("kind must be a string".into()),
+    };
+    let wanted = match args.get("profile") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(required_id(args, "profile")?),
+        Some(Value::Null) | None => None,
+        Some(Value::String(_)) => None,
+        Some(_) => return Err("profile must be a string".into()),
+    };
+    let profiles = control::control_profiles(kind).await;
+    if let Some(id) = wanted {
+        let found = profiles.into_iter().find(|profile| profile.id == id);
+        let Some(profile) = found else {
+            return Err("Profile not found".into());
+        };
+        return serde_json::to_value(&profile).map_err(|error| error.to_string());
+    }
+    let rows: Vec<Value> = profiles
+        .iter()
+        .map(|profile| json!({
+            "id": clip(&profile.id, MAX_ID),
+            "name": clip(&profile.name, 80),
+            "kind": clip(&profile.kind, 32),
+            "game": profile.game.as_deref().map(|value| clip(value, MAX_ID)),
+            "gameName": profile.game_name.as_deref().map(|value| clip(value, 200))
+        }))
+        .collect();
+    Ok(json!({"profiles": rows, "total": rows.len()}))
+}
+
+async fn control_game_mode(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let reference = control::GameRef {
+        id: game.id.clone(),
+        name: game.name.clone(),
+        source: game.source.clone(),
+        source_id: game.source_id.clone(),
+        emulation_platform: game.emulation_platform.clone(),
+    };
+    // effective_mode only reads settings and the controller/Steam-input caches; no Steam lookup is made.
+    tauri::async_runtime::spawn_blocking(move || control::effective_mode(&reference))
+        .await
+        .map(|mode| json!({"mode": mode.mode, "chosen": mode.chosen, "reason": mode.reason}))
+        .map_err(|_| "Core Control isn't available".to_string())
+}
+
+fn warp_launcher_state() -> Value {
+    let state = warp_launchers::state();
+    json!({
+        "covering": state.covering.as_deref().map(|value| clip(value, 80)),
+        "steppedAside": state.stepped_aside.as_deref().map(|value| clip(value, 80))
+    })
+}
+
+async fn lgtv_status() -> Value {
+    let firewall_blocking = tauri::async_runtime::spawn_blocking(lgtv::firewall_blocks).await.unwrap_or(false);
+    json!({"paired": lgtv::paired(), "firewallBlocking": firewall_blocking})
+}
+
+async fn capture_status() -> Result<Value, String> {
+    // Mirrors the private CaptureStatus command in eternal/mod.rs (which is not reachable from here).
+    let folder = tauri::async_runtime::spawn_blocking(|| {
+        let folder = super::capture::folder();
+        let game_bar_folder = super::capture::game_bar_folder();
+        json!({
+            "recordingSince": super::capture::recording_since(),
+            "folder": folder.as_deref().map(|path| clip(&path.to_string_lossy(), 4096)),
+            "gameBarFolder": game_bar_folder.as_deref().map(|path| clip(&path.to_string_lossy(), 4096)),
+            "gameBarCaptures": super::capture::game_bar::captures_on()
+        })
+    })
+    .await
+    .map_err(|_| "Capture status isn't available".to_string())?;
+    Ok(folder)
+}
+
+async fn fps_status() -> Value {
+    let status = tauri::async_runtime::spawn_blocking(presentmon::status).await.unwrap_or_default();
+    serde_json::to_value(status).unwrap_or(Value::Null)
 }

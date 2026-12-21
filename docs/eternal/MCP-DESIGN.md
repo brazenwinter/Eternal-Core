@@ -388,3 +388,49 @@ Open questions to decide before building:
 2. Where the HA token lives (vault needs a NAMES entry, or a Core-owned secrets file).
 3. Which HA entities/scenes should Core name directly vs. leave to the user's automations?
 4. Does HA need to reach the gaming PC directly, or through the gateway box?
+
+## Core 2.0.0 (Mark II) read-only tier — added 21 Dec 2026
+
+Merge of v2.0.0 onto `lane/mcp-base` (HEAD f1c9eb0) brought Forge and Core Control and a handful of small
+2.0 commands. Twelve **read-only** tools were added to `src-tauri/src/eternal/mcp_tools.rs` (16 → 28 tools,
+the original 16 unchanged). Nothing new writes anything.
+
+Forge:
+- `forge_state(id)` — one installed game's Forge view: mod counts, active profile, pending updates, anti-cheat
+  lock, frameworks, plugins, last-good point, waiting flag. A game Forge has never seen gets an empty view built
+  in memory (nothing is written).
+- `forge_mods(id)` — the mod list: id, name, version, source, enabled, load order position, clashes, pending
+  update, size, file count.
+- `forge_jobs()` — Forge downloads/installs in flight with state, progress, error and whether a FOMOD
+  installer is waiting for choices.
+- `forge_storage()` — space Forge uses per game (staged mods, save copies, patched ROMs) and what could be freed.
+- `forge_nexus_status()` — key present / premium / account name from Core's stored copy; never the key, never
+  asks Nexus.
+
+Core Control (reads only; no profile can be saved, chosen or created from MCP):
+- `control_state()` — virtual-pad driver, HidHide/ViGEm presence, Steam Xbox support state, whether controllers
+  are hidden, the game owning the pads, live pads.
+- `control_profiles(kind?, profile?)` — saved controller profiles, optionally filtered by kind or by id.
+- `control_game_mode(id)` — which controller mode a game gets right now (core / steam / direct), the player's
+  own pick and why.
+
+Other 2.0 reads:
+- `warp_launcher_state()` — the launcher Warp is covering now, or stepped aside for.
+- `lgtv_status()` — whether an LG TV is paired and whether Windows Firewall would block its answers.
+- `capture_status()` — whether a clip is recording, where captures go, whether Game Bar captures are on.
+- `fps_status()` — PresentMon present / approved / running and how (kept beside `tuning_read`, not inside it).
+
+Not exposed on purpose (writes / shell / need a Channel): every Forge write (`forge_install`,
+`forge_install_framework`, `forge_update`, `forge_remove`, `forge_set_enabled`, `forge_order`,
+`forge_plugins`, `forge_swap`, `forge_profile`, `forge_free`, `forge_rom_choice`, `forge_legacy_import`,
+`forge_nexus_open`, `forge_phone_start`), every Core Control write (`control_profile_save`,
+`control_profile_new`, `control_game_profile`, `control_profile_choose`, `control_show_all`),
+`lgtv_firewall_open` (opens the Windows firewall allow-list UI), `warp_launcher_step_aside`,
+`steam_install_begin` / `steam_install_background` (start a download), the arming-flag group
+(`buy_on_steam`, `buy_at_shop`, `steam_activate_product`, `secret_set`).
+
+Not reachable from `eternal/mcp_tools.rs` without upstream-style edits or awkward state: the private
+`CaptureStatus` wrapper in `eternal/mod.rs` (rebuilt from the `pub(crate)` capture functions instead),
+`control_live()` (mutates the controller lease — asking keeps the controller loop reading, so it was left out),
+anything that needs an `ipc::Channel`, and `forge_browse` / `forge_requirements` (network calls, left for a
+later online tier).
