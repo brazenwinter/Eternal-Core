@@ -27,9 +27,16 @@ export function podcastFeed(url: string): Promise<PodcastFeed> {
   return feed;
 }
 
-export const usePodcastPlayer = create<{ episode?: NowEpisode; playing: boolean; position: number; duration: number }>(() => ({
-  playing: false, position: 0, duration: 0,
+export const usePodcastPlayer = create<{ episode?: NowEpisode; playing: boolean; position: number; duration: number; volume: number }>(() => ({
+  playing: false, position: 0, duration: 0, volume: 1,
 }));
+
+/** The episode's own volume (0 to 1), from the Music widget's slider. */
+export function setPodcastVolume(value: number) {
+  const volume = Math.max(0, Math.min(1, value));
+  if (audio) audio.volume = volume;
+  usePodcastPlayer.setState({ volume });
+}
 
 let audio: HTMLAudioElement | undefined;
 let lastSaved = 0;

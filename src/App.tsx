@@ -82,6 +82,7 @@ import { Settings } from "./views/Settings";
 import { Setup } from "./views/Setup";
 import { Steam } from "./views/Steam";
 import { CoreViews } from "./eternal/CoreViews"; // Core: Core's own tabs and pages
+import { CoreControls } from "./eternal/controls/CoreControls"; // Core 2.0.0: L3, R3, hold View, hold Y, L2/R2, Home twice
 import { coreSaverChosen } from "./eternal/motion/saver"; // Core
 
 /** One minute, the shortest choice in Settings › Show the screensaver after (Andrea, 9 Dec). */
@@ -1367,6 +1368,9 @@ export function App() {
   shellGuideActive.current = shellGuide;
   const controlCenterShortcut = loaded && !setup && !welcomeVisible && !introPlaying && !updateShown && overlay !== "menu" &&
     !shellGuide && !controlCenterGuidePending && !emulationLoading && !textEntry;
+  // Core 2.0.0: the shell's own buttons (L3, R3, hold View, hold Y, L2/R2) work on every screen outside a game (src/eternal/controls).
+  const coreShellAvailable = loaded && !setup && !launching && !updateShown && !welcomeVisible && !introPlaying && !incomingCall && !emulationLoading
+    && !textEntry && !shellGuide && overlay !== "menu" && !dashboard;
   const guideInputAvailable = loaded && !setup && !welcomeVisible && !introPlaying && !updateShown && !shellGuide && !emulationLoading && !textEntryBlocksHome();
   const mainSurface = useRef<HTMLDivElement>(null);
   const bootSurfaceReady = welcomePhase === "finished" && !startupError && !updateShown && !launching && !ambient &&
@@ -1400,6 +1404,18 @@ export function App() {
       setDashboard(false);
       void restoreGuide(false).catch(() => {});
     }
+    useStore.setState({
+      ...(section === "settings" ? {} : { view: section }),
+      overlay: null, gameMenu: null, installAsk: null, cancelAsk: null, youtubeSiteOpen: false,
+      detailsId: null, detailsBackToSearch: false, resumeSearch: false, mediaFromHome: false, mediaFolderId: null,
+    });
+    if (section === "settings") openAsterSettings();
+  };
+  // Core 2.0.0: hold L3 goes Home and hold View opens Settings from any screen, Orbit open or not (src/eternal/controls).
+  const coreGoTo = (section: "home" | "settings") => {
+    if (navigationOpen) return selectSection(section);
+    if (!navigationAvailable || navigationClosing) return;
+    closeMusicStage();
     useStore.setState({
       ...(section === "settings" ? {} : { view: section }),
       overlay: null, gameMenu: null, installAsk: null, cancelAsk: null, youtubeSiteOpen: false,
@@ -1533,7 +1549,9 @@ export function App() {
         {(selected, setWaiting) => <StreamingTab active={viewActive && selected} setHomeWaiting={setWaiting} />}
       </OnDemandView>
       <OnDemandView keepAlive selected={view === "discord"}>{(selected) => <DiscordTab active={viewActive && selected} />}</OnDemandView>
-      <CoreViews view={view} active={viewActive} Host={OnDemandView} />{/* Core: Core's own tabs and pages (src/eternal/CoreViews.tsx) */}
+      <CoreViews view={view} active={viewActive} Host={OnDemandView} />
+      <CoreControls available={coreShellAvailable} view={view} shellShortcuts={shellShortcuts} navigationOpen={navigationOpen}
+        navigationClosing={navigationClosing} openNavigation={openNavigation} closeNavigation={closeNavigation} goTo={coreGoTo} />{/* Core 2.0.0: one controller scheme */}{/* Core: Core's own tabs and pages (src/eternal/CoreViews.tsx) */}
       <AnimatePresence>{!setup && detailsId && <Page key="details-page" />}</AnimatePresence>
       </div>
       </SuspendedSurface.Provider>

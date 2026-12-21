@@ -21,17 +21,23 @@ const KEEP: Duration = Duration::from_secs(6 * 3600);
 pub struct AllPrices {
     pub itad: Option<super::itad::Prices>,
     pub ggdeals: Option<super::ggdeals::Prices>,
+    /// Core 2.0.0: CheapShark's Steam-key shops, only when IsThereAnyDeal isn't set up (no key needed).
+    pub cheapshark: Option<super::cheapshark::Prices>,
     /// A service that answered with a problem (a key it didn't accept, no answer), in plain words.
     pub problems: Vec<String>,
 }
 
 /// Both services at once; either can be missing (no key, game unknown, no answer).
 pub async fn prices(appid: u32, country: &str) -> AllPrices {
-    let (itad, ggdeals) = futures::join!(super::itad::prices(appid, country), super::ggdeals::prices(appid, country));
+    // CheapShark stands in for IsThereAnyDeal when its key isn't set (only whether it's there matters here).
+    let use_cheapshark = super::vault::get("itad-key").is_none();
+    let cheap = async { if use_cheapshark { Some(super::cheapshark::prices(appid).await) } else { None } };
+    let (itad, ggdeals, cheapshark) = futures::join!(super::itad::prices(appid, country), super::ggdeals::prices(appid, country), cheap);
     let mut problems = Vec::new();
     let itad = itad.unwrap_or_else(|problem| { problems.push(problem); None });
     let ggdeals = ggdeals.unwrap_or_else(|problem| { problems.push(problem); None });
-    AllPrices { itad, ggdeals, problems }
+    let cheapshark = cheapshark.and_then(|found| found.unwrap_or_else(|problem| { problems.push(problem); None }));
+    AllPrices { itad, ggdeals, cheapshark, problems }
 }
 
 // ---- DLC ----------------------------------------------------------------------------------------

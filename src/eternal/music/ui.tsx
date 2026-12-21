@@ -1,9 +1,8 @@
-// Shared pieces of the Music tab (Core 1.4.0): focus keys, tiles, rows, shelves and the source badge.
+// Shared pieces of the Music tab (Core 1.4.0): focus keys, tiles, rows and shelves.
 // Every focusable thing carries data-cm="<key>"; CoreMusic.tsx moves between them with the D-pad and A clicks.
-import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { AsterIcon } from "../../components/AsterIcon";
 import { Img } from "../../components/Img";
-import { t } from "../../i18n";
 import { musicTimeLabel } from "../../musicPlayer";
 import type { MusicRef, MusicSource } from "./state";
 
@@ -22,21 +21,28 @@ export function useFocusProps(key: string, className = "") {
   };
 }
 
-const SOURCE_LABEL: Record<MusicSource, string> = { pc: "PC", up: "UP", yt: "YT" };
-const SOURCE_NAME: Record<MusicSource, string> = { pc: "On this PC", up: "Your YouTube Music upload", yt: "Your YouTube Music library" };
-export function SourceBadge({ source }: { source: MusicSource }) {
-  return <span className="cm-src" title={t(SOURCE_NAME[source])} aria-label={t(SOURCE_NAME[source])}>{SOURCE_LABEL[source]}</span>;
+// Core 2.0.0 (tour 1.4.0): no PC / UP / YT badges; one library is one library. `source` stays on items for
+// playback, never shown.
+
+/** 2.0.0: a tile with no artwork (or art that won't load) is its title on a tinted card, never an empty grey square. */
+const TINTS = ["#E0314A", "#3FD0E0", "#9a74e8", "#e78943", "#329d71", "#4c85f2", "#d773ab"];
+function tintOf(text: string) {
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return TINTS[Math.abs(hash) % TINTS.length];
 }
 
-export function Art({ src, round = false, icon = "music", className = "" }: { src?: string | null; round?: boolean; icon?: string; className?: string }) {
-  return <span className={`cm-art${round ? " is-round" : ""} ${className}`} aria-hidden="true">
-    <AsterIcon name={icon} />
+export function Art({ src, round = false, icon = "music", className = "", title }: { src?: string | null; round?: boolean; icon?: string; className?: string; title?: string }) {
+  const named = !!title?.trim();
+  return <span className={`cm-art${round ? " is-round" : ""}${named ? " has-title" : ""} ${className}`} aria-hidden="true"
+    style={named ? { "--cm-tint": tintOf(title!) } as CSSProperties : undefined}>
+    {named ? <span className="cm-art-title">{title}</span> : <AsterIcon name={icon} />}
     {src && <Img srcs={[src]} lazy />}
   </span>;
 }
 
 /** A square tile: artwork, a small type or source tag, title and line under it. */
-export function Tile({ id, title, subtitle, art, tag, source, round, onPress, width, pin }: {
+export function Tile({ id, title, subtitle, art, tag, round, onPress, width, pin }: {
   id: string; title: string; subtitle?: string; art?: string | null; tag?: string; source?: MusicSource; round?: boolean; onPress: () => void; width?: string; pin?: MusicRef;
 }) {
   const props = useFocusProps(id, round ? "cm-tile is-round" : "cm-tile");
@@ -44,18 +50,17 @@ export function Tile({ id, title, subtitle, art, tag, source, round, onPress, wi
   if (pin) pins.set(id, pin);
   return <button type="button" {...props} style={width ? { width } : undefined} onClick={onPress} aria-label={[title, subtitle].filter(Boolean).join(", ")}>
     <span className="cm-tile-frame">
-      <Art src={art} round={round} icon={round ? "artist" : "music"} />
+      <Art src={art} round={round} icon={round ? "artist" : "music"} title={title} />
       {tag && <span className="cm-tile-tag">{tag}</span>}
-      {source && !round && <span className="cm-tile-src"><SourceBadge source={source} /></span>}
       <span className="cm-focus-line" aria-hidden="true" />
     </span>
     <strong className="cm-ell">{title}</strong>
-    {(subtitle || (source && round)) && <small className="cm-ell">{source && round && <SourceBadge source={source} />}{subtitle}</small>}
+    {subtitle && <small className="cm-ell">{subtitle}</small>}
   </button>;
 }
 
 /** A song row: cover, title and artist, album, source, length. */
-export function SongRow({ id, title, subtitle, album, art, source, duration, trailing, onPress, dim = false, pin }: {
+export function SongRow({ id, title, subtitle, album, art, duration, trailing, onPress, dim = false, pin }: {
   id: string; title: string; subtitle?: string; album?: string; art?: string | null; source?: MusicSource; duration?: number;
   trailing?: ReactNode; onPress: () => void; dim?: boolean; pin?: MusicRef;
 }) {
@@ -66,7 +71,6 @@ export function SongRow({ id, title, subtitle, album, art, source, duration, tra
     <Art src={art} className="cm-row-art" />
     <span className="cm-row-copy"><strong className="cm-ell">{title}</strong>{subtitle && <small className="cm-ell">{subtitle}</small>}</span>
     {album !== undefined && <span className="cm-row-album cm-ell">{album}</span>}
-    {source && <SourceBadge source={source} />}
     {trailing ?? (duration ? <span className="cm-row-time">{musicTimeLabel(duration)}</span> : null)}
     <span className="cm-focus-line" aria-hidden="true" />
   </button>;

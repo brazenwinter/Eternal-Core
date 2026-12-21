@@ -1,17 +1,25 @@
-// Core's Performance widget (approved 19 Dec, PerfOpen.dc.html): CPU and GPU load, RAM and video memory,
-// and Lossless Scaling's state when it runs. Select on the widget pins a compact readout to Core's header;
-// Select again unpins it. The opened view adds the Radeon controls Aster's AMD link really offers.
+// Core's Performance widget. 2.0.0 (T15Perf, Vonn's 1.4.0 tour): the card is the overlay's live preview — the
+// game's screen with the overlay where it will sit, at its real size — one page per level (FPS only, FPS and graph,
+// FPS/CPU/GPU, Full details), turned with the right stick; the level the card is left on is the level shown over
+// the game. A, then down: Position (six spots), Look (Glass, OLED, Transparent), Colour, Lossless Scaling and
+// OptiScaler for the game in front. Select pins the overlay over the game and takes it off again. Menu opens the
+// full page with the Radeon controls Aster's AMD link really offers.
 //
-// Only figures Windows gives Core without extra tools are shown: CPU, GPU load and RAM from Aster's own
-// system monitor, video memory from Windows' counters (src-tauri/src/eternal/performance.rs). Frame rate
-// and temperatures need a driver or capture tool Core doesn't have, so they are left out, never guessed.
+// Figures come from Aster's own system monitor (CPU, GPU load, RAM), Windows' counters (video memory,
+// src-tauri/src/eternal/performance.rs) and PresentMon (frame rates, presentmon.rs). Temperatures need a driver
+// Core doesn't have, so they are left out, never guessed.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo } from "react";
-import { AsterIcon } from "../../components/AsterIcon";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LOSSLESS_ICON } from "../lossless/lossless";
 import { useLossless } from "../lossless/state";
 import { useEternal } from "../settings";
-import { LEVELS, LEVEL_NAMES, STYLES, STYLE_NAMES, setUpFps, stepOverlay, useFps, useFpsStatus, useLosslessChoice, useOptiChoice, useOverlayLook } from "../perf/state";
+import { COLOURS, COLOUR_NAMES, COLOUR_SWATCH, LEVELS, LEVEL_NAMES, POSITIONS, POSITION_NAMES, STYLES, STYLE_DETAILS, STYLE_NAMES, losslessSummary, optiSummary,
+  setOverlayLook, setUpFps, stepOverlay, useFps, useFpsStatus, useLosslessChoice, useOptiChoice, useOverlayLook, type OverlayLook } from "../perf/state";
+import { OverlayFigures, type OverlayFrame } from "../perf/Figures";
+import "../perf/overlay.css";
+import { Img } from "../../components/Img";
+import { Glyph } from "../../components/Glyph";
+import { useWidgetPager } from "./pager";
 import { LosslessMenu, OptiMenu, losslessRowText, optiRowText, useOptiState } from "../perf/menus";
 import { create } from "zustand";
 import { isTauri } from "../../api";
@@ -126,20 +134,49 @@ function losslessText(state: { running: boolean; scaling: boolean }) {
   return state.scaling ? t("Scaling") : t("Open, not scaling");
 }
 
-// ---- 1.4.0 (T13Perf): frame rate, the overlay's level and look, and the game's tools ----
+// ---- 2.0.0 (T15Perf): the card is the overlay's live preview, one page per level ----
 
 /** Which page the opened widget shows: its figures, or a row's settings for the game in front. */
 export const usePerfPanel = create<{ panel: "main" | "lossless" | "opti" }>(() => ({ panel: "main" }));
 
-function Mini({ kind }: { kind: string }) {
-  return <span className={`core-perf-mini is-${kind}`} aria-hidden="true"><i /></span>;
-}
-
 function RowChevron() {
   return <svg className="core-perf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;
 }
+const ICON = (path: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>;
+const POSITION_ICON = ICON(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="7" cy="8" r="1" fill="currentColor" /><circle cx="17" cy="8" r="1" fill="currentColor" /><circle cx="7" cy="16" r="1" fill="currentColor" /><circle cx="17" cy="16" r="1" fill="currentColor" /></>);
+const LOOK_ICON = ICON(<><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>);
+const COLOUR_ICON = ICON(<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />);
+const OPTI_ICON = ICON(<path d="M4 18 10 6l4 8 2-4 4 8" />);
 
-/** The card on the page of widgets. */
+/** The card is entered (A) and holds the focus. */
+function entered(anchor: HTMLElement | null) {
+  const card = anchor?.closest<HTMLElement>(".cc-widget");
+  return !!card && card.classList.contains("is-entered") && card.contains(card.ownerDocument.activeElement);
+}
+
+const CHOICES: Record<string, "position" | "style" | "colour"> = { "perf:position": "position", "perf:look": "style", "perf:colour": "colour" };
+const LISTS = { position: POSITIONS, style: STYLES, colour: COLOURS } as const;
+
+/** A on a choice row: the next choice, round to the first after the last. */
+function nextChoice(kind: "position" | "style" | "colour", look: OverlayLook) {
+  const list: readonly string[] = LISTS[kind];
+  const current = kind === "style" ? look.style : look[kind];
+  setOverlayLook(kind, list[(list.indexOf(current) + 1) % list.length]);
+}
+
+/** Frame times for the preview's graph, one a second while the card shows. */
+function useFrameHistory(frameMs: number | null | undefined) {
+  const [history, setHistory] = useState<number[]>([]);
+  useEffect(() => {
+    if (frameMs == null) return;
+    setHistory((list) => [...list, frameMs].slice(-60));
+  }, [frameMs]);
+  return history;
+}
+
+/** The card on the page of widgets: the game's screen with the overlay where it will sit, at its real size;
+ *  the right stick turns its pages (the four levels); A, then down: Position, Look, Colour, Lossless Scaling and
+ *  OptiScaler. L1/R1 inside step the look; Select pins the overlay over the game. */
 export function PerformancePreview({ active, priority, expand }: { active: boolean; priority: number; expand?: () => void }) {
   const feed = usePerformanceFeed(true);
   const pinned = usePerformancePinned();
@@ -153,66 +190,105 @@ export function PerformancePreview({ active, priority, expand }: { active: boole
   const opti = useOptiState(game);
   const optiChoice = useOptiChoice(game?.id);
   const setting = useFpsStatus((state) => state.setting);
+  const history = useFrameHistory(reading?.frameMs);
+  const anchor = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useWidgetPager("performance", active, (direction) => stepOverlay("level", direction));
   useInput((action, repeat) => {
-    if (repeat) return action === "lb" || action === "rb" || action === "lt" || action === "rt" ? "silent" : false;
-    if (action === "view") { togglePerformancePin(); return "silent"; }
-    if (action === "lb" || action === "rb") return stepOverlay("style", action === "lb" ? -1 : 1) ? "silent" : "edge";
-    if (action === "lt" || action === "rt") return stepOverlay("level", action === "lt" ? -1 : 1) ? "silent" : "edge";
+    if (action === "view") { if (!repeat) togglePerformancePin(); return "silent"; }
+    if (!entered(anchor.current)) return false;
+    if (action === "lb" || action === "rb") return repeat ? "silent" : stepOverlay("style", action === "lb" ? -1 : 1) ? "silent" : "edge";
+    const kind = CHOICES[(anchor.current?.ownerDocument.activeElement as HTMLElement | null)?.dataset?.ccWidgetControl ?? ""];
+    if (kind && (action === "left" || action === "right")) return stepOverlay(kind, action === "left" ? -1 : 1) ? "silent" : "edge";
     return false;
   }, priority, active);
+  // The rows sit under the preview: the card slides up to the focused one, and back to the top on leaving them.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || !active) return;
+    const page = box.ownerDocument;
+    const follow = () => {
+      const focus = page.activeElement as HTMLElement | null;
+      if (!focus || !box.contains(focus) || !focus.closest(".core-perf-rows, .core-perf-fps-setup")) { box.scrollTop = 0; return; }
+      const top = focus.offsetTop - box.offsetTop, bottom = top + focus.offsetHeight;
+      if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+      else if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 8);
+    };
+    page.addEventListener("focusin", follow);
+    follow();
+    return () => page.removeEventListener("focusin", follow);
+  }, [active]);
   if (!isTauri || (feed.failed && feed.cpu == null && feed.gpu == null)) {
     return <div className="cc-widget-state"><p>{t("Performance figures are unavailable")}</p></div>;
   }
-  const ram = feed.ram ? Math.round(100 * feed.ram.used / feed.ram.total) : null;
   const open = (panel: "lossless" | "opti") => { usePerfPanel.setState({ panel }); expand?.(); };
-  const fpsLine = reading ? <><b>{Math.round(reading.fps)}</b><span className="core-perf-unit"> fps</span></>
-    : <><b>{percent(feed.gpu)}</b><span className="core-perf-unit"> {t("GPU")}</span></>;
   const ls = losslessRowText(!!game && losslessGames.includes(game.id), lossless, losslessChoice);
   const op = optiRowText(opti.state, optiChoice);
-  const steamApp = game?.source === "steam" && game.steamAppId ? game.steamAppId : null;
-  return <div className="core-perf is-14">
-    <div className="core-perf-hero">
-      <strong>{fpsLine}</strong>
-      <span>{`CPU ${percent(feed.cpu)} · GPU ${percent(feed.gpu)}${ram != null ? ` · RAM ${ram}%` : ""}`}</span>
+  const scaling = !!game && losslessGames.includes(game.id);
+  const frame: OverlayFrame = {
+    level: look.level, style: look.style, position: look.position, colour: look.colour,
+    fps: reading?.fps, low: reading?.low, frameMs: reading?.frameMs,
+    cpu: feed.cpu, gpu: feed.gpu, ram: feed.ram ? 100 * feed.ram.used / feed.ram.total : null,
+    ramUsed: feed.ram?.used, ramTotal: feed.ram?.total, vramUsed: feed.vram?.used, vramTotal: feed.vram?.total,
+    history, lossless: scaling ? losslessSummary(losslessChoice) : null, opti: game && opti.state?.installed ? optiSummary(optiChoice) : null,
+  };
+  const levelAt = LEVELS.indexOf(look.level);
+  const art = game?.art.hero ?? [];
+  return <div className="core-perf is-20" ref={anchor}>
+    <div className="core-perf-scroll" ref={scroller}>
+      <div className={`core-perf-screen${art.length ? "" : " is-empty"}`} aria-hidden="true">
+        {art.length > 0 && <Img srcs={art} className="core-perf-screen-art" />}
+        <OverlayFigures frame={frame} />
+      </div>
+      <div className="core-perf-level">
+        <b>{t(LEVEL_NAMES[look.level])}</b>
+        <span className="core-perf-level-count">{t("{n} of {total}", { n: levelAt + 1, total: LEVELS.length })}</span>
+        <span className="core-perf-level-hint"><Glyph b="r3" />◀ ▶ {t("level")}</span>
+      </div>
+      {status && !status.ready && game && <button type="button" className="core-perf-fps-setup" data-cc-widget-control="perf:fps"
+        onClick={() => void setUpFps()}>
+        {setting ? t("Waiting for Windows…") : t("Show the frame rate: approve once")}
+      </button>}
+      <div className="core-perf-rows">
+        <span className="core-perf-rows-head"><b>{t("Under the preview")}</b><span>{t("For every level")}</span></span>
+        <button type="button" className="core-perf-row" data-cc-widget-control="perf:position" onClick={() => nextChoice("position", look)}>
+          <span className="core-perf-row-icon">{POSITION_ICON}</span>
+          <span className="core-perf-row-copy"><strong>{t("Position")}</strong><small>{t("Six spots on the screen")}</small></span>
+          <span className="core-perf-row-state">{t(POSITION_NAMES[look.position])}
+            <span className="core-perf-spots" aria-hidden="true">{POSITIONS.map((spot) => <i key={spot} className={spot === look.position ? "is-on" : ""} />)}</span></span>
+        </button>
+        <button type="button" className="core-perf-row" data-cc-widget-control="perf:look" onClick={() => nextChoice("style", look)}>
+          <span className="core-perf-row-icon">{LOOK_ICON}</span>
+          <span className="core-perf-row-copy"><strong>{t("Look")}</strong><small>{t(STYLE_DETAILS[look.style])}</small></span>
+          <span className="core-perf-row-state">{STYLES.map((style) => <span key={style} className={`core-perf-seg${style === look.style ? " is-on" : ""}`}>{t(STYLE_NAMES[style])}</span>)}</span>
+        </button>
+        <button type="button" className="core-perf-row" data-cc-widget-control="perf:colour" onClick={() => nextChoice("colour", look)}
+          aria-label={`${t("Colour")}: ${t(COLOUR_NAMES[look.colour])}`}>
+          <span className="core-perf-row-icon">{COLOUR_ICON}</span>
+          <span className="core-perf-row-copy"><strong>{t("Colour")}</strong><small>{t("For the figures")}</small></span>
+          <span className="core-perf-row-state">{COLOURS.map((colour) => <span key={colour} className={`core-perf-swatch${colour === look.colour ? " is-on" : ""}`}
+            style={{ background: COLOUR_SWATCH[colour] }} />)}</span>
+        </button>
+        <button type="button" className="core-perf-row" data-cc-widget-control="perf:lossless" disabled={!game} onClick={() => open("lossless")}>
+          <span className="core-perf-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{LOSSLESS_ICON}</svg></span>
+          <span className="core-perf-row-copy"><strong>Lossless Scaling</strong><small>{game ? ls.detail : t("Start a game to set it")}</small></span>
+          <span className="core-perf-row-state">{game ? ls.value : ""}<RowChevron /></span>
+        </button>
+        <button type="button" className="core-perf-row" data-cc-widget-control="perf:opti" disabled={!game} onClick={() => open("opti")}>
+          <span className="core-perf-row-icon">{OPTI_ICON}</span>
+          <span className="core-perf-row-copy"><strong>OptiScaler</strong><small>{game ? op.detail : t("Start a game to set it")}</small></span>
+          <span className="core-perf-row-state">{game ? op.value : ""}<RowChevron /></span>
+        </button>
+        <span className="core-perf-hint">{t(pinned ? "Select takes the overlay off the game" : "Select pins the overlay over the game")}</span>
+      </div>
     </div>
-    {status && !status.ready && game && <button type="button" className="core-perf-fps-setup" data-cc-widget-control="perf:fps"
-      onClick={() => { if (!status.approved) void setUpFps(); }}>
-      {status.approved ? t("Frame rates start after the next restart") : setting ? t("Waiting for Windows…") : t("Show the frame rate: approve once")}
-    </button>}
-    <div className="core-perf-looks">
-      <div className="core-perf-look"><span className="core-perf-look-title">{t("Overlay level")}</span>
-        <span className="core-perf-chips">{LEVELS.map((level) => <span key={level} className={`core-perf-chip${look.level === level ? " is-on" : ""}`}>
-          <Mini kind={level} />{t(LEVEL_NAMES[level])}</span>)}</span></div>
-      <div className="core-perf-look"><span className="core-perf-look-title">{t("Style")}</span>
-        <span className="core-perf-chips">{STYLES.map((style) => <span key={style} className={`core-perf-chip${look.style === style ? " is-on" : ""}`}>
-          <Mini kind={style} />{t(STYLE_NAMES[style])}</span>)}</span></div>
-    </div>
-    <div className="core-perf-rows">
-      <button type="button" className="core-perf-row" data-cc-widget-control="perf:lossless" disabled={!game} onClick={() => open("lossless")}>
-        <span className="core-perf-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{LOSSLESS_ICON}</svg></span>
-        <span className="core-perf-row-copy"><strong>Lossless Scaling</strong><small>{game ? ls.detail : t("Start a game to set it")}</small></span>
-        <span className="core-perf-row-state">{game ? ls.value : ""}<RowChevron /></span>
-      </button>
-      <button type="button" className="core-perf-row" data-cc-widget-control="perf:opti" disabled={!game} onClick={() => open("opti")}>
-        <span className="core-perf-row-icon"><AsterIcon name="graphicsCard" /></span>
-        <span className="core-perf-row-copy"><strong>OptiScaler</strong><small>{game ? op.detail : t("Start a game to set it")}</small></span>
-        <span className="core-perf-row-state">{game ? op.value : ""}<RowChevron /></span>
-      </button>
-      <button type="button" className="core-perf-row" data-cc-widget-control="perf:input" disabled={!steamApp}
-        onClick={() => { if (steamApp) void core("steam_input_open", { appid: steamApp }).catch(() => toast(t("Steam didn't open the controller layout"), "warn")); }}>
-        <span className="core-perf-row-icon"><AsterIcon name="gamepad" /></span>
-        <span className="core-perf-row-copy"><strong>{t("Controller layout")}</strong><small>{steamApp ? t("Steam Input for this game") : game ? t("For Steam games") : t("Start a game to set it")}</small></span>
-        <span className="core-perf-row-state">{steamApp ? t("Open") : ""}<RowChevron /></span>
-      </button>
-    </div>
-    <span className="core-perf-hint">{t(pinned ? "Select takes the overlay off the game" : "Select pins the overlay over the game")}</span>
   </div>;
 }
 
-/** Select's hint on the focused Performance card. */
+/** The focused Performance card's hints: the right stick turns the level, Select pins; inside, L1/R1 the look. */
 export function usePerformanceHints(focused: boolean): Hint[] {
   const pinned = usePerformancePinned();
-  return focused ? [[["lb", "rb"], "Style", true], [["lt", "rt"], "Level", true], ["view", pinned ? "Take off the game" : "Pin over game"]] : [];
+  return focused ? [["r3", "Level", true], ["view", pinned ? "Take off the game" : "Pin over game"]] : [];
 }
 
 /** The pinned readout in Core's header: CPU, GPU and RAM, and Lossless Scaling while it scales. */

@@ -1,9 +1,8 @@
 // The Music tab in Core 1.4.0 (T13Music, T13MusicLibrary, T14MusicPlayer, T14MusicSearch): tabs Home, Library
-// and Podcasts, with Search on Y. One merged library (this PC, YouTube Music uploads, YouTube Music), Speed dial,
+// and Podcasts, with Search on Y (2.0.0: on Y only, no tab). One merged library (this PC, YouTube Music uploads, YouTube Music), Speed dial,
 // podcasts. LB and RB change tab; A plays; X pins to Speed dial (on an episode: played or not); LT and RT change
 // track. Aster mode keeps Aster's own music pages (AsterMusicSources.tsx).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Glyph } from "../../components/Glyph";
 import { useHints, type Hint } from "../../components/Hints";
 import { MusicAccount } from "../../components/MusicAccount";
 import { t } from "../../i18n";
@@ -15,7 +14,6 @@ import { youtubeMusicPlayer } from "../../youtubeMusic";
 import { moveMusicFocus } from "../../views/musicProviderFocus";
 import { loadMusicCatalog } from "./catalog";
 import { MusicHome } from "./Home";
-import { SearchIcon } from "./icons";
 import { MusicLibrary, type LibraryFilter } from "./Library";
 import { MusicPodcasts, toggleEpisodePlayed } from "./Podcasts";
 import { MusicSearch } from "./Search";
@@ -26,7 +24,8 @@ import "./core-music14.css";
 
 type Tab = "home" | "library" | "podcasts" | "search";
 const TABS: [Tab, string][] = [["home", "Home"], ["library", "Library"], ["podcasts", "Podcasts"]];
-const ORDER: Tab[] = ["home", "library", "podcasts", "search"];
+// Core 2.0.0 (tour 1.4.0): Search is on Y only: no tab of its own, and LB/RB never land on it.
+const ORDER: Tab[] = ["home", "library", "podcasts"];
 
 function skip(direction: 1 | -1) {
   const local = useMusic.getState();
@@ -61,6 +60,15 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     if (!linked) setAccount(true);
   }, [signIn, linked]);
   useEffect(() => { if (linked) setAccount(false); }, [linked]);
+  // Speed dial asked for a podcast's page (2.0.0).
+  const showRequest = useCoreMusic((state) => state.show);
+  useEffect(() => {
+    if (!showRequest) return;
+    useCoreMusic.setState({ show: undefined });
+    setTab("podcasts");
+    setOpenShow(showRequest.show);
+    setFocused("");
+  }, [showRequest]);
 
   const nodes = () => Array.from(viewport.current?.querySelectorAll<HTMLElement>("[data-cm]") ?? [])
     .filter((node) => !node.matches(":disabled") && node.getAttribute("aria-disabled") !== "true");
@@ -100,7 +108,8 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
 
   useInput((action, repeat) => {
     if (action === "lb" || action === "rb") {
-      if (!repeat) go(ORDER[(ORDER.indexOf(tab) + (action === "lb" ? ORDER.length - 1 : 1)) % ORDER.length]);
+      const from = tab === "search" ? lastTab.current : tab;
+      if (!repeat) go(ORDER[(Math.max(0, ORDER.indexOf(from)) + (action === "lb" ? ORDER.length - 1 : 1)) % ORDER.length]);
       return;
     }
     if (action === "lt" || action === "rt") { if (!repeat) skip(action === "rt" ? 1 : -1); return; }
@@ -145,12 +154,8 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
   const focusContext = useMemo(() => ({ focused, focus: setFocused, pins }), [focused, pins]);
   return <main className="aster-tab-page core-music14" aria-label={t("Music")} data-tab={tab}>
     <nav className="cm-tabs" aria-label={t("Music sections")}>
-      {TABS.map(([id, label]) => <button key={id} type="button" tabIndex={-1} className={`core-pill cm-tab${tab === id ? " is-active" : ""}`}
+      {TABS.map(([id, label]) => <button key={id} type="button" tabIndex={-1} className={`core-pill cm-tab${(tab === "search" ? lastTab.current : tab) === id ? " is-active" : ""}`}
         aria-current={tab === id ? "page" : undefined} onClick={() => go(id)}>{t(label)}</button>)}
-      <button type="button" tabIndex={-1} className={`core-pill cm-tab cm-tab-search${tab === "search" ? " is-active" : ""}`}
-        aria-current={tab === "search" ? "page" : undefined} onClick={() => go("search")}>
-        <SearchIcon size={20} />{t("Search")}<span className="cm-tab-glyph" aria-hidden="true"><Glyph b="y" /></span>
-      </button>
     </nav>
     <FocusContext.Provider value={focusContext}>
       <div className="cm-scroll" ref={viewport}>

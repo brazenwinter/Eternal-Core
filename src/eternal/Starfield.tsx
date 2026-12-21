@@ -1,7 +1,10 @@
 // Core's starfield: a slow field of stars on pure black, drawn behind Aster's background art where
 // black shows (Vonn's override, docs/eternal/DESIGN.md). Based on Gemini's corrected component
 // (19 Dec 2026), with one drawing loop only, Aster's real game and video state, and Core settings.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { create } from "zustand";
+import { idleFor } from "../input";
+import { useStore } from "../store";
 import { useCinemaPlayerOpen } from "../cinemaState";
 import { useEternal } from "./settings";
 import { useAnimationsHeld, useReportVideo } from "./shell/hold";
@@ -27,6 +30,10 @@ const LAYER_RADIUS = [1.0, 1.4, 1.9] as const;
 const LAYER_ALPHA: readonly (readonly [number, number])[] = [[0.25, 0.45], [0.45, 0.7], [0.8, 1]];
 // About 30 frames a second: at 28 px a second the near stars would visibly step at 10.
 const FRAME_INTERVAL_MS = 33;
+// 2.0.0 (the 1.4.0 tour, "the animation cost is noticeable"): about 8 frames a second when nothing has moved for 30 s and
+// under the Control Center, where the drift is barely seen.
+const SLOW_FRAME_INTERVAL_MS = 125;
+const IDLE_SLOW_MS = 30_000;
 
 const CRIMSON = ["138, 33, 47", "192, 44, 65"] as const;
 
@@ -95,14 +102,18 @@ export interface StarfieldProps {
   /** The black the stars sit on (Core's OLED black, or Aster's near-black with OLED off). */
   backdrop?: string;
   className?: string;
+  /** Draw at a lower frame rate (idle, or under the Control Center). */
+  slow?: boolean;
 }
 
-export function Starfield({ enabled = true, density = "sparse", paused = false, parallaxX = 0, parallaxY = 0, backdrop = "#000000", className = "" }: StarfieldProps) {
+export function Starfield({ enabled = true, density = "sparse", paused = false, parallaxX = 0, parallaxY = 0, backdrop = "#000000", className = "", slow = false }: StarfieldProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const starsRef = useRef<Star[]>([]);
   const sizeRef = useRef({ width: 0, height: 0 });
   const parallaxRef = useRef({ x: parallaxX, y: parallaxY });
   const pausedRef = useRef(paused);
+  const slowRef = useRef(slow);
+  slowRef.current = slow;
   const reducedMotionRef = useRef(false);
   const redrawRef = useRef<(() => void) | null>(null);
   /** Starts the one drawing loop when it may run and isn't running. */
@@ -182,7 +193,7 @@ export function Starfield({ enabled = true, density = "sparse", paused = false, 
     let lastFrameDraw = 0;
     const tick = (now: number) => {
       if (pausedRef.current || reducedMotionRef.current) { rafId = 0; return; }
-      if (now - lastFrameDraw >= FRAME_INTERVAL_MS) {
+      if (now - lastFrameDraw >= (slowRef.current ? SLOW_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS)) {
         lastFrameDraw = now;
         draw(now, true);
       }
@@ -236,14 +247,37 @@ export function Starfield({ enabled = true, density = "sparse", paused = false, 
 /** The starfield as Core mounts it in Aster's background: settings, plus a pause while a game's window is in
  *  front of Core, a video plays, or the window is hidden (shell/hold.ts; 1.3.0: not merely because a tracked
  *  program runs somewhere). */
+/** 2.0.0: every CoreStarfield on screen, in mounting order. A page's own field (Achievements, Media, Activities) covers the
+ *  whole screen on an opaque page, so only the newest one draws; the ones hidden under it rest. */
+const useStarStack = create<{ ids: number[] }>(() => ({ ids: [] }));
+let nextStarId = 0;
+
+/** Nothing pressed or moved for 30 s, checked every few seconds. */
+function useIdleSlow() {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => setIdle(idleFor() > IDLE_SLOW_MS), 3000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return idle;
+}
+
 export function CoreStarfield() {
   const enabled = useEternal("starfield");
   const density = useEternal("starfieldDensity");
   useReportVideo(useCinemaPlayerOpen());
   const held = useAnimationsHeld();
   const oled = useEternal("oled");
+  const [id] = useState(() => ++nextStarId);
+  useEffect(() => {
+    useStarStack.setState((state) => ({ ids: [...state.ids, id] }));
+    return () => useStarStack.setState((state) => ({ ids: state.ids.filter((entry) => entry !== id) }));
+  }, [id]);
+  const covered = useStarStack((state) => state.ids.length > 0 && state.ids[state.ids.length - 1] !== id);
+  const underControlCenter = useStore((state) => state.overlay === "menu");
+  const idle = useIdleSlow();
   return <>
-    <Starfield enabled={enabled} density={density} paused={held} backdrop={oled ? "#000000" : "#0b0b0c"} />
+    <Starfield enabled={enabled} density={density} paused={held || covered} slow={idle || underControlCenter} backdrop={oled ? "#000000" : "#0b0b0c"} />
     <CanonSky />{/* 1.4.0: Canon Events' snow over the stars (motion/canon.tsx) */}
   </>;
 }

@@ -3,43 +3,72 @@
    from the mock-up at 1080p, 1rem = 16px). Nothing hangs over the page any more. */
 /* 1.4.0 (T13Activities): it drops down from the clock at the top right, as an extension of it, from just above
    the clock to just above the hints, 35 rem wide (560 px at 1080p). */
-.activity-panel.core-activity-panel {
-  position: fixed;
-  z-index: 60;
-  left: auto;
-  right: var(--core-activity-right, 3rem);
-  top: var(--core-activity-top, .5rem);
-  bottom: var(--core-activity-bottom, 6.25rem);
-  translate: none;
-  width: min(35rem, calc(100vw - 2 * var(--core-activity-right, 3rem)));
-  max-height: none;
-  display: flex; flex-direction: column; gap: .375rem;
-  padding: 0 .875rem .875rem;
-  box-sizing: border-box;
-  border-radius: 1.375rem;
-  transform-origin: 100% 0;
+/* Core's Activities (2.0.0, T15Activities and T15Header). The top bar takes on its glass while Activities or a notice is
+   out (.core-header-glass), and the drop pours down from under the clock in the same glass, no seam, with rounded inner
+   corners (the fillets) where it meets the bar and rounded outer corners at the foot. 35 rem wide (560 px at 1080p). */
+:root { --core-bar-glass: rgb(28 28 31 / .72); }
+.core-header-glass {
+  /* Inside the top bar's own stacking context: behind its logo, tabs and clock, above the page. */
+  position: fixed; z-index: -1; left: 0; right: 0; top: 0; height: var(--core-drop-top, var(--shell-header-height, 7rem));
+  background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  pointer-events: none;
 }
-.core-activity-panel > .activity-panel-surface {
-  transform-origin: 100% 0; background: rgb(20 20 22 / .97); border-color: rgb(244 244 241 / .14);
-  box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .7);
+.core-drop {
+  position: fixed; z-index: 60; right: var(--core-drop-right, 4.5rem); top: var(--core-drop-top, 7rem);
+  width: min(35rem, calc(100vw - 2 * var(--core-drop-right, 4.5rem)));
+  box-sizing: border-box; border-radius: 0 0 1.5rem 1.5rem;
+  background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: 0 1.875rem 3.75rem rgb(0 0 0 / .55); color: var(--ui-ink-1, #f4f4f1);
 }
-.core-activity-panel > .setup-scroll-frame { flex: 1 1 auto; min-height: 0; }
-/* The head is the clock, where the top bar's is, with a hairline under it. */
-.core-activity-panel > .core-activity-head {
-  position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  height: var(--core-activity-clock-height, 6rem); margin: 0 -.875rem; padding: 0 1.5rem;
-  border-bottom: 1px solid rgb(244 244 241 / .10);
+.core-drop-fillet {
+  position: absolute; top: 0; width: 1.5rem; height: 1.5rem; pointer-events: none;
+  background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
+.core-drop-fillet.is-left { left: -1.5rem; -webkit-mask: radial-gradient(circle at 0 100%, transparent 1.47rem, #000 1.5rem); mask: radial-gradient(circle at 0 100%, transparent 1.47rem, #000 1.5rem); }
+.core-drop-fillet.is-right { right: -1.5rem; -webkit-mask: radial-gradient(circle at 100% 100%, transparent 1.47rem, #000 1.5rem); mask: radial-gradient(circle at 100% 100%, transparent 1.47rem, #000 1.5rem); }
+.core-activity-drop { max-height: calc(100vh - var(--core-drop-top, 7rem) - var(--core-drop-bottom, 6.25rem)); display: flex; flex-direction: column; }
+.core-drop-body { display: flex; flex-direction: column; min-height: 0; padding: .875rem .875rem 1rem; }
+.core-activity-drop .setup-scroll-frame { flex: 1 1 auto; min-height: 0; }
+.section-navigation-scrim.activity-scrim.core-drop-scrim { z-index: -1; background: rgb(0 0 0 / .45); }
+.core-drop-quiet { margin: .5rem .5rem .75rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .62); }
+
+/* Rows (T15Activities): charcoal, 66 px, a kind line over the title, the time or percent at the right. */
+.core-activity-row { position: relative; min-height: 4.125rem; border-radius: .875rem; background: #0e0e10; }
+.core-activity-row .activity-art { width: 3rem; height: 3rem; border-radius: .6875rem; background: #1b1b1e; }
+.core-activity-kind { display: flex; align-items: center; gap: .5rem; font-size: .78125rem; font-weight: 700; color: rgb(244 244 241 / .56); }
+.core-activity-when { flex: none; font-size: .90625rem; font-weight: 650; color: rgb(244 244 241 / .62); font-variant-numeric: tabular-nums; white-space: nowrap; margin-inline-end: .25rem; }
+.core-activity-row.is-new { background: rgb(224 49 74 / .10); }
+.core-activity-row.is-new::before { content: ""; position: absolute; left: 0; top: .875rem; bottom: .875rem; width: .25rem; border-radius: .125rem; background: #E0314A; }
+
+/* A notice: Activities opened for one row, then folded back up (NoticeDrop.tsx). */
+.core-notice-window { position: fixed; z-index: 61; right: var(--core-drop-right, 4.5rem); top: var(--core-drop-top, 7rem);
+  width: min(35rem, calc(100vw - 2 * var(--core-drop-right, 4.5rem))); height: 7rem; overflow: hidden; pointer-events: none; }
+.core-notice-window:empty { display: none; }
+.core-notice-drop {
+  position: absolute; right: 0; top: 0; left: 0; display: flex; align-items: center; gap: .875rem;
+  height: 5.25rem; padding: 0 1.25rem 0 .875rem; overflow: visible; pointer-events: auto; box-shadow: none;
+}
+.core-notice-new { position: absolute; left: 0; top: .875rem; bottom: .875rem; width: .25rem; border-radius: .125rem; background: #E0314A; }
+.core-notice-icon { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .75rem; background: #26272b; overflow: hidden; }
+.core-notice-icon .cc-notice-icon { width: 100%; height: 100%; border-radius: 0; background: transparent; }
+.core-notice-icon .cc-notice-icon svg { width: 52%; height: 52%; }
+.core-notice-icon .cc-notice-icon img { width: 100%; height: 100%; object-fit: cover; }
+.core-notice-text { display: flex; flex-direction: column; min-width: 0; }
+.core-notice-title { display: flex; align-items: baseline; gap: .5rem; font-size: 1.1875rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-notice-count { flex: none; font-size: .875rem; font-weight: 700; color: rgb(244 244 241 / .62); }
+.core-notice-detail { margin-top: .0625rem; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-aster-mode :is(.core-header-glass, .core-drop, .core-notice-window) { display: none; }
+
 .core-activity-title { margin: 0; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .56); letter-spacing: .02em; }
 .core-activity-clock { display: inline-flex; align-items: baseline; gap: .875rem; font-size: 1.625rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .core-activity-date { color: rgb(244 244 241 / .72); font-weight: 600; }
-/* Section headings: Downloads (pinned), Updates, Notices. */
+/* Section headings: Now, Today, Earlier. */
 .core-activity-section {
   display: flex; align-items: center; justify-content: space-between; padding: .5rem .375rem .125rem;
   font-size: .8125rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgb(244 244 241 / .56);
 }
 .core-activity-section-aside { text-transform: none; letter-spacing: 0; font-weight: 600; }
-.core-activity-panel .activity-row.is-clearing { opacity: .45; transition: opacity .9s linear; }
+.core-activity-row.is-clearing { opacity: .45; transition: opacity .9s linear; }
 .core-activity-pinned { display: inline-flex; align-items: center; gap: .35rem; }
 .core-activity-pinned svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 /* Update rows: just the update icon, no label and no button prompt. */
@@ -52,7 +81,7 @@
 .core-activity-notice-art .cc-notice-icon { width: 100%; height: 100%; border-radius: 0; background: transparent; }
 .core-activity-notice-art .cc-notice-icon svg { width: 52%; height: 52%; }
 .core-activity-notice-art .cc-notice-icon img { width: 100%; height: 100%; object-fit: cover; }
-.core-activity-new { flex: none; width: .62rem; height: .62rem; margin-inline-end: .4rem; border-radius: 50%; background: var(--eternal-crimson, #E0314A); }
+.core-activity-new { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--eternal-crimson, #E0314A); }
 /* The logo itself: never lit by the pointer (as Aster's pill), the orb is the feedback. */
 .core-brand:is(:hover, :focus-visible) { outline: none; box-shadow: none; background: none; }
 

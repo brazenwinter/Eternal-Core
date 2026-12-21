@@ -30,9 +30,9 @@ import { InlineKeyboard } from "./InlineKeyboard";
 import { SetupScroll } from "./SetupScroll";
 import "./game-quick-menu.css";
 import { useLosslessProperty } from "../eternal/lossless/lossless"; // Core: Lossless Scaling per game
-import { coreArtworkDraft, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, ROM Uninstall
+import { coreArtworkDraft, coreLookRows, coreOptionOrder, CoreOptionChevron, CoreOptionsHead, CoreOptionSub, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, Uninstall; 2.0.0 the sheet
 
-type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator";
+type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator" | "core-look"; // Core 2.0.0: core-look
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void };
 const launchOptionsMaxLength = 2048;
 
@@ -148,7 +148,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const columns = useGridColumns(items, page);
   const present = useIsPresent();
   const reduced = useReducedMotion();
-  const ownSurface = present && (page === "menu" || page === "properties");
+  const ownSurface = present && (page === "menu" || page === "properties" || page === "core-look"); // Core 2.0.0: Artwork and theme
   const interactive = ownSurface && !removalOpen && !choosingExecutable && !launchKeyboard && !saving;
   const detailsPage = page === "metadata";
   const focused = page === "properties" ? propertyFocus : menuFocus;
@@ -202,6 +202,8 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
 
   const back = () => {
     if (page === "menu") return onClose();
+    if (page === "core-look") { setMenuFocus("core-look"); return setPage("menu"); } // Core 2.0.0
+    if (coreItems.sheet && (page === "artwork" || page === "theme" || page === "curtain")) return setPage("core-look"); // Core 2.0.0
     if (page === "metadata") setMetadata(undefined);
     // Emulation opens from the menu and from Properties: it goes back where it was opened.
     setPage(page === "metadata" || page === "association" ? "properties" : "menu");
@@ -332,7 +334,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       setSaving(false);
     }
   }
-  const actions: Item[] = [
+  const asterActions: Item[] = [
     ...coreItems.first, // Core: Game settings, DLC
     { id: "properties", label: t("Properties"), icon: glyph.properties, run: () => setPage("properties") },
     { id: "artwork", label: t("Artwork"), icon: glyph.artwork, run: () => setPage("artwork") },
@@ -358,6 +360,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     ...(appMenu && libraryGame ? [{ id: "remove-app", label: t("Remove"),
       icon: <path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6" />, run: () => setRemovalOpen(true) }] : []),
   ];
+  const actions = coreOptionOrder(coreItems, asterActions, () => setPage("core-look")); // Core 2.0.0: the sheet's order
   const properties: Item[] = [
     ...(libraryGame ? [{ id: "property-name", label: t("Rename"), icon: glyph.rename,
       run: () => useStore.setState({ renaming: current.id }) }] : []),
@@ -387,7 +390,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     ...(launchAvailable?.id === current.id && launchAvailable.available
       ? [{ id: "property-launch-options", run: () => setLaunchKeyboard(true) }] : []),
   ];
-  const rows = page === "properties" ? properties : actions;
+  const rows = page === "properties" ? properties : page === "core-look" ? coreLookRows(asterActions) : actions; // Core 2.0.0
   const index = Math.max(0, rows.findIndex((item) => item.id === focused));
   const launchOptionsSelected = ownSurface && rows[index]?.id === "property-launch-options";
   const shownNote = (rows.find((item) => item.id === hovered) ?? (ownSurface ? rows[index] : undefined))?.note;
@@ -449,12 +452,13 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     [t("Playtime"), playedTime(current.playtimeMinutes)],
     ...(lastSession ? [[t("Last played"), lastSession] as [string, ReactNode]] : []),
   ];
-  const title = t(page === "properties" ? "Properties" : appMenu ? "App options" : "Game options");
+  const title = t(page === "properties" ? "Properties" : page === "core-look" ? "Artwork and theme" : appMenu ? "App options" : coreItems.sheet ? "Options" : "Game options"); // Core 2.0.0
   const content = <SetupScroll label={title} className="game-menu-content" frameClassName="is-panel-list game-menu-scroll" viewportRef={list}>
       <div className={`game-menu-layout ${page === "properties" ? "is-properties" : ""}`} data-game-menu-view={page} tabIndex={-1} ref={body}>
         {page === "properties" && <dl className="game-menu-facts">{facts.map(([key, value]) => (
           <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
         ))}</dl>}
+        {page === "menu" && coreItems.sheet && <CoreOptionsHead game={current} />}{/* Core 2.0.0: the full time to beat */}
         <div className="game-menu-items" ref={items}>
           {rows.map((item, i) => {
             if (item.id === "property-launch-options") return <div className="game-launch-options-control" key={item.id}>
@@ -488,7 +492,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
               className={`setting${toggle ? " game-property-toggle" : ""}${i === index ? " is-focused" : ""}`} onFocus={() => setFocused(item.id)}
               onClick={() => { setFocused(item.id); item.run(); }}>
               <span className="game-menu-mark"><MenuIcon>{item.icon}</MenuIcon></span>
-              <span className="setting-label">{item.label}</span>
+              <span className="setting-label">{item.label}<CoreOptionSub item={item} /></span><CoreOptionChevron item={item} />{/* Core 2.0.0 */}
               {toggle && <span aria-hidden="true" className={`switch${item.checked ? " on" : ""}`}><span /></span>}
             </button>;
           })}
@@ -510,7 +514,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
         onDone={(path) => { void changeExecutable(path); }} />}</AnimatePresence>
     </SetupScroll>;
   if (page === "properties") return <GameWorkspace game={current} title={title} hero className="game-workspace-quick game-menu">{content}</GameWorkspace>;
-  return <motion.div className="game-menu-overlay" {...backdropDismiss(back)} inert={!present}
+  return <motion.div className="game-menu-overlay" data-core-sheet={coreItems.sheet || undefined} {...backdropDismiss(back)} inert={!present}
     initial={false} animate={{ opacity: 1 }}
     exit={{ opacity: 0, transition: { duration: reduced ? 0 : .2, ease: "easeIn" } }}>
     <motion.section className={`game-menu-popover${appMenu ? " is-app-menu" : ""}`} role="dialog" aria-modal={present || undefined} aria-label={title}

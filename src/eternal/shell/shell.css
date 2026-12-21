@@ -78,3 +78,8 @@
   background: transparent; /* 1.4.0: the boot (motion/boot.tsx) brings its own black and lets Home show as the orb flies */
   pointer-events: none;
 }
+
+/* 2.0.0 (the 1.4.0 tour, board T15Library): the Library's and Emulation's tabs follow the same Show tab names setting as
+   Orbit. Off, every tab that has an icon shows only its icon, except the one you're on; moving with L1/R1, the tab you land
+   on opens out (FilterRibbon's own movement carries the change). On, every tab keeps its name, as before. */
+:root.core-tab-names-off:not(.core-aster-mode) .app:is(.view-library, .view-emulation) .section-ribbon-outlet .filter-rail button.filter[data-core-icon]:not(.is-active) > [data-section-label] { display: none; }

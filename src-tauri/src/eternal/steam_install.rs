@@ -39,11 +39,14 @@ fn install_expression(appid: u32) -> String {
             const downloads = globalThis.SteamClient?.Downloads;
             if (['OpenInstallWizard', 'RegisterForShowInstallWizard', 'ContinueInstall'].some((name) => typeof installs?.[name] !== 'function')
                 || typeof downloads?.RegisterForDownloadItems !== 'function') return {{ state: 'unsupported' }};
-            let info, listed = false;
+            let info, listed = false, ahead = -1;
             const wizard = installs.RegisterForShowInstallWizard((value) => {{ info = value; }});
             const items = downloads.RegisterForDownloadItems((_, lists) => {{
                 const device = (Array.isArray(lists) ? lists : []).find((list) => String(list?.remote_client_id) === '0');
-                listed = (Array.isArray(device?.item_data) ? device.item_data : []).some((entry) => entry?.appid === {appid});
+                const queue = Array.isArray(device?.item_data) ? device.item_data : [];
+                listed = queue.some((entry) => entry?.appid === {appid});
+                const at = queue.findIndex((entry) => entry?.appid === {appid});
+                ahead = at >= 0 ? at : queue.length;
             }});
             const pause = (ms) => new Promise((done) => setTimeout(done, ms));
             try {{
@@ -60,7 +63,7 @@ fn install_expression(appid: u32) -> String {
                     await pause(150);
                 }}
                 // Core 1.4.0: slow is not a step of the player's: Core checks Steam's Downloads list a while longer.
-                return {{ state: listed ? 'started' : 'slow', step: Number(info?.eInstallState) }};
+                return {{ state: listed ? 'started' : 'slow', step: Number(info?.eInstallState), ahead }};
             }} finally {{
                 try {{ wizard?.unregister?.(); items?.unregister?.(); }} catch {{}}
             }}
@@ -153,11 +156,59 @@ fn manifest_started(appid: u32) -> bool {
         .is_some_and(|manifest| manifest.transfer_phase().is_some())
 }
 
+/// Core 2.0.0: Steam is making room on the disk for the game (its manifest's preallocating bit).
+#[cfg(windows)]
+fn manifest_preallocating(appid: u32) -> bool {
+    const PREALLOCATING: u32 = 524_288;
+    crate::library::steam::manifest_path(appid).as_deref().and_then(crate::library::steam::read_manifest)
+        .is_some_and(|manifest| manifest.flags & PREALLOCATING != 0)
+}
+
+/// Core 2.0.0: one step of a Steam download Core started, for the Library's row and the game page
+/// (`core-steam-install`). starting, disk, queued (with how many are ahead), needs_you, started, gave_up, and the
+/// endings off, unreachable, unsupported, failed.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub id: String,
+    pub phase: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+fn say(app: &tauri::AppHandle, id: &str, phase: &'static str, ahead: Option<u32>, detail: Option<String>) {
+    use tauri::Emitter;
+    let _ = app.emit("core-steam-install", Step { id: id.to_owned(), phase, ahead, detail });
+}
+
+/// Core 2.0.0 ("Waiting for Steam is unacceptable", 1.4.0 tour): starts the download in its own task and returns at
+/// once. The row stays in the Library and follows each step as Core's own words (`core-steam-install`).
+pub fn begin(app: &tauri::AppHandle, id: &str, name: &str) -> &'static str {
+    if !id.strip_prefix("steam:").and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n > 0) { return "failed"; }
+    if !super::steam_tools::state().remote_control { return "off"; }
+    let (app, id, name) = (app.clone(), id.to_owned(), name.to_owned());
+    tauri::async_runtime::spawn(async move {
+        say(&app, &id, "starting", None, None);
+        let outcome = install_with(&app, &id, &name, true).await;
+        // started and queued/needs_you report their own steps as they go; the rest end the row.
+        if !matches!(outcome.state, "started" | "queued" | "needs_you") {
+            say(&app, &id, outcome.state, None, outcome.detail.clone());
+        }
+    });
+    "accepted"
+}
+
 /// Starts the download of a Steam game that isn't installed, out of sight. Never opens Steam's window
 /// unless a step is the player's own.
 #[cfg(windows)]
-pub async fn install(app: &tauri::AppHandle, id: &str, name: &str) -> Outcome {
+pub async fn install(app: &tauri::AppHandle, id: &str, name: &str) -> Outcome { install_with(app, id, name, false).await }
+
+#[cfg(windows)]
+async fn install_with(app: &tauri::AppHandle, id: &str, name: &str, steps: bool) -> Outcome {
     use std::time::Duration;
+    let step = |phase: &'static str, ahead: Option<u32>| if steps { say(app, id, phase, ahead, None) };
     let Some(appid) = id.strip_prefix("steam:").and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 0) else {
         return Outcome { state: "failed", detail: Some("Not a Steam game".into()) };
     };
@@ -172,29 +223,39 @@ pub async fn install(app: &tauri::AppHandle, id: &str, name: &str) -> Outcome {
     };
     let answer = tokio::time::timeout(Duration::from_secs(30), ask).await.ok().flatten();
     let state = answer.as_ref().and_then(|value| value["state"].as_str()).unwrap_or("unreachable");
+    let ahead = answer.as_ref().and_then(|value| value["ahead"].as_i64()).filter(|n| *n >= 0).map(|n| n as u32);
     let outcome = match state {
         "started" => {
             hidden.stop();
             // Steam writes the game's record as it creates the app; Aster's follower reads it from there.
             let mut waited = 0;
+            let mut disk = false;
             while !manifest_started(appid) && waited < 60 {
+                if !disk && manifest_preallocating(appid) { disk = true; step("disk", None); }
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 waited += 1;
             }
             match manifest_started(appid).then(|| crate::steam_install::start(app, id, false)) {
-                Some(Ok(())) => Outcome::of("started"),
+                Some(Ok(())) => { step("started", None); Outcome::of("started") }
                 Some(Err(error)) => {
                     crate::log::warn(&format!("steam install {id}: couldn't follow the download: {error}"));
+                    step("queued", ahead);
+                    follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60), steps);
                     Outcome::of("queued")
                 }
-                None => Outcome::of("queued"),
+                None => {
+                    step("queued", ahead);
+                    follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60), steps);
+                    Outcome::of("queued")
+                }
             }
         }
         "needs_you" => {
             // Steam's small dialog is the player's to answer; once Steam lists the download, Core follows it in
             // Activities without opening anything else (1.4.0: never Aster's install, which brought Steam up).
             hidden.show();
-            follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60));
+            step("needs_you", None);
+            follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60), steps);
             Outcome::of("needs_you")
         }
         "failed" => {
@@ -206,20 +267,24 @@ pub async fn install(app: &tauri::AppHandle, id: &str, name: &str) -> Outcome {
         "unsupported" => { hidden.stop(); Outcome::of("unsupported") }
         // 1.4.0: a slow answer (or none in time) counts as queued, never as a reason to show Steam's window: Core
         // keeps the wizard out of sight and checks Steam's Downloads list for up to two minutes, then follows it.
+        // 2.0.0: the row says so meanwhile (Queued in Steam), and stays.
         _ => {
+            step("queued", ahead);
             let keep = window::Hidden::watch(name.to_owned(), Duration::from_secs(120));
             hidden.stop();
             let mut waited = 0;
+            let mut disk = false;
             while !manifest_started(appid) && waited < 480 {
+                if !disk && manifest_preallocating(appid) { disk = true; step("disk", None); }
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 waited += 1;
             }
             keep.stop();
             match manifest_started(appid).then(|| crate::steam_install::start(app, id, false)) {
-                Some(Ok(())) => Outcome::of("started"),
+                Some(Ok(())) => { step("started", None); Outcome::of("started") }
                 _ => {
                     crate::log::info(&format!("steam install {id}: slow, left in Steam's hands as queued"));
-                    follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60));
+                    follow_when_listed(app.clone(), id.to_owned(), appid, Duration::from_secs(10 * 60), steps);
                     Outcome::of("queued")
                 }
             }
@@ -229,25 +294,33 @@ pub async fn install(app: &tauri::AppHandle, id: &str, name: &str) -> Outcome {
     outcome
 }
 
-/// Follows a download in Activities once Steam lists it (after the player's own step, or a slow start).
+/// Follows a download in Activities once Steam lists it (after the player's own step, or a slow start). 2.0.0: with
+/// `steps`, says "disk" and "started" as they happen, and "gave_up" if Steam never starts it in the time.
 #[cfg(windows)]
-fn follow_when_listed(app: tauri::AppHandle, id: String, appid: u32, limit: std::time::Duration) {
+fn follow_when_listed(app: tauri::AppHandle, id: String, appid: u32, limit: std::time::Duration, steps: bool) {
     tauri::async_runtime::spawn(async move {
         let end = std::time::Instant::now() + limit;
+        let mut disk = false;
         while std::time::Instant::now() < end {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if steps && !disk && manifest_preallocating(appid) { disk = true; say(&app, &id, "disk", None, None); }
             if manifest_started(appid) {
-                if let Err(error) = crate::steam_install::start(&app, &id, false) {
-                    crate::log::warn(&format!("steam install {id}: couldn't follow the download: {error}"));
+                match crate::steam_install::start(&app, &id, false) {
+                    Ok(()) => if steps { say(&app, &id, "started", None, None) },
+                    Err(error) => crate::log::warn(&format!("steam install {id}: couldn't follow the download: {error}")),
                 }
                 return;
             }
         }
+        if steps { say(&app, &id, "gave_up", None, None); }
     });
 }
 
 #[cfg(not(windows))]
 pub async fn install(_app: &tauri::AppHandle, _id: &str, _name: &str) -> Outcome { Outcome::of("unreachable") }
+
+#[cfg(not(windows))]
+async fn install_with(_app: &tauri::AppHandle, _id: &str, _name: &str, _steps: bool) -> Outcome { Outcome::of("unreachable") }
 
 #[cfg(test)]
 mod tests {

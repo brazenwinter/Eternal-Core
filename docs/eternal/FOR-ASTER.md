@@ -197,3 +197,46 @@ How to keep this list:
   remote). Core also skips 057E:0306/0330 before opening a pad.
 - **Commit:** in build/1.4-emu (Core 1.4.0). Only relevant to Aster if it wants to leave Wii Remotes to Dolphin.
 
+
+## 15. A settings save before settings load writes defaults over the real file
+- **What:** `saveSettings` (src/store.ts) spreads `get().settings!` into the patch even when settings were never loaded
+  (a second window, or a save during start-up). The backend then replaces the whole settings object with that patch and
+  retires the media it no longer names (replaced_media.rs), so one stray save wipes settings and deletes custom media.
+- **Fix:** refuse the save while settings are unloaded; let only the main window save settings; refuse a save that drops
+  most of what was there; keep `user.json.prev` and dated copies; move retired media to a 7-day bin.
+- **Commit:** Core 2.0.0 (settings-reset fix).
+
+## 16. YouTube Music playback stops for good after one bad song, and stutters on a slow line
+
+- **What's wrong:** in youtube_music.rs the auto-advance loop `continue`s forever once `Audio::failed()` is true, so one
+  song whose stream breaks leaves the player silent; `snapshot()` then answers an error on every call, so the widget
+  can't even show or skip it. youtube_music_native.rs keeps about a fifth of a second of audio (4 × 2048 frames), opens a
+  new output device for every song, and FFmpeg reads the address with no reconnect, so any network hiccup is heard.
+  Seek and Previous look the song up with yt-dlp again (ytm_prefetch/no cache), and yt-dlp runs with `--retries 0`.
+- **Fix (Core 2.0.0):** skip a failed song (up to six in a row), never error from `snapshot`; one output stream per
+  listening session with each song a segment of one source (gapless), 30 s of PCM buffered, ranged 10 MB downloads
+  with three tries, reconnect options for very long files, a stream cache keyed by song id kept for the current song,
+  probing each address before use, `--retries 1`, and stall recovery (no progress for 2.8 s: reload at the position).
+- **Where:** src-tauri/src/eternal/ytm_native.rs, ytm_prefetch.rs, and the `Player` section of youtube_music.rs.
+
+
+## 17. A website app's second window loses the controller and the way back
+- **What:** `app_return::observe` (src-tauri/src/launcher.rs) only accepts the first window of a site opened in Edge
+  (`Presented::owns_window` wants the tracked window or one it owns). When the site opens a sign-in or checkout in a
+  new top-level window of the same Edge process, the pad stops driving it and the hand-off is dropped as a "switch
+  away", so closing that window doesn't bring Aster back.
+- **Fix:** for browser hand-offs, take in a new top-level window of the tracked Edge's own process (same pid, same
+  process birth when known) and remember the earlier one; when the tracked window closes, move back to a remembered
+  window that is still up before returning to Aster.
+- **Commit:** Core 2.0.0 (build/2.0-store, src-tauri/src/eternal/edge_family.rs).
+
+
+## 18. Next episode never plays by itself, and A only opens its sources
+- **What:** in `src/views/StreamingTab.tsx` the player's `nextEpisode` closes the player and calls `selectEpisode`, so
+  "Next episode" (offered only once the file has ended, on A) lands on the next episode's source list; nothing counts
+  down and nothing plays without a second pick by hand.
+- **Fix:** near the end a Next episode card counts down (A now, B keep watching), the next episode's sources are read
+  ahead, and the source played is the same add-on and `behaviorHints.bingeGroup` first, then the same add-on's closest
+  quality, then the best of the rest; a source that errors or shows no picture in 15 s hands over to the next (four at
+  most). Unreleased episodes are never played next.
+- **Commit:** Core 2.0.0 (build/2.0-stremio, src/eternal/streams/useNextEpisode.ts, nextUp.ts, NextEpisodeCard.tsx).

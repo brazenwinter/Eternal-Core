@@ -10,8 +10,9 @@
 // page can remap its buttons for moving around Core (remap.ts).
 //
 // Only what Core can really apply is here. Left out of the preview, because neither Windows nor
-// Aster's input lets Core set them: the controller order (player numbers), the vibration strength,
-// the DualSense's adaptive triggers, microphone light, idle switch-off and player lights.
+// Aster's input lets Core set them: the microphone light, idle switch-off and player lights.
+// Core 2.0.0: the player order, vibration strength and the DualSense's trigger resistance in games come with
+// Core Control (src/eternal/control): its rows here, the rest on its page.
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { create } from "zustand";
@@ -35,6 +36,9 @@ import { amdRows, refreshAmdDriver, useAmdDriver } from "./amd";
 import { REMAPPABLE, REMAP_ACTIONS, buttonMap, changedButtons, remapKey, resetButtons, setButton } from "./remap";
 import "./devices.css";
 import { useMotionSettings } from "../motion/settingsRows";
+import { controlShowAll, driversReady, useControl, watchControl } from "../control/api"; // Core 2.0.0: Core Control
+import { padFor } from "../control/controls";
+import { openControlPage } from "../control/open";
 
 // ——— What Core knows about a controller ———
 
@@ -121,6 +125,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
     return () => { live = false; window.clearTimeout(timer); };
   }, [controllers]);
   useEffect(() => { if (active && category === "gaming") void refreshSteamTools(); }, [active, category]);
+  useEffect(() => controllers ? watchControl() : undefined, [controllers]); // Core 2.0.0: Core Control's players and drivers
   useEffect(() => { if (active && category === "system") void refreshAmdDriver(); }, [active, category]); // 1.3.0: in System
   // Subscriptions only: a change re-renders Settings, whose rows read these stores.
   useControllers((s) => s.list);
@@ -133,6 +138,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useEmulationSettings((s) => s.found); // Core 1.4.0: Settings › Emulation's found emulators and shortcuts
   useEmulationSettings((s) => s.statuses);
   useSources((s) => s.list);
+  useControl((s) => s.state);
   return { context: controllers ? <YourControllers /> : undefined };
 }
 
@@ -264,6 +270,7 @@ function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
     detail: t("Switch a controller on, or plug it in: it appears here."), run: () => setFlow("bluetooth") });
   rows.push({ kind: "button", id: "core-pad-pair", label: t("Pair a controller"), detail: t("Opens Bluetooth pairing"),
     leading: <BluetoothMark />, run: () => setFlow("bluetooth") });
+  rows.push(...coreControlRows());
   rows.push(
     { kind: "group", label: t("Buttons and feel") },
     buttonsRow(prefs),
@@ -277,6 +284,42 @@ function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
     { kind: "group", label: t("Wii Remote") },
     ...wiimoteRows(prefs),
   );
+  return rows;
+}
+
+/** Core 2.0.0, Core Control: its page, players P1 to P4 in the order you choose, and the switch that shows your
+ *  controllers to every program (Mark II spec › Players and profiles, Drivers and safety). */
+function coreControlRows(): DeviceRow[] {
+  const prefs = eternalSettings();
+  const state = useControl.getState().state;
+  const ready = driversReady(state);
+  const drivers = !state ? t("Checking…") : ready ? t("Ready · {drivers}", { drivers: ["HidHide", state.driver === "vibeshine" ? "Vibeshine's virtual pad" : "ViGEmBus"].join(" and ") })
+    : !state.hidhide && !state.driver ? t("Its drivers aren't installed yet: run Core setup again") : !state.hidhide ? t("HidHide isn't installed: run Core setup again") : t("The virtual pad driver isn't installed: run Core setup again");
+  const rows: DeviceRow[] = [
+    { kind: "group", label: t("Core Control") },
+    { kind: "button", id: "core-control-open", label: t("Core Control"), detail: drivers,
+      description: t("Remap buttons, tune sticks and triggers, set rumble and turbo, per game and per controller. Games get one Xbox pad per player while your real controllers stay hidden."),
+      run: () => openControlPage() },
+  ];
+  const pads = (state?.pads ?? []).filter((pad) => pad.kind !== "wiimote" && pad.vendor !== 0x28de).sort((a, b) => (a.player || 99) - (b.player || 99));
+  pads.slice(0, 6).forEach((pad) => {
+    rows.push({ kind: "button", id: `core-control-player-${pad.key}`, label: pad.player ? t("P{n} · {name}", { n: pad.player, name: t(padFor(pad.kind).label) }) : t(padFor(pad.kind).label),
+      detail: pad.player ? t("Player {n} in games", { n: pad.player }) : t("Waits for a free player"), run: () => {},
+      description: t("Choose which player this controller is. The others move along."),
+      choices: {
+        selected: String(pad.player || ""),
+        options: [1, 2, 3, 4].map((n) => ({ id: String(n), label: t("Player {n}", { n }) })),
+        display: pad.player ? t("P{n}", { n: pad.player }) : t("None"),
+        choose: (value) => {
+          const order = pads.map((item) => item.key).filter((key) => key !== pad.key);
+          order.splice(Math.max(0, Number(value) - 1), 0, pad.key);
+          void setEternal({ controlPlayers: order });
+        },
+      } });
+  });
+  rows.push({ kind: "toggle", id: "core-control-show-all", label: t("Show my controllers to every program"),
+    detail: prefs.controlShowAll ? t("Nothing is hidden, so Core Control games see your controllers as they are") : t("Core hides them only while a Core Control game runs"),
+    value: prefs.controlShowAll, set: (on) => { void setEternal({ controlShowAll: on }); void controlShowAll(on).catch(() => {}); } });
   return rows;
 }
 

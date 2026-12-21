@@ -16,6 +16,8 @@ import { JarvisPage, JarvisPreview } from "./jarvis";
 import { PerformancePage, PerformancePreview } from "./performance";
 import { ToolsPage, ToolsPreview } from "./tools";
 import { MediaPreview, openMedia } from "./media";
+import { ControlWidgetPreview } from "../control/ControlWidget"; // Core 2.0.0
+import { openControlPage } from "../control/open";
 import { useEffect } from "react";
 import "./core-control-center.css";
 
@@ -32,6 +34,7 @@ export function CoreWidgetPreview({ id, active, priority, expand, leave, device 
     case "club": return <ClubWidget active={active} expand={() => leave(() => openClubTab(), false)} />;
     case "achievements": return <AchievementsWidget active={active} expand={() => leave(openAchievementsPage, false)} />;
     case "media": return <MediaPreview active={active} leave={leave} priority={priority} />;
+    case "control": return <ControlWidgetPreview active={active} priority={priority} />;
   }
 }
 
@@ -46,9 +49,16 @@ function WidgetSheet({ id, back, priority, children }: { id: CoreWidgetId; back:
   </section>;
 }
 
-export function CoreWidgetPage({ id, back, leave, device, priority }: {
+export function CoreWidgetPage({ id, back, leave, device, priority, extended }: {
   id: CoreWidgetId; back: () => void; leave: Leave; device: QuickDevice; priority: number;
+  /** Core 2.0.0, Start's extended view: Media and Core Control grow their card instead of leaving for their page. */
+  extended?: boolean;
 }) {
+  if (extended && (id === "media" || id === "control")) return <div className="core-cc-extended-preview">
+    <div className="cc-widget-heading"><h2>{t(CORE_WIDGET_TITLES[id])}</h2></div>
+    {id === "media" ? <MediaPreview active leave={leave} priority={priority} />
+      : <ControlWidgetPreview active priority={priority} />}
+  </div>;
   switch (id) {
     case "performance": return <PerformancePage back={back} priority={priority} />;
     case "sound": return <SoundPage device={device} back={back} priority={priority} />;
@@ -57,11 +67,18 @@ export function CoreWidgetPage({ id, back, leave, device, priority }: {
     case "club": return <WidgetSheet id={id} back={back} priority={priority}><ClubWidget active expand={() => leave(() => openClubTab(), false)} /></WidgetSheet>;
     case "achievements": return <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false)} /></WidgetSheet>;
     case "media": return <MediaOpener back={back} leave={leave} />;
+    case "control": return <ControlOpener back={back} leave={leave} />;
   }
 }
 
-/** A (or Menu) on the Media card goes straight to the Media page. */
+/** The Media card's page is the Media page itself (hold Start). */
 function MediaOpener({ back, leave }: { back: () => void; leave: Leave }) {
   useEffect(() => { openMedia(leave); back(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+/** Core 2.0.0: the Core Control card's page is full Core Control (hold Start, or A on the card with one widget). */
+function ControlOpener({ back, leave }: { back: () => void; leave: Leave }) {
+  useEffect(() => { leave(() => openControlPage(), false); back(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

@@ -1,6 +1,10 @@
 //! Core 1.4.0: the LG TV, brought over from Core Legacy (Mark III's TvControl) and rebuilt in Rust.
 //!
-//! - Finding the TV: an SSDP search for LG's webOS second-screen service on the home network.
+//! - Finding the TV: an SSDP search for LG's webOS second-screen service on the home network, sent from every IPv4
+//!   adapter (2.0.0: a PC with several adapters only searched from Windows' default one). The address can also be
+//!   typed, and (Vonn's yes, 20 Dec) Core reads the TV's address and MAC, and nothing else, from Core Legacy's
+//!   settings (`legacy_tv`); the TV is then paired once, as for any other. Legacy's pairing file is never opened.
+//!   When nothing answers and Windows Firewall would block the replies, Settings says so (spotify_network.rs).
 //! - On: a Wake-on-LAN magic packet to the TV's MAC address (the TV needs "Turn on via Wi-Fi").
 //! - Input, power off and "what is on screen": LG's SSAP JSON messages over a websocket, wss://<tv>:3001. The TV's
 //!   certificate is self-signed, so it is pinned (its SHA-256, taken at pairing) instead of chain-checked.
@@ -99,27 +103,115 @@ fn parse_ssdp(reply: &str, sender: &str) -> Option<Found> {
     webos.then(|| Found { address: sender.to_owned(), name: name.unwrap_or_else(|| "LG TV".to_owned()) })
 }
 
-/// Looks for webOS TVs on the network for about three seconds.
+/// This PC's IPv4 addresses that can reach a home network (not loopback, not self-assigned 169.254).
+fn local_ipv4() -> Vec<std::net::Ipv4Addr> {
+    let networks = sysinfo::Networks::new_with_refreshed_list();
+    let mut found: Vec<std::net::Ipv4Addr> = networks.list().values()
+        .flat_map(|data| data.ip_networks().iter().map(|network| network.addr))
+        .filter_map(|addr| match addr { std::net::IpAddr::V4(ip) => Some(ip), _ => None })
+        .filter(|ip| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Sends the search out of the adapter that owns `socket`'s address (Windows otherwise picks one adapter for
+/// every multicast).
+#[cfg(windows)]
+fn multicast_from(socket: &std::net::UdpSocket, ip: std::net::Ipv4Addr) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{setsockopt, IPPROTO_IP, IP_MULTICAST_IF};
+    let address = u32::from_ne_bytes(ip.octets());
+    unsafe {
+        setsockopt(socket.as_raw_socket() as _, IPPROTO_IP as i32, IP_MULTICAST_IF as i32,
+            (&address as *const u32).cast(), std::mem::size_of::<u32>() as i32);
+    }
+}
+#[cfg(not(windows))]
+fn multicast_from(_socket: &std::net::UdpSocket, _ip: std::net::Ipv4Addr) {}
+
+/// Looks for webOS TVs on the network for about three seconds, from every adapter at once.
 pub fn discover() -> Vec<Found> {
-    use std::net::UdpSocket;
+    use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
     use std::time::{Duration, Instant};
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
+    let adapters = local_ipv4();
+    let mut sockets: Vec<UdpSocket> = adapters.iter().filter_map(|ip| {
+        let socket = UdpSocket::bind(SocketAddrV4::new(*ip, 0)).ok()?;
+        multicast_from(&socket, *ip);
+        Some(socket)
+    }).collect();
+    // No adapter could be named (or none bound): Windows' default, as 1.4.0 did.
+    if sockets.is_empty() { if let Ok(socket) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) { sockets.push(socket); } }
     let request = format!("M-SEARCH * HTTP/1.1\r\nHOST: {SSDP}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {SEARCH_TARGET}\r\n\r\n");
-    for _ in 0..2 { let _ = socket.send_to(request.as_bytes(), SSDP); }
+    for socket in &sockets {
+        let _ = socket.set_nonblocking(true);
+        for _ in 0..2 { let _ = socket.send_to(request.as_bytes(), SSDP); }
+    }
     let mut found: Vec<Found> = Vec::new();
     let mut buffer = [0u8; 2048];
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
-        let Ok((length, from)) = socket.recv_from(&mut buffer) else { continue };
-        let text = String::from_utf8_lossy(&buffer[..length]);
-        if let Some(tv) = parse_ssdp(&text, &from.ip().to_string()) {
-            if !found.iter().any(|known| known.address == tv.address) { found.push(tv); }
+        let mut heard = false;
+        for socket in &sockets {
+            let Ok((length, from)) = socket.recv_from(&mut buffer) else { continue };
+            heard = true;
+            let text = String::from_utf8_lossy(&buffer[..length]);
+            if let Some(tv) = parse_ssdp(&text, &from.ip().to_string()) {
+                if !found.iter().any(|known| known.address == tv.address) { found.push(tv); }
+            }
         }
+        if !heard { std::thread::sleep(Duration::from_millis(40)); }
     }
-    crate::log::info(&format!("[core] LG TV: search found {}", found.len()));
+    crate::log::info(&format!("[core] LG TV: search from {} adapter(s) found {}", sockets.len(), found.len()));
     found
 }
+
+/// What Core Legacy remembered about the TV: its address and MAC, nothing more (Vonn's yes, 20 Dec).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remembered { pub address: Option<String>, pub mac: Option<String> }
+
+/// Reads Core Legacy's settings (%APPDATA%\GamingMode\config.json) with a reader that keeps only `tv.address` and
+/// `tv.macAddress`: every other field, inside `tv` and out, is skipped as it streams past and never held. The
+/// pairing key isn't in that file; Legacy's own pairing file (tv-pairing.json) is never opened.
+pub fn legacy_tv() -> Remembered {
+    #[derive(Deserialize)]
+    struct Config { #[serde(default, alias = "Tv")] tv: Option<LegacyTv> }
+    #[derive(Deserialize)]
+    struct LegacyTv {
+        #[serde(default, alias = "Address")] address: Option<String>,
+        #[serde(default, alias = "MacAddress", rename = "macAddress")] mac: Option<String>,
+    }
+    let Some(path) = std::env::var_os("APPDATA").map(|root| std::path::PathBuf::from(root).join("GamingMode").join("config.json")) else { return Remembered::default() };
+    let Ok(file) = std::fs::File::open(&path) else { return Remembered::default() };
+    if file.metadata().map(|meta| meta.len() > 8 * 1024 * 1024).unwrap_or(true) { return Remembered::default(); }
+    let Ok(config) = serde_json::from_reader::<_, Config>(std::io::BufReader::new(file)) else {
+        crate::log::info("[core] LG TV: Core Legacy's settings couldn't be read");
+        return Remembered::default();
+    };
+    let tv = config.tv.unwrap_or(LegacyTv { address: None, mac: None });
+    let address = tv.address.map(|text| text.trim().to_owned()).filter(|text| valid_address(text));
+    let mac = tv.mac.as_deref().and_then(parse_mac).map(|mac| format_mac(&mac));
+    crate::log::info(&format!("[core] LG TV: Core Legacy remembered {}{}", if address.is_some() { "an address" } else { "no address" },
+        if mac.is_some() { " and a MAC" } else { "" }));
+    Remembered { address, mac }
+}
+
+/// An address Core will talk to: an IPv4 address (pairing and Wake-on-LAN need one).
+pub fn valid_address(text: &str) -> bool { text.trim().parse::<std::net::Ipv4Addr>().is_ok() }
+
+/// Windows Firewall would keep the TVs' answers out (Core has no rule and can't prompt). Settings then says so.
+#[cfg(windows)]
+pub fn firewall_blocks() -> bool { crate::spotify_network::needs_manual_permission() }
+#[cfg(not(windows))]
+pub fn firewall_blocks() -> bool { false }
+
+/// Opens Windows' list of apps allowed through the firewall.
+#[cfg(windows)]
+pub fn open_firewall() -> Result<(), String> { crate::spotify_network::open_allowed_apps().map_err(|error| error.to_string()) }
+#[cfg(not(windows))]
+pub fn open_firewall() -> Result<(), String> { Err("Windows only".into()) }
 
 fn parse_mac(text: &str) -> Option<[u8; 6]> {
     let hex: String = text.chars().filter(|c| c.is_ascii_hexdigit()).collect();
@@ -458,6 +550,14 @@ mod tests {
         assert_eq!(parse_mac("00:00:00:00:00:00"), None);
         assert_eq!(format_mac(&[1, 2, 3, 4, 5, 255]), "01:02:03:04:05:FF");
     }
+    #[test]
+    fn addresses() {
+        assert!(valid_address("192.168.1.40"));
+        assert!(!valid_address("http://192.168.1.40"));
+        assert!(!valid_address("192.168.1.40:3001"));
+        assert!(!valid_address(""));
+    }
+
     #[test]
     fn ssdp() {
         let reply = "HTTP/1.1 200 OK\r\nST: urn:lge-com:service:webos-second-screen:1\r\nDLNADeviceName.lge.com: LG%20C9\r\n\r\n";

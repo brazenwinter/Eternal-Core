@@ -173,6 +173,8 @@ const entries = [
   ["Artist", "Artista", "Artiste", "Künstler", "Artista", "Исполнитель"],
   ["All artists", "Tutti gli artisti", "Tous les artistes", "Alle Künstler", "Todos los artistas", "Все исполнители"],
   ["Playback queue", "Coda di riproduzione", "File d’attente", "Wiedergabewarteschlange", "Cola de reproducción", "Очередь воспроизведения"],
+  ["Queue", "Coda", "File d’attente", "Warteschlange", "Cola", "Очередь"],
+  ["Queue unavailable", "Coda non disponibile", "File d’attente indisponible", "Warteschlange nicht verfügbar", "Cola no disponible", "Очередь недоступна"],
   ["Playback controls", "Comandi di riproduzione", "Commandes de lecture", "Wiedergabesteuerung", "Controles de reproducción", "Управление воспроизведением"],
   ["Play / pause", "Riproduci / pausa", "Lecture / pause", "Wiedergabe / Pause", "Reproducir / pausar", "Воспроизведение / пауза"],
   ["Nothing is playing", "Nessun brano in riproduzione", "Aucune lecture en cours", "Keine Wiedergabe", "No hay nada en reproducción", "Нет воспроизведения"],

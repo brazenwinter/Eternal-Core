@@ -10,6 +10,7 @@ import { useStore, toast } from "../../store";
 import { t } from "../../i18n";
 import { youtubeLibraryPaths, youtubeMusicBrowse, youtubeMusicOpen, type YouTubeMusicItem } from "../../youtubeMusic";
 import { rememberPlayed, type MusicKind, type MusicRef, type MusicSource } from "./state";
+import { youTubeStation } from "./ytm";
 
 export type MusicEntry = MusicRef & {
   duration?: number;
@@ -129,6 +130,12 @@ export async function playEntry(entry: MusicEntry | MusicRef, list: (MusicEntry 
       const tracks = full.tracks ?? tracksFor(entry.paths ?? []);
       if (!tracks.length) { toast(t("Those files aren't in the library any more"), "warn"); return; }
       startTrack(tracks, Math.min(full.start ?? 0, tracks.length - 1));
+    } else if (entry.kind === "station" && entry.path && /[?&]list=RD/.test(entry.path)) {
+      // Core 2.0.0: a mix or radio plays as YouTube Music's Up next from its list.
+      const url = new URL(entry.path, "https://music.youtube.com");
+      const station = await youTubeStation(url.searchParams.get("list")!, url.searchParams.get("v"));
+      if (!station.tracks.length) { toast(t("Nothing to play there yet"), "info"); return; }
+      await youtubeMusicOpen(station.tracks[0].path, station.tracks);
     } else if (entry.kind === "song" && entry.path) {
       const queue = list.filter((item) => item.source !== "pc" && item.kind === "song" && item.path)
         .map((item) => (item as MusicEntry).yt ?? asItem(item));

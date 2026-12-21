@@ -1,5 +1,8 @@
 //! Live TV in Stremio (Core 1.2.0, approved 19 Dec 2026): an M3U channel list and an XMLTV guide whose
-//! addresses Vonn enters in Core's Settings. Both addresses often carry his provider's login, so they are
+//! addresses Vonn enters in Core's Settings. Core 2.0.0: up to six providers, each with its own list and guide
+//! (secrets livetv-playlist / livetv-guide for the first, livetv-playlist-N / livetv-guide-N for the others),
+//! merged into one channel list; each channel carries its provider, and the others' keys start "pN:" so the first
+//! provider's favourites stay as they were. Both addresses often carry his provider's login, so they are
 //! kept as Core secrets in Windows' Credential Manager (vault.rs), never written to the settings, the log
 //! or an error message. The channel list stays in memory only (its stream addresses can carry the login
 //! too); the guide's programmes (titles and times, nothing secret) are cached in
@@ -19,8 +22,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
     .connect_timeout(Duration::from_secs(15)).user_agent("Core (Eternal)").build().unwrap_or_default());
 
-const PLAYLIST_SECRET: &str = "livetv-playlist";
-const GUIDE_SECRET: &str = "livetv-guide";
+/// Core 2.0.0: how many providers Settings offers.
+pub const PROVIDERS: u8 = 6;
+
+/// The secrets holding provider `n`'s list and guide addresses (1 keeps Core 1.2.0's names).
+fn secrets_of(n: u8) -> (String, String) {
+    if n <= 1 { ("livetv-playlist".into(), "livetv-guide".into()) }
+    else { (format!("livetv-playlist-{n}"), format!("livetv-guide-{n}")) }
+}
 // Errors say what failed in plain words; reqwest's own errors would print the address (and its login).
 const PLAYLIST_UNREACHABLE: &str = "Couldn't read your channel list";
 const GUIDE_UNREACHABLE: &str = "Couldn't read your TV guide";
@@ -44,6 +53,15 @@ pub struct Status {
     pub guide_error: Option<String>,
     pub channels: Vec<Channel>,
     pub error: Option<String>,
+    /// Core 2.0.0: providers whose list couldn't be read (the others still show), by number.
+    pub provider_errors: Vec<ProviderError>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderError {
+    pub provider: u8,
+    pub error: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -82,17 +100,62 @@ async fn fetch(url: reqwest::Url, limit: usize, failure: &'static str) -> Result
     Ok(body)
 }
 
+/// One provider's channels, tagged and (after the first) with their keys kept apart.
+async fn provider_channels(n: u8) -> Result<Option<Vec<Channel>>, String> {
+    let (playlist, _) = secrets_of(n);
+    if super::vault::get(&playlist).is_none() { return Ok(None); }
+    let url = address(&playlist).ok_or(PLAYLIST_UNREACHABLE)?;
+    let bytes = fetch(url, PLAYLIST_LIMIT, PLAYLIST_UNREACHABLE).await?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut list = parse::m3u(&text);
+    if list.is_empty() { return Err("That channel list has no channels Core can play".into()); }
+    for channel in &mut list {
+        channel.provider = n;
+        if n > 1 { channel.key = format!("p{n}:{}", channel.key); }
+    }
+    Ok(Some(list))
+}
+
+/// Every provider's channels in one list, in provider order. Numbers stay as the first provider writes them; the
+/// others carry on after the highest number so far, in their own order.
+fn merge(lists: Vec<Vec<Channel>>) -> Vec<Channel> {
+    let mut out: Vec<Channel> = Vec::new();
+    for (index, mut list) in lists.into_iter().enumerate() {
+        if index > 0 {
+            let base = out.iter().map(|channel| channel.number).max().unwrap_or(0);
+            list.sort_by_key(|channel| channel.number);
+            for (at, channel) in list.iter_mut().enumerate() { channel.number = base + at as u32 + 1; }
+        }
+        out.extend(list);
+        if out.len() >= 40_000 { out.truncate(40_000); break; }
+    }
+    out
+}
+
+static PROVIDER_ERRORS: LazyLock<Mutex<Vec<ProviderError>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
 async fn channels(refresh: bool) -> Result<Vec<Channel>, String> {
     if !refresh {
         let cached = CHANNELS.lock().ok().and_then(|cached| cached.as_ref()
             .filter(|(at, _)| at.elapsed() < PLAYLIST_FRESH).map(|(_, list)| list.clone()));
         if let Some(list) = cached { return Ok(list); }
     }
-    let url = address(PLAYLIST_SECRET).ok_or("Add your channel list in Settings first")?;
-    let bytes = fetch(url, PLAYLIST_LIMIT, PLAYLIST_UNREACHABLE).await?;
-    let text = String::from_utf8_lossy(&bytes);
-    let list = parse::m3u(&text);
-    if list.is_empty() { return Err("Your channel list has no channels Core can play".into()); }
+    let found = futures::future::join_all((1..=PROVIDERS).map(provider_channels)).await;
+    let mut lists = Vec::new();
+    let mut errors = Vec::new();
+    for (index, result) in found.into_iter().enumerate() {
+        match result {
+            Ok(Some(list)) => lists.push(list),
+            Ok(None) => {}
+            Err(error) => errors.push(ProviderError { provider: index as u8 + 1, error }),
+        }
+    }
+    if let Ok(mut slot) = PROVIDER_ERRORS.lock() { *slot = errors.clone(); }
+    if lists.is_empty() {
+        let first = errors.first().map(|e| e.error.clone()).unwrap_or_else(|| "Add your channel list in Settings first".into());
+        return Err(if errors.len() > 1 { PLAYLIST_UNREACHABLE.into() } else { first });
+    }
+    let list = merge(lists);
     if let Ok(mut cached) = CHANNELS.lock() { *cached = Some((Instant::now(), list.clone())); }
     Ok(list)
 }
@@ -122,8 +185,12 @@ fn read_guide(bytes: &[u8], list: &[Channel]) -> HashMap<String, Vec<Programme>>
     };
     let by_name: HashMap<String, &String> = guide.names.iter()
         .flat_map(|(id, display)| display.iter().map(move |name| (parse::name_key(name), id))).collect();
+    let events = event_channels(list);
     let mut out = HashMap::new();
     for channel in list {
+        // Core 2.0.0: an event channel's shared guide entry is the service's, not this game's (the Sports view reads
+        // the game from the channel's name, sports.ts).
+        if events.contains(&channel.key) { continue; }
         let id = channel.tvg_id.as_ref().map(|id| id.to_ascii_lowercase()).filter(|id| guide.programmes.contains_key(id))
             .or_else(|| [channel.tvg_name.as_ref(), Some(&channel.name)].into_iter().flatten()
                 .find_map(|name| by_name.get(&parse::name_key(name)).map(|id| (*id).clone())));
@@ -132,14 +199,63 @@ fn read_guide(bytes: &[u8], list: &[Channel]) -> HashMap<String, Vec<Programme>>
     out
 }
 
+/// Core 2.0.0 (1.4.0 tour: "Sports opened the wrong stream"): the event part of a channel name, when it names a game
+/// ("ESPN+ 07: Celtics vs Knicks", "NBA 03 | Lakers @ Suns"): the text after the last ':' or '|', when it has two sides.
+pub fn event_name(name: &str) -> Option<String> {
+    // A ':' between digits is a time ("7:30"), not the end of a prefix.
+    let chars: Vec<(usize, char)> = name.char_indices().collect();
+    let cut = chars.iter().enumerate().rev().find(|(at, (_, ch))| *ch == '|' || (*ch == ':' && !(
+        *at > 0 && chars[at - 1].1.is_ascii_digit() && chars.get(at + 1).is_some_and(|(_, next)| next.is_ascii_digit()))))
+        .map(|(_, (byte, ch))| byte + ch.len_utf8()).unwrap_or(0);
+    let part = name[cut..].trim();
+    let lower = format!(" {} ", part.to_lowercase());
+    let sides = [" vs ", " vs. ", " v ", " v. ", " @ ", " at ", " versus "].iter().any(|join| {
+        lower.find(join).is_some_and(|at| at > 1 && at + join.len() < lower.len() - 1)
+    });
+    (sides && part.len() <= 120).then(|| part.to_string())
+}
+
+/// Channels that share one tvg-id with others but each carry their own event in the name: their shared guide entry
+/// isn't theirs. Two copies of one channel (HD and SD) aren't events.
+fn event_channels(list: &[Channel]) -> std::collections::HashSet<String> {
+    let mut groups: HashMap<(u8, String), Vec<&Channel>> = HashMap::new();
+    for channel in list {
+        if let Some(id) = channel.tvg_id.as_ref().filter(|id| !id.trim().is_empty()) {
+            groups.entry((channel.provider, id.to_ascii_lowercase())).or_default().push(channel);
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for members in groups.values().filter(|members| members.len() >= 2) {
+        let named: Vec<(&Channel, String)> = members.iter().filter_map(|channel| event_name(&channel.name).map(|event| (*channel, event.to_lowercase()))).collect();
+        let distinct: std::collections::HashSet<&String> = named.iter().map(|(_, event)| event).collect();
+        if distinct.len() >= 2 { out.extend(named.into_iter().map(|(channel, _)| channel.key.clone())); }
+    }
+    out
+}
+
 /// Reads the guide again in the background, unless it's being read already.
 fn refresh_guide(list: Vec<Channel>) {
     if GUIDE_BUSY.swap(true, Ordering::SeqCst) { return; }
     tauri::async_runtime::spawn(async move {
+        // Core 2.0.0: each provider's guide for its own channels, one after another (a guide can be large).
         let result: Result<StoredGuide, String> = async {
-            let url = address(GUIDE_SECRET).ok_or(GUIDE_UNREACHABLE)?;
-            let bytes = fetch(url, GUIDE_LIMIT, GUIDE_UNREACHABLE).await?;
-            let programmes = tauri::async_runtime::spawn_blocking(move || read_guide(&bytes, &list)).await.map_err(|_| GUIDE_UNREACHABLE)?;
+            let mut programmes = HashMap::new();
+            let mut failed = 0;
+            let mut tried = 0;
+            for n in 1..=PROVIDERS {
+                let (_, guide) = secrets_of(n);
+                if super::vault::get(&guide).is_none() { continue; }
+                let own: Vec<Channel> = list.iter().filter(|channel| channel.provider == n).cloned().collect();
+                if own.is_empty() { continue; }
+                tried += 1;
+                let read: Result<HashMap<String, Vec<Programme>>, String> = async {
+                    let url = address(&guide).ok_or(GUIDE_UNREACHABLE)?;
+                    let bytes = fetch(url, GUIDE_LIMIT, GUIDE_UNREACHABLE).await?;
+                    tauri::async_runtime::spawn_blocking(move || read_guide(&bytes, &own)).await.map_err(|_| GUIDE_UNREACHABLE.to_string())
+                }.await;
+                match read { Ok(found) => programmes.extend(found), Err(_) => failed += 1 }
+            }
+            if tried > 0 && failed == tried { return Err(GUIDE_UNREACHABLE.into()); }
             Ok(StoredGuide { fetched: now(), programmes })
         }.await;
         match result {
@@ -167,11 +283,14 @@ fn refresh_guide(list: Vec<Channel>) {
 
 /// The channels and the guide's state; reads the guide again when it's older than a few hours.
 pub async fn load(refresh: bool) -> Status {
-    let configured = super::vault::get(PLAYLIST_SECRET).is_some();
-    let guide = super::vault::get(GUIDE_SECRET).is_some();
-    let mut status = Status { configured, guide, guide_loading: false, guide_updated: None, guide_error: None, channels: Vec::new(), error: None };
+    let configured = (1..=PROVIDERS).any(|n| super::vault::get(&secrets_of(n).0).is_some());
+    let guide = (1..=PROVIDERS).any(|n| super::vault::get(&secrets_of(n).1).is_some());
+    let mut status = Status { configured, guide, guide_loading: false, guide_updated: None, guide_error: None, channels: Vec::new(), error: None,
+        provider_errors: Vec::new() };
     if !configured { return status; }
-    match channels(refresh).await {
+    let result = channels(refresh).await;
+    status.provider_errors = PROVIDER_ERRORS.lock().map(|errors| errors.clone()).unwrap_or_default();
+    match result {
         Ok(list) => status.channels = list,
         Err(error) => { status.error = Some(error); return status; }
     }
@@ -200,6 +319,7 @@ pub fn programmes(keys: &[String], from: i64, to: i64) -> HashMap<String, Vec<Pr
 /// A new channel list or guide address: what was read from the old one goes (Core's own cache file too).
 pub fn forget() {
     if let Ok(mut cached) = CHANNELS.lock() { *cached = None; }
+    if let Ok(mut errors) = PROVIDER_ERRORS.lock() { errors.clear(); }
     if let Ok(mut guide) = GUIDE.lock() { *guide = None; }
     if let Ok(mut error) = GUIDE_ERROR.lock() { *error = None; }
     if let Some(file) = cache_file() { let _ = std::fs::remove_file(file); }
@@ -270,6 +390,15 @@ pub fn find(keys: &[String], words: &[String], from: i64, to: i64) -> HashMap<St
 #[cfg(test)]
 mod tests {
     use super::fold;
+
+    #[test]
+    fn event_channels_read_their_game_from_the_name() {
+        assert_eq!(super::event_name("ESPN+ 07: Celtics vs Knicks").as_deref(), Some("Celtics vs Knicks"));
+        assert_eq!(super::event_name("NBA 03 | Lakers @ Suns").as_deref(), Some("Lakers @ Suns"));
+        assert_eq!(super::event_name("ESPN+ 07: Lakers @ Suns 10:00pm ET").as_deref(), Some("Lakers @ Suns 10:00pm ET"));
+        assert_eq!(super::event_name("ESPN HD"), None);
+        assert_eq!(super::event_name("Live at"), None);
+    }
 
     #[test]
     fn folds_guide_text() {

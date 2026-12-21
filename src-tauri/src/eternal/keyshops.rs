@@ -73,6 +73,86 @@ pub fn key_site_name(site: &str) -> String {
         .unwrap_or_else(|| site.trim().chars().take(40).collect())
 }
 
+/// Core 2.0.0: where each shop lives, for Buy's allow-list (Core opens a shop's own page only), and its search page
+/// for a game, used when Core has no direct link (gg.deals' page couldn't be read, or a link didn't land on the
+/// shop). `{q}` is the game's name, encoded. (plain name, shown name, domain, search page)
+const SHOP_HOMES: &[(&str, &str, &str, &str)] = &[
+    // The six official Steam-key shops.
+    ("humble", "Humble", "humblebundle.com", "https://www.humblebundle.com/store/search?search={q}"),
+    ("greenmangaming", "Green Man Gaming", "greenmangaming.com", "https://www.greenmangaming.com/search?query={q}"),
+    ("fanatical", "Fanatical", "fanatical.com", "https://www.fanatical.com/en/search?search={q}"),
+    ("gamesplanet", "GamesPlanet", "gamesplanet.com", "https://us.gamesplanet.com/search?query={q}"),
+    ("wingamestore", "WinGameStore", "wingamestore.com", "https://www.wingamestore.com/search/?SearchWord={q}"),
+    ("indiegala", "IndieGala", "indiegala.com", "https://www.indiegala.com/search/{q}"),
+    // Key sites (the fee table's sites).
+    ("eneba", "Eneba", "eneba.com", "https://www.eneba.com/store/all?text={q}"),
+    ("instantgaming", "Instant Gaming", "instant-gaming.com", "https://www.instant-gaming.com/en/search/?q={q}"),
+    ("yuplay", "Yuplay", "yuplay.com", "https://www.yuplay.com/"),
+    ("g2a", "G2A", "g2a.com", "https://www.g2a.com/search?query={q}"),
+    ("kinguin", "Kinguin", "kinguin.net", "https://www.kinguin.net/listing?phrase={q}"),
+    ("gamivo", "Gamivo", "gamivo.com", "https://www.gamivo.com/search/{q}"),
+    ("k4g", "K4G", "k4g.com", "https://k4g.com/"),
+    ("cdkeys", "CDKeys", "cdkeys.com", "https://www.cdkeys.com/catalogsearch/result/?q={q}"),
+    ("hrkgame", "HRK Game", "hrkgame.com", "https://www.hrkgame.com/"),
+    ("driffle", "Driffle", "driffle.com", "https://driffle.com/search?q={q}"),
+    ("gameseal", "GameSeal", "gameseal.com", "https://gameseal.com/"),
+    ("mmoga", "MMOGA", "mmoga.com", "https://www.mmoga.com/"),
+    ("gamesdeal", "GamesDeal", "gamesdeal.com", "https://www.gamesdeal.com/"),
+    ("difmark", "Difmark", "difmark.com", "https://difmark.com/"),
+    ("allyouplay", "AllYouPlay", "allyouplay.com", "https://www.allyouplay.com/"),
+    ("2game", "2Game", "2game.com", "https://2game.com/"),
+];
+
+/// The key site Buy sends Vonn to when gg.deals names no site (its page couldn't be read): no fees in Core's table.
+pub const DEFAULT_KEY_SITE: &str = "Instant Gaming";
+
+fn home_of(shop: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    let name = plain(shop);
+    if name.is_empty() { return None; }
+    SHOP_HOMES.iter().find(|(key, ..)| name.starts_with(key))
+}
+
+/// Whether an address is the named shop's own https page: its domain or a subdomain of it. A key site Core's table
+/// doesn't list counts when the address's site name is the shop's name ("GamersGate" → gamersgate.com).
+pub fn shop_page(url: &str, shop: &str) -> bool {
+    let Ok(url) = tauri::Url::parse(url) else { return false };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() { return false; }
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { return false };
+    // Never the price services themselves.
+    if ["gg.deals", "isthereanydeal.com", "itad.link", "cheapshark.com"].iter().any(|own| host == *own || host.ends_with(&format!(".{own}"))) { return false; }
+    match home_of(shop) {
+        Some((_, _, domain, _)) => host == *domain || host.ends_with(&format!(".{domain}")),
+        None => {
+            let wanted = plain(shop);
+            let labels: Vec<&str> = host.split('.').collect();
+            wanted.len() >= 4 && labels.len() >= 2 && plain(labels[labels.len() - 2]) == wanted
+        }
+    }
+}
+
+/// The shop's search page for a game (or its home page when Core has no search address for it, or no name).
+pub fn shop_search(shop: &str, title: Option<&str>) -> Option<String> {
+    let (_, _, domain, search) = home_of(shop)?;
+    let title: String = title.unwrap_or_default().replace(['\u{2122}', '\u{00AE}', '\u{00A9}'], "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let title: String = title.chars().take(80).collect();
+    let url = if !search.contains("{q}") { search.to_string() } else if title.is_empty() { format!("https://www.{domain}/") }
+        else { search.replace("{q}", &urlencoding(&title, search.contains("/{q}"))) };
+    shop_page(&url, shop).then_some(url)
+}
+
+/// Percent-encodes a search term (spaces as %20 in a path, + in a query).
+fn urlencoding(text: &str, in_path: bool) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b' ' if !in_path => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 fn round(value: f64) -> f64 { (value * 100.0).round() / 100.0 }
 
 /// A price as a number, from a shop's text ("$7.49", "7,49€", "1.299,00 ₽", "¥ 1,980", "~$19.86").
@@ -137,5 +217,21 @@ mod tests {
         assert_eq!(like("$19.86", 21.7), "$21.70");
         assert_eq!(like("19,86 €", 21.7), "21,70 €");
         assert_eq!(like("~$1.00", 2.5), "$2.50");
+    }
+
+    #[test]
+    fn shop_pages_are_allow_listed() {
+        assert!(shop_page("https://www.humblebundle.com/store/portal-2", "Humble"));
+        assert!(shop_page("https://us.gamesplanet.com/game/x", "GamesPlanet"));
+        assert!(!shop_page("https://www.humblebundle.com.evil.example/", "Humble"));
+        assert!(!shop_page("http://www.humblebundle.com/", "Humble"));
+        assert!(!shop_page("https://www.fanatical.com/", "Humble"));
+        assert!(!shop_page("https://gg.deals/redirect/1/", "Eneba"));
+        assert!(shop_page("https://www.gamersgate.com/product/x/", "GamersGate"));
+        assert!(!shop_page("https://gamersgate.evil.example/", "GamersGate"));
+        assert_eq!(shop_search("Green Man Gaming", Some("Portal 2")).as_deref(), Some("https://www.greenmangaming.com/search?query=Portal+2"));
+        assert_eq!(shop_search("IndieGala", Some("A & B")).as_deref(), Some("https://www.indiegala.com/search/A%20%26%20B"));
+        assert_eq!(shop_search("Yuplay", Some("x")).as_deref(), Some("https://www.yuplay.com/"));
+        assert_eq!(shop_search("Unknown Shop", Some("x")), None);
     }
 }

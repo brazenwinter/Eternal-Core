@@ -21,12 +21,13 @@ import { refreshLibrary, toast, useStore } from "../../store";
 import type { Game, InstallProgress } from "../../types";
 import { core, refreshCoreSecrets, useCoreSecrets } from "../coreApi";
 import { eternalSettings, useEternal } from "../settings";
-import { knownArt, requestArt } from "./rommArt";
+import { knownArt, knownExtraArt, requestArt } from "./rommArt";
 import { carryPickedRommArt, onPickedRommArt, pickedRommArt } from "../game/rommArt";
 
 export type ServerGame = {
   id: number; platformId: number; console: string; name: string; fileName: string; size: number | null;
-  covers: string[]; year: string | null; summary: string | null; downloaded: boolean;
+  covers: string[]; /** 2.0.0: IGDB's screenshots RomM lists (romm.rs), the page's background until the catalog has one. */
+  backgrounds?: string[]; year: string | null; summary: string | null; downloaded: boolean;
 };
 type Install = { id: number; console: string; state: "queued" | "downloading" | "done" | "error" | "canceled";
   received: number; total: number | null; error: string | null; file: string | null };
@@ -57,9 +58,11 @@ function tileOf(game: ServerGame): Game {
   // console), IGDB's public one after it.
   const picked = pickedRommArt(game.console, game.name);
   const covers = [...(picked ? [picked] : []), ...knownArt(game.console, game.name) ?? [], ...game.covers];
+  // 2.0.0: the background and logo too, fetched at sync whether it's installed or not (rommArt.ts).
+  const { hero, logo } = knownExtraArt(game.console, game.name);
   return {
     id: PREFIX + game.id, source: "custom", sourceId: "romm-" + game.id, name: game.name,
-    art: { cover: covers, squareCover: covers, hero: [], logo: [], icon: [] },
+    art: { cover: covers, squareCover: covers, hero: hero.length ? hero : game.backgrounds ?? [], logo, icon: [] },
     playtimeMinutes: 0, favorite: false, hidden: false, installed: false, sizeBytes: game.size,
     emulationPlatform: game.console, releaseDate: game.year,
   };

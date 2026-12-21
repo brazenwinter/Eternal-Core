@@ -169,7 +169,7 @@ export function MusicProviderPlayer({ provider, session, focused, active, focusP
     void readQueue({ action: "jump", id, uri: item.uri }).then((next) => {
       if (queueRequest.current !== request) return;
       if (next) setQueue(next);
-      else toast(t("Playback queue unavailable"), "warn");
+      else toast(t("Queue unavailable"), "warn");
     }, () => { if (queueRequest.current === request) toast(t("Could not control playback"), "warn"); });
   }
 

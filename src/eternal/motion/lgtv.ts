@@ -3,6 +3,11 @@
 // sleeps the PC, but only while the TV is showing Core. Pairing happens once, with the prompt on the TV. The
 // pairing key never reaches this side: Rust keeps it in Windows' Credential Manager (src-tauri/src/eternal/lgtv.rs).
 // Rows in Settings › Video. Nothing happens until a TV is paired.
+//
+// 2.0.0 (Vonn's 1.4.0 tour, "LG TV cannot be found"): Core Legacy never searched, it remembered the TV. Core now
+// reads only the TV's address and MAC from Core Legacy's settings (his yes, 20 Dec; never the pairing), offers that
+// TV first, searches from every network adapter, takes a typed address, and says when Windows Firewall would keep
+// the TV's answer out.
 import { create } from "zustand";
 import { isTauri } from "../../api";
 import { t } from "../../i18n";
@@ -15,8 +20,16 @@ type Tv = NonNullable<EternalSettings["lgtv"]>;
 type Found = { address: string; name: string };
 type Outcome = { outcome: string; mac?: string; input?: string; certificate?: string };
 
-export const useLgtv = create<{ found: Found[] | null; searching: boolean; pairing: boolean; paired: boolean | null; busy: string | null }>(
-  () => ({ found: null, searching: false, pairing: false, paired: null, busy: null }));
+type Remembered = { address?: string | null; mac?: string | null };
+
+export const useLgtv = create<{ found: Found[] | null; searching: boolean; pairing: boolean; paired: boolean | null; busy: string | null;
+  /** 2.0.0: the TV Core Legacy remembered (address and MAC only). */ legacy: Remembered | null;
+  /** 2.0.0: Windows Firewall would keep the TV's answer out. */ firewall: boolean }>(
+  () => ({ found: null, searching: false, pairing: false, paired: null, busy: null, legacy: null, firewall: false }));
+
+/** Core Legacy's TV, by its address, as a search result. */
+export const LEGACY_NAME = "LG TV";
+const isIpv4 = (text: string) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(text.trim());
 
 const configured = (): Tv | null => {
   const tv = eternalSettings().lgtv;
@@ -52,6 +65,9 @@ export function lgtvWords(outcome: string): string {
 export async function refreshLgtv() {
   if (!isTauri) return;
   try { useLgtv.setState({ paired: await core<boolean>("lgtv_status") }); } catch { /* an older build */ }
+  if (!configured() && useLgtv.getState().legacy === null) {
+    try { useLgtv.setState({ legacy: await core<Remembered>("lgtv_legacy") }); } catch { useLgtv.setState({ legacy: {} }); }
+  }
 }
 
 export async function searchLgtv() {
@@ -60,6 +76,22 @@ export async function searchLgtv() {
   try { useLgtv.setState({ found: await core<Found[]>("lgtv_discover") }); }
   catch { useLgtv.setState({ found: [] }); }
   finally { useLgtv.setState({ searching: false }); }
+  // Nothing answered: say so if Windows Firewall would have kept the answers out.
+  if (!useLgtv.getState().found?.length) {
+    try { useLgtv.setState({ firewall: await core<boolean>("lgtv_firewall") }); } catch { /* unknown */ }
+  }
+}
+
+/** Windows' list of apps allowed through the firewall, to let Core's search answers in. */
+export function openFirewall() {
+  void core("lgtv_firewall_open").catch(() => toast(t("Windows didn't open the firewall settings"), "warn"));
+}
+
+/** A typed address: paired like a TV the search found. */
+export async function pairTypedAddress(text: string) {
+  const address = text.trim();
+  if (!isIpv4(address)) { toast(lgtvWords("invalid"), "warn"); return; }
+  await pairLgtv({ address, name: LEGACY_NAME });
 }
 
 /** Pairs with a TV the search found: the prompt shows on the TV and waits up to a minute for the remote. */
@@ -70,7 +102,10 @@ export async function pairLgtv(found: Found) {
   try {
     const result = await core<Outcome>("lgtv_pair", { address: found.address });
     if (result.outcome === "done") {
-      await setEternal({ lgtv: { address: found.address, name: found.name, mac: result.mac, input: result.input ?? "HDMI_2", certificate: result.certificate } });
+      // The MAC (for waking the TV) from the pairing, or Core Legacy's for the same address.
+      const legacy = useLgtv.getState().legacy;
+      const mac = result.mac ?? (legacy?.address === found.address ? legacy.mac ?? undefined : undefined);
+      await setEternal({ lgtv: { address: found.address, name: found.name, mac, input: result.input ?? "HDMI_2", certificate: result.certificate } });
       useLgtv.setState({ paired: true });
       toast(t("Paired with {tv}. Core will look after it from here.", { tv: found.name }), "good");
     } else toast(lgtvWords(result.outcome), "warn");

@@ -1,9 +1,9 @@
 // Music › Library (Core 1.4.0, T13MusicLibrary): your files, your YouTube Music uploads and your YouTube Music
-// library in one list, each with a small source badge; Uploads is just a filter. A plays; X pins to Speed dial.
+// library in one list; Uploads is just a filter. A plays; X pins to Speed dial. (2.0.0: no source badges.)
 import { useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { playEntry, refOf, useMusicCatalog, type MusicEntry } from "./catalog";
-import { Empty, Pill, Section, SongRow, SourceBadge, Tile } from "./ui";
+import { Empty, Pill, Section, SongRow, Tile } from "./ui";
 
 export type LibraryFilter = "all" | "songs" | "albums" | "artists" | "playlists" | "uploads";
 export const LIBRARY_FILTERS: [LibraryFilter, string][] = [["all", "All"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["playlists", "Playlists"], ["uploads", "Uploads"]];
@@ -16,7 +16,7 @@ function weave<T>(...lists: T[][]) {
   return out;
 }
 
-export function MusicLibrary({ filter, setFilter, linked }: { filter: LibraryFilter; setFilter: (filter: LibraryFilter) => void; linked: boolean }) {
+export function MusicLibrary({ filter, setFilter }: { filter: LibraryFilter; setFilter: (filter: LibraryFilter) => void; linked?: boolean }) {
   const { state, local, youtube } = useMusicCatalog();
   const [limit, setLimit] = useState(PAGE);
   const lists = useMemo(() => {
@@ -40,8 +40,6 @@ export function MusicLibrary({ filter, setFilter, linked }: { filter: LibraryFil
         onPress={() => { setFilter(id); setLimit(PAGE); }}>{t(label)}</Pill>)}
       <span className="cm-count">{state === "loading" ? t("Reading your music…") : `${count.toLocaleString()} ${t(count === 1 ? "item" : "items")}`}</span>
     </div>
-    <p className="cm-lede">{linked ? t("Your files, your YouTube Music uploads and your YouTube Music library, in one list.")
-      : t("Your files on this PC. Add YouTube Music on Home to bring your uploads and library in too.")}</p>
 
     {state === "ready" && !count && <Empty title={t("Nothing here yet")}>
       {t("Add a music folder in Settings › Music, or sign in to YouTube Music on Home.")}</Empty>}
@@ -54,7 +52,7 @@ export function MusicLibrary({ filter, setFilter, linked }: { filter: LibraryFil
       </div>
     </Section>}
 
-    {rows.length > 0 && <Section title={t("Songs")} note={t("Same song from two places? Both show, each with its badge.")}>
+    {rows.length > 0 && <Section title={t("Songs")}>
       <div className="cm-list cm-songs">
         {rows.map((entry) => <SongRow key={entry.key} id={`song:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
           album={entry.album ?? ""} art={entry.art} source={entry.source} duration={entry.duration} onPress={() => void playEntry(entry, rows)} pin={refOf(entry)} />)}
@@ -63,11 +61,6 @@ export function MusicLibrary({ filter, setFilter, linked }: { filter: LibraryFil
 
     {more && <div className="cm-more"><Pill id="lib:more" onPress={() => setLimit((value) => value + PAGE)}>{t("Show more")}</Pill></div>}
 
-    <div className="cm-legend" aria-hidden="true">
-      <span><SourceBadge source="pc" />{t("on this PC")}</span>
-      <span><SourceBadge source="up" />{t("your YouTube Music uploads")}</span>
-      <span><SourceBadge source="yt" />{t("your YouTube Music library")}</span>
-    </div>
   </div>;
 }
 

@@ -1,5 +1,5 @@
 import { MUSIC_TAB_ALWAYS, SPOTIFY_HIDDEN } from "./eternal/services";
-import { CORE_WIDGETS, CORE_WIDGETS_1_4 } from "./eternal/controlCenter/ids"; // Core: Core's widgets
+import { CORE_WIDGETS, CORE_WIDGETS_1_4, CORE_WIDGETS_2_0 } from "./eternal/controlCenter/ids"; // Core: Core's widgets
 
 import { addEternalTabs, placeNewEternalTabs, zoneTabs } from "./eternal/tabs";
 import type { InterfaceMusicSettings } from "./interfaceMusic";
@@ -35,11 +35,12 @@ addEternalTabs(BUILTIN_TABS); // Core: Core's own tabs (src/eternal/tabs.ts), e.
 export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord"];
 // Core: version 3 brings Core's widgets the way version 2 brought Discord: shown, at the end of the
 // order, only to a player who still has every earlier widget; anyone who chose their own set keeps it.
-export const widgetSettingsVersion = 4; // Aster: 2; Core: 3 (1.2.0), 4 (1.4.0, Media)
+export const widgetSettingsVersion = 5; // Aster: 2; Core: 3 (1.2.0), 4 (1.4.0, Media), 5 (2.0.0, Core Control)
 export function visibleWidgets(widgets?: WidgetId[], version?: number) {
   if (!widgets) return [...DEFAULT_WIDGETS, ...CORE_WIDGETS]; // Core
   if ((version ?? 0) >= widgetSettingsVersion) return widgets;
-  if ((version ?? 0) === 3) return [...new Set([...widgets, ...CORE_WIDGETS_1_4])]; // Core 1.4.0: the Media widget, once
+  if ((version ?? 0) === 4) return [...new Set([...widgets, ...CORE_WIDGETS_2_0])]; // Core 2.0.0: the Core Control widget, once
+  if ((version ?? 0) === 3) return [...new Set([...widgets, ...CORE_WIDGETS_1_4, ...CORE_WIDGETS_2_0])]; // Core 1.4.0: the Media widget, once
   const olderDefault = DEFAULT_WIDGETS.slice(0, 6).every((id) => widgets.includes(id));
   const updated = new Set(widgets);
   if ((version ?? 0) < 2) { // Core: Aster's version 2 steps, for lists saved before it

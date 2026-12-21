@@ -422,12 +422,32 @@ fn retire(state: &AppState, user: &UserData, candidates: impl IntoIterator<Item 
     let referenced = referenced_paths(user);
     for old in candidates {
         if let Some(file) = managed_file(state.dir(), &old).filter(|file| !referenced.contains(&key(file))) {
-            if let Err(error) = fs::remove_file(file) {
+            // Core 2.0.0: replaced media waits 7 days in a bin instead of being deleted at once.
+            if let Err(error) = to_media_bin(state.dir(), &file) {
                 if error.kind() != std::io::ErrorKind::NotFound {
-                    crate::log::warn("Could not remove replaced managed media");
+                    crate::log::warn("Could not set replaced managed media aside");
                 }
             }
         }
+    }
+    empty_media_bin(state.dir());
+}
+
+fn to_media_bin(root: &std::path::Path, file: &std::path::Path) -> std::io::Result<()> {
+    let bin = root.join("media-bin");
+    fs::create_dir_all(&bin)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "media".into());
+    fs::rename(file, bin.join(format!("{stamp}-{name}")))
+}
+
+/// Media set aside more than 7 days ago is removed; only files Core put in its own bin.
+fn empty_media_bin(root: &std::path::Path) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for entry in fs::read_dir(root.join("media-bin")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let stamp: u64 = name.split('-').next().and_then(|n| n.parse().ok()).unwrap_or(now);
+        if now.saturating_sub(stamp) > 7 * 86_400 { let _ = fs::remove_file(entry.path()); }
     }
 }
 

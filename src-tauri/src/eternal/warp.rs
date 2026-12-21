@@ -18,6 +18,9 @@ static SKIP_PROMPTS: AtomicBool = AtomicBool::new(false);
 /// Set from Core's settings (Warp on, Core's marks on).
 pub fn set_skip_prompts(on: bool) { SKIP_PROMPTS.store(on, Ordering::Relaxed); }
 
+/// Warp is on (the same setting: Core's frontend sends it with `warp_settings`). Read by warp_launchers.rs.
+pub(crate) fn warp_on() -> bool { SKIP_PROMPTS.load(Ordering::Relaxed) }
+
 /// How long a closing game gets to quit by itself before its processes are ended.
 pub(crate) fn close_grace(aster: Duration) -> Duration {
     if SKIP_PROMPTS.load(Ordering::Relaxed) { aster.min(Duration::from_millis(2500)) } else { aster }

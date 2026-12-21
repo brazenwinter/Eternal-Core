@@ -4,6 +4,7 @@ import { CancelIcon } from "../components/ShortcutGlyph";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants } from "motion/react";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Cover } from "../components/Cover";
+import { useCoreRailDownloads } from "../eternal/home/rail"; // Core 2.0.0
 import { backgroundSources, preloadBackground } from "../components/Background";
 import { artEdge, cancelPreloads, prepareThumbnails, Priority } from "../artLoader";
 import { DOWNLOAD, Glyph, SourceIcon, useFaceLabels } from "../components/Glyph";
@@ -163,8 +164,8 @@ export function Home({ active }: { active: boolean }) {
   const installing = useStore((s) => Object.keys(s.installs).join());
   // Games on their way open the shelf, as tiles that fill up. Once a scan finds one in the
   // library, that copy takes its place.
-  const list = useMemo(() => shelf(games, running, new Set(installing.split(",")), catalog, pins, sources, pinAdded, storeGames),
-    [games, running, installing, catalog, pins, sources, pinAdded, storeGames]);
+  const list = useCoreRailDownloads(useMemo(() => shelf(games, running, new Set(installing.split(",")), catalog, pins, sources, pinAdded, storeGames),
+    [games, running, installing, catalog, pins, sources, pinAdded, storeGames])); // Core 2.0.0: RomM and My sources downloads join the rail
   const rem = useRem();
   const reduceMotion = useReducedMotion();
   const aspects = useEmulationCoverAspects(!square && games.some((game) => !!game.emulationPlatform));
@@ -314,7 +315,7 @@ export function Home({ active }: { active: boolean }) {
         if (a === "a") return void refreshInstalledLibrary();
         return false;
       }
-      if (a === "menu" && game) return openGameMenu(game);
+      if ((a === "menu" || a === "x") && game) return openGameMenu(game); // Core 2.0.0: X is options everywhere
       if (zone === "hub") {
         if (a !== "a") setArmed(false);
         switch (a) {
@@ -365,7 +366,7 @@ export function Home({ active }: { active: boolean }) {
           ? closing
             ? [["home", "Control Center"]]
             : [["a", armed ? "Confirm" : "Close game"], ["home", "Control Center"]]
-        : [["a", "Open"], ["menu", "Game options"], ["y", "Search"], ["home", "Control Center"]],
+        : [["a", "Open"], ["x", "Game options"], ["y", "Search"], ["home", "Control Center"]],
     Layer.view,
     active,
   );

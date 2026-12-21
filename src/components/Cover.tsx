@@ -2,15 +2,16 @@ import { comingLabel } from "../eternal/store";
 import { useCoreFamily } from "../eternal/family";
 
 import { useRommInstall } from "../eternal/romm/rommLibrary";
+import { useSourceInstall } from "../eternal/home/rail";
 import { isTool } from "../eternal/utilities"; // Core: one rule for tools
-import { isRommServerGame } from "../eternal/romm/rommLibrary";
+import { CoreInstallMark } from "../eternal/game/installMark"; // Core 2.0.0: the install mark and download ring
 import { useCoreMarks } from "../eternal/shell/marks";
 import { useCoreBoxArt } from "../eternal/game/boxArt"; // Core: box art option 2
 import { memo, useRef, useState } from "react";
 import { isGame, isPassTitle, useStore } from "../store";
 import { t } from "../i18n";
 import type { Game } from "../types";
-import { placeholderHue, size as sizeText } from "../util";
+import { placeholderHue } from "../util";
 import { BAG_ICON, DOWNLOAD, SourceIcon } from "./Glyph";
 import { Img } from "./Img";
 import { artEdge, isScalableArt, thumbSrc } from "../artLoader";
@@ -141,7 +142,8 @@ export const Cover = memo(function Cover({
   searchResult?: "buy" | "download" | "ready";
 }) {
   const rommInstall = useRommInstall(game.id); // Core: a RomM download shows its bar like any install
-  const install = useStore((s) => s.installs[game.id]) ?? rommInstall;
+  const sourceInstall = useSourceInstall(game.id); // Core 2.0.0: a My sources download on Home's rail (src/eternal/home/rail.ts)
+  const install = useStore((s) => s.installs[game.id]) ?? rommInstall ?? sourceInstall;
   const pcSquare = useStore((s) => !storeArtwork && isGame(game) && s.settings?.aster?.gameCoverShape === "square");
   const search = searchResult !== undefined;
   const buy = searchResult === "buy";
@@ -167,10 +169,10 @@ export const Cover = memo(function Cover({
   const playing = running && isGame(game) && !isTool(game); // Core: tools never show as playing
   const coreMarks = useCoreMarks();
   const coreRunLine = coreMarks && playingDot && playing; // Core: Home draws the running game's line in green, no dot
-  // Core 1.4.0 (T14Install): a glass strip along the bottom of a tile that isn't installed (download glyph, size,
-  // store) in place of the round mark over the art; focused, a white "Install · size" pill under the tile.
+  // Core 2.0.0 (T15Library): just the download icon on a tile that isn't installed, its size beside it on focus, and
+  // a ring with the percent while it downloads; nothing under the tile.
   const coreInstall = coreMarks && !search && !storeArtwork && !game.installed && installMark && !install;
-  const coreSize = game.sizeBytes ? sizeText(game.sizeBytes) : "";
+  const coreDownload = coreMarks && !search && !storeArtwork && !!install; // Core 2.0.0: the ring in place of the bar
   const status = game.tags?.includes("leaving") ? "leaving" : game.tags?.includes("new") ? "new" : null;
   const showPass = onPass;
   const leavingWithPass = status === "leaving" && showPass && !bottomPassBadge;
@@ -198,7 +200,7 @@ export const Cover = memo(function Cover({
         <div className="cover-gloss" />
         <span className="core-family-edge" aria-hidden="true" />{/* Core: Mastery edge (src/eternal/family) */}
         <div className="cover-shine" />
-        {install ? (
+        {install && !coreDownload ? (
           <span className="cover-progress">
             <span style={{ width: `${install.percent}%` }} />
           </span>
@@ -212,11 +214,7 @@ export const Cover = memo(function Cover({
         ) : game.discount ? (
           <span className="cover-badge is-deal">-{game.discount}%</span>
         ) : null}
-        {coreInstall && <span className="core-install-strip" aria-label={coreSize ? t("Not installed · {size}", { size: coreSize }) : t("Not installed")}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{DOWNLOAD}</svg>
-          {coreSize && <span className="core-install-size">{coreSize}</span>}
-          <span className="core-install-store">{isRommServerGame(game) ? "RomM" : <SourceIcon source={game.source} />}</span>
-        </span>}
+        {(coreInstall || coreDownload) && <CoreInstallMark game={game} install={install} focused={!!focused} />}{/* Core 2.0.0: icon, size on focus, ring (src/eternal/game/installMark.tsx) */}
         {!coreInstall && !game.installed && installMark && !install && searchResult !== "ready" && (
           <span className="cover-install" aria-label={t(buy ? "Buy" : "Not installed")}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={buy ? 1.9 : 2} strokeLinecap="round" strokeLinejoin="round">{buy ? BAG_ICON : DOWNLOAD}</svg>
@@ -235,9 +233,6 @@ export const Cover = memo(function Cover({
         )}
       </div>
       {bottomPassBadge && !install && !playing && passBadge}
-      {coreInstall && focused && <span className="core-install-pill" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">{DOWNLOAD}</svg>
-        {coreSize ? t("Install · {size}", { size: coreSize }) : t("Install")}</span>}
       {showName && <div className="cover-name">{game.name}</div>}
     </div>
   );

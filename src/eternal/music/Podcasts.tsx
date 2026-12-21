@@ -1,7 +1,13 @@
 // Music › Podcasts (Core 1.4.0, T13MusicLibrary): shows you follow, Continue listening, new episodes with New,
 // Played and time-left marks, and the playback speed. A show opens its page (Follow, every episode). Shows are
 // found through Search (Y). X marks an episode played or not.
+// Core 2.0.0 (tour 1.4.0, "Podcasts don't show"): your YouTube Music podcasts too: the shows in your library,
+// Episodes for later and New episodes (ytm.ts), merged with the shows you follow here. YouTube Music episodes play
+// through YouTube Music's player, on their own (no radio after them).
 import { useEffect, useMemo, useState } from "react";
+import { useServiceLinks } from "../../serviceLinks";
+import { youtubeMusicOpen } from "../../youtubeMusic";
+import { loadYouTubePodcasts, useYouTubePodcasts, youTubeShow, type YtmEpisode, type YtmShowPage } from "./ytm";
 import { MusicTransportIcon } from "../../components/MusicTransportIcon";
 import { t } from "../../i18n";
 import { toast } from "../../store";
@@ -52,18 +58,29 @@ export function MusicPodcasts({ active, openShow, setOpenShow }: { active: boole
   const progress = useMusicMemory((state) => state.progress);
   const episodes = useFollowedEpisodes(shows, active && !openShow);
   const listening = Object.entries(progress).sort((a, b) => b[1].at - a[1].at).slice(0, 3);
+  const linked = useServiceLinks((links) => links.youtubeMusic);
+  const ytm = useYouTubePodcasts();
+  useEffect(() => { if (active && linked) void loadYouTubePodcasts(); }, [active, linked]);
+  const ytmShows: PodcastShow[] = linked ? ytm.shows.map((show) => ({ id: show.id, title: show.title, author: show.author, art: show.art, feed: `ytm:${show.id}` })) : [];
+  const allShows = [...ytmShows, ...shows.filter((show) => !ytmShows.some((own) => own.title === show.title))];
+  const later = linked ? ytm.later : [];
+  const fresh = linked ? ytm.fresh : [];
 
-  if (openShow) return <ShowPage show={openShow} active={active} back={() => setOpenShow(null)} />;
+  if (openShow) return openShow.feed.startsWith("ytm:")
+    ? <YouTubeShowPage show={openShow} active={active} back={() => setOpenShow(null)} />
+    : <ShowPage show={openShow} active={active} back={() => setOpenShow(null)} />;
   return <div className="cm-podcasts">
     <NowPlayingEpisode />
     <div className="cm-filters">
       <Pill id="pod:speed" onPress={() => toast(`${t("Playback speed")} ${nextSpeed()}×`, "info")}><GaugeIcon size={18} />{speed}×</Pill>
       <span className="cm-count">{t("Playback speed")}</span>
     </div>
-    {!shows.length && <Empty title={t("No shows yet")}>{t("Press Y to search for one, then follow it from its page.")}</Empty>}
-    {shows.length > 0 && <Section title={t("Shows you follow")} note={`${shows.length} ${t(shows.length === 1 ? "show" : "shows")}`}>
+    {!allShows.length && !later.length && !fresh.length && (ytm.loading
+      ? <p className="cm-muted" role="status">{t("Reading your podcasts…")}</p>
+      : <Empty title={t("No shows yet")}>{t("Press Y to search for one, then follow it from its page.")}</Empty>)}
+    {allShows.length > 0 && <Section title={t("Your shows")} note={`${allShows.length} ${t(allShows.length === 1 ? "show" : "shows")}`}>
       <div className="cm-rail cinema-rail">
-        {shows.map((show) => <Tile key={show.feed} id={`show:${show.feed}`} title={show.title} subtitle={show.author ?? undefined} art={show.art} onPress={() => setOpenShow(show)} />)}
+        {allShows.map((show) => <Tile key={show.feed} id={`show:${show.feed}`} title={show.title} subtitle={show.author ?? undefined} art={show.art} onPress={() => setOpenShow(show)} />)}
       </div>
     </Section>}
     {listening.length > 0 && <Section title={t("Continue listening")}>
@@ -73,9 +90,13 @@ export function MusicPodcasts({ active, openShow, setOpenShow }: { active: boole
           onPress={() => playEpisode({ id, title: item.title, show: item.show, art: item.art, audio: item.audio })} />)}
       </div>
     </Section>}
-    {episodes.length > 0 && <Section title={t("New episodes")}>
+    {later.length > 0 && <Section title={t("Episodes for later")} note={`${later.length}`}>
+      <div className="cm-list">{later.slice(0, 24).map((episode) => <YouTubeEpisodeRow key={`later:${episode.id}`} episode={episode} />)}</div>
+    </Section>}
+    {(fresh.length > 0 || episodes.length > 0) && <Section title={t("New episodes")}>
       <div className="cm-list">
-        {episodes.slice(0, 24).map((episode) => <EpisodeRow key={episode.show.feed + episode.id} episode={episode} />)}
+        {fresh.slice(0, 24).map((episode) => <YouTubeEpisodeRow key={`new:${episode.id}`} episode={episode} />)}
+        {episodes.slice(0, Math.max(6, 24 - fresh.length)).map((episode) => <EpisodeRow key={episode.show.feed + episode.id} episode={episode} />)}
       </div>
     </Section>}
   </div>;
@@ -86,6 +107,53 @@ function EpisodeRow({ episode }: { episode: Listed }) {
   return <SongRow id={`ep:${episode.id}`} title={episode.title} subtitle={[episode.show.title, when(episode.published), length(episode.duration)].filter(Boolean).join(" · ")}
     art={episode.art ?? episode.show.art} dim={played} trailing={<Mark episode={episode} />}
     onPress={() => playEpisode({ id: episode.id, title: episode.title, show: episode.show.title, art: episode.art ?? episode.show.art, audio: episode.audio })} />;
+}
+
+/** A YouTube Music episode: plays through YouTube Music's player, on its own. */
+export function playYouTubeEpisode(episode: YtmEpisode, showTitle?: string | null) {
+  const path = `/watch?v=${episode.id}`;
+  void youtubeMusicOpen(path, [{ id: episode.id, title: episode.title, subtitle: episode.show ?? showTitle ?? null, art: episode.art ?? null, kind: "track", path }], false)
+    .catch(() => toast(t("Could not open YouTube Music"), "warn"));
+}
+
+function YouTubeEpisodeRow({ episode, showTitle }: { episode: YtmEpisode; showTitle?: string | null }) {
+  const markedPlayed = useMusicMemory((state) => !!state.played[`ytm:${episode.id}`]);
+  const played = markedPlayed || (episode.played ?? 0) >= 95;
+  const mark = played ? <span className="cm-mark is-played"><CheckIcon size={16} />{t("Played")}</span>
+    : (episode.played ?? 0) > 0 && episode.seconds ? <span className="cm-mark"><span className="cm-bar"><i style={{ width: `${Math.round(episode.played ?? 0)}%` }} /></span>
+      {timeLeft((episode.seconds * (episode.played ?? 0)) / 100, episode.seconds)}</span>
+    : <span className="cm-mark">{length(episode.seconds)}</span>;
+  return <SongRow id={`ep:ytm:${episode.id}`} title={episode.title} subtitle={[episode.show ?? showTitle, episode.date].filter(Boolean).join(" · ")}
+    art={episode.art} dim={played} trailing={mark} onPress={() => playYouTubeEpisode(episode, showTitle)} />;
+}
+
+function YouTubeShowPage({ show, active, back }: { show: PodcastShow; active: boolean; back: () => void }) {
+  const id = show.feed.slice(4);
+  const [page, setPage] = useState<YtmShowPage | null | undefined>();
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    void youTubeShow(id).then((value) => { if (live) setPage(value); }, () => { if (live) setPage(null); });
+    return () => { live = false; };
+  }, [active, id]);
+  return <div className="cm-podcasts cm-show">
+    <header className="cm-show-head">
+      <Art src={page?.art ?? show.art} />
+      <div>
+        <h2>{page?.title || show.title}</h2>
+        {(page?.author ?? show.author) && <p className="cm-muted">{page?.author ?? show.author}</p>}
+        {page?.description && <p className="cm-show-about">{page.description}</p>}
+        <div className="cm-actions">
+          <Pill id="show:back" onPress={back}>{t("Back")}</Pill>
+        </div>
+      </div>
+    </header>
+    {page === undefined && <p className="cm-muted" role="status">{t("Reading the show's episodes…")}</p>}
+    {page === null && <Empty title={t("This show didn't answer")}>{t("YouTube Music may be busy for a moment. Try again later.")}</Empty>}
+    {page && <Section title={t("Episodes")} note={`${page.episodes.length}`}>
+      <div className="cm-list">{page.episodes.slice(0, 60).map((episode) => <YouTubeEpisodeRow key={episode.id} episode={episode} showTitle={page.title || show.title} />)}</div>
+    </Section>}
+  </div>;
 }
 
 /** X on an episode row: played or not. Answers whether the key was an episode. */

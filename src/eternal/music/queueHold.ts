@@ -24,10 +24,18 @@ export function setPodcastAudible(on: boolean) {
   reapply?.();
 }
 
+// 2.0.0 (media, T15Pip): a video in picture in picture counts too, so a game's theme stays paused while it plays.
+let video = false;
+export function setVideoAudible(on: boolean) {
+  if (video === on) return;
+  video = on;
+  reapply?.();
+}
+
 /** Wraps the tracker's listener: `apply` gets each state, with the last source kept on through a queue's gaps. */
 export function holdThroughQueueGaps(applyState: (state: UserMusicState) => void, current: () => UserMusicState) {
   let last: UserMusicState = current();
-  const apply = (state: UserMusicState) => { last = state; applyState(podcast ? { ...state, local: true } : state); };
+  const apply = (state: UserMusicState) => { last = state; applyState(podcast || video ? { ...state, local: true } : state); };
   reapply = () => apply(last);
   let held: Source | null = null;
   let timer: number | undefined;

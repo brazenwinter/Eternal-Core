@@ -393,7 +393,11 @@ impl AppState {
         let path = self.dir.join(USER_FILE);
         let bytes = serde_json::to_vec(user).map_err(|error| error.to_string())?;
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path))
+        // Core 2.0.0: keep good copies, so one bad save can never be the only copy left.
+        keep_user_copies(&self.dir, &path);
+        fs::File::create(&tmp)
+            .and_then(|mut file| { use std::io::Write; file.write_all(&bytes)?; file.sync_all() })
+            .and_then(|()| fs::rename(&tmp, path))
             .map_err(|_| "Could not save changes".into())
     }
 
@@ -677,4 +681,23 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) {
     if written.is_ok() {
         let _ = fs::rename(&tmp, path);
     }
+}
+
+/// Core 2.0.0: before user.json is replaced, the current file is kept as `user.json.prev`, and once a day as
+/// `user-copies/user-<day>.json`, the newest 7 days kept. Copies only, never moves: the live file stays put.
+fn keep_user_copies(dir: &Path, path: &Path) {
+    if !path.is_file() { return; }
+    let _ = fs::copy(path, path.with_extension("json.prev"));
+    let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0);
+    let copies = dir.join("user-copies");
+    let today = copies.join(format!("user-{day}.json"));
+    if today.is_file() || fs::create_dir_all(&copies).is_err() { return; }
+    if fs::copy(path, &today).is_err() { return; }
+    let mut days: Vec<(u64, PathBuf)> = fs::read_dir(&copies).into_iter().flatten().flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            name.strip_prefix("user-").and_then(|rest| rest.strip_suffix(".json")).and_then(|n| n.parse().ok()).map(|n| (n, entry.path()))
+        }).collect();
+    days.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in days.into_iter().skip(7) { let _ = fs::remove_file(old); } // only Core's own dated copies
 }

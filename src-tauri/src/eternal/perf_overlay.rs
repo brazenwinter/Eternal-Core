@@ -1,10 +1,11 @@
-//! The performance overlay over a game (Core 1.4.0, T13Overlay): a see-through, click-through window that
-//! never takes focus, drawn at the top left of the game's screen while the Performance widget's Select has
-//! pinned it, as Aster's notices and button hints are drawn over games (app_hints.rs). It shows over
-//! borderless and windowed games; exclusive full screen hides everything that isn't the game.
+//! The performance overlay over a game (Core 1.4.0, T13Overlay; 2.0.0, T15Perf, as Core Legacy's overlay): a
+//! see-through, click-through window that never takes focus, drawn in one of six spots on the game's screen while
+//! the Performance widget's Select has pinned it, as Aster's notices and button hints are drawn over games
+//! (app_hints.rs). It shows over borderless and windowed games; exclusive full screen hides everything that
+//! isn't the game.
 //!
-//! Three levels (FPS only, Compact, Full) in three looks (Glass, OLED, Transparent); the page in the window
-//! (src/eternal/perf/Overlay.tsx) draws them. Every second this side reads the figures (frame rate from
+//! Four levels (FPS only, FPS and graph, FPS/CPU/GPU, Full details) in three looks (Glass, OLED, Transparent)
+//! and five colours; the page in the window (src/eternal/perf/Overlay.tsx, Figures.tsx) draws them. Every second this side reads the figures (frame rate from
 //! presentmon.rs, CPU/GPU/RAM from Aster's own system monitor, video memory from performance.rs) and
 //! sends them to that window.
 
@@ -21,10 +22,16 @@ const EVENT: &str = "core-perf-overlay";
 #[serde(rename_all = "camelCase")]
 pub struct Options {
     pub on: bool,
-    /// "fps" | "compact" | "full"
+    /// "fps" | "graph" | "compact" (FPS, CPU and GPU) | "full"
     pub level: String,
     /// "glass" | "oled" | "transparent"
     pub style: String,
+    /// "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right"
+    #[serde(default)]
+    pub position: String,
+    /// "white" | "crimson" | "green" | "yellow" | "purple"
+    #[serde(default)]
+    pub colour: String,
     /// What Lossless Scaling and OptiScaler do for the game in front ("Frame gen ×2", "FSR 4 · Quality").
     pub lossless: Option<String>,
     pub opti: Option<String>,
@@ -35,6 +42,8 @@ pub struct Options {
 struct Frame {
     level: String,
     style: String,
+    position: String,
+    colour: String,
     fps: Option<f64>,
     low: Option<f64>,
     frame_ms: Option<f64>,
@@ -45,11 +54,11 @@ struct Frame {
     ram_total: Option<u64>,
     vram_used: Option<u64>,
     vram_total: Option<u64>,
-    /// The last minute of frame rates, one a second, for the Full level's graph.
+    /// The last minute of frame times (ms), one a second, for the graph.
     history: Vec<f64>,
     lossless: Option<String>,
     opti: Option<String>,
-    /// PresentMon isn't set up yet, or waits for the next sign-in.
+    /// PresentMon isn't set up yet, or its reader didn't start.
     fps_note: Option<String>,
     /// The screen's height against 1080 lines, so the page draws at the board's size on any TV.
     scale: f64,
@@ -81,7 +90,7 @@ async fn run(app: AppHandle) {
         let front = game_in_front();
         let status = crate::eternal::presentmon::status();
         let reading = if status.ready { crate::eternal::presentmon::reading() } else { None };
-        if let Some(reading) = &reading { history.push(reading.fps); }
+        if let Some(reading) = &reading { history.push(reading.frame_ms); }
         if history.len() > 60 { history.drain(..history.len() - 60); }
         match front {
             Some(hwnd) => {
@@ -92,16 +101,17 @@ async fn run(app: AppHandle) {
                 let vram = crate::eternal::performance::video_memory();
                 let frame = Frame {
                     level: options.level.clone(), style: options.style.clone(),
+                    position: options.position.clone(), colour: options.colour.clone(),
                     fps: reading.as_ref().map(|r| r.fps), low: reading.as_ref().map(|r| r.low), frame_ms: reading.as_ref().map(|r| r.frame_ms),
                     cpu: number("cpu"), gpu: number("gpu"), ram: number("memory"),
                     ram_used: Some(memory.used_memory()).filter(|used| *used > 0), ram_total: Some(memory.total_memory()).filter(|total| *total > 0),
                     vram_used: vram.used, vram_total: vram.total,
                     history: history.clone(),
                     lossless: options.lossless.clone(), opti: options.opti.clone(),
-                    fps_note: if status.ready { None } else if status.approved { Some("FPS after a restart".into()) } else { Some("FPS needs a one-time approval".into()) },
+                    fps_note: if status.ready { None } else if status.approved { Some("FPS reader didn't start".into()) } else { Some("FPS needs a one-time approval".into()) },
                     scale: 1.0,
                 };
-                show(&app, hwnd, &options.level, frame);
+                show(&app, hwnd, &options.level, &options.position, frame);
             }
             None => hide(&app),
         }
@@ -126,7 +136,7 @@ fn game_in_front() -> Option<isize> {
 fn game_in_front() -> Option<isize> { None }
 
 #[cfg(windows)]
-fn show(app: &AppHandle, front: isize, level: &str, mut frame: Frame) {
+fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: Frame) {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
@@ -139,9 +149,11 @@ fn show(app: &AppHandle, front: isize, level: &str, mut frame: Frame) {
     let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
     if height <= 0 || width <= 0 { return; }
     frame.scale = f64::from(height) / 1080.0;
-    // Room for the level at the top left; the rest of the window is see-through and lets the pointer through.
-    let (share_w, share_h) = match level { "full" => (0.24, 0.52), "compact" => (0.42, 0.14), _ => (0.16, 0.14) };
-    let (w, h) = ((width as f64 * share_w) as i32, (height as f64 * share_h) as i32);
+    // Room for the level (board pixels at 1080p, scaled to the screen) in its spot; the rest of the window is
+    // see-through and lets the pointer through. The page anchors the figures to the same corner.
+    let (board_w, board_h) = match level { "full" => (420.0, 440.0), "graph" | "compact" => (340.0, 180.0), _ => (280.0, 130.0) };
+    let (w, h) = (((board_w * frame.scale) as i32).min(width), ((board_h * frame.scale) as i32).min(height));
+    let (x, y) = place(position, (bounds.left, bounds.top, width, height), (w, h));
     let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -163,14 +175,26 @@ fn show(app: &AppHandle, front: isize, level: &str, mut frame: Frame) {
         let placed = window.hwnd().is_ok_and(|hwnd| unsafe {
             let style = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd.0, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT) as isize);
-            SetWindowPos(hwnd.0, HWND_TOPMOST, bounds.left, bounds.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0
+            SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0
         });
         if !placed { return; }
         let _ = window.emit_to(LABEL, EVENT, frame);
     });
 }
 #[cfg(not(windows))]
-fn show(_app: &AppHandle, _front: isize, _level: &str, _frame: Frame) {}
+fn show(_app: &AppHandle, _front: isize, _level: &str, _position: &str, _frame: Frame) {}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The window's top-left corner for one of the six spots, flush with the screen's edges (the page keeps its margin).
+fn place(position: &str, (left, top, width, height): (i32, i32, i32, i32), (w, h): (i32, i32)) -> (i32, i32) {
+    let x = match position {
+        "top-left" | "bottom-left" => left,
+        "top-center" | "bottom-center" => left + (width - w) / 2,
+        _ => left + width - w,
+    };
+    let y = if position.starts_with("bottom") { top + height - h } else { top };
+    (x, y)
+}
 
 fn hide(app: &AppHandle) {
     let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
@@ -179,4 +203,18 @@ fn hide(app: &AppHandle) {
         if SHOWN.load(Ordering::Relaxed) != shown { return; }
         if let Some(window) = handle.get_webview_window(LABEL) { let _ = window.hide(); }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn six_spots() {
+        let screen = (0, 0, 1920, 1080);
+        assert_eq!(super::place("top-left", screen, (300, 100)), (0, 0));
+        assert_eq!(super::place("top-center", screen, (300, 100)), (810, 0));
+        assert_eq!(super::place("top-right", screen, (300, 100)), (1620, 0));
+        assert_eq!(super::place("bottom-left", screen, (300, 100)), (0, 980));
+        assert_eq!(super::place("bottom-center", screen, (300, 100)), (810, 980));
+        assert_eq!(super::place("", screen, (300, 100)), (1620, 0));
+    }
 }

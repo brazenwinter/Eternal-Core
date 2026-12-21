@@ -7,8 +7,14 @@
 /// Core 1.3.0 the gg.deals key, typed in Settings › Accounts next to IsThereAnyDeal's.
 /// Core 1.4.0 adds Vibepollo's login (Settings › Streaming), for the host's own page on this PC.
 /// Core 1.4.0 also adds the Home Assistant long-lived access token ("ha-token"), typed in Settings › Home Assistant.
-pub const NAMES: [&str; 9] = ["itad-key", "romm-username", "romm-password", "livetv-playlist", "livetv-guide", "ggdeals-key",
-    "vibepollo-username", "vibepollo-password", "ha-token"];
+/// Core 2.0.0 adds the Nexus Mods key ("nexus-key"), pasted on the phone page Forge shows (forge/phone.rs).
+pub const NAMES: [&str; 20] = ["itad-key", "romm-username", "romm-password", "livetv-playlist", "livetv-guide", "ggdeals-key",
+    "vibepollo-username", "vibepollo-password", "ha-token",
+    // Core 2.0.0: Live TV providers 2 to 6 (livetv.rs)
+    "livetv-playlist-2", "livetv-guide-2", "livetv-playlist-3", "livetv-guide-3", "livetv-playlist-4", "livetv-guide-4",
+    "livetv-playlist-5", "livetv-guide-5", "livetv-playlist-6", "livetv-guide-6",
+    // Core 2.0.0: Forge
+    "nexus-key"];
 
 /// Core 1.4.0: secrets Core itself makes and keeps (the LG TV's pairing key). The frontend can't set or read them;
 /// only their own module does, through `get_held` and `set_held`.

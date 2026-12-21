@@ -6,6 +6,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Hint } from "../../components/Hints";
 import { Layer } from "../../input";
+import { useMusic } from "../../music";
+import { useStore } from "../../store";
 import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
 import "./slim-hint.css";
 
@@ -30,9 +32,16 @@ export function unusualHints(items: readonly Hint[], view: string, priority: num
   });
 }
 
+/** Core 2.0.0 (the 1.4.0 tour's "footer twice"): full pages that draw their own hints. Aster hid its footer under them with
+ *  `.app:has(.cc-fullscreen) > .hintbar`, which stopped matching once the slim pill wrapped the footer. */
+const OWN_HINTS = ".cc-fullscreen.is-open, .np-stage, [data-core-own-hints]";
+
 export function CoreSlimHint({ items, view, priority, children }: { items: readonly Hint[]; view: string; priority: number;
   children: (items: Hint[]) => ReactNode }) {
-  const list = unusualHints(items, view, priority);
+  const controlCenter = useStore((state) => state.overlay === "menu");
+  const stage = useMusic((state) => state.fullscreen);
+  const covered = controlCenter || stage || (typeof document !== "undefined" && !!document.querySelector(OWN_HINTS));
+  const list = covered ? [] : unusualHints(items, view, priority);
   const key = `${view}|${JSON.stringify(list)}`;
   const [shownFor, setShownFor] = useState<string | null>(null);
   const reduced = useReducedMotionSetting();

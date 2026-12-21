@@ -3,6 +3,9 @@
 // Music tab's Speed dial shelf. The Music tab's X pins with `toggleSpeedDial`; one press on a pin plays it, the
 // same way from either place (src/eternal/music/catalog.ts playEntry).
 import { useMemo } from "react";
+import { useYouTubeDialItems, youTubeStation, type DialItem } from "./ytm";
+import { youtubeMusicOpen } from "../../youtubeMusic";
+import { openPodcastShow } from "./source";
 import { patchAster } from "../../aster";
 import { t } from "../../i18n";
 import type { Track } from "../../asterApi";
@@ -17,7 +20,7 @@ export type SpeedDialPin = {
   id: string;
   title: string;
   /** "Playlist", "Album", "Station", "Song": shown under the title. */
-  kind: "playlist" | "album" | "station" | "track" | "artist";
+  kind: "playlist" | "album" | "station" | "track" | "artist" | "podcast" | "episode";
   art?: string | null;
   source: "youtubeMusic" | "local";
   /** YouTube Music: the item's browse path. */
@@ -27,6 +30,11 @@ export type SpeedDialPin = {
   /** The Music tab's words for it: the line under the title, and where it came from (PC, UP, YT). */
   subtitle?: string;
   from?: MusicSource;
+  /** Core 2.0.0: a station's seed song and list (it plays as a radio), from YouTube Music's own Speed dial. */
+  videoId?: string | null;
+  playlistId?: string | null;
+  /** Shown from YouTube Music's own Speed dial (not one of your pins). */
+  fromYouTube?: boolean;
 };
 
 declare module "../../types" {
@@ -76,7 +84,8 @@ export function pinOf(ref: MusicRef, given?: Track[]): SpeedDialPin {
 
 /** A pin as the Music tab's item. */
 export function refOfPin(pin: SpeedDialPin): MusicRef & { tracks?: Track[] } {
-  return { key: pin.id, title: pin.title, kind: pin.kind === "track" ? "song" : pin.kind, art: pin.art, path: pin.path, subtitle: pin.subtitle,
+  const kind = pin.kind === "track" || pin.kind === "episode" ? "song" : pin.kind === "podcast" ? "playlist" : pin.kind;
+  return { key: pin.id, title: pin.title, kind, art: pin.art, path: pin.path, subtitle: pin.subtitle,
     source: pin.from ?? (pin.source === "local" ? "pc" : "yt"), paths: pin.tracks?.map((track) => track.path), tracks: pin.tracks };
 }
 
@@ -88,11 +97,46 @@ export function useSpeedDialRefs() {
 
 export function unpinFromSpeedDial(id: string) { save(current().filter((pin) => pin.id !== id)); }
 
-/** One press: plays the pin, as the Music tab would (an album or playlist from its first song). */
+/** A tile of YouTube Music's own Speed dial as a pin (pressing X on it pins it for good). */
+export function pinOfDial(item: DialItem): SpeedDialPin {
+  return { id: `yt:${item.kind}:${item.id}`, title: item.title, kind: item.kind, art: item.art ?? null,
+    source: "youtubeMusic", path: item.path, subtitle: item.subtitle ?? undefined, from: "yt", videoId: item.videoId, playlistId: item.playlistId, fromYouTube: true };
+}
+
+/** Core 2.0.0 (tour 1.4.0, "Speed dial empty"): your pins first, then YouTube Music's own Speed dial shelf (with
+ *  its history and last good dial as fallbacks, ytm.ts), `limit` tiles at most. */
+export function useSpeedDialTiles(limit: number, active = true) {
+  const pins = useSpeedDial();
+  const dial = useYouTubeDialItems(active);
+  return useMemo(() => {
+    const taken = new Set(pins.map((pin) => pin.path ?? pin.id));
+    const extra = dial.map(pinOfDial).filter((pin) => !taken.has(pin.path ?? pin.id) && !pins.some((own) => own.id === pin.id));
+    return [...pins, ...extra].slice(0, limit);
+  }, [pins, dial, limit]);
+}
+
+/** One press: plays the pin, as the Music tab would (an album or playlist from its first song; a station as a
+ *  radio; an episode on its own; a podcast opens its page). */
 export async function playSpeedDial(pin: SpeedDialPin) {
   if (pin.source === "local" ? !pin.tracks?.length : !pin.path) { toast(t("Couldn't play {name}", { name: pin.title }), "warn"); return; }
+  try {
+    if (pin.kind === "station" && pin.playlistId) {
+      const station = await youTubeStation(pin.playlistId, pin.videoId);
+      if (!station.tracks.length) { toast(t("Nothing to play there yet"), "info"); return; }
+      await youtubeMusicOpen(station.tracks[0].path, station.tracks);
+      return;
+    }
+    if (pin.kind === "episode" && pin.path) {
+      await youtubeMusicOpen(pin.path, [{ id: pin.id, title: pin.title, subtitle: pin.subtitle ?? null, art: pin.art ?? null, kind: "track", path: pin.path }], false);
+      return;
+    }
+    if (pin.kind === "podcast" && pin.path) {
+      openPodcastShow({ id: pin.path.replace("/browse/", ""), title: pin.title, art: pin.art, feed: `ytm:${pin.path.replace("/browse/", "")}` });
+      return;
+    }
+  } catch { toast(t("Could not open YouTube Music"), "warn"); return; }
   await playEntry(refOfPin(pin) as MusicEntry);
 }
 
 export const speedDialKind = (pin: SpeedDialPin) => t(pin.kind === "playlist" ? "Playlist" : pin.kind === "album" ? "Album"
-  : pin.kind === "station" ? "Station" : pin.kind === "artist" ? "Artist" : "Song");
+  : pin.kind === "station" ? "Station" : pin.kind === "artist" ? "Artist" : pin.kind === "podcast" ? "Podcast" : pin.kind === "episode" ? "Episode" : "Song");

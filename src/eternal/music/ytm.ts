@@ -1,0 +1,90 @@
+// What Core asks of its own signed-in YouTube Music page (Core 2.0.0, review "Music"; src-tauri/src/eternal/ytm_page.rs):
+// YouTube Music's own Speed dial shelf and your YouTube Music podcasts. The page makes the requests with its own
+// sign-in; only titles, artwork, ids and lengths come back. Kept here for the session, and the last good Speed
+// dial in this PC's page storage (no account data), so the dial never shows empty after a bad moment.
+import { create } from "zustand";
+import { core } from "../coreApi";
+import { useServiceLinks } from "../../serviceLinks";
+import { useEffect } from "react";
+
+export type DialKind = "track" | "album" | "playlist" | "station" | "artist" | "podcast" | "episode";
+export type DialItem = { kind: DialKind; id: string; title: string; subtitle?: string | null; art?: string | null; path: string;
+  videoId?: string | null; playlistId?: string | null };
+type DialAnswer = { signedIn: boolean; source: "speed_dial" | "history" | ""; items: DialItem[] };
+
+export type YtmEpisode = { id: string; title: string; date?: string | null; seconds?: number; played?: number; summary?: string | null;
+  art?: string | null; show?: string | null; showId?: string | null };
+export type YtmShow = { id: string; title: string; author?: string | null; art?: string | null };
+type PodcastAnswer = { signedIn: boolean; shows: YtmShow[]; later: YtmEpisode[]; fresh: YtmEpisode[] };
+export type YtmShowPage = YtmShow & { description?: string | null; episodes: YtmEpisode[] };
+
+const LAST_GOOD = "core.music.speedDial.youtube";
+const DIAL_KEEP = 30 * 60_000;
+const PODCASTS_KEEP = 10 * 60_000;
+
+function lastGood(): DialItem[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_GOOD) ?? "null");
+    return Array.isArray(raw?.items) ? raw.items.filter((item: DialItem) => item && typeof item.title === "string" && typeof item.path === "string") : [];
+  } catch { return []; }
+}
+
+export const useYouTubeDial = create<{ items: DialItem[]; source: string; at: number; loading: boolean }>(() => ({
+  items: lastGood(), source: "cached", at: 0, loading: false,
+}));
+
+/** YouTube Music's Speed dial (its own shelf, else your listening history, else the last good one). */
+export async function loadYouTubeDial(force = false) {
+  const state = useYouTubeDial.getState();
+  if (state.loading || (!force && Date.now() - state.at < DIAL_KEEP)) return;
+  useYouTubeDial.setState({ loading: true });
+  try {
+    const answer = await core<DialAnswer | null>("ytm_speed_dial");
+    if (answer && !answer.signedIn) { useYouTubeDial.setState({ items: [], source: "", at: Date.now() }); return; }
+    const items = (answer?.items ?? []).slice(0, 27);
+    if (items.length) {
+      useYouTubeDial.setState({ items, source: answer!.source, at: Date.now() });
+      try { localStorage.setItem(LAST_GOOD, JSON.stringify({ items, source: answer!.source })); } catch { /* the session keeps it */ }
+    } else useYouTubeDial.setState({ at: Date.now() }); // keep the last good dial
+  } catch { useYouTubeDial.setState({ at: Date.now() - DIAL_KEEP + 60_000 }); } // try again in a minute
+  finally { useYouTubeDial.setState({ loading: false }); }
+}
+
+/** Keeps YouTube Music's Speed dial fresh while `active` and signed in. */
+export function useYouTubeDialItems(active: boolean) {
+  const linked = useServiceLinks((links) => links.youtubeMusic);
+  useEffect(() => { if (active && linked) void loadYouTubeDial(); }, [active, linked]);
+  const items = useYouTubeDial((state) => state.items);
+  return linked ? items : [];
+}
+
+export const useYouTubePodcasts = create<{ shows: YtmShow[]; later: YtmEpisode[]; fresh: YtmEpisode[]; at: number; loading: boolean; signedIn: boolean }>(() => ({
+  shows: [], later: [], fresh: [], at: 0, loading: false, signedIn: false,
+}));
+
+/** Your YouTube Music podcasts: shows in your library, Episodes for later and New episodes. */
+export async function loadYouTubePodcasts(force = false) {
+  const state = useYouTubePodcasts.getState();
+  if (state.loading || (!force && Date.now() - state.at < PODCASTS_KEEP)) return;
+  useYouTubePodcasts.setState({ loading: true });
+  try {
+    const answer = await core<PodcastAnswer | null>("ytm_podcasts");
+    if (answer) useYouTubePodcasts.setState({ shows: answer.shows ?? [], later: answer.later ?? [], fresh: answer.fresh ?? [], signedIn: answer.signedIn, at: Date.now() });
+  } catch { useYouTubePodcasts.setState({ at: Date.now() - PODCASTS_KEEP + 60_000 }); }
+  finally { useYouTubePodcasts.setState({ loading: false }); }
+}
+
+const shows = new Map<string, { at: number; page: Promise<YtmShowPage | null> }>();
+/** One YouTube Music show and its episodes, asked once every ten minutes at most. */
+export function youTubeShow(id: string): Promise<YtmShowPage | null> {
+  const kept = shows.get(id);
+  if (kept && Date.now() - kept.at < PODCASTS_KEEP) return kept.page;
+  const page = core<YtmShowPage | null>("ytm_podcast_show", { id });
+  shows.set(id, { at: Date.now(), page });
+  page.catch(() => shows.delete(id));
+  return page;
+}
+
+/** A station's songs (a mix or radio from Speed dial). */
+export const youTubeStation = (playlistId: string, videoId?: string | null) =>
+  core<{ playlistId: string; tracks: import("../../youtubeMusic").YouTubeMusicItem[] }>("ytm_station", { playlistId, videoId: videoId ?? null });

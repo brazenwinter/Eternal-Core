@@ -430,11 +430,11 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           if (!game) return "edge";
           setIndex(i);
           return openGameDetails(game);
-        case "menu":
+        case "x": // Core 2.0.0: X is options for what's focused everywhere; Menu opens Sort and filter
           if (!game) return "edge";
           setIndex(i);
           return openGameMenu(game);
-        case "x":
+        case "menu":
           if (!filter.view) return "edge";
           return setViewPanel(true);
         default:
@@ -446,17 +446,17 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   );
   // X opens Sort and filter; while the collection is sorted or filtered, the hint says how many choices are on.
   const changes = filter.view?.changes ?? 0;
-  const viewHint: Hint[] = filter.view ? [["x", changes
+  const viewHint: Hint[] = filter.view ? [["menu", changes
     ? `${t("Sort and filter")} · ${t(changes === 1 ? "1 active" : "{n} active", { n: changes })}` : "Sort and filter"]] : [];
   // With a single collection LB/RB have nowhere to go, so they aren't offered.
   const tabsHint: Hint[] = filters.length > 1 ? [[["lb", "rb"], "Tabs"]] : [];
   if (coreStoreStep(filter, "peek") !== false) tabsHint.push([["lt", "rt"], "Stores"]); // Core: the store filter
   useHints(
     custom
-      ? [["a", "Details"], ...viewHint, ["menu", "Game options"], ["y", "Search"]]
+      ? [["a", "Details"], ...viewHint, ["x", "Game options"], ["y", "Search"]]
       : tile?.kind === "sign-in"
       ? [["a", "Sign in"], ...viewHint, ...tabsHint, ["y", "Search"]]
-      : [["a", "Details"], ...viewHint, ["menu", "Game options"], ...tabsHint,
+      : [["a", "Details"], ...viewHint, ["x", "Game options"], ...tabsHint,
         isRommServerGame(game) && !rommDownloading ? ["y", "Install"] : ["y", "Search"]], // Core: RomM
     Layer.view,
     active,
@@ -543,7 +543,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
             {tiles.length === 0 && (
               <AsterState kind="empty" compact className="library-grid-empty"
                 title={custom || changes ? t("No matching games") : filter.id === "fav" || filter.id === "emulation:fav" /* Core */
-                  ? <GlyphText text={t("Add a game to favorites from its game options: press {button} on the game.")} button="menu" />
+                  ? <GlyphText text={t("Add a game to favorites from its game options: press {button} on the game.")} button="x" />
                   : t(coreEmptyLine(filter.id) ?? "Nothing here") /* Core: VR and Complete when empty */} />
             )}
           </div>

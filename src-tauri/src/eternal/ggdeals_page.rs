@@ -6,7 +6,8 @@
 //!   in to: the window loads the page, Core reads the two lists from `document`, and the window closes, within
 //!   20 seconds whatever happens. A bot check ("Just a moment…") ends the read; Buy keeps the API's price.
 //! - Official shops are kept only when they sell Steam keys, key sites get Core's fee estimates (keyshops.rs).
-//! - Links stay here (Buy opens them from Rust, buy.rs); the frontend only gets names and prices.
+//! - Links stay here; the frontend only gets names and prices. Core 2.0.0: Buy never opens gg.deals' links; where each
+//!   leads is found in the same hidden window with the navigation blocked (resolve_links), and Buy opens the shop.
 //! - Answers are kept 30 minutes per game. Only the shop's host is ever logged.
 
 use serde::Serialize;
@@ -38,9 +39,13 @@ pub struct ShopOffer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fees: Option<String>,
     pub fees_known: bool,
-    /// gg.deals' link to the shop's page for the game; never sent to the frontend.
+    /// gg.deals' link to the shop's page for the game; never sent to the frontend, and never opened in Edge.
     #[serde(skip)]
     pub url: String,
+    /// Core 2.0.0: where that link leads (the shop's own address, or a tracker before it), read in the hidden window
+    /// with the navigation blocked. Buy opens only a shop's own page (buy.rs).
+    #[serde(skip)]
+    pub shop_url: Option<String>,
 }
 
 #[derive(Clone, Serialize, Debug, PartialEq, Default)]
@@ -53,6 +58,15 @@ pub struct PageOffers {
 }
 
 static CACHE: LazyLock<Mutex<HashMap<u32, (Instant, PageOffers)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Core 2.0.0: the first address off gg.deals that the hidden window tried to open (blocked), while resolving a link.
+static CAUGHT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Notes an address off gg.deals that the window was asked to open; the navigation itself never happens.
+fn catch(url: &Url) {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() { return; }
+    let mut caught = CAUGHT.lock().unwrap_or_else(|e| e.into_inner());
+    if caught.is_none() { *caught = Some(url.as_str().chars().take(2048).collect()); }
+}
 
 /// The two lists as the page shows them. gg.deals marks each deal row with its shop's name; the reader falls back
 /// to the shop's logo text and to rows by class, so a small change in their markup doesn't empty the lists.
@@ -107,11 +121,11 @@ fn offers(rows: &serde_json::Value, key_sites: bool) -> Vec<ShopOffer> {
             let (total, fees, known) = super::keyshops::with_fees(name, amount);
             Some(ShopOffer {
                 shop: super::keyshops::key_site_name(name), total: Some(super::keyshops::like(&price, total)), total_amount: Some(total),
-                fees: (fees > 0.0).then(|| format!("~{}", super::keyshops::like(&price, fees))), fees_known: known, price, amount, url,
+                fees: (fees > 0.0).then(|| format!("~{}", super::keyshops::like(&price, fees))), fees_known: known, price, amount, url, shop_url: None,
             })
         } else {
             let shop = super::keyshops::steam_key_store(name)?.to_string();
-            Some(ShopOffer { shop, price, amount, total: None, total_amount: None, fees: None, fees_known: true, url })
+            Some(ShopOffer { shop, price, amount, total: None, total_amount: None, fees: None, fees_known: true, url, shop_url: None })
         }
     }).collect();
     list.sort_by(|a, b| a.total_amount.unwrap_or(a.amount).total_cmp(&b.total_amount.unwrap_or(b.amount)));
@@ -130,8 +144,12 @@ fn hidden_window(app: &AppHandle, url: Url) -> Result<tauri::WebviewWindow, Stri
         .resizable(false).minimizable(false).maximizable(false).closable(false).always_on_bottom(true)
         .position(-32000.0, -32000.0).inner_size(1280.0, 900.0).devtools(false)
         .data_directory(crate::paths::get().webview("core-ggdeals"))
-        .on_navigation(|url| url.scheme() == "https" && ggdeals_link(url.as_str()))
-        .on_new_window(|_, _| NewWindowResponse::Deny);
+        .on_navigation(|url| {
+            if url.scheme() == "https" && ggdeals_link(url.as_str()) { return true; }
+            catch(url);
+            false
+        })
+        .on_new_window(|url, _| { catch(&url); NewWindowResponse::Deny });
     if let Some(args) = crate::login_window::browser_args(app) { builder = builder.additional_browser_args(args); }
     let window = builder.build().map_err(|error| format!("WebView2 couldn't make the window: {error}"))?;
     #[cfg(target_os = "windows")]
@@ -210,19 +228,55 @@ pub async fn offers_for(app: &AppHandle, appid: u32, country: &str) -> Result<Op
         }
         last = Some(now);
     };
+    let found = match found {
+        Some(mut found) => { resolve_links(&closing.0, &mut found).await; Some(found) }
+        None => None,
+    };
     drop(closing);
     let Some(found) = found else { return Ok(None) };
-    log(&format!("{} official, {} key sites", found.official.len(), found.keys.len()));
+    log(&format!("{} official, {} key sites ({} shop pages found)", found.official.len(), found.keys.len(),
+        found.official.iter().chain(&found.keys).filter(|offer| offer.shop_url.is_some()).count()));
     if let Ok(mut cache) = CACHE.lock() { cache.insert(appid, (Instant::now(), found.clone())); }
     Ok(Some(found))
 }
 
-/// gg.deals' link to a shop's page for the game, from the last read ("official" or "keys").
-pub fn link(appid: u32, key_sites: bool, shop: &str) -> Option<String> {
+/// Core 2.0.0: where each of gg.deals' /redirect/ links leads, for the shops Buy can show (the first three of each
+/// list), in the same hidden window: Core opens the link, the window's navigation hook blocks the step off gg.deals
+/// and keeps its address (catch), and Buy later opens that shop's own page, never gg.deals. A check or a slow link
+/// just leaves that shop without an address (Buy then opens the shop's search page). At most 12 seconds in all.
+async fn resolve_links(window: &tauri::WebviewWindow, found: &mut PageOffers) {
+    let started = Instant::now();
+    let offers = found.official.iter_mut().take(3).chain(found.keys.iter_mut().take(3));
+    for offer in offers {
+        if started.elapsed() > Duration::from_secs(12) { break; }
+        let Ok(link) = Url::parse(&offer.url) else { continue };
+        *CAUGHT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if window.navigate(link).is_err() { break; }
+        let asked = Instant::now();
+        let mut blocked = false;
+        while asked.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            if CAUGHT.lock().unwrap_or_else(|e| e.into_inner()).is_some() { break; }
+            // gg.deals put its check in front of the link: stop here, the lists stand without addresses.
+            if asked.elapsed() > Duration::from_secs(2) && read(window).await.is_some_and(|state| state["blocked"].as_bool() == Some(true)) {
+                blocked = true;
+                break;
+            }
+        }
+        if blocked { log("gg.deals showed a check while finding shop pages; Buy uses each shop's search"); break; }
+        offer.shop_url = CAUGHT.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(host) = offer.shop_url.as_deref().and_then(|url| Url::parse(url).ok()).and_then(|url| url.host_str().map(str::to_string)) {
+            log(&format!("{} leads to {host}", offer.shop));
+        }
+    }
+}
+
+/// Core 2.0.0: where gg.deals' link for a shop leads, from the last read (None when it wasn't found).
+pub fn shop_link(appid: u32, key_sites: bool, shop: &str) -> Option<String> {
     let cache = CACHE.lock().ok()?;
     let (_, offers) = cache.get(&appid)?;
     let list = if key_sites { &offers.keys } else { &offers.official };
-    list.iter().find(|offer| offer.shop.eq_ignore_ascii_case(shop)).map(|offer| offer.url.clone())
+    list.iter().find(|offer| offer.shop.eq_ignore_ascii_case(shop)).and_then(|offer| offer.shop_url.clone())
 }
 
 /// The cheapest official Steam-key shop on the page, for Buy when IsThereAnyDeal isn't set up.

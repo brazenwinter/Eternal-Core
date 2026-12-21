@@ -9,14 +9,15 @@ import { fromYouTube, playEntry, refOf, useMusicCatalog, type MusicEntry } from 
 import { CastIcon, SignInIcon } from "./icons";
 import { PlayerCard } from "./PlayerCard";
 import { playEpisode, timeLeft } from "./podcastPlayer";
-import { useSpeedDialRefs } from "./speedDial";
+import { playSpeedDial, refOfPin, speedDialKind, useSpeedDialTiles, useSpeedDial } from "./speedDial";
 import { useMusicMemory, type MusicRef } from "./state";
 import { Art, Section, Shelf, SongRow, Tile, useFocusProps } from "./ui";
 
-const TYPE: Record<string, string> = { song: "Song", album: "Album", artist: "Artist", playlist: "Playlist", station: "Station" };
 
 export function MusicHome({ active, linked, signIn }: { active: boolean; linked: boolean; signIn: () => void }) {
-  const speedDial = useSpeedDialRefs(); // one list with the Control Center's Speed dial
+  // Your pins first (one list with the Control Center's), then YouTube Music's own Speed dial shelf (2.0.0).
+  const speedDial = useSpeedDialTiles(18, active);
+  const pinned = useSpeedDial().length;
   const recent = useMusicMemory((state) => state.recent);
   const progress = useMusicMemory((state) => state.progress);
   const local = useMusicCatalog((state) => state.local.songs);
@@ -46,11 +47,11 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
 
     {!linked && <SignInRow onPress={signIn} />}
 
-    <Shelf title={t("Speed dial")} note={t("Pin anything with X")}>
-      {speedDial.map((ref) => <Tile key={ref.key} id={`dial:${ref.key}`} title={ref.title} subtitle={t(TYPE[ref.kind] ?? "")} art={ref.art}
-        tag={t(TYPE[ref.kind] ?? "")} source={ref.source} round={ref.kind === "artist"} onPress={() => void playEntry(ref)} pin={ref} />)}
-      {speedDial.length < 6 && <EmptyDial count={6 - speedDial.length} />}
-    </Shelf>
+    {/* 2.0.0 (Vonn's tour photo): no empty grey squares; the shelf shows once it has something in it. */}
+    {speedDial.length > 0 && <Shelf title={t("Speed dial")} note={pinned ? undefined : t("Pin anything with X")}>
+      {speedDial.map((pin) => <Tile key={pin.id} id={`dial:${pin.id}`} title={pin.title} subtitle={pin.subtitle ?? speedDialKind(pin)} art={pin.art}
+        tag={speedDialKind(pin)} round={pin.kind === "artist"} onPress={() => void playSpeedDial(pin)} pin={refOfPin(pin)} />)}
+    </Shelf>}
 
     {listening.length > 0 && <Section title={t("Continue listening")} note={t("Podcasts · picks up where you stopped")}>
       <div className="cm-continue">
@@ -78,11 +79,6 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
 
     <CastCard />
   </div>;
-}
-
-function EmptyDial({ count }: { count: number }) {
-  return <>{Array.from({ length: count }, (_, index) => <span key={index} className="cm-tile cm-tile-empty" aria-hidden="true">
-    <span className="cm-tile-frame" /></span>)}</>;
 }
 
 function ContinueCard({ id, show, title, art, pct, left, onPress }: { id: string; show: string; title: string; art?: string | null; pct: number; left: string; onPress: () => void }) {

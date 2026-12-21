@@ -22,6 +22,9 @@ import { checkHealth, useHealth } from "./system/health";
 import { refreshHaStatus } from "./system/homeAssistant";
 import { refreshMcpStatus } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
 import { CaptureFolderFlow } from "./media/settingsRows";
+import { LiveTvFlow, isLiveTvFlow } from "./livetv/providers"; // Core 2.0.0
+import { LgtvAddressFlow } from "./motion/lgtvFlow"; // Core 2.0.0
+import { PreferredSourcesManager } from "./streams/PreferredSources"; // Core 2.0.0: Settings › Stremio › Preferred source
 
 export const CORE_FLOWS = ["core:itad-key", "core:ggdeals-key", "core:romm-url", "core:romm-username", "core:romm-password", "core:club-name",
   "core:livetv-playlist", "core:livetv-guide",
@@ -52,6 +55,9 @@ export function CoreSettings({ category, flow, active, onClose }: { category: st
   if (flow?.startsWith("core:emulation:")) return <><CoreSourceFlow flow={flow} onClose={onClose} /><CoreEmulatorFlow flow={flow} onClose={onClose} /></>;
   if (flow?.startsWith("core:sys:") || flow?.startsWith("core:ha-")) return <SystemFlow flow={flow} onClose={onClose} />;
   if (flow === "core:media:folder") return <CaptureFolderFlow onClose={onClose} />; // Core 1.4.0
+  if (flow && isLiveTvFlow(flow)) return <LiveTvFlow flow={flow} onClose={onClose} />; // Core 2.0.0: Live TV's providers
+  if (flow === "core:lgtv-address") return <LgtvAddressFlow onClose={onClose} />; // Core 2.0.0: Settings › Video › LG TV
+  if (flow === "core:stremio-sources") return <PreferredSourcesManager onClose={onClose} />; // Core 2.0.0
   if (!flow || !(CORE_FLOWS as readonly string[]).includes(flow)) return null;
   const current = flow as CoreFlow;
   const secret = SECRET_OF[current];

@@ -1806,7 +1806,16 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, window: tauri::Window, state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+    // Core 2.0.0: overlay windows never load settings, so a save from one is always wrong (the 1.4.0 reset).
+    if window.label() != "main" {
+        crate::log::warn(&format!("settings: refused a save from window {}", window.label()));
+        return Err("Settings can only be saved from Core's main window".into());
+    }
+    if eternal::settings_guard::looks_like_reset(&state.user.lock().unwrap().settings, &settings) {
+        crate::log::warn("settings: refused a save that would empty them");
+        return Err("Not saving: these settings look empty".into());
+    }
     let new_key = replaced_media::save_settings(&state, settings)?;
     {
         let user = state.user.lock().unwrap();
@@ -3286,6 +3295,7 @@ pub fn run() {
                 guide::open_panel(app, dashboard);
                 #[cfg(not(windows))]
                 let _ = dashboard;
+            } else if eternal::forge::nxm_from_args(&args) { // Core: an nxm link for Forge (src/eternal/forge/nexus.rs)
             } else if let Some(enabled) = gaming_mode::requested(args) {
                 gaming_mode::second_launch(app, enabled);
             } else { launcher::to_front(app); }

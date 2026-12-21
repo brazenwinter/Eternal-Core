@@ -110,7 +110,7 @@ export function MusicQueueDialog({ items, source, close, select, priority, loadi
   useHints(hints, dialogPriority);
 
   const reduced = useReducedMotion();
-  const title = t("Playback queue");
+  const title = t("Queue");
   const host = page.querySelector(".cc-fullscreen") ?? page.querySelector(".app") ?? page.body;
   return createPortal(<motion.div className="cc-music-queue-shade" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduced ? 0 : .17 }}
     {...backdropDismiss(close)}>
@@ -124,7 +124,7 @@ export function MusicQueueDialog({ items, source, close, select, priority, loadi
             onFocus={() => setSelection(item.id)} onClick={() => play(item)} />
         </div>)}
         {items.length > shown && <div ref={more} aria-hidden="true" />}
-      </SetupScroll> : <p className="cc-music-queue-status" role={failure ? "alert" : "status"} aria-label={loading ? t("Loading…") : undefined}>{loading ? <AsterLoader decorative delay={200} /> : t(failure ? "Playback queue unavailable" : "The queue is empty")}</p>}
+      </SetupScroll> : <p className="cc-music-queue-status" role={failure ? "alert" : "status"} aria-label={loading ? t("Loading…") : undefined}>{loading ? <AsterLoader decorative delay={200} /> : t(failure ? "Queue unavailable" : "The queue is empty")}</p>}
     </div>
   </motion.div>, host);
 }

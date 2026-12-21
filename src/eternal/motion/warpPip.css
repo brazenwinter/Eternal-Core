@@ -1,0 +1,23 @@
+/* Warp with picture in picture (2.0.0, T15WarpPip, warpPip.tsx): the video takes the logo's place in the middle, so
+   the logo sits just above it and the crimson line and steps just under it. --core-pip-top and --core-pip-bottom are
+   the video's top and bottom edges on the page, set by the hook. */
+.launch.core-warp.core-warp-pip .launch-center {
+  left: 50% !important;
+  top: calc(var(--core-pip-top, 30vh) - 1.75rem) !important;
+  transform: translate(-50%, -100%) scale(var(--launch-logo-scale, 1)) !important;
+  transform-origin: 50% 100% !important;
+}
+.launch.core-warp.core-warp-pip .launch-logo img {
+  max-width: min(40vw, 640px);
+  max-height: max(3rem, min(calc(var(--core-pip-top, 30vh) - 5rem), 8.5rem));
+}
+.launch.core-warp.core-warp-pip .core-warp-line {
+  left: 50% !important;
+  top: calc(var(--core-pip-bottom, 70vh) + 2.75rem) !important;
+  translate: -50% 0 !important;
+}
+.launch.core-warp.core-warp-pip .core-warp-step {
+  left: 50% !important;
+  top: calc(var(--core-pip-bottom, 70vh) + 4.1rem) !important;
+  translate: -50% 0 !important;
+}

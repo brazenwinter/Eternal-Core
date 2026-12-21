@@ -17,7 +17,7 @@ const save = (change: Partial<GamePrefs>) => void setGamePrefs(change).catch((er
 export function gameLibraryRows(): Row[] {
   return [{
     kind: "toggle", id: "core-skip-launchers", label: t("Skip launchers when possible"),
-    detail: t("Goes straight to the game where its launcher is only a menu. Copy-protection launchers stay."),
+    detail: t("Goes straight to the game wherever its launcher is only a menu, by the launcher's own switch or the game's own program. EA, Ubisoft, Rockstar, Battle.net and anti-cheat launchers stay."),
     value: gamePref("skipLaunchers"), set: (skipLaunchers) => save({ skipLaunchers }),
   }];
 }

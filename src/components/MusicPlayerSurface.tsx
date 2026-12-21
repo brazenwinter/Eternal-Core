@@ -172,7 +172,7 @@ export function MusicPlayerSurface({ trackKey, title, artist, album, error, artw
           disabled={volume === undefined} focused={selected === "volume"} onChange={onVolume} onBlur={onVolumeBlur} />
         <span>{volume === undefined ? "—" : volume + "%"}</span>
       </div>
-      {button("queue", "Playback queue", undefined, true)}
+      {button("queue", "Queue", undefined, true)}
     </div>
   </section>;
 }

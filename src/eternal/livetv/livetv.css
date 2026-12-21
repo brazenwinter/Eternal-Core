@@ -93,6 +93,13 @@
 
 @media (prefers-reduced-motion: reduce) { .core-livetv-banner { transition: none; } }
 
+/* Core 2.0.0: which provider a channel comes from, when there's more than one. */
+.core-livetv-provider {
+  flex: none; padding: .2em .6em; border-radius: .5em; background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink-2); font-size: .72em; font-weight: 650; letter-spacing: .02em; white-space: nowrap;
+}
+.core-livetv-channel .core-livetv-provider { margin-left: auto; }
+
 /* Sports | Guide (1.2.0): Aster's inner tabs on top; a little less room between the parts so the guide still fits. */
 .core-livetv[data-tabbed] { gap: clamp(12px, 1.5rem, 28px); padding-top: clamp(8px, 1rem, 20px); }
 .core-livetv > .filter-rail { flex: none; }
@@ -148,3 +155,8 @@
 .core-sports-tile-when { flex: none; color: var(--ink); }
 
 @media (prefers-reduced-motion: reduce) { .core-sports-tile { transition: none; } .core-sports-tile.is-focused { transform: none; } }
+
+.core-livetv-missing { flex: none; color: var(--ink-2); font-size: clamp(12px, .95rem, 17px); font-weight: 600; }
+
+/* 2.0.0: nothing of the guide draws over a playing channel (the native player sits under the page). */
+.core-livetv[data-watching] > :is(.filter-rail, .core-livetv-missing, .core-livetv-preview, .core-livetv-guide, .core-sports) { visibility: hidden; }

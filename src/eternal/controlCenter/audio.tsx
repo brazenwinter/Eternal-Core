@@ -12,10 +12,12 @@ import { core } from "../coreApi";
 import { shortDeviceName } from "./audioNames";
 import { useMusicPlayerVolume } from "../music/playerVolume";
 import { CorePanel, type PanelRow } from "./panel";
+import { useMixerGames, usePipMixerRow } from "../media/mixerApps"; // 2.0.0 (media): games by name, the Player row
+import { Img } from "../../components/Img";
 
 const STEP = 2;
 
-export type MixerApp = { pids: number[]; name: string; core: boolean; level: number; muted: boolean };
+export type MixerApp = { pids: number[]; name: string; core: boolean; level: number; muted: boolean; /** 2.0.0 */ path?: string | null };
 
 /** Program file names people know by another name. */
 const PROGRAM_NAMES: Record<string, string> = {
@@ -132,17 +134,27 @@ export function SoundPage({ device, back, priority }: { device: QuickDevice; bac
   const musicRows: PanelRow[] = player.level == null ? [] : [{ id: "music", kind: "level", label: t("Music"), hint: "Volume",
     detail: player.source === "youtubeMusic" ? "YouTube Music" : t("On this PC"), value: player.level, max: 100, valueText: `${player.level}`,
     adjust: (direction: -1 | 1) => player.set((player.level ?? 0) + direction * STEP) }];
-  const mixerRows: PanelRow[] = [...musicRows, ...(mixer.apps ?? []).map((app): PanelRow => {
+  // 2.0.0 (T15Pip): games by name and icon first, then picture in picture's Player row, Music, the other apps, Core.
+  const gameOf = useMixerGames();
+  const pipRow = usePipMixerRow();
+  const appRows = (mixer.apps ?? []).map((app) => {
     const level = app.muted ? 0 : app.level;
-    return { id: `app:${app.core ? "core" : app.name}`, kind: "level", label: appName(app), hint: "Volume",
-      value: level, max: 100, valueText: `${level}`,
+    const game = gameOf(app);
+    const icon = game ? (game.art.icon.length ? game.art.icon : game.art.cover) : null;
+    const row: PanelRow = { id: `app:${app.core ? "core" : app.name}`, kind: "level", label: game?.name ?? appName(app), hint: "Volume",
+      value: level, max: 100, valueText: `${level}`, leading: icon ? <span className="core-mix-icon"><Img srcs={icon} /></span> : undefined,
       adjust: (direction) => mixer.set(app, Math.max(0, Math.min(100, level + direction * STEP))) };
-  })];
+    return { row, game: !!game, core: app.core };
+  });
+  const pipRows: PanelRow[] = pipRow ? [{ id: "pip", kind: "level", label: t("Player"), detail: pipRow.title || undefined, hint: "Volume",
+    value: pipRow.level, max: 100, valueText: `${pipRow.level}`, adjust: (direction: -1 | 1) => pipRow.set(pipRow.level + direction * STEP) }] : [];
+  const mixerRows: PanelRow[] = [...appRows.filter((entry) => entry.game).map((entry) => entry.row), ...pipRows, ...musicRows,
+    ...appRows.filter((entry) => !entry.game && !entry.core).map((entry) => entry.row), ...appRows.filter((entry) => entry.core).map((entry) => entry.row)];
   return <CorePanel title={t("Audio")} back={back} priority={priority} sections={[
     { id: "devices", title: t("Output"), rows: [...deviceRows("output"),
       ...(audio?.inputs?.length ? [{ id: "mic-heading", kind: "info" as const, label: t("Microphone") }] : []), ...deviceRows("input")] },
     { id: "volume", title: t("Volume"), rows: volumeRows },
     { id: "mixer", title: t("Mixer"), rows: mixerRows,
-      note: mixer.apps === null ? t("Reading the apps playing…") : mixerRows.length > musicRows.length ? undefined : t("No app is playing sound right now.") },
+      note: mixer.apps === null ? t("Reading the apps playing…") : appRows.length || pipRows.length ? undefined : t("No app is playing sound right now.") },
   ]} />;
 }

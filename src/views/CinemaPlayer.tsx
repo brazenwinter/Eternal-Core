@@ -24,6 +24,7 @@ import { cinemaMpvMock } from "../cinemaMpv";
 import { MpvPlayback } from "./MpvPlayback";
 import { CinemaLoadingError, CinemaLoadingScreen, type LoadingSample } from "./CinemaLoadingScreen";
 import { CinemaOptions, type CinemaOption, type CinemaOptionSection } from "./CinemaOptions";
+import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
 
 export type CinemaArtwork = { background?: string; poster?: string; logo?: string; local?: { background?: string; poster?: string; logo?: string } | null };
 export type CinemaPlaying = { id: string; name: string; url: string; at: number; subtitles: Subtitle[]; youtube?: string;
@@ -38,6 +39,12 @@ type PlayerProps = {
   seekSeconds: number;
   shoulderSeekSeconds?: number;
   onRetry?: () => void;
+  /** Core 2.0.0: the Next episode card (src/eternal/streams), and word that this stream couldn't play, so the next
+   *  source can be tried. */
+  upNext?: UpNext;
+  onFailed?: (reason: string) => void;
+  /** Core 2.0.0: the first picture is on screen. */
+  onStarted?: () => void;
 };
 
 export const playerPriority = Layer.page + 1;
@@ -263,13 +270,14 @@ const mediaProblems = {
 } as const;
 type MediaProblem = keyof typeof mediaProblems;
 
-function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onRetry }: PlayerProps) {
+function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onRetry, upNext, onFailed, onStarted }: PlayerProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(true);
   const [firstFrame, setFirstFrame] = useState(false);
   const [enteredMovie, setEnteredMovie] = useState(false);
   const [openingGone, setOpeningGone] = useState(false);
+  useEffect(() => { if (enteredMovie) onStarted?.(); }, [enteredMovie]); // eslint-disable-line react-hooks/exhaustive-deps -- Core 2.0.0
   useEffect(() => {
     if (!enteredMovie) return;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setOpeningGone(true); return; }
@@ -385,6 +393,7 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
     setPlaying(false);
     setOptions(false);
     api.log("warn", `Cinema playback ${problem} (${data.source ?? "direct"}; ${video.current?.readyState ?? 0}${detail ? `; ${detail}` : ""})`);
+    onFailed?.(problem); // Core 2.0.0
   };
   const showFrame = () => {
     if (reportedFrame.current !== attempt) {
@@ -962,6 +971,7 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
         jobId={data.torrentJobId} sample={data.openingSample} leaving={enteredMovie} continued={continued}
         phase={c(waiting ? "Opening stream" : "Waiting for the first video frame")} />}
     {enteredMovie && waiting && !preservingFrame && !failure && <span className="cinema-player-buffering" role="status">{c("Buffering")}</span>}
+    {enteredMovie && !failure && <NextEpisodeCard upNext={upNext} elapsed={elapsed} duration={duration} ended={ended} playing={playing} blocked={options} />}
     {options && <CinemaOptions sections={sections} priority={optionsPriority} active={active} onClose={closeOptions} initial={optionsAt}
       preview={(option, choice) => option.startsWith("caption-") && option !== "caption-position"
         ? <div className="cinema-player-caption-preview" style={cinemaCaptionStyle({ ...prefs, ...appearanceOf(option, choice) })}>

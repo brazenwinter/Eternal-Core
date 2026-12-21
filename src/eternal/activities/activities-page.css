@@ -1,0 +1,20 @@
+/* The Activities page (Core 2.0.0, T15Activities): a list 50 rem wide at the left, on the stars. Sizes at 1080p. */
+.core-activities-page { position: absolute; inset: 0; z-index: 21; background: var(--ui-canvas, #000); color: var(--ui-ink-1, #f4f4f1); }
+.core-ap-main {
+  position: absolute; top: 7rem; left: var(--pad-x, 6.5rem); bottom: var(--ui-hintbar-height, 5rem);
+  width: min(50rem, calc(100vw - 2 * var(--pad-x, 6.5rem))); display: flex; flex-direction: column; min-height: 0;
+}
+.core-ap-h1 { margin: 0 0 1.125rem; font-size: 2.25rem; font-weight: 640; letter-spacing: -.03em; line-height: 1; }
+.core-ap-filters { display: flex; align-items: center; gap: .25rem; flex: none; }
+.core-ap-filter { height: 2.75rem; padding: 0 1.125rem 0 1rem; border: 0; background: transparent; font: inherit; font-size: 1.0625rem; font-weight: 640; cursor: pointer; }
+.core-ap-count {
+  display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; padding: 0 .4375rem; box-sizing: border-box;
+  border-radius: 999px; background: rgb(244 244 241 / .10); font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .8); font-variant-numeric: tabular-nums;
+}
+.core-ap-list { flex: 1 1 auto; min-height: 0; margin-top: 1.125rem; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; gap: .375rem; padding: .25rem; }
+.core-ap-list::-webkit-scrollbar { display: none; }
+.core-ap-frame { display: flex; flex-direction: column; gap: .375rem; }
+.core-ap-section { display: flex; align-items: baseline; gap: .75rem; height: 1.875rem; padding: .5rem .375rem 0; }
+.core-ap-section b { font-size: .875rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .62); }
+.core-ap-section span { font-size: .84375rem; font-weight: 600; color: rgb(244 244 241 / .45); }
+.core-ap-empty { margin: 1rem .5rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .62); }

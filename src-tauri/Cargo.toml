@@ -78,6 +78,8 @@ windows-collections = "=0.3.2"
 # Core 1.4.0: screenshots and clips (Windows Graphics Capture, Media Foundation's H.264/AAC), eternal/capture.rs.
 windows-capture = "=2.0.1"
 wasapi = "=0.27.0"
+# Core 2.0.0, Core Control: virtual Xbox pads through ViGEmBus when Vibeshine's driver isn't installed (eternal/control/vpad.rs).
+vigem-client = { version = "=0.1.4", features = ["unstable_xtarget_notification"] }
 # COM interfaces for the control center: Core Audio volume and WMI brightness.
 windows = { version = "0.62", features = [
   "Win32_Foundation",

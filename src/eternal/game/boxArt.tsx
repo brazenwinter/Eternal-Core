@@ -1,14 +1,14 @@
 // Core 1.4.0, box art option 2 (Vonn's pick, board T13BoxArt2, signed off 20 Dec): "console banner is good but the
-// rest should just be the art". Core draws its own console banner at the top of every emulation tile, the same for
-// every game of that console, over clean portrait art with no rating box, seals or publisher marks (SteamGridDB, with
-// the player's own key: src-tauri/src/eternal/boxart.rs). Where no clean art exists, the box scan stays, fitted to
-// the shape with its bottom strip (rating and publisher) cropped off by a per-console template, under the same
-// banner. Tiles are portrait; Settings' square shape is left alone. Settings › Emulation › Box art goes back to the
-// scans as they are. Components/Cover.tsx calls useCoreBoxArt with one line; emulationCovers.ts asks
-// coreBoxPortrait() for the tile shape.
+// rest should just be the art". Every emulation tile shows its console's banner at the top, the same for every game of
+// that console (2.0.0: the real banner, cropped from an official scan, below), over clean portrait art with no rating
+// box, seals or publisher marks (SteamGridDB, with the player's own key: src-tauri/src/eternal/boxart.rs). Where no
+// clean art exists, the box scan stays, fitted to the shape with its bottom strip (rating and publisher) cropped off by
+// a per-console template; its own banner is already at its top. Tiles are portrait; Settings' square shape is left
+// alone. Settings › Emulation › Box art goes back to the scans as they are. Components/Cover.tsx calls useCoreBoxArt
+// with one line; emulationCovers.ts asks coreBoxPortrait() for the tile shape.
 import { useEffect, type ReactNode } from "react";
 import { create } from "zustand";
-import { isTauri } from "../../api";
+import { isTauri, toSrc } from "../../api";
 import { useStore } from "../../store";
 import type { Game } from "../../types";
 import { artKey } from "../romm/rommArt";
@@ -83,46 +83,46 @@ const BOTTOM: Record<string, number> = {
   ps1: .09, ps2: .12, ps3: .1, psp: .1, vita: .1, xbox: .1, xbox360: .1, saturn: .09, dreamcast: .09,
 };
 
-type Banner = { bg: string; fg: string; height: number; draw: (fg: string) => ReactNode };
-const text = (value: string, size: number, extra: Record<string, unknown> = {}) =>
-  <text x="80" y="11" textAnchor="middle" dominantBaseline="central" fontSize={size} fontWeight={800} letterSpacing=".06em" {...extra}>{value}</text>;
+// Core 2.0.0 (1.4.0 tour): the real console banner. 1.4.0 drew its own banners, and Vonn: "It should be that same
+// official console indicator at the top not a recreation." Core now crops each console's banner once, per box art
+// region, from the official front box scan of one well-known title (src-tauri/src/eternal/boxart.rs, cached as a PNG),
+// and lays it over the clean art. Until a console's strip is ready, or for a console Core has no source title for, the
+// strip is cropped from the game's own scan instead. A tile still showing its scan needs none: its own banner is there.
 
-/** Core's own banners, drawn (never taken from a scan): the five of the board, then the same plain style for the rest. */
-const BANNERS: Record<string, Banner> = {
-  snes: { bg: "#a7a7ac", fg: "#141414", height: 22, draw: (fg) => <g fill={fg}>
-    <text x="80" y="9" textAnchor="middle" fontSize="8.6" fontWeight={800} letterSpacing=".06em">SUPER NINTENDO</text>
-    <text x="80" y="17" textAnchor="middle" fontSize="5.4" fontWeight={800} letterSpacing=".08em">ENTERTAINMENT SYSTEM</text></g> },
-  n64: { bg: "#000", fg: "#f4f4f1", height: 22, draw: (fg) => <g>
-    <g transform="translate(37 5)"><path d="M6 0 0 6h6z" fill="#E0314A" /><path d="M6 0 12 6H6z" fill="#34A853" /><path d="M0 6 6 12V6z" fill="#3B82F6" /><path d="M12 6 6 12V6z" fill="#F5C451" /></g>
-    <text x="87" y="11" textAnchor="middle" dominantBaseline="central" fontSize="10" fontWeight={800} letterSpacing=".08em" fill={fg}>NINTENDO 64</text></g> },
-  gc: { bg: "#000", fg: "#f4f4f1", height: 25, draw: (fg) => <g>
-    <rect x="22" y="7.5" width="8" height="8" rx="2" fill="none" stroke="#9b7bff" strokeWidth="1.6" />
-    <text x="86" y="11.5" textAnchor="middle" dominantBaseline="central" fontSize="8.4" fontWeight={800} letterSpacing=".07em" fill={fg}>NINTENDO GAMECUBE</text></g> },
-  ps2: { bg: "#000", fg: "#f4f4f1", height: 22, draw: (fg) => <text x="9" y="11" dominantBaseline="central" fill={fg} fontSize="10.5" fontWeight={700}>
-    <tspan fontStyle="italic">PlayStation</tspan><tspan fontSize="12" fontWeight={800}>2</tspan></text> },
-  wii: { bg: "#fff", fg: "#8a8a90", height: 22, draw: (fg) => <g>
-    <rect x="0" y="21" width="160" height="1" fill="#d6d6da" />{text("Wii", 13, { fill: fg, fontWeight: 700, letterSpacing: ".02em" })}</g> },
+/** How much of each console's North American box the banner strip takes, and the box's width to height (fallback crop). */
+const STRIP: Record<string, { strip: number; aspect: number }> = {
+  snes: { strip: .105, aspect: 1.42 }, n64: { strip: .125, aspect: 1.42 }, gc: { strip: .095, aspect: .71 }, wii: { strip: .1, aspect: .71 },
+  wiiu: { strip: .1, aspect: .71 }, switch: { strip: .085, aspect: .62 }, nds: { strip: .095, aspect: .88 }, "3ds": { strip: .095, aspect: .88 },
+  gba: { strip: .1, aspect: .97 }, ps2: { strip: .115, aspect: .71 }, ps3: { strip: .09, aspect: .79 }, psp: { strip: .1, aspect: .57 },
+  vita: { strip: .1, aspect: .78 }, xbox: { strip: .1, aspect: .71 }, xbox360: { strip: .1, aspect: .71 }, saturn: { strip: .1, aspect: .6 },
+  "mega-drive": { strip: .12, aspect: .73 }, "master-system": { strip: .12, aspect: .73 },
 };
-const NAMES: Record<string, string> = {
-  nes: "NINTENDO ENTERTAINMENT SYSTEM", gb: "GAME BOY", gbc: "GAME BOY COLOR", gba: "GAME BOY ADVANCE", nds: "NINTENDO DS", "3ds": "NINTENDO 3DS",
-  wiiu: "Wii U", switch: "NINTENDO SWITCH", ps1: "PlayStation", ps3: "PS3", psp: "PSP", vita: "PS VITA", xbox: "XBOX", xbox360: "XBOX 360",
-  saturn: "SEGA SATURN", dreamcast: "DREAMCAST", fds: "FAMICOM DISK SYSTEM", arcade: "ARCADE",
-};
-function bannerFor(console: string): Banner | null {
-  if (BANNERS[console]) return BANNERS[console];
-  const name = NAMES[console];
-  if (!name) return null;
-  const size = name.length > 22 ? 6.6 : name.length > 14 ? 8.2 : 10;
-  return { bg: "#000", fg: "#f4f4f1", height: 22, draw: (fg) => text(name, size, { fill: fg }) };
+
+const useBanners = create<{ ready: Record<string, string> }>(() => ({ ready: {} }));
+let bannersAsked = false;
+
+/** Asks once for the cropped strips (and lets Rust crop the missing ones); listens for the ones that arrive later. */
+function askBanners() {
+  if (bannersAsked || !isTauri) return;
+  bannersAsked = true;
+  void (async () => {
+    const [{ invoke }, { listen }] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event")]);
+    const take = (map: Record<string, string>) =>
+      useBanners.setState({ ready: Object.fromEntries(Object.entries(map).map(([console, path]) => [console, toSrc(path)])) });
+    await listen<Record<string, string>>("core-banners", ({ payload }) => take(payload));
+    take(await invoke<Record<string, string>>("plugin:eternal|boxart_banners"));
+  })().catch((error) => { console.warn("[core] box art banners", error); bannersAsked = false; });
 }
 
-function ConsoleBanner({ banner }: { banner: Banner }) {
-  const round = banner === BANNERS.gc;
-  return <svg className="core-box-banner" viewBox={`0 0 160 ${banner.height}`} preserveAspectRatio="xMidYMin meet" aria-hidden="true">
-    {round ? <path d={`M0 0H160V${banner.height - 4}Q80 ${banner.height + 3} 0 ${banner.height - 4}Z`} fill={banner.bg} />
-      : <rect width="160" height={banner.height} fill={banner.bg} />}
-    <g fontFamily="inherit">{banner.draw(banner.fg)}</g>
-  </svg>;
+function ConsoleBanner({ src }: { src: string }) {
+  return <img className="core-box-banner" src={src} alt="" aria-hidden="true" decoding="async" draggable={false} />;
+}
+
+/** The fallback: the top strip of the game's own scan, at the tile's width. */
+function ScanBanner({ scan, strip, aspect }: { scan: string; strip: number; aspect: number }) {
+  return <span className="core-box-banner is-crop" aria-hidden="true" style={{ aspectRatio: String(aspect / strip) }}>
+    <img src={scan} alt="" decoding="async" draggable={false} />
+  </span>;
 }
 
 export type CoreBoxArt = { mode?: "clean" | "scan"; sources: (art: string[]) => string[]; banner: ReactNode; style?: Record<string, string | number> };
@@ -136,14 +136,17 @@ export function useCoreBoxArt(game: Game, enabled: boolean): CoreBoxArt {
   const on = enabled && core && clean && !!platform;
   const key = `${platform}|${artKey(game.name)}`;
   const found = useClean((state) => on ? state.found[key] : undefined);
-  useEffect(() => { if (on && isTauri) request(key, game.name, platform); }, [on, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const real = useBanners((state) => on ? state.ready[platform] : undefined);
+  useEffect(() => { if (on && isTauri) { request(key, game.name, platform); askBanners(); } }, [on, key]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!on) return OFF;
-  const banner = bannerFor(platform);
   const bottom = BOTTOM[platform] ?? .08;
+  const crop = STRIP[platform];
+  const scan = game.art.cover.find((src) => src && src !== found);
+  const banner = !found ? null : real ? <ConsoleBanner src={real} /> : crop && scan ? <ScanBanner scan={toSrc(scan)} strip={crop.strip} aspect={crop.aspect} /> : null;
   return {
     mode: found ? "clean" : "scan",
     sources: (art) => found ? [found, ...art.filter((src) => src !== found)] : art,
-    banner: banner ? <ConsoleBanner banner={banner} /> : null,
+    banner,
     style: found ? undefined : { "--core-box-bottom": bottom },
   };
 }

@@ -27,6 +27,8 @@ export const youtubeLibraryPaths: Record<"all" | YouTubeMusicItem["kind"], strin
 export type YouTubeMusicPlayer = MusicOptions & {
   title: string; artist: string; album?: string | null; cover?: string | null;
   playing: boolean; elapsed: number; duration: number; canShuffle: boolean; canRepeat: boolean;
+  /** Core 2.0.0: a short line for a few seconds after the player skipped a song that wouldn't play. */
+  notice?: string | null;
 };
 
 export const youtubeMusicStart = (): Promise<YouTubeMusicStatus> => {
@@ -54,8 +56,10 @@ export async function disconnectYouTubeMusic() {
 }
 export const youtubeMusicBrowse = (section: "home" | "library", query?: string, path?: string): Promise<YouTubeMusicItem[]> =>
   isTauri ? catalogRequest("youtubeMusic", JSON.stringify(["shelves-v2", section, query, path]), () => invoke<YouTubeMusicItem[]>("youtube_music_browse", { section, query: query ?? null, path: path ?? null })) : Promise.resolve([]);
-export const youtubeMusicOpen = (path: string, queue: YouTubeMusicItem[] = []): Promise<void> =>
-  isTauri ? invoke<void>("youtube_music_open", { path, queue }) : Promise.reject("youtube-music-browser");
+/** Core 2.0.0: `radio` false plays only the queue given (a podcast episode); otherwise YouTube Music's Up next
+ *  carries on after it. */
+export const youtubeMusicOpen = (path: string, queue: YouTubeMusicItem[] = [], radio?: boolean): Promise<void> =>
+  isTauri ? invoke<void>("youtube_music_open", { path, queue, radio: radio ?? null }) : Promise.reject("youtube-music-browser");
 export const youtubeMusicPlayer = (change?: Partial<MusicOptions> & { position?: number; action?: MusicTransport | "pause" | "play" }): Promise<YouTubeMusicPlayer | null> =>
   isTauri ? invoke<YouTubeMusicPlayer | null>("youtube_music_player", { change: change ?? null }).then(player => publishRemoteVolume("youtubeMusic", change?.volume, player)) : Promise.resolve(null);
 export const youtubeMusicQueue = (change?: MusicQueueChange) => isTauri

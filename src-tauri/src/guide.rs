@@ -1104,6 +1104,24 @@ mod native {
                         xbox_recipient = (wanted != [0; 4]).then_some(id);
                     }
                 }
+                // Core 2.0.0: Core Control (src/eternal/control) maps the real pads to its virtual ones while a game runs,
+                // and reads them for its tester and widget. It hands back the game's rumble and DualSense trigger effects.
+                if crate::eternal::control::wanted() {
+                    let samples: Vec<_> = pads.iter().filter(|(_, pad)| !pad.identity.is_virtual()).map(|(&id, pad)| {
+                        let mut buttons = 0u64;
+                        for button in 0..SDL_GAMEPAD_BUTTON_COUNT { buttons |= u64::from(pressed(pad.handle, button)) << button; }
+                        let (vendor, product) = pad.identity.hardware().unwrap_or_default();
+                        crate::eternal::control::PadSample { id, guid: pad.guid, vendor, product, name: pad.sdl_name.clone().unwrap_or_default(),
+                            buttons, axes: std::array::from_fn(|index| axis(pad.handle, index as c_int)) }
+                    }).collect();
+                    for out in crate::eternal::control::tick(now, foreground_renderer, panel_open, &samples) {
+                        let Some(pad) = pads.get(&out.id) else { continue };
+                        if let (Some(rumble), Some((low, high))) = (pad_rumble, out.rumble) {
+                            if rumble(pad.handle, low, high, 3000) { crate::pad_haptics::invalidate_wave_mode(); }
+                        }
+                        if let (Some(effect), Some(state)) = (pad_effect, out.effect) { effect(pad.handle, state.as_ptr().cast(), state.len() as c_int); }
+                    }
+                }
                 // The pad that opened the confirmation owns it. A hot-plug or another
                 // user's button cannot redirect a pending command to the first pad.
                 let selected = power_target(pad_state.active_id, pads.iter()

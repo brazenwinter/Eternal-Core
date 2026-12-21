@@ -320,6 +320,25 @@ Added in 1.4.0 (Music), each marked `Core:`:
 - `src-tauri/src/site_viewer.rs`: `PROFILE` is `crate::eternal::youtube_tv::SHARED_PROFILE` (YouTube Music's profile)
   and `on_navigation` goes through `youtube_tv::navigation` (Google's sign-in pages held back; phone sign-in instead).
 
+Added in 2.0.0 (Music, review "Music": Awesome Mix's engine), each marked `Core 2.0.0`:
+
+- `src-tauri/src/youtube_music.rs` (the biggest one): `native` is `crate::eternal::ytm_native` in place of Aster's
+  `youtube_music_native.rs` (left in the tree, no longer compiled); `allowed_page` is `pub(crate)` (the
+  "ytmusic-core" page uses it); podcast paths in `content_url`; `youtube_music_browse` remembers upload ids;
+  `youtube_music_open` takes `radio`; `close_windows` also closes `ytm_page::LABEL`. The `Player` section is rewritten:
+  a `core: CorePlayer` field (the next song lined up for gapless, stall recovery, skipping songs that won't play,
+  radio continuation), a 250 ms `tick`, `peek_next`, `line_up`, `continue_radio`, and `load_order` skips a song that
+  won't play; `snapshot` no longer errors when a song failed. On an upstream change to the Player, keep theirs and
+  re-apply these.
+- `src-tauri/src/youtube_audio.rs`: `YouTubeAudio` is `Clone` with `pub(crate) id`; `--retries 1 --extractor-retries 1`;
+  what yt-dlp said on failure goes to `ytm_prefetch::extractor_said`; new `resolve_with_client` (one player client).
+- `src/youtubeMusic.ts`: `youtubeMusicOpen` takes `radio`.
+- `src/components/ControlCenterMusic.tsx`: the widget follows whatever is playing (`useActiveMusicSource` from
+  src/eternal/music/source.ts), a podcast is a source (`usePodcastWidget`, `podcastControl`), a failed reading keeps
+  the last state, "Queue" for "Playback queue".
+- `src/components/MusicQueueDialog.tsx`, `MusicPlayerSurface.tsx`, `MusicProviderPlayer.tsx`: "Queue" for
+  "Playback queue" (and its "unavailable" line); `src/locales/music-welcome.ts`: the two new lines.
+
 Added in 1.4.0 (Streaming tab, Chat, Settings › Streaming), each marked `Core:` or `Core 1.4.0`:
 
 - `src/views/StreamingTab.tsx`: behind `useCoreMarks()` (src/eternal/watch): no check badge and a "where you stopped"
@@ -403,6 +422,31 @@ Added in 1.4.0 where the slices meet, each marked `Core 1.4.0`:
 - `src/views/StreamingTab.tsx`: `useOpenTitleRequests(...)` just above `selectEpisode` (a Watch result from Core's
   search opens that title's page, src/eternal/watch/watch.ts).
 
+Added in 2.0.0 for Forge (src/eternal/forge/, src-tauri/src/eternal/forge/), each one line marked `Core:`:
+
+- `src-tauri/src/lib.rs`: in the single-instance callback, `eternal::forge::nxm_from_args(&args)` before the Gaming
+  Mode branch (an nxm:// link from Nexus Mods goes to the waiting Forge download; it has to come before
+  `gaming_mode::requested(args)`, which takes `args`).
+- `src-tauri/src/emulators.rs`: in `game_for_launch`, the launch arguments use
+  `crate::eternal::forge::rom_for_launch(&game.id, &rom)` (Forge's patched copy or Riivolution's launch file);
+  `validate_rom` still checks the ROM itself.
+- `src/store.ts`: in `launchSelected`, just before `const curtain`, Forge's check before Play
+  (`forgeBeforePlay`, loaded with `import()` so store.ts doesn't import Forge's page code).
+Added in 2.0.0 for Core Control (src/eternal/control, src-tauri/src/eternal/control), each marked `Core 2.0.0`:
+
+- `src-tauri/src/guide.rs`: after Aster's DualSense-as-Xbox block in the controller loop, `eternal::control::tick(...)`
+  gets every real pad's state while `control::wanted()`, and the loop plays back the rumble and DualSense trigger effects
+  it returns.
+- `src-tauri/src/launcher.rs`: `let core_control = ... eternal::control::prepare(...)` just before Aster's
+  `gameDualSenseAsXbox` block, which then also checks `!core_control`.
+- `src-tauri/src/dualsense_xbox.rs`: the first line of `confirm`, `keep` and `finish` forwards to
+  `eternal::control::{confirm, keep, finish}`, so a Core Control session lives exactly as long as Aster's game session.
+- `src/components/QuickMenu.tsx`: `widgetPages` counts a double-width widget (`widgetSpan`, Core Control) as two cells.
+- `src/aster.ts`: `widgetSettingsVersion` 5 and its step that shows the Core Control widget once.
+- `src-tauri/setup/Setup.cs`: `Drivers` (HidHide and ViGEmBus, pinned SHA-256) after a successful install and in
+  `ApplyUpdate`; `Drivers.ForgetCore` in `Removal.Run` before the package is removed; the `StepDrivers` text.
+- `src-tauri/Cargo.toml`: `vigem-client` (Windows).
+
 ## Known limits
 
 - The workflow token can't push commits that change files in `.github/workflows`. If upstream ever
@@ -442,3 +486,83 @@ Added in 1.4.0 (motion: boot, sleep, screensaver, Warp, switcher, Canon Events, 
   deadline and `crate::eternal::warp::prompt_up(&left)` in the wait loop (Warp's close skips "are you sure").
 - `src-tauri/Cargo.toml` and `Cargo.lock`: `native-tls` (already in the tree through tokio-tungstenite) as a direct
   Windows dependency, for the LG TV's pinned TLS websocket (src-tauri/src/eternal/lgtv.rs).
+
+Added in 2.0.0 (shell: one controller scheme, Activities from the header, notices from the clock), each marked `Core`:
+
+- `src/input.ts`: `setCoreHomePress` (Home twice, called before `onHome()` and from `markNativeGuidePresentation`),
+  `setCoreViewHold` (hold View opens Settings: `since`/`held` on the View/Menu pair, and a held View sends no tap),
+  `corePadFamily` (whether a pad is a PlayStation pad is read from that pad, not the prompt style, so Create is
+  capture only), `coreHeldMs`, `ownsHeld` (a pass-through layer keeps the presses it owns), `coreLeadStep` and
+  `coreFastNavigation` (L2/R2 to the ends of a list).
+- `src/App.tsx`: `coreShellAvailable`, `coreGoTo` (hold L3 Home, hold View Settings) and `<CoreControls />` after
+  `<CoreViews />` (src/eternal/controls).
+- `src/components/Toasts.tsx`: banners that `coreTakesBanner` claims drop from the clock instead (shell/NoticeDrop.tsx).
+- `src/components/Cover.tsx`: `useSourceInstall` beside `useRommInstall` (a My sources download's ring on Home's rail).
+- `src/views/Home.tsx`: `useCoreRailDownloads(...)` around the shelf (RomM and My sources downloads join the rail);
+  X opens game options as Menu does.
+- `src/views/Library.tsx`: X is game options and Menu opens Sort and filter (X is options everywhere).
+- `src/store.ts`: `openGameDetails` sends a `core-dl:` tile (a My sources download) to the Activities page.
+- `src/views/Settings.tsx`: `coreCategoryRoute(route.category)` and the shown category's label for the title
+  (Customization).
+- `src/components/FilterRibbon.tsx`: `data-core-icon` on a tab that has an icon (tabs as icons, shell/shell.css).
+- `src/components/Hints.tsx`: `coreTopHintLabel` (hold Y talks only where the screen in front says Y is Search).
+Added in 2.0.0 (the game page, Steam downloads, the install mark, skipping launchers), each marked `Core 2.0.0`:
+
+- `src/views/Details.tsx`: `useFiveTiles(game)` beside `coreHltb`; with it the stats row leaves out "12/32 Hours" and the
+  achievements figure, `TimeToBeatDetails` isn't drawn, `coreFiveTiles(...)` turns the button list into the five tiles
+  after `coreGameActions`, and `<CoreGameTiles>` draws them in the button rail in place of `actions.map(...)`
+  (src/eternal/game/GameTiles.tsx).
+- `src/components/GameQuickMenu.tsx`: the `"core-look"` page (Artwork and theme: one row for artwork, game theme and
+  launch curtain) in `Page`, `ownSurface`, `back`, `rows` and the title; Aster's list is `asterActions` and
+  `coreOptionOrder(...)` puts it in the sheet's order; `<CoreOptionsHead>` (the full time to beat) above the items;
+  `<CoreOptionSub>` and `<CoreOptionChevron>` in each row; `data-core-sheet` on the overlay (src/eternal/game/options.tsx).
+- `src/components/Cover.tsx`: `<CoreInstallMark>` (the download icon, the size on focus, the download ring) in place of
+  1.4.0's strip and Install pill; `coreDownload` hides Aster's progress bar for the ring (src/eternal/game/installMark.tsx).
+- `src/util.ts`: `steamPhaseLabel(p.id)` for a waiting Steam row in `installLabel`, and "Answer in Steam" for `client`
+  (src/eternal/devices/steamPhase.ts).
+- `src/store.ts`: `export` on `dropInstall` (a Steam row Core follows ends from src/eternal/devices/steamInstall.ts).
+- `src-tauri/src/launcher.rs`: in `launch`, `core_direct` before `started`, and one arm first in the `Launch::Uri`
+  match that starts the game's own program in place of a menu launcher (src-tauri/src/eternal/launch_skip.rs).
+Added in 2.0.0 (store slice: Buy, Live TV, Club):
+
+- `src-tauri/src/launcher.rs`: two hooks in `app_return::observe`. Where the foreground window is looked up, a last
+  `.or_else(...)` with `crate::eternal::edge_family::adopt(...)` takes in a new top-level window of the tracked
+  Edge's own process; and before `return_to_aster` when the tracked window is gone,
+  `crate::eternal::edge_family::survivor(...)` hands the pad back to another window of that Edge if one is up
+  (src-tauri/src/eternal/edge_family.rs).
+Added in 2.0.0 (Control Center controls, Performance widget, Warp, LG TV), each a line or two marked `Core 2.0.0`:
+
+- `src/components/QuickMenu.tsx`: imports of `controlCenter/controls.tsx` and `controlCenter/pager.ts`; the right stick
+  turns only the focused widget's pages (`useWidgetHasPages`/`turnWidgetPage` replace the page-turning handler, News and
+  Your games turn without A, both at `CENTER_PRIORITY + 3`); `useWidgetReorderHold` after `closeWidget`, its `take(...)`
+  in a pass-through `useInput` at `CENTER_PRIORITY + 5` above every widget (integration pass), with `holdRepeat` as its
+  padRepeat; Y searches (`searchFromCenter`) instead of reordering; the reorder hint and guide step say hold A; the card
+  gets `core-reorder-holding` while A is held.
+- `src/components/ControlCenterWidgets.tsx` and `src/views/Settings.tsx`: the widget name lists wrapped in
+  `withCoreTitles(...)` (controlCenter/titles.ts: Music is the Player in Core).
+- `src-tauri/src/launch_curtain.rs`: in `configuration_window`, one line after `exe_of(pid)` asks
+  `crate::eternal::warp_launchers::covers(...)` (known launchers are cover while Warp is on).
+Added in 2.0.0 (integration pass), each marked `Core 2.0.0`:
+
+- `src/components/QuickMenu.tsx`: the `extended` state and `useWidgetStartHold` (controlCenter/extended.tsx) beside the
+  reorder hold; one pass-through `useInput` at `CENTER_PRIORITY + 5` takes A (hold A to move widgets) and Menu (press:
+  the extended view, hold: the full page) before any widget; the main handler returns early while the extended view is
+  up (B closes it) and no longer answers Menu; `<ExtendedWidget>` after `.cc-rise` holds `WidgetPageContent ... extended`;
+  widget previews are inactive while it shows; `extendedHints`; the Audio device list loads for Audio/Sound extended.
+- `src/components/ControlCenterWidgets.tsx`: `WidgetPageContent` takes `extended` and passes it to `CoreWidgetPage`.
+- `src/components/ControlCenterMusic.tsx`: `notice` in the playback state and one `<small className="core-music-notice">`
+  under the track name (YouTube Music's skipped-a-song line).
+- `src/youtubeMusic.ts`: `notice?` on `YouTubeMusicPlayer`.
+Added in 2.0.0 (Stremio: next episode and preferred source, src/eternal/streams), each marked `Core 2.0.0`:
+
+- `src/views/CinemaPlayer.tsx`: `PlayerProps` gains `upNext`, `onFailed` and `onStarted`; in `NativePlayback`,
+  `onStarted` when the first picture shows, `onFailed` at the end of `fail`, and `<NextEpisodeCard>` after the
+  Buffering line.
+- `src/views/MpvPlayback.tsx`: the same three props; `onStarted` once `started`, `onFailed` where a stream errors after
+  it started, `<NextEpisodeCard>` after the Buffering line.
+- `src/views/StreamingTab.tsx`: `useNextEpisodePlayback(...)` after `useWaysToWatch`; `pickStream`, `playTorrent` and
+  `torrentRequest` take the episode to play (`NextPick`) instead of only the page's; a torrent tried for the next
+  episode hands over on failure (45 s) instead of showing its error; `startPlayer` tells the hook a source opened;
+  `closePlayer` and the torrent screen's B stop it; the player's key adds the stream address (a second source of the
+  same episode mounts a fresh player); its `nextEpisode` plays the next episode instead of opening its sources; the
+  add-on pills follow `sortByPreference(...)`.

@@ -91,23 +91,23 @@
 .cc-widgets:not(.is-reordering) .cc-widget.is-entered .core-tools-strip > button:is(:hover, :focus) { background: var(--ui-veil-2); }
 
 /* ---- Jarvis (his colour is cyan) ---- */
-.core-jarvis { display: flex; flex-direction: column; gap: max(8px, .8rem); margin-top: .6rem; min-height: 0; }
-.core-jarvis-say { display: flex; align-items: flex-start; gap: max(10px, 1rem); min-width: 0; }
-.core-jarvis-mark { flex: none; width: max(36px, 4.2rem); height: max(36px, 4.2rem); color: var(--core-jarvis); }
-.core-jarvis-bubble {
+.core-ccj { display: flex; flex-direction: column; gap: max(8px, .8rem); margin-top: .6rem; min-height: 0; }
+.core-ccj-say { display: flex; align-items: flex-start; gap: max(10px, 1rem); min-width: 0; }
+.core-ccj-mark { flex: none; width: max(36px, 4.2rem); height: max(36px, 4.2rem); color: var(--core-jarvis); }
+.core-ccj-bubble {
   flex: 1; min-width: 0; margin: 0; padding: .75rem .95rem; border-radius: var(--ui-radius-md); corner-shape: var(--ui-corner);
   background: color-mix(in srgb, var(--core-jarvis) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--core-jarvis) 25%, transparent);
   color: var(--ink); font-size: max(12px, 1.08rem); line-height: 1.4;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
-.core-jarvis-say.is-page { margin-bottom: .6rem; }
-.core-jarvis-say.is-page .core-jarvis-bubble { -webkit-line-clamp: unset; font-size: max(14px, 1.35rem); }
-.core-jarvis-picks { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: auto; }
-.core-jarvis-picks > button {
+.core-ccj-say.is-page { margin-bottom: .6rem; }
+.core-ccj-say.is-page .core-ccj-bubble { -webkit-line-clamp: unset; font-size: max(14px, 1.35rem); }
+.core-ccj-picks { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: auto; }
+.core-ccj-picks > button {
   padding: .45rem .8rem; border-radius: var(--ui-radius-sm); corner-shape: var(--ui-corner);
   background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font-size: max(11px, .95rem); font-weight: 620; white-space: nowrap;
 }
-.cc-widget.is-entered .core-jarvis-picks > button:is(:hover, :focus) { background: var(--glass-hi); }
+.cc-widget.is-entered .core-ccj-picks > button:is(:hover, :focus) { background: var(--glass-hi); }
 
 /* ---- Opened Core widgets ---- */
 .core-panel { display: flex; flex-direction: column; gap: max(10px, 1.1rem); height: 100%; min-height: 0; }
@@ -380,47 +380,85 @@ html:not(.core-aster-mode) .cc-widget-music .core-music-source-label { display: 
 .core-panel-chip.is-selected { background: rgb(244 244 241 / .16); color: #f4f4f1; box-shadow: inset 0 -2px 0 var(--eternal-crimson, #E0314A); }
 .core-panel-row.is-disabled { opacity: .45; }
 
-/* ---- Performance (1.4.0, T13Perf): frame rate, the overlay's level and look, the game's tools ---- */
-.core-perf.is-14 { gap: .55rem; margin-top: .35rem; }
-.core-perf.is-14 .core-perf-hero strong { font-size: 2.5rem; font-weight: 750; letter-spacing: -.02em; }
-.core-perf.is-14 .core-perf-hero strong b { font-weight: inherit; }
-.core-perf-unit { font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .6); letter-spacing: 0; }
-.core-perf.is-14 .core-perf-hero > span { font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .6); }
-.core-perf-looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
-.core-perf-look { display: grid; gap: .375rem; min-width: 0; }
-.core-perf-look-title { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56); }
-.core-perf-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .375rem; }
-.core-perf-chip {
-  display: grid; justify-items: center; align-content: center; gap: .3rem; height: 3.6rem; border-radius: .75rem; background: rgb(244 244 241 / .06);
-  font-size: .8rem; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; color: rgb(244 244 241 / .66); overflow: hidden;
+/* ---- Performance (2.0.0, T15Perf): the card is the overlay's live preview, one page per level ---- */
+.core-perf.is-20 { gap: 0; margin-top: .5rem; overflow: hidden; }
+.core-perf-scroll { display: flex; flex-direction: column; gap: .5rem; flex: 1 1 auto; min-height: 0; overflow: hidden; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { .core-perf-scroll { scroll-behavior: auto; } }
+.core-perf-screen {
+  position: relative; flex: none; width: 100%; height: calc(100% - 2.6rem); min-height: 8rem; overflow: hidden;
+  border-radius: .875rem; background: #000; container-type: size;
 }
-.core-perf-chip.is-on { background: rgb(244 244 241 / .16); color: #f4f4f1; }
-.core-perf-mini { position: relative; display: block; width: 3.375rem; height: 1.6rem; border-radius: .3rem; overflow: hidden;
-  background: radial-gradient(70% 90% at 15% 120%, #b9672f, #4a200c 55%, transparent 75%), linear-gradient(180deg, #070a12, #101a30); }
-.core-perf-mini i { position: absolute; left: 3px; top: 3px; border-radius: 2px; }
-.core-perf-mini.is-fps i { width: 13px; height: 7px; background: rgb(0 0 0 / .6); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .5); }
-.core-perf-mini.is-compact i { width: 34px; height: 5px; background: rgb(0 0 0 / .65); box-shadow: inset 3px 0 0 #E0314A; }
-.core-perf-mini.is-full i { width: 17px; height: 19px; background: rgb(0 0 0 / .65); box-shadow: inset 0 2px 0 #E0314A; }
-.core-perf-mini.is-glass i { width: 40px; height: 10px; border-radius: 3px; background: rgb(44 44 50 / .55); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .38); }
-.core-perf-mini.is-oled i { width: 40px; height: 10px; border-radius: 3px; background: #000; box-shadow: inset 0 0 0 1px rgb(224 49 74 / .9); }
-.core-perf-mini.is-transparent i { top: 6px; width: 40px; height: 3px; border-radius: 1px; background: repeating-linear-gradient(90deg, #fff 0 7px, transparent 7px 10px); }
-.core-perf-rows { display: grid; gap: .4rem; }
+.core-perf-screen.is-empty { background: radial-gradient(70% 60% at 30% 100%, rgb(224 49 74 / .10), transparent 70%), linear-gradient(180deg, #050506, #0e0e10); }
+.core-perf-screen-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-perf-screen .core-ovl { font-size: calc(100cqh * 16 / 1080); }
+.core-perf-level { display: flex; align-items: center; gap: .75rem; flex: none; height: 2.125rem; padding: 0 .375rem; }
+.core-perf-level b { font-size: 1.125rem; font-weight: 700; }
+.core-perf-level-count { font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .56); }
+.core-perf-level-hint { display: inline-flex; align-items: center; gap: .5rem; margin-left: auto; font-size: .875rem; font-weight: 650; color: rgb(244 244 241 / .56); }
+.core-perf-dots { display: inline-flex; align-items: center; gap: .375rem; flex: none; }
+.core-perf-dots i { display: block; width: .5rem; height: .5rem; border-radius: 50%; background: rgb(244 244 241 / .25); transition: width .2s ease; }
+.core-perf-dots i.is-on { width: 1.375rem; border-radius: 999px; background: #f4f4f1; }
+.core-perf-rows { display: grid; gap: .375rem; flex: none; padding: .25rem .125rem .5rem; }
+.core-perf-rows-head { display: flex; align-items: baseline; gap: .625rem; padding: .25rem .25rem .375rem; }
+.core-perf-rows-head b { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #f4f4f1; }
+.core-perf-rows-head span { font-size: .84rem; font-weight: 600; color: rgb(244 244 241 / .56); }
 .core-perf-row {
-  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: .75rem; height: 3.1rem; padding: 0 .875rem;
-  border: 0; border-radius: .875rem; background: rgb(244 244 241 / .05); color: #f4f4f1; font: inherit; text-align: start;
+  position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; align-items: center; column-gap: .875rem; height: 3.375rem;
+  padding: 0 .875rem; border: 0; border-radius: .8125rem; background: #131315; color: #f4f4f1; font: inherit; text-align: start;
 }
 .core-perf-row:disabled { opacity: .55; }
-.core-perf-row:is(:focus-visible, :focus) { outline: 2px solid var(--cc-highlight, #E0314A); outline-offset: 1px; background: rgb(244 244 241 / .1); }
-.core-perf-row:is(:focus-visible, :focus)::after { content: ""; position: absolute; left: 50%; bottom: .2rem; width: 1.8rem; height: 2px; margin-left: -.9rem; border-radius: 999px; background: #fff; }
-.core-perf-row-icon { display: grid; place-items: center; width: 1.4rem; color: rgb(244 244 241 / .8); }
-.core-perf-row-icon svg { width: 1.3rem; height: 1.3rem; }
+.cc-widget .core-perf-row[data-cc-widget-control]:focus { outline: none; background: #1b1b1e; box-shadow: 0 0 0 3px #E0314A, 0 0 22px rgb(224 49 74 / .35); }
+.cc-widget .core-perf-row[data-cc-widget-control]:focus::after { content: ""; position: absolute; left: .875rem; bottom: .3rem; width: 2.2rem; height: 3px; border-radius: 999px; background: #fff; }
+.core-perf-row-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .6875rem; background: #1b1b1e; color: #f4f4f1; }
+.core-perf-row-icon svg { width: 1.25rem; height: 1.25rem; }
 .core-perf-row-copy { display: grid; min-width: 0; line-height: 1.2; }
 .core-perf-row-copy strong { font-size: 1.0625rem; font-weight: 650; }
-.core-perf-row-copy small { font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-perf-row-state { display: inline-flex; align-items: center; gap: .375rem; font-size: .9375rem; font-weight: 650; color: rgb(244 244 241 / .6); }
-.core-perf-chevron { width: 1rem; height: 1rem; }
-.core-perf-fps-setup { justify-self: start; padding: .35rem .8rem; border: 0; border-radius: .6rem; background: rgb(224 49 74 / .14); color: #FF9AAA; font: inherit; font-size: .85rem; font-weight: 650; }
-.core-perf-fps-setup:is(:focus-visible, :focus) { outline: 2px solid var(--cc-highlight, #E0314A); outline-offset: 1px; }
-.core-perf.is-14 .core-perf-hint { margin-top: 0; }
+.core-perf-row-copy small { margin-top: 1px; font-size: .84rem; font-weight: 600; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-perf-row-state { display: inline-flex; align-items: center; gap: .625rem; font-size: .9375rem; font-weight: 650; color: rgb(244 244 241 / .72); }
+.core-perf-chevron { width: 1.125rem; height: 1.125rem; }
+.core-perf-seg { position: relative; display: inline-flex; align-items: center; height: 2.125rem; padding: 0 .8rem; border-radius: .625rem; font-size: .9rem; font-weight: 650; color: rgb(244 244 241 / .55); white-space: nowrap; }
+.core-perf-seg.is-on { color: #f4f4f1; background: rgb(244 244 241 / .12); }
+.core-perf-seg.is-on::after { content: ""; position: absolute; left: 50%; bottom: -.375rem; width: 1.125rem; height: 3px; margin-left: -.5625rem; border-radius: 2px; background: #E0314A; }
+.core-perf-spots {
+  display: grid; grid-template-columns: repeat(3, .5rem); grid-template-rows: repeat(2, .5rem); justify-content: space-between; align-content: space-between;
+  width: 3.625rem; height: 2.125rem; padding: .3125rem; border-radius: .375rem; background: #1b1b1e; box-sizing: border-box; box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14);
+}
+.core-perf-spots i { display: block; width: .5rem; height: .5rem; border-radius: 50%; background: rgb(244 244 241 / .28); }
+.core-perf-spots i.is-on { background: #E0314A; box-shadow: 0 0 6px rgb(224 49 74 / .8); }
+.core-perf-swatch { display: block; width: 1.5rem; height: 1.5rem; border-radius: 50%; }
+.core-perf-swatch.is-on { box-shadow: 0 0 0 2px #0e0e10, 0 0 0 4px #f4f4f1; }
+.core-perf-fps-setup { align-self: flex-start; flex: none; padding: .35rem .8rem; border: 0; border-radius: .6rem; background: rgb(224 49 74 / .14); color: #FF9AAA; font: inherit; font-size: .85rem; font-weight: 650; }
+.cc-widget .core-perf-fps-setup[data-cc-widget-control]:focus { outline: 2px solid #E0314A; outline-offset: 1px; }
+.core-perf.is-20 .core-perf-hint { margin: .25rem .25rem 0; }
 .core-opti-ask { margin: 0 .3rem .6rem; font-size: 1.05rem; line-height: 1.5; color: rgb(244 244 241 / .8); }
 .core-perf-heading { margin-inline-end: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 2.0.0: holding A on a card (before widgets start moving) — the crimson ring gathers as the hold fills. */
+@keyframes core-reorder-hold { from { box-shadow: var(--ui-focus); } to { box-shadow: 0 0 0 3px #E0314A, 0 0 26px rgb(224 49 74 / .55); } }
+.cc-widget.core-reorder-holding { animation: core-reorder-hold .37s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .cc-widget.core-reorder-holding { animation: none; box-shadow: 0 0 0 3px #E0314A; } }
+
+/* ---- Start on a widget: the extended view (Core 2.0.0; extended.tsx) ----
+   A larger card over the Control Center, grown out of the focused card. The Control Center stays behind it, dimmed. */
+.core-cc-extended { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; pointer-events: none; }
+.core-cc-extended-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .55); pointer-events: auto; }
+.core-cc-extended-card {
+  --cc-widget-inset: max(calc(12 * var(--shell-px, 1px)), 1.25rem);
+  position: relative; display: flex; flex-direction: column; min-height: 0;
+  width: min(72rem, 88vw); height: min(46rem, 78vh); padding: max(16px, 1.6rem);
+  border: 1px solid var(--ui-line); border-radius: var(--ui-radius-lg); corner-shape: var(--ui-corner);
+  background-color: var(--ui-surface-2, #16181b); box-shadow: 0 2.4rem 6rem rgb(0 0 0 / .6);
+  overflow: hidden auto; overscroll-behavior: contain; transform-origin: 50% 50%; pointer-events: auto;
+  will-change: transform, opacity;
+}
+/* The widget's own page fills the card; a card-sized widget (Media, Core Control) just grows into the space. */
+.core-cc-extended-card > .cc-widget-page { min-height: 100%; }
+.core-cc-extended-card > .core-cc-extended-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.core-cc-extended-card .core-widget-sheet { height: 100%; }
+
+/* ---- The Player: YouTube Music's short "skipped a song" line, fading out by itself (2.0.0) ---- */
+.core-music-notice {
+  display: block; margin-top: .2rem; color: var(--ink-3); font-size: max(10px, .86rem); font-weight: 560;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: core-music-notice 5.6s ease-out both;
+}
+@keyframes core-music-notice { 0% { opacity: 0; } 6% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }

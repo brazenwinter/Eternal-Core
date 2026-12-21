@@ -6,12 +6,16 @@ import { isTauri } from "../../api";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
 
-export type LiveChannel = { key: string; number: number; name: string; logo?: string | null; group?: string | null; url: string };
+export type LiveChannel = { key: string; number: number; name: string; logo?: string | null; group?: string | null; url: string;
+  /** Core 2.0.0: the playlist's tvg-id (guide and Sports matching) and which provider (1 to 6) the channel comes from. */
+  tvgId?: string; provider?: number };
 export type Programme = { start: number; stop: number; title: string; desc?: string; category?: string;
   /** Core 1.2.0 Sports: the guide's sub-title and its further categories (livetv/parse.rs). */
   subtitle?: string; tags?: string[] };
 type Status = { configured: boolean; guide: boolean; guideLoading: boolean; guideUpdated: number | null; guideError: string | null;
-  channels: LiveChannel[]; error: string | null };
+  channels: LiveChannel[]; error: string | null;
+  /** Core 2.0.0: providers whose list couldn't be read (the rest still show). */
+  providerErrors?: { provider: number; error: string }[] };
 
 export const useLiveTv = create<{ status: Status | null; loading: boolean; programmes: Record<string, Programme[]>; revision: number }>(
   () => ({ status: null, loading: false, programmes: {}, revision: 0 }));

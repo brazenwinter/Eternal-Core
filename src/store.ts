@@ -1173,6 +1173,8 @@ export function commitSettings(update: (settings: Settings) => Settings) {
 }
 
 export async function saveSettings(patch: Partial<Settings>) {
+  // Core 2.0.0: a save before settings have loaded would write defaults over the real file (the 1.4.0 reset).
+  if (!get().settings) throw new Error("Settings aren't loaded yet; not saving.");
   const keyChanged = patch.steamgriddbKey !== undefined && patch.steamgriddbKey !== get().settings?.steamgriddbKey;
   const settings = { ...get().settings!, ...patch };
   set({ settings });
@@ -1236,6 +1238,8 @@ export function openGameMenu(game: Game) {
 }
 
 export function openGameDetails(game: Game) {
+  // Core 2.0.0: a My sources download on Home's rail has no game page yet: its tile opens the Activities page.
+  if (game.id.startsWith("core-dl:")) { void import("./eternal/activities/open").then(({ openActivitiesPage }) => openActivitiesPage()); return; }
   set({ detailsId: game.id, detailsBackToSearch: get().overlay === "search", overlay: null });
 }
 
@@ -1317,6 +1321,7 @@ async function launchSelected(game: Game, origin?: ActivityOrigin, details = fal
     }
     return;
   }
+  if (isTauri && !(await import("./eternal/forge/tile").then((forge) => forge.forgeBeforePlay(game)).catch(() => true))) return; // Core: Forge checks its mods first (src/eternal/forge/tile.tsx)
   const curtain = get().settings?.aster?.gameMedia?.[game.id]?.curtain;
   const hideCurtain = curtain?.hidden;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1715,7 +1720,7 @@ export async function cancelInstall(game: Game) {
   }
 }
 
-function dropInstall(id: string) {
+export function dropInstall(id: string) { // Core 2.0.0: exported (a Steam row Core follows ends from src/eternal/devices/steamInstall.ts)
   installStarts.delete(id);
   set((s) => {
     const { [id]: _, ...rest } = s.installs;

@@ -15,6 +15,7 @@ import { toast, useStore } from "../store";
 import { optionsPriority, PlaybackShell, PlaybackTransport, playerPriority, seekHints, subtitleChoiceOrder, type CinemaPlaying } from "./CinemaPlayer";
 import { CinemaLoadingError, CinemaLoadingScreen } from "./CinemaLoadingScreen";
 import { CinemaOptions, type CinemaOptionSection } from "./CinemaOptions";
+import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
 
 /**
  * Stremio playback through libmpv, drawn by mpv under a transparent WebView: every container and codec,
@@ -30,6 +31,10 @@ type Props = {
   seekSeconds: number;
   shoulderSeekSeconds?: number;
   onUnavailable: (reason: string) => void;
+  /** Core 2.0.0: the Next episode card and word of a failed stream (src/eternal/streams). */
+  upNext?: UpNext;
+  onFailed?: (reason: string) => void;
+  onStarted?: () => void;
 };
 
 const OBSERVED = [
@@ -108,7 +113,7 @@ async function logMpvState(reason: string, engine: CinemaEngineSettings) {
   return state;
 }
 
-export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onUnavailable }: Props) {
+export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onUnavailable, upNext, onFailed, onStarted }: Props) {
   const engine = useCinemaEngine();
   const saved = useStore((state) => state.settings?.aster?.cinemaCaptions);
   const captions = cinemaCaptions(saved);
@@ -136,6 +141,9 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   useEffect(() => () => window.clearTimeout(pendingSeek.current.timer), []);
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
+  const failedRef = useRef(onFailed);
+  failedRef.current = onFailed;
+  useEffect(() => { if (started) onStarted?.(); }, [started]); // eslint-disable-line react-hooks/exhaustive-deps -- Core 2.0.0
   const startedRef = useRef(false);
   const [videoOut, setVideoOut] = useState(false);
 
@@ -327,6 +335,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
             setOptions(false);
             setVideoOut(false);
             setFailure(c("The stream could not be read"));
+            failedRef.current?.("mpv-read-error"); // Core 2.0.0
           }
         }
       }));
@@ -627,6 +636,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           leaving={started} phase={data.source === "file" ? undefined : c(!loaded ? "Opening stream" : buffering ? "Buffering" : "Waiting for the first video frame")} />
       </OpeningUntilStarted>}
     {started && buffering && !failure && <span className="cinema-player-buffering" role="status">{c("Buffering")}</span>}
+    {started && !failure && <NextEpisodeCard upNext={upNext} elapsed={elapsed} duration={duration} ended={ended} playing={!paused} blocked={options} />}
     {options && <CinemaOptions sections={sections} priority={optionsPriority} active={active} onClose={() => setOptions(false)} />}
   </PlaybackShell>;
 }

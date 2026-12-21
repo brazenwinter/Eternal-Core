@@ -11,6 +11,11 @@
 //        "corner"      X, the next of the four corners
 //        "size"        Y, small → medium → large
 //        "close"       hold B
+//        "volume"      { cmd, level }: the Sound mixer's Player row (2.0.0), 0 to 100
+//
+// 2.0.0 (T15Pip): the state carries the picture's shape and the video's own volume, and the Player card holds an
+// empty slot with the attribute data-core-pip-dock where the video sits while the Control Center is open (the
+// window glides onto it, pipPlayer.ts; size it with --core-pip-aspect).
 import { useEffect, useState } from "react";
 
 export type PipState = {
@@ -20,6 +25,10 @@ export type PipState = {
   position?: number;
   duration?: number;
   playing?: boolean;
+  /** 2.0.0: the picture's width over height, once known. */
+  aspect?: number;
+  /** 2.0.0: the video's own volume, 0 to 100. */
+  volume?: number;
 };
 export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close";
 
@@ -28,6 +37,11 @@ export const PIP_COMMAND_EVENT = "core:pip-command";
 
 export function sendPipCommand(cmd: PipCommand) {
   window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd } }));
+}
+
+/** 2.0.0: the Sound mixer's Player row. */
+export function sendPipVolume(level: number) {
+  window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd: "volume", level } }));
 }
 
 let last: PipState = { active: false };

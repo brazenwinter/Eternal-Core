@@ -156,7 +156,7 @@ export function FilterRibbon<T extends string>({ items, value, label, onSelect, 
         return <button {...tabData?.(item.id)} key={item.id} type="button" className={className} role="tab" aria-selected={selected} data-guide-target={"filter-" + item.id}
           id={idPrefix ? `${idPrefix}-${item.id}` : undefined} aria-controls={selected ? controls : undefined} aria-hidden={gone || undefined} tabIndex={gone ? -1 : undefined}
           onClick={() => onSelect?.(item.id)} onFocus={() => onFocusTab?.(item.id)} data-filter-tab={item.id}
-          data-cc-widget-control={widgetControlPrefix && widgetControlPrefix + item.id}>
+          data-cc-widget-control={widgetControlPrefix && widgetControlPrefix + item.id} data-core-icon={item.icon ? "" : undefined}>{/* Core 2.0.0: tabs as icons (eternal/shell/shell.css) */}
           {item.icon}<span data-section-label={inTopBar || undefined} className={item.logoOnly && item.icon ? "filter-label-hidden" : undefined}>{item.label}</span>
           {item.count != null && <span className="filter-count" aria-hidden={!selected || undefined}>{item.count}</span>}
         </button>;

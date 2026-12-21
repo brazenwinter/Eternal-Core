@@ -12,6 +12,7 @@ import { notify } from "../../notifications";
 import { openAsterSettings } from "../../settingsRoute";
 import { gamesRunning, toast, useStore } from "../../store";
 import { core } from "../coreApi";
+import { forge, sizeText } from "../forge/api"; // Core 2.0.0: Forge's storage row
 import { refreshRommPlatforms, rommReady, useRomm } from "../romm";
 import { eternalSettings, setEternal } from "../settings";
 
@@ -186,6 +187,23 @@ async function rommRow(): Promise<HealthRow[]> {
     : { id: "romm", group: "apps", state: "ok", title: "RomM", detail: t("Home server answers · {ms} ms", { ms }) }];
 }
 
+// ——— Core 2.0.0: Forge's storage (staged mods, patched ROMs, old versions, save copies) ———
+
+async function forgeRow(): Promise<HealthRow[]> {
+  if (!isTauri) return [];
+  const space = await forge.storage().catch(() => null);
+  if (!space || !space.total) return []; // Forge not used yet: no row
+  // Free up space moves only what Forge keeps as a spare (a mod's old version, save copies past the newest three) to
+  // the Recycle Bin, and only after a second press. Mods that are off stay: they're his to remove on the Forge page.
+  const spare = space.spare.filter((item) => item.kind !== "off-mod");
+  const bytes = spare.reduce((sum, item) => sum + item.bytes, 0);
+  const detail = t("Forge uses {size}", { size: sizeText(space.total) });
+  if (bytes < 1024 ** 3) return [{ id: "forge-storage", group: "pc", state: "ok", title: t("Mods storage"), detail }];
+  return [{ id: "forge-storage", group: "pc", state: "warn", title: t("Mods storage"),
+    detail: t("{detail} · {spare} in old mod versions and save copies", { detail, spare: sizeText(bytes) }),
+    fix: { label: t("Free up space"), confirm: t("Press again: {size} to the Recycle Bin", { size: sizeText(bytes) }), run: () => forge.free(spare) } }];
+}
+
 // ——— Controllers Core has seen ———
 
 let lastSeenWrite = 0;
@@ -221,12 +239,12 @@ export function checkHealth(): Promise<HealthRow[]> {
   if (running) return running;
   useHealth.setState({ running: true });
   running = (async () => {
-    const [system, shell, display, sound, emulators, romm] = await Promise.all([
+    const [system, shell, display, sound, emulators, romm, forgeSpace] = await Promise.all([
       core<SystemHealth>("health_system").catch(() => null),
       isTauri ? invoke<boolean>("shell_mode_status").catch(() => null) : Promise.resolve(null),
-      displayRows(), soundRow(), emulatorRows(), rommRow(),
+      displayRows(), soundRow(), emulatorRows(), rommRow(), forgeRow(),
     ]);
-    const all = [...display, ...sound, ...systemRows(system, shell), ...controllerRow(), ...emulators, ...romm];
+    const all = [...display, ...sound, ...systemRows(system, shell), ...controllerRow(), ...emulators, ...romm, ...forgeSpace];
     const order = (row: HealthRow) => GROUPS.findIndex(([group]) => group === row.group);
     const rows = all.map((row, index) => ({ row, index })).sort((a, b) => order(a.row) - order(b.row) || a.index - b.index).map(({ row }) => row);
     useHealth.setState({ rows, checkedAt: Date.now(), running: false });

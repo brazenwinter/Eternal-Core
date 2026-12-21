@@ -287,6 +287,9 @@ pub struct ServerGame {
     pub size: Option<u64>,
     /// Cover pictures, best first: IGDB's, then the server's own.
     pub covers: Vec<String>,
+    /// Core 2.0.0: IGDB's public screenshots RomM lists for the game, for the game page's background while Aster's
+    /// catalog has none (the server's own copies need its sign-in, so they aren't used).
+    pub backgrounds: Vec<String>,
     pub year: Option<String>,
     pub summary: Option<String>,
     /// The file is already in Core's RomM folder (Aster's scan lists it as a game of its own).
@@ -340,6 +343,14 @@ fn cover_urls(rom: &Value) -> Vec<String> {
         .map(|url| vec![url.replace("t_thumb", "t_cover_big")]).unwrap_or_default()
 }
 
+/// Core 2.0.0: RomM's `url_screenshots` (IGDB's public pictures), at full size; https only, at most three.
+fn background_urls(rom: &Value) -> Vec<String> {
+    rom.get("url_screenshots").and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str)
+        .filter(|url| url.starts_with("https://") && url.len() < 400)
+        .map(|url| url.replace("t_thumb", "t_1080p").replace("t_screenshot_med", "t_1080p")).take(3).collect())
+        .unwrap_or_default()
+}
+
 fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option<ServerGame> {
     let (id, file_name, size) = rom_of(rom)?;
     let present = std::fs::metadata(root.join(console).join(&file_name)).ok().filter(|meta| meta.is_file()).map(|meta| meta.len());
@@ -350,6 +361,7 @@ fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option
     Some(ServerGame {
         id, platform_id: platform, console: console.to_string(), name, file_name, size,
         covers: cover_urls(rom),
+        backgrounds: background_urls(rom),
         year: rom.get("first_release_date").and_then(release_year),
         summary: rom.get("summary").and_then(Value::as_str).map(|text| text.chars().take(1200).collect()),
         downloaded: present.is_some() && (size.is_none() || present == size),

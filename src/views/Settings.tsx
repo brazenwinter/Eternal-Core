@@ -1,8 +1,9 @@
-import { coreCategories, coreSettingsRows } from "../eternal/settingsRows";
+import { coreCategories, coreCategoryRoute, coreSettingsRows } from "../eternal/settingsRows";
 import { useCoreStreaming } from "../eternal/streaming/useCoreStreaming"; // Core 1.4.0
 import { useCoreMarks } from "../eternal/shell/marks";
 import { CoreSettings } from "../eternal/CoreSettings";
 import { CORE_WIDGETS, CORE_WIDGET_TITLES } from "../eternal/controlCenter/ids"; // Core: Core's own widgets
+import { withCoreTitles } from "../eternal/controlCenter/titles"; // Core 2.0.0: the Player
 
 import { useCoreDevices } from "../eternal/devices/controllers";
 import { useSurfaceSuspended } from "../surface";
@@ -223,8 +224,8 @@ const byteSize = (bytes: number) => new Intl.NumberFormat(locale(), {
   style: "unit", unit: bytes < 1024 ** 2 ? "kilobyte" : "megabyte", unitDisplay: "short", maximumFractionDigits: bytes < 1024 ** 2 ? 0 : 1,
 }).format(bytes < 1024 ** 2 ? Math.max(bytes ? 1 : 0, bytes / 1024) : bytes / 1024 ** 2);
 const WHERE: { category: Category; zone: Zone; rowId: string | null } = { category: "appearance", zone: "categories", rowId: null };
-const WIDGET_NAMES: Record<WidgetId, string> = { activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord",
-  ...CORE_WIDGET_TITLES }; // Core: Core's own widgets
+const WIDGET_NAMES: Record<WidgetId, string> = withCoreTitles({ activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord",
+  ...CORE_WIDGET_TITLES }); // Core: Core's own widgets; 2.0.0 Music is the Player
 const isAction = (row: Row): row is ActionRow => row.kind !== "group";
 const isExternal = (flow: Flow): flow is ExternalStore => EXTERNAL_STORES.some((store) => store.id === flow);
 
@@ -441,7 +442,7 @@ export function Settings({ active }: { active: boolean }) {
   useEffect(() => void Object.assign(WHERE, { category, zone, rowId }), [category, zone, rowId]);
   useEffect(() => {
     if (!active || !route) return;
-    setCategory(route.category);
+    setCategory(coreCategoryRoute(route.category)); // Core 2.0.0: Game themes lives in Customization
     setZone(route.rowId || route.category === "accounts" ? "rows" : "categories");
     setSearchQuery(null);
     setRowId(route.rowId ?? null);
@@ -1128,7 +1129,7 @@ export function Settings({ active }: { active: boolean }) {
   const selected = actions[row];
   const slider = selected?.kind === "slider" && selected.id === editingVolume && zone === "rows" ? selected : undefined;
   const activeChoices = actions.find((item): item is Extract<ActionRow, { kind: "button" }> => item.kind === "button" && item.id === openChoice)?.choices;
-  const section = CATEGORIES.find(([id]) => id === category)!;
+  const section = shownCategories.find(([id]) => id === category) ?? CATEGORIES.find(([id]) => id === category)!; // Core 2.0.0: shown labels
   // The subtitle preview follows the value under the cursor while a subtitle choice is open.
   const previewKey = openChoice ? CAPTION_PREVIEW[openChoice] : undefined;
   const previewCaptions = previewKey ? cinemaCaptions({ ...captions, [previewKey]: previewKey === "size" ? Number(choiceFocus) : choiceFocus }) : captions;

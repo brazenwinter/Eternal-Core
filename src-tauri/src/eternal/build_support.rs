@@ -36,6 +36,13 @@ tauri_build::try_build(
                 "capture_configure", "capture_button", "capture_now", "capture_overlay_state", "capture_status", "capture_game_bar_set",
                 "captures_list", "capture_share", "capture_recycle", "pip_place", "pip_close", "voice_start", "voice_stop",
                 "mcp_status", "mcp_set_enabled",
+                "forge_overview", "forge_tile", "forge_game", "forge_set_enabled", "forge_order", "forge_plugins", "forge_swap", "forge_profile", "forge_next_profile", "forge_remove", "forge_browse", "forge_install", "forge_install_framework", "forge_jobs", "forge_job_cancel", "forge_jobs_clear", "forge_fomod_finish", "forge_nexus_open", "forge_nexus_status", "forge_requirements", "forge_check_updates", "forge_update", "forge_saves", "forge_save_now", "forge_save_restore", "forge_before_play", "forge_session", "forge_last_good", "forge_offline_launch", "forge_storage", "forge_free", "forge_phone_start", "forge_phone_status", "forge_phone_stop", "forge_legacy", "forge_legacy_import", "forge_legacy_skip", "forge_rom_choice",
+                "control_state", "control_live", "control_profiles", "control_profile", "control_profile_save",
+                "control_profile_new", "control_game_profile", "control_profile_choose", "control_game", "control_show_all",
+                "steam_install_begin", "boxart_banners", "catalog_art",
+                "pip_glide", "pip_duck",
+                "ytm_speed_dial", "ytm_podcasts", "ytm_podcast_show", "ytm_station",
+                "warp_launcher_state", "warp_launcher_step_aside", "lgtv_legacy", "lgtv_firewall", "lgtv_firewall_open",
             ])
             .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
     ),

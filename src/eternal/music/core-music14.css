@@ -46,6 +46,11 @@
 .cm-art.is-round { border-radius: 50%; }
 .cm-art > .aster-icon { width: 38%; height: 38%; }
 .cm-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* 2.0.0: no artwork: the title on a card tinted from it (ui.tsx Art), never an empty grey square. */
+.cm-art.has-title { background: linear-gradient(150deg, color-mix(in srgb, var(--cm-tint, #E0314A) 42%, #141416), #121214 78%); color: #f4f4f1; }
+.cm-art-title { padding: 0 12%; font-size: 1.15rem; font-weight: 700; line-height: 1.15; text-align: center; letter-spacing: -.01em;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.cm-art.is-round .cm-art-title { padding: 0 18%; font-size: 1rem; }
 
 /* Tiles. */
 .cm-rail { display: flex; gap: 1rem; overflow-x: auto; overflow-y: visible; scrollbar-width: none; padding: .5rem; margin: -.5rem; }
@@ -63,8 +68,6 @@
 }
 .cm-tile-src { position: absolute; right: .5rem; top: .5rem; }
 .cm-tile-src .cm-src { background: rgb(0 0 0 / .6); }
-.cm-tile-empty { pointer-events: none; }
-.cm-tile-empty .cm-tile-frame { aspect-ratio: 1; background: rgb(244 244 241 / .03); border-radius: .875rem; }
 .cm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.375rem, 1fr)); gap: 1.75rem 2rem; }
 .cm-grid .cm-tile { width: auto; }
 

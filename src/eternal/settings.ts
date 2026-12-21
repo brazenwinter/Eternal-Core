@@ -124,6 +124,26 @@ export interface EternalSettings {
   captureGameBarAsked?: boolean;
   /** Core 1.4.0 (Eternal), Settings › MCP: the MCP server for AI assistants on this PC. Off = not listening. */
   mcpEnabled?: boolean;
+  /** Core 2.0.0, Core Control: each game's choice ("core" Core Control, "steam" Steam Input, "direct" Game sees your
+   *  controller); a game not listed uses Core Control unless Core falls back by itself (src-tauri/src/eternal/control). */
+  controlGames?: Record<string, "core" | "steam" | "direct">;
+  /** Players P1 to P4 in this order (controller keys as Core Control reports them); others follow as they connect. */
+  controlPlayers?: string[];
+  /** Settings › Controllers › Show my controllers to every program: Core hides nothing while this is on. */
+  controlShowAll?: boolean;
+  /** Core 2.0.0: a new notice drops out of the header from the clock, as part of Activities (off: Aster's corner banners). */
+  noticesFromClock?: boolean;
+  /** Core 2.0.0: a copy of Settings › Notifications (Aster keeps it in the page's own storage, aster.notificationPreferences),
+   *  so it travels with Core's settings into restore points and comes back after a reset (activities/backup.ts). */
+  noticePreferences?: string;
+  /** Core 2.0.0: Live TV's providers' plain names, by slot (index 0 is provider 1); "" is an unused slot. Their
+   *  addresses are Core secrets (livetv-playlist[-N], livetv-guide[-N]), never kept here. */
+  liveTvProviders?: string[];
+  /** Core 2.0.0: Stremio's add-ons by name, the first tried first (Ways to watch, Best match, Play next episode). Empty:
+   *  every add-on equal and FlixStreams last (it came in for Live TV). Names only: add-on addresses can hold keys. */
+  streamSourceOrder?: string[];
+  /** Core 2.0.0: near the end of an episode, a Next episode card counts down and the next one plays. */
+  autoPlayNext?: boolean;
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -201,6 +221,14 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   captureFolder: "",
   captureGameBarAsked: false,
   mcpEnabled: true,
+  controlGames: {},
+  controlPlayers: [],
+  controlShowAll: false,
+  noticesFromClock: true,
+  noticePreferences: "",
+  liveTvProviders: [],
+  streamSourceOrder: [],
+  autoPlayNext: true,
 };
 
 export function eternalSettings(): Required<EternalSettings> {
@@ -212,6 +240,7 @@ export function useEternal<K extends keyof EternalSettings>(key: K): Required<Et
 }
 
 export function setEternal(change: Partial<EternalSettings>) {
+  if (!useStore.getState().settings) return Promise.resolve(); // Core 2.0.0: never save before settings load
   const current = useStore.getState().settings?.aster?.eternal ?? {};
   return patchAster({ eternal: { ...current, ...change } });
 }

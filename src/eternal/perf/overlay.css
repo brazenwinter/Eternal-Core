@@ -1,31 +1,43 @@
-/* Core's performance overlay over a game (1.4.0, T13Overlay). Sizes scale with the window's screen: 1em is
-   the board's 16px at 1080p. Glass can't blur the game (the window can't see it), so it's a darker veil. */
+/* Core's performance overlay (2.0.0, T15Perf; as Core Legacy's). 1em is the board's 16px at 1080p: the overlay
+   window sets the root size from its screen, the widget's preview from its own height (container units). Glass
+   can't blur the game (the window can't see it), so it's a darker veil. */
 html.core-perf-overlay-window, html.core-perf-overlay-window body, html.core-perf-overlay-window #root {
   margin: 0; background: transparent !important; overflow: hidden;
 }
 .core-ovl {
-  font-size: 1rem;
-  position: absolute; left: 1.5em; top: 1.5em; color: #f4f4f1; font-family: "Google Sans Flex Variable", Inter, system-ui, sans-serif;
-  font-weight: 700; font-variant-numeric: tabular-nums; box-sizing: border-box; white-space: nowrap;
+  --core-ovl-ink: #f4f4f1;
+  position: absolute; margin: 1.5em; box-sizing: border-box; white-space: nowrap;
+  color: var(--core-ovl-ink); font-family: "Google Sans Flex Variable", Inter, system-ui, sans-serif;
+  font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15;
 }
-.core-ovl .k { font-size: .72em; font-weight: 750; letter-spacing: .06em; }
-.core-ovl.is-glass { background: rgb(19 19 21 / .72); border: 1px solid rgb(244 244 241 / .12); border-radius: .75em; box-shadow: 0 1.25em 3em -1em rgb(0 0 0 / .7); }
-.core-ovl.is-glass .k { color: rgb(244 244 241 / .6); }
-.core-ovl.is-oled { background: #000; border: 1px solid rgb(224 49 74 / .5); border-radius: .625em; box-shadow: inset 3px 0 0 #E0314A; }
-.core-ovl.is-oled .k { color: #FF5C77; }
+html.core-perf-overlay-window .core-ovl { font-size: 1rem; }
+.core-ovl.at-top-left { left: 0; top: 0; }
+.core-ovl.at-top-center { left: 50%; top: 0; translate: -50% 0; margin-inline: 0; }
+.core-ovl.at-top-right { right: 0; top: 0; }
+.core-ovl.at-bottom-left { left: 0; bottom: 0; }
+.core-ovl.at-bottom-center { left: 50%; bottom: 0; translate: -50% 0; margin-inline: 0; }
+.core-ovl.at-bottom-right { right: 0; bottom: 0; }
+.core-ovl .k { font-size: .62em; font-weight: 750; letter-spacing: .07em; color: rgb(244 244 241 / .78); }
+
 .core-ovl.is-transparent { background: none; text-shadow: 0 1px 2px rgb(0 0 0 / .95), 0 0 10px rgb(0 0 0 / .7); }
-.core-ovl.is-transparent .k { color: rgb(244 244 241 / .82); }
-.core-ovl.is-fps { display: flex; align-items: baseline; gap: .4em; padding: .5em .85em; font-size: 1.25em; }
-.core-ovl.is-fps small { font-size: .55em; font-weight: 600; opacity: .75; }
-.core-ovl.is-compact { display: flex; gap: .875em; padding: .5625em .875em; font-size: 1.0625em; }
-.core-ovl.is-full { width: 23.75em; padding: 1em; }
-.core-ovl-top { display: flex; align-items: baseline; gap: .625em; }
-.core-ovl-top b { font-size: 2.5em; font-weight: 800; line-height: 1; }
-.core-ovl-low { margin-left: auto; font-size: .875em; font-weight: 650; opacity: .72; }
-.core-ovl-graph { display: block; width: 100%; height: 3.75em; margin-top: .625em; }
-.core-ovl-graph polyline { stroke: #FF5C77; stroke-width: 2; stroke-linejoin: round; }
-.core-ovl-mid { stroke: rgb(244 244 241 / .18); stroke-dasharray: 4 4; }
-.core-ovl-time { display: flex; justify-content: space-between; margin: .25em 0 .5em; font-size: .75em; font-weight: 650; opacity: .72; }
-.core-ovl-row { display: grid; grid-template-columns: 7.5em 1fr; align-items: baseline; font-size: 1em; font-weight: 650; line-height: 1.625em; }
-.core-ovl-row .k { font-size: .75em; }
-.core-ovl-rule { height: 1px; margin: .5em 0; background: rgb(244 244 241 / .14); }
+.core-ovl.is-glass { padding: .6em .9em; background: rgb(19 19 21 / .72); border: 1px solid rgb(244 244 241 / .12); border-radius: .75em; }
+.core-ovl.is-glass .k { color: rgb(244 244 241 / .6); }
+.core-ovl.is-oled { padding: .6em .9em; background: #000; border-radius: .625em; }
+.core-ovl.is-oled .k { color: #FF5C77; }
+
+/* Rows line up with the corner they sit in: right-aligned on the right, centred in the middle. */
+.core-ovl-head, .core-ovl-row { display: flex; align-items: baseline; gap: .625em; }
+.core-ovl.at-top-right :is(.core-ovl-head, .core-ovl-row), .core-ovl.at-bottom-right :is(.core-ovl-head, .core-ovl-row) { justify-content: flex-end; }
+.core-ovl.at-top-center :is(.core-ovl-head, .core-ovl-row), .core-ovl.at-bottom-center :is(.core-ovl-head, .core-ovl-row) { justify-content: center; }
+.core-ovl-head b { font-size: 2.125em; font-weight: 800; line-height: 1; }
+.core-ovl-head .k { font-size: .75em; }
+.core-ovl-note { margin-top: .2em; font-size: .75em; font-weight: 600; opacity: .78; }
+.core-ovl-rows { display: grid; gap: .2em; margin-top: .25em; font-size: 1.0625em; font-weight: 650; }
+.core-ovl-rows.is-large { font-size: 1.3125em; font-weight: 700; }
+.core-ovl-row.is-small { margin-top: .2em; font-size: .8125em; font-weight: 650; }
+.core-ovl-graph { display: block; width: 12.5em; height: 2.25em; margin-top: .375em; }
+.core-ovl-graph.is-wide { width: 16.25em; }
+.core-ovl.at-top-right .core-ovl-graph, .core-ovl.at-bottom-right .core-ovl-graph { margin-left: auto; }
+.core-ovl.at-top-center .core-ovl-graph, .core-ovl.at-bottom-center .core-ovl-graph { margin-inline: auto; }
+.core-ovl-graph polyline { stroke: #FF5C77; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.core-ovl-mid { stroke: rgb(244 244 241 / .22); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }

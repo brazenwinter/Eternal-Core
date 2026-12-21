@@ -56,6 +56,12 @@ export function useHints(items: Hint[], priority: number, active = true, preview
   }, [id, key, priority, active, previewLanguage]);
 }
 
+/** Core 2.0.0: what the screen in front says a button does, from its hints (hold Y talks to Jarvis only where Y is Search). */
+export function coreTopHintLabel(button: Button): string | undefined {
+  const top = Object.values(useHintStore.getState().stacks).sort((a, b) => b.priority - a.priority)[0];
+  return top?.items.find(([key]) => key === button)?.[1];
+}
+
 const systemOrder: readonly Button[] = ["home", "view", "menu"];
 const actionOrder: readonly Button[] = ["dpad", "dpadx", "stick", "r3", "l3", "lb", "rb", "lt", "rt", "y", "x", "b", "a"];
 const order = new Map([...systemOrder, ...actionOrder].map((button, rank) => [button, rank]));

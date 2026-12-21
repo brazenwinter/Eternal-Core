@@ -311,6 +311,7 @@ pub(crate) fn prepare(id: &str, requested_at: Instant, connected: bool, launch: 
 }
 
 pub(crate) fn confirm(id: &str, requested_at: Instant, renderer: GameProcess) {
+    crate::eternal::control::confirm(id, requested_at, renderer); // Core 2.0.0: Core Control's session follows this one
     if !requested() { return; }
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(session) = bridge.sessions.get_mut(id).filter(|session| session.requested_at == requested_at) {
@@ -320,6 +321,7 @@ pub(crate) fn confirm(id: &str, requested_at: Instant, renderer: GameProcess) {
 
 /// The launch window gave up on a game that is running: the pad stays until the game's session ends.
 pub(crate) fn keep(id: &str, requested_at: Instant) {
+    crate::eternal::control::keep(id, requested_at); // Core 2.0.0
     if !requested() { return; }
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(session) = bridge.sessions.get_mut(id).filter(|session| session.requested_at == requested_at) {
@@ -336,6 +338,7 @@ pub(crate) fn cancel_waiting(id: &str, requested_at: Instant) {
 }
 
 fn finish(id: &str, requested_at: Instant, waiting_only: bool) {
+    crate::eternal::control::finish(id, requested_at, waiting_only); // Core 2.0.0
     if !requested() { return; }
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     bridge.finish(id, requested_at, waiting_only);

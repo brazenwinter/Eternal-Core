@@ -7,7 +7,10 @@ import "./aster.css";
 // The Aster UI component layer is global: shared controls (.switch, focus) are drawn by it on every screen.
 import "./design/aster-ui.css";
 import "./cover-life.css";
-import "./eternal";
+// Core 2.0.0: only the main window loads Core (and its background jobs). Overlay windows get Core's
+// look and nothing else, so they can never save settings they never loaded (the 1.4.0 settings reset).
+import "./eternal/theme.css";
+import "./eternal/ui/glass.css";
 import { App } from "./App";
 import { api } from "./api";
 import { startupMark } from "./startupTrace";
@@ -37,6 +40,9 @@ if (new URLSearchParams(location.search).get("overlay") === "external-keyboard")
 } else if (new URLSearchParams(location.search).get("overlay") === "notice") {
   document.documentElement.classList.add("aster-notice-window");
   void import("./components/NoticeOverlay").then(({ NoticeOverlay }) => root.render(<NoticeOverlay />));
+} else if (new URLSearchParams(location.search).get("overlay") === "core-perf") { // Core: the performance overlay over games
+  document.documentElement.classList.add("core-perf-overlay-window");
+  void import("./eternal/perf/Overlay").then(({ PerfOverlay }) => root.render(<PerfOverlay />));
 } else if (new URLSearchParams(location.search).get("overlay")?.startsWith("core-")) {
   // Core 1.4.0: the capture overlay and picture in picture (src/eternal/media/overlays.tsx).
   const name = new URLSearchParams(location.search).get("overlay");
@@ -44,10 +50,7 @@ if (new URLSearchParams(location.search).get("overlay") === "external-keyboard")
 } else if (new URLSearchParams(location.search).get("overlay") === "app-hints") {
   document.documentElement.classList.add("aster-app-hints-window");
   void import("./components/AppHints").then(({ AppHints }) => root.render(<AppHints />));
-} else if (new URLSearchParams(location.search).get("overlay") === "core-perf") { // Core: the performance overlay over games
-  document.documentElement.classList.add("core-perf-overlay-window");
-  void import("./eternal/perf/Overlay").then(({ PerfOverlay }) => root.render(<PerfOverlay />));
 } else {
   startupMark("module-ready");
-  root.render(<StrictMode><App /></StrictMode>);
+  void import("./eternal").then(() => root.render(<StrictMode><App /></StrictMode>));
 }

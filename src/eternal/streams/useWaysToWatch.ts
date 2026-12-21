@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Stream } from "../../stremio";
 import { bestMatch, orderStreams, QUALITY_FILTERS, streamInfo, type QualityFilter } from "./streamInfo";
+import { useSourceRanker } from "./sourcePrefs";
 
 /** `all` and `provider`: the title's sources and Aster's source button (All sources or one add-on), as StreamingTab filters them. */
 export function useWaysToWatch(all: Stream[], provider: string, sourceId: string | undefined, locale: string, playable: (stream: Stream) => boolean) {
@@ -11,9 +12,12 @@ export function useWaysToWatch(all: Stream[], provider: string, sourceId: string
   const [quality, setQuality] = useState<QualityFilter>("best");
   useEffect(() => { setQuality("best"); }, [sourceId]);
   const infos = useMemo(() => streams.map((stream) => streamInfo(stream, locale)), [streams, locale]);
+  // Core 2.0.0: Settings › Stremio › Preferred source puts its add-ons first (sourcePrefs.ts).
+  const ranker = useSourceRanker();
+  const rank = useMemo(() => streams.map((stream) => ranker(stream.provider)), [streams, ranker]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const best = useMemo(() => bestMatch(infos, streams.map(playable)), [infos, streams]);
-  const order = useMemo(() => orderStreams(infos, quality, best), [infos, quality, best]);
+  const best = useMemo(() => bestMatch(infos, streams.map(playable), rank), [infos, streams, rank]);
+  const order = useMemo(() => orderStreams(infos, quality, best, rank), [infos, quality, best, rank]);
   /** LB/RB: the filter before or after; "edge" at either end. */
   const step = (direction: 1 | -1) => {
     const next = QUALITY_FILTERS[QUALITY_FILTERS.findIndex(({ id }) => id === quality) + direction];

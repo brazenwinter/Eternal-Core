@@ -49,6 +49,8 @@ pub mod power;
 
 // Core 1.4.0: Warp's close (no quit prompts, launchers after a game) and the LG TV.
 pub mod warp;
+pub mod warp_launchers; // Core 2.0.0: Warp stays over known launchers
+pub mod settings_guard; // Core 2.0.0: refuse settings saves that would empty them
 pub mod lgtv;
 // Core 1.4.0: the Control Center (frame rate, the overlay over games, OptiScaler, Lossless Scaling's
 // settings, guides for the game being played).
@@ -57,6 +59,10 @@ pub mod perf_overlay;
 pub mod optiscaler;
 pub mod lossless_profile;
 pub mod guides;
+// Core 2.0.0: the pad follows a second window of the same Edge (launcher.rs app_return::observe).
+pub mod edge_family;
+// Core 2.0.0: Buy's cheapest official shop without an IsThereAnyDeal key.
+pub mod cheapshark;
 // Core 1.4.0: the game page (HowLongToBeat's page, DLC, launchers, ROM files, box art, save before close).
 pub mod steam_dlc;
 pub mod launch_skip;
@@ -66,6 +72,9 @@ pub mod emu_save;
 // Core 1.4.0, Music: podcasts, the next YouTube Music song made ready, YouTube's shared profile.
 pub mod podcasts;
 pub mod ytm_prefetch;
+// Core 2.0.0, Music: Awesome Mix's playback engine, and Core's signed-in YouTube Music page as a go-between.
+pub mod ytm_native;
+pub mod ytm_page;
 pub mod youtube_tv;
 // Core 1.4.0: Settings › Streaming (Vibepollo) and stream mode.
 pub mod vibepollo;
@@ -82,10 +91,10 @@ pub mod capture;
 pub mod captures;
 pub mod pip;
 pub mod voice;
-
-// Core 1.4.0 (Eternal): the MCP server and its tools (docs/eternal/MCP-DESIGN.md).
-pub mod mcp;
-pub mod mcp_tools;
+// Core 2.0.0 (Mark II): Forge, the mod manager on every game's page (eternal/forge).
+pub mod forge;
+// Core 2.0.0 (Mark II): Core Control, virtual Xbox pads mapped through per-game profiles.
+pub mod control;
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -173,11 +182,12 @@ async fn buy_on_steam(app: AppHandle, appid: u32) -> Result<String, String> {
     buy::steam_store(app, appid).await.map(str::to_string)
 }
 
-/// Buy › the cheapest store ("store") or the key site ("keys"), in an Edge app window; `name` is the shop Buy showed.
+/// Buy › the cheapest store ("store") or the key site ("keys"), in an Edge app window; `name` is the shop Buy showed,
+/// `title` the game's name (for the shop's search page when Core has no direct link; Core 2.0.0).
 #[tauri::command]
-async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>) -> Result<(), String> {
+async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>, title: Option<String>) -> Result<(), String> {
     let shop = buy::Shop::parse(&shop).ok_or("Unknown shop")?;
-    buy::open_shop(app, appid, shop, name).await
+    buy::open_shop(app, appid, shop, name, title).await
 }
 
 /// Steam's "Activate a product" in Core's own store window, with the key filled in when there is one. The key is
@@ -442,6 +452,13 @@ async fn steam_install_background(app: AppHandle, id: String, name: String) -> s
     steam_install::install(&app, &id, &name.chars().take(120).collect::<String>()).await
 }
 
+/// Core 2.0.0: a Steam download started in its own task; answers at once (accepted, off or failed) and reports each
+/// step as `core-steam-install` (eternal/steam_install.rs).
+#[tauri::command]
+async fn steam_install_begin(app: AppHandle, id: String, name: String) -> &'static str {
+    steam_install::begin(&app, &id, &name.chars().take(120).collect::<String>())
+}
+
 /// Which of these Steam apps support VR, and which need a headset, as Steam's store says (eternal/vr.rs).
 #[tauri::command]
 async fn steam_vr_support(ids: Vec<u32>) -> Result<vr::Support, String> {
@@ -637,6 +654,20 @@ async fn boxart_clean(app: AppHandle, title: String, console: String) -> Result<
 /// Settings › Emulation › Box art region ("na", "eu", "jp", "world"), read by the next library scan.
 #[tauri::command]
 fn boxart_region_set(region: String) -> Result<(), String> { boxart::set_region(&region) }
+
+/// Core 2.0.0: the real console banners cropped so far (console → PNG), and the missing ones started in the background
+/// (`core-banners` when they're ready; eternal/boxart.rs).
+#[tauri::command]
+fn boxart_banners(app: AppHandle) -> std::collections::HashMap<String, String> {
+    boxart::ensure_banners(&app);
+    boxart::banners_ready(&app)
+}
+
+/// Core 2.0.0: covers, backgrounds and logos for many catalog games in one pass (RomM titles at sync; eternal/boxart.rs).
+#[tauri::command]
+async fn catalog_art(items: Vec<(String, u64)>) -> Result<Vec<boxart::CatalogArt>, String> {
+    boxart::catalog_art(items).await
+}
 
 /// Save before close: a save state from the running emulator, before Core closes it.
 #[tauri::command]
@@ -878,11 +909,20 @@ async fn capture_recycle(app: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || captures::recycle(&app, &path)).await.map_err(|error| error.to_string())?
 }
 
-/// Opens or moves the picture-in-picture window (an async command: it waits for the main thread).
+/// Opens or moves the picture-in-picture window (an async command: it waits for the main thread). 2.0.0: `aspect`
+/// shapes it to the video's picture, `glide` (ms) moves an open window there smoothly.
 #[tauri::command]
-async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size)).await.map_err(|error| error.to_string())?
+async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect: Option<f64>, glide: Option<u32>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0))).await.map_err(|error| error.to_string())?
 }
+
+/// 2.0.0: moves the picture-in-picture window onto the Player card or into Warp's middle (physical pixels).
+#[tauri::command]
+fn pip_glide(app: AppHandle, rect: pip::Rect, ms: u32) -> Result<(), String> { pip::glide(&app, rect, ms) }
+
+/// 2.0.0: lowers the game's sound while picture in picture plays (`dirs`: the running games' folders), or puts it back.
+#[tauri::command]
+fn pip_duck(on: bool, dirs: Vec<String>) { pip::duck(on, dirs); }
 
 #[tauri::command]
 fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
@@ -895,6 +935,26 @@ async fn voice_start(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn voice_stop() { voice::stop(); }
+
+/// Core 2.0.0: the TV's address and MAC as Core Legacy remembered them (nothing else is read from its settings).
+#[tauri::command]
+async fn lgtv_legacy() -> lgtv::Remembered { tauri::async_runtime::spawn_blocking(lgtv::legacy_tv).await.unwrap_or_default() }
+
+/// Core 2.0.0: whether Windows Firewall would keep the TVs' answers out.
+#[tauri::command]
+async fn lgtv_firewall() -> bool { tauri::async_runtime::spawn_blocking(lgtv::firewall_blocks).await.unwrap_or(false) }
+
+/// Core 2.0.0: opens Windows' list of apps allowed through the firewall.
+#[tauri::command]
+fn lgtv_firewall_open() -> Result<(), String> { lgtv::open_firewall() }
+
+/// Core 2.0.0: the launcher Warp covers now, or stepped aside for (warp_launchers.rs).
+#[tauri::command]
+fn warp_launcher_state() -> warp_launchers::State { warp_launchers::state() }
+
+/// Core 2.0.0: A on Warp while it covers a launcher lets the launcher through.
+#[tauri::command]
+fn warp_launcher_step_aside() { warp_launchers::step_aside(); }
 
 /// Settings › MCP: whether the server listens, its port, URL and token (read from the listener state;
 /// the endpoint file holds the same values).
@@ -942,10 +1002,18 @@ pub fn init() -> TauriPlugin<Wry> {
             ha_test, ha_publish, ha_fire, ha_listen, ha_stop, ha_status, ha_streaming,
             capture_configure, capture_button, capture_now, capture_overlay_state, capture_status, capture_game_bar_set,
             captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop,
+            forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice,
+            control::control_state, control::control_live, control::control_profiles, control::control_profile, control::control_profile_save,
+            control::control_profile_new, control::control_game_profile, control::control_profile_choose, control::control_game, control::control_show_all,
+            steam_install_begin, boxart_banners, catalog_art,
+            pip_glide, pip_duck,
+            ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
+            warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
             mcp_status, mcp_set_enabled])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
+            control::init(app); // Core 2.0.0: Core Control clears what a previous run hid, keeps Steam's Xbox support off
             Ok(())
         })
         .build()

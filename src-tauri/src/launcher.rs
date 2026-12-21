@@ -642,8 +642,13 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
             .and_then(serde_json::Value::as_bool).unwrap_or(false);
         remember_compositor_choice(&game.id, off);
     }
+    // Core 2.0.0: Core Control hides the real pads and plugs in its virtual ones before the game starts; when it
+    // takes the game, Aster's own DualSense-as-Xbox pad below stays out of the way.
     #[cfg(windows)]
-    if resolved.is_none() && !game.is_app() && game.site.is_none() && game.emulation_platform.is_none() {
+    let core_control = resolved.is_none() && !game.is_app() && game.site.is_none()
+        && crate::eternal::control::prepare(game, requested_at, curtain.as_ref().map(|guard| std::sync::Arc::downgrade(&guard.pad_lifetime)));
+    #[cfg(windows)]
+    if !core_control && resolved.is_none() && !game.is_app() && game.site.is_none() && game.emulation_platform.is_none() {
         let state = app.state::<AppState>();
         let enabled = state.user.lock().unwrap_or_else(|error| error.into_inner()).settings.aster.as_ref()
             .and_then(|prefs| prefs.get("gameDualSenseAsXbox")).and_then(|games| games.get(&game.id))
@@ -660,6 +665,9 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
     #[cfg(windows)]
     let ticket = app_serial.map(PackageRequest::App).or_else(||
         curtain.as_ref().filter(|_| package).map(|guard| PackageRequest::Game(guard.ticket())));
+    #[cfg(windows)] // Core 2.0.0: a menu launcher skipped by starting the game's own program (eternal/launch_skip.rs)
+    let core_direct = match &game.launch { Launch::Uri { uri } if !game.managed_install => crate::eternal::launch_skip::direct_program(
+        &app.state::<AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).settings, game, uri), _ => None };
     let started: Result<Option<u32>, String> = (|| Ok(if game.managed_install {
         crate::store_game_operations::launch(app, game, &extra)?
     } else { match &game.launch {
@@ -668,6 +676,13 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
         // emulator from its site, and from Aster that question fails with code 5 (#34).
         // A program it can't start that way, like one that asks for administrator rights every
         // time, goes through the shell as before, which shows that prompt.
+        #[cfg(windows)] // Core 2.0.0: the game's own program in place of its menu launcher
+        Launch::Uri { .. } if core_direct.is_some() => {
+            let path = core_direct.as_deref().ok_or("The game's program is missing")?;
+            let child = crate::eternal::launch_skip::direct_command(game, path, &extra).spawn().map_err(|error| format!("Couldn't start the game: {error}"))?;
+            spawned_process = child_identity(&child);
+            Some(child.id())
+        }
         Launch::Uri { uri } if !extra.is_empty() => {
             let (mut command, track) = match crate::launch_arguments::uri_command(game, uri)? {
                 Some(target) => target,
@@ -3066,7 +3081,11 @@ mod app_return {
             let root = unsafe { GetAncestor(foreground, GA_ROOTOWNER) };
             let owner = request.presented.filter(|window| window.owns_window(foreground))
                 .or_else(|| usable(root).then(|| app_window(root, request)).flatten()
-                    .filter(|window| window.owns_window(foreground)));
+                    .filter(|window| window.owns_window(foreground)))
+                // Core 2.0.0: a second window of the same Edge (a shop's sign-in or checkout page) is taken in too.
+                .or_else(|| crate::eternal::edge_family::adopt(request.ticket, request.browser, request.presented.map(|p| (p.hwnd, p.owner)),
+                    root as isize, request.native_created).map(|(hwnd, owner)| Presented { hwnd, owner, content: owner })
+                    .filter(|window| usable(root) && window.owns_window(foreground)));
             if let Some(owner) = owner {
                 let acquired = request.presented.is_none_or(|old| old.hwnd != owner.hwnd || old.content != owner.content);
                 request.presented = Some(owner);
@@ -3084,6 +3103,12 @@ mod app_return {
 
         let old = previous.hwnd as HWND;
         if !window_present(old) || !previous.same_contents() {
+            // Core 2.0.0: when one of several windows of the same Edge closes, the pad stays with the others.
+            if let Some((hwnd, owner)) = crate::eternal::edge_family::survivor(request.ticket, previous.hwnd, previous.owner, |hwnd| usable(hwnd as HWND)) {
+                request.presented = Some(Presented { hwnd, owner, content: owner });
+                request.departed = None;
+                return;
+            }
             let request = handoff.take().expect("observed handoff");
             drop(handoff);
             return_to_aster(app, request, foreground as isize);

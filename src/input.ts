@@ -163,6 +163,14 @@ export function setWakeHandler(fn: () => boolean) {
 type InputOrigin = "interface" | "browserPad" | "nativePad";
 
 let onHome = () => {};
+/** Core 2.0.0 (src/eternal/controls/home.ts): told of every Home press; true when it was the second of a double press
+ *  and Core has acted on it. `presented`: the native side already opened the panel over a game. */
+let coreHomePress: ((presented: boolean) => boolean) | undefined;
+export function setCoreHomePress(handler: (presented: boolean) => boolean) { coreHomePress = handler; }
+/** Core 2.0.0: holding View (Select) opens Settings (src/eternal/controls). */
+let coreViewHold: (() => void) | undefined;
+export function setCoreViewHold(handler: () => void) { coreViewHold = handler; }
+const CORE_VIEW_HOLD_MS = 650;
 
 export function setHomeHandler(handler: () => void) {
   onHome = handler;
@@ -220,6 +228,7 @@ export function dispatch(action: Action, repeat = false, origin: InputOrigin = "
       if (lastPadHome && lastPadHome.origin !== origin && now - lastPadHome.at < SAME_HOME_PRESS) return;
       lastPadHome = { at: now, origin };
     }
+    if (coreHomePress?.(false)) return; // Core 2.0.0: press Home twice flips between the game and Core (src/eternal/controls)
     onHome();
     return;
   }
@@ -252,6 +261,18 @@ export function dispatch(action: Action, repeat = false, origin: InputOrigin = "
 const orderedEntries = () => [...entries].sort((p, q) => q.priority - p.priority || q.seq - p.seq);
 /** The screen that owns the pad now: held buttons repeat and the stick scrolls only for it. */
 const leadEntry = () => orderedEntries().find((entry) => !entry.passThrough);
+
+/** Core 2.0.0 (L2/R2 to the ends of a long list, src/eternal/controls): one move sent straight to the screen in front, as a
+ *  held D-pad repeat, without sound; answers what the screen answered. */
+export function coreLeadStep(action: "up" | "down" | "left" | "right") {
+  const lead = leadEntry();
+  return lead ? lead.ref.current(action, true, undefined, "interface") : false;
+}
+/** Core 2.0.0: marks a burst of moves as fast navigation, so lists scroll instantly while it runs. */
+export function coreFastNavigation(on: boolean) {
+  if (on) repeatingKeys.add("down"); else repeatingKeys.delete("down");
+  syncFastNavigation();
+}
 
 /** A held action belongs to the screen that received the press, even if a dialog opens only briefly. */
 export function onInputOwnerLost(cancel: () => void) {
@@ -491,6 +512,15 @@ const ANALOG_DEAD_ZONE = 0.18;
 const held = new Map<Action, { since: number; last: number; owner?: Entry; blocked?: boolean; pointerInterrupted?: boolean }>();
 /** Core 1.4.0: a pad button still held right now (Search's hold Y to talk, src/eternal/search/CoreSearch.tsx). */
 export const coreActionHeld = (action: Action) => !!held.get(action) && !held.get(action)?.pointerInterrupted;
+/** Core 2.0.0: how long a pad button has been held now, in ms; 0 when it is up, -1 when the mouse took over mid-hold
+ *  (src/eternal/controls/hold.ts reads it for press-and-hold on any screen). */
+export function coreHeldMs(action: Action) {
+  const press = held.get(action);
+  if (!press) return 0;
+  return press.pointerInterrupted || press.blocked ? -1 : Math.max(1, performance.now() - press.since);
+}
+/** A held press still belongs to its screen: a pass-through layer (the shell's own buttons) only has to still be there. */
+const ownsHeld = (owner: Entry) => owner.passThrough ? entries.includes(owner) : leadEntry() === owner;
 let lastPad: Gamepad | null = null;
 let lastAnalog: { owner: Entry; at: number } | null = null;
 let lastPadHome: { at: number; origin: Exclude<InputOrigin, "interface"> } | null = null;
@@ -526,6 +556,7 @@ export function markNativeGuidePresentation(windowsKey = false) {
     nativeGuideAt = performance.now();
     setDevice("pad");
     lastPadHome = { at: performance.now(), origin: "nativePad" };
+    coreHomePress?.(true); // Core 2.0.0
   }
   markActivity();
   wake();
@@ -591,7 +622,7 @@ function fallbackGuide(dashboard: boolean) {
     else dispatch("home", false, "browserPad");
   }, 48);
 }
-const menuPairs = new Map<number, { single: Action; chord: boolean }>();
+const menuPairs = new Map<number, { single: Action; chord: boolean; since?: number; held?: boolean }>();
 const padInputs = new Map<number, { id: string; buttons: number; axes: number }>();
 
 function recordPadInput(pad: Gamepad, analog: boolean) {
@@ -611,6 +642,19 @@ function recordPadInput(pad: Gamepad, analog: boolean) {
   }
   if (previous?.id !== pad.id) return (buttons | axes) !== 0;
   return ((buttons & ~previous.buttons) | (axes & ~previous.axes)) !== 0;
+}
+
+/** Core 2.0.0: the family of one pad as read now (an SDL pad by its own identity, a WebView pad by its id), falling back
+ *  to the owner's real profile (never the prompt style chosen in Settings). */
+function corePadFamily(pad: NavigationGamepad) {
+  if (pad.index < 0) {
+    const native = nativeState?.pads.find((item) => item.id === -pad.index - 1);
+    if (native) return native.family;
+  } else {
+    const id = (pad as Partial<Gamepad>).id;
+    if (id) return browserPadProfile(id).family;
+  }
+  return (padOwnership.owner?.profile ?? genericPad).family;
 }
 
 function claimBrowserPad(pad: Gamepad) {
@@ -718,22 +762,28 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
     // Andrea, 14 Dec: on a DualSense or DualShock 4 the navigation menu opens with a press of the touchpad
     // (button 17), not with Share.
     const touchpad = !!pad.buttons[17]?.pressed;
-    const viewDown = touchpad || padProfile.family !== "playstation" && !!pad.buttons[8]?.pressed, menuDown = !!pad.buttons[9]?.pressed;
+    // Core 2.0.0: whether this pad is a PlayStation pad is read from the pad itself, not from the pad that owns the
+    // prompts (Settings › Controllers can show Xbox prompts on a DualSense): its Create button is capture only.
+    const playstation = corePadFamily(pad) === "playstation";
+    const viewDown = touchpad || !playstation && !!pad.buttons[8]?.pressed, menuDown = !!pad.buttons[9]?.pressed;
     let pair = menuPairs.get(pad.index);
     if (viewDown || menuDown) {
-      if (!pair) { pair = {single: viewDown ? "view" : "menu", chord: false}; menuPairs.set(pad.index, pair); }
+      if (!pair) { pair = {single: viewDown ? "view" : "menu", chord: false, since: performance.now()}; menuPairs.set(pad.index, pair); }
       // Andrea, 14 Dec: View and Menu together are no longer Home; the two pressed together do nothing.
       // Core 1.4.0: the two together are picture in picture (src/eternal/media/pipPlayer.ts).
       if (viewDown && menuDown && !pair.chord) { pair.chord = true; corePipChord(); }
+      // Core 2.0.0: View held alone opens Settings, once; letting go then does nothing more.
+      if (viewDown && !menuDown && !pair.chord && !pair.held && pair.single === "view" && coreViewHold
+        && performance.now() - (pair.since ?? performance.now()) >= CORE_VIEW_HOLD_MS) { pair.held = true; markActivity(); setDevice("pad"); coreViewHold(); }
     } else if (pair) {
-      if (!pair.chord) {
+      if (!pair.chord && !pair.held) {
         // Only a unique native View release identifies its SDL instance. Browser slots are unrelated.
         if (pair.single === "view") viewPadId = !out.has("view") && pad.index < -1 ? -pad.index - 1 : undefined;
         out.add(pair.single);
       }
       menuPairs.delete(pad.index);
     }
-    if (!nativeNavigation.length && padProfile.family === "playstation") captureDown ||= !!pad.buttons[8]?.pressed; // Core 1.4.0
+    if (!nativeNavigation.length && playstation) captureDown ||= !!pad.buttons[8]?.pressed; // Core 1.4.0 (2.0.0: per pad)
     guidePadStillConnected ||= browserGuide?.lastPressed.has(pad.index) ?? false;
     for (const [i, action] of BUTTONS) {
       if (i === 8 || i === 9) continue;
@@ -921,8 +971,8 @@ function pollFrame(t: number) {
       const heldMs = t - h.since;
       const rate = heldMs > REPEAT_ACCELERATES_AFTER ? REPEAT_FAST : REPEAT_SLOW;
       if (t - h.last >= rate) {
-        if (h.owner && (leadEntry() !== h.owner || !h.owner.repeatPad.current?.(action))) {
-          logInput(`held ${action} stopped repeating: the screen that owned it ${leadEntry() !== h.owner ? "is no longer in front" : "no longer repeats it"}`);
+        if (h.owner && (!ownsHeld(h.owner) || !h.owner.repeatPad.current?.(action))) {
+          logInput(`held ${action} stopped repeating: the screen that owned it ${!ownsHeld(h.owner) ? "is no longer in front" : "no longer repeats it"}`);
           h.blocked = true;
           continue;
         }
@@ -942,7 +992,7 @@ function pollFrame(t: number) {
   for (const [action, h] of held) {
     if (now.has(action)) continue;
     held.delete(action);
-    if (h.owner && !h.blocked && listening && leadEntry() === h.owner &&
+    if (h.owner && !h.blocked && listening && ownsHeld(h.owner) &&
         h.owner.repeatPad.current?.(action)) dispatch(action, false, "browserPad", "release");
   }
   if (resumeAfterYouTubeBack && !nativeYouTubeBackHeld && !now.has("b") && !now.has("lb")) {

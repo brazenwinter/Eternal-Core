@@ -32,7 +32,7 @@ const UPSCALERS: [OptiChoice["upscaler"], string][] = [["fsr4", "FSR 4"], ["fsr3
 const QUALITIES: [OptiChoice["quality"], string][] = [["quality", "Quality"], ["balanced", "Balanced"], ["performance", "Performance"]];
 const FRAME_LIMITS = [0, 30, 60, 90, 120, 144] as const;
 const HDR = [["default", "As Windows has it"], ["on", "On"], ["off", "Off"]] as const;
-const OVERLAY = [["default", "As the widget has it"], ["off", "Off"], ["fps", "FPS only"], ["compact", "Compact"], ["full", "Full"]] as const;
+const OVERLAY = [["default", "As the widget has it"], ["off", "Off"], ["fps", "FPS only"], ["graph", "FPS and graph"], ["compact", "FPS, CPU and GPU"], ["full", "Full details"]] as const; // Core 2.0.0: the overlay's four levels
 const LAUNCH_MAX = 2048;
 
 /** What Core knows about skipping this game's launcher (src-tauri/src/eternal/launch_skip.rs). */
@@ -122,7 +122,7 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
         onSelect: (id) => change({ hdr: id === "on" || id === "off" ? id : undefined }) },
     },
     {
-      id: "overlay", label: t("Performance overlay"), detail: t("Off, FPS, Compact or Full"),
+      id: "overlay", label: t("Performance overlay"), detail: t("Off, or one of the overlay's four levels"),
       choice: { value: overlay ?? "default", options: OVERLAY.map(([id, label]) => ({ id, label: t(label) })),
         onSelect: (id) => void saveGameOverlay(live.id, id === "default" ? undefined : id as GameOverlay).catch(() => toast(t("Could not save settings"), "warn")) },
     },

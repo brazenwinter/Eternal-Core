@@ -4,8 +4,11 @@
 //! reads Home (guide.rs calls `pad` every tick); Core's own page only asks through `button` for pads it reads
 //! in the browser, and the Control Center's Capture item through `now`.
 //!
-//! Screenshots and clips come from Windows Graphics Capture (the API of the Game Bar and OBS); clips are
-//! encoded by Windows' own Media Foundation H.264 and AAC encoders through the windows-capture crate, with the
+//! Screenshots and clips come from Windows Graphics Capture (the API of the Game Bar and OBS). When it won't
+//! start, as when Core runs as the Windows shell with no Explorer and so no capture broker (2.0.0, the 1.4.0 tour),
+//! they come from DXGI Desktop Duplication instead, the older screen copy that needs neither; the exact reason
+//! Windows Graphics Capture refused goes in the log, and Core keeps to Desktop Duplication until it restarts. Clips
+//! are encoded by Windows' own Media Foundation H.264 and AAC encoders through the windows-capture crate, with the
 //! game's own sound (process loopback, so Core's music and sounds stay out). Everything lands in the user's
 //! Videos › Captures, beside Game Bar's, or in a folder chosen in Settings › Controllers › Capture. A small
 //! index (core-captures.json) remembers which files are Core's and the game each came from.
@@ -380,23 +383,45 @@ mod win {
         }
     }
 
-    pub(super) fn shot(handle: isize, path: &Path) -> Result<(), String> {
+    /// Windows Graphics Capture refused to start once: Core goes straight to Desktop Duplication from then on.
+    static WGC_REFUSED: AtomicBool = AtomicBool::new(false);
+
+    fn refused(error: &dyn std::fmt::Debug) {
+        if !WGC_REFUSED.swap(true, Ordering::AcqRel) {
+            crate::log::warn(&format!("capture: Windows Graphics Capture won't start ({error:?}); using DXGI Desktop Duplication"));
+        }
+    }
+
+    enum Wgc { Refused, NoPicture(String), Failed(String) }
+
+    fn wgc_shot(handle: isize, path: &Path) -> Result<(), Wgc> {
         for plain in [false, true] {
             let (sender, receiver) = std::sync::mpsc::channel();
             let control = match Shot::start_free_threaded(settings(handle, (path.to_owned(), sender), plain)) {
                 Ok(control) => control,
-                Err(error) => { if plain { return Err(format!("Windows wouldn't capture the screen ({error})")); } continue; }
+                Err(error) => { if plain { refused(&error); return Err(Wgc::Refused); } continue; }
             };
             let result = receiver.recv_timeout(Duration::from_secs(4));
             let _ = control.stop();
             return match result {
                 Ok(Ok(())) if path.is_file() => Ok(()),
-                Ok(Ok(())) => Err("The screenshot didn't save".into()),
-                Ok(Err(error)) => Err(format!("The screenshot didn't save ({error})")),
-                Err(_) => Err("Windows gave no picture (protected content, or a game in exclusive full screen)".into()),
+                Ok(Ok(())) => Err(Wgc::Failed("The screenshot didn't save".into())),
+                Ok(Err(error)) => Err(Wgc::Failed(format!("The screenshot didn't save ({error})"))),
+                Err(_) => Err(Wgc::NoPicture("Windows gave no picture (protected content, or a game in exclusive full screen)".into())),
             };
         }
-        Err("Windows wouldn't capture the screen".into())
+        Err(Wgc::Refused)
+    }
+
+    pub(super) fn shot(handle: isize, path: &Path) -> Result<(), String> {
+        if WGC_REFUSED.load(Ordering::Acquire) { return dxgi::shot(handle, path); }
+        match wgc_shot(handle, path) {
+            Ok(()) => Ok(()),
+            Err(Wgc::Refused) => dxgi::shot(handle, path),
+            // No frame from Windows Graphics Capture: the older copy sometimes still sees the screen.
+            Err(Wgc::NoPicture(message)) => dxgi::shot(handle, path).map_err(|_| message),
+            Err(Wgc::Failed(message)) => Err(message),
+        }
     }
 
     // -- a clip, with the game's own sound
@@ -434,60 +459,252 @@ mod win {
             let Some(encoder) = self.encoder.as_mut() else { return Ok(()) };
             if let Err(error) = encoder.send_frame(frame) { self.error.get_or_insert(format!("{error}")); return Ok(()); }
             let started = *self.started.get_or_insert_with(Instant::now);
-            // The game's sound as it came; silence where Windows sent none, so sound and picture stay together.
-            let mut bytes = std::mem::take(&mut *self.sound.lock().unwrap_or_else(|e| e.into_inner()));
-            let have = self.sent_frames + (bytes.len() / FRAME_BYTES) as u64;
-            let due = started.elapsed().as_millis() as u64 * RATE / 1000;
-            if have + RATE / 10 < due {
-                let missing = (due - RATE / 20 - have) as usize * FRAME_BYTES;
-                bytes.splice(0..0, std::iter::repeat_n(0u8, missing));
-            }
-            if !bytes.is_empty() {
-                self.sent_frames += (bytes.len() / FRAME_BYTES) as u64;
-                if let Err(error) = encoder.send_audio_buffer(&bytes, 0) { self.error.get_or_insert(format!("{error}")); }
-            }
+            if let Err(error) = pump_sound(encoder, &self.sound, &mut self.sent_frames, started) { self.error.get_or_insert(error); }
             Ok(())
         }
     }
 
-    pub(super) struct Session {
-        control: CaptureControl<Clip, Failure>,
-        sound_stop: Arc<AtomicBool>,
+    /// The game's sound as it came; silence where Windows sent none, so sound and picture stay together.
+    fn pump_sound(encoder: &mut VideoEncoder, sound: &Mutex<Vec<u8>>, sent_frames: &mut u64, started: Instant) -> Result<(), String> {
+        let mut bytes = std::mem::take(&mut *sound.lock().unwrap_or_else(|e| e.into_inner()));
+        let have = *sent_frames + (bytes.len() / FRAME_BYTES) as u64;
+        let due = started.elapsed().as_millis() as u64 * RATE / 1000;
+        if have + RATE / 10 < due {
+            let missing = (due - RATE / 20 - have) as usize * FRAME_BYTES;
+            bytes.splice(0..0, std::iter::repeat_n(0u8, missing));
+        }
+        if bytes.is_empty() { return Ok(()); }
+        *sent_frames += (bytes.len() / FRAME_BYTES) as u64;
+        encoder.send_audio_buffer(&bytes, 0).map_err(|error| format!("{error}"))
+    }
+
+    pub(super) enum Session {
+        Wgc { control: CaptureControl<Clip, Failure>, sound_stop: Arc<AtomicBool> },
+        Dxgi(dxgi::Recorder),
     }
 
     impl Session {
         pub(super) fn start(handle: isize, pid: u32, path: &Path) -> Result<Self, String> {
+            if WGC_REFUSED.load(Ordering::Acquire) { return dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi); }
             let screen = monitor(handle);
             let (width, height) = (screen.width().unwrap_or(1920) & !1, screen.height().unwrap_or(1080) & !1);
             let sound = Arc::new(Mutex::new(Vec::new()));
             let sound_stop = Arc::new(AtomicBool::new(false));
-            let mut last = String::new();
+            let mut last = None;
             for plain in [false, true] {
                 let flags = ClipFlags { path: path.to_owned(), width, height, sound: sound.clone() };
                 match Clip::start_free_threaded(settings(handle, flags, plain)) {
                     Ok(control) => {
-                        let (stop, sound) = (sound_stop.clone(), sound.clone());
-                        let _ = std::thread::Builder::new().name("core-capture-sound".into())
-                            .spawn(move || if let Err(error) = listen(pid, &sound, &stop) {
-                                crate::log::info(&format!("capture: the clip has no sound ({error})"));
-                            });
-                        return Ok(Self { control, sound_stop });
+                        listen_in_background(pid, sound.clone(), sound_stop.clone());
+                        return Ok(Session::Wgc { control, sound_stop });
                     }
-                    Err(error) => last = format!("{error}"),
+                    Err(error) => last = Some(error),
                 }
             }
             let _ = std::fs::remove_file(path); // only the empty file the encoder may have opened for this clip
-            Err(format!("Windows wouldn't record the screen ({last})"))
+            if let Some(error) = last { refused(&error); }
+            dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi)
         }
 
         pub(super) fn finish(self) -> Result<(), String> {
-            self.sound_stop.store(true, Ordering::Release);
-            let callback = self.control.callback();
-            let stopped = self.control.stop().map_err(|error| format!("{error}"));
+            let (control, sound_stop) = match self {
+                Session::Dxgi(recorder) => return recorder.finish(),
+                Session::Wgc { control, sound_stop } => (control, sound_stop),
+            };
+            sound_stop.store(true, Ordering::Release);
+            let callback = control.callback();
+            let stopped = control.stop().map_err(|error| format!("{error}"));
             let mut clip = callback.lock();
             let finished = clip.encoder.take().map(|encoder| encoder.finish().map_err(|error| format!("{error}"))).unwrap_or(Ok(()));
             if let Some(error) = clip.error.take() { crate::log::info(&format!("capture: while recording: {error}")); }
             stopped.and(finished).map_err(|error| format!("The clip didn't finish ({error})"))
+        }
+    }
+
+    fn listen_in_background(pid: u32, sound: Arc<Mutex<Vec<u8>>>, stop: Arc<AtomicBool>) {
+        let _ = std::thread::Builder::new().name("core-capture-sound".into())
+            .spawn(move || if let Err(error) = listen(pid, &sound, &stop) {
+                crate::log::info(&format!("capture: the clip has no sound ({error})"));
+            });
+    }
+
+    // -- DXGI Desktop Duplication: the older screen copy, for when Windows Graphics Capture won't start
+
+    mod dxgi {
+        use super::*;
+        use windows_capture::dxgi_duplication_api::{DxgiDuplicationApi, DxgiDuplicationFormat, Error as DupError};
+
+        const FORMATS: [DxgiDuplicationFormat; 1] = [DxgiDuplicationFormat::Bgra8];
+        /// Thirty pictures a second: each one is a full copy of the screen through the processor.
+        const GAP: Duration = Duration::from_millis(33);
+
+        fn open(handle: isize) -> Result<DxgiDuplicationApi, String> {
+            DxgiDuplicationApi::new_options(monitor(handle), &FORMATS).map_err(|error| {
+                crate::log::warn(&format!("capture: DXGI Desktop Duplication won't start either ({error:?})"));
+                "Windows wouldn't copy the screen".to_owned()
+            })
+        }
+
+        enum Step { Frame(Result<(), String>), Again, Lost, Failed(DupError) }
+
+        pub(super) fn shot(handle: isize, path: &Path) -> Result<(), String> {
+            let mut duplication = open(handle)?;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut frames = 0;
+            loop {
+                let step = match duplication.acquire_next_frame(200) {
+                    Ok(mut frame) => {
+                        frames += 1;
+                        // A frame can carry only the pointer's move and no picture yet.
+                        if frame.frame_info().LastPresentTime == 0 && frames < 4 && Instant::now() < deadline { Step::Again }
+                        else { Step::Frame(frame.save_as_image(path, ImageFormat::Png).map_err(|error| format!("The screenshot didn't save ({error})"))) }
+                    }
+                    Err(DupError::Timeout) => Step::Again,
+                    Err(DupError::AccessLost) => Step::Lost,
+                    Err(error) => Step::Failed(error),
+                };
+                match step {
+                    Step::Frame(result) => return result.and_then(|()| if path.is_file() { Ok(()) } else { Err("The screenshot didn't save".into()) }),
+                    Step::Failed(error) => {
+                        crate::log::warn(&format!("capture: DXGI Desktop Duplication failed ({error:?})"));
+                        return Err("Windows wouldn't copy the screen".into());
+                    }
+                    _ if Instant::now() >= deadline => return Err("Windows gave no picture (protected content, or a game in exclusive full screen)".into()),
+                    Step::Again => {}
+                    Step::Lost => duplication = duplication.recreate_options(&FORMATS).map_err(|error| {
+                        crate::log::warn(&format!("capture: DXGI Desktop Duplication lost the screen ({error:?})"));
+                        "Windows stopped copying the screen".to_owned()
+                    })?,
+                }
+            }
+        }
+
+        /// The picture in the encoder's layout: BGRA, rows from the bottom up, cut to even sides.
+        fn copy_into(frame: &mut windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>, width: u32, height: u32, out: &mut Vec<u8>)
+            -> Result<(), DupError> {
+            let mut buffer = frame.buffer()?;
+            let pitch = buffer.row_pitch() as usize;
+            let (width, height) = (width.min(buffer.width()) as usize, height.min(buffer.height()) as usize);
+            let row = width * 4;
+            out.resize(row * height, 0);
+            let raw = buffer.as_raw_buffer();
+            for y in 0..height {
+                let from = y * pitch;
+                if from + row > raw.len() { break; }
+                let to = (height - 1 - y) * row;
+                out[to..to + row].copy_from_slice(&raw[from..from + row]);
+            }
+            Ok(())
+        }
+
+        pub(in super::super) struct Recorder { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<Result<(), String>>> }
+
+        impl Recorder {
+            pub(super) fn start(handle: isize, pid: u32, path: &Path) -> Result<Self, String> {
+                let stop = Arc::new(AtomicBool::new(false));
+                let (ready, started) = std::sync::mpsc::channel::<Result<(), String>>();
+                let (flag, path) = (stop.clone(), path.to_owned());
+                let thread = std::thread::Builder::new().name("core-capture-dxgi".into())
+                    .spawn(move || record(handle, pid, &path, &flag, ready))
+                    .map_err(|_| "Windows wouldn't record the screen".to_owned())?;
+                match started.recv_timeout(Duration::from_secs(6)) {
+                    Ok(Ok(())) => {
+                        crate::log::info("capture: recording through DXGI Desktop Duplication");
+                        Ok(Self { stop, thread: Some(thread) })
+                    }
+                    Ok(Err(message)) => { let _ = thread.join(); Err(message) }
+                    Err(_) => { stop.store(true, Ordering::Release); Err("Windows wouldn't record the screen".into()) }
+                }
+            }
+
+            pub(super) fn finish(mut self) -> Result<(), String> {
+                self.stop.store(true, Ordering::Release);
+                match self.thread.take().map(|thread| thread.join()) {
+                    Some(Ok(result)) => result,
+                    Some(Err(_)) => Err("The clip didn't finish".into()),
+                    None => Ok(()),
+                }
+            }
+        }
+
+        impl Drop for Recorder {
+            fn drop(&mut self) { self.stop.store(true, Ordering::Release); }
+        }
+
+        fn record(handle: isize, pid: u32, path: &Path, stop: &AtomicBool, ready: std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+            let fail = |message: String| { let _ = ready.send(Err(message.clone())); Err(message) };
+            let mut duplication = match open(handle) { Ok(duplication) => duplication, Err(message) => return fail(message) };
+            // The first picture gives the size and starts the clip.
+            let mut picture = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let (width, height) = loop {
+                match duplication.acquire_next_frame(200) {
+                    Ok(mut frame) => {
+                        let (width, height) = (frame.width() & !1, frame.height() & !1);
+                        if let Err(error) = copy_into(&mut frame, width, height, &mut picture) {
+                            crate::log::warn(&format!("capture: DXGI Desktop Duplication gave no picture ({error:?})"));
+                            return fail("Windows gave no picture".into());
+                        }
+                        break (width, height);
+                    }
+                    Err(DupError::Timeout) if Instant::now() < deadline => continue,
+                    Err(error) => {
+                        crate::log::warn(&format!("capture: DXGI Desktop Duplication gave no picture ({error:?})"));
+                        return fail("Windows gave no picture (protected content, or a game in exclusive full screen)".into());
+                    }
+                }
+            };
+            let bitrate = if width * height > 2_100_000 { 40_000_000 } else { 16_000_000 };
+            let _ = std::fs::remove_file(path); // only an empty file left by a refused Windows Graphics Capture start
+            let mut encoder = match VideoEncoder::new(
+                VideoSettingsBuilder::new(width, height).sub_type(VideoSettingsSubType::H264).bitrate(bitrate).frame_rate(30),
+                AudioSettingsBuilder::new(), ContainerSettingsBuilder::new(), path) {
+                Ok(encoder) => encoder,
+                Err(error) => {
+                    crate::log::warn(&format!("capture: the encoder didn't start ({error:?})"));
+                    return fail("Windows' video encoder didn't start".into());
+                }
+            };
+            let sound = Arc::new(Mutex::new(Vec::new()));
+            let sound_stop = Arc::new(AtomicBool::new(false));
+            listen_in_background(pid, sound.clone(), sound_stop.clone());
+            let _ = ready.send(Ok(()));
+
+            let started = Instant::now();
+            let mut sent_frames = 0u64;
+            let mut next = started;
+            let mut problem: Option<String> = None;
+            while !stop.load(Ordering::Acquire) {
+                let now = Instant::now();
+                if next > now { std::thread::sleep(next - now); }
+                next += GAP;
+                if next < Instant::now() { next = Instant::now() + GAP; } // fell behind: skip, don't burst
+                // The newest picture of the screen, or the last one if nothing changed.
+                let lost = match duplication.acquire_next_frame(0) {
+                    Ok(mut frame) => {
+                        if frame.frame_info().LastPresentTime != 0 {
+                            if let Err(error) = copy_into(&mut frame, width, height, &mut picture) { problem.get_or_insert(format!("{error:?}")); }
+                        }
+                        false
+                    }
+                    Err(DupError::Timeout) => false,
+                    Err(DupError::AccessLost) => true,
+                    Err(error) => { problem.get_or_insert(format!("{error:?}")); break; }
+                };
+                if lost {
+                    // A mode change or a full-screen switch: copy again from the new screen.
+                    match duplication.recreate_options(&FORMATS) {
+                        Ok(again) => duplication = again,
+                        Err(error) => { problem.get_or_insert(format!("{error:?}")); break; }
+                    }
+                }
+                let at = (started.elapsed().as_nanos() / 100) as i64;
+                if let Err(error) = encoder.send_frame_buffer(&picture, at) { problem.get_or_insert(format!("{error}")); break; }
+                if let Err(error) = pump_sound(&mut encoder, &sound, &mut sent_frames, started) { problem.get_or_insert(error); }
+            }
+            sound_stop.store(true, Ordering::Release);
+            if let Some(problem) = &problem { crate::log::info(&format!("capture: while recording (Desktop Duplication): {problem}")); }
+            encoder.finish().map_err(|error| format!("The clip didn't finish ({error})"))
         }
     }
 

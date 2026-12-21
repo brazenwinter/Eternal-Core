@@ -1,0 +1,91 @@
+/* Core 2.0.0: the Next episode card over the player (NextEpisodeCard.tsx). Smoked glass like the player's dock and
+   Activities, the accent (Core's crimson; Aster's own in Aster mode) for the countdown and the primary action. Over
+   mpv the page is see-through, so the glass is dark enough to read without the blur behind it. */
+.core-next-episode {
+  position: absolute;
+  z-index: 6;
+  inset: auto 4.27% max(13rem, 22%) auto;
+  display: grid;
+  gap: .55rem;
+  width: min(30rem, 40vw);
+  padding: 1.15rem 1.35rem 1.2rem;
+  border-radius: 1.25rem;
+  background: rgb(28 28 31 / .86);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 1.2rem 3rem rgb(0 0 0 / .45);
+  color: #f4f4f1;
+  animation: core-next-episode-in .32s cubic-bezier(.2, .8, .2, 1) both;
+}
+.core-next-episode.is-still { animation: none; }
+@keyframes core-next-episode-in {
+  from { opacity: 0; transform: translateY(.9rem); }
+  to { opacity: 1; transform: none; }
+}
+.core-next-episode-label {
+  color: rgb(244 244 241 / .6);
+  font-size: clamp(11px, .95rem, 18px);
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.core-next-episode-title {
+  display: flex;
+  align-items: baseline;
+  gap: .6rem;
+  min-width: 0;
+  font-size: clamp(14px, 1.4rem, 26px);
+  font-weight: 680;
+  line-height: 1.25;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.core-next-episode-title > span { flex: none; color: rgb(244 244 241 / .6); font-weight: 620; }
+.core-next-episode-line { color: rgb(244 244 241 / .72); font-size: clamp(12px, 1.05rem, 20px); font-weight: 560; }
+.core-next-episode-bar {
+  display: block;
+  height: .22rem;
+  border-radius: 999px;
+  background: rgb(244 244 241 / .14);
+  overflow: hidden;
+}
+.core-next-episode-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent, #E0314A);
+  transform-origin: left center;
+  transition: transform 1s linear;
+}
+.core-next-episode.is-still .core-next-episode-bar > span { transition: none; }
+.core-next-episode-actions { display: flex; gap: .6rem; margin-top: .25rem; }
+.core-next-episode-action {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .42rem .85rem .42rem .5rem;
+  border-radius: 999px;
+  background: rgb(244 244 241 / .08);
+  color: rgb(244 244 241 / .78);
+  font-size: clamp(12px, 1.02rem, 19px);
+  font-weight: 620;
+}
+/* The one the countdown leads to: the crimson ring, as a focused button has it. */
+.core-next-episode-action.is-primary {
+  background: rgb(244 244 241 / .14);
+  color: #f4f4f1;
+  box-shadow: 0 0 0 2px var(--ui-accent, #E0314A);
+}
+
+/* Settings › Stremio › Preferred source: each add-on's place in the order. */
+.core-source-place {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 999px;
+  background: rgb(244 244 241 / .08);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}

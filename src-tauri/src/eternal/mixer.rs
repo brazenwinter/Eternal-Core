@@ -1,6 +1,10 @@
 //! The volume mixer of Core's Audio widget: each app playing on the current output, with its own level,
 //! the same per-app volume Windows' Volume mixer shows. Core's own sounds (its window and the web views
 //! it starts, YouTube Music included) are one row, "Core".
+//!
+//! 2.0.0 (the 1.4.0 tour): each row carries its program's full path, so Core's page can show a game by its name
+//! and icon from the library rather than its program file; picture in picture's ducking (pip.rs) reads and sets
+//! the level of single processes through `app_sessions` and `set_pid_volume`.
 
 use serde::Serialize;
 
@@ -11,6 +15,8 @@ pub struct MixerApp {
     pub pids: Vec<u32>,
     /// The program's file name without ".exe", or "Core" for Core's own sounds.
     pub name: String,
+    /// 2.0.0: the program's full path (None for Core, or when Windows doesn't say), to find the game it belongs to.
+    pub path: Option<String>,
     pub core: bool,
     /// 0 to 100.
     pub level: u8,
@@ -36,8 +42,23 @@ pub struct MicState {
     pub apps: Vec<MicApp>,
 }
 
+/// One app session on the default output, for picture in picture's ducking.
+#[derive(Clone)]
+pub struct AppSession {
+    pub pid: u32,
+    pub path: Option<std::path::PathBuf>,
+    pub core: bool,
+    /// 0.0 to 1.0.
+    pub level: f32,
+}
+
 #[cfg(windows)]
-pub use platform::{apps, mic_state, set_level, set_mic_muted};
+pub use platform::{app_sessions, apps, mic_state, set_level, set_mic_muted, set_pid_volume};
+
+#[cfg(not(windows))]
+pub fn app_sessions() -> Vec<AppSession> { Vec::new() }
+#[cfg(not(windows))]
+pub fn set_pid_volume(_: u32, _: f32) {}
 
 #[cfg(not(windows))]
 pub fn apps() -> Result<Vec<MixerApp>, String> { Ok(Vec::new()) }
@@ -50,9 +71,9 @@ pub fn set_mic_muted(_: bool) -> Result<(), String> { Err("The microphone isn't 
 
 #[cfg(windows)]
 mod platform {
-    use super::{MicApp, MicState, MixerApp};
+    use super::{AppSession, MicApp, MicState, MixerApp};
     use std::ptr::null;
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     use windows::core::{Interface, HRESULT};
     use windows::Win32::Media::Audio::{eCapture, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow,
         IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator};
@@ -122,11 +143,15 @@ mod platform {
             .unwrap_or_else(|| "App".into())
     }
 
+    fn program_path(processes: &System, pid: u32) -> Option<std::path::PathBuf> {
+        processes.process(Pid::from_u32(pid)).and_then(|process| process.exe()).map(|path| path.to_path_buf())
+    }
+
     pub fn apps() -> Result<Vec<MixerApp>, String> {
         let _com = Com::join();
         let entries = sessions()?;
         let mut processes = System::new();
-        processes.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        processes.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet));
         let mut rows: Vec<MixerApp> = Vec::new();
         // Core 1.3.0: only the apps making sound right now (Sound menu).
         for entry in entries.into_iter().filter(|entry| entry.active) {
@@ -139,7 +164,10 @@ mod platform {
             // One row per program (and one for Core): the first session read gives its level.
             match rows.iter_mut().find(|row| row.core == core && (core || row.name.eq_ignore_ascii_case(&name))) {
                 Some(row) => { if !row.pids.contains(&entry.pid) { row.pids.push(entry.pid); } }
-                None => rows.push(MixerApp { pids: vec![entry.pid], name, core, level, muted }),
+                None => {
+                    let path = if core { None } else { program_path(&processes, entry.pid).map(|path| path.to_string_lossy().into_owned()) };
+                    rows.push(MixerApp { pids: vec![entry.pid], name, path, core, level, muted });
+                }
             }
         }
         // Core first, the rest by name.
@@ -161,6 +189,28 @@ mod platform {
         }
         if changed == 0 { return Err("That app isn't playing any more".into()); }
         Ok(())
+    }
+
+    /// Every app session on the default output that hasn't ended, playing or not, with its level.
+    pub fn app_sessions() -> Vec<AppSession> {
+        let _com = Com::join();
+        let Ok(entries) = sessions() else { return Vec::new() };
+        let mut processes = System::new();
+        processes.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet));
+        entries.into_iter().map(|entry| AppSession {
+            pid: entry.pid,
+            path: program_path(&processes, entry.pid),
+            core: owned_by_core(&processes, entry.pid),
+            level: unsafe { entry.volume.GetMasterVolume() }.unwrap_or(1.0).clamp(0.0, 1.0),
+        }).collect()
+    }
+
+    /// Sets every session of one process to `level` (0.0 to 1.0), without touching its mute.
+    pub fn set_pid_volume(pid: u32, level: f32) {
+        let _com = Com::join();
+        for entry in sessions().unwrap_or_default().into_iter().filter(|entry| entry.pid == pid) {
+            unsafe { let _ = entry.volume.SetMasterVolume(level.clamp(0.0, 1.0), null()); }
+        }
     }
 
     /// Whether the default microphone is muted, and which apps have it open.

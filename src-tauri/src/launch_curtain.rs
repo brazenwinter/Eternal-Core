@@ -1383,6 +1383,8 @@ fn configuration_window(target: &Target, hwnd: HWND) -> Option<ConfigurationWind
     let drawn = !native && drawn_configuration(hwnd, &class);
     if !native && !drawn && class != "#32770" { return None; }
     let exe = exe_of(pid)?;
+    // Core 2.0.0: while Warp is on, a known platform launcher's window is cover until the game appears (src/eternal/warp_launchers.rs).
+    if !native && crate::eternal::warp_launchers::covers(pid, std::path::Path::new(&exe), class == "#32770" || unsafe { !GetWindow(hwnd, GW_OWNER).is_null() }) { return None; }
     let birth = target.configuration_identity(pid, &exe)?;
     if !native {
         let helper = crate::setup_pad::prerequisite(file_name(&exe)) || target.linked.matches(&exe);

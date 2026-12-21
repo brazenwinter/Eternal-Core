@@ -8,3 +8,8 @@
   transform-origin: 50% 0;
   transform: scale(calc(1 / (1 - var(--core-box-bottom, .08))));
 }
+/* 2.0.0: the real banner strip (a PNG cropped from an official scan) at the tile's width; the fallback crops the top of
+   the game's own scan to the same strip. */
+img.core-box-banner { object-fit: cover; object-position: 50% 0; }
+.core-box-banner.is-crop { overflow: hidden; height: auto; }
+.core-box-banner.is-crop > img { display: block; width: 100%; height: auto; }

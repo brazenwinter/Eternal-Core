@@ -70,7 +70,11 @@
 @media (prefers-reduced-motion: reduce) { .cover-frame::before { transition: none; } }
 /* Home (1.4.0, owner's tour): the running game has no dot on its art; its short line under the art shows all the
    time, in green, focused or not (Cover.tsx core-is-running). */
-.home .cover.core-is-running .cover-frame::before { opacity: 1; background: var(--home-session-green, var(--ui-good, #3ddc84)); }
+.cover.core-is-running .cover-frame::before { opacity: 1; background: var(--home-session-green, var(--ui-good, #3ddc84)); }
+/* 2.0.0 (the 1.4.0 tour): the dot he still saw was the hero's "Running" over the game's art, not the tile's. Core shows the
+   word in green with no dot; the tile keeps its green line (Cover.tsx core-is-running is set only on Home's rail). */
+:root:not(.core-aster-mode) .home .hero-eyebrow .live .live-dot { display: none; }
+:root:not(.core-aster-mode) .home .hero-eyebrow .live { color: var(--home-session-green, var(--ui-good, #3ddc84)); }
 
 /* Settings over the starfield: the page drops its flat canvas and the blurred art behind it, so the
    whole page, header included, sits on the same stars (Vonn's fix note, 19 Dec). */
@@ -109,28 +113,8 @@
    (Background.tsx); an app without one leaves just the stars: no blurred wash and none of Aster's veil over them. */
 :root:not(.core-aster-mode) .app:not(.aster-light) .bg[data-core-bare] > :is(.bg-light, .bg-shade, .bg-grain) { visibility: hidden; }
 
-/* The install mark (1.4.0, signed-off board T14Install; Cover.tsx core-install). A game that isn't installed keeps
-   its art clear: a glass strip along the bottom of the tile holds the download glyph, the size and the store (RomM
-   for a game on the server), and the art is dimmed less (70% colour, 78% light). On focus the dimming lifts and a
-   white "Install · 42 GB" pill shows under the tile. Aster mode keeps Aster's round mark. */
-:root:not(.core-aster-mode) .app:not(.uninstalled-undimmed) .cover.core-install .cover-img { filter: saturate(.7) brightness(.78); }
-:root:not(.core-aster-mode) .app .cover.core-install.is-focused .cover-img { filter: none; }
-.core-install-strip {
-  position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 2.375rem;
-  display: flex; align-items: center; gap: .4375rem; padding: 0 .625rem;
-  background: rgb(11 11 12 / .72); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  font-size: .875rem; font-weight: 700; color: #f4f4f1; pointer-events: none;
-}
-.core-install-strip > svg { flex: none; width: 1.0625rem; height: 1.0625rem; }
-.core-install-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.core-install-store { margin-left: auto; display: grid; place-items: center; font-size: .72rem; font-weight: 800; letter-spacing: .06em; color: rgb(244 244 241 / .8); }
-.core-install-store .source-icon { width: 1rem; height: 1rem; }
-/* Core's short white line sits just above the strip. */
-.cover.core-install .cover-frame::before { bottom: 2.85rem; }
-.core-install-pill {
-  position: absolute; z-index: 5; left: 0; top: calc(100% + .875rem);
-  display: inline-flex; align-items: center; gap: .5rem; height: 2.625rem; padding: 0 1.125rem; border-radius: 999px;
-  background: #f4f4f1; color: #0b0b0c; font-size: 1.03rem; font-weight: 700; white-space: nowrap; pointer-events: none;
-  box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .45);
-}
-.core-install-pill > svg { width: 1.125rem; height: 1.125rem; }
+/* The install mark: since 2.0.0 in src/eternal/game/install.css (board T15Library). */
+
+/* Apps (2.0.0, the 1.4.0 tour): no tint over the stars. Where an app has no art, Aster's brand backdrop (a canvas tinted
+   by the app's colour) covered the starfield; in Core it steps aside and only the stars show. Aster mode keeps it. */
+:root:not(.core-aster-mode) .apps-scene .apps-brand-backdrop { display: none; }

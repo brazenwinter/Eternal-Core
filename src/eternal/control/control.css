@@ -1,0 +1,121 @@
+/* Core Control (2.0.0, boards M2ControlWidget, M2ControlRemap, M2ControlTester; px at 1080p ÷ 16 = rem). AMOLED black,
+   charcoal cards, crimson focus with the short white line, amber for "not yet". */
+
+/* ——— Shared parts ——— */
+.core-ctl-sec { font-size: .875rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgb(244 244 241 / .56); }
+.core-ctl-sec.is-red { color: #ff6b81; }
+.core-ctl-m { color: rgb(244 244 241 / .72); }
+.core-ctl-q { color: rgb(244 244 241 / .56); font-size: .875rem; font-weight: 600; }
+.core-ctl-small { font-size: .875rem; }
+.core-ctl-spacer { flex: 1; }
+.core-ctl-row { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; font-size: .95rem; font-weight: 600; }
+.core-ctl-pill { display: inline-flex; align-items: center; gap: .5rem; height: 2.5rem; padding: 0 1rem; border-radius: 999px; white-space: nowrap;
+  background: rgb(244 244 241 / .10); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); font-size: 1rem; font-weight: 600; color: #f4f4f1; }
+.core-ctl-pill.is-small { height: 2.125rem; font-size: .9rem; }
+.core-ctl-pill.is-amber { color: #F5C451; background: rgb(245 196 81 / .12); box-shadow: inset 0 0 0 1px rgb(245 196 81 / .3); }
+.core-ctl-chip { position: relative; display: inline-flex; align-items: center; height: 2.75rem; padding: 0 1.125rem; border-radius: .75rem; white-space: nowrap;
+  font-size: 1.0625rem; font-weight: 650; background: rgb(244 244 241 / .08); color: rgb(244 244 241 / .86); transition: box-shadow .16s ease, background-color .16s ease; }
+.core-ctl-chip.is-on { background: #E0314A; color: #fff; }
+.core-ctl-chip.is-off { background: rgb(244 244 241 / .05); color: rgb(244 244 241 / .40); }
+.core-ctl-chip.is-core { color: rgb(244 244 241 / .5); }
+.core-ctl-chip.is-focused { box-shadow: var(--core-ring, 0 0 0 3px #E0314A); }
+.core-ctl-chip.is-focused::after { content: ""; position: absolute; left: 50%; bottom: .25rem; translate: -50% 0; width: 1.6rem; height: .1875rem; border-radius: 999px; background: #f4f4f1; }
+.core-ctl-chip.is-on.is-focused { box-shadow: 0 0 0 3px #f4f4f1, 0 0 22px rgb(224 49 74 / .35); }
+.core-ctl-divider { width: 1px; height: 1.875rem; margin: 0 .75rem; background: rgb(244 244 241 / .2); }
+.core-ctl-badge { display: inline-flex; align-items: center; height: 1.75rem; padding: 0 .625rem; border-radius: .5rem; font-size: .875rem; font-weight: 700;
+  background: rgb(224 49 74 / .18); color: #ff6b81; }
+.core-ctl-badge.is-mode { height: 2rem; }
+.core-ctl-trk { position: relative; display: block; height: .5rem; border-radius: 999px; background: #252528; overflow: hidden; }
+.core-ctl-trk > i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: #E0314A; transition: width .12s linear; }
+.core-ctl-trk.is-amber > i { background: #F5C451; }
+.core-ctl-trk.is-row { grid-column: 1 / -1; height: .3125rem; margin-top: .25rem; }
+.core-ctl-dot-live { width: .5rem; height: .5rem; border-radius: 50%; background: #4fd58b; }
+.core-ctl-empty { position: absolute; top: 45%; left: 0; right: 0; text-align: center; font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .62); }
+.core-ctl-note { padding: .875rem 1.125rem; border-radius: .875rem; background: rgb(244 244 241 / .06); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .12);
+  font-size: .9375rem; line-height: 1.45; color: rgb(244 244 241 / .78); }
+
+/* ——— The remap list (binding picker, Options, profiles) ——— */
+.core-ctl-list { display: grid; gap: .25rem; max-height: min(34rem, 70vh); overflow-y: auto; padding: .875rem 1rem; border-radius: 1.125rem;
+  background: #141416; border: 1px solid rgb(244 244 241 / .16); box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .7); scrollbar-width: none; }
+.core-ctl-list-group { margin-top: .5rem; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgb(244 244 241 / .45); }
+.core-ctl-opt { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 2.625rem; padding: 0 1rem; border-radius: .75rem; font-size: 1rem; font-weight: 600; }
+.core-ctl-opt small { color: rgb(244 244 241 / .56); font-weight: 600; }
+.core-ctl-opt.is-current { color: #ff6b81; }
+.core-ctl-opt.is-focused { background: #1b1b1e; box-shadow: 0 0 0 2px #E0314A; color: #f4f4f1; }
+.core-ctl-sheet { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(0 0 0 / .72); }
+.core-ctl-sheet .core-ctl-list { width: 28rem; }
+
+/* ——— The Control Center widget: double width ——— */
+.cc-widgets .cc-widget.cc-widget-control { grid-column: span 2; }
+.core-ctl-widget { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.core-ctl-widget-head { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.core-ctl-widget-name { font-size: 1.375rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-ctl-battery { color: #4fd58b; font-weight: 700; font-size: 1.0625rem; }
+.core-ctl-widget-art { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
+.core-ctl-widget-art > svg { max-width: 92%; max-height: 100%; width: auto; height: auto; }
+.core-ctl-widget-callout { position: absolute; right: 1rem; bottom: 1.25rem; min-width: 14rem; padding: .75rem 1rem; border-radius: 1.125rem; background: #141416;
+  border: 1px solid rgb(224 49 74 / .6); box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .7); }
+.core-ctl-widget-callout.is-soft { border-color: rgb(244 244 241 / .16); color: rgb(244 244 241 / .72); font-weight: 600; }
+.core-ctl-callout-main { font-size: 1.25rem; font-weight: 700; margin-top: .125rem; }
+.core-ctl-widget-list { position: absolute; top: 0; right: 0; width: 16rem; z-index: 2; }
+.core-ctl-widget-list .core-ctl-list { max-height: 100%; }
+.core-ctl-dots { display: flex; justify-content: center; gap: .5rem; padding-top: .5rem; }
+.core-ctl-dots > span { width: .375rem; height: .375rem; border-radius: .1875rem; background: rgb(244 244 241 / .3); transition: width .2s ease, background-color .2s ease; }
+.core-ctl-dots > span.is-on { width: 1.375rem; background: #E0314A; }
+
+/* ——— The full page (remap) ——— */
+.core-ctl-page { position: absolute; inset: 0; z-index: 20; background: #000; color: #f4f4f1; overflow: hidden; }
+.core-ctl-top { position: absolute; top: 8rem; left: 6.5rem; right: 4.5rem; display: flex; align-items: center; gap: .75rem; }
+.core-ctl-top h1 { margin: 0 .875rem 0 0; font-size: 2rem; font-weight: 700; letter-spacing: -.01em; }
+.core-ctl-chips { position: absolute; top: 12rem; left: 6.5rem; right: 4.5rem; display: flex; align-items: center; gap: .625rem; overflow: hidden; }
+.core-ctl-readout { position: absolute; top: 16.125rem; left: 6.5rem; width: 71.875rem; display: flex; justify-content: center; }
+.core-ctl-stage { position: absolute; top: 18.75rem; left: 6.5rem; width: 71.875rem; height: 25rem; display: grid; place-items: center; }
+.core-ctl-stage > svg { width: 40rem; height: auto; }
+.core-ctl-callout { position: absolute; left: 3rem; bottom: 2rem; padding: .625rem 1rem; border-radius: 1.125rem; background: #141416;
+  border: 1px solid rgb(224 49 74 / .6); font-size: 1.0625rem; font-weight: 650; box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .7); }
+.core-ctl-strip { position: absolute; top: 44.125rem; left: 6.5rem; width: 71.875rem; display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
+.core-ctl-band { position: absolute; top: 48.75rem; left: 6.5rem; width: 71.875rem; height: 12.25rem; padding: 1.125rem 1.375rem; box-sizing: border-box;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: center; border-radius: 1.25rem; background: #131315; border: 1px solid rgb(244 244 241 / .10); }
+.core-ctl-band.has-curve { grid-template-columns: auto 1fr 1fr; }
+.core-ctl-curve { width: 12.5rem; height: 9.375rem; }
+.core-ctl-band-col { display: grid; gap: .625rem; min-width: 0; }
+.core-ctl-panel { position: absolute; top: 16.125rem; left: 79.75rem; width: 35.75rem; height: 44.875rem; padding: 1.5rem 1.625rem; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: .25rem; overflow-y: auto; scrollbar-width: none; border-radius: 1.25rem; background: #131315; border: 1px solid rgb(244 244 241 / .10); }
+.core-ctl-panel.is-active { border-color: rgb(224 49 74 / .45); }
+.core-ctl-row.is-head { margin-bottom: .5rem; }
+.core-ctl-row.is-head h2 { margin: 0; font-size: 1.625rem; font-weight: 700; }
+.core-ctl-hl { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; min-height: 2.5rem; padding: .375rem .625rem;
+  border-radius: .625rem; border-bottom: 1px solid rgb(244 244 241 / .08); font-size: 1.0625rem; }
+.core-ctl-hl .core-ctl-value { font-size: 1.125rem; font-weight: 650; white-space: nowrap; }
+.core-ctl-hl.is-info .core-ctl-value { font-size: .95rem; color: rgb(244 244 241 / .72); white-space: normal; text-align: right; }
+.core-ctl-hl.is-focused { background: #1b1b1e; box-shadow: var(--core-ring, 0 0 0 3px #E0314A); border-bottom-color: transparent; }
+.core-ctl-hl.is-focused::after { content: ""; position: absolute; left: 50%; bottom: .2rem; translate: -50% 0; width: 1.6rem; height: .1875rem; border-radius: 999px; background: #f4f4f1; }
+
+/* ——— The tester ——— */
+.core-ctl-tester { position: absolute; inset: 0; }
+.core-ctl-tester-top { position: absolute; top: 8.25rem; left: 6.5rem; right: 4.5rem; display: flex; align-items: center; gap: .75rem; }
+.core-ctl-tester-top h2 { margin: 0 1.25rem 0 0; font-size: 2.125rem; font-weight: 700; }
+.core-ctl-tester-row { position: absolute; top: 13.375rem; left: 6.5rem; right: 4.5rem; display: flex; gap: 1.25rem; }
+.core-ctl-test-card { display: flex; flex-direction: column; gap: .75rem; padding: 1.25rem; border-radius: 1.25rem; background: #131315; border: 1px solid rgb(244 244 241 / .10); box-sizing: border-box; }
+.core-ctl-test-stick { width: 18.75rem; height: 20.625rem; align-items: center; }
+.core-ctl-test-well { position: relative; width: 13.75rem; height: 13.75rem; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(244 244 241 / .2); }
+.core-ctl-test-dead { position: absolute; border-radius: 50%; background: rgb(244 244 241 / .08); }
+.core-ctl-test-dot { position: absolute; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #E0314A; box-shadow: 0 0 12px rgb(224 49 74 / .8); }
+.core-ctl-test-triggers { width: 25.75rem; height: 20.625rem; gap: 1rem; }
+.core-ctl-test-trigger { display: grid; gap: .5rem; }
+.core-ctl-test-buttons { position: absolute; top: 35.625rem; left: 6.5rem; right: 4.5rem; }
+.core-ctl-test-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: .625rem; margin-top: .25rem; }
+.core-ctl-test-button { height: 5.25rem; border-radius: .875rem; display: grid; place-items: center; font-size: 1.125rem; font-weight: 700;
+  background: rgb(244 244 241 / .06); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); transition: background-color .06s linear; }
+.core-ctl-test-button.is-lit { background: #E0314A; box-shadow: 0 0 18px rgb(224 49 74 / .6); }
+.core-ctl-tester .core-ctl-note { position: absolute; top: 50rem; left: 6.5rem; right: 4.5rem; }
+.core-ctl-hold { position: absolute; right: 4.5rem; bottom: 6.5rem; display: flex; align-items: center; gap: .625rem; font-weight: 650; color: rgb(244 244 241 / .72); opacity: 0; transition: opacity .15s ease; }
+.core-ctl-hold[aria-hidden="false"] { opacity: 1; }
+.core-ctl-hold svg { width: 2.25rem; height: 2.25rem; rotate: -90deg; }
+.core-ctl-hold circle { fill: none; stroke-width: 3; }
+.core-ctl-hold .bg { stroke: rgb(244 244 241 / .2); }
+.core-ctl-hold .fg { stroke: #E0314A; stroke-dasharray: 88; }
+
+@media (prefers-reduced-motion: reduce) {
+  .core-ctl-chip, .core-ctl-trk > i, .core-ctl-dots > span, .core-ctl-test-button, .core-ctl-hold { transition: none; }
+}

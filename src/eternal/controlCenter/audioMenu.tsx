@@ -21,6 +21,7 @@ import { useReducedMotionSetting } from "../shell/marks";
 import { appName, useMixer, type MixerApp } from "./audio";
 import { useMusicPlayerVolume } from "../music/playerVolume";
 import { shortDeviceName } from "./audioNames";
+import { MixerLabel, PipMixerLabel, useMixerGames, usePipMixerRow } from "../media/mixerApps"; // 2.0.0 (media)
 
 const STEP = 2;
 export type CoreAudioKind = "sound" | "mic";
@@ -128,6 +129,7 @@ type Row =
   | { id: string; kind: "mute"; on: boolean; run: () => void }
   | { id: string; kind: "app"; app: MixerApp; level: number }
   | { id: string; kind: "music"; level: number }
+  | { id: string; kind: "pip"; level: number; title: string }
   | { id: string; kind: "mic-app"; app: MicApp };
 
 const micAppName = (app: MicApp) => app.core ? "Core" : appName({ pids: [], name: app.name, core: false, level: 0, muted: false });
@@ -153,6 +155,9 @@ function AudioMenu({ kind, device, priority, reduced }: { kind: CoreAudioKind; d
   const mixer = useMixer(soundMenu);
   const music = useMusicPlayerVolume(soundMenu); // 1.4.0: the player's own volume, first in the mixer
   const mic = useMicState(!soundMenu);
+  const gameOf = useMixerGames();
+  const pipRow = usePipMixerRow();
+  const appRows: Row[] = (mixer.apps ?? []).map((app): Row => ({ id: `app:${app.core ? "core" : app.name}`, kind: "app", app, level: app.muted ? 0 : app.level }));
   const list = useRef<HTMLDivElement>(null);
   const close = () => { sound.dropdownClose(); useCoreAudioMenu.setState({ open: null }); };
   useEffect(() => { sound.dropdownOpen(); }, []);
@@ -165,8 +170,12 @@ function AudioMenu({ kind, device, priority, reduced }: { kind: CoreAudioKind; d
     ...endpoints.map((entry): Row => ({ id: `device:${entry.id}`, kind: "device", name: entry.name, current: entry.id === currentId,
       run: () => { if (entry.id !== currentId) selectAudio(soundMenu ? "output" : "input", entry.id); } })),
     ...(!soundMenu && mic.state?.muted != null ? [{ id: "mute", kind: "mute" as const, on: !!mic.state.muted, run: () => mic.setMuted(!mic.state?.muted) }] : []),
+    // 2.0.0 (T15Pip): games by name and icon first, then picture in picture's Player row, Music, the other apps, Core.
+    ...(soundMenu ? appRows.filter((row) => row.kind === "app" && gameOf(row.app)) : []),
+    ...(soundMenu && pipRow ? [{ id: "pip", kind: "pip" as const, level: pipRow.level, title: pipRow.title }] : []),
     ...(soundMenu && music.level != null ? [{ id: "music", kind: "music" as const, level: music.level }] : []),
-    ...(soundMenu ? (mixer.apps ?? []).map((app): Row => ({ id: `app:${app.core ? "core" : app.name}`, kind: "app", app, level: app.muted ? 0 : app.level }))
+    ...(soundMenu ? appRows.filter((row) => row.kind === "app" && !gameOf(row.app) && !row.app.core) : []),
+    ...(soundMenu ? appRows.filter((row) => row.kind === "app" && row.app.core)
       : (mic.state?.apps ?? []).map((app): Row => ({ id: `mic:${app.core ? "core" : app.name}`, kind: "mic-app", app }))),
   ];
   const focusable = rows.filter((row) => row.kind !== "mic-app");
@@ -183,6 +192,13 @@ function AudioMenu({ kind, device, priority, reduced }: { kind: CoreAudioKind; d
       if (next === focused.level) return "edge" as const;
       sliderSound(focused.level, next);
       music.set(next);
+      return "silent" as const;
+    }
+    if (focused?.kind === "pip" && pipRow) {
+      const next = Math.max(0, Math.min(100, focused.level + direction * STEP));
+      if (next === focused.level) return "edge" as const;
+      sliderSound(focused.level, next);
+      pipRow.set(next);
       return "silent" as const;
     }
     if (focused?.kind === "app") {
@@ -224,7 +240,7 @@ function AudioMenu({ kind, device, priority, reduced }: { kind: CoreAudioKind; d
   }, priority);
   const hints: Hint[] = [
     ...(focused?.kind === "device" ? [["a", focused.current ? "In use" : "Use this device"] as Hint] : focused?.kind === "mute" ? [["a", mic.state?.muted ? "Unmute" : "Mute"] as Hint] : []),
-    ["dpadx", focused?.kind === "music" ? "Music volume" : focused?.kind === "app" ? "App volume" : soundMenu ? "Volume" : "Level"],
+    ["dpadx", focused?.kind === "music" ? "Music volume" : focused?.kind === "pip" ? "Video volume" : focused?.kind === "app" ? "App volume" : soundMenu ? "Volume" : "Level"],
     ...(!soundMenu && mic.state?.muted != null ? [["y", mic.state.muted ? "Unmute" : "Mute"] as Hint] : []),
     ["b", "Back"],
   ];
@@ -262,9 +278,15 @@ function AudioMenu({ kind, device, priority, reduced }: { kind: CoreAudioKind; d
         onChange={(next) => { setFocus(entry.id); music.set(next); }} />
       <output>{entry.level}</output>
     </div>;
+    if (entry.kind === "pip") return <div key={entry.id} {...common} className={`core-audio-mix${isFocused ? " is-focused" : ""}`}>
+      <PipMixerLabel title={entry.title} />
+      <VolumeSlider value={entry.level} label={t("Player")} tabIndex={-1}
+        onChange={(next) => { setFocus(entry.id); pipRow?.set(next); }} />
+      <output>{entry.level}</output>
+    </div>;
     if (entry.kind === "app") return <div key={entry.id} {...common} className={`core-audio-mix${isFocused ? " is-focused" : ""}`}>
-      <span className="core-audio-option-name">{appName(entry.app)}</span>
-      <VolumeSlider value={entry.level} label={appName(entry.app)} tabIndex={-1}
+      <MixerLabel game={gameOf(entry.app)} name={appName(entry.app)} />
+      <VolumeSlider value={entry.level} label={gameOf(entry.app)?.name ?? appName(entry.app)} tabIndex={-1}
         onChange={(next) => { setFocus(entry.id); mixer.set(entry.app, next); }} />
       <output>{entry.level}</output>
     </div>;

@@ -2,13 +2,14 @@
 //! page. Core never fills in payment details and never signs in anywhere.
 //!
 //! - "Cheapest • <shop>": an official shop that sells Steam keys (keyshops.rs), the game's page there, from
-//!   IsThereAnyDeal's link or gg.deals' (ggdeals_page.rs), in its own Edge app window, opened and adopted like a
+//!   IsThereAnyDeal's link, CheapShark's (Core 2.0.0, no key needed) or gg.deals' (ggdeals_page.rs), in its own Edge app window, opened and adopted like a
 //!   website on the Apps tab (launcher::open_site_window). Edge's profile keeps Vonn's sign-ins at the shops.
 //! - "Steam": the game in Steam's own store in Big Picture. While Core can see Steam's pages (Steam's UI connection,
 //!   the same one Core uses for downloads), it watches for the store to close, as when Vonn backs out or finishes
 //!   buying, and then closes Big Picture (if Core opened it) and comes back in front. Without that connection, or
 //!   if Big Picture doesn't come up, the game's page opens in Core's own signed-in store window (store_window.rs).
-//! - "Key Site • <site>": the key site's page for the game, from gg.deals' link, in an Edge app window.
+//! - "Key Site • <site>": the key site's page for the game, where gg.deals' link leads, in an Edge app window; when
+//!   gg.deals' page couldn't be read, the key site's own search page (Core 2.0.0: never gg.deals itself).
 //! - After a key site or the cheapest store, Steam's "Activate a product" with the key filled in, in Core's own
 //!   store window (store_window::register_key).
 //!
@@ -30,40 +31,84 @@ impl Shop {
     }
 }
 
-/// The shop's address for a game, from the prices read last (Buy only offers a shop that has one).
-fn shop_url(appid: u32, shop: &Shop, name: Option<&str>) -> Option<String> {
-    let url = match shop {
+/// Core 2.0.0 (1.4.0 tour): Core never opens gg.deals, IsThereAnyDeal or a tracker in Edge, only the shop's own page.
+/// Where a price service's link leads is found here first:
+/// - IsThereAnyDeal's link: followed here, step by step, to the shop.
+/// - gg.deals' /redirect/ link: found in gg.deals' hidden window when its page was read (ggdeals_page.rs); a tracker
+///   in front of the shop is then followed here (never back to gg.deals).
+/// - CheapShark's deal link: CheapShark asks apps to send people through it and blocks automated visits, so Edge
+///   opens it and arrives at the shop (the one price service address Edge is given).
+/// Anything that doesn't land on the named shop's own page gives way to that shop's search page for the game.
+static FOLLOW: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| reqwest::Client::builder()
+    .timeout(std::time::Duration::from_secs(8)).user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Core")
+    .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        let host = attempt.url().host_str().unwrap_or_default().to_ascii_lowercase();
+        // Never back through gg.deals (its check) or CheapShark (it asks not to be visited automatically).
+        if attempt.previous().len() >= 8 || ["gg.deals", "cheapshark.com"].iter().any(|own| host == *own || host.ends_with(&format!(".{own}"))) {
+            attempt.stop()
+        } else if attempt.url().scheme() != "https" { attempt.stop() } else { attempt.follow() }
+    }))
+    .build().unwrap_or_default());
+
+/// Where a link ends up after its redirects (only the address is kept; the page itself is never read).
+async fn follow(url: &str) -> Option<String> {
+    let response = FOLLOW.get(url).send().await.ok()?;
+    let landed = response.url().to_string();
+    drop(response);
+    Some(landed)
+}
+
+/// The shop's own page for `link` when it is one, or after following it; None otherwise.
+async fn own_page(link: Option<String>, shop: &str) -> Option<String> {
+    let link = link?;
+    if super::keyshops::shop_page(&link, shop) { return Some(link); }
+    let landed = follow(&link).await?;
+    super::keyshops::shop_page(&landed, shop).then_some(landed)
+}
+
+/// CheapShark's deal link, exactly as CheapShark gives it (https://www.cheapshark.com/redirect?dealID=…).
+fn cheapshark_link(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("www.cheapshark.com")
+        && url.path() == "/redirect" && url.query_pairs().count() == 1 && url.query_pairs().all(|(key, _)| key == "dealID"))
+}
+
+/// The address Edge opens for the chosen way, and the shop's name for the log.
+async fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) -> Option<(String, String)> {
+    match shop {
         Shop::Store => {
-            let itad = super::itad::kept(appid);
-            let named = name.and_then(|name| {
-                itad.as_ref().and_then(|prices| prices.stores.iter().find(|deal| deal.shop.eq_ignore_ascii_case(name)))
-                    .and_then(|deal| deal.url.clone())
-                    .or_else(|| super::ggdeals_page::link(appid, false, name))
-            });
-            named.or_else(|| itad.and_then(|prices| prices.store).and_then(|deal| deal.url))
-                .or_else(|| super::ggdeals_page::kept(appid).and_then(|offers| offers.official.first().map(|offer| offer.url.clone())))
+            // The shop Buy showed, or the cheapest one Core knows.
+            let itad = super::itad::kept(appid).map(|prices| prices.stores).unwrap_or_default();
+            let cheap = super::cheapshark::kept(appid).map(|prices| prices.stores).unwrap_or_default();
+            let page = super::ggdeals_page::kept(appid).map(|offers| offers.official).unwrap_or_default();
+            let name: String = match name {
+                Some(name) => name.to_string(),
+                None => itad.first().map(|deal| deal.shop.clone()).or_else(|| cheap.first().map(|deal| deal.shop.clone()))
+                    .or_else(|| page.first().map(|offer| offer.shop.clone()))?,
+            };
+            super::keyshops::steam_key_store(&name)?;
+            let named = |list: &[super::itad::Deal]| list.iter().find(|deal| deal.shop.eq_ignore_ascii_case(&name)).and_then(|deal| deal.url.clone());
+            if let Some(url) = own_page(named(&itad), &name).await { return Some((url, name)); }
+            if let Some(url) = named(&cheap).filter(|url| cheapshark_link(url)) { return Some((url, name)); }
+            if let Some(url) = own_page(super::ggdeals_page::shop_link(appid, false, &name), &name).await { return Some((url, name)); }
+            super::keyshops::shop_search(&name, title).map(|url| (url, name))
         }
-        // The key site's own page for the game; with no page read, gg.deals' list of key sites.
-        Shop::Keys => name.and_then(|name| super::ggdeals_page::link(appid, true, name))
-            .or_else(|| super::ggdeals::kept(appid).and_then(|prices| prices.url)
-                .map(|url| if url.contains('#') { url } else { format!("{url}#keyshops") })),
-    }?;
-    allowed(&url).then_some(url)
+        Shop::Keys => {
+            // The key site gg.deals named; with none (its page couldn't be read), Core's usual key site's search.
+            let name = name.filter(|name| !name.eq_ignore_ascii_case("gg.deals")).map(str::to_string)
+                .unwrap_or_else(|| super::keyshops::DEFAULT_KEY_SITE.to_string());
+            if let Some(url) = own_page(super::ggdeals_page::shop_link(appid, true, &name), &name).await { return Some((url, name)); }
+            super::keyshops::shop_search(&name, title).map(|url| (url, name))
+        }
+    }
 }
 
-/// Only https pages from the two price services' own links.
-fn allowed(url: &str) -> bool {
-    let Ok(parsed) = tauri::Url::parse(url) else { return false };
-    let host = parsed.host_str().unwrap_or_default();
-    parsed.scheme() == "https" && ["itad.link", "isthereanydeal.com", "gg.deals"].iter().any(|own| host == *own || host.ends_with(&format!(".{own}")))
-}
-
-pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<String>) -> Result<(), String> {
+pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<String>, title: Option<String>) -> Result<(), String> {
     let name: Option<String> = name.map(|name| name.chars().take(40).collect());
-    let url = shop_url(appid, &shop, name.as_deref()).ok_or("Core has no page for that shop yet")?;
+    let title: Option<String> = title.map(|title| title.chars().take(120).collect());
+    let (url, shown) = shop_url(appid, &shop, name.as_deref(), title.as_deref()).await.ok_or("Core has no page for that shop yet")?;
     let id = format!("core-buy:{}:{appid}", if shop == Shop::Keys { "keys" } else { "store" });
-    crate::log::info(&format!("[core] buy: {} page for app {appid}{} in Edge", if shop == Shop::Keys { "key site" } else { "store" },
-        name.as_deref().map(|name| format!(" ({name})")).unwrap_or_default()));
+    let host = tauri::Url::parse(&url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
+    crate::log::info(&format!("[core] buy: {} page for app {appid} ({shown}, {host}) in Edge", if shop == Shop::Keys { "key site" } else { "store" }));
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(move || crate::launcher::open_site_window(&app, &url, id))
@@ -181,13 +226,12 @@ pub fn activate(app: &AppHandle, key: Option<String>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_the_price_services_links_open() {
-        assert!(super::allowed("https://itad.link/abc/"));
-        assert!(super::allowed("https://gg.deals/game/portal-2/#keyshops"));
-        assert!(super::allowed("https://gg.deals/redirect/123/"));
-        assert!(!super::allowed("http://gg.deals/game/x/"));
-        assert!(!super::allowed("https://gg.deals.example.com/"));
-        assert!(!super::allowed("https://example.com/?gg.deals"));
+    fn only_cheapsharks_own_deal_link_goes_to_edge() {
+        assert!(super::cheapshark_link("https://www.cheapshark.com/redirect?dealID=abc%3D"));
+        assert!(!super::cheapshark_link("https://www.cheapshark.com/redirect?dealID=a&to=https://evil.example"));
+        assert!(!super::cheapshark_link("http://www.cheapshark.com/redirect?dealID=a"));
+        assert!(!super::cheapshark_link("https://www.cheapshark.com/api/1.0/games"));
+        assert!(!super::cheapshark_link("https://gg.deals/redirect/1/"));
         assert_eq!(super::Shop::parse("keys"), Some(super::Shop::Keys));
     }
 }

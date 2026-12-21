@@ -2623,7 +2623,9 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
         crate::vita3k_launch::use_default_config(binary, &mut args)?;
         (path, args)
     } else {
-        (validate_rom(&rom, &profile)?, profile.launch_arguments(Path::new(&rom)))
+        let validated = validate_rom(&rom, &profile)?;
+        let started = crate::eternal::forge::rom_for_launch(&game.id, &rom); // Core: Forge's patched copy or Riivolution launch file
+        (validated, profile.launch_arguments(Path::new(&started)))
     };
     let extra = if vita { Vec::new() } else {
         crate::launch_arguments::configured(app, game)?.into_iter().map(|arg|

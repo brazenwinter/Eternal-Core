@@ -208,20 +208,117 @@ const ROW_LIMIT = 40;
 /** The heading a tile shows: the matchup, or the title without a leading "Live:". */
 export const heading = (item: SportsItem) => item.info.matchup ?? item.programme.title.replace(/^\s*live\s*[:-]\s*/i, "");
 
-/** Sports programmes from the guide (`found`, by channel key), once each: the same match on several channels
- *  (HD, SD, backups) keeps the first channel in `channels`' order (favourites first). */
+// ——— Event channels (Core 2.0.0, 1.4.0 tour: "Sports opened the wrong stream") ———
+
+const TIME = /\(?\s*@?\s*\b(\d{1,2})[:.](\d{2})\s*(am|pm|a|p)?\b\s*(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|utc|gmt)?\b\s*\)?/i;
+const DATE = /\(?\b(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?\b\)?/;
+const ZONES: Record<string, string> = { et: "America/New_York", est: "America/New_York", edt: "America/New_York",
+  ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver",
+  pt: "America/Los_Angeles", pst: "America/Los_Angeles", pdt: "America/Los_Angeles", utc: "UTC", gmt: "UTC" };
+
+/** The event in a channel's name ("ESPN+ 07: Celtics vs Knicks 7:30 PM ET" → "Celtics vs Knicks 7:30 PM ET"): the
+ *  part after the last ':' or '|' when it has two sides (as livetv.rs's event_name). */
+export function eventName(name: string): string | undefined {
+  // A ':' between digits is a time ("7:30"), not the end of a prefix.
+  const part = name.split(/(?<!\d):|:(?!\d)|\|/).pop()?.trim() ?? "";
+  return /\S\s+(vs\.?|v\.?|@|at|versus)\s+\S/i.test(part) && part.length <= 120 ? part : undefined;
+}
+
+/** A zone's offset from UTC at `ms`, in milliseconds. */
+function zoneOffset(ms: number, zone: string): number {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric",
+      day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(ms).map((part) => [part.type, part.value]));
+    return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second) - Math.floor(ms / 1000) * 1000;
+  } catch { return -new Date(ms).getTimezoneOffset() * 60_000; }
+}
+
+/** When an event channel's game starts (Unix seconds), from a time (and a month/day) in its name; none without a time. */
+export function eventStart(text: string, now: number): number | undefined {
+  const time = TIME.exec(text);
+  if (!time) return undefined;
+  let hour = Number(time[1]);
+  const minute = Number(time[2]);
+  const half = time[3]?.toLowerCase();
+  if (hour > 23 || minute > 59) return undefined;
+  if (half?.startsWith("p") && hour < 12) hour += 12;
+  if (half?.startsWith("a") && hour === 12) hour = 0;
+  const zone = time[4] ? ZONES[time[4].toLowerCase()] : undefined;
+  const date = DATE.exec(text.replace(time[0], " "));
+  const at = (day: Date) => {
+    const guess = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
+    const offset = zone ? zoneOffset(guess, zone) : -new Date(guess).getTimezoneOffset() * 60_000;
+    return Math.round((guess - offset) / 1000);
+  };
+  if (date) {
+    const month = Number(date[1]), day = Number(date[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const today = new Date(now * 1000);
+      const candidates = [-1, 0, 1].map((shift) => at(new Date(today.getFullYear() + shift, month - 1, day)));
+      return candidates.sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+    }
+  }
+  // No date: the nearest of yesterday, today and tomorrow at that time.
+  const base = new Date(now * 1000);
+  return [-1, 0, 1].map((shift) => at(new Date(base.getFullYear(), base.getMonth(), base.getDate() + shift)))
+    .sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+}
+
+/** Channels that share one tvg-id with others but each name their own game: the shared guide entry is the service's,
+ *  so their game comes from the name. Two copies of one channel (HD, SD) aren't events. */
+export function eventChannels(channels: readonly LiveChannel[]): Map<string, string> {
+  const groups = new Map<string, LiveChannel[]>();
+  for (const channel of channels) {
+    const id = channel.tvgId?.trim().toLowerCase();
+    if (!id) continue;
+    const key = `${channel.provider ?? 1}|${id}`;
+    groups.set(key, [...(groups.get(key) ?? []), channel]);
+  }
+  const out = new Map<string, string>();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const named = members.map((channel) => [channel, eventName(channel.name)] as const).filter((entry): entry is readonly [LiveChannel, string] => !!entry[1]);
+    if (new Set(named.map(([, event]) => fold(event))).size < 2) continue;
+    for (const [channel, event] of named) out.set(channel.key, event);
+  }
+  return out;
+}
+
+/** The programme an event channel stands for: its game, from its name. With no time in the name it counts as on now. */
+export function eventProgramme(event: string, now: number): Programme {
+  const start = eventStart(event, now) ?? now - 1800;
+  const title = event.replace(TIME, " ").replace(DATE, " ").replace(/\s+@\s*$/, "").replace(/\s{2,}/g, " ").trim();
+  return { start, stop: start + 3 * 3600, title, subtitle: title, category: "Sports" };
+}
+
+/** Which channel a programme is on, for telling apart copies of one channel (same tvg-id, or the same name without
+ *  HD/SD) from other channels showing a programme with the same title. */
+function channelIdentity(channel: LiveChannel): string {
+  const id = channel.tvgId?.trim().toLowerCase();
+  if (id) return `id:${id}`;
+  return "name:" + fold(channel.name).replace(/\b(hd|sd|fhd|uhd|4k|hevc|h265|backup|alt|raw|\d{3,4}p)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Sports programmes from the guide (`found`, by channel key), once each: the same match on copies of one channel
+ *  (HD, SD, backups) keeps the first channel in `channels`' order (favourites first). Core 2.0.0: the merge looks at
+ *  the teams (or matchup) and the channel's own id, so two regional channels with one generic title stay apart, and
+ *  event channels sharing one tvg-id read their game from their name. */
 export function sportsItems(channels: readonly LiveChannel[], found: Record<string, Programme[]>, now: number): SportsItem[] {
   const seen = new Set<string>();
   const items: SportsItem[] = [];
+  const events = eventChannels(channels);
   for (const channel of channels) {
-    const list = found[channel.key];
+    const event = events.get(channel.key);
+    const list = event ? [eventProgramme(event, now)] : found[channel.key];
     if (!list?.length) continue;
     const sportsChannel = isSportsChannel(channel);
     for (const programme of list) {
       if (programme.stop <= now || programme.start > now + AHEAD) continue;
-      const info = classify(programme, channel, sportsChannel);
+      const info = classify(programme, channel, event ? true : sportsChannel);
       if (!info) continue;
-      const same = `${fold(programme.title)}|${fold(programme.subtitle)}|${programme.start}`;
+      const teams = info.teams.map((team) => team.id).sort().join("+");
+      const what = teams || (info.matchup ? fold(info.matchup) : `${fold(programme.title)}|${fold(programme.subtitle)}`);
+      const same = `${what}|${programme.start}|${event ? "event:" + channel.key : channelIdentity(channel)}`;
       if (seen.has(same)) continue;
       seen.add(same);
       items.push({ id: `${channel.key}|${programme.start}`, channel, programme, info });

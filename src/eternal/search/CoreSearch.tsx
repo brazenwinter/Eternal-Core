@@ -213,6 +213,16 @@ export function CoreSearch() {
     return [...Object.values(lists).flat(), ...played].find((item) => item.key === key);
   };
 
+  // Core 2.0.0: Jarvis's hold-Y panel (../controls/VoicePanel.tsx) hands its words over when A asks to search for them.
+  useEffect(() => {
+    const take = (event: Event) => {
+      const text = (event as CustomEvent<string>).detail;
+      if (typeof text === "string" && text) { setQuery(text); setGroup("all"); setZone("results"); setFocusKey(null); }
+    };
+    window.addEventListener("core-search-words", take);
+    return () => window.removeEventListener("core-search-words", take);
+  }, []);
+
   // Hold Y: talk. Let go: search for what was said.
   const listen = () => void startListening((text) => { setQuery(text); setGroup("all"); setZone("results"); setFocusKey(null); });
   useEffect(() => {
@@ -293,10 +303,10 @@ export function CoreSearch() {
           <span className="core-top-act"><Glyph b="a" />{"game" in top && top.group === "games" && top.game.installed && isGame(top.game) ? t("Play") : t("Open")}</span>
         </span>
       </button>}
-      {answer && <button type="button" data-sk="jarvis" className={`core-jarvis${focused("jarvis") ? " is-focused" : ""}`}
+      {answer && <button type="button" data-sk="jarvis" className={`core-s-jarvis${focused("jarvis") ? " is-focused" : ""}`}
         onClick={() => answer.game && openGameDetails(answer.game)}>
         <JarvisCore size="4rem" expression="rest" />
-        <span className="core-jarvis-text"><span className="core-cap">Jarvis</span><span className="core-jarvis-line">{answer.text}</span></span>
+        <span className="core-s-jarvis-text"><span className="core-cap">Jarvis</span><span className="core-s-jarvis-line">{answer.text}</span></span>
       </button>}
     </div>}
     {(lists.games.length > (topKey && local.games[0]?.key === topKey ? 1 : 0) || lists.apps.length > 0) && <div className="core-s-row2">
@@ -323,8 +333,8 @@ export function CoreSearch() {
   </>;
 
   const groupView = (id: GroupId) => {
-    if (id === "jarvis") return answer ? <div className="core-s-row1"><button type="button" data-sk="jarvis" className={`core-jarvis is-wide${focused("jarvis") ? " is-focused" : ""}`}>
-      <JarvisCore size="4rem" expression="rest" /><span className="core-jarvis-text"><span className="core-cap">Jarvis</span><span className="core-jarvis-line">{answer.text}</span></span>
+    if (id === "jarvis") return answer ? <div className="core-s-row1"><button type="button" data-sk="jarvis" className={`core-s-jarvis is-wide${focused("jarvis") ? " is-focused" : ""}`}>
+      <JarvisCore size="4rem" expression="rest" /><span className="core-s-jarvis-text"><span className="core-cap">Jarvis</span><span className="core-s-jarvis-line">{answer.text}</span></span>
     </button></div> : null;
     const list = lists[id];
     if (id === "games" || id === "store" || id === "apps") return <div className="core-gt-grid">{list.slice(0, 40).map((item) =>

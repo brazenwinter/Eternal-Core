@@ -253,6 +253,12 @@ fn settings_point(dir: &Path, kind: &str, version: &str, other: Option<&str>) ->
     let (point_dir, mut point) = new_point(&root, kind, version).ok()?;
     point.other_version = other.map(str::to_owned);
     point.settings = write_json(&point_dir.join(SETTINGS), &portable(&settings));
+    super::forge::copy_records_into(&point_dir); // Core 2.0.0: Forge's records go with the settings
+    // Core 2.0.0: Core Control's profiles go with the settings (Mark II spec › Files and settings Core keeps).
+    if let Some(profiles) = crate::eternal::control::store::root().map(|dir| dir.join("profiles")).filter(|dir| dir.is_dir()) {
+        let mut budget = 64 * 1024 * 1024;
+        let _ = copy_tree(&profiles, &point_dir.join("control-profiles"), &mut budget);
+    }
     let mut point = finish(&point_dir, point)?;
     point.place = place.into();
     prune(&root, keep);
@@ -276,9 +282,32 @@ pub fn before_load(dir: &Path, version: &str) {
     let state = read_settings_file(dir);
     match &state {
         Ok(Some(settings)) => {
-            let fresh = std::fs::metadata(&latest).and_then(|meta| meta.modified()).ok()
-                .and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() < 6 * 3600);
-            if !fresh { write_json(&latest, &portable(settings)); }
+            let kept: Option<Value> = std::fs::read(&latest).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            if let Some(kept) = kept.filter(|kept| super::settings_guard::json_looks_reset(kept, settings)) {
+                // Core 2.0.0: valid but emptied (the 1.4.0 reset). Set the file aside and put the last good copy back;
+                // the reset copy never replaces the good one.
+                let aside = user.with_extension(format!("reset-{}.json", now()));
+                if std::fs::copy(&user, &aside).is_ok() {
+                    let mut data: Map<String, Value> = std::fs::read(&user).ok()
+                        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+                    data.insert("settings".into(), keep_secrets(kept, settings));
+                    if write_json(&user, &Value::Object(data)) {
+                        crate::log::warn("[core] backup: settings looked emptied; restored Core's last good copy");
+                        add_note("Your settings looked emptied, so I put back the last good copy I kept.".into());
+                    }
+                }
+            } else {
+                let fresh = std::fs::metadata(&latest).and_then(|meta| meta.modified()).ok()
+                    .and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() < 6 * 3600);
+                if !fresh {
+                    // Three rolling copies, newest first.
+                    let older = local.join("latest-settings.2.json");
+                    let old = local.join("latest-settings.1.json");
+                    let _ = std::fs::rename(&old, &older);
+                    let _ = std::fs::copy(&latest, &old);
+                    write_json(&latest, &portable(settings));
+                }
+            }
         }
         Ok(None) | Err(_) => {
             let kept: Option<Value> = std::fs::read(&latest).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -300,6 +329,7 @@ pub fn before_load(dir: &Path, version: &str) {
     let marker = local.join(LAST_VERSION);
     let last = std::fs::read_to_string(&marker).ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
     if last.as_deref() != Some(version) {
+        if last.is_none() { settings_point(dir, "release", version, None); } // Core 2.0.0: also on a first start with no marker
         if let Some(last) = last.as_deref() {
             // A point was already made before Core updated itself to this version: none needed.
             let (folder, _) = preferences_on_disk(dir);
@@ -576,4 +606,17 @@ mod tests {
         assert!(valid_folder(r"D:\a\..\b").is_none());
         assert!(valid_folder("").is_none());
     }
+}
+
+/// Core 2.0.0: the kept copy has no keys (portable); keep the key fields the current file still has.
+fn keep_secrets(mut kept: Value, current: &Value) -> Value {
+    if let (Some(kept), Some(current)) = (kept.as_object_mut(), current.as_object()) {
+        for (name, value) in current {
+            let lower = name.to_ascii_lowercase();
+            if (lower.contains("key") || lower.contains("token") || lower.contains("password")) && !kept.contains_key(name) {
+                kept.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    kept
 }

@@ -1,15 +1,23 @@
 //! Frame rate for the Performance widget and the overlay (Core 1.4.0, Vonn's decision 6: "yes to the one-time
-//! admin approval for the FPS overlay").
+//! admin approval for the FPS overlay"; 2.0.0 fix for "after next restart" that never ended).
 //!
 //! Windows only tells frame times to a tool that listens to its graphics events (ETW), and only to an
-//! administrator or a member of the built-in "Performance Log Users" group. Core never runs as administrator,
-//! so the one-time approval adds the signed-in account to that group (one UAC prompt, by its well-known SID
-//! S-1-5-32-559, so a translated Windows works too). The group counts from the next sign-in (a restart on
-//! Vonn's PC). After that Core runs Intel's PresentMon, unelevated and hidden, while something on screen
-//! shows the frame rate, and reads its frame times as they come.
+//! administrator or a member of the built-in "Performance Log Users" group. 1.4.0's approval added the account
+//! to that group, which only counts from a sign-in whose token carries it. On Vonn's PC it never did: Core
+//! starts as the Windows shell at sign-in, and the frame-rate reader kept saying "after the next restart"
+//! however many restarts followed. The log now says once what this sign-in's token holds (the group, raised
+//! rights, the 1.4.0 approval), so the exact reason shows on the TV.
+//!
+//! 2.0.0 stops depending on the token. The one approval (one UAC prompt) copies Intel's PresentMon, after
+//! checking Intel's signature, into %ProgramFiles%\Core Tools (where only administrators can change it) and
+//! registers a hidden scheduled task, \Core\PresentMon, that runs it with the rights ETW needs and without a
+//! window. Core starts the task while something on screen shows the frame rate (no prompt: the task is the
+//! account's own, and Core may only run it, not change it), reads the frame times it writes to
+//! %LOCALAPPDATA%\Core\Tools\presentmon-live.csv, and lets it end once nothing asks. No group, no restart.
+//! When Core itself runs as administrator, or the 1.4.0 group is in this sign-in, PresentMon runs directly.
 //!
 //! PresentMon is fetched once from Intel's own GitHub releases (GameTechDev/PresentMon) into
-//! %LOCALAPPDATA%\Core\Tools. Nothing else is installed and nothing runs with raised rights after the approval.
+//! %LOCALAPPDATA%\Core\Tools.
 
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
@@ -20,6 +28,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RELEASES: &str = "https://api.github.com/repos/GameTechDev/PresentMon/releases/latest";
 const SESSION: &str = "CorePresentMon";
+/// The scheduled task the approval registers.
+const TASK: &str = r"\Core\PresentMon";
+/// One run of the task captures this long, then ends by itself (Core starts the next while it still reads).
+const TASK_SECONDS: u32 = 300;
 /// The capture stops this long after the last reader asked.
 const LEASE: Duration = Duration::from_secs(12);
 /// Frame times kept per process (a few seconds at high frame rates).
@@ -38,10 +50,13 @@ pub struct Status {
     pub downloaded: bool,
     /// The approval was given (the account was added to Performance Log Users).
     pub approved: bool,
-    /// Frame rates can be read now (the group is in this sign-in, or Core runs as administrator).
+    /// Frame rates can be read now.
     pub ready: bool,
     /// The capture is running.
     pub running: bool,
+    /// How: "task" (Core's scheduled task), "admin" (Core runs as administrator), "group" (1.4.0's group is in
+    /// this sign-in); none until the approval.
+    pub via: Option<&'static str>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -71,31 +86,90 @@ fn folder() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("Tools"))
 }
 fn exe() -> Option<PathBuf> { folder().map(|dir| dir.join("PresentMon.exe")) }
+/// 1.4.0's record of the group approval (read only for the log).
 fn marker() -> Option<PathBuf> { folder().map(|dir| dir.join("presentmon-approved")) }
+/// The copy the task runs, where only administrators can change it.
+fn protected_exe() -> Option<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|root| PathBuf::from(root).join("Core Tools").join("PresentMon.exe"))
+}
+/// Where the task writes the frame times.
+fn live_csv() -> Option<PathBuf> { folder().map(|dir| dir.join("presentmon-live.csv")) }
 
-/// The group's SID is in this sign-in's token, or Core is elevated.
+#[derive(Clone, Copy, Default)]
+struct Token { group: bool, elevated: bool }
+
+/// What this sign-in's token holds: the Performance Log Users group (S-1-5-32-559) and raised rights
+/// (S-1-16-12288). Read once; logged once with the 1.4.0 approval record, so the log shows why the group path
+/// did or didn't work.
 #[cfg(windows)]
-fn token_ready() -> bool {
-    static READY: LazyLock<bool> = LazyLock::new(|| {
+fn token() -> Token {
+    static TOKEN: LazyLock<Token> = LazyLock::new(|| {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("whoami").args(["/groups", "/fo", "csv", "/nh"])
+        let system = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32").join("whoami.exe"))
+            .unwrap_or_else(|| PathBuf::from("whoami"));
+        let read = std::process::Command::new(system).args(["/groups", "/fo", "csv", "/nh"])
             .creation_flags(0x0800_0000)
-            .output().ok()
-            .map(|out| {
+            .output();
+        let token = match &read {
+            Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout);
-                text.contains("S-1-5-32-559") || text.contains("S-1-16-12288")
-            })
-            .unwrap_or(false)
+                Token { group: text.contains("S-1-5-32-559"), elevated: text.contains("S-1-16-12288") }
+            }
+            Err(_) => Token::default(),
+        };
+        let yes = |value: bool| if value { "yes" } else { "no" };
+        crate::log::info(&format!(
+            "[core] fps: this sign-in's token: Performance Log Users {}, raised rights {}, 1.4.0 group approval on record {}{}",
+            yes(token.group), yes(token.elevated), yes(marker().is_some_and(|path| path.is_file())),
+            if read.is_err() { " (whoami didn't run)" } else { "" }));
+        token
     });
-    *READY
+    *TOKEN
 }
 #[cfg(not(windows))]
-fn token_ready() -> bool { false }
+fn token() -> Token { Token::default() }
+
+static TASK_KNOWN: LazyLock<Mutex<Option<(Instant, bool)>>> = LazyLock::new(|| Mutex::new(None));
+/// The next status() asks Windows again (after the approval).
+fn forget_task_state() { if let Ok(mut known) = TASK_KNOWN.lock() { *known = None; } }
+
+/// Whether the approval's task is registered and its program in place (asked of Windows at most every 20 s).
+fn task_ready() -> bool {
+    if let Ok(known) = TASK_KNOWN.lock() {
+        if let Some((at, value)) = *known { if at.elapsed() < Duration::from_secs(20) { return value; } }
+    }
+    let value = protected_exe().is_some_and(|path| path.is_file()) && schtasks(&["/Query", "/TN", TASK]);
+    if let Ok(mut known) = TASK_KNOWN.lock() { *known = Some((Instant::now(), value)); }
+    value
+}
+
+/// Runs schtasks.exe without a window; true when it succeeded.
+#[cfg(windows)]
+fn schtasks(args: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    let program = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32").join("schtasks.exe"))
+        .unwrap_or_else(|| PathBuf::from("schtasks"));
+    std::process::Command::new(program).args(args)
+        .creation_flags(0x0800_0000)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .status().is_ok_and(|status| status.success())
+}
+#[cfg(not(windows))]
+fn schtasks(_args: &[&str]) -> bool { false }
+
+fn via() -> Option<&'static str> {
+    let token = token();
+    let downloaded = exe().is_some_and(|path| path.is_file());
+    if token.elevated && downloaded { Some("admin") }
+    else if task_ready() { Some("task") }
+    else if token.group && downloaded { Some("group") }
+    else { None }
+}
 
 pub fn status() -> Status {
-    let downloaded = exe().is_some_and(|path| path.is_file());
-    let approved = marker().is_some_and(|path| path.is_file()) || token_ready();
-    Status { downloaded, approved, ready: downloaded && token_ready(), running: CAPTURE.lock().map(|c| c.running).unwrap_or(false) }
+    let downloaded = exe().is_some_and(|path| path.is_file()) || protected_exe().is_some_and(|path| path.is_file());
+    let via = via();
+    Status { downloaded, approved: via.is_some(), ready: via.is_some(), running: CAPTURE.lock().map(|c| c.running).unwrap_or(false), via }
 }
 
 /// Fetches PresentMon's console build from Intel's latest release.
@@ -123,30 +197,65 @@ async fn download() -> Result<(), String> {
     Ok(())
 }
 
-/// The account to add: DOMAIN\user, from the signed-in session; only plain characters.
-fn account() -> Option<String> {
-    let user = std::env::var("USERNAME").ok()?;
-    let domain = std::env::var("USERDOMAIN").unwrap_or_default();
-    let ok = |text: &str| text.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.' | '$'));
-    if user.is_empty() || !ok(&user) || !ok(&domain) { return None; }
-    Some(if domain.is_empty() { user } else { format!("{domain}\\{user}") })
+/// The approval's script, run once with raised rights: checks Intel's signature on the download, copies it where
+/// only administrators can change it, and registers the hidden task that runs it (in the background session
+/// when Windows allows it, otherwise in this sign-in with no window). The account may run the task, not change it.
+/// Exit 0: registered for the background session; 2: registered for this sign-in; 3: not signed by Intel.
+fn approval_script(staged: &str, live: &str, own: &str) -> String {
+    let q = |text: &str| text.replace('\'', "''");
+    format!(r#"$ErrorActionPreference = 'Stop'
+try {{
+  $src = '{staged}'
+  $sig = Get-AuthenticodeSignature -LiteralPath $src
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Intel') {{ exit 3 }}
+  $dir = Join-Path $env:ProgramFiles 'Core Tools'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $exe = Join-Path $dir 'PresentMon.exe'
+  Copy-Item -LiteralPath $src -Destination $exe -Force
+  $capture = '--output_file "{live}" --no_console_stats --stop_existing_session --session_name {session} --exclude msedgewebview2.exe --exclude dwm.exe --exclude "{own}" --timed {seconds} --terminate_after_timed'
+  $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+  $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden
+  $about = 'Core reads game frame rates with Intel PresentMon while its Performance widget or overlay shows them.'
+  $code = 0
+  try {{
+    $principal = New-ScheduledTaskPrincipal -UserId $id.Name -LogonType S4U -RunLevel Highest
+    $action = New-ScheduledTaskAction -Execute $exe -Argument $capture
+    Register-ScheduledTask -TaskPath '\Core\' -TaskName 'PresentMon' -Action $action -Principal $principal -Settings $settings -Description $about -Force | Out-Null
+  }} catch {{
+    $principal = New-ScheduledTaskPrincipal -UserId $id.Name -LogonType Interactive -RunLevel Highest
+    $console = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $action = New-ScheduledTaskAction -Execute $console -Argument ('--headless "' + $exe + '" ' + $capture)
+    Register-ScheduledTask -TaskPath '\Core\' -TaskName 'PresentMon' -Action $action -Principal $principal -Settings $settings -Description $about -Force | Out-Null
+    $code = 2
+  }}
+  $service = New-Object -ComObject Schedule.Service
+  $service.Connect()
+  $task = $service.GetFolder('\Core').GetTask('PresentMon')
+  $task.SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;' + $id.User.Value + ')', 0)
+  exit $code
+}} catch {{ exit 1 }}
+"#, staged = q(staged), live = q(live), own = q(own), session = SESSION, seconds = TASK_SECONDS)
 }
 
-/// The one UAC prompt: adds this account to Performance Log Users and waits for Windows' answer.
+/// The one UAC prompt: the approval's script, waiting for Windows' answer.
 #[cfg(windows)]
 fn approve_once() -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    let member = account().ok_or("Couldn't tell which account is signed in")?;
-    let quoted = member.replace('\'', "''");
-    let script = format!("try {{ Add-LocalGroupMember -SID 'S-1-5-32-559' -Member '{quoted}' -ErrorAction Stop; exit 0 }} catch {{ if ($_.FullyQualifiedErrorId -like '*MemberExists*') {{ exit 0 }} else {{ exit 1 }} }}");
+    let staged = exe().ok_or("No place for Core's tools")?;
+    let live = live_csv().ok_or("No place for Core's tools")?;
+    let own = std::env::current_exe().ok().and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Core.exe".into());
+    let script = approval_script(&staged.to_string_lossy(), &live.to_string_lossy(), &own);
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
     let wide = |text: &str| std::ffi::OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let verb = wide("runas");
     let file = wide("powershell.exe");
-    let params = wide(&format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\""));
+    let params = wide(&format!("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {}", STANDARD.encode(utf16)));
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -160,9 +269,14 @@ fn approve_once() -> Result<(), String> {
     let waited = unsafe { WaitForSingleObject(info.hProcess, 120_000) };
     let mut code = 1u32;
     unsafe { GetExitCodeProcess(info.hProcess, &mut code); CloseHandle(info.hProcess); }
-    if waited != WAIT_OBJECT_0 || code != 0 { return Err("Windows didn't add the account".into()); }
-    if let Some(path) = marker() { let _ = std::fs::write(path, b"approved"); }
-    crate::log::info("[core] fps: account added to Performance Log Users (counts from the next sign-in)");
+    forget_task_state();
+    if waited != WAIT_OBJECT_0 { return Err("Windows didn't finish setting it up".into()); }
+    match code {
+        0 => crate::log::info("[core] fps: frame-rate task registered (background session, no window)"),
+        2 => crate::log::info("[core] fps: frame-rate task registered (this sign-in, headless console; the background session was refused)"),
+        3 => return Err("PresentMon's download isn't signed by Intel, so Core didn't use it".into()),
+        _ => { crate::log::warn(&format!("[core] fps: setting up the frame-rate task failed (code {code})")); return Err("Windows didn't set up the frame-rate reader".into()); }
+    }
     Ok(())
 }
 #[cfg(not(windows))]
@@ -171,7 +285,7 @@ fn approve_once() -> Result<(), String> { Err("Frame rates need Windows".into())
 /// Download, then the approval if it hasn't been given.
 pub async fn setup() -> Result<Status, String> {
     download().await?;
-    if !status().approved {
+    if via().is_none() {
         tauri::async_runtime::spawn_blocking(approve_once).await.map_err(|_| "The approval didn't finish".to_string())??;
     }
     Ok(status())
@@ -218,17 +332,23 @@ fn record(columns: &Columns, line: &str) {
 
 /// Starts the capture if nothing runs it (needs `ready`). It ends itself once no one has asked for a while.
 fn ensure_running() {
-    let ready = status().ready;
+    {
+        let Ok(mut capture) = CAPTURE.lock() else { return };
+        capture.last_asked = Some(Instant::now());
+        if capture.running { return; }
+    }
+    let way = via();
     let Ok(mut capture) = CAPTURE.lock() else { return };
-    capture.last_asked = Some(Instant::now());
-    if capture.running || !ready { return; }
+    if capture.running { return; }
+    let Some(way) = way else { return };
     let Some(program) = exe() else { return };
     capture.running = true;
     capture.frames.clear();
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     drop(capture);
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = run(program, generation).await { crate::log::warn(&format!("[core] fps: PresentMon stopped ({error})")); }
+        let result = if way == "task" { run_task(generation).await } else { run(program, generation).await };
+        if let Err(error) = result { crate::log::warn(&format!("[core] fps: PresentMon stopped ({error})")); }
         if let Ok(mut capture) = CAPTURE.lock() {
             if GENERATION.load(Ordering::Relaxed) == generation { capture.running = false; }
         }
@@ -265,6 +385,55 @@ async fn run(program: PathBuf, generation: u64) -> Result<(), String> {
         }
     }
     let _ = child.kill().await;
+    crate::log::info("[core] fps: PresentMon stopped (nothing shows the frame rate)");
+    Ok(())
+}
+
+/// Through the approval's task: starts it, reads the frame times it writes as they arrive, starts the next run
+/// when one ends, and ends the task once nothing has asked for a while.
+async fn run_task(generation: u64) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let path = live_csv().ok_or("No place for Core's tools")?;
+    let start = |path: &PathBuf| {
+        let _ = std::fs::remove_file(path);
+        let started = schtasks(&["/Run", "/TN", TASK]);
+        if !started { crate::log::warn("[core] fps: Windows didn't start the frame-rate task"); }
+        started
+    };
+    if !start(&path) { forget_task_state(); return Err("the frame-rate task didn't start".into()); }
+    crate::log::info("[core] fps: PresentMon started (Core's task)");
+    let (mut offset, mut partial, mut layout) = (0u64, String::new(), None::<Columns>);
+    let (mut grew, mut started_at) = (Instant::now(), Instant::now());
+    loop {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let idle = CAPTURE.lock().map(|capture| capture.last_asked.is_none_or(|at| at.elapsed() > LEASE)).unwrap_or(true);
+        if idle || GENERATION.load(Ordering::Relaxed) != generation { break; }
+        if let Ok(mut file) = tokio::fs::File::open(&path).await {
+            let length = file.metadata().await.map(|meta| meta.len()).unwrap_or(0);
+            if length < offset { offset = 0; partial.clear(); layout = None; }
+            if length > offset && file.seek(std::io::SeekFrom::Start(offset)).await.is_ok() {
+                let mut bytes = Vec::new();
+                let read = file.take((length - offset).min(4 * 1024 * 1024)).read_to_end(&mut bytes).await.unwrap_or(0);
+                offset += read as u64;
+                if read > 0 { grew = Instant::now(); }
+                partial.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(end) = partial.find('\n') {
+                    let line: String = partial.drain(..=end).collect();
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if line.starts_with("Application,") { layout = columns(line); }
+                    else if let Some(columns) = &layout { record(columns, line); }
+                }
+            }
+        }
+        // A run ends by itself after a few minutes: start the next while frame rates are still wanted.
+        if grew.elapsed() > Duration::from_secs(5) && started_at.elapsed() > Duration::from_secs(8) {
+            started_at = Instant::now();
+            if start(&path) { offset = 0; partial.clear(); layout = None; }
+        }
+    }
+    if !schtasks(&["/End", "/TN", TASK]) {
+        crate::log::info("[core] fps: the frame-rate task ends by itself within a few minutes");
+    }
     crate::log::info("[core] fps: PresentMon stopped (nothing shows the frame rate)");
     Ok(())
 }

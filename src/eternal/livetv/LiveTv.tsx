@@ -19,6 +19,7 @@ import { CinemaPlayer, playerPriority } from "../../views/CinemaPlayer";
 import { useEternal } from "../settings";
 import { guideOrder, loadLiveTv, onNow, toggleFavourite, useLiveTv, wantProgrammes, type LiveChannel, type Programme } from "./liveTvData";
 import { SportsView } from "./SportsView";
+import { providerName } from "./providers";
 import "./livetv.css";
 
 const HALF_HOUR = 1800;
@@ -180,8 +181,14 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
   const programme = focused ?? preview.now;
   const tabs = <FilterRibbon items={[{ id: "sports" as const, label: t("Sports") }, { id: "guide" as const, label: t("Guide") }]} value={tab}
     label={t("Live TV")} onSelect={setTab} buttons={["lt", "rt"]} showAll />;
-  return <div className="core-livetv" data-tabbed="">
+  const missing = (status.providerErrors ?? []).map((entry) => providerName(entry.provider));
+  // 2.0.0 (Vonn's tour photo: the guide drawn over the playing stream): while a channel plays, the guide and Sports step
+  // out of sight (kept, so B comes back to the same place); A on the banner brings the guide back on demand.
+  return <div className="core-livetv" data-tabbed="" data-watching={watching || undefined}>
     {tabs}
+    {missing.length > 0 && <div className="core-livetv-missing">{missing.length === 1
+      ? t("{name}'s list didn't answer; its channels are missing for now.", { name: missing[0] })
+      : t("{names}' lists didn't answer; their channels are missing for now.", { names: missing.join(", ") })}</div>}
     {tab === "sports" ? <SportsView active={active && !watching} channels={channels} guide={status.guide} guideLoading={status.guideLoading}
       guideUpdated={status.guideUpdated} now={now} clock={clock} duration={duration} onWatch={watch} /> : <>
     <section className="core-livetv-preview" aria-live="polite">
@@ -199,6 +206,7 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
         <div className="core-livetv-tags">
           {programme?.category && <span className="core-livetv-tag">{programme.category}</span>}
           {channel?.group && <span className="core-livetv-tag">{channel.group}</span>}
+          {channel && provider(channel) && <span className="core-livetv-tag">{provider(channel)}</span>}
           {favourite && <span className="core-livetv-tag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.6-.8z" fill="currentColor" /></svg>{t("Favourite channel")}</span>}
         </div>
       </div>
@@ -217,6 +225,7 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
               <span className="core-livetv-number">{entry.number}</span>
               {entry.logo && <img src={entry.logo} alt="" draggable={false} loading="lazy" />}
               <span className="core-livetv-name">{entry.name}</span>
+              {provider(entry) && <span className="core-livetv-provider">{provider(entry)}</span>}
               {favourites.includes(entry.key) && <svg className="core-livetv-star" viewBox="0 0 24 24" aria-label={t("Favourite channel")}><path d="m12 4 2.4 5 5.6.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.6-.8z" fill="currentColor" /></svg>}
             </div>
             <div className="core-livetv-track">
@@ -240,6 +249,13 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
   </div>;
 }
 
+/** Core 2.0.0: a channel's provider, shown only when more than one provider is set up. */
+function provider(channel: LiveChannel): string | null {
+  const status = useLiveTv.getState().status;
+  const several = !!status && new Set(status.channels.map((entry) => entry.provider ?? 1)).size > 1;
+  return several ? providerName(channel.provider ?? 1) : null;
+}
+
 function Block({ item, left, right, now, focused }: { item: Programme; left: number; right: number; now: number; focused: boolean }) {
   return <div className={`core-livetv-block${item.start <= now && item.stop > now ? " is-now" : ""}${focused ? " is-focused" : ""}`}
     style={{ left: `${left}%`, width: `calc(${right - left}% - 6px)` }}>{item.title}</div>;
@@ -250,14 +266,23 @@ function LiveBanner({ channel, channels, programmes, neighbours, now, clock, act
   channel: LiveChannel; channels: LiveChannel[]; programmes?: Programme[]; neighbours: Record<string, Programme[]>; now: number;
   clock: (seconds: number) => string; active: boolean; onChannel: (channel: LiveChannel) => void; onLast: () => void; hasLast: boolean; onGuide: () => void;
 }) {
+  // Core 2.0.0 (1.4.0 tour: "Overlay over Live TV"): the banner, and its hints, only while it shows. Once it has
+  // faded it leaves the page entirely, so nothing of it sits over the picture.
   const [shown, setShown] = useState(true);
+  const [drawn, setDrawn] = useState(true);
   const timer = useRef<number>(undefined);
+  const fade = useRef<number>(undefined);
   const wake = () => {
     setShown(true);
+    setDrawn(true);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setShown(false), BANNER_MS);
+    window.clearTimeout(fade.current);
+    timer.current = window.setTimeout(() => {
+      setShown(false);
+      fade.current = window.setTimeout(() => setDrawn(false), 360);
+    }, BANNER_MS);
   };
-  useEffect(() => { wake(); return () => window.clearTimeout(timer.current); }, [channel.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { wake(); return () => { window.clearTimeout(timer.current); window.clearTimeout(fade.current); }; }, [channel.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const index = channels.findIndex((entry) => entry.key === channel.key);
   // Over the player's own controls (playerPriority) and under its options panel (playerPriority + 1).
   useInput((action) => {
@@ -273,15 +298,17 @@ function LiveBanner({ channel, channels, programmes, neighbours, now, clock, act
     return false;
   }, playerPriority + .5, active);
   const hints: Hint[] = [["dpad", t("Channel")], ["a", t("Guide")], ...(hasLast ? [["x", t("Last channel")] as Hint] : []), ["b", "Back"]];
-  useHints(hints, playerPriority + .5, active);
+  useHints(hints, playerPriority + .5, active && shown);
   const { now: current, next } = onNow(programmes, now);
   const progress = current ? Math.min(100, Math.max(0, (now - current.start) / (current.stop - current.start) * 100)) : 0;
   const around = [channels[index - 1], channel, channels[index + 1]].filter((entry): entry is LiveChannel => !!entry);
   // A sibling of Aster's player in .app: with the native (mpv) player, only the player's own layer stays visible.
   const host = document.querySelector(".app") ?? document.body;
+  if (!drawn) return null;
   return createPortal(<div className="aster-streaming-player core-livetv-banner" data-shown={shown || undefined} aria-live="polite">
     <div className="core-livetv-banner-main">
-      <div className="core-livetv-banner-channel"><span className="core-livetv-live">{t("Live")}</span><span>{channel.number} {channel.name}</span></div>
+      <div className="core-livetv-banner-channel"><span className="core-livetv-live">{t("Live")}</span><span>{channel.number} {channel.name}</span>
+        {provider(channel) && <span className="core-livetv-provider">{provider(channel)}</span>}</div>
       <div className="core-livetv-banner-title">{current?.title ?? channel.name}</div>
       {current && <div className="core-livetv-banner-progress">{clock(current.start)}
         <span className="core-livetv-bar"><span style={{ width: `${progress}%` }} /></span>{clock(current.stop)}</div>}

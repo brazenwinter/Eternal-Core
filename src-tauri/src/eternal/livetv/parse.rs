@@ -22,7 +22,12 @@ pub struct Channel {
     pub tvg_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tvg_name: Option<String>,
+    /// Core 2.0.0: which of Vonn's providers (1 to 6) the channel comes from.
+    #[serde(default = "first_provider")]
+    pub provider: u8,
 }
+
+fn first_provider() -> u8 { 1 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -128,7 +133,7 @@ pub fn m3u(text: &str) -> Vec<Channel> {
             logo: logo.filter(|url| playable(url)),
             group: group.or_else(|| group_line.take()).map(|group| clean(&group, 80)).filter(|group| !group.is_empty()),
             url: line.to_string(),
-            tvg_id: tvg_id.map(|id| clean(&id, 200)), tvg_name: tvg_name.map(|name| clean(&name, 120)),
+            tvg_id: tvg_id.map(|id| clean(&id, 200)), tvg_name: tvg_name.map(|name| clean(&name, 120)), provider: 1,
         });
         if channels.len() >= 20_000 { break; }
     }

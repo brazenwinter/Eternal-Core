@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import { t } from "../../i18n";
 import { eternalSettings, setEternal, type EternalSettings } from "../settings";
-import { useLgtv, refreshLgtv, searchLgtv, pairLgtv, forgetLgtv, setLgtvInput, lgtvAction } from "./lgtv";
+import { useLgtv, refreshLgtv, searchLgtv, pairLgtv, forgetLgtv, setLgtvInput, lgtvAction, openFirewall, LEGACY_NAME } from "./lgtv";
 
 type Choices = { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void;
   selectedOptions?: string[]; display?: string; keepOpen?: boolean };
@@ -75,17 +75,27 @@ function lookRows(): Row[] {
 
 const INPUTS = ["HDMI_1", "HDMI_2", "HDMI_3", "HDMI_4"];
 
-function tvRows(): Row[] {
+function tvRows(setFlow?: (flow: string) => void): Row[] {
   const prefs = eternalSettings();
   const state = useLgtv.getState();
   const tv = prefs.lgtv;
   const rows: Row[] = [{ kind: "group", label: t("LG TV") }];
   if (!tv) {
+    // 2.0.0: the TV Core Legacy used comes first; pairing it once on the TV is all it takes.
+    const legacy = state.legacy?.address;
+    if (legacy && !state.found?.some((found) => found.address === legacy)) {
+      rows.push({ kind: "button", id: "core-lgtv-legacy", label: state.pairing ? t("Waiting for the TV…") : t("Pair with the TV Core Legacy used"),
+        detail: state.pairing ? t("Accept the prompt on the TV with its remote.") : legacy, run: () => void pairLgtv({ address: legacy, name: LEGACY_NAME }) });
+    }
     rows.push({ kind: "button", id: "core-lgtv-find", label: state.searching ? t("Looking for your TV…") : t("Find my LG TV"),
       detail: t("On the same network as this PC. Turn on \u201cTurn on via Wi-Fi\u201d on the TV so Core can wake it."), run: () => void searchLgtv() });
     if (state.found && !state.found.length && !state.searching) {
       rows.push({ kind: "button", id: "core-lgtv-none", label: t("No TV answered"), detail: t("Check it's on and on the same network, then look again."), run: () => void searchLgtv() });
+      if (state.firewall) rows.push({ kind: "button", id: "core-lgtv-firewall", label: t("Windows Firewall may be in the way"),
+        detail: t("It can keep the TV's answer out. Allow Core on private networks, then look again."), value: t("Open"), run: openFirewall });
     }
+    if (setFlow) rows.push({ kind: "button", id: "core-lgtv-address", label: t("Enter the TV's address"),
+      detail: t("In the TV's settings under Network, for example 192.168.1.40"), run: () => setFlow("core:lgtv-address") });
     for (const found of state.found ?? []) {
       rows.push({ kind: "button", id: `core-lgtv-pair-${found.address}`, label: state.pairing ? t("Waiting for the TV…") : t("Pair with {tv}", { tv: found.name }),
         detail: state.pairing ? t("Accept the prompt on the TV with its remote.") : found.address, run: () => void pairLgtv(found) });
@@ -127,7 +137,7 @@ function gamingRows(): Row[] {
 }
 
 /** Adds this slice's rows to a Settings section's rows. */
-export function withMotionRows<R extends AnyRow>(category: string, rows: R[]): R[] {
+export function withMotionRows<R extends AnyRow>(category: string, rows: R[], setFlow?: (flow: string) => void): R[] {
   const add = (afterId: string | null, extra: Row[]) => {
     const at = afterId ? rows.findIndex((row) => row.id === afterId) : -1;
     rows = at < 0 ? [...rows, ...(extra as unknown as R[])] : [...rows.slice(0, at + 1), ...(extra as unknown as R[]), ...rows.slice(at + 1)];
@@ -137,7 +147,7 @@ export function withMotionRows<R extends AnyRow>(category: string, rows: R[]): R
     else if (rows.some((row) => row.id === "ambient")) add("ambient", saverRows());
     add(null, lookRows());
   }
-  if (category === "video") add(null, tvRows());
+  if (category === "video") add(null, tvRows(setFlow));
   if (category === "system") add(null, powerRows());
   if (category === "gaming") add(null, gamingRows());
   return rows;

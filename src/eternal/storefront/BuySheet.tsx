@@ -17,6 +17,9 @@ import { saveCoreSecret, useCoreSecrets, type CoreSecret } from "../coreApi";
 import { activateOnSteam, buyAtShop, buyOnSteam, loadPrices, sourcesLine, useBuy, useStorePrices, watchBuyReturns, type Offer } from "./data";
 import "./storefront.css";
 
+/** Where Key Site goes when gg.deals names no site (src-tauri/src/eternal/keyshops.rs DEFAULT_KEY_SITE). */
+const DEFAULT_KEY_SITE = "Instant Gaming";
+
 type Choice = { id: "store" | "steam" | "keys"; name: string; sub: string; offer: Offer | null; missing: string; alt?: string | null; under?: string | null };
 type KeyRow = { id: CoreSecret; name: string; sub: string };
 type Row = { kind: "choice"; choice: Choice } | { kind: "key"; key: KeyRow };
@@ -63,8 +66,8 @@ function BuySheet({ active }: { active: boolean }) {
       name: store ? t("Cheapest • {shop}", { shop: store.shop }) : t("Cheapest"),
       sub: t("An official Steam key. {shop}'s page opens in Edge, signed in where Edge is; you pay there and the key goes into Steam.", { shop: store?.shop ?? "" }),
       offer: store,
-      missing: !itad && !gg ? t("Add a price key below to find the cheapest official store.") : reading ? t("Reading prices…")
-        : t("No official store that sells Steam keys has it right now."),
+      // Core 2.0.0: CheapShark stands in when no IsThereAnyDeal key is set, so no key is needed here.
+      missing: reading ? t("Reading prices…") : t("No official store that sells Steam keys has it right now."),
       alt: alsoStores ? t("Also official: {shops}", { shops: alsoStores }) : null,
     },
     {
@@ -78,7 +81,9 @@ function BuySheet({ active }: { active: boolean }) {
       id: "keys",
       name: keyShop ? t("Key Site • {site}", { site: keyShop }) : t("Key Site"),
       sub: keyShop ? t("A Steam key from a reseller. The total adds the site's service and card fees.")
-        : prices?.reading ? t("Checking each key site and its fees on gg.deals…") : t("A Steam key from a reseller. gg.deals lists the sites; pick one and pay there."),
+        : prices?.reading ? t("Checking each key site and its fees on gg.deals…")
+        // gg.deals' page couldn't be read: its lowest key price only, and a key site's own search (never gg.deals).
+        : t("gg.deals' lowest key price. {site}'s search opens; its own price may differ.", { site: DEFAULT_KEY_SITE }),
       offer: keys,
       missing: !gg ? t("Add a gg.deals key below to see key sites.") : reading ? t("Reading prices…") : t("No key site sells it right now."),
       alt: alsoKeys ? t("{shops}, fees included", { shops: alsoKeys }) : null,
@@ -87,7 +92,8 @@ function BuySheet({ active }: { active: boolean }) {
   ];
   const keyRows: KeyRow[] = [
     ...(!gg ? [{ id: "ggdeals-key" as const, name: t("Add gg.deals key"), sub: t("Type it in here. A free key from gg.deals' API page; it's kept in Windows' Credential Manager.") }] : []),
-    ...(!itad ? [{ id: "itad-key" as const, name: t("Add IsThereAnyDeal key"), sub: t("Type it in here. A free key from isthereanydeal.com, under Apps.") }] : []),
+    // Core 2.0.0: no IsThereAnyDeal prompt once gg.deals' key is set (CheapShark covers the official shops).
+    ...(!itad && !gg ? [{ id: "itad-key" as const, name: t("Add IsThereAnyDeal key"), sub: t("Type it in here. A free key from isthereanydeal.com, under Apps.") }] : []),
   ];
   const rows: Row[] = [...choices.map((choice): Row => ({ kind: "choice", choice })), ...keyRows.map((key): Row => ({ kind: "key", key }))];
   const usable = rows.map((row, n) => (row.kind === "key" || row.choice.offer ? n : -1)).filter((n) => n >= 0);
@@ -140,6 +146,7 @@ function BuySheet({ active }: { active: boolean }) {
 
   const line = sourcesLine(prices);
   const fees = keyShop ? t("Key-site fees are estimates; the site shows the final total before you pay.") : null;
+  const dollars = prices?.store?.source === "cheapshark" ? t("CheapShark's prices are in US dollars.") : null;
   return createPortal(<>
     <div className="core-buy-dim" aria-hidden="true" onClick={close} />
     <div className="core-buy" role="dialog" aria-modal="true" aria-label={t("Buy")}>
@@ -178,7 +185,7 @@ function BuySheet({ active }: { active: boolean }) {
           {isFocused && <FocusLine />}
         </div>;
       })}
-      <div className="core-buy-foot">{[line, fees, t("You pay on the store's own page; Core never sees your card.")].filter(Boolean).join(" ")}</div>
+      <div className="core-buy-foot">{[line, dollars, fees, t("You pay on the store's own page; Core never sees your card.")].filter(Boolean).join(" ")}</div>
     </div>
   </>, document.body);
 }

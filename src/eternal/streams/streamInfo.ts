@@ -134,28 +134,44 @@ function pictureScore(info: StreamInfo) {
 }
 const speedRank = (speed: Speed | undefined) => speed === "fast" ? 3 : speed === "pause" ? 2 : speed === undefined ? 1 : 0;
 
-/** The row marked "Best match": the best picture the TV can show that also starts fast. */
-export function bestMatch(infos: StreamInfo[], playable: boolean[]): number {
+/** The row marked "Best match": the best picture the TV can show that also starts fast. Core 2.0.0: `rank` is each
+ *  row's add-on place in Settings › Stremio › Preferred source (lower first); the best match comes from the first
+ *  add-on that has a fast one. */
+export function bestMatch(infos: StreamInfo[], playable: boolean[], rank?: number[]): number {
   let best = -1;
+  const place = (index: number) => rank?.[index] ?? 0;
   infos.forEach((info, index) => {
     if (!playable[index] || info.speed !== "fast") return;
+    if (best >= 0 && place(index) !== place(best)) { if (place(index) < place(best)) best = index; return; }
     if (best < 0 || pictureScore(info) > pictureScore(infos[best])
       || (pictureScore(info) === pictureScore(infos[best]) && (info.seeders ?? Infinity) > (infos[best].seeders ?? Infinity))) best = index;
   });
   return best;
 }
 
-/** The order of a filter: "Best first" puts the best match on top, then by picture, then by how fast it starts. */
-export function orderStreams(infos: StreamInfo[], filter: QualityFilter, best: number): number[] {
+/** The order of a filter: "Best first" puts the best match on top, then by picture, then by how fast it starts.
+ *  Core 2.0.0: the preferred add-on's rows before the others' (`rank`, as for bestMatch). */
+export function orderStreams(infos: StreamInfo[], filter: QualityFilter, best: number, rank?: number[]): number[] {
+  const place = (index: number) => rank?.[index] ?? 0;
   const indexes = infos.map((_, index) => index).filter((index) => {
     const height = infos[index].height;
     return filter === "best" || (filter === "4k" ? (height ?? 0) >= 2160 : filter === "1080p" ? height === 1080 || height === 1440 : height === 720);
   });
   return indexes.sort((a, b) => Number(b === best) - Number(a === best)
+    || place(a) - place(b)
     || pictureScore(infos[b]) - pictureScore(infos[a])
     || speedRank(infos[b].speed) - speedRank(infos[a].speed)
     || (infos[b].seeders ?? 0) - (infos[a].seeders ?? 0) || a - b);
 }
+
+/** How close two sources' pictures are (for the next episode on the same add-on): height first, then HDR kind. */
+export function qualityDistance(a: StreamInfo, b: StreamInfo) {
+  const height = (info: StreamInfo) => info.height ?? 1080;
+  const hdr = (info: StreamInfo) => info.dolbyVision ? 3 : info.hdr10 ? 2 : info.hlg ? 1 : 0;
+  return Math.abs(height(a) - height(b)) * 10 + Math.abs(hdr(a) - hdr(b));
+}
+
+export { pictureScore, speedRank };
 
 /** The subtitle languages a source comes with (its own and the title's), by name. */
 export function subtitleNames(stream: Stream, shared: Subtitle[], locale: string): string[] {

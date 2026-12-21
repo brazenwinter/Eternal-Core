@@ -3,9 +3,9 @@ use serde::Serialize;
 
 #[path = "youtube_music_order.rs"]
 mod youtube_music_order;
+// Core 2.0.0: Awesome Mix's engine in place of Aster's youtube_music_native.rs (eternal/ytm_native.rs).
 #[cfg(windows)]
-#[path = "youtube_music_native.rs"]
-mod native;
+use crate::eternal::ytm_native as native;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +111,8 @@ fn content_url(path: &str) -> Option<reqwest::Url> {
         "/" | "/explore" | "/library" | "/library/playlists" | "/library/songs" | "/library/albums" | "/library/artists" | "/search" => true,
         // Core 1.4.0: your YouTube Music uploads, merged into the Music tab's Library.
         "/library/uploaded_songs" | "/library/uploaded_albums" | "/library/uploaded_artists" => true,
+        // Core 2.0.0: your YouTube Music podcasts (shows and episodes are /browse/ pages: MPSP…, MPED…).
+        "/library/podcasts" | "/library/episodes" | "/podcasts" => true,
         "/watch" => url.query_pairs().any(|(k, v)| k == "v" && v.len() == 11 && good_id(&v)),
         "/playlist" => url.query_pairs().any(|(k, v)| k == "list" && good_id(&v)),
         path => path.strip_prefix("/browse/").or_else(|| path.strip_prefix("/channel/")).is_some_and(good_id),
@@ -133,7 +135,7 @@ const CATALOG_WINDOW: &str = "ytmusic-catalog";
 
 
 #[cfg(windows)]
-fn allowed_page(url: &tauri::Url) -> bool {
+pub(crate) fn allowed_page(url: &tauri::Url) -> bool {
     url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
         && url.port_or_known_default() == Some(443)
         && (matches!(url.host_str(), Some("music.youtube.com" | "www.youtube.com" | "youtube.com" |
@@ -243,7 +245,7 @@ pub(crate) fn playback_levels(_app: &tauri::AppHandle) -> crate::spotify_pcm::Pl
 #[cfg(windows)]
 pub fn close_windows(app: &tauri::AppHandle) {
     pause_if_open(app);
-    for label in [ACCOUNT_WINDOW, VERIFY_WINDOW, CONSENT_WINDOW, CATALOG_WINDOW] {
+    for label in [ACCOUNT_WINDOW, VERIFY_WINDOW, CONSENT_WINDOW, CATALOG_WINDOW, crate::eternal::ytm_page::LABEL] {
         if let Some(window) = app.get_webview_window(label) { let _ = window.destroy(); }
     }
 }
@@ -510,8 +512,10 @@ pub async fn youtube_music_browse(
         _ => (None, false),
     };
     let url = url.ok_or("youtube-music-content")?;
+    // Core 2.0.0: songs from your upload lists play inside the YouTube Music page (eternal/ytm_prefetch.rs).
+    let uploads = url.path().contains("uploaded") || url.path().contains("privately_owned");
     #[cfg(windows)]
-    { operation(&service, move |state| {
+    { let result = operation(&service, move |state| {
         let home = url.path() == "/";
         if url.path() == "/library/artists" { return state.saved_artists(); }
         match state.browse(url, personal) {
@@ -527,13 +531,17 @@ pub async fn youtube_music_browse(
             Err("youtube-music-content") if home => state.browse(content_url("/explore").unwrap(), false),
             result => result,
         }
-    }).await? }
+    }).await?;
+    if let (true, Ok(items)) = (uploads, &result) {
+        crate::eternal::ytm_prefetch::remember_uploads(items.iter().filter(|item| item.kind == "track").map(|item| item.id.clone()));
+    }
+    result }
     #[cfg(not(windows))]
-    { let _ = (service, url, personal); Err("youtube-music-browser") }
+    { let _ = (service, url, personal, uploads); Err("youtube-music-browser") }
 }
 
 #[tauri::command]
-pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: String, queue: Option<Vec<YouTubeMusicItem>>) -> Result<(), &'static str> {
+pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: String, queue: Option<Vec<YouTubeMusicItem>>, radio: Option<bool>) -> Result<(), &'static str> {
     let url = content_url(&path).filter(|url| url.path() == "/watch").ok_or("youtube-music-content")?;
     #[cfg(windows)]
     {
@@ -548,11 +556,22 @@ pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: S
             let selected = YouTubeMusicItem { id, path: path.clone(), title: String::new(), kind: "track".into(), subtitle: None, art: None, section: None, description: None, background: None, portrait: None };
             order = youtube_music_order::Order::start(&[selected], &path);
         }
-        let gen = service.1.lock().map_err(|_| "youtube-music-content")?.reserve();
+        let gen = {
+            let mut player = service.1.lock().map_err(|_| "youtube-music-content")?;
+            let gen = player.reserve();
+            // Core 2.0.0: a song carries on with YouTube Music's Up next (not uploads or podcast episodes).
+            let selected = order.current.as_ref().map(entry_id).unwrap_or_default();
+            player.core.radio = radio.unwrap_or(true) && !crate::eternal::ytm_prefetch::is_upload(&selected);
+            player.core.radio_list.clear();
+            player.core.radio_misses = 0;
+            player.core.radio_busy = false;
+            player.core.failures = 0;
+            gen
+        };
         load_order(service.2.clone(), service.1.clone(), order, gen).await
     }
     #[cfg(not(windows))]
-    { let _ = (service, url, queue); Err("youtube-music-browser") }
+    { let _ = (service, url, queue, radio); Err("youtube-music-browser") }
 }
 #[cfg(test)]
 mod tests {
@@ -633,7 +652,7 @@ pub async fn youtube_music_queue(
             if let Some(change) = change {
                 let pos = player.order.locate(&change.id, &change.uri).ok_or("youtube-music-content")?;
                 match change.action.as_str() {
-                    "remove" => { if player.pending { player.invalidate(); } player.order.remove(pos); None }
+                    "remove" => { if player.pending { player.invalidate(); } player.core.lined_up = None; player.order.remove(pos); None }
                     "jump" => { let mut order = player.order.clone(); order.select(pos); Some((order,player.reserve())) }
                     _ => return Err("youtube-music-content"),
                 }
@@ -671,15 +690,51 @@ struct Player {
     pending: bool,
     auto_advance: bool,
     seek: Option<(f64, bool)>,
+    // Core 2.0.0 (review "Music", Awesome Mix's engine): the next song lined up for a gapless start, stall
+    // recovery, skipping songs that won't play, and radio continuation (eternal/ytm_native.rs, ytm_prefetch.rs).
+    core: CorePlayer,
+}
+
+/// Core 2.0.0: what the player keeps beyond Aster's.
+#[cfg(windows)]
+#[derive(Default)]
+struct CorePlayer {
+    /// The song after this one, already decoding behind it, and the order once it starts.
+    lined_up: Option<(youtube_music_order::Order, native::Audio)>,
+    lining_up: bool,
+    /// Stall recovery: where the song last moved, since when, and reloads tried for this song.
+    last_elapsed: f64,
+    still_since: Option<Instant>,
+    reloads: u32,
+    reload_id: String,
+    /// Songs in a row that wouldn't play (skipping stops after a run of them).
+    failures: u32,
+    /// Radio continuation: on for songs (not uploads or episodes); the watch list to continue; misses in a row.
+    radio: bool,
+    radio_list: String,
+    radio_busy: bool,
+    radio_misses: u32,
+    radio_count: u32,
+    /// A short line about the last skip, for the player card.
+    notice: Option<(String, Instant)>,
 }
 
 #[cfg(windows)]
 type TrackRequest = (youtube_music_order::Order, u64);
 
 #[cfg(windows)]
+enum Tick { Load(TrackRequest), LineUp(youtube_music_order::Order, String, u64), Radio(String, String, Vec<String>, u64) }
+
+#[cfg(windows)]
+fn entry_id(entry: &youtube_music_order::Entry) -> String {
+    content_url(&entry.uri).and_then(|url| video_id(&url).ok()).unwrap_or_default()
+}
+
+#[cfg(windows)]
 impl Player {
     fn new(dir: &Path, app: tauri::AppHandle) -> Arc<Mutex<Self>> {
         let volume_path = dir.join("youtube-music-volume");
+        let _ = CORE_APP.set(app.clone());
         let player = Arc::new(Mutex::new(Self {
             audio: None,
             order: Default::default(),
@@ -693,41 +748,140 @@ impl Player {
             pending: false,
             auto_advance: false,
             seek: None,
+            core: CorePlayer::default(),
         }));
         let weak = Arc::downgrade(&player);
         tauri::async_runtime::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(450)).await;
-                let Some(state) = weak.upgrade() else {
-                    break;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let Some(state) = weak.upgrade() else { break; };
+                native::tick();
+                let action = {
+                    let Ok(mut player) = state.lock() else { break; };
+                    player.tick()
                 };
-                let next = {
-                    let Ok(mut player) = state.lock() else {
-                        break;
-                    };
-                    if player.pending
-                        || !player.auto_advance
-                        || !player.audio.as_ref().is_some_and(native::Audio::ended)
-                    {
-                        continue;
+                match action {
+                    Some(Tick::Load((order, generation))) => {
+                        if load_order(app.clone(), state, order, generation).await.is_err() {
+                            crate::log::warn("YouTube Music could not start the next track");
+                        }
                     }
-                    player.auto_advance = false;
-                    if player.audio.as_mut().is_some_and(native::Audio::failed) {
-                        continue;
-                    }
-                    player.next(true)
-                };
-                if let Some((order, generation)) = next {
-                    if load_order(app.clone(), state, order, generation)
-                        .await
-                        .is_err()
-                    {
-                        crate::log::warn("YouTube Music could not start the next track");
-                    }
+                    Some(Tick::LineUp(order, id, generation)) => line_up(app.clone(), state, order, id, generation).await,
+                    Some(Tick::Radio(seed, list, exclude, generation)) => continue_radio(app.clone(), state, seed, list, exclude, generation).await,
+                    None => {}
                 }
             }
         });
         player
+    }
+
+    /// Core 2.0.0: one look at the song playing: gapless hand-over, a song that failed or stalled, lining up the
+    /// next song, and topping up the radio.
+    fn tick(&mut self) -> Option<Tick> {
+        if self.pending { return None; }
+        let audio = self.audio.as_mut()?;
+        if audio.failed() {
+            let id = self.order.current.as_ref().map(entry_id).unwrap_or_default();
+            crate::log::warn(&format!("[core] YouTube Music: {id} stopped playing; skipping it"));
+            crate::eternal::ytm_prefetch::invalidate(&id);
+            self.core.lined_up = None;
+            self.core.failures += 1;
+            self.core.notice = Some(("Skipped a song that wouldn't play".into(), Instant::now()));
+            if self.core.failures > 6 { self.auto_advance = false; self.audio = None; return None; }
+            return self.next(true).map(Tick::Load);
+        }
+        if audio.ended() {
+            if !self.auto_advance { return None; }
+            // Gapless: the song lined up behind this one has already begun.
+            if let Some((order, next)) = self.core.lined_up.take() {
+                if next.started() || !next.in_page() {
+                    self.audio = Some(next);
+                    self.order = order;
+                    self.core.still_since = None;
+                    self.core.reloads = 0;
+                    self.core.failures = 0;
+                    let _ = crate::eternal::ytm_prefetch::shuffle_choice(&[]); // the pick was used
+                    self.after_start();
+                    return None;
+                }
+            }
+            self.auto_advance = false;
+            return self.next(true).map(Tick::Load);
+        }
+        let (elapsed, playing, length, in_page) = (audio.elapsed(), audio.playing(), audio.length(), audio.in_page());
+        // Stall recovery: playing, yet nothing moved for 2.8 s: reload at the same place (twice), then skip.
+        if playing && self.auto_advance {
+            if (elapsed - self.core.last_elapsed).abs() > 0.05 {
+                self.core.last_elapsed = elapsed;
+                self.core.still_since = None;
+                if elapsed > 5. { self.core.failures = 0; }
+            } else if self.core.still_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(2800) {
+                self.core.still_since = None;
+                let id = self.order.current.as_ref().map(entry_id).unwrap_or_default();
+                self.core.lined_up = None;
+                if self.core.reloads < 2 {
+                    self.core.reloads += 1;
+                    crate::log::info(&format!("[core] YouTube Music: {id} stalled at {elapsed:.1} s; reloading there (try {})", self.core.reloads));
+                    crate::eternal::ytm_prefetch::invalidate(&id);
+                    let generation = self.reserve();
+                    self.seek = Some((elapsed, true));
+                    return Some(Tick::Load((self.order.clone(), generation)));
+                }
+                crate::log::warn(&format!("[core] YouTube Music: {id} kept stalling; skipping it"));
+                self.core.notice = Some(("Skipped a song that kept stalling".into(), Instant::now()));
+                return self.next(true).map(Tick::Load);
+            }
+        } else {
+            self.core.still_since = None;
+        }
+        // Line the next song up 20 s before this one ends (not for uploads, which play in the page).
+        if !in_page && self.core.lined_up.is_none() && !self.core.lining_up && self.repeat != "one" && length > 0. && length - elapsed < 20. {
+            if let Some(order) = self.peek_next() {
+                let id = order.current.as_ref().map(entry_id).unwrap_or_default();
+                if !id.is_empty() && !crate::eternal::ytm_prefetch::is_upload(&id) {
+                    self.core.lining_up = true;
+                    return Some(Tick::LineUp(order, id, self.generation));
+                }
+            }
+        }
+        // Radio: top the queue up from YouTube Music's Up next when fewer than 4 songs are left.
+        if self.core.radio && !self.core.radio_busy && self.core.radio_misses < 2 && self.order.next.len() < 4 && self.repeat == "off" {
+            let seed = self.order.next.last().or(self.order.current.as_ref()).map(entry_id).unwrap_or_default();
+            if !seed.is_empty() {
+                self.core.radio_busy = true;
+                let list = if self.core.radio_list.is_empty() { format!("RDAMVM{seed}") } else { self.core.radio_list.clone() };
+                let mut exclude: Vec<String> = self.order.next.iter().map(entry_id).collect();
+                if let Some(current) = self.order.current.as_ref() { exclude.push(entry_id(current)); }
+                return Some(Tick::Radio(seed, list, exclude, self.generation));
+            }
+        }
+        None
+    }
+
+    /// The order after this song, as `next(true)` would choose it, without changing anything.
+    fn peek_next(&self) -> Option<youtube_music_order::Order> {
+        self.order.current.as_ref()?;
+        let mut order = self.order.clone();
+        if order.next.is_empty() {
+            if self.repeat != "all" { return None; }
+            order.rewind();
+            return Some(order);
+        }
+        let index = if self.shuffle {
+            crate::eternal::ytm_prefetch::shuffle_peek(&order.next.iter().map(entry_id).collect::<Vec<_>>())?
+        } else { 0 };
+        order.advance(index);
+        Some(order)
+    }
+
+    /// A song has started: prepare the one after it, and note what plays.
+    fn after_start(&mut self) {
+        let id = self.order.current.as_ref().map(entry_id);
+        crate::eternal::ytm_prefetch::playing(id.as_deref());
+        // Reloads after a stall count per song.
+        if id.as_deref() != Some(self.core.reload_id.as_str()) { self.core.reloads = 0; self.core.reload_id = id.unwrap_or_default(); }
+        self.core.last_elapsed = self.audio.as_ref().map_or(0., native::Audio::elapsed);
+        self.core.lining_up = false;
     }
 
     fn invalidate(&mut self) {
@@ -735,6 +889,8 @@ impl Player {
         self.generation = self.generation.wrapping_add(1);
         self.pending = false;
         self.seek = None;
+        self.core.lined_up = None;
+        self.core.lining_up = false;
     }
 
     fn reserve(&mut self) -> u64 {
@@ -749,6 +905,7 @@ impl Player {
         self.auto_advance = false;
         self.audio = None;
         self.order = Default::default();
+        self.core = CorePlayer::default();
     }
 
     fn next(&mut self, automatic: bool) -> Option<TrackRequest> {
@@ -757,8 +914,7 @@ impl Player {
         if !(automatic && self.repeat == "one") {
             if !order.next.is_empty() {
                 // Core: shuffle plays the song made ready in advance, when it is still queued.
-                let prepared = if self.shuffle { crate::eternal::ytm_prefetch::shuffle_choice(&order.next.iter()
-                    .map(|entry| content_url(&entry.uri).and_then(|url| video_id(&url).ok()).unwrap_or_default()).collect::<Vec<_>>()) } else { None };
+                let prepared = if self.shuffle { crate::eternal::ytm_prefetch::shuffle_choice(&order.next.iter().map(entry_id).collect::<Vec<_>>()) } else { None };
                 let index = if let Some(index) = prepared { index } else if self.shuffle {
                     std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -790,25 +946,31 @@ impl Player {
             }
         }
         if let Some(shuffle) = change.shuffle {
+            if shuffle != self.shuffle { self.core.lined_up = None; }
             self.shuffle = shuffle;
         }
         if let Some(repeat) = change.repeat {
             if !matches!(repeat.as_str(), "off" | "one" | "all") {
                 return Err("youtube-music-content");
             }
+            if repeat == "one" { self.core.lined_up = None; }
             self.repeat = repeat;
         }
         if let Some(position) = change.position {
             let Some(audio) = &self.audio else {
                 return Ok(None);
             };
-            if !position.is_finite() || position < 0. || audio.duration <= 0. {
+            let length = audio.length();
+            if !position.is_finite() || position < 0. || length <= 0. {
                 return Err("youtube-music-content");
             }
-            let seek = (
-                position.min((audio.duration - 0.05).max(0.)),
-                audio.playing(),
-            );
+            let target = position.min((length - 0.05).max(0.));
+            // Uploads seek inside the page's own player.
+            if audio.in_page() {
+                crate::eternal::ytm_page::send(&self.core_app(), "pageControl", serde_json::json!({ "action": "seek", "value": target }));
+                return Ok(None);
+            }
+            let seek = (target, audio.playing());
             let generation = self.reserve();
             self.seek = Some(seek);
             return Ok(Some((self.order.clone(), generation)));
@@ -828,7 +990,7 @@ impl Player {
             return Ok(None);
         };
         match action {
-            "next" => Ok(self.next(false)),
+            "next" => { self.core.failures = 0; Ok(self.next(false)) }
             "previous" => {
                 let mut order = self.order.clone();
                 if audio.elapsed() < 3. {
@@ -840,29 +1002,86 @@ impl Player {
             "toggle" | "play" => {
                 audio.play();
                 self.auto_advance = true;
+                self.core.still_since = None;
                 Ok(None)
             }
             _ => Err("youtube-music-content"),
         }
     }
 
+    fn core_app(&self) -> tauri::AppHandle { CORE_APP.get().cloned().expect("YouTube Music player started") }
+
     fn snapshot(&mut self) -> Result<Option<Value>, &'static str> {
-        let Some(audio) = self.audio.as_mut() else {
+        // Core 2.0.0: a song that failed no longer breaks the answer (the widget kept its last state and its
+        // buttons did nothing); the player skips it and the card shows a short notice.
+        let Some(audio) = self.audio.as_ref() else {
             return Ok(None);
         };
-        if audio.failed() {
-            return Err("youtube-music-content");
-        }
         let Some(current) = self.order.current.as_ref() else {
             return Ok(None);
         };
+        let notice = self.core.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(6)).map(|(text, _)| text.clone());
         Ok(Some(serde_json::json!({
             "title": if current.title.is_empty(){&audio.title}else{&current.title},
             "artist":current.artist.as_deref().unwrap_or(""),"album":null,"cover":current.art,
-            "duration":audio.duration,"elapsed":audio.elapsed(),"volume":self.volume,"playing":audio.playing(),
-            "shuffle":self.shuffle,"repeat":self.repeat,"canShuffle":true,"canRepeat":true
+            "duration":audio.length(),"elapsed":audio.elapsed(),"volume":self.volume,"playing":audio.playing() || self.pending,
+            "shuffle":self.shuffle,"repeat":self.repeat,"canShuffle":true,"canRepeat":true,
+            "notice": notice, "loading": self.pending, "upNext": self.order.next.len()
         })))
     }
+}
+
+#[cfg(windows)]
+static CORE_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Core 2.0.0: decodes the next song behind the one playing, so it starts the moment this one ends.
+#[cfg(windows)]
+async fn line_up(app: tauri::AppHandle, state: Arc<Mutex<Player>>, order: youtube_music_order::Order, id: String, generation: u64) {
+    let source = crate::eternal::ytm_prefetch::source(app.clone(), id.clone()).await;
+    let audio = match source {
+        Ok(crate::eternal::ytm_prefetch::Source::Stream(media)) => {
+            let host = app.clone();
+            tauri::async_runtime::spawn_blocking(move || native::Audio::open_next(&host, media)).await.ok().and_then(Result::ok)
+        }
+        _ => None, // it is looked up (and skipped if it won't play) on its turn
+    };
+    let Ok(mut player) = state.lock() else { return };
+    player.core.lining_up = false;
+    if player.generation != generation || player.pending { return; }
+    if let Some(audio) = audio { player.core.lined_up = Some((order, audio)); }
+}
+
+/// Core 2.0.0: more songs from YouTube Music's Up next, after the last one queued (a picked song carries on as a
+/// radio, as in YouTube Music and Awesome Mix).
+#[cfg(windows)]
+async fn continue_radio(app: tauri::AppHandle, state: Arc<Mutex<Player>>, seed: String, list: String, exclude: Vec<String>, generation: u64) {
+    let mut answer = crate::eternal::ytm_page::up_next(&app, &seed, &list).await;
+    // Nothing new from that list: the last song's own radio.
+    let own = format!("RDAMVM{seed}");
+    let fresh = |tracks: &[crate::eternal::ytm_page::NextTrack]| tracks.iter().any(|track| !track.episode && !exclude.contains(&track.id));
+    if list != own && !answer.as_ref().is_ok_and(|(tracks, _)| fresh(tracks.as_slice())) {
+        answer = crate::eternal::ytm_page::up_next(&app, &seed, &own).await;
+    }
+    let Ok(mut player) = state.lock() else { return };
+    player.core.radio_busy = false;
+    let _ = generation;
+    let Ok((tracks, returned)) = answer else { player.core.radio_misses += 1; return };
+    let mut seen: std::collections::HashSet<String> = exclude.into_iter().collect();
+    let mut added = 0;
+    for track in tracks {
+        if track.episode || !seen.insert(track.id.clone()) || crate::eternal::ytm_prefetch::unplayable(&track.id).is_some() { continue; }
+        player.core.radio_count += 1;
+        let number = player.core.radio_count;
+        player.order.next.push(youtube_music_order::Entry {
+            id: format!("{}:radio{number}", track.id), uri: format!("/watch?v={}", track.id), title: track.title,
+            artist: track.artist, art: track.art, can_remove: true,
+        });
+        added += 1;
+    }
+    if added == 0 { player.core.radio_misses += 1; } else { player.core.radio_misses = 0; }
+    if !returned.is_empty() { player.core.radio_list = returned; }
+    // Keep the queue a sensible length.
+    if player.order.next.len() > 400 { player.order.next.truncate(400); }
 }
 
 #[cfg(windows)]
@@ -872,30 +1091,55 @@ async fn load_order(
     order: youtube_music_order::Order,
     generation: u64,
 ) -> Result<(), &'static str> {
-    let result: Result<Option<native::Audio>, &'static str> = async {
-        let current = order.current.as_ref().ok_or("youtube-music-content")?;
-        let url = content_url(&current.uri).ok_or("youtube-music-content")?;
-        let (volume, offset, mut cancel) = {
-            let player = state.lock().map_err(|_| "youtube-music-content")?;
-            if player.generation != generation { return Ok(None); }
-            (player.volume * player.preview_gain, player.seek.map_or(0., |s| s.0), player.cancel.subscribe())
-        };
-        let id = video_id(&url)?;
-        let media = tokio::select! {
-            biased;
-            _ = cancel.wait_for(|value| *value) => return Ok(None),
-            result = crate::eternal::ytm_prefetch::resolve(app.clone(), id) => // Core: the next song may be ready
-                result.map_err(|_| "youtube-music-content")?,
-        };
-        let host = app.clone();
-        let audio = tauri::async_runtime::spawn_blocking(move || {
-            native::Audio::open(&host, media, volume, offset, Some(cancel))
-        })
-        .await
-        .map_err(|_| "youtube-music-content")??;
-        Ok(Some(audio))
-    }
-    .await;
+    let _ = CORE_APP.set(app.clone());
+    // Core 2.0.0: a song that won't play is skipped (up to five in a row) instead of leaving the player silent.
+    let mut order = order;
+    let mut skipped = 0;
+    let result: Result<Option<native::Audio>, &'static str> = loop {
+        let attempt: Result<Option<native::Audio>, &'static str> = async {
+            let current = order.current.as_ref().ok_or("youtube-music-content")?;
+            let url = content_url(&current.uri).ok_or("youtube-music-content")?;
+            let title = current.title.clone();
+            let (volume, offset, mut cancel) = {
+                let player = state.lock().map_err(|_| "youtube-music-content")?;
+                if player.generation != generation { return Ok(None); }
+                (player.volume * player.preview_gain, player.seek.map_or(0., |s| s.0), player.cancel.subscribe())
+            };
+            let id = video_id(&url)?;
+            let source = tokio::select! {
+                biased;
+                _ = cancel.wait_for(|value| *value) => return Ok(None),
+                result = crate::eternal::ytm_prefetch::source(app.clone(), id.clone()) => result.map_err(|error| {
+                    crate::log::info(&format!("[core] YouTube Music: {id} won't play ({})", error.chars().take(160).collect::<String>()));
+                    "youtube-music-content"
+                })?,
+            };
+            let host = app.clone();
+            let audio = tauri::async_runtime::spawn_blocking(move || match source {
+                crate::eternal::ytm_prefetch::Source::Stream(media) => native::Audio::open(&host, media, volume, offset, Some(cancel)),
+                crate::eternal::ytm_prefetch::Source::Page => native::Audio::open_page(&host, &id, &title, volume, offset),
+            })
+            .await
+            .map_err(|_| "youtube-music-content")??;
+            Ok(Some(audio))
+        }
+        .await;
+        match attempt {
+            Err(error) if skipped < 5 => {
+                let current = order.current.as_ref().map(entry_id).unwrap_or_default();
+                crate::eternal::ytm_prefetch::invalidate(&current);
+                let Ok(mut player) = state.lock() else { break Err(error) };
+                if player.generation != generation { return Ok(()); }
+                if order.next.is_empty() { break Err(error); }
+                player.core.notice = Some(("Skipped a song that wouldn't play".into(), Instant::now()));
+                player.seek = None;
+                drop(player);
+                order.advance(0);
+                skipped += 1;
+            }
+            other => break other,
+        }
+    };
     let _switch = crate::music_exclusive::SWITCH.lock().unwrap();
     let mut player = state.lock().map_err(|_| "youtube-music-content")?;
     if player.generation != generation {
@@ -912,8 +1156,10 @@ async fn load_order(
             crate::music_exclusive::youtube_started(&app);
         }
         player.auto_advance = play;
+        player.core.still_since = None;
+        player.after_start();
         // Core 1.4.0: look the next song up while this one plays (eternal/ytm_prefetch.rs).
-        let upcoming = player.order.next.iter().filter_map(|entry| content_url(&entry.uri).and_then(|url| video_id(&url).ok())).collect();
+        let upcoming = player.order.next.iter().map(entry_id).filter(|id| !id.is_empty()).collect();
         crate::eternal::ytm_prefetch::ahead(&app, upcoming, player.shuffle);
     }
     Ok(())
@@ -926,7 +1172,7 @@ mod cancellation_tests {
     fn toggle_during_preroll_cancels_the_pending_source_without_cancelling_its_replacement() {
         let mut player = Player { audio: None, order: Default::default(), volume_path: PathBuf::new(),
             volume: 0., preview_gain: 1., shuffle: false, repeat: "off".into(), generation: 0, cancel: tokio::sync::watch::channel(false).0,
-            pending: false, auto_advance: false, seek: None };
+            pending: false, auto_advance: false, seek: None, core: CorePlayer::default() };
         let first = player.reserve();
         let old = player.cancel.subscribe();
         player.change(YouTubePlayerChange { action: Some("toggle".into()), ..Default::default() }).unwrap();

@@ -74,7 +74,9 @@ export function heroArt(game: Game): string[] {
 type ItadDeal = { shop: string; price: string; regular?: string | null; cut: number; amount: number };
 type ItadPrices = { best?: ItadDeal | null; steam?: ItadDeal | null; lowest?: string | null; store?: ItadDeal | null; stores?: ItadDeal[] };
 type GgPrices = { retail?: string | null; retailAmount?: number | null; keys?: string | null; keysAmount?: number | null; lowestRetail?: string | null; lowestKeys?: string | null };
-type AllPrices = { itad: ItadPrices | null; ggdeals: GgPrices | null; problems: string[] };
+/** Core 2.0.0: CheapShark's Steam-key shops (US dollars), only when IsThereAnyDeal isn't set up (src-tauri/src/eternal/cheapshark.rs). */
+type CheapPrices = { stores: ItadDeal[]; lowest?: string | null };
+type AllPrices = { itad: ItadPrices | null; ggdeals: GgPrices | null; cheapshark?: CheapPrices | null; problems: string[] };
 /** One shop on gg.deals' page (src-tauri/src/eternal/ggdeals_page.rs); key sites carry Core's fee estimate. */
 type ShopOffer = { shop: string; price: string; amount: number; total?: string; totalAmount?: number; fees?: string; feesKnown: boolean };
 type PageOffers = { official: ShopOffer[]; keys: ShopOffer[] };
@@ -82,7 +84,7 @@ type PageOffers = { official: ShopOffer[]; keys: ShopOffer[] };
 /** One way to buy: who sells it, what it costs now, and what it cost before. Key sites: `price` includes Core's fee
  *  estimate (`fees`), and `others` are the next cheapest shops for the Buy sheet's second line. */
 export type Offer = {
-  shop: string; price: string; amount: number | null; was?: string | null; cut?: number; source: "steam" | "itad" | "ggdeals";
+  shop: string; price: string; amount: number | null; was?: string | null; cut?: number; source: "steam" | "itad" | "ggdeals" | "cheapshark";
   fees?: string | null; others?: { shop: string; price: string }[];
 };
 
@@ -92,7 +94,8 @@ export type GamePrices = {
   /** The cheapest official shop that sells Steam keys (Humble, Green Man Gaming, Fanatical, GamesPlanet,
    *  WinGameStore, IndieGala); never GOG or Epic, which don't. */
   store: Offer | null;
-  /** The cheapest key site, fees included (gg.deals' page), or gg.deals' cheapest key price when the page can't be read. */
+  /** The cheapest key site, fees included (gg.deals' page), or gg.deals' cheapest key price when the page can't be read
+   *  (shop "gg.deals"; Buy then opens Core's usual key site's search page, never gg.deals). */
   keys: Offer | null;
   lowest: string | null;
   lowestKeys: string | null;
@@ -129,14 +132,15 @@ function combine(game: Game, found: AllPrices, page: PageOffers | null, reading:
     if (!known || (offer.amount ?? Infinity) < (known.amount ?? Infinity)) official.set(offer.shop.toLowerCase(), offer);
   };
   for (const deal of found.itad?.stores ?? []) add({ shop: deal.shop, price: deal.price, amount: deal.amount, was: deal.cut ? deal.regular : null, cut: deal.cut, source: "itad" });
+  for (const deal of found.cheapshark?.stores ?? []) add({ shop: deal.shop, price: deal.price, amount: deal.amount, was: deal.cut ? deal.regular : null, cut: deal.cut, source: "cheapshark" });
   for (const offer of page?.official ?? []) add({ shop: offer.shop, price: offer.price, amount: offer.amount, source: "ggdeals" });
   const stores = [...official.values()].sort((a, b) => (a.amount ?? Infinity) - (b.amount ?? Infinity));
   const store: Offer | null = stores[0] ? { ...stores[0], others: others(stores) } : null;
   const keyList = (page?.keys ?? []).map((offer) => ({ shop: offer.shop, price: offer.total ?? offer.price, amount: offer.totalAmount ?? offer.amount, fees: offer.fees ?? null }));
   const keys: Offer | null = keyList[0] ? { ...keyList[0], source: "ggdeals", others: others(keyList) }
     : gg?.keys ? { shop: "gg.deals", price: gg.keys, amount: gg.keysAmount ?? priceAmount(gg.keys), source: "ggdeals" } : null;
-  const sources = [found.itad && "IsThereAnyDeal", gg && "gg.deals"].filter(Boolean) as string[];
-  return { at: Date.now(), steam, store, keys, lowest: found.itad?.lowest ?? gg?.lowestRetail ?? null, lowestKeys: gg?.lowestKeys ?? null, sources, problems: found.problems ?? [], reading };
+  const sources = [found.itad && "IsThereAnyDeal", found.cheapshark && "CheapShark", gg && "gg.deals"].filter(Boolean) as string[];
+  return { at: Date.now(), steam, store, keys, lowest: found.itad?.lowest ?? gg?.lowestRetail ?? found.cheapshark?.lowest ?? null, lowestKeys: gg?.lowestKeys ?? null, sources, problems: found.problems ?? [], reading };
 }
 
 /** What each service answered last, per game, so gg.deals' page can join it when it's read. */
@@ -154,13 +158,13 @@ export async function loadPrices(game: Game, force = false) {
   // Which keys are set is read once per run (it used to wait for Settings to open, so prices didn't show until then).
   if (!useCoreSecrets.getState().loaded) await refreshCoreSecrets();
   const secrets = useCoreSecrets.getState().set;
-  const anyKey = secrets.includes("itad-key") || secrets.includes("ggdeals-key");
   const gg = secrets.includes("ggdeals-key");
   const publish = (found: AllPrices, reading: boolean) =>
     useStorePrices.setState((s) => ({ prices: { ...s.prices, [appid]: combine(game, found, pages.get(appid) ?? null, reading) } }));
   let found: AllPrices = { itad: null, ggdeals: null, problems: [] };
   try {
-    if (anyKey) found = await core<AllPrices>("store_prices", { appid, country: country() });
+    // Always asked (Core 2.0.0): CheapShark needs no key, so the cheapest official shop shows without one.
+    found = await core<AllPrices>("store_prices", { appid, country: country() });
   } catch (error) {
     console.warn("[core] store prices", error);
     found = { itad: null, ggdeals: null, problems: [errorText(error)] };
@@ -269,7 +273,7 @@ const shopPages = new Map<string, Game>();
 export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string) {
   useBuy.setState({ game: null });
   shopPages.set(`core-buy:${shop}:${game.steamAppId}`, game);
-  await run("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null });
+  await run("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name) });
   watchForPurchase(game, shop);
 }
 

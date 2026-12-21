@@ -2,6 +2,8 @@ import { AsterLoader } from "../components/AsterLoader";
 import { directLink } from "../eternal/directDownload";
 import { QUALITY_FILTERS, subtitleNames } from "../eternal/streams/streamInfo";
 import { useWaysToWatch } from "../eternal/streams/useWaysToWatch";
+import { useNextEpisodePlayback, type NextPick } from "../eternal/streams/useNextEpisode"; // Core 2.0.0: play the next episode, preferred source
+import { sortByPreference, useSourceRanker } from "../eternal/streams/sourcePrefs";
 import { StreamFullDetails, WaysToWatchRow } from "../eternal/streams/WaysToWatch";
 import { CoreLiveTv } from "../eternal/livetv/LiveTv";
 import { useCoreMarks } from "../eternal/shell/marks"; // Core 1.4.0: the Streaming tab's new look (src/eternal/watch)
@@ -1071,23 +1073,29 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     setPlaying(data);
     playbackTorrent.current = selectedTorrent;
     lastProgress.current = null;
+    nextUp.playerStarted(data.url, data.source === "torrent"); // Core 2.0.0: a source tried for the next episode must show a picture in time
     go("player");
   };
   const resumeAt = (id: string) => viewing.find((item) =>
     current && cinemaId(item) === cinemaId(current) && item.videoId === id)?.position ?? resumeTime(id);
-  const pickStream = (stream: Stream) => {
+  // Core 2.0.0: `next` plays a source of another episode than the one on screen (the next episode, src/eternal/streams).
+  const pickStream = (stream: Stream, next?: NextPick) => {
     if (!current) return;
-    const id = playingId(current.meta, episode);
-    const title = current.meta.type === "series" ? episode?.title || current.meta.name : current.meta.name;
+    const shown = next?.video ?? episode;
+    if (!next) nextUp.picked(stream);
+    const id = playingId(current.meta, shown);
+    const title = current.meta.type === "series" ? shown?.title || current.meta.name : current.meta.name;
     const url = safeMediaUrl(stream.url);
     const external = safeMediaUrl(stream.externalUrl);
     if (url || (stream.ytId && /^[\w-]{11}$/.test(stream.ytId))) {
       startPlayer({ id, name: title, url: url ?? "", at: resumeAt(id), artwork: current.meta, source: "direct",
-        subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...subtitles], youtube: url ? undefined : stream.ytId }, route === "sources" ? "sources" : "detail");
-    } else if (external) void api.openUrl(external);
-    else playTorrent(stream);
+        subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...(next?.subtitles ?? subtitles)], youtube: url ? undefined : stream.ytId },
+        next?.back ?? (route === "sources" ? "sources" : "detail"));
+    } else if (external && !next) void api.openUrl(external);
+    else playTorrent(stream, next);
   };
   const closePlayer = () => {
+    nextUp.stop(); // Core 2.0.0
     const progress = lastProgress.current;
     if (playing && progress) record(playing, progress.position, progress.duration, true);
     if (current?.meta.type === "series" && playerBack === "detail") {
@@ -1107,19 +1115,19 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     || !!(stream.ytId && /^[\w-]{11}$/.test(stream.ytId))
     || (!safeMediaUrl(stream.externalUrl) && supportedTorrent(stream));
   const isPlayable = (stream: Stream) => opensInPlayer(stream) || !!safeMediaUrl(stream.externalUrl);
-  const torrentRequest = (stream: Stream) => {
+  const torrentRequest = (stream: Stream, shown: Video | undefined = episode) => {
     const data = torrent(stream);
     if (!current || !data) return null;
     return {
-      ...data, title: current.meta.type === "series" && episode?.title && episode.title !== current.meta.name
-        ? `${current.meta.name} · ${episode.title}` : current.meta.name,
+      ...data, title: current.meta.type === "series" && shown?.title && shown.title !== current.meta.name
+        ? `${current.meta.name} · ${shown.title}` : current.meta.name,
       fileIdx: stream.fileIdx, trackers: Array.isArray(stream.sources) ? stream.sources.filter((source) => typeof source === "string").map((source) => source.replace(/^tracker:/, "")) : undefined,
-      mediaId: current.meta.id, videoId: playingId(current.meta, episode),
+      mediaId: current.meta.id, videoId: playingId(current.meta, shown),
       // The engine saves these pictures for offline use: the largest public sizes, not the catalog's thumbnails.
       media: { type: current.meta.type, title: current.meta.name, poster: stremioArtwork(current.meta.poster, "poster", 780) ?? current.meta.poster,
         background: stremioArtwork(current.meta.background, "background", 1920) ?? current.meta.background,
-        logo: current.meta.logo, releaseInfo: current.meta.releaseInfo || current.meta.year?.toString(), season: episode?.season,
-        episode: episode && episodeNumber(episode), episodeTitle: episode?.title, thumbnail: episode?.thumbnail },
+        logo: current.meta.logo, releaseInfo: current.meta.releaseInfo || current.meta.year?.toString(), season: shown?.season,
+        episode: shown && episodeNumber(shown), episodeTitle: shown?.title, thumbnail: shown?.thumbnail },
     };
   };
   // Core: a direct or debrid link, downloaded by Core with the same details (src/eternal/directDownload.ts).
@@ -1163,11 +1171,11 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   };
   useEffect(() => { if (!tabShown) closeOnLeave.current?.(); }, [tabShown]);
 
-  function playTorrent(stream: Stream) {
-    const data = torrentRequest(stream);
-    if (!current || !data || !cinemaDownloadsAvailable || transient.current) return;
+  function playTorrent(stream: Stream, next?: NextPick) {
+    const data = torrentRequest(stream, next?.video ?? episode);
+    if (!current || !data || !cinemaDownloadsAvailable || transient.current) { next?.onFail(); return; }
     const item = current;
-    const back: Detail = route === "sources" ? "sources" : "detail";
+    const back: Detail = next?.back ?? (route === "sources" ? "sources" : "detail");
     const request = transientCleanup.then(() => {
       if (task.cancelled) throw new Error("Stream selection cancelled");
       return addCinemaDownload({ ...data, transient: true });
@@ -1181,10 +1189,12 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     const fail = (reason: "timeout" | "transfer" | "unavailable") => {
       if (task.cancelled) return;
       api.log("warn", `Cinema torrent start ${reason}`);
+      // Core 2.0.0: a source tried for the next episode hands over to the next one instead of stopping here.
+      if (next) { setTorrentLoading(null); closeTransient(task); next.onFail(); return; }
       setTorrentLoading({ ...pending, error: c(reason === "timeout" ? "The torrent did not start in time" : "The torrent source could not be read") });
       closeTransient(task);
     };
-    task.deadline = window.setTimeout(() => fail("timeout"), 90_000);
+    task.deadline = window.setTimeout(() => fail("timeout"), next ? 45_000 : 90_000);
     const watch = (job: CinemaDownload) => {
       if (task.cancelled) return;
       if (job.status === "error") { fail("transfer"); return; }
@@ -1195,7 +1205,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
         setTorrentLoading(null);
         startPlayer({ id: data.videoId, name: data.title, url, at, artwork: item.meta, source: "torrent", torrentJobId: job.id, openingSample: job,
           preferConversion, durationHint: runtime > 0 ? runtime * 60 : undefined,
-          subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...subtitles] }, back, stream);
+          subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...(next?.subtitles ?? subtitles)] }, back, stream);
         return;
       }
       setTorrentLoading({ ...pending, job });
@@ -1272,6 +1282,31 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const sourcesLoading = !!sourceKey && !matchingSources;
   const sourcesError = matchingSources?.error;
   const ways = useWaysToWatch(streams, provider, sourceId, language(), isPlayable); // Core: "Ways to watch" (src/eternal/streams)
+  // Core 2.0.0: the next episode plays by itself, from the same source where it can (src/eternal/streams/useNextEpisode.ts).
+  const nextUp = useNextEpisodePlayback({
+    addons, meta: current?.meta, next: nextEpisode,
+    back: playing && playing.source !== "file" && (playerBack === "detail" || playerBack === "sources") ? playerBack : null,
+    playable: opensInPlayer,
+    finish: () => {
+      // Into the credits counts as watched (the title's Continue watching moves on to the next episode).
+      const progress = lastProgress.current;
+      if (!playing || !progress) return;
+      const done = progress.duration - progress.position <= 120;
+      record(playing, done ? progress.duration : progress.position, progress.duration, true);
+    },
+    pick: (stream, next) => {
+      closeTransient();
+      setSeason(seasonOf(next.video));
+      setEpisode(next.video);
+      pickStream(stream, next);
+    },
+    giveUp: (video) => {
+      setPlaying(null);
+      closeTransient();
+      setTorrentLoading(null);
+      selectEpisode(video);
+    },
+  });
 
   useEffect(() => {
     if (!active || !(route === "detail" && !isSeries || route === "sources") || !addonsReady || !sourceKey || !sourceId || !sourceType || matchingSources) return;
@@ -1775,7 +1810,9 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     progressive={canFetchMore !== undefined} rememberedId={canFetchMore !== undefined ? homeRailFocus.current.get(group) : undefined}
     onMore={canFetchMore ? loadMoreShelf : undefined} />;
   const discoveredItems = activeDiscovery?.items ?? [];
-  const sourceNames = [...new Set(streams.map((stream) => stream.provider).filter((name): name is string => !!name))];
+  const sourceRank = useSourceRanker();
+  // Core 2.0.0: the add-ons' pills in Settings › Stremio › Preferred source's order.
+  const sourceNames = sortByPreference([...new Set(streams.map((stream) => stream.provider).filter((name): name is string => !!name))], sourceRank);
   const activeProvider = sourceNames.includes(provider) ? provider : "";
   const visibleStreams = activeProvider ? streams.filter((stream) => stream.provider === activeProvider) : streams;
   const detailMeta = route === "detail" || route === "sources" ? current?.meta : undefined;
@@ -2000,7 +2037,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       homePending={homeItem ? selectedHero?.details === undefined : undefined}
       source={detailMeta ? stremioArtwork(detailMeta.background, "background", backdropPixels) : homeBackdrop} trailer={backdropTrailer} />
     {route === "player" && playing ?
-      <CinemaPlayer key={playing.id} data={playing} active={active} onClose={closePlayer} seekSeconds={seekSeconds}
+      <CinemaPlayer key={`${playing.id}|${playing.url}`} data={playing} active={active} onClose={closePlayer} seekSeconds={seekSeconds}
         shoulderSeekSeconds={shoulderSeekSeconds}
         onRetry={playbackTorrent.current ? () => {
           const stream = playbackTorrent.current;
@@ -2008,7 +2045,8 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
           if (stream) playTorrent(stream);
         } : undefined}
         onProgress={(position, duration) => record(playing, position, duration)}
-        nextEpisode={current && nextEpisode ? () => {
+        onStarted={() => nextUp.started(playing.url)} onFailed={() => nextUp.failed(playing.url)} upNext={nextUp.upNext}
+        nextEpisode={nextUp.canPlayNext ? () => nextUp.playNext() : current && nextEpisode ? () => {
           const progress = lastProgress.current;
           if (progress) record(playing, progress.position, progress.duration, true);
           setPlaying(null);
@@ -2260,7 +2298,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       message={c(torrentLoading.job?.status === "downloading" ? "Buffering" : "Finding torrent sources")}
       sample={torrentLoading.job}
       onRetry={() => playTorrent(torrentLoading.source)}
-      onClose={() => { closeTransient(); setTorrentLoading(null); }} />}
+      onClose={() => { nextUp.stop(); closeTransient(); setTorrentLoading(null); }} />}
     {downloadAction && <CinemaDownloadActions confirmDelete={deleteDirect} job={jobs.find(({ id }) => id === downloadAction.id) ?? downloadAction}
       onAction={(action) => jobAction(downloadAction.id, action)} onClose={() => setDownloadAction(null)} />}
     {folderPicker && <FolderPicker initial={downloadFolder} title={c("Download folder")} onDone={closeFolder}

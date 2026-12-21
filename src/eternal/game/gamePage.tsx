@@ -3,12 +3,12 @@
 //   (Aster's own achievements figure), in place of the separate Played figure; the breakdown is in Details.
 // - The achievements bar takes the colour of how far you are: grey, crimson from 50%, gold from 75%, crimson to
 //   gold from 90%, the six stones at 100% (Core Legacy's rarity colours, achievements/rarity.tsx).
-// - An anvil after Options says Forge is coming; a Mark as complete card becomes "Completed · 19 Dec 2026".
+// - An anvil after Options opens the game's Forge page (2.0.0); a Mark as complete card becomes "Completed · 19 Dec 2026".
 // - ROMs: Remove leaves the button row; Uninstall is a red row in Options (options.tsx).
 // Views/Details.tsx calls these with one line each (marked `Core:`). Aster mode keeps Aster's bar colour.
 import type { CSSProperties, ReactNode } from "react";
 import { t } from "../../i18n";
-import { toast } from "../../store";
+import { openForge } from "../forge/tile";
 import type { Achievements, Game } from "../../types";
 import { formatHours, useHltb, type HltbTimes } from "../hltb";
 import { STONES } from "../achievements/rarity";
@@ -95,12 +95,6 @@ const ANVIL = <><path d="M3 7h12c3 0 5-1 6-3H10" /><path d="M3 7c0 3 2 4.5 6 4.5
 const CHECK = <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></>;
 const CHECKED = <><circle cx="12" cy="12" r="9.5" fill="#34D399" stroke="none" /><path d="m7.5 12.5 3 3 6-6.5" stroke="#000" strokeWidth="2.4" /></>;
 
-const FORGE_LINES = [
-  "Forge is coming. Mods for every game and ROM, in Core Mark 2.",
-  "The forge isn't lit yet. Mark 2 brings it.",
-  "Forge is on its way: mods, load order and health checks, right here.",
-];
-let forgeLine = 0;
 
 /**
  * Core's buttons on a game's page, after Aster's: the Forge anvil right after Options and Mark as complete after
@@ -115,7 +109,7 @@ export function coreGameActions<A extends PageAction>(game: Game, actions: A[], 
   // Store pages (a game to buy) keep their own buttons.
   if (options < 0 || game.kind === "app" || !owned) return;
   const forge = { id: "core-forge", label: t("Forge"), icon: ANVIL,
-    run: () => toast(t(FORGE_LINES[forgeLine++ % FORGE_LINES.length]), "info") } as A;
+    run: () => openForge(game) } as A; // Core 2.0.0: the game's Forge page (src/eternal/forge/)
   const complete = { id: "core-complete", label: completed ? t("Completed · {date}", { date: completedDate(completed) }) : t("Mark as complete"),
     icon: completed ? CHECKED : CHECK, run: () => void toggleComplete(game) } as A;
   actions.splice(options + 1, 0, forge, complete);

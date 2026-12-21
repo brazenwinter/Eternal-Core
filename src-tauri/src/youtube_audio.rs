@@ -39,9 +39,9 @@ pub(crate) struct YouTubeResult {
     duration: Option<f64>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct YouTubeAudio {
-    id: String,
+    pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) url: String,
     #[serde(default)]
@@ -139,8 +139,11 @@ async fn run_extractor(
             "--no-update",
             "--socket-timeout",
             "10",
+            // Core 2.0.0: one retry (Awesome Mix's setting); a failing client still hands over to the next.
             "--retries",
-            "0",
+            "1",
+            "--extractor-retries",
+            "1",
             "--skip-download",
             "--quiet",
         ])
@@ -166,6 +169,7 @@ async fn run_extractor(
         // What yt-dlp said, in the log: without it a failure can't be told apart from another.
         let tail: String = error.trim().chars().rev().take(900).collect::<Vec<_>>().into_iter().rev().collect();
         crate::log::warn(&format!("yt-dlp ({}) failed, exit {:?}: {}", file_name(executable), output.status.code(), tail.replace(['\r', '\n'], " | ")));
+        crate::eternal::ytm_prefetch::extractor_said(target, &tail); // Core 2.0.0: why, for the unplayable list
         return Err(extractor_error(&error, failure));
     }
     if output.stdout.len() > 128 * 1024 {
@@ -223,6 +227,31 @@ pub(crate) async fn resolve_youtube_audio(
         UNAVAILABLE,
     )
     .await?;
+    output
+        .lines()
+        .find_map(|row| serde_json::from_str::<YouTubeAudio>(row).ok())
+        .filter(|row| row.id == id && youtube_media_url(&row.url).is_some())
+        .ok_or_else(|| UNAVAILABLE.into())
+}
+
+/// Core 2.0.0 (review "Music", Awesome Mix's client order): one song's audio through one yt-dlp player client
+/// (`visionos` first, then the others), no account. The engine probes the answer before playing it.
+pub(crate) async fn resolve_with_client(app: &AppHandle, id: &str, client: Option<&str>) -> Result<YouTubeAudio, String> {
+    if !video_id(id) {
+        return Err(UNAVAILABLE.into());
+    }
+    let clients = client.map(|name| format!("youtube:player_client={name}"));
+    let mut arguments = vec![
+        "--no-playlist",
+        "-f",
+        "ba[ext=m4a][protocol=https]/ba[ext=webm][protocol=https]/ba[protocol=https]/b[acodec!=none][protocol=https]",
+        "--print",
+        "%(.{id,title,duration,url,http_headers})j",
+    ];
+    if let Some(clients) = clients.as_deref() {
+        arguments.extend(["--extractor-args", clients]);
+    }
+    let output = command_output(app, &arguments, &format!("https://www.youtube.com/watch?v={id}"), UNAVAILABLE).await?;
     output
         .lines()
         .find_map(|row| serde_json::from_str::<YouTubeAudio>(row).ok())

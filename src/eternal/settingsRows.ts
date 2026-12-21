@@ -22,6 +22,8 @@ import { sourceRows } from "./emulation/sources";
 import { backupRows, healthRows, homeAssistantRows } from "./system/rows"; // Core 1.4.0
 import { captureRows } from "./media/settingsRows"; // Core 1.4.0
 import { mcpRows } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
+import { providerRows } from "./livetv/providers"; // Core 2.0.0: Live TV providers
+import { preferredSourceLabel } from "./streams/PreferredSources"; // Core 2.0.0: Stremio's preferred source
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -115,22 +117,51 @@ function rommRows(setFlow: (flow: string) => void): CoreRow[] {
   return rows;
 }
 
-/** Core 1.2.0 Live TV: the channel list (M3U) and the guide (XMLTV), kept as Core secrets. */
+/** Core 1.2.0 Live TV; Core 2.0.0: up to six providers, each with its list and guide (livetv/providers.tsx). */
 function liveTvRows(setFlow: (flow: string) => void): CoreRow[] {
-  const secrets = useCoreSecrets.getState().set;
+  return providerRows(setFlow) as CoreRow[];
+}
+
+/** Core 2.0.0 (owner's notes, 20 Dec): Stremio's next episode and the add-on tried first (src/eternal/streams). */
+function stremioNextRows(setFlow: (flow: string) => void): CoreRow[] {
+  const prefs = eternalSettings();
   return [
-    { kind: "group", label: t("Live TV") },
-    { kind: "button", id: "core-livetv-playlist", label: t("Channel list"), value: secrets.includes("livetv-playlist") ? t("Saved") : undefined,
-      detail: secrets.includes("livetv-playlist") ? undefined : t("The address of your M3U playlist"), run: () => setFlow("core:livetv-playlist") },
-    { kind: "button", id: "core-livetv-guide", label: t("TV guide"), value: secrets.includes("livetv-guide") ? t("Saved") : undefined,
-      detail: secrets.includes("livetv-guide") ? undefined : t("The address of your XMLTV guide"), run: () => setFlow("core:livetv-guide") },
+    { kind: "toggle", id: "core-autoplay-next", label: t("Play next episode automatically"),
+      detail: t("Near the end of an episode, the next one counts down and plays. B keeps watching."),
+      value: prefs.autoPlayNext, set: (autoPlayNext) => void setEternal({ autoPlayNext }) },
+    { kind: "button", id: "core-preferred-source", label: t("Preferred source"),
+      detail: prefs.streamSourceOrder.length ? t("The add-on tried first, for Ways to watch and the next episode")
+        : t("Every add-on alike, FlixStreams last. Pick the one tried first."),
+      value: preferredSourceLabel(prefs.streamSourceOrder) || undefined, run: () => setFlow("core:stremio-sources") },
   ];
 }
 
 /** Core 1.4.0: the categories Settings shows. Core has Streaming and no Gaming Mode (its rows moved, see
  *  streaming/settingsRows.ts); Aster mode keeps Aster's list. */
 export function coreCategories<C extends readonly [string, ...unknown[]]>(categories: readonly C[], core: boolean): C[] {
-  return categories.filter(([id]) => core ? id !== "gaming" : id !== "streaming");
+  // 2.0.0 (the 1.4.0 tour): Artwork, Game themes and the launch screens are one category in Core, "Customization".
+  return categories.filter(([id]) => core ? id !== "gaming" && id !== "gameThemes" : id !== "streaming")
+    .map((entry) => core && entry[0] === "artwork" ? [entry[0], "Customization", ...entry.slice(2)] as unknown as C : entry);
+}
+
+/** 2.0.0: a route to a category Core folds into another (Game themes into Customization). */
+export function coreCategoryRoute<T extends string>(category: T): T {
+  return coreMarksOn() && category === "gameThemes" ? "artwork" as T : category;
+}
+
+/** 2.0.0: Customization, in Core: Aster's Artwork rows, then Game themes, then the launch (Warp, the launch sound's
+ *  volume lives with the themes, closing launchers) and box art for emulated games. Each row leaves its old home. */
+function artworkAndThemes<R extends AnyRow>(artwork: R[], themes: R[]): R[] {
+  const group = (label: string) => ({ kind: "group", label } as unknown as R);
+  const warp = withMotionRows("appearance", [] as R[]).filter((row) => row.id === "core-warp");
+  const launchers = withMotionRows("gaming", [] as R[]).filter((row) => row.id === "core-close-launchers");
+  const boxArt = (gameEmulationRows() as unknown as R[]).filter((row) => row.id?.startsWith("core-boxart"));
+  return [
+    ...artwork,
+    ...(themes.length ? [group(t("Game themes")), ...themes] : []),
+    group(t("Launch")), ...warp, ...launchers,
+    ...(boxArt.length ? [group(t("Box art for emulated games")), ...boxArt] : []),
+  ];
 }
 
 /** `all`: every section's own rows, so Core can move Gaming Mode's rows to where they belong (1.4.0). */
@@ -181,15 +212,28 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     detail: t("Put Steam, Favorites, VR, Complete, Installed and Other Stores in any order"),
     value: libraryTabsLabel(eternalSettings() as never) || undefined, run: () => setFlow("core:library-tabs") }] satisfies CoreRow[] as unknown as R[])];
 
-  out = withMotionRows(category, out); // 1.4.0: screensaver, Warp, Canon Events, LG TV, sleep, launchers (motion/settingsRows.ts)
+  out = withMotionRows(category, out, setFlow); // 1.4.0: screensaver, Warp, Canon Events, LG TV, sleep, launchers (motion/settingsRows.ts)
   if (category === "emulation") out = [...out, ...(gameEmulationRows() as unknown as R[])]; // 1.4.0: box art, save before closing
+  // 2.0.0: Customization gathers its rows from Game themes, General (Warp), Gaming Mode (launchers) and Emulation (box art).
+  if (coreMarksOn()) {
+    if (category === "artwork" && all) out = artworkAndThemes(out, all.gameThemes ?? []);
+    if (category === "appearance") out = out.filter((row) => row.id !== "core-warp");
+    if (category === "emulation") {
+      const boxGroup = t("Box art");
+      out = out.filter((row) => !row.id?.startsWith("core-boxart") && !(row.kind === "group" && row.label === boxGroup));
+    }
+  }
   if (category === "library") out = [...out, ...(gameLibraryRows() as unknown as R[])]; // 1.4.0: skip launchers
   if (category === "emulation") {
     // Core 1.4.0: every emulator found on this PC after the set-up ones, then the shortcuts, RomM and My sources.
     const lastProfile = [...out].reverse().find((row) => row.id?.startsWith("emulator-profile-"))?.id ?? "emulation-library-setup";
     insert(lastProfile, foundEmulatorRows(setFlow) as unknown as CoreRow[]);
     out = [...out, ...(shortcutRows(setFlow) as unknown as R[]), ...(rommRows(setFlow) as unknown as R[]), ...(sourceRows(setFlow) as unknown as R[])];
+    // Core 2.0.0: texture packs moved to each game's Forge page (src/eternal/forge/). The 16:9 switch (in Emulation
+    // graphics) and its Widescreen Patches download stay here.
+    out = out.filter((row) => row.id !== "emulation-textures-manage" && row.id !== "emulation-textures-download");
   }
+  if (category === "cinema") insert("shoulder-seek", stremioNextRows(setFlow)); // Core 2.0.0: next episode, preferred source
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
   if (category === "accounts") {
     const itad = useCoreSecrets.getState().set.includes("itad-key");
@@ -199,7 +243,8 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
       { id: "enter", label: t("Enter key") }, { id: "open", label: t("Open {site}", { site }) }],
       choose: (value) => value === "open" ? void api.openUrl(url).catch((error) => toast(errorText(error), "warn")) : setFlow(flow) });
     out = [...out, ...([{ kind: "group", label: t("Prices") }, { kind: "button", id: "core-itad", label: "IsThereAnyDeal",
-      detail: itad ? undefined : t("Add your free API key to see the best price for store games"),
+      // Core 2.0.0: no prompt once gg.deals' key is set (CheapShark covers the official shops without a key).
+      detail: itad || ggdeals ? undefined : t("Add your free API key to see the best price for store games"),
       value: itad ? t("Connected") : undefined, run: () => setFlow("core:itad-key"),
       choices: keyChoices("core:itad-key", "IsThereAnyDeal", "https://isthereanydeal.com/apps/my/") },
     { kind: "button", id: "core-ggdeals", label: "gg.deals",

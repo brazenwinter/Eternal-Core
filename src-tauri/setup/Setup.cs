@@ -173,6 +173,8 @@ namespace Aster.Setup {
           });
         if (result == 0 || result == 3010) {
           try { Registration.Register(folder); } catch (Exception) { }
+          // Core 2.0.0: an update from 1.x brings Core Control's drivers too (a restart they ask for waits).
+          try { Drivers.Install(null); } catch (Exception) { }
         }
         return (int)result;
       } catch (Exception) { return 1603; }
@@ -708,6 +710,13 @@ namespace Aster.Setup {
             });
           } else {
             result = Package.Install(Program.Options(folder, desktop, start), delegate { return cancelled; }, progress);
+            // Core 2.0.0: Core Control's drivers (Drivers below); never fails the install itself.
+            if (result == 0 || result == 3010) {
+              uint drivers = Drivers.Install(delegate(string step) {
+                Window.Dispatcher.BeginInvoke(new Action(delegate { Progress(-1); if (!cancelled) Get<TextBlock>("Step").Text = Lang.Get(step); }));
+              });
+              if (drivers == 3010 && result == 0) result = 3010;
+            }
             // Windows Settings → Apps lists Aster through this setup, so uninstalling asks what to keep.
             if (result == 0 || result == 3010) {
               try { Registration.Register(folder); }
@@ -1137,6 +1146,7 @@ namespace Aster.Setup {
         "Если остановить сейчас, Windows отменит уже внесённые изменения." } },
       { "StepPreparing", new[] { "Preparazione dei file", "Preparing files", "Dateien werden vorbereitet", "Préparation des fichiers", "Preparando archivos", "Подготовка файлов" } },
       { "StepInstalling", new[] { "Installazione dei componenti", "Installing components", "Komponenten werden installiert", "Installation des composants", "Instalando componentes", "Установка компонентов" } },
+      { "StepDrivers", new[] { "Installazione dei driver dei controller", "Installing controller drivers", "Controller-Treiber werden installiert", "Installation des pilotes de manettes", "Instalando controladores de mandos", "Установка драйверов контроллеров" } },
       { "StepCancelling", new[] { "Annullamento…", "Cancelling…", "Wird abgebrochen…", "Annulation…", "Cancelando…", "Отмена…" } },
       { "DoneTitle", new[] { "Installazione completata", "Installation complete", "Installation abgeschlossen", "Installation terminée", "Instalación completada", "Установка завершена" } },
       { "DoneInfo", new[] { "Aster è pronto all’uso.", "Aster is ready to use.", "Aster ist einsatzbereit.", "Aster est prêt à l’emploi.", "Aster está listo para usar.", "Aster готов к работе." } },
@@ -1526,6 +1536,8 @@ namespace Aster.Setup {
       step("StepClosing");
       CloseAster(installed);
       if (cancel()) return 1602;
+      // Core 2.0.0: Core's entries in HidHide go before Core's program does (HidHide checks the program exists).
+      Drivers.ForgetCore(installed, Local);
       step("StepRemoving");
       uint result = 0;
       foreach (var product in Package.Installed()) {
@@ -1599,6 +1611,129 @@ namespace Aster.Setup {
             run.DeleteValue(name, false);
           }
         }
+      } catch (Exception) { }
+    }
+  }
+
+  // Core 2.0.0, Core Control (Mark II spec › Drivers and safety): HidHide hides the real controllers from every
+  // program but Core while a Core Control game runs, and a virtual pad driver gives the game one Xbox pad per player.
+  // Both come from their makers' own GitHub releases, signed, checked against the SHA-256 pinned here before they
+  // run (HidHide: MIT licence; ViGEmBus: BSD-3-Clause). They're downloaded at setup time rather than bundled, so
+  // Core's setup stays small and always runs the makers' own signed installers. A driver that's already installed
+  // is left alone. Any failure here never fails Core's own install: Core shows a calm "drivers not installed" state
+  // and the next setup tries again.
+  internal static class Drivers {
+    // The one switch: Vibeshine's virtual gamepad driver (which Core already speaks) when it's on this PC, else
+    // ViGEmBus 1.22. Keep in step with CHOICE in src-tauri/src/eternal/control/vpad.rs.
+    internal const bool PreferVibeshine = true;
+
+    private sealed class Installer {
+      internal string Name, Url, Sha256, File;
+      internal Func<bool> Present;
+    }
+
+    private static readonly Installer HidHide = new Installer {
+      Name = "HidHide 1.5.230",
+      Url = "https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe",
+      Sha256 = "f4bbbcb82e6258641b887c74bc81c4c5f66e4aa811808dfc304347687b7605f6",
+      File = "HidHide_1.5.230_x64.exe",
+      Present = delegate { return ServiceExists("HidHide") || System.IO.File.Exists(HidHideCli()); }
+    };
+
+    private static readonly Installer ViGEmBus = new Installer {
+      Name = "ViGEmBus 1.22.0",
+      Url = "https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe",
+      Sha256 = "89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a",
+      File = "ViGEmBus_1.22.0_x64_x86_arm64.exe",
+      Present = delegate { return ServiceExists("ViGEmBus"); }
+    };
+
+    internal static string HidHideCli() {
+      string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+      return Path.Combine(programs, "Nefarius Software Solutions", "HidHide", "x64", "HidHideCLI.exe");
+    }
+
+    private static bool ServiceExists(string name) {
+      try { using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + name)) return key != null; }
+      catch (Exception) { return false; }
+    }
+
+    // Vibeshine's driver enumerates as ROOT\VIBESHINEVIRTUALGAMEPAD (pad_battery.rs knows it the same way).
+    internal static bool VibeshinePresent() {
+      try { using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\ROOT\VIBESHINEVIRTUALGAMEPAD")) return key != null; }
+      catch (Exception) { return false; }
+    }
+
+    /// <summary>Installs what's missing. Returns 3010 when Windows needs a restart to finish, else 0.</summary>
+    internal static uint Install(Action<string> step) {
+      uint result = 0;
+      var wanted = new System.Collections.Generic.List<Installer> { HidHide };
+      if (!(PreferVibeshine && VibeshinePresent())) wanted.Add(ViGEmBus);
+      foreach (var driver in wanted) {
+        if (driver.Present()) continue;
+        if (step != null) step("StepDrivers");
+        try {
+          string file = Download(driver);
+          if (file == null) continue;
+          var start = new ProcessStartInfo(file, "/exenoui /qn /norestart") { UseShellExecute = false, CreateNoWindow = true };
+          using (var process = Process.Start(start)) {
+            if (!process.WaitForExit(10 * 60 * 1000)) continue;
+            // 3010 and 1641: installed, and Windows wants a restart to finish.
+            if (process.ExitCode == 3010 || process.ExitCode == 1641) result = 3010;
+          }
+          try { System.IO.File.Delete(file); } catch (Exception) { }
+        } catch (Exception) { }
+      }
+      return result;
+    }
+
+    // The maker's signed installer, only if its bytes match the pinned SHA-256.
+    private static string Download(Installer driver) {
+      ServicePointManagerTls();
+      string folder = Path.Combine(Path.GetTempPath(), "Core-Drivers-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+      Directory.CreateDirectory(folder);
+      string file = Path.Combine(folder, driver.File);
+      using (var client = new System.Net.WebClient()) {
+        client.Headers.Add("User-Agent", "Core Setup");
+        client.DownloadFile(driver.Url, file);
+      }
+      string digest;
+      using (var sha = SHA256.Create())
+      using (var stream = System.IO.File.OpenRead(file))
+        digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+      if (digest == driver.Sha256) return file;
+      try { System.IO.File.Delete(file); } catch (Exception) { }
+      return null;
+    }
+
+    private static void ServicePointManagerTls() {
+      System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+    }
+
+    /// <summary>Uninstalling Core: takes Core out of HidHide's list of programs that see through it, shows again
+    /// every controller Core hid (from Core's own record in the user's Local AppData) and puts the cloak back as it
+    /// was. HidHide itself stays, as other programs may use it.</summary>
+    internal static void ForgetCore(string installed, string local) {
+      string cli = HidHideCli();
+      if (!System.IO.File.Exists(cli)) return;
+      var args = new StringBuilder();
+      string exe = installed == null ? null : Path.Combine(installed, "aster.exe");
+      if (exe != null && System.IO.File.Exists(exe)) args.Append("--app-unreg \"" + exe + "\" ");
+      try {
+        string record = local == null ? null : Path.Combine(local, "Core", "Control", "hidden.json");
+        if (record != null && System.IO.File.Exists(record)) {
+          string text = System.IO.File.ReadAllText(record);
+          foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+              text, "\"((?:HID|USB|BTHENUM|BTHLEDEVICE|SWD)[^\"]*)\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            args.Append("--dev-unhide \"" + match.Groups[1].Value.Replace("\\\\", "\\") + "\" ");
+          if (text.IndexOf("\"cloakWasOff\": true", StringComparison.OrdinalIgnoreCase) >= 0
+              || text.IndexOf("\"cloakWasOff\":true", StringComparison.OrdinalIgnoreCase) >= 0) args.Append("--cloak-off ");
+        }
+      } catch (Exception) { }
+      if (args.Length == 0) return;
+      try {
+        using (var process = Process.Start(new ProcessStartInfo(cli, args.ToString()) { UseShellExecute = false, CreateNoWindow = true }))
+          process.WaitForExit(30000);
       } catch (Exception) { }
     }
   }

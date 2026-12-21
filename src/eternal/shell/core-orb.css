@@ -217,9 +217,9 @@
 
 /* Startup and wake (CoreIntro, in Aster's .aster-intro box). */
 .core-intro { align-items: center; gap: calc(var(--intro-height) * .22); }
-.core-intro-orb { height: 100%; }
+.core-intro-orb { --core-orb-size: 100%; height: 100%; } /* 2.0.0: through the variable (the rule above outranks a plain height) */
 .core-intro-letters { display: flex; height: 44%; }
 .core-intro-letters .core-letters { height: 100%; }
 
 /* The update screen's keyhole (eye.tsx CoreUpdateMark), above "Updating". */
-.core-update-mark { height: clamp(5rem, 14vh, 9rem); margin: 0 auto 1.6rem; }
+.core-update-mark { --core-orb-size: clamp(5rem, 14vh, 9rem); height: clamp(5rem, 14vh, 9rem); margin: 0 auto 1.6rem; }

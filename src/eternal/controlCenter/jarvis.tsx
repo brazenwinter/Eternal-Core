@@ -12,7 +12,7 @@ const PICKS: { id: Pick; label: string }[] = [
 ];
 
 function JarvisMark() {
-  return <svg className="core-jarvis-mark" viewBox="0 0 24 24" role="img" aria-label="Jarvis">
+  return <svg className="core-ccj-mark" viewBox="0 0 24 24" role="img" aria-label="Jarvis">
     <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6" />
     <circle cx="12" cy="12" r="6.3" fill="none" stroke="currentColor" strokeOpacity=".35" strokeWidth="1" />
     <circle cx="12" cy="12" r="4" fill="currentColor" />
@@ -24,12 +24,12 @@ const pick = (kind: Pick, leave: Leave) => leave(() => jarvisPick(kind), false, 
 
 export function JarvisPreview({ leave }: { leave: Leave }) {
   const line = useJarvisLine();
-  return <div className="core-jarvis">
-    <div className="core-jarvis-say">
+  return <div className="core-ccj">
+    <div className="core-ccj-say">
       <JarvisMark />
-      <p className="core-jarvis-bubble">{line ?? t("Ask me for a game, sir.")}</p>
+      <p className="core-ccj-bubble">{line ?? t("Ask me for a game, sir.")}</p>
     </div>
-    <div className="core-jarvis-picks">
+    <div className="core-ccj-picks">
       {PICKS.map((item) => <button key={item.id} type="button" data-cc-widget-control={"jarvis:" + item.id}
         onClick={() => pick(item.id, leave)}>{t(item.label)}</button>)}
     </div>
@@ -40,7 +40,7 @@ export function JarvisPage({ back, leave, priority }: { back: () => void; leave:
   const line = useJarvisLine();
   return <CorePanel title="Jarvis" back={back} priority={priority} sections={[{
     id: "picks", title: t("Ask Jarvis"),
-    content: <div className="core-jarvis-say is-page"><JarvisMark /><p className="core-jarvis-bubble">{line ?? t("Ask me for a game, sir.")}</p></div>,
+    content: <div className="core-ccj-say is-page"><JarvisMark /><p className="core-ccj-bubble">{line ?? t("Ask me for a game, sir.")}</p></div>,
     rows: PICKS.map((item) => ({ id: item.id, kind: "action" as const, label: t(item.label), run: () => pick(item.id, leave) })),
   }]} />;
 }

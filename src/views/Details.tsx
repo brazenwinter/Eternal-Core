@@ -1,5 +1,6 @@
 import { CoreAchievementsStat, TimeToBeatDetails, TimeToBeatStat, coreGameActions, timeToBeat, useHltb } from "../eternal/game/gamePage"; // Core: the game page (src/eternal/game)
 import { useCompletedOn } from "../eternal/game/complete";
+import { CoreGameTiles, coreFiveTiles, useFiveTiles } from "../eternal/game/GameTiles"; // Core 2.0.0: five tiles on every game
 import { coreStoreActions, StorePriceCard, useStorePage } from "../eternal/storefront/details";
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
@@ -552,7 +553,8 @@ export function Details() {
   const rommInstall = useRommInstall(game?.id); // Core: RomM download progress on the button
   useStorePage(game); // Core: a store game's prices and DLC (src/eternal/storefront/details.tsx)
   const coreHltb = useHltb(game && !isCatalog(game) ? game : null); // Core: time to beat (src/eternal/game/gamePage.tsx)
-  const coreBeat = game && !isStoreItem(game) ? timeToBeat(game, coreHltb) : null;
+  const coreFive = useFiveTiles(game); // Core 2.0.0: the five tiles; time to beat and achievements move off the stats row
+  const coreBeat = game && !isStoreItem(game) && !coreFive ? timeToBeat(game, coreHltb) : null;
   const coreCompleted = useCompletedOn(game?.id);
   const actions = game ? actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin)
     .filter(({ id }) => !failedEmulator || id !== "play") : [];
@@ -606,6 +608,7 @@ export function Details() {
     const options = actions.findIndex((action) => action.id === "options");
     if (editions >= 0 && editions < options) actions.splice(options, 0, ...actions.splice(editions, 1));
     coreGameActions(game, actions, coreCompleted, isEmulatedGame(game), !isStoreItem(game) && !isCatalog(game)); // Core: Forge, Mark as complete, ROM Uninstall in Options
+    if (coreFive) coreFiveTiles(game, actions, () => openGameMenu(game)); // Core 2.0.0: Play, Achievements, Forge, Controller, Options
   }
   // The focus follows the action, not its place: when the game starts or stops, the list changes («Close
   // game» comes and goes) and the same place could hold «Uninstall». An action that disappears hands the
@@ -941,7 +944,7 @@ export function Details() {
           {played > 0 && !coreBeat && <Stat value={playedTime(played)} label={t("Played")} />}
           {lastSession && <Stat value={lastSession} label={t("Last played")} />}
           {coreBeat && <TimeToBeatStat beat={coreBeat} />}{/* Core: "12/32 Hours" beside the achievements */}
-          {hasAchievements && game.achievements && <CoreAchievementsStat a={game.achievements} onOpen={() => setAchievements(true)} />}
+          {!coreFive && hasAchievements && game.achievements && <CoreAchievementsStat a={game.achievements} onOpen={() => setAchievements(true)} />}
           {info?.metacritic != null ? <Stat value={String(info.metacritic)} label={t("Critic score")} /> : null}
           {info?.userScore != null ? <Stat value={String(info.userScore)} label={t("User score")} /> : null}
           {game.installed && !!game.sizeBytes && !isEmulatedGame(game) && <Stat value={size(game.sizeBytes)} label={t("On disk")} />}
@@ -954,7 +957,9 @@ export function Details() {
         </motion.div>}
 
         <motion.div ref={actionList} className="details-actions" {...topActionScroll(page)} {...enter(0)}>
-          {actions.map((act, n) => (
+          {coreFive ? <CoreGameTiles game={game} actions={actions} focused={focusedAction} install={install ?? rommInstall} running={running.some((r) => r.id === game.id)}
+            onFocus={(n) => { setZone("actions"); focusAction(n); }}
+            onPress={(n) => { setZone("actions"); focusAction(n); if (actions[n]?.id !== "quit") setArmed(false); actions[n]?.run(); }} /> : actions.map((act, n) => (
             <button
               key={act.id}
               type="button"
@@ -1001,7 +1006,7 @@ export function Details() {
             {info?.releaseDate && <span>{info.releaseDate}</span>}
           </motion.div>
         )}
-        {!install && <TimeToBeatDetails times={coreHltb} />}{/* Core: HowLongToBeat's breakdown, in Details */}
+        {!install && !coreFive && <TimeToBeatDetails times={coreHltb} />}{/* Core: HowLongToBeat's breakdown, in Details */}
         {!!info?.features?.length && (
           <motion.div className="details-tags" {...enter(0.34)}>
             {info.features.map((f) => <span key={f}>{featureLabel(f)}</span>)}

@@ -1,0 +1,13 @@
+/* Hold Y: Jarvis's small answer panel, under the top bar in the middle (Core 2.0.0). */
+.core-voice {
+  position: fixed; z-index: 60; top: 7.5rem; left: 50%; translate: -50% 0;
+  display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: 1rem; align-items: center;
+  width: min(44rem, calc(100vw - 6rem)); padding: 1.125rem 1.5rem; box-sizing: border-box;
+  border-radius: 1.375rem; color: var(--core-ink, #f4f4f1); box-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / .5);
+}
+.core-voice-text { display: flex; flex-direction: column; min-width: 0; gap: .125rem; }
+.core-voice-cap { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--core-ink-muted, rgb(244 244 241 / .45)); }
+.core-voice-said { font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-voice-said:empty { display: none; }
+.core-voice-line { font-size: 1.25rem; font-weight: 620; line-height: 1.35; }
+.core-voice-line.is-waiting { color: rgb(244 244 241 / .62); }

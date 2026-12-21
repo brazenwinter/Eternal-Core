@@ -8,6 +8,7 @@ import { useCoreMarks } from "../shell/marks";
 import { MediaHeading } from "./media";
 import { useNowPlayingGame } from "./nowPlaying";
 import { useStore } from "../../store";
+import { LEVELS, useFps, useOverlayLook } from "../perf/state";
 
 const CHEVRON = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;
 
@@ -33,12 +34,18 @@ export function CoreCardHeading({ id, showAll }: { id: WidgetId; showAll: () => 
   return null;
 }
 
-/** "Starfield · 1 h 12 min" beside Performance while a game runs. */
+/** "Persona 3 Reload · 118 fps" beside Performance while a game runs (2.0.0, T15Perf), and the card's pages:
+ *  one dot for each overlay level, the right stick's. */
 function PerformanceHeading() {
   const game = useNowPlayingGame();
+  const { reading } = useFps(!!game);
+  const look = useOverlayLook();
   const started = useStore((state) => game ? state.running.find((entry) => entry.id === game.id)?.startedAt : undefined);
-  if (!game || !started) return null;
-  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - started) / 60));
+  const minutes = started ? Math.max(0, Math.floor((Date.now() / 1000 - started) / 60)) : 0;
   const time = minutes >= 60 ? t("{h} h {m} min", { h: Math.floor(minutes / 60), m: minutes % 60 }) : t("{m} min", { m: minutes });
-  return <span className="core-card-heading-when core-perf-heading">{game.name} · {time}</span>;
+  const line = game ? `${game.name} · ${reading ? t("{n} fps", { n: Math.round(reading.fps) }) : time}` : "";
+  return <>
+    {line && <span className="core-card-heading-when core-perf-heading">{line}</span>}
+    <span className="core-perf-dots" aria-hidden="true">{LEVELS.map((level) => <i key={level} className={level === look.level ? "is-on" : ""} />)}</span>
+  </>;
 }
