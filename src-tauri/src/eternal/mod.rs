@@ -1077,6 +1077,13 @@ async fn mcp_set_allow_writes(app: AppHandle, allowed: bool) -> mcp::McpStatus {
     mcp::set_writes_allowed(&app, allowed).await
 }
 
+/// Settings › MCP's network switch: stores `settings.aster.eternal.mcpNetwork` and restarts the
+/// listener on 0.0.0.0 (on) or 127.0.0.1 (off). The token stays required either way.
+#[tauri::command]
+async fn mcp_set_network(app: AppHandle, network: bool) -> mcp::McpStatus {
+    mcp::set_network(&app, network).await
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::<Wry, ()>::new("eternal")
         .invoke_handler(tauri::generate_handler![hltb_lookup, steam_controller_state, steam_controller_start_steam,
@@ -1118,7 +1125,7 @@ pub fn init() -> TauriPlugin<Wry> {
             pip_glide, pip_duck,
             ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
             warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
-            mcp_status, mcp_set_enabled, mcp_set_allow_writes,
+            mcp_status, mcp_set_enabled, mcp_set_allow_writes, mcp_set_network,
             desktop_show, desktop_restore,
             screen_probe,
             warp_launcher_hide,

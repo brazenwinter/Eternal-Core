@@ -29,6 +29,10 @@ export type McpStatus = {
   envOff: boolean;
   /** Settings › MCP › Allow changes: write tools refuse while this is false. */
   writesAllowed: boolean;
+  /** Settings › MCP › Network access: listening on 0.0.0.0, not loopback only. */
+  network: boolean;
+  loopbackUrl: string | null;
+  lanUrl: string | null;
 };
 
 /** The status Settings shows and whether the token is revealed (it stays masked until asked for). */
@@ -55,6 +59,13 @@ export async function setMcpAllowWrites(allowed: boolean) {
   catch (error) { toast(errorText(error), "warn"); void refreshMcpStatus(); }
 }
 
+/** Network access: the listener rebinds to 0.0.0.0 (on) or 127.0.0.1 (off); the token is unchanged. */
+export async function setMcpNetwork(network: boolean) {
+  await setEternal({ mcpNetwork: network });
+  try { useMcp.setState({ status: await core<McpStatus>("mcp_set_network", { network }) }); }
+  catch (error) { toast(errorText(error), "warn"); void refreshMcpStatus(); }
+}
+
 /** Copies to the clipboard, the way Core's own copy buttons do (navigator.clipboard, with a fallback). */
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); toast(t("Text copied"), "good"); }
@@ -71,7 +82,11 @@ async function copyText(text: string) {
 function StatusValue() {
   const status = useMcp((s) => s.status);
   if (!status) return <>{t("Checking…")}</>;
-  if (status.listening) return <>{t("Listening · 127.0.0.1:{port}", { port: status.port ?? 0 })}</>;
+  if (status.listening) {
+    return <>{status.network
+      ? t("Listening · network · port {port}", { port: status.port ?? 0 })
+      : t("Listening · 127.0.0.1:{port}", { port: status.port ?? 0 })}</>;
+  }
   if (status.envOff) return <>{t("Off (ETERNAL_MCP)")}</>;
   if (!status.enabled) return <>{t("Off")}</>;
   return <>{t("Starting…")}</>;
@@ -99,11 +114,13 @@ export function mcpRows(): McpRow[] {
   const status = useMcp.getState().status;
   if (!status && isTauri) void refreshMcpStatus();
   const token = status?.token ?? null;
-  const url = status?.url ?? null;
+  const lanUrl = status?.network ? (status?.lanUrl ?? null) : null;
+  const loopbackUrl = status?.network ? (status?.loopbackUrl ?? null) : null;
+  const url = lanUrl ?? status?.url ?? null;
   const rows: McpRow[] = [
     { kind: "group", label: "MCP" },
     { kind: "toggle", id: "core-mcp-enabled", label: t("Enable MCP server"),
-      detail: t("Lets AI assistants on this PC read and control Core. Loopback only (127.0.0.1): every request must carry the token, and nothing on the network can reach it."),
+      detail: t("Lets AI assistants read and control Core. Every request must carry the token. Loopback only unless Network access is turned on."),
       value: prefs.mcpEnabled, set: (mcpEnabled) => void setMcpEnabled(mcpEnabled).catch((error) => toast(errorText(error), "warn")) },
   ];
   if (status?.envOff) rows.push({ kind: "button", id: "core-mcp-env-off", label: t("Turned off by ETERNAL_MCP"),
@@ -111,7 +128,11 @@ export function mcpRows(): McpRow[] {
     value: t("Off"), run: () => {} });
   rows.push(
     { kind: "button", id: "core-mcp-status", label: t("Status"), value: <StatusValue />,
-      detail: t("Only this PC can connect (127.0.0.1). A change takes effect at once."), run: () => void refreshMcpStatus() },
+      detail: t("A change takes effect at once."), run: () => void refreshMcpStatus() },
+    { kind: "toggle", id: "core-mcp-network", label: t("Network access"),
+      detail: t("On: every device on your home network can reach the server at this PC's address. Off: only this PC (127.0.0.1). The token is required either way, and whoever knows it gets the same access as this PC. Off by default."),
+      value: prefs.mcpNetwork,
+      set: (mcpNetwork) => void setMcpNetwork(mcpNetwork).catch((error) => toast(errorText(error), "warn")) },
     { kind: "toggle", id: "core-mcp-allow-writes", label: t("Allow changes"),
       detail: t("Lets the agent call the tools that change things: Forge mods (turn on/off, order, profiles, updates, remove, free space), Core Control (mode, profiles, show controllers to every program), starting a Steam download and opening the firewall screen. Off by default: while it is off every one of them refuses. Takes effect at once; there is no restart and no timer."),
       value: prefs.mcpAllowWrites,
@@ -119,6 +140,16 @@ export function mcpRows(): McpRow[] {
     { kind: "button", id: "core-mcp-endpoint", label: t("Endpoint"), value: <EndpointValue />,
       detail: url ? t("POST JSON-RPC 2.0 here with the token. GET /health answers without it. Press to copy.") : undefined,
       run: () => { if (url) void copyText(url); } },
+    ...(lanUrl
+      ? [{ kind: "button", id: "core-mcp-lan-endpoint", label: t("Network endpoint"), value: lanUrl,
+            detail: t("The same server at this PC's address, for OpenClaw's MCP settings. Press to copy."),
+            run: () => void copyText(lanUrl) } as McpRow]
+      : []),
+    ...(loopbackUrl
+      ? [{ kind: "button", id: "core-mcp-loopback-endpoint", label: t("This PC only"), value: loopbackUrl,
+            detail: t("Still answers on 127.0.0.1 while Network access is on."),
+            run: () => void copyText(loopbackUrl) } as McpRow]
+      : []),
     { kind: "button", id: "core-mcp-token", label: t("Token"), value: <TokenValue />,
       detail: t("In the data folder's mcp-endpoint.json. Press to show or hide; never logged."),
       run: () => useMcp.setState({ reveal: !useMcp.getState().reveal }) },

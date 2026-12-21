@@ -52,11 +52,19 @@ const STOP_POLL: Duration = Duration::from_millis(500);
 const SETTING_OFF_KEY: (&str, &str) = ("eternal", "mcpEnabled");
 /// The settings key in `settings.aster.eternal` that arms the write tools (Settings › MCP).
 pub const SETTING_WRITES_KEY: (&str, &str) = ("eternal", "mcpAllowWrites");
+/// The settings key in `settings.aster.eternal` that opens the listener to the network (Settings ›
+/// MCP). Off by default: loopback only (127.0.0.1).
+const SETTING_NETWORK_KEY: (&str, &str) = ("eternal", "mcpNetwork");
+/// The port the listener prefers, so a client's saved URL keeps working across restarts; falls back
+/// to an ephemeral port when it is taken.
+const PREFERRED_PORT: u16 = 8775;
 
-/// The token presented by the caller, and the port the listener took.
+/// The token presented by the caller, the port the listener took, and whether it is bound to the
+/// network (0.0.0.0) rather than loopback only.
 struct Endpoint {
     token: String,
     port: u16,
+    network: bool,
 }
 
 /// The endpoint file written when the listener started, and where.
@@ -64,6 +72,7 @@ struct Running {
     port: u16,
     token: String,
     endpoint: std::path::PathBuf,
+    network: bool,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -83,24 +92,35 @@ pub struct McpStatus {
     pub env_off: bool,
     /// Settings › MCP › Allow changes: the write tools refuse while this is off.
     pub writes_allowed: bool,
+    /// Settings › MCP › Network access: the listener is open to the network (0.0.0.0), not loopback only.
+    pub network: bool,
+    /// This PC only (127.0.0.1), when listening.
+    pub loopback_url: Option<String>,
+    /// This PC's LAN address, when listening in network mode.
+    pub lan_url: Option<String>,
 }
 
 /// The current state for Settings (the `mcp_status` command).
 pub fn status(app: &AppHandle) -> McpStatus {
-    let running = RUNNING.lock().ok().and_then(|running| running.as_ref().map(|r| (r.port, r.token.clone(), r.endpoint.clone())));
-    let (listening, port, token, endpoint) = match running {
-        Some((port, token, endpoint)) => (true, Some(port), Some(token), Some(endpoint.to_string_lossy().into_owned())),
-        None => (false, None, None, None),
+    let running = RUNNING.lock().ok().and_then(|running| running.as_ref().map(|r| (r.port, r.token.clone(), r.endpoint.clone(), r.network)));
+    let (listening, port, token, endpoint, network) = match running {
+        Some((port, token, endpoint, network)) => (true, Some(port), Some(token), Some(endpoint.to_string_lossy().into_owned()), network),
+        None => (false, None, None, None, network_setting(app)),
     };
+    let loopback_url = port.map(|port| format!("http://127.0.0.1:{port}/mcp"));
+    let lan_url = if network { port.and_then(|port| lan_ipv4().map(|ip| format!("http://{ip}:{port}/mcp"))) } else { None };
     McpStatus {
         enabled: enabled_setting(app),
         listening,
         port,
-        url: port.map(|port| format!("http://127.0.0.1:{port}/mcp")),
+        url: if network { lan_url.clone().or_else(|| loopback_url.clone()) } else { loopback_url.clone() },
         token,
         endpoint,
         env_off: mcp_disabled(),
         writes_allowed: writes_allowed(app),
+        network,
+        loopback_url,
+        lan_url,
     }
 }
 
@@ -175,6 +195,59 @@ pub async fn set_writes_allowed(app: &AppHandle, allowed: bool) -> McpStatus {
     status(app)
 }
 
+/// `settings.aster.eternal.mcpNetwork`: true when the player opened the listener to the network.
+fn network_setting(app: &AppHandle) -> bool {
+    app.try_state::<crate::store::AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            let value = user.settings.aster.as_ref()?.get(SETTING_NETWORK_KEY.0)?.get(SETTING_NETWORK_KEY.1)?;
+            value.as_bool()
+        })
+        .unwrap_or(false)
+}
+
+/// Writes `settings.aster.eternal.mcpNetwork` into Core's settings, the way `set_enabled_setting` does.
+fn set_network_setting(app: &AppHandle, network: bool) -> Result<(), String> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else { return Ok(()) };
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry(SETTING_NETWORK_KEY.0).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        if eternal.get(SETTING_NETWORK_KEY.1).and_then(Value::as_bool) == Some(network) { return Ok(()); }
+        eternal.insert(SETTING_NETWORK_KEY.1.into(), json!(network));
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Settings › MCP's network switch: records the choice and restarts the listener on the new bind
+/// address. The token is unchanged, so a client's saved URL and key keep working.
+pub async fn set_network(app: &AppHandle, network: bool) -> McpStatus {
+    if let Err(error) = set_network_setting(app, network) {
+        crate::log::warn(&format!("mcp: could not save Network access: {error}"));
+    }
+    stop_listening();
+    if enabled_setting(app) && !mcp_disabled() {
+        if let Err(error) = ensure_listening(app).await {
+            crate::log::warn(&format!("mcp: could not restart: {error}"));
+        }
+    }
+    status(app)
+}
+
+/// This PC's IPv4 address on the home network (not loopback, not self-assigned 169.254).
+fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    let networks = sysinfo::Networks::new_with_refreshed_list();
+    networks.list().values()
+        .flat_map(|data| data.ip_networks().iter().map(|network| network.addr))
+        .filter_map(|addr| match addr { std::net::IpAddr::V4(ip) => Some(ip), _ => None })
+        .find(|ip| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified())
+}
+
 /// Settings › MCP's switch: records the choice and starts or stops the listener now. While
 /// `ETERNAL_MCP=off` is set the choice is still recorded but the listener is never started.
 pub async fn set_enabled(app: &AppHandle, enabled: bool) -> McpStatus {
@@ -198,25 +271,44 @@ async fn ensure_listening(app: &AppHandle) -> Result<(), String> {
     start_listener(app.clone(), data_folder).await
 }
 
-/// Binds the loopback listener, writes the endpoint file and serves until `stop_listening`.
+/// Binds the listener (loopback, or 0.0.0.0 when Network access is on), writes the endpoint file and
+/// serves until `stop_listening`. The token is kept across restarts (data folder's `mcp-token.txt`)
+/// and the port prefers `PREFERRED_PORT`, so a client's saved URL and key keep working.
 async fn start_listener(app: AppHandle, data_folder: std::path::PathBuf) -> Result<(), String> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|error| format!("could not bind loopback listener: {error}"))?;
-    let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
-    let token = new_token();
+    let network = network_setting(&app);
+    let token = load_or_create_token(&data_folder).ok_or("could not generate a token")?;
     if token.is_empty() {
         return Err("could not generate a token".into());
     }
-    let endpoint = Arc::new(Endpoint { token: token.clone(), port });
+    let bind_ip = if network { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+    // The preferred port keeps a saved client URL valid across restarts and switch flips. The old
+    // listener's socket can take a moment to close, so give it a few tries before falling back.
+    let mut listener = None;
+    for attempt in 0..6 {
+        match TcpListener::bind((bind_ip, PREFERRED_PORT)).await {
+            Ok(bound) => { listener = Some(bound); break; }
+            Err(_) if attempt < 5 => tokio::time::sleep(Duration::from_millis(150)).await,
+            Err(_) => break,
+        }
+    }
+    let listener = match listener {
+        Some(listener) => listener,
+        None => TcpListener::bind((bind_ip, 0)).await
+            .map_err(|error| format!("could not bind {}:{PREFERRED_PORT} or an ephemeral port: {error}", bind_ip))?,
+    };
+    let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
+    let endpoint = Arc::new(Endpoint { token: token.clone(), port, network });
     let endpoint_file = endpoint_path(&data_folder);
     match write_endpoint(&endpoint_file, &endpoint) {
         Ok(()) => crate::log::info(&format!("mcp: endpoint written to {}", endpoint_file.display())),
         Err(error) => crate::log::warn(&format!("mcp: could not write {}: {error}", endpoint_file.display())),
     }
     if let Ok(mut running) = RUNNING.lock() {
-        *running = Some(Running { port, token, endpoint: endpoint_file });
+        *running = Some(Running { port, token, endpoint: endpoint_file, network });
     }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    crate::log::info(&format!("mcp: listening on 127.0.0.1:{port} (token in the data folder's mcp-endpoint.json)"));
+    let where_on = if network { "0.0.0.0 (network)" } else { "127.0.0.1 (loopback)" };
+    crate::log::info(&format!("mcp: listening on {where_on}:{port} (token in the data folder's mcp-endpoint.json)"));
     tauri::async_runtime::spawn(async move {
         serve(listener, app, endpoint, generation).await;
     });
@@ -230,7 +322,8 @@ fn stop_listening() {
     let running = RUNNING.lock().ok().and_then(|mut running| running.take());
     if let Some(running) = running {
         let _ = std::fs::remove_file(&running.endpoint);
-        crate::log::info(&format!("mcp: stopped listening on 127.0.0.1:{}", running.port));
+        let where_on = if running.network { "0.0.0.0" } else { "127.0.0.1" };
+        crate::log::info(&format!("mcp: stopped listening on {where_on}:{}", running.port));
     }
 }
 
@@ -310,8 +403,35 @@ fn endpoint_path(data_folder: &std::path::Path) -> std::path::PathBuf {
     data_folder.join("mcp-endpoint.json")
 }
 
+/// The token file: the same token across restarts, so a client's saved key keeps working. Generated
+/// once and kept in the data folder, never logged.
+fn token_path(data_folder: &std::path::Path) -> std::path::PathBuf {
+    data_folder.join("mcp-token.txt")
+}
+
+/// Reads the saved token, or makes and saves a new one. `None` when it cannot be generated or written.
+fn load_or_create_token(data_folder: &std::path::Path) -> Option<String> {
+    let path = token_path(data_folder);
+    if let Ok(saved) = std::fs::read_to_string(&path) {
+        let saved = saved.trim().to_string();
+        if !saved.is_empty() { return Some(saved); }
+    }
+    let token = new_token();
+    if token.is_empty() { return None; }
+    if let Err(error) = std::fs::write(&path, &token) {
+        crate::log::warn(&format!("mcp: could not save the token: {error}"));
+    }
+    Some(token)
+}
+
 fn write_endpoint(path: &std::path::Path, endpoint: &Endpoint) -> std::io::Result<()> {
-    let body = json!({ "url": format!("http://127.0.0.1:{}/mcp", endpoint.port), "port": endpoint.port, "token": endpoint.token });
+    let body = json!({
+        "url": format!("http://127.0.0.1:{}/mcp", endpoint.port),
+        "networkUrl": if endpoint.network { lan_ipv4().map(|ip| format!("http://{ip}:{}/mcp", endpoint.port)) } else { None },
+        "port": endpoint.port,
+        "token": endpoint.token,
+        "network": endpoint.network,
+    });
     std::fs::write(path, serde_json::to_vec_pretty(&body).unwrap_or_default())
 }
 
@@ -531,7 +651,7 @@ mod tests {
     fn endpoint_is_written_in_the_data_folder() {
         let dir = std::env::temp_dir().join(format!("aster-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let endpoint = super::Endpoint { token: "t0ken".into(), port: 61939 };
+        let endpoint = super::Endpoint { token: "t0ken".into(), port: 61939, network: false };
         let path = super::endpoint_path(&dir);
         assert_eq!(path, dir.join("mcp-endpoint.json"));
         super::write_endpoint(&path, &endpoint).unwrap();
@@ -539,13 +659,16 @@ mod tests {
         assert_eq!(written["port"], 61939);
         assert_eq!(written["url"], "http://127.0.0.1:61939/mcp");
         assert_eq!(written["token"], "t0ken");
+        assert_eq!(written["network"], false);
+        assert_eq!(written["networkUrl"], serde_json::Value::Null);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn status_has_the_fields_settings_reads() {
         let value = serde_json::to_value(super::McpStatus { enabled: true, listening: true, port: Some(61939),
-            url: Some("http://127.0.0.1:61939/mcp".into()), token: Some("t0ken".into()), endpoint: Some("mcp-endpoint.json".into()), env_off: false, writes_allowed: true }).unwrap();
+            url: Some("http://127.0.0.1:61939/mcp".into()), token: Some("t0ken".into()), endpoint: Some("mcp-endpoint.json".into()), env_off: false, writes_allowed: true,
+            network: false, loopback_url: Some("http://127.0.0.1:61939/mcp".into()), lan_url: None }).unwrap();
         assert_eq!(value["enabled"], true);
         assert_eq!(value["listening"], true);
         assert_eq!(value["port"], 61939);
@@ -553,9 +676,23 @@ mod tests {
         assert_eq!(value["token"], "t0ken");
         assert_eq!(value["envOff"], false);
         assert_eq!(value["writesAllowed"], true);
+        assert_eq!(value["network"], false);
+        assert_eq!(value["lanUrl"], serde_json::Value::Null);
         let off = serde_json::to_value(super::McpStatus::default()).unwrap();
         assert_eq!(off["listening"], false);
         assert_eq!(off["url"], serde_json::Value::Null);
         assert_eq!(off["writesAllowed"], false);
+        assert_eq!(off["network"], false);
+    }
+
+    #[test]
+    fn token_is_kept_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("aster-mcp-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = super::load_or_create_token(&dir).expect("a token");
+        assert_eq!(first.len(), 48);
+        let again = super::load_or_create_token(&dir).expect("the same token");
+        assert_eq!(first, again, "a saved token must survive a restart so saved client keys keep working");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

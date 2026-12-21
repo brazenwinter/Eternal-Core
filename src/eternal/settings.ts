@@ -130,6 +130,9 @@ export interface EternalSettings {
    *  (Forge writes, Core Control writes, Steam install, firewall screen). Off by default; the backend
    *  reads it on every call, so the switch takes effect at once. */
   mcpAllowWrites?: boolean;
+  /** Core 2.1.0, Settings › MCP › Network access: the listener is open to the network (0.0.0.0) rather
+   *  than loopback only (127.0.0.1). Off by default; the key is required either way. */
+  mcpNetwork?: boolean;
   /** Core 2.0.0, Core Control: each game's choice ("core" Core Control, "steam" Steam Input, "direct" Game sees your
    *  controller); a game not listed uses Core Control unless Core falls back by itself (src-tauri/src/eternal/control). */
   controlGames?: Record<string, "core" | "steam" | "direct">;
@@ -238,6 +241,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   captureGameBarAsked: false,
   mcpEnabled: true,
   mcpAllowWrites: false,
+  mcpNetwork: false,
   controlGames: {},
   controlPlayers: [],
   controlShowAll: false,
