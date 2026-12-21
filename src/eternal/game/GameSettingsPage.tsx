@@ -24,6 +24,7 @@ import { addOptiScaler, configureOpti, optiRowText, removeOptiScaler, useOptiSta
 import { OPTI_DEFAULT, saveGameOverlay, saveOptiChoice, useGameOverlay, useOptiChoice, type GameOverlay, type OptiChoice } from "../perf/state";
 import { SettingsPopup } from "../../components/SettingsPopup";
 import { setCoreGameSettings, useCoreGameSettings, useGamePref, type CoreGameSettings } from "./prefs";
+import { openCoreGamePage } from "./pages";
 
 const toggle = (on: boolean) => <span aria-hidden="true" className={`switch${on ? " on" : ""}`}><span /></span>;
 
@@ -46,6 +47,15 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
   const steamAppId = live.source === "steam" ? live.steamAppId ?? Number(live.sourceId) : 0;
   const pc = !rom && live.kind !== "app" && !live.site && !isSteamUtility(live);
   const [popin, setPopin] = useState<"launch" | "emulation" | "emulator" | "opti" | null>(null);
+  // Core 2.0.0: "Launch through…" (LauncherOverridePage.tsx) — the program the game starts through.
+  const [launchThrough, setLaunchThrough] = useState<{ program: string; exists: boolean } | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!pc || !isTauri) { setLaunchThrough(null); return; }
+    void core<{ program: string; exists: boolean }>("launcher_override_get", { id: live.id })
+      .then((value) => { if (active) setLaunchThrough(value.program ? { program: value.program, exists: value.exists } : null); }, () => {});
+    return () => { active = false; };
+  }, [live.id, pc]);
   const [launchAvailable, setLaunchAvailable] = useState(false);
   const [skip, setSkip] = useState<LauncherSkip>({ known: false });
   const [ownEmulatorSettings, setOwnEmulatorSettings] = useState(false);
@@ -130,6 +140,14 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
   const launch: PanelRow[] = [
     ...(pc && launchAvailable ? [{ id: "launch-options", label: t("Launch options"), detail: t("Added to the game's command line"),
       value: launchOptions || t("None"), run: () => setPopin("launch") }] : []),
+    ...(pc ? [{
+      id: "launch-through", label: t("Launch through…"),
+      detail: launchThrough
+        ? (launchThrough.exists ? t("Starts through the program you chose. The game's own location is added as its last argument") : t("The program is missing — choose it again, or remove it"))
+        : t("Another program starts this game for you, such as a mod manager"),
+      value: launchThrough ? (launchThrough.exists ? launchThrough.program.split(/[\\/]/).filter(Boolean).slice(-1)[0] : t("Missing")) : undefined,
+      run: () => openCoreGamePage("launch-through", live),
+    }] : []),
     ...(pc && skip.known ? [{
       id: "skip-launcher", label: t("Skip the launcher when possible"),
       detail: skipAll ? t("Goes straight to the game where its launcher allows it") : t("Off for every game in Settings › Library"),

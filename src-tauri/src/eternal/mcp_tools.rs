@@ -53,6 +53,10 @@
 //! builds), `forge_nexus_open` / `forge_phone_start` (open windows / start a LAN server),
 //! `control_profile_save` (needs a full profile blob), `warp_launcher_step_aside` (UI-only), and the
 //! original arming group (`buy_on_steam`, `buy_at_shop`, `steam_activate_product`, `secret_set`).
+//!
+//! Core 2.0.0 (21 Dec, branch `lane/launcher`): "Launch through…" — `launcher_get(id)` (read-only) and the
+//! two write tools `launcher_set(id, program, args?, cwd?)` / `launcher_clear(id)` (both in `WRITE_TOOLS`),
+//! for the per-game program kept in `settings.aster.eternal.gameLaunchers` (eternal/launcher_override.rs).
 
 use std::collections::HashSet;
 
@@ -113,6 +117,8 @@ const WRITE_TOOLS: &[&str] = &[
     "lgtv_open_firewall",
     "show_desktop",
     "restore_core",
+    "launcher_set",
+    "launcher_clear",
 ];
 
 /// Whether the player has armed the write tools (Settings › MCP › Allow changes, stored as
@@ -544,6 +550,33 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "launcher_get",
+            "Returns the program a game launches through (Core's per-game 'Launch through…' override, settings.aster.eternal.gameLaunchers), or null when it launches as it is. Read-only.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "launcher_set",
+            "CHANGES things — requires the arming flag. Sets the program this game launches through instead of its own target (for example a mod manager). Writes settings.aster.eternal.gameLaunchers, the same setting the Game settings page writes. The program's path must exist; the game's own location is added after the program's arguments unless those already name it.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "program": {"type": "string", "description": "Full path of the program that starts the game (.exe, .bat, .cmd, .lnk, or a folder holding one)."},
+                "args": {"type": ["string", "null"], "description": "Optional arguments for the program, quoted as on a command line. The game's location is added last unless named here."},
+                "cwd": {"type": ["string", "null"], "description": "Optional folder to start the program in; the game's own folder when omitted."}
+            }),
+            &["id", "program"],
+        ),
+        spec(
+            "launcher_clear",
+            "CHANGES things — requires the arming flag. Removes the game's 'Launch through…' program so it launches through its own target again.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
     ]
 }
 
@@ -607,6 +640,9 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "lgtv_open_firewall" => lgtv_open_firewall().await,
         "show_desktop" => show_desktop(app).await,
         "restore_core" => restore_core(app).await,
+        "launcher_get" => launcher_get(app, &args),
+        "launcher_set" => launcher_set(app, &args).await,
+        "launcher_clear" => launcher_clear(app, &args).await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -1695,6 +1731,92 @@ async fn restore_core(app: &AppHandle) -> Result<Value, String> {
     Ok(json!({"ok": true, "changed": changed, "gamingMode": super::desktop::active(), "desktopOpen": super::desktop::desktop_open()}))
 }
 
+// ——— Core 2.0.0: "Launch through…" (eternal/launcher_override.rs) ———
+
+/// The saved launch-through choice for one game. Read-only, so never gated.
+fn launcher_get(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let state = app.state::<AppState>();
+    let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let choice = super::launcher_override_value(&user.settings, &id);
+    Ok(launcher_choice(&id, choice.as_ref()))
+}
+
+/// Stores the program this game launches through. The same checks as the Game settings page, then the
+/// same write the page makes (`settings.aster.eternal.gameLaunchers`), with a rollback if saving fails.
+async fn launcher_set(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let program = args.get("program").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
+        .ok_or_else(|| "Missing or invalid program".to_string())?.to_string();
+    if program.len() > super::launcher_override::MAX_PATH || program.chars().any(char::is_control) { return Err("Invalid program".into()); }
+    let game = find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let optional = |key: &str, max: usize| -> Result<String, String> {
+        match args.get(key) {
+            Some(Value::String(value)) => {
+                let value = value.trim();
+                if value.len() > max || value.chars().any(char::is_control) { return Err(format!("Invalid {key}")); }
+                Ok(value.to_string())
+            }
+            Some(Value::Null) | None => Ok(String::new()),
+            Some(_) => Err(format!("{key} must be a string or null")),
+        }
+    };
+    let args_text = optional("args", super::launcher_override::MAX_ARGS)?;
+    let cwd = optional("cwd", super::launcher_override::MAX_PATH)?;
+    if game.source_id.starts_with("emu-") && game.source == "custom" {
+        return Err("Emulated games launch through their emulator; choose another emulator on the Emulator row instead".into());
+    }
+    let choice = super::launcher_override::valid(&program, &args_text, &cwd)?;
+    let state = app.state::<AppState>();
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry("eternal".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let games = eternal.entry("gameLaunchers".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        games.insert(id.clone(), serde_json::to_value(&choice).map_err(|error| error.to_string())?);
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    crate::log::info(&format!("[core] launch override {id}: through {} ({})", choice.program, choice.args));
+    Ok(launcher_choice(&id, Some(&choice)))
+}
+
+/// Removes the launch-through choice so the game launches through its own target again.
+async fn launcher_clear(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let state = app.state::<AppState>();
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    if let Some(games) = user.settings.aster.as_mut().and_then(|aster| aster.get_mut("eternal"))
+        .and_then(|eternal| eternal.get_mut("gameLaunchers")).and_then(|games| games.as_object_mut())
+    {
+        games.remove(&id);
+    }
+    if user.settings.aster != previous {
+        if let Err(error) = state.save_user_checked(&user) {
+            user.settings.aster = previous;
+            return Err(error);
+        }
+    }
+    Ok(launcher_choice(&id, None))
+}
+
+/// The shape `launcher_get` answers with, and what `launcher_set`/`launcher_clear` return afterwards.
+fn launcher_choice(id: &str, choice: Option<&super::launcher_override::Override>) -> Value {
+    match choice {
+        Some(choice) => json!({
+            "id": clip(id, MAX_ID), "program": clip(&choice.program, 4096), "args": clip(&choice.args, 2048),
+            "cwd": clip(&choice.cwd, 4096), "exists": super::launcher_override::exists(&choice.program),
+        }),
+        None => json!({"id": clip(id, MAX_ID), "program": null, "args": null, "cwd": null, "exists": false}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1716,13 +1838,14 @@ mod tests {
         }
         for name in ["forge_set_enabled", "forge_order", "forge_profile", "forge_remove", "forge_update",
             "forge_free", "forge_check_updates", "control_set_mode", "control_profile_choose",
-            "control_show_all", "steam_install_begin", "lgtv_open_firewall", "show_desktop", "restore_core"] {
+            "control_show_all", "steam_install_begin", "lgtv_open_firewall", "show_desktop", "restore_core",
+            "launcher_set", "launcher_clear"] {
             assert!(gated.contains(name), "{} must be gated", name);
             let tool = tools.iter().find(|tool| tool.name == name).unwrap();
             assert!(tool.description.contains("arming flag"), "{} should say it needs the arming flag", name);
         }
         // The read-only tier is not gated.
-        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status"] {
+        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status", "launcher_get"] {
             assert!(!gated.contains(name), "{} is read-only and should not be gated", name);
         }
     }
