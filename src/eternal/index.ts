@@ -97,3 +97,9 @@ watchWhiteBox();
 // Core 2.1.0: Quick Resume follows Rust's suspended games and their notices (resume/api.ts; main window only).
 import { watchResume } from "./resume/api";
 watchResume();
+// Core 2.2.0 (UI Tier 1): the session recap card after a game exits, and Jarvis's quiet word on launch and on
+// an achievement (session/index.ts, jarvis/ambient.ts). Both listen to existing events; no upstream file changes.
+import { watchSessionRecap } from "./session";
+import { watchJarvisAmbient } from "./jarvis/ambient";
+watchSessionRecap();
+watchJarvisAmbient();
