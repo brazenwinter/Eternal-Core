@@ -116,6 +116,8 @@ export interface EternalSettings {
   haUrl?: string;
   haShare?: Record<"playing" | "music" | "streaming" | "awake" | "controllers", boolean>;
   haAllow?: Record<"movie" | "sleep" | "launch", boolean>;
+  /** Core 2.0.0: entities the player controls from the Control Center's Entities widget (domain.object_id). */
+  haEntities?: { entity: string; label: string }[];
   /** Core 1.4.0, capture: the capture button on (press: screenshot, hold: clip), and where captures go ("" =
    *  Videos › Captures, beside Game Bar's). */
   captureButton?: boolean;
@@ -221,6 +223,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   haUrl: "",
   haShare: { playing: true, music: true, streaming: true, awake: true, controllers: true },
   haAllow: { movie: true, sleep: true, launch: true },
+  haEntities: [],
   captureButton: true,
   captureFolder: "",
   captureGameBarAsked: false,

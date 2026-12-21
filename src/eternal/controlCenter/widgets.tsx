@@ -15,6 +15,7 @@ import { CORE_WIDGET_TITLES, type CoreWidgetId } from "./ids";
 import { JarvisPage, JarvisPreview } from "./jarvis";
 import { PerformancePage, PerformancePreview } from "./performance";
 import { ToolsPage, ToolsPreview } from "./tools";
+import { EntitiesPage, EntitiesPreview } from "./entities"; // Core 2.0.0: Home Assistant entities
 import { MediaPreview, openMedia } from "./media";
 import { ControlWidgetPreview } from "../control/ControlWidget"; // Core 2.0.0
 import { openControlPage } from "../control/open";
@@ -35,6 +36,7 @@ export function CoreWidgetPreview({ id, active, priority, expand, leave, device 
     case "achievements": return <AchievementsWidget active={active} expand={() => leave(openAchievementsPage, false)} />;
     case "media": return <MediaPreview active={active} leave={leave} priority={priority} />;
     case "control": return <ControlWidgetPreview active={active} priority={priority} />;
+    case "entities": return <EntitiesPreview active={active} priority={priority} expand={expand} />;
   }
 }
 
@@ -68,6 +70,7 @@ export function CoreWidgetPage({ id, back, leave, device, priority, extended }: 
     case "achievements": return <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false)} /></WidgetSheet>;
     case "media": return <MediaOpener back={back} leave={leave} />;
     case "control": return <ControlOpener back={back} leave={leave} />;
+    case "entities": return <EntitiesPage back={back} priority={priority} />;
   }
 }
 

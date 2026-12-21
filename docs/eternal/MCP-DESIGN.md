@@ -553,3 +553,58 @@ Not compiled here: **no cargo/rustc/node on this box**. Types were checked by ha
 (e.g. `forge::forge_free(Vec<storage::Spare>)`, `control::control_profile_choose(String, String,
 Option<String>)`, `control::control_live() -> Vec<LivePad>`, `steam_install::begin(&AppHandle, &str,
 &str) -> &'static str`, `lgtv::open_firewall() -> Result<(), String>` on both Windows and elsewhere).
+
+## Core 2.0.0: Home Assistant entity control (added 21 Dec 2026)
+
+Requested, 20 Dec: "a way to control the lights and other entities from the launcher itself too". The
+`home_assistant.rs` bridge shares Core's own six entities out and answers `core_command` (sleep, launch).
+This adds the other direction: the player picks a few of *their own* Home Assistant entities, and the
+Control Center (and the MCP) call Home Assistant services on them.
+
+### Rust: `eternal/ha_control.rs` (new module, `home_assistant.rs` untouched)
+
+- `service(address, domain, service, entity?, data?) -> Outcome { changed }` — POSTs
+  `api/services/<domain>/<service>` with `{"entity_id": ...}` plus flat service data (`brightness`,
+  `transition`, ...). The token is `home_assistant::TOKEN` in the vault, the address `haUrl` from
+  Settings, the same pair the bridge uses. Validation before any network call: domain/service are
+  `[A-Za-z0-9_]{1,40}`, the entity id is `domain.object_id` (ASCII alnum, `_`, `.`; <= 80), service data
+  is a flat object of short scalars (<= 8 keys, <= 500 chars a string). Deliberately wider than
+  `home_assistant::publish`'s fixed ENTITIES list, because these are the player's own entities.
+- `entity_state(address, entity) -> EntityState { state, name? }` — GET `api/states/<entity>`, only
+  `state` and `friendly_name` come back, so the widget's switch knows whether to send turn_on or turn_off.
+- Both go through a private `base()`/`client()`/`refused()` copy (same rules/strings as the bridge) so
+  the upstream-maintained `home_assistant.rs` needs no edit.
+
+Commands on the `eternal` plugin (`mod.rs` `generate_handler!` + `build_support.rs` InlinedPlugin list):
+`ha_service(address, domain, service, entity?, data?)`, `ha_entity_state(address, entity)`. Both sit
+behind the same "address + token set in Settings › Home Assistant" rule as `ha_test` and friends; nothing
+runs until the player has set both.
+
+### UI (src/eternal/)
+
+- **Control Center › Entities widget** (`controlCenter/entities.tsx`, id `entities` in `ids.ts`, added to
+  `CORE_WIDGETS_2_0` so existing players get it once): up to six entities as switch buttons, state from
+  `ha_entity_state` (refreshed when the card becomes active), A flips one (`light`/`switch`/`fan`/... →
+  `turn_on`/`turn_off`, `script`/`scene` → `turn_on`), opened page (`EntitiesPage`) lists them as rows.
+  With nothing picked the card points at Settings.
+- **Settings › Home Assistant › Entities** (`system/rows.tsx`): **Add entity** (a `TextPrompt` flow
+  `core:ha-entity` in `SystemFlows.tsx`, entity id like `light.desk_lamp`), one toggle row per entity
+  (calls the same `ha_service`), **Remove an entity** (choices dropdown). Stored in
+  `settings.aster.eternal.haEntities: { entity, label }[]` (`system/haControl.ts`, `settings.ts`
+  default `[]`).
+- `system/haControl.ts`: `haToggle`, `haService`, `validHaEntity`, `haToggleServices`, `haEntities`,
+  `saveHaEntities`, `useHaControl` (last known states + busy + error).
+
+### MCP tools (47 total; 19 gated write tools)
+
+- `ha_status()` — read-only: `{ configured, address, token, listening, error }` (booleans, never the
+  token itself).
+- `ha_service(domain, service, entity?, data?)` — **in `WRITE_TOOLS`** (arming flag required). Calls the
+  same `ha_control::service` as the widget, with the address from `settings.aster.eternal.haUrl`; refuses
+  when Home Assistant isn't set up. Returns `{ ok: true, changed: <states changed> }`.
+
+`mcp_tools.rs` tests: `ha_service` added to the gated-must-say-arming-flag list, `ha_status` to the
+read-only list. `ha_control.rs` has unit tests for name/entity/service-data validation.
+
+Not compiled here: **no cargo/rustc/node on this box**. Checked by hand against the existing signatures
+(`vault::get`, `home_assistant::TOKEN`, `home_assistant::status()`, `store::AppState`, `trimmed_string`).

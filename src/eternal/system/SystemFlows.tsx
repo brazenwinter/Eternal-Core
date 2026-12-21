@@ -9,6 +9,7 @@ import { refreshBackups } from "./backup";
 import { HealthPage } from "./HealthPage";
 import { RestorePointsPage } from "./RestorePoints";
 import { testHomeAssistant } from "./homeAssistant";
+import { addHaEntity, validHaEntity } from "./haControl";
 
 /** A full path on a drive (D:\Backups) or a network share (\\serverv3\backups). */
 const fullPath = (text: string) => /^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(text.trim()) && !/(^|[\\/])\.\.([\\/]|$)/.test(text);
@@ -35,6 +36,17 @@ export function SystemFlow({ flow, onClose }: { flow: string; onClose: () => voi
       initial={eternalSettings().haUrl} onDone={(value) => {
         if (value === null) return onClose();
         void setEternal({ haUrl: value.trim().slice(0, 300) }).then(() => testHomeAssistant());
+        onClose();
+      }} />;
+  }
+  if (flow === "core:ha-entity") {
+    return <TextPrompt title={t("Add a Home Assistant entity")}
+      hint={t("Its entity id, like light.desk_lamp or script.bedtime. Find it in your Home Assistant under Developer tools › States.")}
+      initial="" maxLength={80} onDone={(value) => {
+        if (value === null) return onClose();
+        const entity = value.trim().toLowerCase();
+        if (!validHaEntity(entity)) { toast(t("That isn't an entity id. It looks like light.desk_lamp."), "warn"); return; }
+        void addHaEntity(entity).then(() => toast(t("Added {entity}", { entity }), "good")).catch((error) => toast(errorText(error), "warn"));
         onClose();
       }} />;
   }

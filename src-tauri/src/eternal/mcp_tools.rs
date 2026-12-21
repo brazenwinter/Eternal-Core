@@ -41,7 +41,11 @@
 //!   `control_profile_new(kind, name, base?)`, `control_show_all(enabled)` (shows controllers to every
 //!   program — security-ish), `control_live()` (keeps the pad loop reading for a few seconds);
 //! - Steam: `steam_install_begin(id, name?)` (starts a download of an owned game through Steam);
-//! - LG TV: `lgtv_open_firewall()` (opens Windows' firewall allow-list screen).
+//! - LG TV: `lgtv_open_firewall()` (opens Windows' firewall allow-list screen);
+//! - Home Assistant: `ha_service(domain, service, entity?, data?)` — calls one HA service on one of the
+//!   player's entities (a light on or off, a script, a scene) through `eternal::ha_control`, the same
+//!   function the Settings/Control Center switch calls. Gated: it reaches out to Home Assistant and
+//!   changes things in the house. Read-only sibling: `ha_status()` (address set, token set, listening).
 //! Still left out: `forge_install` (its request is built by the Browse screen; `forge_update` and
 //! `forge_install_framework` cover the rest), `forge_plugins` / `forge_swap` (need the whole plugin table or
 //! a clash rel from the UI), `forge_rom_choice`, `forge_legacy_import` (needs a legacy library the frontend
@@ -106,6 +110,7 @@ const WRITE_TOOLS: &[&str] = &[
     "control_live",
     "steam_install_begin",
     "lgtv_open_firewall",
+    "ha_service",
 ];
 
 /// Whether the player has armed the write tools (Settings › MCP › Allow changes, stored as
@@ -345,6 +350,12 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "ha_status",
+            "Whether Core's Home Assistant bridge is set up (an address and a token in Settings › Home Assistant) and whether it is listening for core_command. Never returns the token. Read-only.",
+            json!({}),
+            &[],
+        ),
         // ——— Core 2.0.0 (Mark II), writes — all require the arming flag (Settings › MCP › Allow changes) ———
         spec(
             "forge_set_enabled",
@@ -525,6 +536,17 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        spec(
+            "ha_service",
+            "CHANGES things in your home — requires the arming flag (Settings › MCP › Allow changes). Calls a Home Assistant service on one entity you own: light.turn_on / light.turn_off, switch.toggle, a script, a scene, media_player... POSTs to the address in Settings › Home Assistant with the ha-token in Core's vault. Returns how many states Home Assistant changed. Refused without an address and token.",
+            json!({
+                "domain": {"type": "string", "description": "Home Assistant domain: light, switch, script, scene, media_player, fan, climate... (letters, digits, underscore)."},
+                "service": {"type": "string", "description": "Service in that domain: turn_on, turn_off, toggle, ... (letters, digits, underscore)."},
+                "entity": {"type": "string", "description": "Optional entity id, domain.object_id, e.g. light.desk_lamp. Omit for a script or scene that needs none."},
+                "data": {"type": "object", "description": "Optional flat service data of short scalar values, e.g. {\"brightness\": 128, \"transition\": 2}."}
+            }),
+            &["domain", "service"],
+        ),
     ]
 }
 
@@ -568,6 +590,7 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "lgtv_status" => Ok(lgtv_status().await),
         "capture_status" => capture_status().await,
         "fps_status" => Ok(fps_status().await),
+        "ha_status" => Ok(ha_status(app)),
         "forge_set_enabled" => forge_set_enabled(app, &args).await,
         "forge_order" => forge_order(app, &args).await,
         "forge_profile" => forge_profile(app, &args).await,
@@ -586,6 +609,7 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "control_live" => control_live().await,
         "steam_install_begin" => steam_install_begin(app, &args).await,
         "lgtv_open_firewall" => lgtv_open_firewall().await,
+        "ha_service" => ha_service(app, &args).await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -1304,6 +1328,28 @@ async fn capture_status() -> Result<Value, String> {
     Ok(folder)
 }
 
+/// Read-only HA state: is the bridge set up (address in Settings, token in the vault) and listening.
+/// Never the token itself.
+fn ha_status(app: &AppHandle) -> Value {
+    let address = app
+        .try_state::<AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            let url = user.settings.aster.as_ref()?.get("eternal")?.get("haUrl")?.as_str()?.trim().to_owned();
+            Some(!url.is_empty())
+        })
+        .unwrap_or(false);
+    let token = super::vault::get(super::home_assistant::TOKEN).is_some();
+    let status = super::home_assistant::status();
+    json!({
+        "configured": address && token,
+        "address": address,
+        "token": token,
+        "listening": status.listening,
+        "error": status.error.as_deref().map(|text| clip(text, 200))
+    })
+}
+
 async fn fps_status() -> Value {
     let status = tauri::async_runtime::spawn_blocking(presentmon::status).await.unwrap_or_default();
     serde_json::to_value(status).unwrap_or(Value::Null)
@@ -1655,6 +1701,36 @@ async fn lgtv_open_firewall() -> Result<Value, String> {
     Ok(json!({"ok": true}))
 }
 
+/// Calls a Home Assistant service on one of the player's entities. The address is the one in Settings
+/// (`haUrl`), the token the one in the vault (`ha-token`); both must be set, as in the UI. Validation and
+/// the HTTP call live in `eternal::ha_control::service`, so an agent and a button on the Control Center do
+/// exactly the same thing.
+async fn ha_service(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let domain = trimmed_string(args, "domain", 40)?;
+    let service = trimmed_string(args, "service", 40)?;
+    let entity = match args.get("entity") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if text.trim().is_empty() => None,
+        Some(Value::String(text)) => Some(text.trim().to_string()),
+        _ => return Err("Invalid entity".into()),
+    };
+    let data = match args.get("data") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() => Some(value.clone()),
+        _ => return Err("Invalid data".into()),
+    };
+    let address = app
+        .try_state::<AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            Some(user.settings.aster.as_ref()?.get("eternal")?.get("haUrl")?.as_str()?.trim().to_owned())
+        })
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| "Home Assistant isn't set up: add its address and a token in Settings › Home Assistant".to_string())?;
+    let outcome = super::ha_control::service(&address, &domain, &service, entity.as_deref(), data).await?;
+    Ok(json!({"ok": true, "changed": outcome.changed}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1676,13 +1752,13 @@ mod tests {
         }
         for name in ["forge_set_enabled", "forge_order", "forge_profile", "forge_remove", "forge_update",
             "forge_free", "forge_check_updates", "control_set_mode", "control_profile_choose",
-            "control_show_all", "steam_install_begin", "lgtv_open_firewall"] {
+            "control_show_all", "steam_install_begin", "lgtv_open_firewall", "ha_service"] {
             assert!(gated.contains(name), "{} must be gated", name);
             let tool = tools.iter().find(|tool| tool.name == name).unwrap();
             assert!(tool.description.contains("arming flag"), "{} should say it needs the arming flag", name);
         }
         // The read-only tier is not gated.
-        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status"] {
+        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status", "ha_status"] {
             assert!(!gated.contains(name), "{} is read-only and should not be gated", name);
         }
     }
