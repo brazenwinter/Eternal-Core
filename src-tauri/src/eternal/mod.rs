@@ -95,6 +95,8 @@ pub mod voice;
 pub mod forge;
 // Core 2.0.0 (Mark II): Core Control, virtual Xbox pads mapped through per-game profiles.
 pub mod control;
+// Core 2.0.0: the Windows desktop from Core, and Core back on top (show_desktop / restore_core; the Tools widget).
+pub mod desktop;
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -362,6 +364,22 @@ async fn tool_open(app: AppHandle, tool: String) -> Result<(), String> {
 #[tauri::command]
 fn tools_installed(tools: Vec<String>) -> Vec<String> {
     tools.into_iter().take(16).filter(|tool| tools::installed(tool)).collect()
+}
+
+/// Core 2.0.0: puts the Windows desktop in front (Gaming Mode releases the screen; Desktop Mode minimises Core).
+/// Answers whether anything changed.
+#[tauri::command]
+async fn desktop_show(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || desktop::show(&app))
+        .await.map_err(|error| error.to_string())?
+}
+
+/// Core 2.0.0: brings Core back in front (Gaming Mode takes the screen again; Desktop Mode un-minimises and
+/// focuses the main window). Answers whether anything changed.
+#[tauri::command]
+async fn desktop_restore(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || desktop::restore(&app))
+        .await.map_err(|error| error.to_string())?
 }
 
 /// The Retro Games Club's picks, from its free API (read every 15 minutes at most, kept on disk).
@@ -1016,7 +1034,8 @@ pub fn init() -> TauriPlugin<Wry> {
             pip_glide, pip_duck,
             ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
             warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
-            mcp_status, mcp_set_enabled, mcp_set_allow_writes])
+            mcp_status, mcp_set_enabled, mcp_set_allow_writes,
+            desktop_show, desktop_restore])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
