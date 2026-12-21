@@ -26,6 +26,28 @@
 //! No new writes: Forge writes (install/update/remove/profile), Core Control writes (any `*_save`,
 //! `control_profile_choose`, `control_show_all`), `lgtv_firewall_open`, `warp_launcher_step_aside` and
 //! `steam_install_begin` are left out on purpose; see docs/eternal/MCP-DESIGN.md.
+//!
+//! Core 2.0.0 write tier, behind the arming flag (`settings.aster.eternal.mcpAllowWrites`, default off,
+//! Settings › MCP › Allow changes): every tool added here is gated by `writes_armed(app)` at the top of
+//! `call()` and refuses with a message saying where the switch is. Arming is checked before anything
+//! is parsed or read:
+//! - Forge: `forge_set_enabled(id, modId, enabled)`, `forge_order(id, order)`, `forge_profile(id, action,
+//!   name, newName?)` (switch/add/copy/rename/remove), `forge_next_profile(id)`, `forge_remove(id, modId)`,
+//!   `forge_update(id, modId)` (starts the download/install job), `forge_check_updates()` (asks each source;
+//!   read-only apart from the found-update counts Core keeps), `forge_free(items)` (to the Recycle Bin),
+//!   `forge_browse(id, query?, source?, page?)` and `forge_requirements(id, modId)` (read-only, network);
+//! - Core Control: `control_set_mode(id, mode)` (the same `eternal.controlGames` setting Settings writes),
+//!   `control_profile_choose(game, kind, profile|null)`, `control_game_profile(id, kind)`,
+//!   `control_profile_new(kind, name, base?)`, `control_show_all(enabled)` (shows controllers to every
+//!   program — security-ish), `control_live()` (keeps the pad loop reading for a few seconds);
+//! - Steam: `steam_install_begin(id, name?)` (starts a download of an owned game through Steam);
+//! - LG TV: `lgtv_open_firewall()` (opens Windows' firewall allow-list screen).
+//! Still left out: `forge_install` (its request is built by the Browse screen; `forge_update` and
+//! `forge_install_framework` cover the rest), `forge_plugins` / `forge_swap` (need the whole plugin table or
+//! a clash rel from the UI), `forge_rom_choice`, `forge_legacy_import` (needs a legacy library the frontend
+//! builds), `forge_nexus_open` / `forge_phone_start` (open windows / start a LAN server),
+//! `control_profile_save` (needs a full profile blob), `warp_launcher_step_aside` (UI-only), and the
+//! original arming group (`buy_on_steam`, `buy_at_shop`, `steam_activate_product`, `secret_set`).
 
 use std::collections::HashSet;
 
@@ -61,6 +83,49 @@ fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     schema.insert("properties".into(), properties);
     schema.insert("required".into(), json!(required));
     ToolSpec { name: name.to_string(), description: description.to_string(), input_schema: Value::Object(schema) }
+}
+
+/// The tools that change things (Forge writes, Core Control writes, Steam download, firewall screen,
+/// network lookups). Every one of them refuses while Settings › MCP › Allow changes is off.
+const WRITE_TOOLS: &[&str] = &[
+    "forge_set_enabled",
+    "forge_order",
+    "forge_profile",
+    "forge_next_profile",
+    "forge_remove",
+    "forge_update",
+    "forge_check_updates",
+    "forge_free",
+    "forge_browse",
+    "forge_requirements",
+    "control_set_mode",
+    "control_profile_choose",
+    "control_game_profile",
+    "control_profile_new",
+    "control_show_all",
+    "control_live",
+    "steam_install_begin",
+    "lgtv_open_firewall",
+];
+
+/// Whether the player has armed the write tools (Settings › MCP › Allow changes, stored as
+/// `settings.aster.eternal.mcpAllowWrites`). Read from AppState on every call, so the Settings switch
+/// takes effect at once. Off when the setting is absent, not a bool, or Core's state isn't up yet.
+fn writes_armed(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            let value = user.settings.aster.as_ref()?.get("eternal")?.get("mcpAllowWrites")?;
+            value.as_bool()
+        })
+        .unwrap_or(false)
+}
+
+/// The refusal every write tool returns while the arming flag is off.
+fn not_armed(name: &str) -> String {
+    format!(
+        "{name} changes things and MCP writes are off. Turn on Settings › MCP › Allow changes in Core, then try again. (While it is off, tools that change things refuse.)"
+    )
 }
 
 /// Every tool this module can run, in the order they are published.
@@ -280,11 +345,196 @@ pub fn list() -> Vec<ToolSpec> {
             json!({}),
             &[],
         ),
+        // ——— Core 2.0.0 (Mark II), writes — all require the arming flag (Settings › MCP › Allow changes) ———
+        spec(
+            "forge_set_enabled",
+            "CHANGES things — requires the arming flag (Settings › MCP › Allow changes). Turns one Forge mod on or off in the game's active profile. Refused while the game runs if the change has to wait for it to close (returns waiting=true). What it does: toggles one mod's enabled state, reversible with the opposite call.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "modId": {"type": "string", "description": "The mod's Forge id, as forge_mods reports it."},
+                "enabled": {"type": "boolean", "description": "true to turn the mod on, false to turn it off."}
+            }),
+            &["id", "modId", "enabled"],
+        ),
+        spec(
+            "forge_order",
+            "CHANGES things — requires the arming flag. Sets the Forge mod load order (the clash order: earlier wins). Pass every mod id in the new order; any mod not listed keeps its place after them.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "order": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 2000,
+                    "description": "Mod ids in the order they should load (first = lowest priority wins clashes)."
+                }
+            }),
+            &["id", "order"],
+        ),
+        spec(
+            "forge_profile",
+            "CHANGES things — requires the arming flag. Manages a Forge profile on a game. action=switch makes the named profile the active one; action=add creates an empty profile with newName and makes it active; action=copy copies profile name to newName and makes it active; action=rename renames profile name to newName; action=remove deletes profile name (never Modded or Vanilla).",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "action": {"type": "string", "enum": ["switch", "add", "copy", "rename", "remove"], "description": "What to do with the profile."},
+                "name": {"type": "string", "description": "The profile to switch to / copy from / rename / remove. For action=add this is the new profile's name."},
+                "newName": {"type": "string", "description": "For add, copy and rename: the new profile name (at most 40 characters)."}
+            }),
+            &["id", "action", "name"],
+        ),
+        spec(
+            "forge_next_profile",
+            "CHANGES things — requires the arming flag. Switches the game to the next Forge profile in the list (wraps around). Returns the profile that is now active.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "forge_remove",
+            "CHANGES things — requires the arming flag. Removes one mod from a game's Forge record: off everywhere, its staged files to the Recycle Bin. Refused while the game runs if the change has to wait for it to close (returns waiting=true).",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "modId": {"type": "string", "description": "The mod's Forge id, as forge_mods reports it."}
+            }),
+            &["id", "modId"],
+        ),
+        spec(
+            "forge_update",
+            "CHANGES things — requires the arming flag. Starts Forge's download and install of the pending update for one mod (the same job forge_mods shows as an update). Returns a job id; follow it with forge_jobs.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "modId": {"type": "string", "description": "The mod's Forge id, as forge_mods reports it."}
+            }),
+            &["id", "modId"],
+        ),
+        spec(
+            "forge_check_updates",
+            "CHANGES things only mildly — requires the arming flag. Asks each mod source (Nexus Mods, Thunderstore, GameBanana, GitHub) whether a mod has a newer version; the found-update counts it records stay in Forge's store. Read-only otherwise. May take a few seconds.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "forge_free",
+            "CHANGES things — requires the arming flag. Moves the chosen spare items from forge_storage to the Recycle Bin (off-mod files, old versions, save copies). Pass items exactly as forge_storage lists them: kind, path (and gameId/modId are matched too). Returns how many bytes were freed.",
+            json!({
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "description": "off-mod | old-version | save-copy, as forge_storage lists it."},
+                            "gameId": {"type": "string", "description": "The game id forge_storage lists for the item."},
+                            "modId": {"type": ["string", "null"], "description": "The mod id, when the item has one."},
+                            "label": {"type": "string", "description": "The item's label, as listed."},
+                            "path": {"type": "string", "description": "The item's path, as forge_storage lists it."}
+                        },
+                        "required": ["kind", "path"]
+                    },
+                    "description": "Items to free, from forge_storage's spare list."
+                }
+            }),
+            &["items"],
+        ),
+        spec(
+            "forge_browse",
+            "Searches Forge's mod sources (Nexus Mods, Thunderstore, GameBanana) for a game. Needs the arming flag because it makes network requests over the internet. Read-only: lists what is found, never installs.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "query": {"type": "string", "description": "What to search for."},
+                "source": {"type": "string", "description": "Optional: only this source (nexus, thunderstore, gamebanana)."},
+                "page": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Optional page number (default 1)."}
+            }),
+            &["id", "query"],
+        ),
+        spec(
+            "forge_requirements",
+            "Lists the mods a Forge mod needs at a source (Nexus Mods). Needs the arming flag because it makes a network request. Read-only: returns ids and names.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "modId": {"type": "integer", "minimum": 1, "description": "The source's mod id (for Nexus, its numeric id)."}
+            }),
+            &["id", "modId"],
+        ),
+        spec(
+            "control_set_mode",
+            "CHANGES things — requires the arming flag. Sets how Core Control treats a game's controllers: core (Core Control), steam (Steam Input) or direct (the game sees your controller). Writes settings.aster.eternal.controlGames, the same setting the Settings page writes.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "mode": {"type": "string", "enum": ["core", "steam", "direct"], "description": "core = Core Control, steam = Steam Input, direct = the game sees your controller."}
+            }),
+            &["id", "mode"],
+        ),
+        spec(
+            "control_profile_choose",
+            "CHANGES things — requires the arming flag. Chooses which Core Control profile a game uses for a kind of controller, as the Remap page's chips do. profile=null goes back to automatic (the game's own or the kind's default).",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "kind": {"type": "string", "description": "The controller kind (dualsense, xbox, steam, steam2026, pro3, arcade, n64, gamecube, wiimote, generic)."},
+                "profile": {"type": ["string", "null"], "description": "The profile id (control_profiles reports them), or null for automatic."}
+            }),
+            &["id", "kind"],
+        ),
+        spec(
+            "control_game_profile",
+            "CHANGES things — requires the arming flag. Makes (or returns) this game's own Core Control profile for a kind of controller, copied from what the game uses now. Switching to it is control_profile_choose.",
+            json!({
+                "id": {"type": "string", "description": "The game's library id."},
+                "kind": {"type": "string", "description": "The controller kind (dualsense, xbox, ...)."}
+            }),
+            &["id", "kind"],
+        ),
+        spec(
+            "control_profile_new",
+            "CHANGES things — requires the arming flag. Creates a new custom Core Control profile for a kind of controller, copied from base (a profile id) or the kind's default, and returns it.",
+            json!({
+                "kind": {"type": "string", "description": "The controller kind (dualsense, xbox, ...)."},
+                "name": {"type": "string", "description": "The new profile's name."},
+                "base": {"type": ["string", "null"], "description": "Optional profile id to copy; omit for the kind's default."}
+            }),
+            &["kind", "name"],
+        ),
+        spec(
+            "control_show_all",
+            "CHANGES things — requires the arming flag and is security-ish: true shows your controllers to every program (Core stops hiding them — no isolation until switched off); false goes back to hiding them while a Core Control game runs. Also flips the runtime switch immediately.",
+            json!({
+                "enabled": {"type": "boolean", "description": "true to show controllers to every program, false to hide them for Core Control games."}
+            }),
+            &["enabled"],
+        ),
+        spec(
+            "control_live",
+            "CHANGES state (mildly) — requires the arming flag. Returns the live pads Core Control sees and keeps the controller loop reading for a few seconds so the list is fresh. Read-only apart from that lease.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "steam_install_begin",
+            "CHANGES things — requires the arming flag. Asks Steam to install (download) a Steam game you own, through the same path the game page's Install button takes. Returns started/queued/needs_you/off/failed. The download runs in the background.",
+            json!({
+                "id": {"type": "string", "description": "The Steam game's library id (steam:<appid>)."},
+                "name": {"type": "string", "description": "Optional display name; defaults to the library name."}
+            }),
+            &["id"],
+        ),
+        spec(
+            "lgtv_open_firewall",
+            "CHANGES things — requires the arming flag. Opens Windows' screen for apps allowed through the firewall, so the LG TV can be paired. Does not add the rule itself.",
+            json!({}),
+            &[],
+        ),
     ]
 }
 
 /// Runs one tool by name. Unknown names are refused; arguments must be a JSON object (or absent).
 pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, String> {
+    // One gate for every tool that changes things: check the arming flag before looking at the
+    // arguments at all, so an unarmed call never reads or writes state, whatever its arguments look like.
+    if WRITE_TOOLS.contains(&name) && !writes_armed(app) {
+        return Err(not_armed(name));
+    }
     let args = if args.is_null() { json!({}) } else { args };
     if !args.is_object() {
         return Err("Arguments must be a JSON object".into());
@@ -318,6 +568,24 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "lgtv_status" => Ok(lgtv_status().await),
         "capture_status" => capture_status().await,
         "fps_status" => Ok(fps_status().await),
+        "forge_set_enabled" => forge_set_enabled(app, &args).await,
+        "forge_order" => forge_order(app, &args).await,
+        "forge_profile" => forge_profile(app, &args).await,
+        "forge_next_profile" => forge_next_profile(app, &args).await,
+        "forge_remove" => forge_remove(app, &args).await,
+        "forge_update" => forge_update(app, &args).await,
+        "forge_check_updates" => forge_check_updates().await,
+        "forge_free" => forge_free(&args).await,
+        "forge_browse" => forge_browse(app, &args).await,
+        "forge_requirements" => forge_requirements(app, &args).await,
+        "control_set_mode" => control_set_mode(app, &args).await,
+        "control_profile_choose" => control_profile_choose(app, &args).await,
+        "control_game_profile" => control_game_profile(app, &args).await,
+        "control_profile_new" => control_profile_new(&args).await,
+        "control_show_all" => control_show_all(app, &args).await,
+        "control_live" => control_live().await,
+        "steam_install_begin" => steam_install_begin(app, &args).await,
+        "lgtv_open_firewall" => lgtv_open_firewall().await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -1039,4 +1307,390 @@ async fn capture_status() -> Result<Value, String> {
 async fn fps_status() -> Value {
     let status = tauri::async_runtime::spawn_blocking(presentmon::status).await.unwrap_or_default();
     serde_json::to_value(status).unwrap_or(Value::Null)
+}
+
+// ——— Core 2.0.0 (Mark II): writes, all behind the arming flag ———
+//
+// `call()` checks `writes_armed(app)` for every name in `WRITE_TOOLS` before dispatching, so each
+// handler below can assume the flag is on. Handlers are small wrappers around the same public
+// functions the Tauri commands on the `eternal` plugin call (forge::forge_*, control::control_*),
+// with the same validation of ids and enums.
+
+fn trimmed_string(args: &Value, key: &str, max: usize) -> Result<String, String> {
+    let value = args
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("Missing or invalid {key}"))?;
+    if value.chars().count() > max || value.chars().any(char::is_control) {
+        return Err(format!("Invalid {key}"));
+    }
+    Ok(value.to_string())
+}
+
+/// The mod id argument for Forge's `forge_*` tools.
+fn mod_arg(args: &Value) -> Result<String, String> {
+    trimmed_string(args, "modId", MAX_ID)
+}
+
+/// Forge answers "waiting" among its notes when the change is queued because the game runs.
+fn forge_result(notes: Vec<String>) -> Value {
+    let waiting = notes.iter().any(|note| note == "waiting");
+    json!({"ok": true, "waiting": waiting, "notes": notes})
+}
+
+async fn forge_set_enabled(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let mod_id = mod_arg(args)?;
+    let enabled = args
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or("enabled must be true or false")?;
+    let game = forge_ref(app, &id)?;
+    let notes = forge::forge_set_enabled(game, mod_id, enabled).await?;
+    Ok(json!({"ok": true, "id": clip(&id, MAX_ID), "enabled": enabled, "waiting": notes.iter().any(|n| n == "waiting"), "notes": notes}))
+}
+
+async fn forge_order(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let order = match args.get("order") {
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= 2000 => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && value.len() <= MAX_ID && !value.chars().any(char::is_control))
+                    .map(str::to_string)
+            })
+            .collect::<Option<Vec<String>>>()
+            .ok_or("Invalid order")?,
+        _ => return Err("Missing or invalid order".into()),
+    };
+    let game = forge_ref(app, &id)?;
+    let notes = forge::forge_order(game, order).await?;
+    Ok(forge_result(notes))
+}
+
+async fn forge_profile(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let action = required_id(args, "action")?;
+    if !matches!(action.as_str(), "switch" | "add" | "copy" | "rename" | "remove") {
+        return Err("Unknown profile action".into());
+    }
+    let name = trimmed_string(args, "name", 120)?;
+    let new_name = match args.get("newName") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some({
+            let value = value.trim();
+            if value.chars().count() > 40 || value.chars().any(char::is_control) {
+                return Err("Invalid newName".into());
+            }
+            value.to_string()
+        }),
+        _ => None,
+    };
+    let game = forge_ref(app, &id)?;
+    let notes = forge::forge_profile(game, action.clone(), name, new_name).await?;
+    Ok(forge_result(notes))
+}
+
+async fn forge_next_profile(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = forge_ref(app, &id)?;
+    let profile = forge::forge_next_profile(game).await?;
+    Ok(json!({"ok": true, "profile": profile}))
+}
+
+async fn forge_remove(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let mod_id = mod_arg(args)?;
+    let game = forge_ref(app, &id)?;
+    let notes = forge::forge_remove(game, mod_id).await?;
+    Ok(forge_result(notes))
+}
+
+async fn forge_update(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let mod_id = mod_arg(args)?;
+    let game = forge_ref(app, &id)?;
+    let job = forge::forge_update(game, mod_id).await?;
+    Ok(json!({"ok": true, "job": job}))
+}
+
+async fn forge_check_updates() -> Result<Value, String> {
+    let found = forge::forge_check_updates().await;
+    let mut updates: Vec<Value> = found
+        .iter()
+        .map(|(game_id, count)| json!({"gameId": clip(game_id, MAX_ID), "updates": count}))
+        .collect();
+    updates.sort_by(|a, b| a["gameId"].as_str().cmp(&b["gameId"].as_str()));
+    Ok(json!({"updates": updates, "total": found.values().sum::<usize>()}))
+}
+
+async fn forge_free(args: &Value) -> Result<Value, String> {
+    let items = match args.get("items") {
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= 500 => items,
+        _ => return Err("Missing or invalid items".into()),
+    };
+    let mut spare = Vec::with_capacity(items.len());
+    for item in items {
+        let kind = item.get("kind").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty() && v.len() <= 32);
+        let path = item.get("path").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty() && v.len() <= 4096 && !v.chars().any(char::is_control));
+        let (Some(kind), Some(path)) = (kind, path) else { return Err("Each item needs kind and path".into()) };
+        let string_of = |key: &str| item.get(key).and_then(Value::as_str).map(|v| clip(v.trim(), MAX_ID));
+        spare.push(forge::storage::Spare {
+            kind: kind.to_string(),
+            game_id: string_of("gameId").unwrap_or_default(),
+            mod_id: item.get("modId").and_then(Value::as_str).map(|v| clip(v.trim(), MAX_ID)),
+            label: string_of("label").unwrap_or_default(),
+            bytes: item.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+            path: path.to_string(),
+        });
+    }
+    let freed = forge::forge_free(spare).await?;
+    Ok(json!({"ok": true, "freedBytes": freed}))
+}
+
+async fn forge_browse(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let query = trimmed_string(args, "query", 100)?;
+    let source = match args.get("source") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some({
+            let value = value.trim().to_ascii_lowercase();
+            if value.len() > 32 || value.chars().any(char::is_control) {
+                return Err("Invalid source".into());
+            }
+            value
+        }),
+        Some(Value::Null) | None => None,
+        Some(Value::String(_)) => None,
+        Some(_) => return Err("source must be a string".into()),
+    };
+    let page = match args.get("page") {
+        Some(Value::Number(value)) => value
+            .as_u64()
+            .map(|page| page.clamp(1, 100) as u32)
+            .ok_or("page must be a whole number")?,
+        Some(Value::Null) | None => 1,
+        Some(_) => return Err("page must be a whole number".into()),
+    };
+    let game = forge_ref(app, &id)?;
+    let answer = forge::forge_browse(game, query, source, Some(page)).await?;
+    let items: Vec<Value> = answer
+        .items
+        .iter()
+        .map(|listing| json!({
+            "source": clip(&listing.source, 32),
+            "id": clip(&listing.id, MAX_ID),
+            "name": clip(&listing.name, 200),
+            "author": clip(&listing.author, 120),
+            "summary": clip(&listing.summary, 400),
+            "version": clip(&listing.version, 60),
+            "downloads": listing.downloads,
+            "likes": listing.likes,
+            "category": listing.category.as_deref().map(|v| clip(v, 60)),
+            "page": listing.page.as_deref().map(|v| clip(v, 400)),
+            "domain": listing.domain.as_deref().map(|v| clip(v, 80)),
+            "size": listing.size,
+            "updated": listing.updated.as_deref().map(|v| clip(v, 40))
+        }))
+        .collect();
+    let sources: Vec<Value> = answer
+        .sources
+        .iter()
+        .map(|note| json!({
+            "id": clip(&note.id, 32),
+            "name": clip(&note.name, 60),
+            "ok": note.ok,
+            "note": note.note.as_deref().map(|v| clip(v, 200))
+        }))
+        .collect();
+    Ok(json!({"items": items, "total": items.len(), "sources": sources, "page": page}))
+}
+
+async fn forge_requirements(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let mod_id = args
+        .get("modId")
+        .and_then(Value::as_u64)
+        .filter(|mod_id| *mod_id > 0)
+        .ok_or("Missing or invalid modId")?;
+    let game = forge_ref(app, &id)?;
+    let requirements = forge::forge_requirements(game, mod_id).await?;
+    let rows: Vec<Value> = requirements
+        .iter()
+        .map(|(id, name)| json!({"id": id, "name": clip(name, 200)}))
+        .collect();
+    Ok(json!({"requirements": rows, "total": rows.len()}))
+}
+
+async fn control_set_mode(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let mode = required_id(args, "mode")?;
+    if !matches!(mode.as_str(), "core" | "steam" | "direct") {
+        return Err("mode must be core, steam or direct".into());
+    }
+    // The game must exist in the library, as control_game_mode requires.
+    find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let state = app.state::<AppState>();
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry("eternal".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let games = eternal.entry("controlGames".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        if mode == "core" {
+            // "core" is the default: no entry means Core Control, the same as the Settings page.
+            games.remove(&id);
+        } else {
+            games.insert(id.clone(), json!(mode));
+        }
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    Ok(json!({"ok": true, "id": clip(&id, MAX_ID), "mode": mode}))
+}
+
+fn control_kind(args: &Value) -> Result<String, String> {
+    let kind = trimmed_string(args, "kind", 32)?.to_ascii_lowercase();
+    if !control::model::KINDS.contains(&kind.as_str()) {
+        return Err("Unknown kind of controller".into());
+    }
+    Ok(kind)
+}
+
+async fn control_profile_choose(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let kind = control_kind(args)?;
+    let profile = match args.get("profile") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(trimmed_string(args, "profile", MAX_ID)?),
+        Some(Value::Null) | None => None,
+        Some(Value::String(_)) => None,
+        Some(_) => return Err("profile must be a string or null".into()),
+    };
+    control::control_profile_choose(id.clone(), kind.clone(), profile.clone()).await?;
+    Ok(json!({"ok": true, "id": clip(&id, MAX_ID), "kind": kind, "profile": profile}))
+}
+
+async fn control_game_profile(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    let kind = control_kind(args)?;
+    let profile = control::control_game_profile(game.id.clone(), game.name.clone(), kind).await?;
+    serde_json::to_value(&profile).map_err(|error| error.to_string())
+}
+
+async fn control_profile_new(args: &Value) -> Result<Value, String> {
+    let kind = control_kind(args)?;
+    let name = trimmed_string(args, "name", 80)?;
+    let base = match args.get("base") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(trimmed_string(args, "base", MAX_ID)?),
+        _ => None,
+    };
+    let profile = control::control_profile_new(kind, name, base).await?;
+    serde_json::to_value(&profile).map_err(|error| error.to_string())
+}
+
+async fn control_show_all(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let enabled = args
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or("enabled must be true or false")?;
+    // Persist the same Core setting the Settings page writes (so the controller loop and the next
+    // start see it), then flip the runtime switch now.
+    let state = app.state::<AppState>();
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry("eternal".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        eternal.insert("controlShowAll".to_string(), json!(enabled));
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    drop(user);
+    control::control_show_all(enabled).await;
+    Ok(json!({"ok": true, "showAll": enabled}))
+}
+
+async fn control_live() -> Result<Value, String> {
+    let pads = control::control_live().await;
+    let rows: Vec<Value> = pads
+        .iter()
+        .map(|pad| json!({
+            "key": clip(&pad.key, 80),
+            "player": pad.player,
+            "kind": clip(&pad.kind, 32),
+            "name": clip(&pad.name, 120),
+            "vendor": pad.vendor,
+            "product": pad.product
+        }))
+        .collect();
+    Ok(json!({"pads": rows, "total": rows.len()}))
+}
+
+async fn steam_install_begin(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let id = required_id(args, "id")?;
+    let game = find_game(app, &id).ok_or_else(|| "Game not found".to_string())?;
+    if game.source != "steam" {
+        return Err("Only Steam games can be installed with this tool".into());
+    }
+    let name = match args.get("name") {
+        Some(Value::String(value)) if !value.trim().is_empty() => clip(value.trim(), 120),
+        _ => clip(&game.name, 120),
+    };
+    let state = super::steam_install::begin(app, &id, &name);
+    Ok(json!({"ok": state == "started" || state == "queued", "state": state}))
+}
+
+async fn lgtv_open_firewall() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(lgtv::open_firewall)
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(json!({"ok": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every tool in `list()` is unique, and the gated names are exactly the ones that change things:
+    /// each gate entry is offered, no gate entry is repeated, and each write tool's description says
+    /// it needs the arming flag.
+    #[test]
+    fn list_and_gate_agree() {
+        let tools = list();
+        let mut seen = HashSet::new();
+        for tool in &tools {
+            assert!(seen.insert(tool.name.as_str()), "duplicate tool {}", tool.name);
+        }
+        let mut gated = HashSet::new();
+        for name in WRITE_TOOLS {
+            assert!(gated.insert(*name), "duplicate gate entry {}", name);
+            assert!(tools.iter().any(|tool| tool.name == *name), "gated tool {} is not offered", name);
+        }
+        for name in ["forge_set_enabled", "forge_order", "forge_profile", "forge_remove", "forge_update",
+            "forge_free", "forge_check_updates", "control_set_mode", "control_profile_choose",
+            "control_show_all", "steam_install_begin", "lgtv_open_firewall"] {
+            assert!(gated.contains(name), "{} must be gated", name);
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            assert!(tool.description.contains("arming flag"), "{} should say it needs the arming flag", name);
+        }
+        // The read-only tier is not gated.
+        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status"] {
+            assert!(!gated.contains(name), "{} is read-only and should not be gated", name);
+        }
+    }
+
+    #[test]
+    fn refusal_points_at_the_setting() {
+        let text = not_armed("forge_remove");
+        assert!(text.contains("Settings › MCP › Allow changes"));
+        assert!(text.contains("forge_remove"));
+    }
 }

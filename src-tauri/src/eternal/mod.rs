@@ -970,6 +970,13 @@ async fn mcp_set_enabled(app: AppHandle, enabled: bool) -> mcp::McpStatus {
     mcp::set_enabled(&app, enabled).await
 }
 
+/// Settings › MCP's arming flag: stores `settings.aster.eternal.mcpAllowWrites`. While it is off the
+/// MCP write tools refuse; the listener reads the setting on every call, so no restart is needed.
+#[tauri::command]
+async fn mcp_set_allow_writes(app: AppHandle, allowed: bool) -> mcp::McpStatus {
+    mcp::set_writes_allowed(&app, allowed).await
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::<Wry, ()>::new("eternal")
         .invoke_handler(tauri::generate_handler![hltb_lookup, steam_controller_state, steam_controller_start_steam,
@@ -1009,7 +1016,7 @@ pub fn init() -> TauriPlugin<Wry> {
             pip_glide, pip_duck,
             ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
             warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
-            mcp_status, mcp_set_enabled])
+            mcp_status, mcp_set_enabled, mcp_set_allow_writes])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)

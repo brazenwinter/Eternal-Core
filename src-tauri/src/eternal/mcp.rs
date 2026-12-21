@@ -12,6 +12,10 @@
 //!   startup and live through `mcp_set_enabled`; `mcp_status` reports its state, port, URL and token;
 //! - setting `ETERNAL_MCP=off` (or `0`) turns it off without touching code — a hard kill switch that
 //!   wins over the Settings switch.
+//! - Settings › MCP's arming flag: `settings.aster.eternal.mcpAllowWrites` (default off) lets the agent
+//!   call the tools that change things (Forge writes, Core Control writes). The listener reads it on
+//!   every call (`writes_allowed`), so flipping the switch in Settings takes effect at once; while it
+//!   is off those tools refuse with a message saying where the switch is.
 //!
 //! Start order matters: the eternal plugin's `.setup` hook runs before lib.rs's own `.setup`, where
 //! `paths::init` and `AppState::load` happen. So this module never calls `crate::paths::get()` — it
@@ -46,6 +50,8 @@ const STATE_POLL: Duration = Duration::from_millis(100);
 const STOP_POLL: Duration = Duration::from_millis(500);
 /// The settings key in `settings.aster.eternal` that turns the server off (Settings › MCP).
 const SETTING_OFF_KEY: (&str, &str) = ("eternal", "mcpEnabled");
+/// The settings key in `settings.aster.eternal` that arms the write tools (Settings › MCP).
+pub const SETTING_WRITES_KEY: (&str, &str) = ("eternal", "mcpAllowWrites");
 
 /// The token presented by the caller, and the port the listener took.
 struct Endpoint {
@@ -75,6 +81,8 @@ pub struct McpStatus {
     pub token: Option<String>,
     pub endpoint: Option<String>,
     pub env_off: bool,
+    /// Settings › MCP › Allow changes: the write tools refuse while this is off.
+    pub writes_allowed: bool,
 }
 
 /// The current state for Settings (the `mcp_status` command).
@@ -92,6 +100,7 @@ pub fn status(app: &AppHandle) -> McpStatus {
         token,
         endpoint,
         env_off: mcp_disabled(),
+        writes_allowed: writes_allowed(app),
     }
 }
 
@@ -123,6 +132,47 @@ fn set_enabled_setting(app: &AppHandle, enabled: bool) -> Result<(), String> {
         return Err(error);
     }
     Ok(())
+}
+
+/// `settings.aster.eternal.mcpAllowWrites`, false unless the player turned it on (Settings › MCP ›
+/// Allow changes). Read on every call, so the switch takes effect without a restart.
+pub fn writes_allowed(app: &AppHandle) -> bool {
+    app.try_state::<crate::store::AppState>()
+        .and_then(|state| {
+            let user = state.user.lock().ok()?;
+            let value = user.settings.aster.as_ref()?.get(SETTING_WRITES_KEY.0)?.get(SETTING_WRITES_KEY.1)?;
+            value.as_bool()
+        })
+        .unwrap_or(false)
+}
+
+/// Writes `settings.aster.eternal.mcpAllowWrites` into Core's settings (in memory and on disk), the
+/// way `set_enabled_setting` writes the switch. Leaves the setting alone when it already has that value.
+fn set_writes_allowed_setting(app: &AppHandle, allowed: bool) -> Result<(), String> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else { return Ok(()) };
+    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = user.settings.aster.clone();
+    {
+        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        let eternal = aster.entry(SETTING_WRITES_KEY.0).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+        if eternal.get(SETTING_WRITES_KEY.1).and_then(Value::as_bool) == Some(allowed) { return Ok(()); }
+        eternal.insert(SETTING_WRITES_KEY.1.into(), json!(allowed));
+    }
+    if let Err(error) = state.save_user_checked(&user) {
+        user.settings.aster = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Settings › MCP's arming flag: records whether the agent may call tools that change things
+/// (Settings › MCP › Allow changes). No listener change is needed: `writes_allowed` reads the
+/// setting on every call.
+pub async fn set_writes_allowed(app: &AppHandle, allowed: bool) -> McpStatus {
+    if let Err(error) = set_writes_allowed_setting(app, allowed) {
+        crate::log::warn(&format!("mcp: could not save Allow changes: {error}"));
+    }
+    status(app)
 }
 
 /// Settings › MCP's switch: records the choice and starts or stops the listener now. While
@@ -495,15 +545,17 @@ mod tests {
     #[test]
     fn status_has_the_fields_settings_reads() {
         let value = serde_json::to_value(super::McpStatus { enabled: true, listening: true, port: Some(61939),
-            url: Some("http://127.0.0.1:61939/mcp".into()), token: Some("t0ken".into()), endpoint: Some("mcp-endpoint.json".into()), env_off: false }).unwrap();
+            url: Some("http://127.0.0.1:61939/mcp".into()), token: Some("t0ken".into()), endpoint: Some("mcp-endpoint.json".into()), env_off: false, writes_allowed: true }).unwrap();
         assert_eq!(value["enabled"], true);
         assert_eq!(value["listening"], true);
         assert_eq!(value["port"], 61939);
         assert_eq!(value["url"], "http://127.0.0.1:61939/mcp");
         assert_eq!(value["token"], "t0ken");
         assert_eq!(value["envOff"], false);
+        assert_eq!(value["writesAllowed"], true);
         let off = serde_json::to_value(super::McpStatus::default()).unwrap();
         assert_eq!(off["listening"], false);
         assert_eq!(off["url"], serde_json::Value::Null);
+        assert_eq!(off["writesAllowed"], false);
     }
 }

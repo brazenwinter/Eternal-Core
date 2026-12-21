@@ -117,6 +117,7 @@ const SETTINGS: [label: string, category: SettingsCategory, row?: string, words?
   ["Core updates", "system", "aster-update", "update version"], ["Windows Update", "system", "windows-update"],
   ["MCP", "mcp", undefined, "mcp server ai assistants token endpoint loopback"], // Core 1.4.0 (Eternal): Settings › MCP
   ["Enable MCP server", "mcp", "core-mcp-enabled", "mcp server ai"],
+  ["Allow changes (MCP)", "mcp", "core-mcp-allow-writes", "mcp writes arming flag forge control"],
   ["Customization", "artwork", undefined, "artwork themes customize covers steamgriddb box art warp launch curtain soundbite"], ["Game themes", "gameThemes", undefined, "music themes"],
 ];
 

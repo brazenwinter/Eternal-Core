@@ -124,6 +124,10 @@ export interface EternalSettings {
   captureGameBarAsked?: boolean;
   /** Core 1.4.0 (Eternal), Settings › MCP: the MCP server for AI assistants on this PC. Off = not listening. */
   mcpEnabled?: boolean;
+  /** Core 2.0.0, Settings › MCP › Allow changes: lets the agent call the MCP tools that change things
+   *  (Forge writes, Core Control writes, Steam install, firewall screen). Off by default; the backend
+   *  reads it on every call, so the switch takes effect at once. */
+  mcpAllowWrites?: boolean;
   /** Core 2.0.0, Core Control: each game's choice ("core" Core Control, "steam" Steam Input, "direct" Game sees your
    *  controller); a game not listed uses Core Control unless Core falls back by itself (src-tauri/src/eternal/control). */
   controlGames?: Record<string, "core" | "steam" | "direct">;
@@ -221,6 +225,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   captureFolder: "",
   captureGameBarAsked: false,
   mcpEnabled: true,
+  mcpAllowWrites: false,
   controlGames: {},
   controlPlayers: [],
   controlShowAll: false,

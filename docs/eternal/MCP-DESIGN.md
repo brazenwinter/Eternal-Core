@@ -434,3 +434,122 @@ Not reachable from `eternal/mcp_tools.rs` without upstream-style edits or awkwar
 `control_live()` (mutates the controller lease — asking keeps the controller loop reading, so it was left out),
 anything that needs an `ipc::Channel`, and `forge_browse` / `forge_requirements` (network calls, left for a
 later online tier).
+
+## Core 2.0.0 write tier + the arming flag (added 21 Dec 2026)
+
+The write tools are now wired, behind an explicit **arming flag**. 28 read/action tools from the previous
+tier stay as they were; 18 new tools are added (46 total), and every one of the 18 refuses until the flag
+is on.
+
+### The flag: `settings.aster.eternal.mcpAllowWrites` (default off)
+
+**Chosen design.** A Core setting, `settings.aster.eternal.mcpAllowWrites`, default `false`, set from
+Settings › MCP › **Allow changes** (`src/eternal/mcp/rows.tsx`) and stored by
+`mcp_set_allow_writes` (new command on the `eternal` plugin; `mcp::set_writes_allowed` writes the setting
+with `save_user_checked`, the same way `mcpEnabled` is written). `mcp_status` (`McpStatus`) now also
+returns `writesAllowed: bool` so the page and any caller can see the state.
+
+**Why this and not the alternatives.**
+
+- *An env var (`ETERNAL_MCP_WRITES=on`)* is a restart to change and is invisible in the UI. The listener
+  kill switch `ETERNAL_MCP=off` is an env var because it is a break-glass; arming is something the player flips
+  when they want an agent to do a job, so it has to be a switch on the page. (An env var could be added later
+  as a second break-glass with no design change.)
+- *An arm/disarm command that lasts the session* drifts: after a restart the agent is silently unarmed, or
+  worse, armed with no UI showing it. A persisted setting is visible, survives a restart, and can be turned
+  off the moment the player wants it off.
+- *A persisted setting read on every call* gives the best of both: no listener restart (the flag is read
+  from `AppState` on each `tools/call`), no timer, and turning the switch off stops the next call dead.
+
+**How it is enforced.** One helper in `mcp_tools.rs`:
+
+```rust
+fn writes_armed(app: &AppHandle) -> bool   // reads settings.aster.eternal.mcpAllowWrites, false if absent
+```
+
+`call()` does, **before** parsing or dispatching anything:
+
+```rust
+if WRITE_TOOLS.contains(&name) && !writes_armed(app) {
+    return Err(not_armed(name));   // isError: true, says to turn on Settings › MCP › Allow changes
+}
+```
+
+`WRITE_TOOLS` is the single list of the 18 gated names; a test (`list_and_gate_agree`) fails if a write
+tool is added to `list()` but not to the list, or listed twice. The refusal is a normal MCP tool error
+(`isError: true`) with the text:
+
+> *name* changes things and MCP writes are off. Turn on Settings › MCP › Allow changes in Core, then try
+> again. (While it is off, tools that change things refuse.)
+
+**What is NOT gated:** the original 16 actions (`launch_game`, `close_game`, `mixer_set`, `mic_mute`,
+`power_sleep`, `custom_game_add/remove`, `app_add`, `art_set`, ...) stay as they are — they predate the
+flag and the original request did not ask to gate them. The flag covers the new 2.0 write/network tier.
+
+### New tools (all gated by `writes_armed`)
+
+| tool | what it does | calls |
+|---|---|---|
+| `forge_set_enabled` | turn one Forge mod on/off in the active profile | `forge::forge_set_enabled(GameRef, modId, enabled)` → `game::set_enabled` |
+| `forge_order` | set the mod load order (clash order) | `forge::forge_order(GameRef, order)` → `game::set_order` |
+| `forge_profile` | switch / add / copy / rename / remove a profile | `forge::forge_profile(GameRef, action, name, newName?)` → `game::profile` |
+| `forge_next_profile` | switch to the next profile (wraps) | `forge::forge_next_profile(GameRef)` → `game::next_profile` |
+| `forge_remove` | remove a mod; staged files to the Recycle Bin | `forge::forge_remove(GameRef, modId)` → `game::remove` |
+| `forge_update` | start Forge's update download/install for one mod | `forge::forge_update(GameRef, modId)` → `jobs::update_mod` (returns a job id; follow with `forge_jobs`) |
+| `forge_check_updates` | ask each source whether mods have newer versions | `forge::forge_check_updates()` → `jobs::check_updates` |
+| `forge_free` | move chosen spare items (off-mod files, old versions, save copies) to the Recycle Bin | `forge::forge_free(Vec<storage::Spare>)` → `storage::free` |
+| `forge_browse` | search Forge's mod sources (network) | `forge::forge_browse(GameRef, query, source?, page?)` → `sources::browse` |
+| `forge_requirements` | list a Nexus mod's requirements (network) | `forge::forge_requirements(GameRef, modId)` → `sources::nexus_requirements` |
+| `control_set_mode` | set a game's controller mode (core/steam/direct) | writes `settings.aster.eternal.controlGames` directly (the same setting the Settings page writes) |
+| `control_profile_choose` | choose which Control profile a game uses for a kind (or null = automatic) | `control::control_profile_choose(game, kind, profile?)` → `store::choose` |
+| `control_game_profile` | make/return the game's own Control profile for a kind | `control::control_game_profile(game, name, kind)` → `store::save` |
+| `control_profile_new` | create a custom Control profile (copied from base/default) | `control::control_profile_new(kind, name, base?)` → `store::create` |
+| `control_show_all` | show controllers to every program (security-ish) or hide them again | writes `eternal.controlShowAll`, then `control::control_show_all(on)` |
+| `control_live` | return live pads; keeps the pad loop reading a few seconds | `control::control_live()` |
+| `steam_install_begin` | start a Steam download of an owned game | `steam_install::begin(app, id, name)` |
+| `lgtv_open_firewall` | open Windows' firewall allow-list screen | `lgtv::open_firewall()` |
+
+Validation, as with the read tier: ids are `required_id` (trimmed, non-empty, ≤200 chars, no control
+characters); mod ids ≤200; profile names ≤120 and new names ≤40; `forge_order` ≤2000 ids; `forge_free`
+≤500 items each with `kind` + `path`, matched by `storage::free` against `space()`; `forge_browse` query
+≤100 and page 1..100; `control_*` kinds checked against `control::model::KINDS`; modes against
+`core|steam|direct`. Every handler checks the game exists in the library first (`find_game` / `forge_ref`).
+
+### What was skipped, and why
+
+- `forge_install` — its `jobs::Request` is built by the Browse screen (source ids, file ids, nxm keys,
+  checksums); exposing it would mean re-implementing that assembly. `forge_update` (an installed mod's
+  pending update) and `forge_browse` cover the real flows.
+- `forge_install_framework` — same reason: needs a curated framework id and the Browse flow around it.
+- `forge_plugins` / `forge_swap` — need the whole plugin table (or a clash `rel` from the UI) to be
+  meaningful; the UI owns them and a single mis-sent list could reorder a load order wholesale.
+- `forge_rom_choice`, `forge_legacy_import` — need UI-built structures (`legacy::LibraryGame` from the
+  legacy list screen); not useful to synthesize from a model.
+- `forge_nexus_open`, `forge_phone_start` — open a window / start a LAN server for the phone page (UI
+  side effects, not mutations of Core state).
+- `control_profile_save` — takes a full `Profile` blob (bindings, sticks, triggers, rumble...); a model
+  editing it blind is a footgun. `control_profile_new` + `control_profile_choose` cover the common case.
+- `warp_launcher_step_aside` — a UI-only "A while Warp is up" signal, no lasting effect.
+- The original arming group (`buy_on_steam`, `buy_at_shop`, `steam_activate_product`, `secret_set`) —
+  still not wired; these are money/secret writes and were never part of the 2.0 request.
+- `forge_job_cancel`, `forge_jobs_clear`, `forge_fomod_finish`, `forge_save_now`, `forge_save_restore`,
+  `forge_last_good`, `forge_offline_launch`, `forge_before_play`, `forge_session`, `forge_phone_stop`,
+  `forge_legacy_skip` — session/launch-lifecycle calls the launcher makes; not wired here.
+
+### Files touched by this tier
+
+- `src-tauri/src/eternal/mcp_tools.rs` — `WRITE_TOOLS`, `writes_armed`, `not_armed`, 18 specs, 18
+  dispatch arms, 18 handlers, a test (`list_and_gate_agree`).
+- `src-tauri/src/eternal/mcp.rs` — `McpStatus.writes_allowed`, `writes_allowed()`,
+  `set_writes_allowed()`, `SETTING_WRITES_KEY`; `status()` fills `writes_allowed`; test updated.
+- `src-tauri/src/eternal/mod.rs` — `mcp_set_allow_writes` command (+ `generate_handler!`).
+- `src-tauri/src/eternal/build_support.rs` — `mcp_set_allow_writes` in the InlinedPlugin list.
+- `src/eternal/mcp/rows.tsx` — `McpStatus.writesAllowed`, `setMcpAllowWrites`, the "Allow changes" toggle
+  with its warning detail.
+- `src/eternal/settings.ts` — `mcpAllowWrites?: boolean` (default `false`).
+- `src/eternal/search/sources.ts` — a settings-search entry for the toggle.
+
+Not compiled here: **no cargo/rustc/node on this box**. Types were checked by hand against the 2.0.0 tree
+(e.g. `forge::forge_free(Vec<storage::Spare>)`, `control::control_profile_choose(String, String,
+Option<String>)`, `control::control_live() -> Vec<LivePad>`, `steam_install::begin(&AppHandle, &str,
+&str) -> &'static str`, `lgtv::open_firewall() -> Result<(), String>` on both Windows and elsewhere).

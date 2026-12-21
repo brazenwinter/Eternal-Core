@@ -5,6 +5,11 @@
 //
 // The switch stores `settings.aster.eternal.mcpEnabled` and tells the backend to start or stop the
 // listener now (mcp_set_enabled); mcp_status reports whether it listens, its port, URL and token.
+//
+// The second switch, "Allow changes" (`settings.aster.eternal.mcpAllowWrites`, default off), arms the
+// write tools (Forge writes, Core Control writes, Steam install, firewall screen). Off, every one of
+// them refuses with a message pointing here. mcp_set_allow_writes stores it; the backend reads the
+// setting on every call, so flipping it takes effect at once with no restart.
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { isTauri } from "../../api";
@@ -22,6 +27,8 @@ export type McpStatus = {
   token: string | null;
   endpoint: string | null;
   envOff: boolean;
+  /** Settings › MCP › Allow changes: write tools refuse while this is false. */
+  writesAllowed: boolean;
 };
 
 /** The status Settings shows and whether the token is revealed (it stays masked until asked for). */
@@ -37,6 +44,14 @@ export async function refreshMcpStatus() {
 export async function setMcpEnabled(enabled: boolean) {
   await setEternal({ mcpEnabled: enabled });
   try { useMcp.setState({ status: await core<McpStatus>("mcp_set_enabled", { enabled }) }); }
+  catch (error) { toast(errorText(error), "warn"); void refreshMcpStatus(); }
+}
+
+/** The arming flag: lets the agent call the tools that change things. Stored in Core's settings; the
+ *  backend reads it on every call, so no restart is needed. */
+export async function setMcpAllowWrites(allowed: boolean) {
+  await setEternal({ mcpAllowWrites: allowed });
+  try { useMcp.setState({ status: await core<McpStatus>("mcp_set_allow_writes", { allowed }) }); }
   catch (error) { toast(errorText(error), "warn"); void refreshMcpStatus(); }
 }
 
@@ -97,6 +112,10 @@ export function mcpRows(): McpRow[] {
   rows.push(
     { kind: "button", id: "core-mcp-status", label: t("Status"), value: <StatusValue />,
       detail: t("Only this PC can connect (127.0.0.1). A change takes effect at once."), run: () => void refreshMcpStatus() },
+    { kind: "toggle", id: "core-mcp-allow-writes", label: t("Allow changes"),
+      detail: t("Lets the agent call the tools that change things: Forge mods (turn on/off, order, profiles, updates, remove, free space), Core Control (mode, profiles, show controllers to every program), starting a Steam download and opening the firewall screen. Off by default: while it is off every one of them refuses. Takes effect at once; there is no restart and no timer."),
+      value: prefs.mcpAllowWrites,
+      set: (mcpAllowWrites) => void setMcpAllowWrites(mcpAllowWrites).catch((error) => toast(errorText(error), "warn")) },
     { kind: "button", id: "core-mcp-endpoint", label: t("Endpoint"), value: <EndpointValue />,
       detail: url ? t("POST JSON-RPC 2.0 here with the token. GET /health answers without it. Press to copy.") : undefined,
       run: () => { if (url) void copyText(url); } },
