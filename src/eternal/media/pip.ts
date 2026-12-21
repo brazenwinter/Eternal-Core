@@ -16,6 +16,14 @@
 // 2.0.0 (T15Pip): the state carries the picture's shape and the video's own volume, and the Player card holds an
 // empty slot with the attribute data-core-pip-dock where the video sits while the Control Center is open (the
 // window glides onto it, pipPlayer.ts; size it with --core-pip-aspect).
+//
+// 2.1.0 (T20Pip): the slot works inside the Control Center's own window over a game too (pipPlayer.ts looks for
+// [data-core-pip-dock] there as well; keep the attribute on the element that takes the video's box). The state also
+// carries a clean title ("The Simpsons · S1 E1", never the file name), a detail line ("Stremio · 1080p"), the corner
+// and size as values (for the card's "Top right" / "Medium"), and whether the big view is up. Two more commands:
+//        "big"   grow to about 85% of the screen with its controls, or shrink back (View + Menu does the same)
+//        "full"  back to full screen in Core at the same second
+//        "next"  the series' next episode, now (when hasNext)
 import { useEffect, useState } from "react";
 
 export type PipState = {
@@ -29,8 +37,28 @@ export type PipState = {
   aspect?: number;
   /** 2.0.0: the video's own volume, 0 to 100. */
   volume?: number;
+  /** 2.1.0: where it sits and how big, as values the card shows ("Top right", "Medium": pipCornerName, pipSizeName). */
+  corner?: PipCorner;
+  size?: PipSize;
+  /** 2.1.0: a second line, such as "Stremio · 1080p". */
+  detail?: string;
+  /** 2.1.0: the big view is up. */
+  big?: boolean;
+  /** 2.1.0: the same line as `detail`, under the name build/2.1-cc's Player card reads. */
+  source?: string;
+  /** 2.1.0: a series in Streaming has a next episode (the "next" command plays it now), and what it is. */
+  hasNext?: boolean;
+  upNext?: { title: string; detail?: string; art?: string }[];
 };
-export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close";
+export type PipCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type PipSize = "small" | "medium" | "large";
+export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close" | "big" | "full" | "next";
+
+const CORNER_NAMES: Record<PipCorner, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
+const SIZE_NAMES: Record<PipSize, string> = { small: "Small", medium: "Medium", large: "Large" };
+/** 2.1.0: "Top right" (English; pass it through t() where it's shown). */
+export const pipCornerName = (corner: PipCorner | undefined) => CORNER_NAMES[corner ?? "bottom-right"];
+export const pipSizeName = (size: PipSize | undefined) => SIZE_NAMES[size ?? "medium"];
 
 export const PIP_STATE_EVENT = "core:pip-state";
 export const PIP_COMMAND_EVENT = "core:pip-command";

@@ -16,8 +16,9 @@ const save = (change: Partial<GamePrefs>) => void setGamePrefs(change).catch((er
 
 export function gameLibraryRows(): Row[] {
   return [{
-    kind: "toggle", id: "core-skip-launchers", label: t("Skip launchers when possible"),
-    detail: t("Goes straight to the game wherever its launcher is only a menu, by the launcher's own switch or the game's own program. EA, Ubisoft, Rockstar, Battle.net and anti-cheat launchers stay."),
+    // 2.1.0 (2.0.0 tour): one switch for every game; the launchers that can't be skipped stay hidden under Warp.
+    kind: "toggle", id: "core-skip-launchers", label: t("Skip launchers before the game starts (when possible)"),
+    detail: t("Goes straight to the game wherever its launcher is only a menu. The ones a game needs (EA, Ubisoft, Rockstar, Battle.net, anti-cheat) still open, out of sight under Warp until the game appears."),
     value: gamePref("skipLaunchers"), set: (skipLaunchers) => save({ skipLaunchers }),
   }];
 }
@@ -34,7 +35,7 @@ export function syncBoxArtRegion() {
 export function gameEmulationRows(): Row[] {
   return [
     { kind: "group", label: t("Box art") },
-    { kind: "button", id: "core-boxart-style", label: t("Box art"), detail: t("Clean art needs your SteamGridDB key (Settings › Artwork). Without it, Core crops the box scan."),
+    { kind: "button", id: "core-boxart-style", label: t("Box art"), detail: t("Clean art needs your SteamGridDB key (Settings › Artwork). Without it, each game shows its whole box, with its own banner."),
       run: () => {}, choices: { selected: gamePref("boxArtStyle"), options: STYLES.map(([id, label]) => ({ id, label: t(label) })),
         choose: (value) => save({ boxArtStyle: value === "scan" ? "scan" : "clean" }) } },
     { kind: "button", id: "core-boxart-region", label: t("Box art region"), detail: t("One region for every box. New covers arrive with the next library scan."),

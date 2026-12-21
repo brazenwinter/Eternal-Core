@@ -6,6 +6,15 @@
 // a per-console template; its own banner is already at its top. Tiles are portrait; Settings' square shape is left
 // alone. Settings › Emulation › Box art goes back to the scans as they are. Components/Cover.tsx calls useCoreBoxArt
 // with one line; emulationCovers.ts asks coreBoxPortrait() for the tile shape.
+//
+// Core 2.1.0 (2.0.0 tour: "Core box art still horrible"). Without a SteamGridDB key every tile was a box scan forced into
+// a portrait tile: Super Nintendo and Nintendo 64 boxes (landscape in North America) lost both sides, and a guessed
+// bottom strip cut into the art. Now:
+// - Clean art (SteamGridDB, your key): portrait, and the console banner on top only where Core found the banner's edge
+//   in an official scan for certain (boxart.rs `banner_rows`); otherwise the clean art alone. No banner is ever cropped
+//   from the game's own scan any more.
+// - No key, or no clean art: the free libretro box library's front box for your region (Rust picks it), whole and
+//   uncut, in the console's own box shape, with its real banner. Without one, the catalog's scan, also whole.
 import { useEffect, type ReactNode } from "react";
 import { create } from "zustand";
 import { isTauri, toSrc } from "../../api";
@@ -16,7 +25,7 @@ import { useCoreMarks } from "../shell/marks";
 import { gamePref } from "./prefs";
 import "./boxArt.css";
 
-const KEY = "core.boxart.clean.v1";
+const KEY = "core.boxart.clean.v2"; // 2.1.0: v2 asks again for every miss (libretro boxes need no key)
 const MISS_MS = 24 * 3600 * 1000;
 type Saved = Record<string, { url: string; at: number }>;
 
@@ -71,32 +80,19 @@ async function work() {
   working = false;
 }
 
-/** Option 2 is on (and Aster mode is off): the tile shape for every console is portrait. */
+/** Option 2 is on (and Aster mode is off) with clean art to show: the tile shape for every console is portrait.
+ * 2.1.0: only with a SteamGridDB key; without one the tiles are whole boxes, in each console's own box shape. */
 export function coreBoxPortrait(): boolean {
-  const aster = useStore.getState().settings?.aster;
-  return !aster?.eternal?.asterMode && gamePref("boxArtStyle") === "clean";
+  const settings = useStore.getState().settings;
+  return !settings?.aster?.eternal?.asterMode && gamePref("boxArtStyle") === "clean" && !!settings?.steamgriddbKey?.trim();
 }
 
-/** Bottom strip of each console's North American box (share of its height): the rating box and the seals. */
-const BOTTOM: Record<string, number> = {
-  snes: .085, n64: .1, gc: .11, wii: .12, wiiu: .12, switch: .1, nes: .08, gb: .08, gbc: .08, gba: .09, nds: .1, "3ds": .1,
-  ps1: .09, ps2: .12, ps3: .1, psp: .1, vita: .1, xbox: .1, xbox360: .1, saturn: .09, dreamcast: .09,
-};
+/** A libretro front box (a whole scan) rather than clean art. */
+const isBox = (url: string) => url.startsWith("https://thumbnails.libretro.com/");
 
-// Core 2.0.0 (1.4.0 tour): the real console banner. 1.4.0 drew its own banners, and Vonn: "It should be that same
-// official console indicator at the top not a recreation." Core now crops each console's banner once, per box art
-// region, from the official front box scan of one well-known title (src-tauri/src/eternal/boxart.rs, cached as a PNG),
-// and lays it over the clean art. Until a console's strip is ready, or for a console Core has no source title for, the
-// strip is cropped from the game's own scan instead. A tile still showing its scan needs none: its own banner is there.
-
-/** How much of each console's North American box the banner strip takes, and the box's width to height (fallback crop). */
-const STRIP: Record<string, { strip: number; aspect: number }> = {
-  snes: { strip: .105, aspect: 1.42 }, n64: { strip: .125, aspect: 1.42 }, gc: { strip: .095, aspect: .71 }, wii: { strip: .1, aspect: .71 },
-  wiiu: { strip: .1, aspect: .71 }, switch: { strip: .085, aspect: .62 }, nds: { strip: .095, aspect: .88 }, "3ds": { strip: .095, aspect: .88 },
-  gba: { strip: .1, aspect: .97 }, ps2: { strip: .115, aspect: .71 }, ps3: { strip: .09, aspect: .79 }, psp: { strip: .1, aspect: .57 },
-  vita: { strip: .1, aspect: .78 }, xbox: { strip: .1, aspect: .71 }, xbox360: { strip: .1, aspect: .71 }, saturn: { strip: .1, aspect: .6 },
-  "mega-drive": { strip: .12, aspect: .73 }, "master-system": { strip: .12, aspect: .73 },
-};
+// Core 2.0.0 (1.4.0 tour): the real console banner, cropped once per console and box art region from an official front
+// box scan (src-tauri/src/eternal/boxart.rs, cached as a PNG) and laid over the clean art. 2.1.0: only strips whose edge
+// Core found for certain exist; a console without one shows the clean art alone.
 
 const useBanners = create<{ ready: Record<string, string> }>(() => ({ ready: {} }));
 let bannersAsked = false;
@@ -118,13 +114,6 @@ function ConsoleBanner({ src }: { src: string }) {
   return <img className="core-box-banner" src={src} alt="" aria-hidden="true" decoding="async" draggable={false} />;
 }
 
-/** The fallback: the top strip of the game's own scan, at the tile's width. */
-function ScanBanner({ scan, strip, aspect }: { scan: string; strip: number; aspect: number }) {
-  return <span className="core-box-banner is-crop" aria-hidden="true" style={{ aspectRatio: String(aspect / strip) }}>
-    <img src={scan} alt="" decoding="async" draggable={false} />
-  </span>;
-}
-
 export type CoreBoxArt = { mode?: "clean" | "scan"; sources: (art: string[]) => string[]; banner: ReactNode; style?: Record<string, string | number> };
 const OFF: CoreBoxArt = { sources: (art) => art, banner: null };
 
@@ -139,14 +128,10 @@ export function useCoreBoxArt(game: Game, enabled: boolean): CoreBoxArt {
   const real = useBanners((state) => on ? state.ready[platform] : undefined);
   useEffect(() => { if (on && isTauri) { request(key, game.name, platform); askBanners(); } }, [on, key]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!on) return OFF;
-  const bottom = BOTTOM[platform] ?? .08;
-  const crop = STRIP[platform];
-  const scan = game.art.cover.find((src) => src && src !== found);
-  const banner = !found ? null : real ? <ConsoleBanner src={real} /> : crop && scan ? <ScanBanner scan={toSrc(scan)} strip={crop.strip} aspect={crop.aspect} /> : null;
+  const cleanArt = !!found && !isBox(found);
   return {
-    mode: found ? "clean" : "scan",
+    mode: cleanArt ? "clean" : "scan",
     sources: (art) => found ? [found, ...art.filter((src) => src !== found)] : art,
-    banner,
-    style: found ? undefined : { "--core-box-bottom": bottom },
+    banner: cleanArt && real ? <ConsoleBanner src={real} /> : null,
   };
 }

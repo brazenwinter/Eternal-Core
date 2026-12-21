@@ -15,6 +15,11 @@
 // ("Launcher needs you"). Closing, the black cover is solid from its first frame and Core comes in front only once
 // it has painted, so Home never flashes. The loading line sits just under the logo's real box, above it.
 // build/2.0-media's picture-in-picture Warp plugs in at WARP_PIP_HOOK below.
+//
+// 2.1.0 (Vonn's 2.0.0 tour video, board T20Warp): Warp stays above a launcher until the game has drawn, and never hands
+// itself over to one: the step reads "Starting <launcher>", then "Launcher needs you" when it asks for something; A
+// shows the launcher over Warp and B hides it again (Rust's warp_launchers.rs). Closing from the Control Center, the
+// black cover comes up before the panel closes (beginWarpClose), so Home never shows between them.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "../../api";
@@ -49,7 +54,7 @@ function stepWords(message: string | undefined, elapsed: number): string {
  *  below). Set it once at start-up; Warp then renders it inside the launch screen with the launch's phase. */
 export const WARP_PIP_HOOK: { render: ((props: { phase: string; handoff: boolean }) => ReactNode) | null } = { render: null };
 
-type LauncherState = { covering?: string | null; steppedAside?: string | null };
+type LauncherState = { covering?: string | null; needsYou?: boolean; shown?: boolean };
 
 /** The launcher Warp covers now (or stepped aside for), asked of Rust twice a second while Warp loads. */
 function useWarpLauncher(on: boolean) {
@@ -114,21 +119,24 @@ export function CoreWarpLaunch({ phase, message }: { phase: string; message?: st
   }, [on, handoff]);
 
   const launcher = useWarpLauncher(on && !handoff);
-  const covering = !handoff && !!launcher.covering;
-  const asked = !handoff && !launcher.covering && !!launcher.steppedAside;
-  // A on Warp while it covers a launcher: let the launcher through ("Launcher needs you").
+  const covering = !handoff && !!launcher.covering && !launcher.shown;
+  const shown = !handoff && !!launcher.covering && !!launcher.shown;
+  // 2.1.0: A on Warp while it covers a launcher shows it over Warp; B while it's shown puts it back under.
   useInput((action, repeat) => {
-    if (action !== "a" || repeat) return false;
-    void core("warp_launcher_step_aside").catch(() => {});
-    return "silent";
-  }, Layer.update + 30, on && covering);
+    if (repeat) return false;
+    if (action === "a" && covering) { void core("warp_launcher_step_aside").catch(() => {}); return "silent"; }
+    if (action === "b" && shown) { void core("warp_launcher_hide").catch(() => {}); return "silent"; }
+    return false;
+  }, Layer.update + 30, on && (covering || shown));
   const logo = useLogoBox(root, on, Math.floor(elapsed / 500));
 
   if (!on) return <div ref={root} hidden />;
   // The line creeps toward the end while the game loads (it never claims to know how long), then fills.
   const fill = handoff ? 100 : Math.min(92, 92 * (1 - Math.exp(-elapsed / 3200)) + (message ? 6 : 0));
   const notice = phase === "error" || phase === "timeout";
-  const words = asked ? t("Launcher needs you").toLocaleUpperCase() : stepWords(message, elapsed);
+  const words = (covering || shown) && launcher.needsYou ? t("Launcher needs you").toLocaleUpperCase()
+    : covering && launcher.covering ? t("Starting {launcher}", { launcher: launcher.covering }).toLocaleUpperCase()
+    : stepWords(message, elapsed);
   const placed = logo ? { "--core-warp-x": `${logo.x}px`, "--core-warp-y": `${logo.y}px` } as CSSProperties : undefined;
   return <>
     <div ref={root} className="core-warp-launch" data-handoff={handoff || undefined} aria-hidden="true">
@@ -140,14 +148,37 @@ export function CoreWarpLaunch({ phase, message }: { phase: string; message?: st
     {!notice && <div className={`core-warp-launch-ui${logo ? " is-placed" : ""}`} data-handoff={handoff || undefined} style={placed}>
       <div className="core-warp-line"><b style={{ width: `${fill}%` }} /></div>
       <div className="core-warp-step" key={words} role="status">{words}</div>
-      {covering && <div className="core-warp-ask"><Glyph b="a" />{t("Launcher needs you")}</div>}
+      {covering && <div className="core-warp-ask" key="show"><Glyph b="a" />{t("Show the launcher")}</div>}
+      {shown && <div className="core-warp-ask" key="hide"><Glyph b="b" />{t("Hide the launcher")}</div>}
     </div>}
   </>;
 }
 
 // ---- Close -----------------------------------------------------------------------------------------------------
 
-type Closing = { id: string; started: number; stage: "cover" | "return" | "gone"; to?: { x: number; y: number; scale: number } };
+type Closing = { id: string; started: number; stage: "cover" | "return" | "gone"; to?: { x: number; y: number; scale: number };
+  /** 2.1.0: the game has been seen in the store's closing list (an early cover waits for it before it can lift). */
+  seen?: boolean };
+
+/** 2.1.0: a close asked for before the store hears of it (the Control Center's Close game, beginWarpClose). */
+const early = new EventTarget();
+const EARLY_EVENT = "begin";
+/** How long an early cover waits for the close to start before it lifts by itself. */
+const EARLY_WAIT_MS = 4000;
+
+/** Core 2.1.0 (Vonn's 2.0.0 tour: "Warp on close flashes the home ui"): from the Control Center, Close game first
+ *  closed the panel (Home showed) and only then closed the game. Call this before the panel closes: Warp's black
+ *  cover comes up at once, and the close that follows plays under it. A real game only, and only with Warp on. */
+export function beginWarpClose(id: string) {
+  if (!warpOn() || !isRealGame(gameById(id))) return;
+  early.dispatchEvent(new CustomEvent(EARLY_EVENT, { detail: { id, cancel: false } }));
+}
+
+/** 2.1.0: takes an early cover down again when the close didn't happen after all (build/2.1-resume: a game suspended
+ *  instead of closed). */
+export function cancelWarpClose(id: string) {
+  early.dispatchEvent(new CustomEvent(EARLY_EVENT, { detail: { id, cancel: true } }));
+}
 
 /** Runs `then` once the next frame has been drawn (or after 150 ms if the page isn't drawing, as when hidden). */
 function afterPaint(then: () => void) {
@@ -167,17 +198,33 @@ export function CoreWarpClose() {
 
   useEffect(() => {
     const seen = new Set(useStore.getState().closing);
-    return useStore.subscribe((state, previous) => {
+    const cover = (id: string, inStore: boolean) => {
+      const now = current.current;
+      if (now) {
+        // The close the early cover was waiting for has started: it now lifts when the game has gone.
+        if (now.id === id && inStore && !now.seen) setClosing({ ...now, seen: true });
+        return;
+      }
+      if (!warpOn() || !isRealGame(gameById(id))) return;
+      setClosing({ id, started: performance.now(), stage: "cover", seen: inStore });
+      // Core comes in front of the game, so whatever it shows while it quits stays behind the cover. 2.0.0: only
+      // once the black cover has painted (two frames), so Home never shows first.
+      if (isTauri) afterPaint(() => void import("@tauri-apps/api/core").then(({ invoke }) => invoke("guide_show_main")).catch(() => {}));
+    };
+    const begin = (event: Event) => {
+      const { id, cancel } = (event as CustomEvent<{ id: string; cancel: boolean }>).detail;
+      if (!cancel) { cover(id, useStore.getState().closing.includes(id)); return; }
+      setClosing((now) => now && now.id === id && now.stage === "cover" ? { ...now, stage: "return" } : now);
+    };
+    early.addEventListener(EARLY_EVENT, begin);
+    const stop = useStore.subscribe((state, previous) => {
       if (state.closing === previous.closing) return;
       const added = state.closing.find((id) => !seen.has(id));
       state.closing.forEach((id) => seen.add(id));
       for (const id of [...seen]) if (!state.closing.includes(id)) seen.delete(id);
-      if (!added || current.current || !warpOn() || !isRealGame(gameById(added))) return;
-      setClosing({ id: added, started: performance.now(), stage: "cover" });
-      // Core comes in front of the game, so whatever it shows while it quits stays behind the cover. 2.0.0: only
-      // once the black cover has painted (two frames), so Home never shows first.
-      if (isTauri) afterPaint(() => void import("@tauri-apps/api/core").then(({ invoke }) => invoke("guide_show_main")).catch(() => {}));
+      if (added) cover(added, true);
     });
+    return () => { early.removeEventListener(EARLY_EVENT, begin); stop(); };
   }, []);
 
   // The game has gone (or the close failed): the logo goes back to its tile and the cover lifts.
@@ -187,6 +234,8 @@ export function CoreWarpClose() {
     const check = () => {
       const state = useStore.getState();
       if (state.closing.includes(closing.id)) return;
+      // 2.1.0: an early cover (beginWarpClose) stays until the close has started, or lifts if it never does.
+      if (!closing.seen && performance.now() - closing.started < EARLY_WAIT_MS) return;
       const left = performance.now() - closing.started;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -201,9 +250,10 @@ export function CoreWarpClose() {
     };
     const stop = useStore.subscribe(check);
     check();
+    const waited = closing.seen ? 0 : window.setTimeout(check, EARLY_WAIT_MS + 50);
     // However the close goes, the cover never stays more than 25 s (Aster gives up asking after 20).
     const safety = window.setTimeout(() => setClosing((now) => now && now.id === closing.id ? { ...now, stage: "return" } : now), 25_000);
-    return () => { stop(); window.clearTimeout(timer); window.clearTimeout(safety); };
+    return () => { stop(); window.clearTimeout(timer); window.clearTimeout(safety); window.clearTimeout(waited); };
   }, [closing, reduced]);
 
   useEffect(() => {

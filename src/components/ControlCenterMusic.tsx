@@ -155,6 +155,7 @@ function useMusicSources(source: Source, present: boolean) {
   const ready = source === "local" || remote !== undefined;
   return {
     title: trackInfo?.title, artist: trackInfo?.artist, album: trackInfo?.album,
+    elapsed: session?.elapsed, duration: session?.duration, // Core 2.1.0: the Player card's bar (a remote source's own times)
     cover, coverSettled, tint, tintReady, playing: !!playback?.playing,
     ready, options, canSkip: source !== "local" || local.queue.length > 1,
     localQueue: local.queue, localIndex: local.index, localShuffle: local.shuffle,
@@ -473,4 +474,32 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
   }} source={t(source === "podcast" ? "Podcast" : sources.find(({ id }) => id === source)?.label ?? "Music")} priority={priority + 1}
     loading={source !== "local" && remoteQueue === undefined} failure={source !== "local" && remoteQueue === null}
     select={playQueueItem} />}</>;
+}
+
+/** Core 2.1.0: the Player card's own face and its extended view (src/eternal/controlCenter/player.tsx) read and drive the
+ *  same player the card above does: whatever is playing, its times, and the same changes. */
+export function useCorePlayer(present: boolean) {
+  const { connected, source, choose, youtubeLinked } = useWidgetSource();
+  const playback = useMusicSources(source, present);
+  const local = useMusic(useShallow(({ elapsed, duration }) => ({ elapsed, duration })));
+  const change = (next: PlayerChange) => {
+    if (source === "podcast") { podcastControl(next); return; }
+    if (source !== "local") { void playback.send(source, next); return; }
+    if (next.action === "toggle") toggleTrack();
+    else if (next.action) skipTrack(next.action === "next" ? 1 : -1);
+    else if (next.repeat !== undefined) useMusic.setState({ repeat: next.repeat });
+    else if (next.shuffle !== undefined) useMusic.setState({ shuffle: next.shuffle });
+    else if (next.volume !== undefined) setMusicVolume(Math.round(next.volume * 100));
+  };
+  const queue = source === "local" ? upcomingTrackIndices(playback.localQueue.length, playback.localIndex, playback.localShuffle).slice(0, 8)
+    .map((index) => { const track = playback.localQueue[index]; return { id: String(index), title: track.title, subtitle: [track.artist, track.album].filter(Boolean).join(" · "), cover: track.cover ? toSrc(track.cover) : undefined }; })
+    : [];
+  return {
+    source, connected: connected.map(({ id, label }) => ({ id, label })), choose, signedOut: source === "youtubeMusic" && !youtubeLinked,
+    title: playback.title, artist: playback.artist, album: playback.album, cover: playback.cover ? toSrc(playback.cover) : undefined, playing: playback.playing,
+    elapsed: source === "local" ? local.elapsed : playback.elapsed, duration: source === "local" ? local.duration : playback.duration,
+    volume: playback.options ? Math.round((playback.options.volume ?? 0) * 100) : null, shuffle: !!playback.options?.shuffle, repeat: playback.options?.repeat ?? "off",
+    canSkip: playback.canSkip, canShuffle: playback.canShuffle && !!playback.options, canRepeat: playback.canRepeat && !!playback.options,
+    queue, change, nextRepeat: nextMusicRepeat, playQueued: (id: string) => { if (source === "local") selectQueuedTrack(Number(id)); },
+  };
 }

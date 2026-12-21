@@ -3,6 +3,10 @@
 // (src-tauri/src/eternal/capture.rs); this side shows the toast and the REC pill while Core is in front, keeps
 // Rust told of the settings and the running game's name, and offers the Control Center's Capture item
 // (`captureNow`) for pads without a capture button. Above a game, the overlay window shows the same toast.
+//
+// 2.1.0 (T20Media): the REC chip shows at once with its timer; a press stops the clip and the chip says it's saving
+// straight away, then turns into the saved clip with its picture ("Clip saved · 1:24"), in the same corner. A clip that
+// came out blank says so (Rust puts the file in the Recycle Bin).
 import { create } from "zustand";
 import { isTauri } from "../../api";
 import { t } from "../../i18n";
@@ -11,7 +15,7 @@ import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
 
 export type CaptureEvent = {
-  kind: "shot" | "recording" | "clip" | "failed";
+  kind: "shot" | "recording" | "saving" | "clip" | "failed";
   path?: string | null;
   game?: string | null;
   seconds?: number | null;
@@ -26,24 +30,31 @@ type CaptureState = {
   toast: (CaptureEvent & { id: number }) | null;
   /** While a clip records: when it started (ms since 1970). */
   recordingSince: number | null;
+  /** 2.1.0: a stopped clip being written: its length in seconds. */
+  saving: number | null;
   /** Bumped when a capture is saved, for the Media page and widget to read again. */
   saved: number;
 };
 
-export const useCapture = create<CaptureState>(() => ({ toast: null, recordingSince: null, saved: 0 }));
+export const useCapture = create<CaptureState>(() => ({ toast: null, recordingSince: null, saving: null, saved: 0 }));
 let serial = 0;
 const TOAST_MS = 4200;
 
 /** Applies one event from Rust to the state (main window and the overlay share this). */
 export function applyCaptureEvent(event: CaptureEvent) {
   if (event.kind === "recording") {
-    useCapture.setState({ recordingSince: event.startedAt ?? Date.now() });
+    useCapture.setState({ recordingSince: event.startedAt ?? Date.now(), saving: null });
+    return;
+  }
+  if (event.kind === "saving") {
+    useCapture.setState({ recordingSince: null, saving: event.seconds ?? 0 });
     return;
   }
   const id = ++serial;
   useCapture.setState((state) => ({
     toast: { ...event, id },
     recordingSince: event.kind === "clip" || event.kind === "failed" ? null : state.recordingSince,
+    saving: event.kind === "clip" || event.kind === "failed" ? null : state.saving,
     saved: event.kind === "failed" ? state.saved : state.saved + 1,
   }));
   window.setTimeout(() => { if (useCapture.getState().toast?.id === id) useCapture.setState({ toast: null }); }, TOAST_MS);

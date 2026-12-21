@@ -157,7 +157,7 @@ function saveWhenClosed(game: Game, choice: LosslessChoice) {
   });
 }
 
-async function writeProfile(game: Game, choice: LosslessChoice, quiet = false) {
+export async function writeProfile(game: Game, choice: LosslessChoice, quiet = false) { // Core 2.1.0: exported for Now Playing's value buttons
   try {
     const saved = await core<{ waiting: boolean; applied: string[]; playersProfile: boolean }>("lossless_profile_save", { game: game.id, name: game.name, choice });
     if (saved.waiting) { saveWhenClosed(game, choice); return "waiting" as const; }

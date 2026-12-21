@@ -317,6 +317,14 @@ function coreControlRows(): DeviceRow[] {
         },
       } });
   });
+  // Core 2.1.0 (board T20Control): profiles in the menus, the tester, and Steam's Xbox support handled for you.
+  rows.push({ kind: "toggle", id: "core-control-menus", label: t("Profiles work in Core's menus"),
+    detail: prefs.controlMenus ? t("Your button changes and deadzones move you around Core too") : t("Core's menus read your controllers as they are"),
+    value: prefs.controlMenus, set: (on) => { void setEternal({ controlMenus: on }); } });
+  rows.push({ kind: "button", id: "core-control-tester", label: t("Tester"), value: t("Open tester"),
+    detail: t("Runs only while it's open; closing it gives the controller back"), run: () => openControlPage({ tester: true }) });
+  rows.push({ kind: "button", id: "core-control-steam", label: t("Steam's Xbox controller support"), value: t("Automatic"),
+    detail: t("Off only while a Core Control game runs, then back on"), run: () => {} });
   rows.push({ kind: "toggle", id: "core-control-show-all", label: t("Show my controllers to every program"),
     detail: prefs.controlShowAll ? t("Nothing is hidden, so Core Control games see your controllers as they are") : t("Core hides them only while a Core Control game runs"),
     value: prefs.controlShowAll, set: (on) => { void setEternal({ controlShowAll: on }); void controlShowAll(on).catch(() => {}); } });

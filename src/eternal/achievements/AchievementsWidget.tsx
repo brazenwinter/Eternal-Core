@@ -1,36 +1,44 @@
 // The Achievements widget for Core (the Control Center), from the approved Widgets board of 19 Dec 2026: the
 // latest unlock on the five-tier ladder, the game closest to 100% and the year's count by tier, in three pages
 // (◁ ▷ once the widget is entered). `expand` opens the Achievements page.
+// Core 2.1.0 (§12.4, his 2.0.0 tour "scrolls on its own"): the pages turn only after A, with the right stick or the
+// D-pad, and never by themselves; A again opens the page, B steps back out. Moving past the card leaves it as it was.
 import { useEffect, useState, type CSSProperties } from "react";
 import { useHints } from "../../components/Hints";
 import { locale, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { refreshAchievements, useAchievementSummary, whenText } from "./data";
+import { useWidgetPager } from "../controlCenter/pager";
 import { TIERS, TierRow, type Tier } from "./rarity";
 import "./achievements.css";
 
 /** Over the Control Center's own layer (CENTER_PRIORITY + 1 in ControlCenterWidgets.tsx), like Aster's widgets. */
 const PRIORITY = Layer.update + 11;
-const TURN_MS = 12_000;
 const PAGES = 3;
 
 export function AchievementsWidget({ active, expand }: { active: boolean; expand: () => void }) {
   const summary = useAchievementSummary();
   const [page, setPage] = useState(0);
+  const [open, setOpen] = useState(false);
   useEffect(() => { void refreshAchievements(); }, []);
-  useEffect(() => {
-    if (active) return;
-    const timer = window.setInterval(() => setPage((value) => (value + 1) % PAGES), TURN_MS);
-    return () => window.clearInterval(timer);
-  }, [active]);
+  useEffect(() => { if (!active) setOpen(false); }, [active]);
+  const turn = (direction: -1 | 1) => {
+    const next = page + direction;
+    if (next < 0 || next >= PAGES) return false;
+    setPage(next);
+    return true;
+  };
+  useWidgetPager("achievements", active && open, turn);
 
-  useInput((action) => {
-    if (action === "a") return expand();
-    if (action === "left") return page > 0 ? setPage(page - 1) : false;
-    if (action === "right") return page < PAGES - 1 ? setPage(page + 1) : false;
+  useInput((action, repeat) => {
+    if (action === "a") { if (repeat) return "silent"; if (!open) { setOpen(true); return; } return expand(); }
+    if (!open) return false;
+    if (action === "b") { setOpen(false); return; }
+    if (action === "left" || action === "right") return turn(action === "left" ? -1 : 1) ? undefined : "edge";
+    if (action === "up" || action === "down") return "edge";
     return false;
   }, PRIORITY, active);
-  useHints([["a", "Open achievements"], ["dpadx", "More"]], PRIORITY, active);
+  useHints(open ? [["a", "Open achievements"], ["dpadx", "More"], ["b", "Back"]] : [["a", "Select"]], PRIORITY, active);
 
   const latest = summary.recent[0];
   const rarest = summary.rarest[0];
@@ -44,7 +52,7 @@ export function AchievementsWidget({ active, expand }: { active: boolean; expand
     { tier: "mastery", label: t("{n} mastered", { n: summary.counts.mastery.toLocaleString(locale()) }) },
   ];
   const empty = !latest && !closest && !mastered;
-  return <div className="core-ach-widget">
+  return <div className={`core-ach-widget${open ? " is-open" : ""}`}>
     {summary.thisYear > 0 && <span className="core-ach-widget-year">{t("{n} in {year}", { n: summary.thisYear.toLocaleString(locale()), year: new Date().getFullYear() })}</span>}
     <div className="core-ach-widget-body">
     {empty ? <p className="core-ach-quiet">{t("No achievements to show yet")}</p> : <>

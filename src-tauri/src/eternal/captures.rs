@@ -42,6 +42,14 @@ fn time_of(meta: &std::fs::Metadata) -> u64 {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// 2.1.0: a video of under 16 KB that hasn't changed for two minutes is a recording with no picture in it (the 1 KB
+/// "Game Bar · Clip" files of the 2.0.0 tour): Media leaves it out rather than show an empty tile. Core's own empty
+/// clips go to the Recycle Bin as they end (capture.rs); other programs' files are only left out, never touched.
+fn empty_clip(path: &Path, meta: &std::fs::Metadata) -> bool {
+    if kind_of(path) != Some("clip") || meta.len() >= 16 * 1024 { return false; }
+    meta.modified().ok().and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() > 120)
+}
+
 /// The files of one folder (and, to `depth`, its subfolders) that are pictures or videos.
 fn files(folder: &Path, depth: usize, out: &mut Vec<(PathBuf, std::fs::Metadata)>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
@@ -52,7 +60,7 @@ fn files(folder: &Path, depth: usize, out: &mut Vec<(PathBuf, std::fs::Metadata)
         if meta.is_dir() {
             // Steam's small copies of each screenshot sit in "thumbnails".
             if depth > 0 && !entry.file_name().to_string_lossy().eq_ignore_ascii_case("thumbnails") { files(&path, depth - 1, out); }
-        } else if kind_of(&path).is_some() && meta.len() > 0 {
+        } else if kind_of(&path).is_some() && meta.len() > 0 && !empty_clip(&path, &meta) {
             out.push((path, meta));
         }
     }
@@ -115,6 +123,7 @@ pub(crate) fn list(app: &AppHandle) -> Vec<Capture> {
         let key = path.to_string_lossy().to_lowercase();
         if !seen.insert(key) { return; }
         let Some(kind) = kind_of(&path) else { return };
+        if empty_clip(&path, meta) { return; }
         found.push(Capture { path: path.to_string_lossy().into_owned(), kind, source, game, steam_app_id, emulator,
             taken_at: time_of(meta), bytes: meta.len() });
     };
@@ -219,6 +228,9 @@ pub(crate) fn recycle(app: &AppHandle, path: &str) -> Result<(), String> {
     let path = known(app, path).ok_or("That capture is gone")?;
     bin::recycle(&path)
 }
+
+/// 2.1.0: one of Core's own clips that came out empty, straight after it was written: to the Recycle Bin.
+pub(crate) fn recycle_own(path: &Path) -> Result<(), String> { bin::recycle(path) }
 
 #[cfg(windows)]
 mod clipboard {

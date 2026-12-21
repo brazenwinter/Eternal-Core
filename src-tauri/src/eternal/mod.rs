@@ -41,7 +41,6 @@ pub mod steam_install;
 pub mod vr;
 // Core 1.4.0, the Steam store: key shops and fees, gg.deals' page, a new game after a Buy.
 pub mod keyshops;
-pub mod ggdeals_page;
 pub mod library_watch;
 pub mod retro;
 pub mod shell_takeover;
@@ -55,6 +54,7 @@ pub mod mcp_tools;
 // Core 1.4.0: Warp's close (no quit prompts, launchers after a game) and the LG TV.
 pub mod warp;
 pub mod warp_launchers; // Core 2.0.0: Warp stays over known launchers
+pub mod first_frame; // Core 2.1.0: Warp hands over once the game has drawn
 pub mod settings_guard; // Core 2.0.0: refuse settings saves that would empty them
 pub mod lgtv;
 // Core 1.4.0: the Control Center (frame rate, the overlay over games, OptiScaler, Lossless Scaling's
@@ -106,6 +106,10 @@ pub mod forge;
 pub mod control;
 // Core 2.0.0: the Windows desktop from Core, and Core back on top (show_desktop / restore_core; the Tools widget).
 pub mod desktop;
+pub mod screen_probe; // Core 2.1.0: what covers the bottom left after a restart (the white box)
+pub mod exclusives; // Core 2.1.0: the store's Exclusives tab
+// Core 2.1.0: Quick Resume and enhanced sleep (suspend, resume, the refusal rules, room before a launch).
+pub mod resume;
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -208,11 +212,22 @@ async fn steam_activate_product(app: AppHandle, key: Option<String>) -> Result<(
     buy::activate(&app, key)
 }
 
-/// Core 1.4.0: every shop on gg.deals' page for a game (official Steam-key shops, key sites with fees).
+/// Core 2.1.0: the store's Exclusives tab, each section with the games Steam doesn't sell (exclusives.rs).
 #[tauri::command]
-async fn store_shop_offers(app: AppHandle, appid: u32, country: Option<String>) -> Result<Option<ggdeals_page::PageOffers>, String> {
-    if appid == 0 { return Ok(None); }
-    ggdeals_page::offers_for(&app, appid, country.as_deref().unwrap_or("US")).await
+async fn store_exclusives(country: Option<String>) -> Vec<exclusives::Section> {
+    exclusives::sections(country.as_deref().unwrap_or("US")).await
+}
+
+/// Core 2.1.0: for each title (PC Game Pass's), whether Steam doesn't sell it (unsure counts as no).
+#[tauri::command]
+async fn store_not_on_steam(titles: Vec<String>) -> Vec<bool> {
+    exclusives::not_on_steam(titles.into_iter().map(|title| title.chars().take(160).collect()).collect()).await
+}
+
+/// Core 2.1.0: an Exclusives game's page on its own store, in Core's Edge app window.
+#[tauri::command]
+async fn store_open_exclusive(app: AppHandle, url: String, store: String) -> Result<(), String> {
+    exclusives::open(app, url, store).await
 }
 
 /// Core 1.4.0: whether Steam lists the game as owned now (after a Buy). None when Core can't tell.
@@ -704,6 +719,14 @@ async fn catalog_art(items: Vec<(String, u64)>) -> Result<Vec<boxart::CatalogArt
     boxart::catalog_art(items).await
 }
 
+/// Core 2.1.0: a catalog game's page facts from the catalog kept on this PC (a RomM server game's page before it's
+/// installed; eternal/boxart.rs).
+#[tauri::command]
+async fn catalog_details(console: String, id: u64) -> Option<boxart::CatalogDetails> {
+    if id == 0 || console.len() > 24 { return None; }
+    boxart::catalog_details(&console, id).await
+}
+
 /// Save before close: a save state from the running emulator, before Core closes it.
 #[tauri::command]
 async fn emulator_save_state(app: AppHandle) -> emu_save::Saved {
@@ -977,6 +1000,17 @@ fn pip_duck(on: bool, dirs: Vec<String>) { pip::duck(on, dirs); }
 #[tauri::command]
 fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
 
+/// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
+#[tauri::command]
+fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32) -> Result<(), String> {
+    if label != "main" && label != "control-center" { return Err("Not a Core window".into()); }
+    pip::dock(&app, &label, rect, view, ms)
+}
+
+/// 2.1.0: the big view (about 85% of the screen's height), or its end.
+#[tauri::command]
+fn pip_big(app: AppHandle, on: bool, aspect: Option<f64>, ms: Option<u32>) -> Result<(), String> { pip::set_big(&app, on, aspect, ms.unwrap_or(0)) }
+
 /// Hold Y in Search: Windows listens until `voice_stop`.
 #[tauri::command]
 async fn voice_start(app: AppHandle) -> Result<(), String> {
@@ -1002,9 +1036,25 @@ fn lgtv_firewall_open() -> Result<(), String> { lgtv::open_firewall() }
 #[tauri::command]
 fn warp_launcher_state() -> warp_launchers::State { warp_launchers::state() }
 
-/// Core 2.0.0: A on Warp while it covers a launcher lets the launcher through.
+/// Core 2.0.0: A on Warp while it covers a launcher lets the launcher through. 2.1.0: shows it over Warp.
 #[tauri::command]
-fn warp_launcher_step_aside() { warp_launchers::step_aside(); }
+fn warp_launcher_step_aside() { warp_launchers::show(); }
+
+/// Core 2.1.0: B on Warp while a launcher stands over it puts it back under Warp.
+#[tauri::command]
+fn warp_launcher_hide() { warp_launchers::hide(); }
+
+/// Core 2.1.0: the white box after a restart. Lists (and logs) every other visible window over the bottom left of Core's
+/// window, front to back; the page logs its own side (src/eternal/shell/whiteBox.ts).
+#[tauri::command]
+async fn screen_probe(app: AppHandle, reason: String) -> Vec<screen_probe::Seen> {
+    use tauri::Manager;
+    let main = app.get_webview_window("main").and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize).unwrap_or(0);
+    let reason: String = reason.chars().filter(|c| !c.is_control()).take(60).collect();
+    let seen = tauri::async_runtime::spawn_blocking(move || screen_probe::windows_over(main)).await.unwrap_or_default();
+    screen_probe::log(&reason, &seen);
+    seen
+}
 
 /// Settings › MCP: whether the server listens, its port, URL and token (read from the listener state;
 /// the endpoint file holds the same values).
@@ -1051,7 +1101,7 @@ pub fn init() -> TauriPlugin<Wry> {
             launcher_override_cmd::launcher_override_get, launcher_override_cmd::launcher_override_set, launcher_override_cmd::launcher_override_clear,
             launcher_override_cmd::launcher_pick_program,
             boxart_clean, boxart_region_set, emulator_save_state,
-            store_shop_offers, steam_owns, steam_follow_downloads,
+            steam_owns, steam_follow_downloads,
             podcast_search, podcast_feed,
             vibepollo_state, vibepollo_service, vibepollo_read, vibepollo_configure, vibepollo_add_apps, vibepollo_pair, vibepollo_restart,
             stream_mute_outputs,
@@ -1064,16 +1114,23 @@ pub fn init() -> TauriPlugin<Wry> {
             forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice,
             control::control_state, control::control_live, control::control_profiles, control::control_profile, control::control_profile_save,
             control::control_profile_new, control::control_game_profile, control::control_profile_choose, control::control_game, control::control_show_all,
-            steam_install_begin, boxart_banners, catalog_art,
+            steam_install_begin, boxart_banners, catalog_art, catalog_details,
             pip_glide, pip_duck,
             ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
             warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
             mcp_status, mcp_set_enabled, mcp_set_allow_writes,
-            desktop_show, desktop_restore])
+            desktop_show, desktop_restore,
+            screen_probe,
+            warp_launcher_hide,
+            ytm_page::ytm_home, ytm_page::ytm_song_info, ytm_page::ytm_lyrics, ytm_page::ytm_rate, ytm_page::ytm_save,
+            store_exclusives, store_not_on_steam, store_open_exclusive,
+            resume::resume_state, resume::resume_check, resume::resume_suspend, resume::resume_resume, resume::resume_release, resume::resume_force_close,
+            pip_dock, pip_big])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
             control::init(app); // Core 2.0.0: Core Control clears what a previous run hid, keeps Steam's Xbox support off
+            resume::init(app); // Core 2.1.0: Quick Resume picks up games still suspended from before Core restarted
             Ok(())
         })
         .build()

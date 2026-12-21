@@ -9,7 +9,7 @@
 // (nextUp.ts: same add-on and release first). A source that errors, or shows no picture in time, hands over to the
 // next one, up to four, with one calm line each; when none starts, the episode's own Ways to watch opens with a word
 // why. StreamingTab supplies the playing itself through `Host`; this keeps the order and the clock.
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { api } from "../../api";
 import { language, t } from "../../i18n";
 import { toast } from "../../store";
@@ -17,6 +17,7 @@ import { getStreams, getSubtitles, type Manifest, type Meta, type Stream, type S
 import { useEternal } from "../settings";
 import type { UpNext } from "./NextEpisodeCard";
 import { bingeGroupOf, episodeCode, isReleased, nextCandidates, START_GRACE_MS, TORRENT_GRACE_MS } from "./nextUp";
+import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext } from "./pipNext";
 import { useSourceRanker } from "./sourcePrefs";
 
 type Addon = { url: string; manifest: Manifest };
@@ -104,6 +105,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         api.log("warn", `Core next episode: none of ${candidates.length} sources started`);
         toast(t("None of the ways to watch the next episode would start. Pick one here."), "warn", "stremio");
         stop();
+        nextEpisodeGaveUp(); // Core 2.1.0: picture in picture stops waiting for it
         hostRef.current.giveUp(video);
         return;
       }
@@ -131,6 +133,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         const candidates = nextCandidates(streams, lastPick.current, hostRef.current.playable, rankerRef.current, language());
         if (!candidates.length) {
           toast(t("No way to watch the next episode yet. Its sources are here."), "info", "stremio");
+          nextEpisodeGaveUp(); // Core 2.1.0
           hostRef.current.giveUp(target);
           return;
         }
@@ -163,6 +166,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         clearTimer();
         chain.current = null;
         prefetch.current = null;
+        nextEpisodeStarted(url); // Core 2.1.0: picture in picture takes it over when it waits for it
       },
       /** The player gave up on a stream. Only the one being tried counts. */
       failed(url: string) {
@@ -183,5 +187,13 @@ export function useNextEpisodePlayback(host: NextHost) {
     prepare: () => api$.prepare(next),
     play: () => api$.playNext(next),
   } : undefined;
+  // Core 2.1.0: picture in picture plays the next episode too (pipNext.ts).
+  const show = meta?.name ?? "";
+  useEffect(() => {
+    if (!upNext || !next) { publishPipUpNext(undefined); return; }
+    publishPipUpNext({ show, title: upNext.title, code: upNext.code, auto: upNext.auto,
+      prepare: () => api$.prepare(next), play: () => api$.playNext(next) });
+  }, [upNext?.title, upNext?.code, upNext?.auto, next, show, api$]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => publishPipUpNext(undefined), []);
   return { ...api$, upNext, canPlayNext: !!upNext };
 }

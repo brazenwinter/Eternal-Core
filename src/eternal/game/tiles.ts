@@ -1,3 +1,5 @@
+// Core 2.1.0: the game page is back to 1.4.0's small icon buttons (GameTiles.tsx); only openForge and openControlFor are
+// used now, and the tile components below are no longer drawn. 2.0.0's contract, kept for those slices:
 // Core 2.0.0: the game page's Forge and Controller tiles come from their own slices of Mark II:
 //   src/eternal/forge/tile.tsx    exports ForgeTile({ game, focused }) and openForge(game)
 //   src/eternal/control/tile.tsx  exports ControllerTile({ game, focused }) and openControlFor(game)

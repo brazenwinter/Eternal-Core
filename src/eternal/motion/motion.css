@@ -15,6 +15,10 @@
 .core-boot-orb, .core-sleep-orb, .core-saver-mark { --core-orb-size: 100%; }
 :is(.core-boot-orb, .core-sleep-orb, .core-saver-mark) :is(.co-aura, .co-breath) { fill-opacity: .42; }
 :is(.core-boot-orb, .core-sleep-orb, .core-saver-mark) :is(.co-beam-bloom, .co-beam-charge) { fill-opacity: .5; }
+/* 2.1.0 (checked for 4K): the ring's flash when the keyhole lands and the beam's white head were still drawn at full
+   strength, the brightest thing on a big HDR panel; toned like the glow above so the boot mark reads crisp, not blown out. */
+:is(.core-boot-orb, .core-sleep-orb, .core-saver-mark) .co-ring-glow { fill-opacity: .55; }
+:is(.core-boot-orb, .core-sleep-orb, .core-saver-mark) :is(.co-beam-head, .co-beam-shimmer) { fill-opacity: .75; }
 
 /* ---- Boot (boot.tsx) ---------------------------------------------------------------------------------------- */
 .core-boot {
@@ -162,8 +166,10 @@
 .core-warp-launch-ui { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .core-warp-launch-ui.is-placed .core-warp-line { left: var(--core-warp-x); top: calc(var(--core-warp-y) + 1.25rem); translate: -50% 0; }
 .core-warp-launch-ui.is-placed .core-warp-step { left: var(--core-warp-x); top: calc(var(--core-warp-y) + 2.65rem); translate: -50% 0; }
+/* 2.1.0 (T20Warp): the launcher prompt sits at the foot of the screen, clear of the logo, the video and a launcher shown
+   over Warp. */
 .core-warp-ask {
-  position: absolute; left: var(--core-warp-x, 50%); top: calc(var(--core-warp-y, 60%) + 4.6rem); translate: -50% 0;
+  position: fixed; left: 50%; bottom: 3.5rem; translate: -50% 0; z-index: 3;
   display: inline-flex; align-items: center; gap: .5rem; padding: .45rem .9rem; border-radius: 999px;
   background: rgb(244 244 241 / .08); color: rgb(244 244 241 / .82); font-size: .9375rem; font-weight: 600; white-space: nowrap;
   animation: core-warp-in .4s ease-out both;
@@ -348,13 +354,13 @@
 @keyframes core-canon-twinkle { 0%, 100% { opacity: .95; } 50% { opacity: .3; } }
 
 .core-canon-garland, .core-canon-snowline { display: block; width: 100%; height: 100%; overflow: visible; }
-/* 2.0.0 (T15Header): the season as a slim strip along the top bar's bottom edge, across the whole screen. */
+/* 2.1.0 (T20Header, Option A): the season right under the time and date, exactly as wide, 6 px below (canon.tsx sets
+   left, width and --core-canon-top from the clock). The header itself stays invisible. */
 .core-canon-strip {
-  position: fixed; z-index: 26; left: 0; right: 0;
-  top: calc(var(--shell-header-height, 7rem) - .375rem); height: 1rem;
+  position: fixed; z-index: 26; top: calc(var(--core-canon-top, 4.5rem) + .375rem); height: 1rem;
   pointer-events: none;
 }
-.core-canon-strip.is-snow { top: calc(var(--shell-header-height, 7rem) - .1875rem); height: 2.75rem; }
+.core-canon-strip.is-snow { top: calc(var(--core-canon-top, 4.5rem) + .25rem); height: 1.5rem; }
 .core-canon-flakefall { animation: core-canon-flakefall 6s ease-in infinite; }
 .core-canon-flakefall.f1 { animation-delay: -1.5s; } .core-canon-flakefall.f2 { animation-delay: -3s; } .core-canon-flakefall.f3 { animation-delay: -4.5s; }
 @keyframes core-canon-flakefall { 0% { translate: 0 -10px; opacity: 0; } 15% { opacity: .8; } 100% { translate: 0 18px; opacity: 0; } }
@@ -366,14 +372,19 @@
 :root.core-anim-hold :is(.core-canon-bulb, .core-canon-glint) { animation-play-state: paused; }
 
 /* 2.0.0: the countdowns are the first row of the Activities drop-down (shell/CoreActivities.tsx). */
+/* 2.1.0 (T20Activities): the icon in a 40 px square, 10 px in, the same column as the rows' icons; two lines. */
 .core-canon-cdrow {
-  display: flex; align-items: center; gap: .75rem; flex: none; height: 3.25rem; padding: 0 1rem; margin-bottom: .375rem;
-  border-radius: .875rem; background: linear-gradient(90deg, rgb(224 49 74 / .16), rgb(224 49 74 / .04));
-  font-size: 1.0625rem; font-weight: 650;
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: .75rem; flex: none;
+  height: 3.75rem; padding: 0 .75rem 0 .625rem; box-sizing: border-box;
+  border-radius: .875rem; background: linear-gradient(90deg, rgb(224 49 74 / .18), rgb(224 49 74 / .05));
 }
-.core-canon-cdrow .core-canon-flake { width: 1.25rem; height: 1.25rem; color: #FF8A9C; }
+.core-canon-cdrow-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .625rem; background: rgb(224 49 74 / .16); color: #FF8A9C; }
+.core-canon-cdrow .core-canon-flake { width: 1.375rem; height: 1.375rem; color: #FF8A9C; }
 .core-canon-cdrow-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #E0314A; flex: none; }
+.core-canon-cdrow-text { display: flex; flex-direction: column; min-width: 0; }
+.core-canon-cdrow .core-canon-countdown-main { font-size: 1.03125rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-canon-countdown-next { font-size: 1.06rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-canon-cdrow .core-canon-countdown-next { margin-top: .0625rem; font-size: .84375rem; color: rgb(244 244 241 / .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-canon-flake { width: 1.375rem; height: 1.375rem; flex: none; color: #f4f4f1; }
 .core-canon-peek {
   position: fixed;

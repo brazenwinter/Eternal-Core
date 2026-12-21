@@ -16,7 +16,7 @@ import { usePressHold } from "../hold";
 import { CoreStarfield } from "../Starfield";
 import { FooterHoldRing } from "../shell/CoreActivities";
 import { coreNoticeAction } from "../storefront/afterBuy";
-import { EntryContent, filterOf, GROUP_LABEL, groupOf, markNoticesSeen, noticesSeenUntil, rowLabel, updateNotice, useActivityModel, type Entry, type Filter } from "./model";
+import { EntryContent, filterOf, GROUP_LABEL, groupOf, markNoticesSeen, noticesSeenUntil, pressSteamRow, rowLabel, steamRowAction, updateNotice, useActivityModel, type Entry, type Filter } from "./model";
 import { closeActivitiesPage } from "./open";
 import "../shell/core-activities.css";
 import "./activities-page.css";
@@ -65,6 +65,11 @@ export function ActivitiesPage({ active }: { active: boolean }) {
   useInput((action, repeat, phase, origin, key) => {
     if (model.confirmation) return false;
     if (action === "x") return hold.handle(repeat, phase, origin, key);
+    // 2.1.0: Y on a Steam download queued behind others starts it now (board T20Library).
+    if (action === "y" && selected?.kind === "activity" && steamRowAction(selected.row) === "start") {
+      if (!repeat) { sound.success(); pressSteamRow(selected.row); }
+      return "silent";
+    }
     if (action === "y") return model.actionable.length || selected?.kind === "update" ? holdY.handle(repeat, phase, origin, key) : "silent";
     switch (action) {
       case "b": if (!repeat) { sound.back(); close(); } return "silent";
@@ -84,11 +89,14 @@ export function ActivitiesPage({ active }: { active: boolean }) {
   }, PRIORITY, active, (pressed) => hold.holdRepeat(pressed) || holdY.holdRepeat(pressed));
 
   const hints: Hint[] = [];
+  const steamPress = selected?.kind === "activity" ? steamRowAction(selected.row) : undefined;
   if (selected?.kind === "activity" && selected.row.resume) hints.push(["a", "Resume"]);
+  else if (steamPress === "retry") hints.push(["a", "Retry"]);
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selected?.kind === "activity" || (selected?.kind === "update" && gameById(selected.game.id))
     || (selected?.kind === "notice" && model.opensNotice(selected.notice))) hints.push(["a", "Open"]);
-  if (model.actionable.length) hints.push(["y", holdY.holding ? "Hold to update all" : "Update"]);
+  if (steamPress === "start") hints.push(["y", "Start now"]);
+  else if (model.actionable.length) hints.push(["y", holdY.holding ? "Hold to update all" : "Update"]);
   if (model.canCancel(selected)) hints.push(["x", "Cancel activity"]);
   else if (selected?.kind === "notice" || model.clearable.length) hints.push(["x", hold.holding ? "Hold to clear all" : "Clear"]);
   hints.push(["lb", "Filter"], ["b", "Back"]);

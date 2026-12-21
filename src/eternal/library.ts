@@ -41,6 +41,9 @@ libraryIcons[OTHER_STORES] = ["Building Store (Outline)", 0, [["M3 21l18 0"], ["
 // Tabler's "Cardboards (Filled)" and "Trophy (Filled)", verbatim from src/assets/shortcuts/icon-catalog.json.
 libraryIcons[VR_TAB] = ["Cardboards (Filled)", 1, [["M19 5a3 3 0 0 1 3 3v8.5a3.5 3.5 0 0 1 -3.5 3.5h-1.062a4 4 0 0 1 -3.118 -1.504l-1.54 -1.92a1 1 0 0 0 -1.56 0l-1.538 1.917a4 4 0 0 1 -3.122 1.507h-1.06a3.5 3.5 0 0 1 -3.5 -3.5v-8.5a3 3 0 0 1 3 -3zm-11 5a2 2 0 0 0 -1.995 1.85l-.005 .15a2 2 0 1 0 2 -2m8 0a2 2 0 0 0 -1.995 1.85l-.005 .15a2 2 0 1 0 2 -2"]]];
 libraryIcons[COMPLETE_TAB] = ["Trophy (Filled)", 1, [["M17 3a1 1 0 0 1 .993 .883l.007 .117v2.17a3 3 0 1 1 0 5.659v.171a6.002 6.002 0 0 1 -5 5.917v2.083h3a1 1 0 0 1 .117 1.993l-.117 .007h-8a1 1 0 0 1 -.117 -1.993l.117 -.007h3v-2.083a6.002 6.002 0 0 1 -4.996 -5.692l-.004 -.225v-.171a3 3 0 0 1 -3.996 -2.653l-.003 -.176l.005 -.176a3 3 0 0 1 3.995 -2.654l-.001 -2.17a1 1 0 0 1 1 -1h10zm-12 5a1 1 0 1 0 0 2a1 1 0 0 0 0 -2m14 0a1 1 0 1 0 0 2a1 1 0 0 0 0 -2"]]];
+// 2.1.0 (2.0.0 tour: Library and Emulation tabs behave exactly the same): Emulation's Installed tab had no icon, so its
+// name never folded away. It takes the Library's Installed icon.
+if (!libraryIcons["emulation:installed"]) libraryIcons["emulation:installed"] = libraryIcons.installed;
 
 /** Every achievement unlocked, by the store's count, or marked complete by hand on its page (1.4.0, game/complete.ts). */
 export function isComplete(game: Game): boolean {

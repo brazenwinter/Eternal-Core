@@ -1,7 +1,8 @@
-// The Music tab in Core 1.4.0 (T13Music, T13MusicLibrary, T14MusicPlayer, T14MusicSearch): tabs Home, Library
-// and Podcasts, with Search on Y (2.0.0: on Y only, no tab). One merged library (this PC, YouTube Music uploads, YouTube Music), Speed dial,
-// podcasts. LB and RB change tab; A plays; X pins to Speed dial (on an episode: played or not); LT and RT change
-// track. Aster mode keeps Aster's own music pages (AsterMusicSources.tsx).
+// The Music tab (Core 2.1.0, T20Music: YouTube Music's own layout, for a TV and a controller): tabs Home, Search,
+// Library and Podcasts (L1/R1; Y goes to Search), the player bar at the foot (PlayerBar.tsx; down from the bottom of a
+// page reaches it, Start opens the full player). One merged library (this PC, YouTube Music uploads, YouTube Music).
+// A plays; X pins to Speed dial (on an episode: played or not); LT and RT change track. Aster mode keeps Aster's own
+// music pages (AsterMusicSources.tsx). (1.4.0: T13Music, T14MusicPlayer; 2.0.0 had Search on Y only.)
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHints, type Hint } from "../../components/Hints";
 import { MusicAccount } from "../../components/MusicAccount";
@@ -17,15 +18,17 @@ import { MusicHome } from "./Home";
 import { MusicLibrary, type LibraryFilter } from "./Library";
 import { MusicPodcasts, toggleEpisodePlayed } from "./Podcasts";
 import { MusicSearch } from "./Search";
-import { useCoreMusic } from "./source";
+import { PlayerBar } from "./PlayerBar";
+import { openFullPlayer, useCoreMusic, usePlayerNow } from "./source";
 import { togglePin, type MusicRef, type PodcastShow } from "./state";
 import { FocusContext } from "./ui";
 import "./core-music14.css";
 
 type Tab = "home" | "library" | "podcasts" | "search";
-const TABS: [Tab, string][] = [["home", "Home"], ["library", "Library"], ["podcasts", "Podcasts"]];
-// Core 2.0.0 (tour 1.4.0): Search is on Y only: no tab of its own, and LB/RB never land on it.
-const ORDER: Tab[] = ["home", "library", "podcasts"];
+const TABS: [Tab, string][] = [["home", "Home"], ["search", "Search"], ["library", "Library"], ["podcasts", "Podcasts"]];
+// Core 2.1.0 (2.0.0 tour, "Search looks jarring, we can make it a full tab"): Search is a tab again, between Home and Library.
+const ORDER: Tab[] = TABS.map(([id]) => id);
+const BAR = "bar:";
 
 function skip(direction: 1 | -1) {
   const local = useMusic.getState();
@@ -40,13 +43,13 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
   const signIn = useCoreMusic((state) => state.signIn);
   const [tab, setTab] = useState<Tab>("home");
   const [focused, setFocused] = useState("");
-  const [filter, setFilter] = useState<LibraryFilter>("all");
+  const [filter, setFilter] = useState<LibraryFilter>("playlists");
+  const now = usePlayerNow(active);
   const [openShow, setOpenShow] = useState<PodcastShow | null>(null);
   const [account, setAccount] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const pins = useMemo(() => new Map<string, MusicRef>(), []);
   const remembered = useRef<Partial<Record<Tab, string>>>({});
-  const lastTab = useRef<Tab>("home");
 
   useLayoutEffect(() => setHomeWaiting(false), [setHomeWaiting]);
   // A music folder opened from Home: its music is in the Library.
@@ -60,6 +63,13 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     if (!linked) setAccount(true);
   }, [signIn, linked]);
   useEffect(() => { if (linked) setAccount(false); }, [linked]);
+  // The full player of a podcast asked for Podcasts (2.1.0).
+  const tabRequest = useCoreMusic((state) => state.tab);
+  useEffect(() => {
+    if (!tabRequest) return;
+    useCoreMusic.setState({ tab: undefined });
+    go(tabRequest);
+  }, [tabRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   // Speed dial asked for a podcast's page (2.0.0).
   const showRequest = useCoreMusic((state) => state.show);
   useEffect(() => {
@@ -70,36 +80,40 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     setFocused("");
   }, [showRequest]);
 
-  const nodes = () => Array.from(viewport.current?.querySelectorAll<HTMLElement>("[data-cm]") ?? [])
+  const page = useRef<HTMLElement>(null);
+  /** Everything focusable: the page's own items, and the player bar's buttons (`bar` true) on their own. */
+  const nodes = (bar = false) => Array.from((bar ? page.current : viewport.current)?.querySelectorAll<HTMLElement>(bar ? "[data-cm-bar]" : "[data-cm]") ?? [])
     .filter((node) => !node.matches(":disabled") && node.getAttribute("aria-disabled") !== "true");
-  const find = (key: string) => nodes().find((node) => node.dataset.cm === key);
+  const onBar = focused.startsWith(BAR);
+  const find = (key: string) => (key.startsWith(BAR) ? nodes(true) : nodes()).find((node) => node.dataset.cm === key);
 
   // Keep focus on something that exists: the remembered key, the tab's natural first stop, or the first.
   useEffect(() => {
     if (!active || account) return;
+    if (onBar && nodes(true).some((node) => node.dataset.cm === focused)) return;
     const list = nodes();
     if (!list.length || list.some((node) => node.dataset.cm === focused)) return;
     const prefer = (test: (key: string) => boolean) => list.find((node) => test(node.dataset.cm ?? ""));
     const next = (tab === "search" ? prefer((key) => key.startsWith("r:")) : undefined)
       ?? prefer((key) => key === remembered.current[tab])
-      ?? (tab === "home" ? prefer((key) => key === "player:play") : undefined)
-      ?? (tab === "search" ? prefer((key) => key.startsWith("cat:")) : undefined)
+      ?? (tab === "home" ? prefer((key) => key.startsWith("dial:")) ?? prefer((key) => key.startsWith("pick:")) : undefined)
+      ?? (tab === "search" ? prefer((key) => key === "search:field") : undefined)
       ?? (tab === "library" ? prefer((key) => key.startsWith("filter:")) : undefined)
       ?? list[0];
     setFocused(next.dataset.cm ?? "");
   });
   useEffect(() => {
     if (!active || !focused) return;
-    remembered.current[tab] = focused;
     const node = find(focused);
     if (!node) return;
     if (!node.matches("input")) node.focus({ preventScroll: true });
+    if (focused.startsWith(BAR)) return;
+    remembered.current[tab] = focused;
     node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: navigationScrollBehavior(matchMedia("(prefers-reduced-motion: reduce)").matches) });
   }, [focused, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function go(next: Tab) {
     if (next === tab) return;
-    if (next === "search") lastTab.current = tab;
     pins.clear();
     setTab(next);
     setFocused("");
@@ -108,10 +122,10 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
 
   useInput((action, repeat) => {
     if (action === "lb" || action === "rb") {
-      const from = tab === "search" ? lastTab.current : tab;
-      if (!repeat) go(ORDER[(Math.max(0, ORDER.indexOf(from)) + (action === "lb" ? ORDER.length - 1 : 1)) % ORDER.length]);
+      if (!repeat) go(ORDER[(Math.max(0, ORDER.indexOf(tab)) + (action === "lb" ? ORDER.length - 1 : 1)) % ORDER.length]);
       return;
     }
+    if (action === "menu") { if (repeat || !now) return now ? "silent" : false; openFullPlayer(now); return; }
     if (action === "lt" || action === "rt") { if (!repeat) skip(action === "rt" ? 1 : -1); return; }
     if (action === "y") { if (!repeat) go("search"); return; }
     if (action === "x") {
@@ -125,11 +139,13 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
       return toggleEpisodePlayed(focused) ? undefined : "silent";
     }
     if (action === "b") {
+      if (onBar) { setFocused(remembered.current[tab] ?? ""); return; }
       if (openShow) { setOpenShow(null); setFocused(""); return; }
       if (tab !== "home") { go("home"); return; }
       return false;
     }
-    const list = nodes();
+    const bar = nodes(true);
+    const list = onBar ? bar : nodes();
     const current = list.find((node) => node.dataset.cm === focused) ?? list[0];
     if (action === "a") {
       if (!current || repeat) return current ? "silent" : "edge";
@@ -137,34 +153,51 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
       return;
     }
     if (action !== "up" && action !== "down" && action !== "left" && action !== "right") return false;
-    return moveMusicFocus(list, current, action, null, viewport.current, (node) => setFocused(node.dataset.cm ?? ""));
+    if (onBar) {
+      // The bar: left and right along its buttons, up back to where you were on the page.
+      if (action === "up") { setFocused(remembered.current[tab] ?? ""); return; }
+      if (action === "down") return "edge";
+      const index = bar.findIndex((node) => node.dataset.cm === focused) + (action === "left" ? -1 : 1);
+      if (index < 0 || index >= bar.length) return "edge";
+      setFocused(bar[index].dataset.cm ?? "");
+      return;
+    }
+    const moved = moveMusicFocus(list, current, action, null, viewport.current, (node) => setFocused(node.dataset.cm ?? ""));
+    if (moved === "edge" && action === "down" && bar.length) {
+      setFocused((bar.find((node) => node.dataset.cm === "bar:play") ?? bar[0]).dataset.cm ?? "");
+      return;
+    }
+    return moved;
   }, Layer.view + 1, active && !account);
 
   const onEpisode = focused.startsWith("ep:");
+  const removable = tab === "search" && (focused.startsWith("recent:") || focused.startsWith("pick:"));
   const hints: Hint[] = [
-    ["a", tab === "search" ? "Open" : "Play"],
-    ...(tab === "search" ? [] : pins.has(focused) ? [["x", "Pin to speed dial"] as Hint] : onEpisode ? [["x", "Played"] as Hint] : []),
-    ...(tab === "search" ? [["y", "Keyboard"] as Hint, ["x", "Voice"] as Hint] : [["y", "Search"] as Hint]),
-    ...(tab === "search" && focused.startsWith("recent:") ? [["menu", "Remove"] as Hint] : []),
+    ["a", onBar ? "Select" : tab === "search" && !focused.startsWith("r:") && !focused.startsWith("pick:") ? "Open" : "Play"],
+    ...(tab === "search" ? [["x", "Voice"] as Hint] : pins.has(focused) ? [["x", "Pin to Speed dial"] as Hint] : onEpisode ? [["x", "Played"] as Hint] : []),
+    ...(tab === "search" ? [["y", "Keyboard"] as Hint] : [["y", "Search"] as Hint]),
+    ...(removable ? [["menu", "Remove"] as Hint] : now ? [["menu", "Full player"] as Hint] : []),
     [["lb", "rb"], "Tabs"],
-    ...(tab !== "home" || openShow ? [["b", "Back"] as Hint] : []),
+    ...(tab !== "home" || openShow || onBar ? [["b", "Back"] as Hint] : []),
   ];
   useHints(hints, Layer.view + 1, active && !account);
 
   const focusContext = useMemo(() => ({ focused, focus: setFocused, pins }), [focused, pins]);
-  return <main className="aster-tab-page core-music14" aria-label={t("Music")} data-tab={tab}>
+  return <main ref={page} className={`aster-tab-page core-music14${now ? " has-playerbar" : ""}`} aria-label={t("Music")} data-tab={tab}>
     <nav className="cm-tabs" aria-label={t("Music sections")}>
-      {TABS.map(([id, label]) => <button key={id} type="button" tabIndex={-1} className={`core-pill cm-tab${(tab === "search" ? lastTab.current : tab) === id ? " is-active" : ""}`}
+      {TABS.map(([id, label]) => <button key={id} type="button" tabIndex={-1} className={`core-pill cm-tab${tab === id ? " is-active" : ""}`}
         aria-current={tab === id ? "page" : undefined} onClick={() => go(id)}>{t(label)}</button>)}
     </nav>
     <FocusContext.Provider value={focusContext}>
       <div className="cm-scroll" ref={viewport}>
         {tab === "home" && <MusicHome active={active} linked={linked} signIn={() => setAccount(true)} />}
-        {tab === "library" && <MusicLibrary filter={filter} setFilter={setFilter} linked={linked} />}
+        {tab === "library" && <MusicLibrary filter={filter} setFilter={setFilter} linked={linked} active={active}
+          openShow={(show) => { setOpenShow(show); setTab("podcasts"); setFocused(""); }} />}
         {tab === "podcasts" && <MusicPodcasts active={active} openShow={openShow} setOpenShow={(show) => { setOpenShow(show); setFocused(""); }} />}
-        {tab === "search" && <MusicSearch active={active && !account} exit={() => go(lastTab.current === "search" ? "home" : lastTab.current)}
+        {tab === "search" && <MusicSearch active={active && !account} exit={() => go("home")} podcasts={() => go("podcasts")}
           openShow={(show) => { setOpenShow(show); setTab("podcasts"); setFocused(""); }} />}
       </div>
+      <PlayerBar active={active} />
     </FocusContext.Provider>
     {account && active && <MusicAccount provider="youtubeMusic" startPairing completion="stay"
       onConnected={() => { setAccount(false); void loadMusicCatalog(true, true); }} onClose={() => setAccount(false)} />}

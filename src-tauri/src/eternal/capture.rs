@@ -12,6 +12,14 @@
 //! game's own sound (process loopback, so Core's music and sounds stay out). Everything lands in the user's
 //! Videos › Captures, beside Game Bar's, or in a folder chosen in Settings › Controllers › Capture. A small
 //! index (core-captures.json) remembers which files are Core's and the game each came from.
+//!
+//! 2.1.0 (the 2.0.0 tour: "it just restarts", and 1 KB clips): a clip goes Recording → Saving → Idle. A press stops it
+//! at once and says "saving" straight away, and presses are ignored until the file is written (and a moment after), so
+//! a second hold can't start a new clip. Windows Graphics Capture must deliver its first picture within two seconds or
+//! the clip moves to Desktop Duplication before anything is written; the frames that reach the encoder are counted, and
+//! a clip that ends with none (or under 64 KB) goes to the Recycle Bin with a notice saying why, instead of sitting in
+//! Media as an empty file. While Core records, Xbox Game Bar's own captures are switched off (they also answer an Xbox
+//! pad's Share button), and switched back on after, even after a crash (the next start puts them back).
 
 use serde::Serialize;
 use std::{
@@ -27,11 +35,15 @@ pub(crate) const OVERLAY: &str = "core-capture";
 const HOLD: Duration = Duration::from_millis(500);
 const LONGEST_CLIP: Duration = Duration::from_secs(30 * 60);
 const TOAST: Duration = Duration::from_millis(4600);
+/// 2.1.0: after a clip is saved, presses wait this long (the hold that stopped it is still being let go).
+const AFTER_SAVE: Duration = Duration::from_millis(1500);
+/// 2.1.0: a finished clip smaller than this has no picture in it.
+const EMPTY_CLIP: u64 = 64 * 1024;
 
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureEvent {
-    /// "shot", "recording", "clip", "failed".
+    /// "shot", "recording", "saving" (2.1.0: stopped, the file is being written), "clip", "failed".
     pub kind: &'static str,
     pub path: Option<String>,
     pub game: Option<String>,
@@ -56,6 +68,9 @@ fn config<T>(read: impl FnOnce(&mut Config) -> T) -> T {
 /// Settings from the page: the button on or off, the folder (None: Videos › Captures), and the name of the game
 /// Core is running (the window in front is called by it when it's the game).
 pub(crate) fn configure(enabled: bool, folder: Option<String>, game: Option<String>) {
+    // 2.1.0: a run that ended mid-clip left Game Bar's captures off: they go back on (once per run, off this thread).
+    static RESTORED: std::sync::Once = std::sync::Once::new();
+    RESTORED.call_once(|| { let _ = std::thread::Builder::new().name("core-gamebar-restore".into()).spawn(game_bar::restore_after_crash); });
     config(|c| {
         c.enabled = enabled;
         c.folder = folder.map(PathBuf::from).filter(|path| path.is_absolute());
@@ -88,6 +103,14 @@ fn edge(app: &AppHandle, down: bool, xbox: bool) {
     if button.down == down { return; }
     button.down = down;
     if !config(|c| c.enabled) { return; }
+    // 2.1.0: while a clip is being saved (and a moment after), a press does nothing at all: no new clip, no screenshot.
+    if down && busy_saving() {
+        button.press = PRESSES.fetch_add(1, Ordering::Relaxed) + 1;
+        button.stopped = true;
+        button.recorded = false;
+        crate::log::info("capture: a press while the clip saves, ignored");
+        return;
+    }
     if down {
         let press = PRESSES.fetch_add(1, Ordering::Relaxed) + 1;
         button.press = press;
@@ -123,6 +146,7 @@ pub(crate) fn now(app: &AppHandle, kind: &str, delay_ms: u64) -> Result<(), Stri
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(delay_ms.min(3000)));
         match kind.as_str() {
+            _ if busy_saving() => {}
             "clip" if recording() => stop_clip(&app),
             "clip" => start_clip(&app, false),
             _ => screenshot(&app, false),
@@ -278,6 +302,15 @@ struct Recording {
 }
 static RECORDING: LazyLock<Mutex<Option<Recording>>> = LazyLock::new(Default::default);
 static CLIP_SERIAL: AtomicU64 = AtomicU64::new(0);
+/// 2.1.0: a stopped clip's file is being written.
+static SAVING: AtomicBool = AtomicBool::new(false);
+/// 2.1.0: when the last clip finished saving (ms since 1970).
+static SAVED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// 2.1.0: saving, or just saved: presses wait.
+fn busy_saving() -> bool {
+    SAVING.load(Ordering::Acquire) || unix_ms().saturating_sub(SAVED_AT.load(Ordering::Acquire)) < AFTER_SAVE.as_millis() as u64
+}
 
 pub(crate) fn recording() -> bool { RECORDING.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
 
@@ -286,19 +319,25 @@ pub(crate) fn recording_since() -> Option<u64> { RECORDING.lock().unwrap_or_else
 
 fn start_clip(app: &AppHandle, xbox: bool) {
     let mut slot = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_some() { return; }
+    if slot.is_some() || busy_saving() { return; }
     let target = target();
+    // 2.1.0: one recorder at a time. Game Bar hears an Xbox pad's Share button too; its captures rest while Core records.
+    let game_bar_was_on = game_bar::pause_for_clip();
     let started = next_path(&target.game, "mp4")
         .and_then(|path| win::Session::start(target.monitor, target.pid, &path).map(|session| (path, session)));
     let (path, session) = match started {
         Ok(started) => started,
-        Err(message) => { drop(slot); return failed(app, target.over_game, &message); }
+        Err(message) => {
+            drop(slot);
+            if game_bar_was_on { game_bar::resume_after_clip(); }
+            return failed(app, target.over_game, &message);
+        }
     };
     let started_at = unix_ms();
     *slot = Some(Recording { session, path, game: target.game.clone(), started: Instant::now(), started_at, over_game: target.over_game });
     drop(slot);
     announce(app, CaptureEvent { kind: "recording", game: Some(target.game), started_at: Some(started_at), over_game: target.over_game,
-        game_bar_too: xbox && game_bar::captures_on(), ..Default::default() });
+        game_bar_too: xbox && !game_bar_was_on && game_bar::captures_on(), ..Default::default() });
     // A clip ends by itself after half an hour, and the overlay follows Core in and out of the front meanwhile.
     let serial = CLIP_SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
@@ -315,21 +354,50 @@ fn start_clip(app: &AppHandle, xbox: bool) {
 }
 
 fn stop_clip(app: &AppHandle) {
-    let Some(recording) = RECORDING.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    // Saving starts before the slot empties, so no press in between can start a new clip.
+    SAVING.store(true, Ordering::Release);
+    let Some(recording) = RECORDING.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        SAVING.store(false, Ordering::Release);
+        return;
+    };
     CLIP_SERIAL.fetch_add(1, Ordering::Relaxed);
     let seconds = recording.started.elapsed().as_secs();
     let over_game = !super::procs::core_in_front();
+    // The REC chip turns into "Saving" at once.
+    announce(app, CaptureEvent { kind: "saving", game: Some(recording.game.clone()), seconds: Some(seconds), over_game: over_game || recording.over_game,
+        ..Default::default() });
     let finished = recording.session.finish();
-    match finished {
-        Ok(()) if recording.path.is_file() => {
+    game_bar::resume_after_clip();
+    let size = std::fs::metadata(&recording.path).map_or(0, |meta| meta.len());
+    let outcome = match finished {
+        Ok(stats) if recording.path.is_file() && stats.frames > 0 && size >= EMPTY_CLIP => {
+            if let Some(problem) = &stats.problem { crate::log::info(&format!("capture: the clip saved, after a problem: {problem}")); }
+            crate::log::info(&format!("capture: clip saved, {} frames, {} KB, {}", stats.frames, size / 1024, stats.how));
             remember(&recording.path, &recording.game);
             allow(app, &recording.path);
             announce(app, CaptureEvent { kind: "clip", path: Some(recording.path.to_string_lossy().into_owned()), game: Some(recording.game),
                 seconds: Some(seconds), over_game, ..Default::default() });
+            None
         }
-        Ok(()) => failed(app, over_game, "The clip didn't save"),
-        Err(message) => failed(app, over_game || recording.over_game, &message),
+        Ok(stats) => {
+            crate::log::warn(&format!("capture: the clip came out empty ({} frames, {} bytes, {}; {})", stats.frames, size, stats.how,
+                stats.problem.as_deref().unwrap_or("no error from Windows")));
+            Some(if stats.frames == 0 { "Windows sent no picture, so the clip came out blank" } else { "The clip came out blank" })
+        }
+        Err(message) => {
+            crate::log::warn(&format!("capture: the clip didn't finish ({message})"));
+            Some("The clip didn't finish saving")
+        }
+    };
+    if let Some(reason) = outcome {
+        // Core's own empty file goes to the Recycle Bin rather than sitting in Media as a 1 KB clip.
+        let message = if recording.path.is_file() && super::captures::recycle_own(&recording.path).is_ok() {
+            format!("{reason}. It's in the Recycle Bin.")
+        } else { format!("{reason}.") };
+        failed(app, over_game || recording.over_game, &message);
     }
+    SAVED_AT.store(unix_ms(), Ordering::Release);
+    SAVING.store(false, Ordering::Release);
 }
 
 // ---- Windows Graphics Capture, through windows-capture -------------------------------------------------------
@@ -436,9 +504,19 @@ mod win {
         sent_frames: u64,
         started: Option<Instant>,
         error: Option<String>,
+        /// 2.1.0: pictures the encoder took, read from outside (the first-picture watch and the clip's end).
+        frames: Arc<AtomicU64>,
     }
 
-    pub(super) struct ClipFlags { path: PathBuf, width: u32, height: u32, sound: Arc<Mutex<Vec<u8>>> }
+    pub(super) struct ClipFlags { path: PathBuf, width: u32, height: u32, sound: Arc<Mutex<Vec<u8>>>, frames: Arc<AtomicU64> }
+
+    /// 2.1.0: how a clip ended: the pictures it has, how it was recorded, and the first problem on the way, if any.
+    pub(in super::super) struct Finished { pub frames: u64, pub how: &'static str, pub problem: Option<String> }
+
+    /// Windows Graphics Capture started but sent no picture in time once: clips use Desktop Duplication from then on.
+    static WGC_SILENT: AtomicBool = AtomicBool::new(false);
+    /// How long Windows Graphics Capture has to deliver a clip's first picture.
+    const FIRST_PICTURE: Duration = Duration::from_secs(2);
 
     impl GraphicsCaptureApiHandler for Clip {
         type Flags = ClipFlags;
@@ -453,11 +531,16 @@ mod win {
                 ContainerSettingsBuilder::new(),
                 &flags.path,
             )?;
-            Ok(Self { encoder: Some(encoder), sound: flags.sound, sent_frames: 0, started: None, error: None })
+            Ok(Self { encoder: Some(encoder), sound: flags.sound, sent_frames: 0, started: None, error: None, frames: flags.frames })
         }
         fn on_frame_arrived(&mut self, frame: &mut Frame, _control: InternalCaptureControl) -> Result<(), Self::Error> {
             let Some(encoder) = self.encoder.as_mut() else { return Ok(()) };
-            if let Err(error) = encoder.send_frame(frame) { self.error.get_or_insert(format!("{error}")); return Ok(()); }
+            if let Err(error) = encoder.send_frame(frame) {
+                if self.error.is_none() { crate::log::warn(&format!("capture: the encoder refused a picture ({error})")); }
+                self.error.get_or_insert(format!("{error}"));
+                return Ok(());
+            }
+            self.frames.fetch_add(1, Ordering::Relaxed);
             let started = *self.started.get_or_insert_with(Instant::now);
             if let Err(error) = pump_sound(encoder, &self.sound, &mut self.sent_frames, started) { self.error.get_or_insert(error); }
             Ok(())
@@ -479,24 +562,47 @@ mod win {
     }
 
     pub(super) enum Session {
-        Wgc { control: CaptureControl<Clip, Failure>, sound_stop: Arc<AtomicBool> },
+        Wgc { control: CaptureControl<Clip, Failure>, sound_stop: Arc<AtomicBool>, frames: Arc<AtomicU64> },
         Dxgi(dxgi::Recorder),
     }
 
     impl Session {
         pub(super) fn start(handle: isize, pid: u32, path: &Path) -> Result<Self, String> {
-            if WGC_REFUSED.load(Ordering::Acquire) { return dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi); }
+            if WGC_REFUSED.load(Ordering::Acquire) || WGC_SILENT.load(Ordering::Acquire) {
+                return dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi);
+            }
             let screen = monitor(handle);
+            // The encoder's size; a picture of another size (DPI, HDR surfaces) is padded to it by windows-capture.
             let (width, height) = (screen.width().unwrap_or(1920) & !1, screen.height().unwrap_or(1080) & !1);
             let sound = Arc::new(Mutex::new(Vec::new()));
             let sound_stop = Arc::new(AtomicBool::new(false));
             let mut last = None;
             for plain in [false, true] {
-                let flags = ClipFlags { path: path.to_owned(), width, height, sound: sound.clone() };
+                let frames = Arc::new(AtomicU64::new(0));
+                let flags = ClipFlags { path: path.to_owned(), width, height, sound: sound.clone(), frames: frames.clone() };
                 match Clip::start_free_threaded(settings(handle, flags, plain)) {
                     Ok(control) => {
-                        listen_in_background(pid, sound.clone(), sound_stop.clone());
-                        return Ok(Session::Wgc { control, sound_stop });
+                        // 2.1.0: the first picture must arrive, or the clip would be an empty file.
+                        let deadline = Instant::now() + FIRST_PICTURE;
+                        while frames.load(Ordering::Relaxed) == 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(50)); }
+                        if frames.load(Ordering::Relaxed) > 0 {
+                            listen_in_background(pid, sound.clone(), sound_stop.clone());
+                            return Ok(Session::Wgc { control, sound_stop, frames });
+                        }
+                        let callback = control.callback();
+                        let _ = control.stop();
+                        let reason = {
+                            let mut clip = callback.lock();
+                            // Drop the encoder so its file can go (only the empty file it opened for this clip).
+                            drop(clip.encoder.take());
+                            clip.error.take()
+                        };
+                        let _ = std::fs::remove_file(path);
+                        if !WGC_SILENT.swap(true, Ordering::AcqRel) {
+                            crate::log::warn(&format!("capture: Windows Graphics Capture sent no picture in {} s ({}); clips use DXGI Desktop Duplication",
+                                FIRST_PICTURE.as_secs(), reason.as_deref().unwrap_or("no error")));
+                        }
+                        return dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi);
                     }
                     Err(error) => last = Some(error),
                 }
@@ -506,18 +612,21 @@ mod win {
             dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi)
         }
 
-        pub(super) fn finish(self) -> Result<(), String> {
-            let (control, sound_stop) = match self {
+        pub(super) fn finish(self) -> Result<Finished, String> {
+            let (control, sound_stop, frames) = match self {
                 Session::Dxgi(recorder) => return recorder.finish(),
-                Session::Wgc { control, sound_stop } => (control, sound_stop),
+                Session::Wgc { control, sound_stop, frames } => (control, sound_stop, frames),
             };
             sound_stop.store(true, Ordering::Release);
             let callback = control.callback();
             let stopped = control.stop().map_err(|error| format!("{error}"));
             let mut clip = callback.lock();
             let finished = clip.encoder.take().map(|encoder| encoder.finish().map_err(|error| format!("{error}"))).unwrap_or(Ok(()));
-            if let Some(error) = clip.error.take() { crate::log::info(&format!("capture: while recording: {error}")); }
-            stopped.and(finished).map_err(|error| format!("The clip didn't finish ({error})"))
+            let problem = clip.error.take();
+            drop(clip);
+            if let Some(error) = &problem { crate::log::info(&format!("capture: while recording: {error}")); }
+            stopped.and(finished).map_err(|error| format!("The clip didn't finish ({error})"))?;
+            Ok(Finished { frames: frames.load(Ordering::Relaxed), how: "Windows Graphics Capture", problem })
         }
     }
 
@@ -597,7 +706,7 @@ mod win {
             Ok(())
         }
 
-        pub(in super::super) struct Recorder { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<Result<(), String>>> }
+        pub(in super::super) struct Recorder { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<Result<Finished, String>>> }
 
         impl Recorder {
             pub(super) fn start(handle: isize, pid: u32, path: &Path) -> Result<Self, String> {
@@ -617,12 +726,12 @@ mod win {
                 }
             }
 
-            pub(super) fn finish(mut self) -> Result<(), String> {
+            pub(super) fn finish(mut self) -> Result<Finished, String> {
                 self.stop.store(true, Ordering::Release);
                 match self.thread.take().map(|thread| thread.join()) {
                     Some(Ok(result)) => result,
                     Some(Err(_)) => Err("The clip didn't finish".into()),
-                    None => Ok(()),
+                    None => Ok(Finished { frames: 0, how: "DXGI Desktop Duplication", problem: None }),
                 }
             }
         }
@@ -631,7 +740,7 @@ mod win {
             fn drop(&mut self) { self.stop.store(true, Ordering::Release); }
         }
 
-        fn record(handle: isize, pid: u32, path: &Path, stop: &AtomicBool, ready: std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+        fn record(handle: isize, pid: u32, path: &Path, stop: &AtomicBool, ready: std::sync::mpsc::Sender<Result<(), String>>) -> Result<Finished, String> {
             let fail = |message: String| { let _ = ready.send(Err(message.clone())); Err(message) };
             let mut duplication = match open(handle) { Ok(duplication) => duplication, Err(message) => return fail(message) };
             // The first picture gives the size and starts the clip.
@@ -672,6 +781,7 @@ mod win {
 
             let started = Instant::now();
             let mut sent_frames = 0u64;
+            let mut pictures = 0u64;
             let mut next = started;
             let mut problem: Option<String> = None;
             while !stop.load(Ordering::Acquire) {
@@ -699,12 +809,21 @@ mod win {
                     }
                 }
                 let at = (started.elapsed().as_nanos() / 100) as i64;
-                if let Err(error) = encoder.send_frame_buffer(&picture, at) { problem.get_or_insert(format!("{error}")); break; }
+                // The buffer must be the encoder's exact size (a mode change can shrink the copy): pad it back.
+                let expected = width as usize * height as usize * 4;
+                if picture.len() != expected { picture.resize(expected, 0); }
+                if let Err(error) = encoder.send_frame_buffer(&picture, at) {
+                    crate::log::warn(&format!("capture: the encoder refused a picture ({error})"));
+                    problem.get_or_insert(format!("{error}"));
+                    break;
+                }
+                pictures += 1;
                 if let Err(error) = pump_sound(&mut encoder, &sound, &mut sent_frames, started) { problem.get_or_insert(error); }
             }
             sound_stop.store(true, Ordering::Release);
             if let Some(problem) = &problem { crate::log::info(&format!("capture: while recording (Desktop Duplication): {problem}")); }
-            encoder.finish().map_err(|error| format!("The clip didn't finish ({error})"))
+            encoder.finish().map_err(|error| format!("The clip didn't finish ({error})"))?;
+            Ok(Finished { frames: pictures, how: "DXGI Desktop Duplication", problem })
         }
     }
 
@@ -747,9 +866,10 @@ mod win {
     use std::path::Path;
     pub(super) fn shot(_: isize, _: &Path) -> Result<(), String> { Err("Capture needs Windows".into()) }
     pub(super) struct Session;
+    pub(in super::super) struct Finished { pub frames: u64, pub how: &'static str, pub problem: Option<String> }
     impl Session {
         pub(super) fn start(_: isize, _: u32, _: &Path) -> Result<Self, String> { Err("Capture needs Windows".into()) }
-        pub(super) fn finish(self) -> Result<(), String> { Ok(()) }
+        pub(super) fn finish(self) -> Result<Finished, String> { Ok(Finished { frames: 0, how: "none", problem: None }) }
     }
 }
 
@@ -872,4 +992,32 @@ pub(crate) mod game_bar {
     }
     #[cfg(not(windows))]
     pub(crate) fn set_captures(_: bool) -> Result<(), String> { Err("Game Bar needs Windows".into()) }
+
+    // 2.1.0: Game Bar's captures rest while Core records, so only one recorder runs. A small marker in Core's data
+    // folder remembers that Core turned them off, so a crash mid-clip can't leave them off for good.
+    static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn marker() -> std::path::PathBuf { crate::paths::get().data().join("core-gamebar-paused") }
+
+    /// Turns Game Bar's captures off for a clip, if they're on; true when Core turned them off.
+    pub(crate) fn pause_for_clip() -> bool {
+        if !captures_on() { return false; }
+        let _ = std::fs::write(marker(), b"1");
+        match set_captures(false) {
+            Ok(()) => { PAUSED.store(true, std::sync::atomic::Ordering::Release); true }
+            Err(error) => { let _ = std::fs::remove_file(marker()); crate::log::info(&format!("capture: Game Bar kept its captures on ({error})")); false }
+        }
+    }
+
+    /// After the clip: Game Bar's captures back on, if Core turned them off.
+    pub(crate) fn resume_after_clip() {
+        if !PAUSED.swap(false, std::sync::atomic::Ordering::AcqRel) { return; }
+        if set_captures(true).is_ok() { let _ = std::fs::remove_file(marker()); }
+    }
+
+    /// At start: a run that ended mid-clip left them off; they go back on.
+    pub(crate) fn restore_after_crash() {
+        if !marker().is_file() { return; }
+        crate::log::info("capture: putting Game Bar's captures back on after an interrupted clip");
+        if set_captures(true).is_ok() { let _ = std::fs::remove_file(marker()); }
+    }
 }

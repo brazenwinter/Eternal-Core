@@ -7,8 +7,13 @@
 //!   rumble, DualSense trigger resistance).
 //! - launcher.rs asks `prepare` before a game starts; dualsense_xbox.rs's session calls (`confirm`, `keep`, `end`,
 //!   `cancel`) are forwarded here, so a Core Control session lives exactly as long as Aster's own game session.
-//! - Core's own menus always read the pads directly: nothing here runs unless a game is in front, and the Home
-//!   button, the capture button and View + Menu always stay Core's (tour review, 20 Dec).
+//! - The engine runs only while a Core Control game session is on, or while the tester or the remap page reads the
+//!   pads (2.1.0, tour review: "shouldn't always be in testing mode"). The widget and Settings see only a slow list
+//!   of what is connected (`roster`), with no buttons in it.
+//! - Core's own menus read the pads directly; since 2.1.0 the frontend applies each pad's default profile to the
+//!   menu controls there (src/eternal/control/uiRemap.ts). The Home button, the capture button and View + Menu
+//!   always stay Core's (tour review, 20 Dec).
+//! - Steam's Xbox configuration support is off only during a Core Control game session, then put back (steam.rs).
 //!
 //! Modes per game (Core's settings, `eternal.controlGames[gameId]`): "core" (the default), "steam" (Steam Input:
 //! nothing hidden, no virtual pad) and "direct" ("Game sees your controller": the same, for games that need the
@@ -29,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -38,14 +43,18 @@ static CLEANUP: AtomicBool = AtomicBool::new(false);
 /// Bumped whenever a profile or a choice changes, so players pick up the new profile at once.
 static PROFILES: AtomicU64 = AtomicU64::new(0);
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| Mutex::new(Runtime::default()));
-static LIVE: Mutex<Live> = Mutex::new(Live { pads: Vec::new(), lease: None, updated: None });
+static LIVE: Mutex<Live> = Mutex::new(Live { pads: Vec::new(), lease: None, updated: None, roster: None });
 
 /// Most players Core Control gives virtual pads to.
 const PLAYERS: usize = 4;
 /// A new Xbox pad seen this soon after Core plugged in a virtual one is Core's own.
 const CLAIM: Duration = Duration::from_secs(5);
-/// How long the UI keeps reading after its last ask (tester, widget).
+/// How long the UI keeps reading after its last ask (tester, remap page, action mode).
 const LEASE: Duration = Duration::from_secs(3);
+/// How often the list of connected pads is refreshed outside the engine (the widget, Settings).
+const ROSTER_EVERY: Duration = Duration::from_millis(500);
+/// A session whose game process has been gone this long, with no launch still running, is over.
+const GONE: Duration = Duration::from_secs(30);
 
 /// One real pad as the controller loop reads it this time round.
 #[derive(Clone, Debug)]
@@ -83,7 +92,9 @@ pub struct LivePad {
     pub axes: [i16; 6],
 }
 
-struct Live { pads: Vec<LivePad>, lease: Option<Instant>, updated: Option<Instant> }
+/// `lease`: the tester or remap page asked for live pads (runs the engine's loop); `roster`: something on screen
+/// shows the list of pads (a slow refresh, no live buttons).
+struct Live { pads: Vec<LivePad>, lease: Option<Instant>, updated: Option<Instant>, roster: Option<Instant> }
 
 struct Session {
     requested_at: Instant,
@@ -91,6 +102,8 @@ struct Session {
     kept: bool,
     launch: Option<Weak<()>>,
     name: String,
+    /// When the game's process was first seen gone (the 20-second check in `init`).
+    gone_since: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -165,25 +178,105 @@ fn refresh_settings(runtime: &mut Runtime, now: Instant) {
     runtime.show_all = show_all;
 }
 
-/// Called once from the eternal plugin's setup (main process): clears anything a previous run left hidden and
-/// keeps Steam's Xbox support off while Steam is closed.
+/// Called once from the eternal plugin's setup (main process): clears anything a previous run left hidden, then
+/// every 20 seconds ends sessions whose game is gone and keeps Steam's Xbox support in step: off while a Core
+/// Control game runs, back as it was otherwise (each change only while Steam is closed).
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     std::thread::Builder::new().name("Core Control start".into()).spawn(|| {
         // Never stuck hidden: Core clears its hide list each time it starts.
         hidhide::restore();
+        // 2.0.0 left Steam's Xbox support off for good: put it back now if Steam is closed (else at a later check).
+        if steam::owes_restore() { steam::restore_xbox_support(); }
         loop {
             std::thread::sleep(Duration::from_secs(20));
-            let show_all = eternal_setting("controlShowAll").and_then(|value| value.as_bool()).unwrap_or(false);
-            if !show_all && hidhide::installed() && vpad::driver().is_some() { steam::ensure_xbox_support_off(); }
+            end_gone_sessions(Instant::now());
+            if ACTIVE.load(Ordering::Acquire) {
+                let show_all = eternal_setting("controlShowAll").and_then(|value| value.as_bool()).unwrap_or(false);
+                if !show_all && hidhide::installed() && vpad::driver().is_some() { steam::ensure_xbox_support_off(); }
+            } else if steam::owes_restore() {
+                steam::restore_xbox_support();
+            }
         }
     }).ok();
 }
 
-/// True while the controller loop should hand its pads to `tick`.
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::{Foundation::{CloseHandle, WAIT_TIMEOUT}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() { return true; } // can't tell (access): count it as running
+        let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        CloseHandle(process);
+        running
+    }
+}
+#[cfg(not(windows))]
+fn process_alive(_pid: u32) -> bool { true }
+
+/// A session Aster never ended (the game's process went away some other way) stops hiding the pads: otherwise
+/// Steam and every other program would be left with a silent virtual pad.
+fn end_gone_sessions(now: Instant) {
+    let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
+    if runtime.sessions.is_empty() { return; }
+    let mut ended = Vec::new();
+    for (id, session) in runtime.sessions.iter_mut() {
+        let launching = session.launch.as_ref().is_some_and(|launch| launch.strong_count() != 0);
+        let gone = !launching && session.renderer.is_some_and(|renderer| !process_alive(renderer.pid));
+        if !gone { session.gone_since = None; continue; }
+        let since = *session.gone_since.get_or_insert(now);
+        if now.duration_since(since) >= GONE { ended.push(id.clone()); }
+    }
+    for id in ended {
+        crate::log::info(&format!("[core] control: {id}'s game has gone, so its session ends"));
+        runtime.sessions.remove(&id);
+    }
+    if runtime.sessions.is_empty() && ACTIVE.load(Ordering::Acquire) { teardown(&mut runtime); }
+}
+
+/// True while the controller loop should hand its pads to `tick`: a Core Control game session, the trigger effects
+/// to put back after one, or the tester and remap page reading live.
 pub fn wanted() -> bool {
     ACTIVE.load(Ordering::Acquire) || CLEANUP.load(Ordering::Acquire)
         || LIVE.lock().ok().and_then(|live| live.lease).is_some_and(|at| at.elapsed() < LEASE)
+}
+
+/// True when the slow list of connected pads is due (the widget or Settings shows it, and `tick` isn't running).
+pub fn roster_wanted() -> bool {
+    LIVE.lock().ok().is_some_and(|live| live.roster.is_some_and(|at| at.elapsed() < LEASE)
+        && live.updated.is_none_or(|at| at.elapsed() >= ROSTER_EVERY))
+}
+
+/// The controller loop's call while only the list is wanted: who is connected, as which player, with no buttons.
+pub fn roster(now: Instant, samples: &[PadSample]) {
+    let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
+    refresh_settings(&mut runtime, now);
+    let mut live = pad_list(&mut runtime, now, samples);
+    for pad in &mut live { pad.buttons = 0; pad.axes = [0; 6]; }
+    if let Ok(mut slot) = LIVE.lock() { slot.pads = live; slot.updated = Some(Instant::now()); }
+}
+
+/// The pads as players: the saved order first (Settings › Controllers), then the order they connected; Core's own
+/// virtual pads (new Xbox pads right after Core plugged one in) left out.
+fn pad_list(runtime: &mut Runtime, now: Instant, samples: &[PadSample]) -> Vec<LivePad> {
+    let present: HashSet<u32> = samples.iter().map(|pad| pad.id).collect();
+    let recent = runtime.plugged_at.is_some_and(|at| now.duration_since(at) < CLAIM);
+    for pad in samples {
+        if !runtime.seen.contains(&pad.id) && recent && pad.vendor == 0x045e { runtime.ours.insert(pad.id); }
+    }
+    runtime.seen = present.clone();
+    runtime.ours.retain(|id| present.contains(id));
+    let owned: Vec<PadSample> = samples.iter().filter(|pad| !runtime.ours.contains(&pad.id)).cloned().collect();
+    let names = keys(&owned);
+    let mut order: Vec<(usize, &PadSample, String)> = owned.iter().zip(names).enumerate()
+        .map(|(n, (pad, key))| (runtime.order.iter().position(|saved| *saved == key).unwrap_or(1000 + n), pad, key)).collect();
+    order.sort_by_key(|(rank, pad, _)| (*rank, pad.id));
+    order.iter().enumerate().map(|(n, (_, pad, key))| LivePad {
+        key: key.clone(), id: pad.id, player: if n < PLAYERS { n as u8 + 1 } else { 0 },
+        kind: model::kind_of(pad.vendor, pad.product, &pad.name), name: pad.name.clone(),
+        vendor: pad.vendor, product: pad.product, buttons: pad.buttons, axes: pad.axes,
+    }).collect()
 }
 
 /// The mode a game runs in, before drivers and fallbacks: the player's choice, else "core".
@@ -254,11 +347,13 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
     {
         let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
         if runtime.sessions.get(&game.id).is_some_and(|old| old.requested_at >= requested_at) { return true; }
-        runtime.sessions.insert(game.id.clone(), Session { requested_at, renderer: None, kept: false, launch, name: game.name.clone() });
+        runtime.sessions.insert(game.id.clone(), Session { requested_at, renderer: None, kept: false, launch, name: game.name.clone(), gone_since: None });
         ACTIVE.store(true, Ordering::Release);
         runtime.notice = None;
         runtime.hide_failed = None;
     }
+    // Steam's Xbox support goes off for this session only (when Steam is closed; else the 20-second check tries again).
+    steam::ensure_xbox_support_off();
     // The controller loop reads the pads only while asked: ask, and wait a moment for a fresh reading.
     let asked = Instant::now();
     if let Ok(mut live) = LIVE.lock() { live.lease = Some(asked); }
@@ -345,6 +440,8 @@ fn teardown(runtime: &mut Runtime) {
     runtime.gate.clear();
     release_hiding(runtime);
     ACTIVE.store(false, Ordering::Release);
+    // Steam's Xbox support back as it was (off the caller's thread: it reads and writes Steam's settings file).
+    std::thread::Builder::new().name("Core Control Steam".into()).spawn(|| { steam::restore_xbox_support(); }).ok();
     crate::log::info("[core] control: session over, controllers shown again");
 }
 
@@ -362,26 +459,7 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     refresh_settings(&mut runtime, now);
 
     // Core's own virtual pads show up as new Xbox pads right after they're plugged in: never read them back.
-    let present: HashSet<u32> = samples.iter().map(|pad| pad.id).collect();
-    let recent = runtime.plugged_at.is_some_and(|at| now.duration_since(at) < CLAIM);
-    for pad in samples {
-        if !runtime.seen.contains(&pad.id) && recent && pad.vendor == 0x045e { runtime.ours.insert(pad.id); }
-    }
-    runtime.seen = present.clone();
-    runtime.ours.retain(|id| present.contains(id));
-
-    // Players: the saved order first (Settings › Controllers), then the order pads connected.
-    let mine: Vec<&PadSample> = samples.iter().filter(|pad| !runtime.ours.contains(&pad.id)).collect();
-    let owned: Vec<PadSample> = mine.iter().map(|pad| (*pad).clone()).collect();
-    let names = keys(&owned);
-    let mut order: Vec<(usize, &PadSample, String)> = owned.iter().zip(names).enumerate()
-        .map(|(n, (pad, key))| (runtime.order.iter().position(|saved| *saved == key).unwrap_or(1000 + n), pad, key)).collect();
-    order.sort_by_key(|(rank, pad, _)| (*rank, pad.id));
-    let live: Vec<LivePad> = order.iter().enumerate().map(|(n, (_, pad, key))| LivePad {
-        key: key.clone(), id: pad.id, player: if n < PLAYERS { n as u8 + 1 } else { 0 },
-        kind: model::kind_of(pad.vendor, pad.product, &pad.name), name: pad.name.clone(),
-        vendor: pad.vendor, product: pad.product, buttons: pad.buttons, axes: pad.axes,
-    }).collect();
+    let live = pad_list(&mut runtime, now, samples);
     if let Ok(mut slot) = LIVE.lock() { slot.pads = live.clone(); slot.updated = Some(Instant::now()); }
 
     let mut outputs = Vec::new();
@@ -422,7 +500,8 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     }
 
     // Which game is in front decides the profile (auto-switch on focus); only that game gets input.
-    let front = foreground.filter(|front| !panel_open && runtime.sessions.values().any(|session| session.renderer == Some(*front)));
+    // Core 2.1.0: picture in picture's big view takes the controller over the game too (pip.rs).
+    let front = foreground.filter(|front| !panel_open && !super::pip::big() && runtime.sessions.values().any(|session| session.renderer == Some(*front)));
     let focus: Option<String> = foreground.and_then(|front| runtime.sessions.iter().find(|(_, session)| session.renderer == Some(front)).map(|(id, _)| id.clone()))
         .or_else(|| runtime.sessions.iter().max_by_key(|(_, session)| session.requested_at).map(|(id, _)| id.clone()));
     if front != runtime.owner {
@@ -522,8 +601,8 @@ pub struct ControlState {
 pub async fn control_state() -> ControlState {
     tauri::async_runtime::spawn_blocking(|| {
         let (vibeshine, vigem) = vpad::installed();
-        // Asking keeps the pads' list fresh while something on screen shows it.
-        let pads = LIVE.lock().map(|mut live| { live.lease = Some(Instant::now()); live.pads.clone() }).unwrap_or_default();
+        // Asking keeps the list of pads fresh while something on screen shows it; it never starts the engine (2.1.0).
+        let pads = LIVE.lock().map(|mut live| { live.roster = Some(Instant::now()); live.pads.clone() }).unwrap_or_default();
         let runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
         let game = runtime.sessions.iter().max_by_key(|(_, session)| session.requested_at).map(|(id, session)| (id.clone(), session.name.clone()));
         ControlState {
@@ -535,12 +614,19 @@ pub async fn control_state() -> ControlState {
         show_all: false, game: None, game_name: None, hidden: false, notice: None, pads: Vec::new() })
 }
 
-/// The pads' live state for the tester and action mode; asking keeps the controller loop reading for a few seconds.
+/// The pads' live state for the tester, the remap page and action mode; asking keeps the controller loop reading for a
+/// few seconds. Nothing else asks for it (2.1.0).
 #[tauri::command]
 pub async fn control_live() -> Vec<LivePad> {
     let mut live = LIVE.lock().unwrap_or_else(|error| error.into_inner());
     live.lease = Some(Instant::now());
     live.pads.clone()
+}
+
+/// A profile or a game's choice changed: players pick it up at once, and every window's menu remap reloads.
+fn profiles_changed() {
+    PROFILES.fetch_add(1, Ordering::AcqRel);
+    if let Some(app) = APP.get() { let _ = app.emit("core-control-profiles", ()); }
 }
 
 #[tauri::command]
@@ -553,7 +639,7 @@ pub async fn control_profile(game: Option<String>, kind: String) -> Profile { st
 #[tauri::command]
 pub async fn control_profile_save(profile: Profile) -> Result<Profile, String> {
     let saved = store::save(profile)?;
-    PROFILES.fetch_add(1, Ordering::AcqRel);
+    profiles_changed();
     Ok(saved)
 }
 
@@ -562,7 +648,7 @@ pub async fn control_profile_new(kind: String, name: String, base: Option<String
     if !model::KINDS.contains(&kind.as_str()) { return Err("Unknown kind of controller".into()); }
     let base = base.and_then(|id| store::get(&id));
     let created = store::create(&kind, name.trim(), base.as_ref())?;
-    PROFILES.fetch_add(1, Ordering::AcqRel);
+    profiles_changed();
     Ok(created)
 }
 
@@ -577,14 +663,14 @@ pub async fn control_game_profile(game: String, game_name: String, kind: String)
     profile.game = Some(game);
     profile.game_name = Some(game_name);
     let saved = store::save(profile)?;
-    PROFILES.fetch_add(1, Ordering::AcqRel);
+    profiles_changed();
     Ok(saved)
 }
 
 #[tauri::command]
 pub async fn control_profile_choose(game: String, kind: String, profile: Option<String>) -> Result<(), String> {
     store::choose(&game, &kind, profile.as_deref())?;
-    PROFILES.fetch_add(1, Ordering::AcqRel);
+    profiles_changed();
     Ok(())
 }
 

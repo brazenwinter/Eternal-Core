@@ -221,6 +221,7 @@ export function SectionNavigation({ slot, tabs, current, onSelect, onClose, cont
   }, [slot]);
 
   useInput((action, repeat) => {
+    if (action === "l3" || action === "r3") return false; // Core: L3 again closes Orbit, R3 opens Activities (CoreControls)
     if (!present) return "silent";
     if (action === "b" || action === "view") {
       if (!repeat) onClose();

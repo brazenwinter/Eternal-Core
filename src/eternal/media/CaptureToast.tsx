@@ -1,6 +1,10 @@
 // The capture toast and the REC pill (board T14MediaButton): small, bottom left, gone in about four seconds;
 // Y opens Media while it shows. The REC pill sits top right with its timer while a clip records. Core's main
 // window shows them while Core is in front; the overlay window (overlays.tsx) shows the same above a game.
+//
+// 2.1.0 (T20Media): the REC chip is smoked glass at the top right with its timer and "Press to stop"; a press turns it
+// into "Saving" at once, then into the saved clip with its picture and length, in the same place. Screenshots and
+// anything that went wrong keep the toast at the bottom left.
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Glyph } from "../../components/Glyph";
@@ -21,6 +25,7 @@ function Elapsed({ since }: { since: number }) {
 export function CaptureToast({ interactive, onOpen }: { interactive: boolean; onOpen?: (path?: string | null) => void }) {
   const toast = useCapture((state) => state.toast);
   const since = useCapture((state) => state.recordingSince);
+  const saving = useCapture((state) => state.saving);
   const reduced = useReducedMotionSetting();
   const saved = toast && toast.kind !== "failed";
   useInput((action) => {
@@ -35,17 +40,35 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
   const detail = !toast ? "" : toast.kind === "failed" ? toast.message ?? "" : [t("Media"), toast.game].filter(Boolean).join(" · ");
   const fade = reduced ? { initial: false, animate: { opacity: 1 }, exit: { opacity: 0, transition: { duration: 0 } } }
     : { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: .22 } };
+  const clip = toast?.kind === "clip" ? toast : null;
+  const chip = since ? "rec" : saving !== null ? "saving" : clip ? `clip-${clip.id}` : null;
   return <div className="core-capture-layer" aria-live="polite">
-    <AnimatePresence>
-      {since && <motion.div key="rec" className="core-rec" {...fade}>
-        <span className="core-rec-pill"><i className="core-rec-dot" aria-hidden="true" />{t("REC")} <Elapsed since={since} /></span>
-        <span className="core-rec-hint">{t("Press again to stop")}</span>
+    <AnimatePresence mode="wait">
+      {chip && <motion.div key={chip === "rec" || chip === "saving" ? "rec" : chip} className={`core-rec${clip && !since && saving === null ? " is-saved" : ""}`} {...fade}>
+        {since ? <span className="core-rec-chip">
+          <i className="core-rec-dot" aria-hidden="true" />
+          <span className="core-rec-time">{t("REC")} <Elapsed since={since} /></span>
+          <span className="core-rec-hint"><CaptureGlyph />{t("Press to stop")}</span>
+        </span> : saving !== null ? <span className="core-rec-chip">
+          <i className="core-rec-dot is-still" aria-hidden="true" />
+          <span className="core-rec-time">{clipTime(saving)}</span>
+          <span className="core-rec-hint">{t("Saving…")}</span>
+        </span> : clip ? <span className="core-rec-saved">
+          <span className="core-rec-saved-thumb">
+            {clip.path && <video src={localVideo(clip.path)} muted preload="metadata" />}
+            <span>{clipTime(clip.seconds ?? 0)}</span>
+          </span>
+          <span className="core-capture-text">
+            <span className="core-capture-title">{t("Clip saved · {time}", { time: clipTime(clip.seconds ?? 0) })}</span>
+            <span className="core-capture-sub">{[clip.game, t("in Media")].filter(Boolean).join(" · ")}</span>
+          </span>
+          {interactive && onOpen && <span className="core-capture-open"><Glyph b="y" />{t("Open")}</span>}
+        </span> : null}
       </motion.div>}
     </AnimatePresence>
     <AnimatePresence>
-      {toast && <motion.div key={toast.id} className={`core-capture-toast${toast.kind === "failed" ? " is-failed" : ""}`} role="status" {...fade}>
+      {toast && toast.kind !== "clip" && <motion.div key={toast.id} className={`core-capture-toast${toast.kind === "failed" ? " is-failed" : ""}`} role="status" {...fade}>
         {toast.kind === "shot" && toast.path ? <img className="core-capture-thumb" src={thumbSrc(toast.path, 256)} alt="" />
-          : toast.kind === "clip" && toast.path ? <video className="core-capture-thumb" src={localVideo(toast.path)} muted preload="metadata" />
           : <span className="core-capture-thumb is-empty" aria-hidden="true" />}
         <span className="core-capture-text">
           <span className="core-capture-title">{title}</span>
@@ -55,6 +78,12 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
       </motion.div>}
     </AnimatePresence>
   </div>;
+}
+
+/** The capture button, as the board draws it beside "Press to stop". */
+function CaptureGlyph() {
+  return <svg className="core-rec-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
+    <circle cx="12" cy="12" r="5" fill="currentColor" /></svg>;
 }
 
 /** A local video file as the page can play it (Tauri's asset protocol; Rust allowed the folder). */

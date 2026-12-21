@@ -5,10 +5,11 @@ import { useWaysToWatch } from "../eternal/streams/useWaysToWatch";
 import { useNextEpisodePlayback, type NextPick } from "../eternal/streams/useNextEpisode"; // Core 2.0.0: play the next episode, preferred source
 import { sortByPreference, useSourceRanker } from "../eternal/streams/sourcePrefs";
 import { StreamFullDetails, WaysToWatchRow } from "../eternal/streams/WaysToWatch";
+import { WaysHero } from "../eternal/streams/WaysHero";
 import { CoreLiveTv } from "../eternal/livetv/LiveTv";
 import { useCoreMarks } from "../eternal/shell/marks"; // Core 1.4.0: the Streaming tab's new look (src/eternal/watch)
 import { DISCOVER_FILTERS, GENRE_TINT, WATCH_GENRES, bytesText, clockTime, discoverHeading, onWatchlist, readRecentSearches, rememberRecentSearch, storageLine, timeLeft, useDiscoverPreset, useOpenTitleRequests, whereYouStopped, type DiscoverFilter, type LibraryFilter } from "../eternal/watch/watch";
-import { CoreWayRow, WatchCaption, WatchFilterStrip, WatchHairline, WatchHeading, WatchMore, WatchOptions, WatchPill, WatchRemoveConfirm } from "../eternal/watch/WatchParts";
+import { CoreWayRow, WatchCaption, WatchFilterStrip, WatchHeading, WatchMore, WatchOptions, WatchPill, WatchRemoveConfirm } from "../eternal/watch/WatchParts";
 import { activityOrigin, rememberActivityOrigin, type ActivityOrigin } from "../activityFlights";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -884,10 +885,13 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const shownSaved = useMemo(() => core && watchlistOnly ? savedItems.filter(unstarted) : savedItems, [core, watchlistOnly, savedItems, unstarted]);
   const libraryFilter: LibraryFilter = core && watchlistOnly ? "watchlist" : libraryType;
   // Memoised: the Continue watching row keeps the same titles (and doesn't re-render) while the focus moves.
+  // Core 2.1.0: newest first, films and shows mixed: Stremio's own items carry their last-watched time (they used to
+  // come after the history, in the account's order, grouped by type).
   const viewing = useMemo(() => distinct([...history, ...account.flatMap((item) => {
     if (!item.videoId || !item.position || !item.duration || item.position >= item.duration - 5) return [];
-    return [{ meta: item, videoId: item.videoId, videoTitle: item.name, position: item.position, duration: item.duration, updated: 0 } satisfies CinemaHistory];
-  })]) as CinemaHistory[], [history, account]);
+    const at = Date.parse(item.lastWatched ?? "");
+    return [{ meta: item, videoId: item.videoId, videoTitle: item.name, position: item.position, duration: item.duration, updated: Number.isFinite(at) ? at : 0 } satisfies CinemaHistory];
+  })].sort((a, b) => (b.updated || 0) - (a.updated || 0))) as CinemaHistory[], [history, account]);
   const playingId = (meta: Meta, video?: Video | null) => video?.id ?? meta.id;
   const remoteItem = ({ meta }: CinemaItem) => ({ id: meta.id, type: meta.type, name: meta.name, poster: meta.poster });
   const isSaved = (item: CinemaItem) => savedIds.has(cinemaId(item));
@@ -1688,7 +1692,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
         if (next < 0 || next >= downloadSeasons.length) return "edge";
         return setDownloadSeason(downloadSeasons[next]);
       }
-      if ((route === "detail" && !isSeries || route === "sources") && sourceId && streams.length) return ways.step(action === "rb" ? 1 : -1); // Core: quality
+      if (!core && (route === "detail" && !isSeries || route === "sources") && sourceId && streams.length) return ways.step(action === "rb" ? 1 : -1); // Core: quality (2.1.0: not in Core's look)
       if (route) return false;
       return nextSection(action === "rb" ? 1 : -1);
     }
@@ -1771,7 +1775,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const hints: Hint[] = [
     ...((route === "detail" && seasons.length > 1 || !route && section === "downloads" && downloadSeasons.length > 1)
       ? [[["lb", "rb"], c("Season"), true] as Hint] : !route ? [[["lb", "rb"], "Tabs"] as Hint]
-      : (route === "detail" && !isSeries || route === "sources") && streams.length ? [[["lb", "rb"], t("Quality")] as Hint] : []), // Core: quality
+      : !core && (route === "detail" && !isSeries || route === "sources") && streams.length ? [[["lb", "rb"], t("Quality")] as Hint] : []), // Core: quality
     ["a", t("Select")],
     ...(ways.indexOf(focused) >= 0 ? [["x", t("Full details")] as Hint] : core && (highlighted || !route && section === "library") ? []
       : highlighted ? [["x", c("Remove from continue watching")] as Hint] : itemFromFocus
@@ -1978,19 +1982,18 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       <p role="alert">{c("Could not load playback sources")}</p>
       <div className="cinema-tools">{button("retry-sources", c("Retry"), () => setSourceResult(undefined))}</div>
     </div>}
-    {streams.length > 0 && core && <WatchFilterStrip label={t("Quality and source")}>{/* Core 1.4.0: one strip, a hairline between */}
-      {QUALITY_FILTERS.map(({ id, label }) => pill(`quality:${id}`, t(label), () => ways.setQuality(id), ways.quality === id))}
-      {sourceNames.length > 1 && <WatchHairline />}
-      {sourceNames.length > 1 && pill("source:all", c("All sources"), () => setProvider(""), !activeProvider)}
-      {sourceNames.length > 1 && sourceNames.map((name) => pill(`source:${name}`, name, () => setProvider(name), name === activeProvider))}
-    </WatchFilterStrip>}
+    {/* Core 2.1.0: led by the picture, Play best match, the other ways in plain words (src/eternal/streams/WaysHero.tsx). */}
+    {streams.length > 0 && core && current && <WaysHero focused={focused} onFocus={remember} bestIndex={ways.best}
+      picture={(pixels) => [route === "sources" && selectedEpisode ? safeMediaUrl(selectedEpisode.thumbnail) : undefined, stremioArtwork(current.meta.background, "background", pixels)]}
+      ways={ways.order.map((index) => ({ index, focusId: "stream:" + (sourceId ?? "") + ":" + activeProvider + ":" + index + ":watch", info: ways.infos[index],
+        playable: isPlayable(visibleStreams[index]), play: () => pickStream(visibleStreams[index]) }))} />}
     {streams.length > 0 && !core && <div className="cinema-tools core-way-filters">
       {QUALITY_FILTERS.map(({ id, label }) => button(`quality:${id}`, t(label), () => ways.setQuality(id), ways.quality === id))}
       {sourceNames.length > 1 && <span className="core-way-gap" aria-hidden="true" />}
       {sourceNames.length > 1 && button("source:all", c("All sources"), () => setProvider(""), !activeProvider)}
       {sourceNames.length > 1 && sourceNames.map((name) => button(`source:${name}`, name, () => setProvider(name), name === activeProvider))}
     </div>}
-    <div className="cinema-list">{ways.order.map((index) => {
+    {!core && <div className="cinema-list">{ways.order.map((index) => {
       const stream = visibleStreams[index];
       const downloadAllowed = supportedTorrent(stream) || (cinemaDownloadsAvailable && !!directLink(stream)); // Core: direct links
       const playable = isPlayable(stream);
@@ -2004,7 +2007,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
           cinemaPage.current?.querySelector(`button[data-cinema-focus="${CSS.escape(downloadId)}"]`),
         )) } : undefined}
         onFocus={remember} />;
-    })}</div>
+    })}</div>}
     {!busy && !sourcesLoading && !sourcesError && !visibleStreams.some(isPlayable) && <p>{t("No compatible streams found")}</p>}
     {!sourcesLoading && visibleStreams.some(isPlayable) && !ways.order.length && <p role="status">{t("None in this quality. LB and RB change it.")}</p>}
   </section>;

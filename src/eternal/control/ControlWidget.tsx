@@ -1,6 +1,8 @@
-// The Core Control widget (board M2ControlWidget, Mark II spec › The widget): a double-width tile in the Control
-// Center with a large cutout of the controller in use, its player number, battery, profile, and a dot for each
-// connected controller.
+// The Core Control widget (board M2ControlWidget, Mark II spec › The widget; 2.1.0 board T20Control): one cell like
+// every widget, the controller in use drawn to size beside its player number, battery, profile, what the game sees and
+// what's changed, and a dot for each connected controller. Start's extended view shows the same, larger.
+// 2.1.0: outside action mode the widget never reads the pads live (that was the "always in testing mode" look); the
+// list of controllers comes from Core Control's slow roster.
 // A enters it. Inside: Left/Right (or LB/RB) move between controllers, Y moves to the next profile (a short toast),
 // hold Y lists every profile, X starts action mode, B leaves. Start and hold A follow the Control Center's rule for every
 // widget (controlCenter/controls.tsx): Start the extended view, hold Start full Core Control, hold A on the card moves widgets.
@@ -16,6 +18,7 @@ import { useInput } from "../../input";
 import { toast } from "../../store";
 import { chooseProfile, controlProfile, controlProfiles, saveProfile, useControl, watchControl, type LivePad, type Profile } from "./api";
 import { bindingLabel, choices, defaultBinding } from "./bindings";
+import { rememberWidgetPad } from "./open";
 import { activeControls, isCoreOwned, nameOf, padFor } from "./controls";
 import { ControllerDrawing } from "./Drawing";
 import { useLivePads } from "./live";
@@ -40,7 +43,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
   useEffect(() => watchControl(), []);
   const [inside, setInside] = useState(false);
   const [action, setAction] = useState(false);
-  const live = useLivePads(active && (inside || action), 33);
+  const live = useLivePads(active && action, 33);
   const pads = live.length ? live : state?.pads ?? [];
   const [index, setIndex] = useState(0);
   const pad = pads[Math.min(index, Math.max(0, pads.length - 1))];
@@ -56,6 +59,9 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
   const quiet = useRef(true);
 
   useEffect(() => { if (!active) { setInside(false); setAction(false); setList(null); } }, [active]);
+  // Hold Start opens the full page on this controller.
+  useEffect(() => { if (active) rememberWidgetPad(pad?.key ?? null); }, [active, pad?.key]);
+  useEffect(() => () => rememberWidgetPad(null), []);
   // Tells the Control Center when the pad is the widget's own (no hold A to move widgets; in action mode or a list, no Start).
   useEffect(() => {
     if (!active) return;
@@ -108,7 +114,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
       if (act === "a" && !repeat) { setInside(true); return; }
       return false;
     }
-    if (act === "home") return false;
+    if (act === "home" || act === "menu") return false; // Start: the extended view and full page, as on every widget
     if (act === "b") { setInside(false); return; }
     if (act === "left" || act === "right" || act === "lb" || act === "rb") {
       if (pads.length < 2) return "edge";
@@ -131,7 +137,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
     priority, active && (inside || action) && !list);
 
   // ——— Action mode: read the pad itself ———
-  const lit = useMemo(() => pad ? activeControls(pad.buttons, pad.axes, action ? .6 : .25, action ? .5 : .12) : new Set<string>(), [pad, action]);
+  const lit = useMemo(() => pad && action ? activeControls(pad.buttons, pad.axes, .6, .5) : new Set<string>(), [pad, action]);
   useEffect(() => {
     if (!action || !pad) return;
     const pressedNow = [...lit].filter((id) => id !== "home" && id !== "dpad");
@@ -180,27 +186,43 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
 
   if (!state?.pads.length && !pads.length) return <div className="cc-widget-state core-ctl-widget-empty"><p>{t("No controller yet")}</p><span>{t("Switch one on and it shows up here.")}</span></div>;
   const battery = batteryText(pad, batteries);
+  const changed = profile ? Object.entries(profile.bindings).filter(([control, binding]) => !isCoreOwned(control) && binding !== defaultBinding(control)) : [];
+  const changes = !profile ? "" : changed.length === 0 ? t("Every button as it comes")
+    : changed.length === 1 ? t("{control} sends {binding}", { control: nameOf(def, changed[0][0]), binding: bindingLabel(changed[0][1]) })
+    : t("{n} buttons changed · {control} sends {binding}", { n: changed.length, control: nameOf(def, changed[0][0]), binding: bindingLabel(changed[0][1]) });
+  const seen = state?.game ? (state.hidden ? t("{game} sees it as an Xbox pad", { game: state.gameName ?? t("The game") }) : t("{game} sees it as it is", { game: state.gameName ?? t("The game") }))
+    : t("Works in Core's menus too");
+  const view = def.back && shown && def.parts.find((part) => part.id === shown)?.view === "back" ? "back" : "front";
   return <div className={`core-ctl-widget${inside ? " is-inside" : ""}${action ? " is-action" : ""}`}>
-    <div className="core-ctl-widget-head">
-      {pad?.player ? <span className="core-ctl-badge">P{pad.player}</span> : null}
-      <span className="core-ctl-widget-name">{pad ? (def.kind === "generic" ? pad.name || t(def.label) : t(def.label)) : ""}</span>
-      {battery && <span className="core-ctl-battery">{battery}</span>}
-      <span className="core-ctl-spacer" />
-      {profile && <span className="core-ctl-pill is-small">{t("Profile: {name}", { name: profile.name })}</span>}
-      {action && <span className="core-ctl-badge is-mode">{t("Action mode")}</span>}
+    <div className="core-ctl-widget-body">
+      <div className="core-ctl-widget-art">
+        {pad && <ControllerDrawing pad={def} view={view} lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={300} />}
+      </div>
+      <div className="core-ctl-widget-info">
+        {action ? (shown && !list ? <div className="core-ctl-widget-callout">
+            <div className="core-ctl-sec is-red">{nameOf(def, shown)}</div>
+            <div className="core-ctl-callout-main">{sendsOf(shown)}</div>
+            {!isCoreOwned(shown) && shown !== "ls" && shown !== "rs" && <div className="core-ctl-q">{t("Hold {control} to change it", { control: nameOf(def, shown) })}</div>}
+          </div> : !list && <div className="core-ctl-widget-callout is-soft"><div>{t("Press any button to see what it does")}</div></div>)
+          : <>
+            <div className="core-ctl-widget-head">
+              {pad?.player ? <span className="core-ctl-badge">P{pad.player}</span> : null}
+              <span className="core-ctl-widget-name">{pad ? (def.kind === "generic" ? pad.name || t(def.label) : t(def.label)) : ""}</span>
+              {battery && <span className="core-ctl-battery">{battery}</span>}
+            </div>
+            <div className="core-ctl-sec">{t("Profile")}</div>
+            <div className="core-ctl-widget-profile">{profile?.name ?? "…"}</div>
+            <div className="core-ctl-widget-line">{seen}</div>
+            {changes && <div className="core-ctl-q core-ctl-widget-changes">{changes}</div>}
+          </>}
+        {list && <div className="core-ctl-widget-list"><RemapList title={list.title} items={list.items} selected={list.selected} priority={priority + 5}
+          onPick={list.pick} onClose={() => { setList(null); lastPress.current = Date.now(); }} /></div>}
+      </div>
     </div>
-    <div className="core-ctl-widget-art">
-      {pad && <ControllerDrawing pad={def} view={def.back && shown && def.parts.find((part) => part.id === shown)?.view === "back" ? "back" : "front"}
-        lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={520} />}
-      {action && shown && !list && <div className="core-ctl-widget-callout">
-        <div className="core-ctl-sec is-red">{nameOf(def, shown)}</div>
-        <div className="core-ctl-callout-main">{sendsOf(shown)}</div>
-        {!isCoreOwned(shown) && shown !== "ls" && shown !== "rs" && <div className="core-ctl-q">{t("Hold {control} to change it", { control: nameOf(def, shown) })}</div>}
-      </div>}
-      {action && !shown && <div className="core-ctl-widget-callout is-soft"><div>{t("Press any button to see what it does")}</div></div>}
-      {list && <div className="core-ctl-widget-list"><RemapList title={list.title} items={list.items} selected={list.selected} priority={priority + 5}
-        onPick={list.pick} onClose={() => { setList(null); lastPress.current = Date.now(); }} /></div>}
+    <div className="core-ctl-widget-foot">
+      {pads.length > 1 ? <div className="core-ctl-dots" aria-hidden="true">{pads.map((item, n) => <span key={item.key} className={n === index ? "is-on" : ""} />)}</div> : <span />}
+      {action ? <span className="core-ctl-badge is-mode">{t("Action mode")}</span>
+        : state?.game ? <span className="core-ctl-pill is-small is-live">{t("In game")}</span> : null}
     </div>
-    {pads.length > 0 && <div className="core-ctl-dots" aria-hidden="true">{pads.map((item, n) => <span key={item.key} className={n === index ? "is-on" : ""} />)}</div>}
   </div>;
 }

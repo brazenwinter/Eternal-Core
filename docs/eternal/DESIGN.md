@@ -98,12 +98,62 @@ Two standing rules from Vonn (19 Dec 2026). They apply to every Core change.
    - Warp, 2.0.0: known launchers stay under Warp until the game appears ("Launcher needs you" with A); the close
      cover is solid black from its first frame; the loading line sits under the logo's real box; boot and sleep marks
      stand about 46vh tall.
+   - Warp, 2.1.0 (2.0.0 tour, T20Warp): Warp stays in front of a launcher until the game has drawn its first picture
+     (never its blank window); the step reads "Starting <launcher>", then "Launcher needs you"; A shows the launcher
+     over Warp and B hides it (the prompt sits at the foot of the screen). With a video: logo, video, then the line and
+     its step; without one the line sits under the logo. Closing from the Control Center, the black cover comes up
+     before the panel closes. The FPS overlay shows only over a game Core launched, once it draws, and never carries
+     the approval note (that's the widget's).
    - Big moments at 4K, 2.0.0 (Vonn's TV photos): the boot, sleep and screensaver marks are sized in viewport units
      through the orb's own --core-orb-size (the screensaver orb's box 18vmin, as on T13Saver), so they take the same
      share of the screen at 1080p and 4K, with a softer glow so the mark reads crisp. Holiday picks has no button prompts
      and closes with its opening rise played backwards. Music: a tile with no artwork is its title on a card tinted from
      the title, and a shelf (Speed dial too) shows only once it has something in it. Live TV: the guide steps out of
      sight while a channel plays; A on the banner brings it back.
+   - Shell, 2.1.0 (the 2.0.0 tour, signed off 21 Dec, T20Header/T20Activities): the bar stays invisible and gets no glass.
+     R3 Activities is one card of its own smoked glass (rgb 28 28 31 / .72, blur 18) that drops straight down from under
+     the time and date, its left and right edges on that block's (never narrower than 20 rem, then it grows to the left),
+     12 px below, rounded all round, unrolling top edge first; two-line rows, every icon (the countdown's snowflake too) in
+     one 40 px column. A new notice is 1.4.0's card (Aster's banner in the chosen theme), centred under the time and date,
+     on every page Core draws (the Control Center's own clock while it's out); with Activities open it joins its list.
+     L3 again closes Orbit. Canon Events hangs right under the time and date, exactly as wide (Option A). The starfield
+     draws every frame again (2.0.0's 8 fps idle step is gone); only a covered field rests.
+   - Game page, 2.1.0 (T20Game, "the smaller icon design was perfect"): 1.4.0's row is back, Aster's buttons, Play then
+     small icons that open out to their name on focus: Achievements, Options, Forge, Controller. Stats as in 1.4.0.
+     Options is a wide sheet sitting exactly above the trailers and art row (its edges, 16 px above it): "Options" and the
+     game's name on one line, the time to beat at the left, the rows in three columns; the page dims. "Artwork and
+     theme" is Customization, a link to Settings › Customization, which then starts with that game's Artwork, Game theme
+     and Launch curtain.
+   - Jarvis, 2.1.0 (T20Jarvis): one die, the d6, a 2.5D cube in charcoal glass with pips in the accent colour, the same at
+     rest, rolling (three hops in about 0.9 s) and in the corner of the game it picked. "Surprise me" is said once (the
+     title on the die); the card is the die alone, "Roll the die" under it; after the roll "The die picked" and Roll again.
+   - Club, 2.1.0 (T20Club): every tab is laid out for the whole page: the leaderboard's podium, your standing and latest
+     clears on the left and the full table on the right; your crowns large; seven past picks to a row; four events to vote.
+   - HDR, 2.1.0: Settings › Video › Keep HDR on (on by default): Windows HDR goes on once at start and stays on; only a
+     game set to HDR Off switches it, and every switch is logged.
+   - Music, 2.1.0 (2.0.0 tour, T20Music, signed off 21 Dec): YouTube Music's own layout for a TV. Tabs Home, Search,
+     Library, Podcasts (Search a full tab again). Home: YouTube Music's mood chips, Speed dial as square tiles with the name
+     on the art beside Quick picks, then Listen again, Mixed for you and its other shelves. Search: a big rounded bar, recent
+     searches with their art, history rows, Explore tiles, moods and genres. Library: YouTube Music's chips (Playlists,
+     Songs, Albums, Artists, Podcasts, Uploads) with the order and grid/list on the right showing their current value;
+     Uploads with Shuffle (white) and Play all (glass). Podcasts: three Continue listening cards, New episodes beside Your
+     shows. The player is a smoked-glass bar across the foot of the screen with a thin progress line, Start for the full
+     player. When YouTube Music can't be reached a part says so calmly; an empty part never shows.
+   - Picture in picture and recording, 2.1.0 (2.0.0 tour, T20Pip/T20Media, signed off 21 Dec): no Windows border and no
+     title on the video; it docks onto the Player card in games too and stays on top of everything; View + Menu again
+     grows it to 85% of the screen's height with its controls (seek bar with times, title, back 10, Play/Pause in the
+     accent with the white line, forward 10, volume, corner, close), and B or View + Menu shrinks it; a Stremio series
+     counts down to the next episode in a small card inside the video. Recording: one smoked-glass chip at the top right,
+     REC and its timer with "Press to stop", then "Saving…", then the saved clip with its picture and length.
+   - Control Center, 2.1.0 (2.0.0 tour, signed off 21 Dec, T20Widgets/T20Resume/T20Pip): one page style, Core's panel
+     (#131315, 1.5 rem corners, a 1.625 rem title, charcoal rows with no outlines) for every page and every widget's
+     extended view (src/eternal/controlCenter/xpanel.tsx, widgets21.css); every widget is one cell. Widget buttons are value
+     buttons: what's set, big, under what it is, small, and a press moves to the next choice ("Top right", "Shuffle off").
+     The game slot is Quick Resume while nothing runs (A focuses, A again resumes or plays the page's game, the right stick
+     turns games, suspended ones carry the moon mark) and Now Playing while a game runs (achievement progress with the tier
+     bar; Start opens the quick performance settings, the old Performance widget's). The Player keeps today's card with the
+     content as the focus: a bar between the times, the name under it, A pauses; a video's corner and size are plain values,
+     never a drawing. Close game says what it does (Suspends / Closes fully).
 2. **Anything visually new is mocked up before it's built** (Claude's phone-viewable preview boards since 19 Dec). A new screen, component,
    badge, icon or animation gets a Gemini mock-up first; it's built only from the signed-off joint
    list (Vonn's tour notes, Claude's review and Gemini's mock-ups). Reusing an existing Aster

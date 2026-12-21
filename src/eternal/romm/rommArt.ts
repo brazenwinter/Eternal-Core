@@ -79,6 +79,12 @@ async function fetchExtras() {
   }
 }
 
+/** 2.1.0: the catalog game a server title matched (its page's facts come from it), or undefined. */
+export function catalogIdOf(console: string, title: string): number | undefined {
+  const id = extra[cacheKey(console, title)]?.id;
+  return id && id > 0 ? id : undefined;
+}
+
 /** Covers already known for a game: the catalog's, an empty list when it has none, undefined when not asked yet. */
 export function knownArt(console: string, title: string): string[] | undefined {
   return saved[cacheKey(console, title)];

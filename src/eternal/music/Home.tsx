@@ -1,97 +1,114 @@
-// Music › Home (Core 1.4.0, T13Music + T14MusicPlayer): the player card, Speed dial, Continue listening
-// (podcasts), Quick picks, Mixed for you, Recently played and Play from your phone, in Core Legacy's richer
-// shape. Each part shows only when it has something in it.
-import { useEffect, useState } from "react";
+// Music › Home (Core 2.1.0, T20Music; YouTube Music's own layout, from Vonn's tablet photos): its mood chips, Speed dial
+// as square tiles beside Quick picks, then Listen again, Mixed for you and YouTube Music's other shelves, all read from
+// Core's signed-in YouTube Music page (ytm.ts). The player is the bar at the foot of the Music tab (PlayerBar.tsx).
+// Each part shows only when it has something in it; when YouTube Music can't be reached Home says so calmly and
+// keeps your pins and your own music.
+import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import { youtubeMusicBrowse, type YouTubeMusicItem } from "../../youtubeMusic";
 import { fromYouTube, playEntry, refOf, useMusicCatalog, type MusicEntry } from "./catalog";
+import { entryOf, isRound, playItem } from "./feed";
 import { CastIcon, SignInIcon } from "./icons";
-import { PlayerCard } from "./PlayerCard";
-import { playEpisode, timeLeft } from "./podcastPlayer";
 import { playSpeedDial, refOfPin, speedDialKind, useSpeedDialTiles, useSpeedDial } from "./speedDial";
 import { useMusicMemory, type MusicRef } from "./state";
-import { Art, Section, Shelf, SongRow, Tile, useFocusProps } from "./ui";
+import { calmLine, DialTile, Empty, Pill, Section, Shelf, SongRow, Tile, useFocusProps } from "./ui";
+import { loadYouTubeHome, useYouTubeHome, type DialItem, type YtmShelf } from "./ytm";
 
+const pinFor = (item: DialItem): MusicRef | undefined => item.kind === "episode" || item.kind === "podcast" ? undefined
+  : { ...refOf(entryOf(item)), ...(item.kind === "station" ? { kind: "station" as const } : {}) };
 
 export function MusicHome({ active, linked, signIn }: { active: boolean; linked: boolean; signIn: () => void }) {
-  // Your pins first (one list with the Control Center's), then YouTube Music's own Speed dial shelf (2.0.0).
-  const speedDial = useSpeedDialTiles(18, active);
+  const home = useYouTubeHome();
+  const speedDial = useSpeedDialTiles(12, active);
   const pinned = useSpeedDial().length;
   const recent = useMusicMemory((state) => state.recent);
-  const progress = useMusicMemory((state) => state.progress);
   const local = useMusicCatalog((state) => state.local.songs);
-  const [home, setHome] = useState<YouTubeMusicItem[]>([]);
+  const [catalog, setCatalog] = useState<YouTubeMusicItem[]>([]);
 
+  useEffect(() => { if (active && linked) void loadYouTubeHome(); }, [active, linked]);
+  // Aster's own reading of YouTube Music's home, only when the page's answer has nothing (a second way in).
+  const pageEmpty = !home.loading && home.at > 0 && !home.shelves.length;
   useEffect(() => {
-    if (!active || !linked) return;
+    if (!active || !linked || !pageEmpty) return;
     let live = true;
-    void youtubeMusicBrowse("home").then((items) => { if (live) setHome(items); }, () => {});
+    void youtubeMusicBrowse("home").then((items) => { if (live) setCatalog(items); }, () => {});
     return () => { live = false; };
-  }, [active, linked]);
+  }, [active, linked, pageEmpty]);
 
-  // Quick picks: YouTube Music's own, with a couple of your own songs mixed in.
-  const ytPicks = home.filter((item) => item.kind === "track" && /quick picks/i.test(item.section ?? "")).slice(0, 4);
-  const picks: MusicEntry[] = (ytPicks.length ? ytPicks : home.filter((item) => item.kind === "track").slice(0, 4)).map((item) => fromYouTube(item));
-  const ownPicks = local.length ? [local[(new Date().getDate() * 7) % local.length], local[(new Date().getDate() * 13 + 5) % local.length]] : [];
-  for (const [index, entry] of ownPicks.entries()) if (entry && !picks.some((pick) => pick.key === entry.key)) picks.splice(1 + index * 2, 0, entry);
-  const seen = new Set<string>();
-  const uniquePicks = picks.filter((entry) => !seen.has(entry.key) && !!seen.add(entry.key));
-  const mixes = home.filter((item) => item.kind === "playlist" && /mix/i.test(`${item.section} ${item.title}`)).slice(0, 4).map((item) => fromYouTube(item));
-  const recentShown: (MusicRef | MusicEntry)[] = recent.length ? recent.slice(0, 4)
-    : home.filter((item) => item.kind !== "track" && /listen again|recent/i.test(item.section ?? "")).slice(0, 4).map((item) => fromYouTube(item));
-  const listening = Object.entries(progress).sort((a, b) => b[1].at - a[1].at).slice(0, 3);
+  const filtered = !!home.params;
+  const shelves = linked ? home.shelves : [];
+  const used = new Set<YtmShelf>();
+  const take = (test: (shelf: YtmShelf) => boolean) => { const found = shelves.find((shelf) => !used.has(shelf) && test(shelf)); if (found) used.add(found); return found; };
+  take((shelf) => shelf.layout === "dial"); // Speed dial is drawn from useSpeedDialTiles (your pins, then this shelf)
+  const quick = take((shelf) => /quick picks/i.test(shelf.title)) ?? take((shelf) => shelf.layout === "list");
+  const again = take((shelf) => /listen again/i.test(shelf.title));
+  const mixed = take((shelf) => /mixed for you|your mixes/i.test(shelf.title));
+  const rest = shelves.filter((shelf) => !used.has(shelf));
+
+  // Quick picks: YouTube Music's own, with two of your own songs mixed in (or, without the page, Aster's reading).
+  const picks = useMemo(() => {
+    const fromPage = (quick?.items ?? []).filter((item) => item.kind === "track").slice(0, 6).map(entryOf);
+    const list: MusicEntry[] = fromPage.length ? fromPage
+      : (catalog.filter((item) => item.kind === "track" && /quick picks/i.test(item.section ?? "")).slice(0, 6).map((item) => fromYouTube(item)));
+    const own = local.length ? [local[(new Date().getDate() * 7) % local.length], local[(new Date().getDate() * 13 + 5) % local.length]] : [];
+    for (const [index, entry] of own.entries()) if (entry && !list.some((pick) => pick.key === entry.key)) list.splice(1 + index * 2, 0, entry);
+    const seen = new Set<string>();
+    return list.filter((entry) => !seen.has(entry.key) && !!seen.add(entry.key)).slice(0, 6);
+  }, [quick, catalog, local]);
+  const againItems: (MusicRef | MusicEntry)[] = again?.items.length ? again.items.slice(0, 12).map(entryOf) : recent.slice(0, 8);
+  const [calmTitle, calmBody] = useMemo(() => calmLine(), [home.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div className="cm-home">
-    <PlayerCard active={active} />
+    {linked && home.chips.length > 0 && <div className="cm-moods" role="group" aria-label={t("Moods")}>
+      {home.chips.map((chip) => <Pill key={chip.title} id={`mood:${chip.title}`} filter active={!!chip.params && chip.params === home.params}
+        onPress={() => void loadYouTubeHome(chip.params && chip.params !== home.params ? chip.params : null)}>{chip.title}</Pill>)}
+    </div>}
 
     {!linked && <SignInRow onPress={signIn} />}
+    {linked && home.error && !shelves.length && <Empty title={t(calmTitle)}>{t(calmBody)}</Empty>}
+    {linked && !home.error && home.loading && !shelves.length && !speedDial.length && <p className="cm-muted" role="status">{t("Getting your music…")}</p>}
 
-    {/* 2.0.0 (Vonn's tour photo): no empty grey squares; the shelf shows once it has something in it. */}
-    {speedDial.length > 0 && <Shelf title={t("Speed dial")} note={pinned ? undefined : t("Pin anything with X")}>
-      {speedDial.map((pin) => <Tile key={pin.id} id={`dial:${pin.id}`} title={pin.title} subtitle={pin.subtitle ?? speedDialKind(pin)} art={pin.art}
-        tag={speedDialKind(pin)} round={pin.kind === "artist"} onPress={() => void playSpeedDial(pin)} pin={refOfPin(pin)} />)}
-    </Shelf>}
-
-    {listening.length > 0 && <Section title={t("Continue listening")} note={t("Podcasts · picks up where you stopped")}>
-      <div className="cm-continue">
-        {listening.map(([id, item]) => <ContinueCard key={id} id={`continue:${id}`} show={item.show} title={item.title} art={item.art}
-          pct={item.duration ? item.position / item.duration : 0} left={timeLeft(item.position, item.duration)}
-          onPress={() => playEpisode({ id, title: item.title, show: item.show, art: item.art, audio: item.audio })} />)}
-      </div>
-    </Section>}
-
-    <div className="cm-home-columns">
-      {uniquePicks.length > 0 && <Section title={t("Quick picks")} note={linked ? t("YouTube Music, with your own music mixed in") : undefined} className="cm-picks">
-        <div className="cm-list">
-          {uniquePicks.slice(0, 6).map((entry) => <SongRow key={entry.key} id={`pick:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
-            art={entry.art} source={entry.source} duration={entry.duration} onPress={() => void playEntry(entry, uniquePicks)} pin={refOf(entry)} />)}
+    {(!filtered && speedDial.length > 0) || picks.length > 0 ? <div className={`cm-home-top${!filtered && speedDial.length ? "" : " is-single"}`}>
+      {!filtered && speedDial.length > 0 && <Section title={t("Speed dial")} note={pinned ? undefined : t("Pin anything with X")} className="cm-dial">
+        <div className="cm-dial-grid">
+          {speedDial.map((pin) => <DialTile key={pin.id} id={`dial:${pin.id}`} title={pin.title} subtitle={pin.subtitle ?? speedDialKind(pin)} art={pin.art}
+            round={pin.kind === "artist"} onPress={() => void playSpeedDial(pin)} pin={refOfPin(pin)} />)}
         </div>
       </Section>}
-      {mixes.length > 0 && <Shelf title={t("Mixed for you")} className="cm-mixes">
-        {mixes.map((entry) => <Tile key={entry.key} id={`mix:${entry.key}`} title={entry.title} subtitle={entry.subtitle} art={entry.art} onPress={() => void playEntry(entry)} pin={{ ...refOf(entry), kind: "station" }} />)}
-      </Shelf>}
-      {recentShown.length > 0 && <Shelf title={t("Recently played")} className="cm-recent">
-        {recentShown.map((ref) => <Tile key={ref.key} id={`recent:${ref.key}`} title={ref.title} subtitle={ref.subtitle} art={ref.art}
-          source={ref.source} round={ref.kind === "artist"} onPress={() => void playEntry(ref)} pin={refOf(ref)} />)}
-      </Shelf>}
-    </div>
+      {picks.length > 0 && <Section title={t(quick?.title || "Quick picks")} note={t("Start radio from a song")} className="cm-picks">
+        <div className="cm-list">
+          {picks.map((entry) => <SongRow key={entry.key} id={`pick:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
+            art={entry.art} duration={entry.duration} onPress={() => void playEntry(entry, picks)} pin={refOf(entry)} />)}
+        </div>
+      </Section>}
+    </div> : null}
+
+    {againItems.length > 0 && <Shelf title={t(again?.title || "Listen again")} className="cm-big">
+      {againItems.map((ref) => <Tile key={ref.key} id={`again:${ref.key}`} title={ref.title} subtitle={ref.subtitle} art={ref.art}
+        round={ref.kind === "artist"} onPress={() => void playEntry(ref)} pin={refOf(ref)} />)}
+    </Shelf>}
+
+    {mixed && <FeedShelf shelf={mixed} index={-1} />}
+    {rest.map((shelf, index) => <FeedShelf key={`${shelf.title}:${index}`} shelf={shelf} index={index} />)}
 
     <CastCard />
   </div>;
 }
 
-function ContinueCard({ id, show, title, art, pct, left, onPress }: { id: string; show: string; title: string; art?: string | null; pct: number; left: string; onPress: () => void }) {
-  const props = useFocusProps(id, "cm-continue-card");
-  return <button type="button" {...props} onClick={onPress}>
-    <Art src={art} icon="music" />
-    <span className="cm-continue-copy">
-      <small className="cm-ell">{show}</small>
-      <strong className="cm-ell">{title}</strong>
-      <span className="cm-progress"><span className="cm-bar"><i style={{ width: `${Math.round(Math.min(1, pct) * 100)}%` }} /></span><small>{left}</small></span>
-    </span>
-    <span className="cm-focus-line" aria-hidden="true" />
-  </button>;
+/** One of YouTube Music's shelves: songs as two columns of rows, everything else as a row of tiles. */
+function FeedShelf({ shelf, index }: { shelf: YtmShelf; index: number }) {
+  const songs = shelf.layout === "list" && shelf.items.every((item) => item.kind === "track" || item.kind === "episode");
+  if (songs) return <Section title={shelf.title} note={shelf.strapline ?? undefined}>
+    <div className="cm-list cm-two">
+      {shelf.items.slice(0, 8).map((item) => <SongRow key={item.kind + item.id} id={`feed:${index}:${item.kind}:${item.id}`} title={item.title}
+        subtitle={item.subtitle ?? undefined} art={item.art} duration={item.seconds} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
+    </div>
+  </Section>;
+  return <Shelf title={shelf.title} note={shelf.strapline ?? undefined} className="cm-big">
+    {shelf.items.map((item) => <Tile key={item.kind + item.id} id={`feed:${index}:${item.kind}:${item.id}`} title={item.title} subtitle={item.subtitle ?? undefined}
+      art={item.art} round={isRound(item)} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
+  </Shelf>;
 }
 
 function SignInRow({ onPress }: { onPress: () => void }) {

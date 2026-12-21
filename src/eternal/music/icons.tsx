@@ -8,6 +8,18 @@ export const ClockIcon = ({ size }: { size?: number }) => svg("M12 3.5a8.5 8.5 0
 export const CastIcon = ({ size }: { size?: number }) => svg("M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.01", size);
 export const GaugeIcon = ({ size }: { size?: number }) => svg("M4 17a8 8 0 1 1 16 0M12 17l4-5", size);
 export const CheckIcon = ({ size }: { size?: number }) => svg("m5 12 5 5 9-10", size);
+export const ArrowUpLeftIcon = ({ size }: { size?: number }) => svg("M17 17 7 7M7 15V7h8", size);
+export const DiscIcon = ({ size }: { size?: number }) => svg("M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z", size);
+export const ChartIcon = ({ size }: { size?: number }) => svg("M4 20h16M7 16v-5M12 16V6M17 16v-8", size);
+export const SmileIcon = ({ size }: { size?: number }) => svg("M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01", size);
+export const PodcastIcon = ({ size }: { size?: number }) => svg("M12 11a2 2 0 1 0 0 .01M12 14v6M7.5 15.5a6 6 0 1 1 9 0M5 18a9.5 9.5 0 1 1 14 0", size);
+export const ShuffleIcon = ({ size }: { size?: number }) => svg("M3 7h3.5c3 0 4.5 10 8 10H21M3 17h3.5c1.4 0 2.4-2 3.2-4M14.3 11c.8-2 1.8-4 3.2-4H21M18 4l3 3-3 3M18 14l3 3-3 3", size);
+export const PlayIcon = ({ size }: { size?: number }) => <svg viewBox="0 0 24 24" width={size ?? 24} height={size ?? 24} aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>;
+export const PauseIcon = ({ size }: { size?: number }) => <svg viewBox="0 0 24 24" width={size ?? 24} height={size ?? 24} aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg>;
+export const PrevIcon = ({ size }: { size?: number }) => <svg viewBox="0 0 24 24" width={size ?? 24} height={size ?? 24} aria-hidden="true"><path d="M18 5v14L8 12z" fill="currentColor" /><rect x="5" y="5" width="2.5" height="14" rx="1" fill="currentColor" /></svg>;
+export const NextIcon = ({ size }: { size?: number }) => <svg viewBox="0 0 24 24" width={size ?? 24} height={size ?? 24} aria-hidden="true"><path d="M6 5v14l10-7z" fill="currentColor" /><rect x="16.5" y="5" width="2.5" height="14" rx="1" fill="currentColor" /></svg>;
+export const GridIcon = ({ size }: { size?: number }) => svg("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", size);
+export const ListIcon = ({ size }: { size?: number }) => svg("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", size);
 export const SignInIcon = ({ size }: { size?: number }) => svg("M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3", size);
 
 export const CATEGORY_ICONS: Record<string, string> = {

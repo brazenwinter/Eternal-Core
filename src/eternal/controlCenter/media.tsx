@@ -69,7 +69,7 @@ function Thumb({ item, large = false }: { item: Capture; large?: boolean }) {
 
 export function MediaPreview({ active, leave, priority }: { active: boolean; leave: Leave; priority: number }) {
   const list = useCaptures(active);
-  // A on the card opens Media at once (the card's one button does the same for the pointer).
+  // A on the card opens Media at once.
   useInput((action, repeat) => {
     if (action !== "a" || repeat) return false;
     openMedia(leave);
@@ -95,9 +95,7 @@ export function MediaPreview({ active, leave, priority }: { active: boolean; lea
       {more.map((item) => <Thumb key={item.id} item={item} />)}
       {left > 0 && <span className="core-media-rest">+{left}</span>}
     </div>}
-    <button type="button" className="core-media-open" data-cc-widget-control="media:open" onClick={() => openMedia(leave)}>
-      <AsterIcon name="photo" />{t("Open Media")}
-    </button>
+    {/* Core 2.1.0 (§12.5): no Open Media button; A, Start and hold Start open it. */}
   </div>;
 }
 

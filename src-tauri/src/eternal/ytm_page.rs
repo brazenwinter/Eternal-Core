@@ -7,6 +7,9 @@
 //! stays in the page: Rust never reads, copies, logs or passes on a cookie or token, and nothing is exported to
 //! yt-dlp or any other program. Only trimmed answers (titles, artwork, ids, lengths) come back.
 //!
+//! Core 2.1.0 adds YouTube Music's home (chips and shelves) and, for the Player's extended view, a song's lyrics,
+//! thumbs and Save; a page call that fails is logged once and returned as an error, never as an empty list.
+//!
 //! Calls are asynchronous in the page: `start` leaves a job in `window.__coreYtm.jobs`, and Rust polls `take`.
 
 use serde_json::{json, Value};
@@ -128,16 +131,87 @@ pub(crate) async fn up_next(app: &AppHandle, video_id: &str, playlist_id: &str) 
 
 // ---- Commands for the Music tab ----
 
+/// Core 2.1.0 (2.0.0 tour, "Speed dial shows nothing"): a page call whose failure is written to the log once per
+/// kind of failure (the page's own short message, never anything from the account), then handed to the Music tab,
+/// which says it couldn't reach YouTube Music instead of showing empty shelves.
+async fn logged(app: &AppHandle, name: &'static str, args: Value, limit: Duration) -> Result<Value, String> {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let result = call(app, name, args, limit).await;
+    if let Err(error) = &result {
+        let line = format!("{name}: {error}");
+        if SAID.lock().is_ok_and(|mut said| if said.contains(&line) { false } else { said.push(line.clone()); said.len() < 64 }) {
+            crate::log::warn(&format!("[core] YouTube Music page: {line}"));
+        }
+    }
+    result
+}
+
+/// Songs in an answer that YouTube Music marks as your uploads: they play in the page, never through yt-dlp.
+fn note_uploads(answer: &Value) {
+    let mut ids = Vec::new();
+    let mut look = |items: &Value| for item in items.as_array().into_iter().flatten() {
+        if item["upload"].as_bool() == Some(true) { if let Some(id) = item["id"].as_str() { ids.push(id.to_owned()); } }
+    };
+    look(&answer["items"]);
+    for shelf in answer["shelves"].as_array().into_iter().flatten() { look(&shelf["items"]); }
+    if !ids.is_empty() { crate::eternal::ytm_prefetch::remember_uploads(ids); }
+}
+
 /// YouTube Music's own Speed dial shelf (or, without one, your listening history), as the page sees it.
 #[tauri::command]
 pub(crate) async fn ytm_speed_dial(app: AppHandle) -> Result<Value, String> {
-    call(&app, "speedDial", json!({}), Duration::from_secs(25)).await
+    let answer = logged(&app, "speedDial", json!({}), Duration::from_secs(25)).await?;
+    note_uploads(&answer);
+    Ok(answer)
+}
+
+/// Core 2.1.0: YouTube Music's home as it lays it out: its mood chips and its shelves (`params`: a chip's).
+#[tauri::command]
+pub(crate) async fn ytm_home(app: AppHandle, params: Option<String>) -> Result<Value, String> {
+    let params = params.filter(|value| !value.is_empty() && value.len() <= 400
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'%' | b'=' | b'+' | b'/')));
+    let answer = logged(&app, "home", json!({ "params": params }), Duration::from_secs(30)).await?;
+    note_uploads(&answer);
+    Ok(answer)
 }
 
 /// Your YouTube Music podcasts: shows in your library, Episodes for later, New episodes.
 #[tauri::command]
 pub(crate) async fn ytm_podcasts(app: AppHandle) -> Result<Value, String> {
-    call(&app, "podcasts", json!({}), Duration::from_secs(25)).await
+    logged(&app, "podcasts", json!({}), Duration::from_secs(25)).await
+}
+
+fn good_video(id: &str) -> bool { id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') }
+
+/// Core 2.1.0, the Player's extended view: whether you liked the song playing, whether it's in your library, and
+/// the id of its lyrics.
+#[tauri::command]
+pub(crate) async fn ytm_song_info(app: AppHandle, id: String) -> Result<Value, String> {
+    if !good_video(&id) { return Err("youtube-music-content".into()); }
+    logged(&app, "info", json!({ "id": id }), Duration::from_secs(15)).await
+}
+
+/// A song's lyrics, as YouTube Music shows them (with its line saying where they come from).
+#[tauri::command]
+pub(crate) async fn ytm_lyrics(app: AppHandle, browse_id: String) -> Result<Value, String> {
+    if !browse_id.starts_with("MPLY") || browse_id.len() > 160 || !browse_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Err("youtube-music-content".into());
+    }
+    logged(&app, "lyrics", json!({ "browseId": browse_id }), Duration::from_secs(15)).await
+}
+
+/// Thumbs up ("like"), down ("dislike") or neither ("none") for a song, as YouTube Music's own thumbs.
+#[tauri::command]
+pub(crate) async fn ytm_rate(app: AppHandle, id: String, rating: String) -> Result<Value, String> {
+    if !good_video(&id) || !matches!(rating.as_str(), "like" | "dislike" | "none") { return Err("youtube-music-content".into()); }
+    logged(&app, "rate", json!({ "id": id, "rating": rating }), Duration::from_secs(15)).await
+}
+
+/// Adds a song to your YouTube Music library (`saved` true) or takes it out. Asks `ytm_song_info` first.
+#[tauri::command]
+pub(crate) async fn ytm_save(app: AppHandle, id: String, saved: bool) -> Result<Value, String> {
+    if !good_video(&id) { return Err("youtube-music-content".into()); }
+    logged(&app, "save", json!({ "id": id, "saved": saved }), Duration::from_secs(15)).await
 }
 
 /// One YouTube Music podcast show and its episodes.
@@ -146,7 +220,7 @@ pub(crate) async fn ytm_podcast_show(app: AppHandle, id: String) -> Result<Value
     if !id.starts_with("MPSP") || id.len() > 160 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return Err("youtube-music-content".into());
     }
-    call(&app, "show", json!({ "id": id }), Duration::from_secs(20)).await
+    logged(&app, "show", json!({ "id": id }), Duration::from_secs(20)).await
 }
 
 /// A station's songs (a Speed dial mix or radio), to start playing from its first.

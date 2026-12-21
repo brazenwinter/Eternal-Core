@@ -62,24 +62,20 @@ export function StorePriceCard({ game }: { game: Game }) {
   const appid = game.steamAppId;
   const prices = useStorePrices((s) => (appid ? s.prices[appid] : undefined));
   const dlc = useStorePrices((s) => (appid ? s.dlc[appid] : undefined));
-  const secrets = useCoreSecrets((s) => s.set);
   if (!isSteamStoreGame(game) || game.price === "Free") return null;
-  const itad = secrets.includes("itad-key"), gg = secrets.includes("ggdeals-key");
-  // 1.4.0: the same words as Buy. The cheapest store is an official shop that sells Steam keys; a key site's price
-  // includes Core's fee estimate.
-  const storeName = prices?.store ? t("Cheapest • {shop}", { shop: prices.store.shop }) : t("Cheapest store");
-  const keyName = prices?.keys && prices.keys.shop !== "gg.deals" ? t("Key Site • {site}", { site: prices.keys.shop }) : t("Key site · via gg.deals");
+  // 1.4.0: the same words as Buy. The cheapest store is an official shop that sells Steam keys. Core 2.1.0: key-site
+  // prices are gg.deals', shown only on Buy's "Compare key sites" row beside gg.deals' credit.
+  const store = prices?.stores[0] ?? null;
+  const storeName = store ? t("Cheapest • {shop}", { shop: store.shop }) : t("Cheapest store");
   const steam = prices?.steam ?? (game.price ? { shop: "Steam", price: game.price, amount: null, cut: game.discount ?? 0, source: "steam" as const } : null);
   const line = sourcesLine(prices);
   return (
     <aside className="core-store-card" aria-label={t("Prices")}>
       <div className="core-store-card-head">{t("Prices")}</div>
       <Row name="Steam" offer={steam} />
-      <Row name={storeName} offer={prices?.store ?? null} note={!itad && !gg ? t("Add a key in Settings › Accounts") : prices ? t("None found") : t("Reading…")} />
-      <Row name={keyName} offer={prices?.keys ?? null} note={!gg ? t("Needs a gg.deals key") : prices && !prices.reading ? t("None found") : t("Reading…")} />
-      {prices?.keys?.fees && <div className="core-store-row is-quiet is-small"><span>{t("Key-site fees, estimated")}</span><span>{prices.keys.fees}</span></div>}
+      <Row name={storeName} offer={store} note={prices ? t("None found") : t("Reading…")} />
+      {prices?.elsewhere.map((entry) => <div key={entry.shop} className="core-store-row is-quiet is-small"><span>{t("Also on {store}", { store: entry.shop })}</span><span>{entry.price}</span></div>)}
       {prices?.lowest && <div className="core-store-row is-quiet is-small"><span>{t("Lowest ever")}</span><span>{prices.lowest}</span></div>}
-      {prices?.lowestKeys && <div className="core-store-row is-quiet is-small"><span>{t("Lowest ever on a key site")}</span><span>{prices.lowestKeys}</span></div>}
       {dlc && dlc.count > 0 && <>
         <div className="core-store-rule" />
         <div className="core-store-row is-small"><span className="core-store-muted">{t("DLC")}</span>

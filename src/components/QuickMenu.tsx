@@ -42,7 +42,10 @@ import { coreMarksOn } from "../eternal/shell/marks"; // Core
 import { CoreCardHeading } from "../eternal/controlCenter/heading"; // Core
 import { searchFromCenter, useWidgetReorderHold, widgetBusy, widgetInside } from "../eternal/controlCenter/controls"; // Core 2.0.0: hold A reorders, Y searches
 import { ExtendedWidget, openWidgetFullPage, useWidgetStartHold } from "../eternal/controlCenter/extended"; // Core 2.0.0: Start extends, hold Start the full page
+import { beginWarpClose } from "../eternal/motion/warp"; // Core 2.1.0: Close game draws Warp's cover first
 import { turnWidgetPage, useWidgetHasPages } from "../eternal/controlCenter/pager"; // Core 2.0.0: the right stick turns one widget's pages
+import { coreActivityTitle } from "../eternal/controlCenter/titles"; // Core 2.1.0: Quick Resume / Now Playing
+import { useCoreCloseGame } from "../eternal/controlCenter/closeGame"; // Core 2.1.0: Close game suspends when it can
 
 interface Item {
   id: string;
@@ -245,7 +248,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const shownSession = useMemo(() => chooseActiveSession(running, sessionGames), [running, sessionGames]);
   // Core: tools (Lossless Scaling, Steam, launchers) are never what Resume or Close act on (src/eternal/utilities.ts).
   const closable = useMemo(() => running.filter((entry) => !isToolId(entry.id, sessionGames)), [running, sessionGames]);
-  const activityTitle = shownSession?.running.detected ? WIDGET_TITLES.activity : "Your game sessions";
+  const activityTitle = coreActivityTitle(!!shownSession, shownSession?.running.detected ? WIDGET_TITLES.activity : "Your game sessions"); // Core 2.1.0
   const selected = useStore((s) => s.detailsId ?? (s.view === "settings" ? null : s.selectedId));
   const install = useStore((s) => Object.values(s.installs)[0]);
   const savedWidgets = useStore((s) => s.settings?.aster?.widgets);
@@ -392,6 +395,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     closable.filter(entry => entry.detected).map(entry => gameById(entry.id)).find(entry => entry && isGame(entry)));
   const closeTarget = resumeGame ?? game;
   useCloseReasonLog(closeTarget?.id ?? null, sessionGames); // Core: the log says what made Close appear
+  const coreClose = useCoreCloseGame(closeTarget ?? null); // Core 2.1.0
   const closeYoutube = youtubeOpen && (!youtubeBackground || !closeTarget);
   const coreLossless = useLosslessQuickItem(closeYoutube ? null : resumeGame); // Core: Lossless Scaling
   const coreEmulator = useCoreEmulatorMenuItems(closeYoutube ? null : resumeGame); // Core 1.4.0: the emulator's own actions
@@ -402,7 +406,8 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     ...(closeYoutube ? [{ id: "close", label: t("Close app"), danger: true, confirm: true, run: closeYouTubeSite }] :
       // Andrea, 17 Dec: an error closing Banjo in RetroArch. The panel first gave the game back the front
       // (2.8 s of refused attempts, then «Could not return to the game») only to close it right after.
-      closeTarget ? [{ id: "close", label: isGame(closeTarget) ? t("Close game") : t("Close app"), danger: true, confirm: true, restore: false, run: () => closeRunning(closeTarget.id) }] : []),
+      closeTarget ? [{ id: "close", label: coreClose?.label ?? (isGame(closeTarget) ? t("Close game") : t("Close app")), danger: true, confirm: true, restore: false,
+        run: coreClose?.run ?? (() => closeRunning(closeTarget.id)) }] : []), // Core 2.1.0: suspends when it can (closeGame.ts)
     ...coreLossless, // Core: src/eternal/lossless
     { id: "settings", label: t("Settings"), restore: false, showMain: true, run: () => useStore.setState({ view: "settings", detailsId: null }) },
     ...(install ? [{ id: "install", label: installLabel(install), restore: false, showMain: true, run: () => useStore.setState({ detailsId: install.id }) }] : []),
@@ -548,6 +553,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       leave(undefined, false);
       return;
     }
+    if (item.id === "close" && closeTarget) beginWarpClose(closeTarget.id); // Core 2.1.0: Warp's black cover before the panel closes
     leave(item.run, item.restore ?? true, item.showMain);
   };
   const restoreWidget = (order: WidgetId[], id: WidgetId | undefined) => {

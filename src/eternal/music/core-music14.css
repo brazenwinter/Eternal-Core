@@ -99,31 +99,6 @@
 .cm-empty strong { font-size: 1.375rem; font-weight: 700; color: #f4f4f1; }
 .cm-empty span { color: rgb(244 244 241 / .6); font-size: 1.0625rem; line-height: 1.45; }
 
-/* Home: the player card (T14MusicPlayer). Aster's own player, in deep charcoal smoked glass with a faint wash of
-   the cover's colour; Play/Pause is crimson and the largest control. */
-.cm-player .music-bp-player {
-  position: relative; isolation: isolate; overflow: hidden;
-  min-height: 23.25rem; padding: 2.25rem; border: 0; border-radius: 1.625rem;
-  --player-focus: #E0314A; --player-muted: rgb(244 244 241 / .72); --player-tile: rgb(244 244 241 / .07); --player-tile-hover: rgb(244 244 241 / .12);
-  background:
-    radial-gradient(55% 95% at 12% 22%, color-mix(in srgb, var(--music-tint) 34%, transparent), transparent 72%),
-    linear-gradient(100deg, rgb(17 17 19 / .35) 0%, rgb(17 17 19 / .78) 42%, rgb(17 17 19 / .92) 100%), #111113;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 1.875rem 5rem rgb(0 0 0 / .65);
-}
-.cm-player .music-bp-player-cover .music-bp-art { border: 0; border-radius: 1.125rem; box-shadow: 0 1.375rem 3.125rem rgb(0 0 0 / .55); }
-.cm-player .music-bp-player-meta > strong { font-size: 2.375rem; letter-spacing: -.02em; }
-.cm-player .music-bp-player-meta progress::-webkit-progress-value { background: rgb(244 244 241 / .9); }
-.cm-player .music-bp-player-meta progress::-webkit-progress-bar { background: rgb(244 244 241 / .16); }
-.cm-player .music-bp-transport-button.raised-key { border: 0; border-radius: 999px; background-color: rgb(244 244 241 / .07); box-shadow: none; }
-.cm-player .music-bp-player-primary .music-bp-transport-button { width: 3.75rem; height: 3.75rem; }
-.cm-player .music-bp-transport-button[data-music-control="play"].raised-key {
-  width: 6rem; height: 6rem; background: #E0314A; background-image: none; color: #fff; box-shadow: 0 .625rem 2.125rem rgb(224 49 74 / .45);
-}
-.cm-player .music-bp-transport-button[data-music-control="play"].raised-key.is-focused { box-shadow: 0 0 0 5px #141416, 0 0 0 8px #E0314A, 0 0 1.875rem rgb(224 49 74 / .55); }
-.cm-player .music-bp-transport-button[aria-pressed="true"]::after {
-  content: ""; position: absolute; left: 50%; bottom: .375rem; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #E0314A;
-}
-
 /* Home rows below the player. */
 .cm-home-columns { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
 .cm-home-columns > .cm-section { min-width: 0; }
@@ -216,6 +191,144 @@
 .cm-cat-label { font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
 .cm-cat .cm-focus-line { bottom: .5625rem; }
 
-@media (prefers-reduced-motion: reduce) {
-  .cm-tile-frame { transition: none; }
+
+
+/* ===== Core 2.1.0 (T20Music): YouTube Music's own layout, for a TV. Sizes from the board, px at 1080p. ===== */
+
+/* Room for the player bar at the foot of the tab (PlayerBar.tsx). */
+.aster-tab-page.core-music14.has-playerbar { bottom: 7rem; }
+
+/* Home: the mood chips, then Speed dial beside Quick picks. */
+.cm-moods { display: flex; gap: .625rem; overflow-x: auto; scrollbar-width: none; padding: .5rem; margin: -.5rem -.5rem 0; }
+.cm-moods::-webkit-scrollbar { display: none; }
+.cm-moods .cm-pill { flex: none; height: 2.75rem; padding: 0 1.25rem; font-size: 1.0625rem; }
+.cm-home-top { display: grid; grid-template-columns: minmax(0, 57rem) minmax(0, 1fr); gap: 2.875rem; align-items: start; }
+.cm-home-top.is-single { grid-template-columns: minmax(0, 1fr); }
+.cm-home-top > .cm-section { min-width: 0; }
+.cm-dial-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .875rem; }
+.cm-dial-tile {
+  position: relative; display: block; padding: 0; border: 0; border-radius: .75rem; background: none; cursor: pointer;
+  transition: box-shadow .16s ease;
 }
+.cm-dial-tile .cm-art { width: 100%; border-radius: .75rem; }
+.cm-dial-tile.is-round .cm-art { border-radius: 50%; }
+.cm-dial-tile.is-focused { box-shadow: var(--core-ring); }
+.cm-dial-tile.is-round.is-focused { border-radius: 50%; }
+.cm-dial-name {
+  position: absolute; inset: auto 0 0; display: flex; align-items: flex-end; min-height: 55%; padding: .625rem .75rem; box-sizing: border-box;
+  border-radius: 0 0 .75rem .75rem; background: linear-gradient(180deg, transparent, rgb(0 0 0 / .78)); pointer-events: none;
+}
+.cm-dial-tile.is-round .cm-dial-name { inset: auto 12% 8%; min-height: 0; padding: 0; background: none; justify-content: center; text-shadow: 0 1px 6px rgb(0 0 0 / .8); }
+.cm-dial-title { font-size: 1rem; font-weight: 700; line-height: 1.15; color: #fff; text-align: left;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.cm-dial-tile .cm-focus-line { bottom: -.75rem; }
+.cm-picks .cm-list { gap: .4375rem; }
+.cm-picks .cm-row, .cm-two .cm-row { grid-template-columns: 3.875rem minmax(0, 1fr) auto; height: 4.25rem; padding: 0 .875rem 0 .25rem; background: transparent; }
+.cm-picks .cm-row-art, .cm-two .cm-row-art { width: 3.875rem; }
+.cm-picks .cm-row.is-focused, .cm-two .cm-row.is-focused { background: var(--core-elev-3); }
+.cm-row-copy strong { font-size: 1.25rem; }
+.cm-row-copy small { font-size: 1rem; }
+
+/* Big shelves: 186 px tiles, the title and line under the art. */
+.cm-big .cm-tile { width: 11.625rem; }
+.cm-tile > strong { font-size: 1.125rem; }
+.cm-tile > small { font-size: .96875rem; }
+.cm-tile.is-round > strong, .cm-tile.is-round > small { text-align: center; justify-content: center; }
+
+/* Two columns of rows (songs, uploads, a song shelf); tall rows in the Library. */
+.cm-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2.25rem; row-gap: .5rem; }
+.cm-tall .cm-row { grid-template-columns: 4rem minmax(0, 1fr) auto; height: 5.25rem; padding: 0 1.125rem 0 .625rem; border-radius: .875rem; }
+.cm-tall .cm-row-art { width: 4rem; }
+
+/* Library: the chips, then the order and the view on the right; the songs header with Shuffle and Play all. */
+.cm-lib-tools { margin-left: auto; display: flex; gap: .625rem; }
+.cm-lib-tools .cm-pill { gap: .5rem; }
+.cm-lib-head { display: flex; align-items: center; gap: 1.25rem; margin: 2rem 0 1rem; min-height: 5.75rem; }
+.cm-lib-head h2 { margin: 0; font-size: 1.875rem; font-weight: 700; color: #f4f4f1; }
+.cm-lib-head .cm-muted { margin: .25rem 0 0; font-size: 1.0625rem; }
+.cm-lib-head .cm-actions { margin-left: auto; }
+.cm-action {
+  position: relative; display: inline-flex; align-items: center; gap: .625rem; height: 3.25rem; padding: 0 1.5rem; border: 0; border-radius: 999px;
+  background: var(--core-glass); color: #f4f4f1; font-size: 1.125rem; font-weight: 700; cursor: pointer;
+}
+.cm-action.is-light { background: #f4f4f1; color: #0b0b0c; }
+.cm-action.is-focused { box-shadow: var(--core-ring); }
+.cm-action .cm-focus-line { bottom: .3125rem; }
+.cm-bars { display: inline-flex; align-items: flex-end; gap: 3px; height: 1.125rem; }
+.cm-bars > i { width: 4px; border-radius: 2px; background: var(--core-crimson); height: 40%; animation: cm-bars 1s ease-in-out infinite; }
+.cm-bars > i:nth-child(2) { animation-delay: -.3s; } .cm-bars > i:nth-child(3) { animation-delay: -.6s; } .cm-bars > i:nth-child(4) { animation-delay: -.15s; }
+@keyframes cm-bars { 0%, 100% { height: 35%; } 50% { height: 100%; } }
+
+/* Search, a full tab: the big bar, recent searches with art, history rows, Explore. */
+.cm-search .cm-input { height: 5rem; border-radius: 2.5rem; padding: 0 .875rem 0 1.875rem; background: var(--core-elev-3); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.cm-search .cm-keychip { height: 3.375rem; border-radius: 1.6875rem; font-size: 1.0625rem; }
+.cm-history { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2.5rem; row-gap: .25rem; }
+.cm-history-row {
+  position: relative; display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) 1.875rem; align-items: center; gap: 1rem; height: 3.875rem;
+  padding: 0 .875rem; border: 0; border-radius: .75rem; background: transparent; text-align: left; font-size: 1.3125rem; font-weight: 600; cursor: pointer;
+}
+.cm-history-icon { display: grid; color: rgb(244 244 241 / .55); }
+.cm-history-go { display: grid; color: rgb(244 244 241 / .4); }
+.cm-history-row.is-focused { background: var(--core-elev-3); box-shadow: var(--core-ring); }
+.cm-history-row .cm-focus-line { bottom: .3125rem; }
+.cm-explore { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.125rem; }
+.cm-explore-tile {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 9.375rem; padding: 1.5rem 1.625rem;
+  box-sizing: border-box; border: 0; border-radius: 1.125rem; background: var(--core-elev-2); text-align: left; cursor: pointer;
+}
+.cm-explore-icon { display: grid; color: rgb(244 244 241 / .62); }
+.cm-explore-label { font-size: 1.4375rem; font-weight: 700; color: #f4f4f1; }
+.cm-explore-tile.is-focused { background: var(--core-elev-3); box-shadow: var(--core-ring); }
+
+/* Podcasts: Continue listening as three cards, New episodes beside Your shows. */
+.cm-podcasts .cm-continue { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+.cm-podcasts .cm-continue-card { grid-template-columns: 7.5rem minmax(0, 1fr); gap: 1.25rem; height: 9.75rem; padding: 0 1.375rem 0 1.125rem; border-radius: 1.125rem; }
+.cm-podcasts .cm-continue-card .cm-art { width: 7.5rem; }
+.cm-podcasts .cm-continue-copy > small { font-size: .96875rem; }
+.cm-podcasts .cm-continue-copy > strong { font-size: 1.3125rem; font-weight: 700; }
+.cm-podcasts .cm-progress { margin-top: .875rem; }
+.cm-podcasts .cm-section .cm-head .cm-pill { height: 2.25rem; font-size: 1rem; }
+.cm-pod-columns { display: grid; grid-template-columns: minmax(0, 60rem) minmax(0, 1fr); gap: 2.875rem; align-items: start; }
+.cm-pod-columns > .cm-section { min-width: 0; }
+.cm-podcasts .cm-row { height: 4.5rem; grid-template-columns: 3.875rem minmax(0, 1fr) auto; padding: 0 1rem 0 .25rem; background: transparent; }
+.cm-podcasts .cm-row-art { width: 3.875rem; }
+.cm-podcasts .cm-row.is-focused { background: var(--core-elev-3); }
+.cm-show-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.125rem; }
+.cm-show-grid .cm-tile { width: auto; }
+
+/* The player bar: smoked glass across the foot of the screen, a thin progress line along its top edge. */
+.cm-playerbar {
+  position: absolute; z-index: 5; left: -6.5rem; right: calc(-1 * var(--gutter, 4.5rem)); bottom: -7rem; height: 6.5rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 2rem; padding: 0 4.5rem 0 6.5rem; box-sizing: border-box;
+  background: rgb(28 28 31 / .72); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+}
+@media (max-width: 820px) { .cm-playerbar { left: -4.5rem; padding-left: 4.5rem; } }
+.cm-playerbar-line { position: absolute; inset: 0 0 auto; height: 3px; background: rgb(244 244 241 / .14); }
+.cm-playerbar-line > i { position: absolute; inset: 0 auto 0 0; background: var(--core-crimson); }
+.cm-playerbar-now { display: flex; align-items: center; gap: 1.125rem; min-width: 0; }
+.cm-playerbar-art { flex: none; width: 4rem; border-radius: .5rem; }
+.cm-playerbar-art .cm-art-title { font-size: .6875rem; }
+.cm-playerbar-copy { display: grid; min-width: 0; }
+.cm-playerbar-copy strong { font-size: 1.3125rem; font-weight: 700; color: #f4f4f1; }
+.cm-playerbar-copy small { margin-top: .125rem; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .6); }
+.cm-playerbar-controls { display: flex; align-items: center; gap: 1.375rem; }
+.cm-playerbar-button {
+  position: relative; display: grid; place-items: center; width: 3.25rem; height: 3.25rem; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: #f4f4f1; cursor: pointer;
+}
+.cm-playerbar-button.is-main { width: 4rem; height: 4rem; background: var(--core-crimson); color: #fff; }
+.cm-playerbar-button.is-focused { box-shadow: var(--core-ring); }
+.cm-playerbar-button.is-main.is-focused { box-shadow: 0 0 0 4px #141416, 0 0 0 7px var(--core-crimson); }
+.cm-playerbar-button .cm-focus-line { bottom: -.625rem; }
+.cm-jump { font-size: 1rem; font-weight: 800; }
+.cm-playerbar-side { display: flex; align-items: center; justify-content: flex-end; gap: 1.375rem; min-width: 0; color: rgb(244 244 241 / .52); font-size: 1rem; font-weight: 650; }
+.cm-playerbar-full { display: inline-flex; align-items: center; gap: .5rem; flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.cm-key.is-word { min-width: 0; padding: 0 .5rem; border-radius: .4375rem; font-size: .75rem; letter-spacing: .02em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-tile-frame, .cm-dial-tile { transition: none; }
+  .cm-bars > i { animation: none; }
+  .cm-bars > i:nth-child(2) { height: 100%; } .cm-bars > i:nth-child(3) { height: 60%; }
+}
+:root[data-animations-off] .cm-bars > i { animation: none; }
+:root[data-animations-off] .cm-dial-tile { transition: none; }

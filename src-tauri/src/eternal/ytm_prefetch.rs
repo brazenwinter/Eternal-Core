@@ -17,6 +17,12 @@
 //! checks for 7, anything else for 20 seconds; the player skips them (youtube_music.rs). The list is a small JSON
 //! file in Core's data folder, written via a temporary file and a rename.
 //!
+//! Core 2.1.0 (2.0.0 tour, "uploads say Could not open YouTube Music"): an upload is known by YouTube Music's own
+//! player answer (its music video type), not only by having browsed the upload list first; an upload never goes on
+//! the 30-day list; and a song is only remembered for long when the signed-in page itself answered for it (when the
+//! page couldn't be asked, a "private" or "unavailable" from yt-dlp may be an upload, so the page tries it). The
+//! 2.0.0 list, which may hold uploads wrongly refused, is left behind: 2.1.0 keeps a new one.
+//!
 //! As soon as a song starts, the next one is looked up in the background ([`ahead`]); with shuffle on, the pick of
 //! the next song is made then too ([`shuffle_choice`]).
 
@@ -65,7 +71,7 @@ const AGE: &[&str] = &["confirm your age", "age-restricted", "inappropriate for 
 const CLIENTS: &[Option<&str>] = &[Some("visionos"), Some("tv_downgraded,web_embedded"), None];
 
 fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
-fn list_path() -> std::path::PathBuf { crate::paths::get().data().join("core-youtube-music-unplayable.json") }
+fn list_path() -> std::path::PathBuf { crate::paths::get().data().join("core-youtube-music-unplayable-2.json") }
 
 fn load_refused(state: &mut State) {
     if state.refused_loaded || cfg!(test) { return; }
@@ -100,10 +106,13 @@ pub(crate) fn unplayable(id: &str) -> Option<String> {
     Some(reason)
 }
 
-fn remember_refusal(id: &str, message: &str) {
+/// `lasting`: whether the refusal may be kept for days (only when the signed-in page answered for the song and it
+/// isn't an upload); otherwise it is kept 20 seconds, like any passing failure.
+fn remember_refusal(id: &str, message: &str, lasting: bool) {
     let lowered = message.to_lowercase();
-    let (seconds, permanent) = if PERMANENT.iter().any(|marker| lowered.contains(marker)) { (30 * 86_400, true) }
-        else if AGE.iter().any(|marker| lowered.contains(marker)) { (7 * 86_400, true) } else { (20, false) };
+    let lasting = lasting && !is_upload(id);
+    let (seconds, permanent) = if lasting && PERMANENT.iter().any(|marker| lowered.contains(marker)) { (30 * 86_400, true) }
+        else if lasting && AGE.iter().any(|marker| lowered.contains(marker)) { (7 * 86_400, true) } else { (20, false) };
     let reason: String = message.rsplit("ERROR: ").next().unwrap_or(message).split(". Use --cookies").next().unwrap_or("").trim().chars().take(240).collect();
     let Ok(mut state) = STATE.lock() else { return };
     load_refused(&mut state);
@@ -129,7 +138,14 @@ fn said_for(id: &str) -> String {
 pub(crate) fn remember_uploads(ids: impl IntoIterator<Item = String>) {
     if let Ok(mut state) = STATE.lock() {
         if state.uploads.len() > 20_000 { state.uploads.clear(); }
-        state.uploads.extend(ids);
+        load_refused(&mut state);
+        let mut cleared = false;
+        for id in ids {
+            // An upload is never on the unplayable list (2.1.0).
+            cleared |= state.refused.remove(&id).is_some();
+            state.uploads.insert(id);
+        }
+        if cleared { save_refused(&state); }
     }
 }
 pub(crate) fn is_upload(id: &str) -> bool { STATE.lock().is_ok_and(|state| state.uploads.contains(id)) }
@@ -176,16 +192,30 @@ async fn probe(audio: &YouTubeAudio) -> bool {
     }
 }
 
-/// The signed-in page's player answer, as an address (the best audio format it gives without a cipher).
-async fn from_page(app: &tauri::AppHandle, id: &str) -> Result<(YouTubeAudio, Duration), String> {
+/// What the signed-in page said about a song.
+enum PageAnswer {
+    /// A direct audio address, and how long it lives.
+    Audio(YouTubeAudio, Duration),
+    /// The page answered, but with no address Core can use (`upload`: YouTube Music says it's one of your uploads).
+    NoAddress { reason: String, upload: bool },
+}
+
+/// The signed-in page's player answer, as an address (the best audio format it gives without a cipher). Err when
+/// the page couldn't be asked at all.
+async fn from_page(app: &tauri::AppHandle, id: &str) -> Result<PageAnswer, String> {
     let answer = crate::eternal::ytm_page::call(app, "player", json!({ "id": id }), Duration::from_secs(12)).await?;
+    let upload = answer["upload"].as_bool().unwrap_or(false);
+    if upload { remember_uploads([id.to_owned()]); }
     let status = answer["status"].as_str().unwrap_or_default();
     if !status.is_empty() && status != "OK" {
-        return Err(answer["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or(status).to_owned());
+        let reason = answer["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or(status).to_owned();
+        return Ok(PageAnswer::NoAddress { reason, upload });
     }
-    let best = answer["formats"].as_array().and_then(|formats| formats.iter()
+    let Some(best) = answer["formats"].as_array().and_then(|formats| formats.iter()
         .filter(|format| format["url"].as_str().is_some_and(|url| crate::youtube_audio::youtube_media_url(url).is_some()))
-        .max_by_key(|format| format["bitrate"].as_u64().unwrap_or(0))).ok_or("player answer contained no direct audio address")?;
+        .max_by_key(|format| format["bitrate"].as_u64().unwrap_or(0))) else {
+        return Ok(PageAnswer::NoAddress { reason: "player answer contained no direct audio address".into(), upload });
+    };
     let seconds = answer["seconds"].as_f64().filter(|value| *value > 0.)
         .or_else(|| best["ms"].as_f64().filter(|value| *value > 0.).map(|ms| ms / 1000.));
     let audio: YouTubeAudio = serde_json::from_value(json!({
@@ -194,19 +224,29 @@ async fn from_page(app: &tauri::AppHandle, id: &str) -> Result<(YouTubeAudio, Du
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
     })).map_err(|_| "player answer unreadable")?;
     let life = answer["expires"].as_u64().filter(|value| *value > 0).unwrap_or(14_400).clamp(300, 21_600);
-    Ok((audio, Duration::from_secs(life)))
+    Ok(PageAnswer::Audio(audio, Duration::from_secs(life)))
 }
 
 async fn look_up(app: &tauri::AppHandle, id: &str) -> Result<Source, String> {
-    let upload = is_upload(id);
+    // Whether the signed-in page answered for this song: only then may a refusal be kept for days.
+    let mut answered = false;
     let mut reason = match from_page(app, id).await {
-        Ok((audio, life)) => {
+        Ok(PageAnswer::Audio(audio, life)) => {
+            answered = true;
             if probe(&audio).await { keep(id, &audio, life); return Ok(Source::Stream(audio)); }
             "the player answer's address was refused".to_owned()
         }
-        Err(error) => error,
+        Ok(PageAnswer::NoAddress { reason, upload }) => {
+            if upload { return Ok(Source::Page); }
+            answered = true;
+            reason
+        }
+        Err(error) => {
+            crate::log::info(&format!("[core] YouTube Music page couldn't answer for {id} ({})", error.chars().take(120).collect::<String>()));
+            error
+        }
     };
-    if upload { return Ok(Source::Page); }
+    if is_upload(id) { return Ok(Source::Page); }
     for client in CLIENTS {
         match crate::youtube_audio::resolve_with_client(app, id, *client).await {
             Ok(audio) => {
@@ -227,9 +267,12 @@ async fn look_up(app: &tauri::AppHandle, id: &str) -> Result<Source, String> {
             }
         }
     }
-    // A private song may be an upload the Library hasn't read yet: the page tries before Core gives up.
-    if reason.to_lowercase().contains("private video") { return Ok(Source::Page); }
-    remember_refusal(id, &reason);
+    // A private or "unavailable" song may be an upload the page couldn't confirm: the page tries before Core gives up.
+    let lowered = reason.to_lowercase();
+    if lowered.contains("private video") || (!answered && lowered.contains("video unavailable")) {
+        return Ok(Source::Page);
+    }
+    remember_refusal(id, &reason, answered);
     Err(reason)
 }
 
@@ -289,11 +332,16 @@ mod tests {
     use super::*;
     #[test]
     fn refusals_are_kept_by_kind() {
-        remember_refusal("aaaaaaaaaaa", "ERROR: [youtube] aaaaaaaaaaa: Video unavailable. This video has been removed");
-        remember_refusal("bbbbbbbbbbb", "connection reset");
+        remember_refusal("aaaaaaaaaaa", "ERROR: [youtube] aaaaaaaaaaa: Video unavailable. This video has been removed", true);
+        remember_refusal("bbbbbbbbbbb", "connection reset", true);
+        remember_refusal("ccccccccccc", "ERROR: [youtube] ccccccccccc: Video unavailable", false);
+        remember_uploads(["ddddddddddd".to_owned()]);
+        remember_refusal("ddddddddddd", "ERROR: [youtube] ddddddddddd: Video unavailable", true);
         let state = STATE.lock().unwrap();
         assert!(state.refused["aaaaaaaaaaa"].2);
         assert!(!state.refused["bbbbbbbbbbb"].2);
         assert!(state.refused["bbbbbbbbbbb"].0 <= now_secs() + 20);
+        assert!(!state.refused["ccccccccccc"].2);
+        assert!(!state.refused["ddddddddddd"].2);
     }
 }

@@ -1105,8 +1105,10 @@ mod native {
                     }
                 }
                 // Core 2.0.0: Core Control (src/eternal/control) maps the real pads to its virtual ones while a game runs,
-                // and reads them for its tester and widget. It hands back the game's rumble and DualSense trigger effects.
-                if crate::eternal::control::wanted() {
+                // and reads them for its tester. It hands back the game's rumble and DualSense trigger effects.
+                // 2.1.0: otherwise only a slow list of who is connected, while its widget or Settings shows it.
+                let control_engine = crate::eternal::control::wanted();
+                if control_engine || crate::eternal::control::roster_wanted() {
                     let samples: Vec<_> = pads.iter().filter(|(_, pad)| !pad.identity.is_virtual()).map(|(&id, pad)| {
                         let mut buttons = 0u64;
                         for button in 0..SDL_GAMEPAD_BUTTON_COUNT { buttons |= u64::from(pressed(pad.handle, button)) << button; }
@@ -1114,13 +1116,14 @@ mod native {
                         crate::eternal::control::PadSample { id, guid: pad.guid, vendor, product, name: pad.sdl_name.clone().unwrap_or_default(),
                             buttons, axes: std::array::from_fn(|index| axis(pad.handle, index as c_int)) }
                     }).collect();
-                    for out in crate::eternal::control::tick(now, foreground_renderer, panel_open, &samples) {
+                    if !control_engine { crate::eternal::control::roster(now, &samples); }
+                    else { for out in crate::eternal::control::tick(now, foreground_renderer, panel_open, &samples) {
                         let Some(pad) = pads.get(&out.id) else { continue };
                         if let (Some(rumble), Some((low, high))) = (pad_rumble, out.rumble) {
                             if rumble(pad.handle, low, high, 3000) { crate::pad_haptics::invalidate_wave_mode(); }
                         }
                         if let (Some(effect), Some(state)) = (pad_effect, out.effect) { effect(pad.handle, state.as_ptr().cast(), state.len() as c_int); }
-                    }
+                    } }
                 }
                 // The pad that opened the confirmation owns it. A hot-plug or another
                 // user's button cannot redirect a pending command to the first pad.
@@ -1246,8 +1249,10 @@ mod native {
                 crate::eternal::capture::pad(&app, pads.values().any(|pad| if pad.identity.playstation() { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) }
                     else { pressed(pad.handle, 15) }), pads.values().any(|pad| pad.identity.xbox() && pressed(pad.handle, 15)));
                 // Core 1.4.0: View + Menu (touchpad + Options on a PlayStation pad) brings picture in picture back (eternal/pip.rs).
+                // Core 2.1.0: and while its big view is up over a game, every pad's buttons drive it.
                 crate::eternal::pip::pad(&app, pads.values().any(|pad| pressed(pad.handle, SDL_GAMEPAD_BUTTON_START)
-                    && (pressed(pad.handle, 20) || !pad.identity.playstation() && pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK))));
+                    && (pressed(pad.handle, 20) || !pad.identity.playstation() && pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK))),
+                    || pads.values().fold(0u32, |all, pad| (0..15).fold(all, |all, button| all | u32::from(pressed(pad.handle, button)) << button)));
                 let youtube_has_input = !panel_open && crate::site_viewer::TvPad::owns_navigation(foreground);
                 // Gameplay suppresses WebView navigation, but not a deliberate hold on the launch screen.
                 curtain_back.update(|| {

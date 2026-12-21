@@ -1,44 +1,60 @@
-// A new notice is Activities, opened for one row (Core 2.0.0, Vonn's call on the 1.4.0 tour, board T15Header): the top
-// bar takes on its glass and the glass drops from under the clock just far enough for that one notice, sits about four
-// seconds (the notice's own time, Settings › Notifications) and folds back up. Repeats while it shows count up (×3).
-// With Activities open the notice joins the top of its list instead, marked new. This replaces Aster's banners in
-// Core's main window; Aster mode, Settings › Notifications › "Notices from the clock" off, the Control Center and the
-// small windows over games keep Aster's banners (components/Toasts.tsx asks coreTakesBanner).
+// A new notice drops straight down from under the time and date (Core 2.1.0, Vonn's 2.0.0 tour, board T20Activities):
+// 1.4.0's notice card, unchanged (Aster's own banner in the chosen notice theme, components/NoticeToast.tsx), centred on
+// the time and date block and just under it. It stays the notice's own time (Settings › Notifications) and folds back up.
+// It drops from the same spot on every page Core draws: the top bar's clock, or the Control Center's own clock while the
+// Control Center is out (also in its window over a game: it sits in Aster's banner surface, which Toasts moves there). With Activities open, or its page, the
+// notice joins the top of that list instead (CoreActivities.tsx). Aster mode and Settings › Notifications › "Notices from
+// the clock" off keep Aster's corner banners (components/Toasts.tsx asks coreTakesBanner).
+// History: 2.0.0 made the whole top bar glass and hung a 35 rem card from it, right edges only; both are gone.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { NoticeIcon } from "../../components/NotificationHistory";
-import { noticeCategoryText, noticeText, useNotifications, type Notice } from "../../notifications";
-import { coreMarksOn } from "./marks";
+import { NoticeToast } from "../../components/NoticeToast";
+import { useNotifications, type Notice, type NoticeTheme } from "../../notifications";
+import { coreMarksOn, useCoreMarks } from "./marks";
 import { eternalSettings } from "../settings";
+import { useActivitiesPage } from "../activities/open";
 
-/** Why the top bar shows its glass now (Activities open, a notice dropping); any reason shows it. */
-const useGlass = create<{ reasons: string[] }>(() => ({ reasons: [] }));
-export function useHeaderGlass(reason: string, on: boolean) {
-  useEffect(() => {
-    if (!on) return;
-    useGlass.setState((state) => ({ reasons: [...state.reasons, reason] }));
-    return () => useGlass.setState((state) => {
-      const at = state.reasons.indexOf(reason);
-      return { reasons: at < 0 ? state.reasons : [...state.reasons.slice(0, at), ...state.reasons.slice(at + 1)] };
-    });
-  }, [reason, on]);
+/** Activities' drop-down says when it's open, so a notice joins its list instead of dropping over it. */
+export const useDropState = create<{ activitiesOpen: boolean }>(() => ({ activitiesOpen: false }));
+
+/** The time and date block notices and Activities hang from: the Control Center's own clock while it's out, otherwise the
+ *  top bar's. Battery and weather sit in the same block, so the edges are the edges you see. */
+export function clockBlock(doc: Document = document): DOMRect | null {
+  for (const selector of [".cc-fullscreen .topbar-clock", ".topbar .topbar-clock", ".topbar .shell-clock"]) {
+    for (const node of doc.querySelectorAll<HTMLElement>(selector)) {
+      if (node.closest("[inert], [aria-hidden='true']")) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return rect;
+    }
+  }
+  return null;
 }
 
-/** Where the header ends and the clock sits, measured, so a bigger clock or top bar moves the glass with them. */
-export function placeUnderClock() {
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const header = document.querySelector<HTMLElement>(".topbar")?.getBoundingClientRect();
-  const clock = document.querySelector<HTMLElement>(".topbar .topbar-clock, .topbar .shell-clock")?.getBoundingClientRect();
-  const hints = [...document.querySelectorAll<HTMLElement>(".hintbar")].map((line) => line.getBoundingClientRect())
-    .filter((rect) => rect.height > 0 && rect.top > window.innerHeight / 2).sort((a, b) => a.top - b.top)[0];
-  const right = clock?.width ? Math.max(8, window.innerWidth - clock.right) : 4.5 * rem;
-  const top = header?.height ? header.bottom : 7 * rem;
-  const bottom = hints ? window.innerHeight - hints.top + 1 * rem : 6.25 * rem;
-  const root = document.documentElement;
-  root.style.setProperty("--core-drop-right", `${right}px`);
+/** Measures the clock and writes where anything under it goes, on the given document's root: `--core-drop-left`,
+ *  `--core-drop-width` (the clock's own edges; never narrower than 20 rem, then it grows to the left from the clock's
+ *  right edge), `--core-drop-top` (.75 rem under the clock), `--core-drop-center`, `--core-drop-bottom` (above the hints)
+ *  and `--core-clock-bottom`. */
+export function placeUnderClock(doc: Document = document) {
+  const view = doc.defaultView ?? window;
+  const root = doc.documentElement;
+  const rem = parseFloat(view.getComputedStyle(root).fontSize) || 16;
+  const clock = clockBlock(doc);
+  const hints = [...doc.querySelectorAll<HTMLElement>(".hintbar")].map((line) => line.getBoundingClientRect())
+    .filter((rect) => rect.height > 0 && rect.top > view.innerHeight / 2).sort((a, b) => a.top - b.top)[0];
+  const right = clock ? clock.right : view.innerWidth - 4.5 * rem;
+  const width = Math.min(view.innerWidth - 16, Math.max(clock?.width ?? 0, 20 * rem));
+  const left = Math.max(8, right - width);
+  const top = clock ? clock.bottom + .75 * rem : 7 * rem;
+  const center = clock ? clock.left + clock.width / 2 : left + width / 2;
+  const bottom = hints ? view.innerHeight - hints.top + 1 * rem : 6.25 * rem;
+  root.style.setProperty("--core-drop-left", `${left}px`);
+  root.style.setProperty("--core-drop-width", `${width}px`);
+  root.style.setProperty("--core-drop-right", `${Math.max(8, view.innerWidth - right)}px`);
   root.style.setProperty("--core-drop-top", `${top}px`);
+  root.style.setProperty("--core-drop-center", `${center}px`);
   root.style.setProperty("--core-drop-bottom", `${Math.max(8, bottom)}px`);
+  root.style.setProperty("--core-clock-bottom", `${clock ? clock.bottom : 4.5 * rem}px`);
 }
 
 let mounted = 0;
@@ -47,53 +63,63 @@ export function coreTakesBanner(banner: Notice) {
   return mounted > 0 && coreMarksOn() && eternalSettings().noticesFromClock && banner.id !== "volume" && !banner.media?.controller;
 }
 
-type Showing = { notice: Notice; count: number };
+type Banner = Notice & { theme: NoticeTheme };
 
-export function NoticeDrop({ suppressed }: { suppressed: boolean }) {
-  const banners = useNotifications((state) => state.banners);
-  const glass = useGlass((state) => state.reasons.length > 0);
+/** Mounted once, inside Aster's banner surface (components/Toasts.tsx), so it is in the window that surface is in. */
+export function NoticeDrop() {
+  const marks = useCoreMarks();
+  const banners = useNotifications((state) => state.banners) as Banner[];
+  const activitiesOpen = useDropState((state) => state.activitiesOpen);
+  const pageOpen = useActivitiesPage((state) => state.open);
   const reduced = useReducedMotion();
-  const [showing, setShowing] = useState<Showing | null>(null);
+  const [showing, setShowing] = useState<Banner | null>(null);
   const seen = useRef(new Set<string>());
+  const card = useRef<HTMLDivElement>(null);
+  const suppressed = !marks || activitiesOpen || pageOpen;
 
   useEffect(() => { mounted += 1; return () => { mounted -= 1; }; }, []);
 
-  // The newest banner Core takes; a repeat of the one showing counts up instead.
+  // The newest banner Core takes; while Activities or its page is open it is in their list instead.
   useEffect(() => {
     const fresh = banners.filter((banner) => !seen.current.has(banner.id) && coreTakesBanner(banner));
     fresh.forEach((banner) => seen.current.add(banner.id));
     const latest = fresh.at(-1);
-    if (latest && !suppressed) {
-      setShowing((current) => current && noticeText(current.notice) === noticeText(latest) && current.notice.category === latest.category
-        ? { notice: latest, count: current.count + fresh.filter((banner) => noticeText(banner) === noticeText(latest)).length }
-        : { notice: latest, count: 1 });
-    }
-    // Aster takes the banner away when its time is up: the drop folds back with it.
-    setShowing((current) => current && !banners.some((banner) => banner.id === current.notice.id) ? null : current);
+    if (latest && !suppressed) setShowing(latest);
+    // Aster takes the banner away when its time is up: the card folds back up with it.
+    setShowing((current) => current && !banners.some((banner) => banner.id === current.id) ? null : current);
   }, [banners]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (suppressed) setShowing(null); }, [suppressed]);
 
   const shown = !!showing && !suppressed;
-  useHeaderGlass("notice", shown);
-  useLayoutEffect(() => { if (shown) placeUnderClock(); }, [shown]);
+  const [doc, setDoc] = useState<Document>(document);
+  useLayoutEffect(() => { const owner = card.current?.ownerDocument; if (owner && owner !== doc) setDoc(owner); });
+  // Centred on the time and date and kept on screen; measured again whenever the card or the window changes size.
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const view = doc.defaultView ?? window;
+    const place = () => {
+      placeUnderClock(doc);
+      const node = card.current;
+      if (!node) return;
+      const center = parseFloat(doc.documentElement.style.getPropertyValue("--core-drop-center")) || view.innerWidth - 200;
+      const width = node.getBoundingClientRect().width;
+      node.style.left = `${Math.max(8, Math.min(center - width / 2, view.innerWidth - 8 - width))}px`;
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    if (card.current) watch.observe(card.current);
+    view.addEventListener("resize", place);
+    return () => { watch.disconnect(); view.removeEventListener("resize", place); };
+  }, [shown, showing?.id, doc]);
 
-  const notice = showing?.notice;
-  const detail = notice && (notice.media?.detail && notice.media.detail !== noticeText(notice) ? notice.media.detail : noticeCategoryText(notice));
-  return <>
-    <AnimatePresence>{glass && coreMarksOn() && <motion.div key="core-header-glass" className="core-header-glass" aria-hidden="true"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? .1 : .14 }} />}</AnimatePresence>
-    <div className="core-notice-window" aria-live="polite">
-      <AnimatePresence>{shown && notice && <motion.div key={notice.id} className="core-drop core-notice-drop" role="status"
-        initial={reduced ? { opacity: 0 } : { y: "-100%" }} animate={reduced ? { opacity: 1 } : { y: 0 }} exit={reduced ? { opacity: 0 } : { y: "-100%" }}
-        transition={{ duration: reduced ? .12 : .2, ease: [0.2, 0.8, 0.2, 1] }}>
-        <span className="core-drop-fillet is-left" aria-hidden="true" /><span className="core-drop-fillet is-right" aria-hidden="true" />
-        <span className="core-notice-new" aria-hidden="true" />
-        <span className="core-notice-icon" aria-hidden="true"><NoticeIcon notice={notice} /></span>
-        <span className="core-notice-text">
-          <span className="core-notice-title">{noticeText(notice)}{showing!.count > 1 && <span className="core-notice-count">×{showing!.count}</span>}</span>
-          <span className="core-notice-detail">{detail}</span>
-        </span>
-      </motion.div>}</AnimatePresence>
-    </div>
-  </>;
+  if (!marks) return null;
+  return <div className="core-notice-window" ref={card}>
+    <AnimatePresence>{shown && showing && <motion.div key={showing.id} className="core-notice-drop"
+      initial={reduced ? { opacity: 0 } : { clipPath: "inset(0 -2rem 100% -2rem)", y: "-1rem" }}
+      animate={reduced ? { opacity: 1 } : { clipPath: "inset(0 -2rem -2rem -2rem)", y: 0 }}
+      exit={reduced ? { opacity: 0 } : { clipPath: "inset(0 -2rem 100% -2rem)", y: "-1rem" }}
+      transition={{ duration: reduced ? .12 : .28, ease: [0.2, 0.8, 0.2, 1] }}>
+      <NoticeToast entry={showing} />
+    </motion.div>}</AnimatePresence>
+  </div>;
 }

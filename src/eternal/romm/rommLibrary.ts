@@ -18,10 +18,11 @@ import { api } from "../../api";
 import { emulatorPresets } from "../../emulator";
 import { errorText, t } from "../../i18n";
 import { refreshLibrary, toast, useStore } from "../../store";
-import type { Game, InstallProgress } from "../../types";
+import type { Details, Game, InstallProgress } from "../../types";
 import { core, refreshCoreSecrets, useCoreSecrets } from "../coreApi";
 import { eternalSettings, useEternal } from "../settings";
-import { knownArt, knownExtraArt, requestArt } from "./rommArt";
+import { catalogIdOf, knownArt, knownExtraArt, requestArt } from "./rommArt";
+import { supplyCoreDetails } from "../game/detailsHook";
 import { carryPickedRommArt, onPickedRommArt, pickedRommArt } from "../game/rommArt";
 
 export type ServerGame = {
@@ -67,6 +68,36 @@ function tileOf(game: ServerGame): Game {
     emulationPlatform: game.console, releaseDate: game.year,
   };
 }
+
+/** Core 2.1.0: a catalog game's page facts (Rust `catalog_details`, eternal/boxart.rs). */
+type CatalogDetails = { description: string | null; genres: string[]; developers: string[]; publishers: string[]; releaseDate: string | null;
+  screenshots: string[]; backgrounds: string[]; logos: string[] };
+
+/**
+ * Core 2.1.0 (2.0.0 tour: "All metadata should be pre scraped no matter its install condition"): a server game's page,
+ * before it's on this PC, has what an installed game's page has: the description, genres, who made it, when it came
+ * out, screenshots, background and logo. They come from the catalog Core keeps on this PC, matched at library sync
+ * (rommArt.ts), so the page fills at once; RomM's own summary and screenshots stand in where the catalog has none.
+ */
+async function serverPage(id: string): Promise<Details | null> {
+  const game = useRommLibrary.getState().games.find((entry) => PREFIX + entry.id === id);
+  if (!game) return null;
+  const catalogId = catalogIdOf(game.console, game.name);
+  const facts = catalogId ? await core<CatalogDetails | null>("catalog_details", { console: game.console, id: catalogId }).catch(() => null) : null;
+  const { hero, logo } = knownExtraArt(game.console, game.name);
+  const list = (values: string[] | undefined) => values?.length ? values : null;
+  return {
+    description: facts?.description ?? game.summary ?? null,
+    genres: list(facts?.genres),
+    developers: list(facts?.developers),
+    publishers: list(facts?.publishers),
+    releaseDate: facts?.releaseDate ?? game.year ?? null,
+    screenshots: facts?.screenshots.length ? facts.screenshots : game.backgrounds ?? [],
+    background: hero[0] ?? facts?.backgrounds[0] ?? game.backgrounds?.[0] ?? null,
+    logo: logo.length ? logo : facts?.logos ?? [],
+  };
+}
+supplyCoreDetails((id) => id.startsWith(PREFIX) ? serverPage(id) : undefined);
 
 let refreshing: Promise<void> | undefined;
 /** Reads the server's games (kept ten minutes by the backend unless `fresh`). */

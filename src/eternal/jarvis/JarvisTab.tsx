@@ -30,6 +30,7 @@ import { JarvisCore } from "./marks";
 import { gameFacts, jarvisSpeak } from "./speak";
 import { playJarvisMoment, publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
 import { shuffleReel, surprisePick, surprisePool } from "./surprise";
+import { Die, DIE_TUMBLE } from "./Die"; // 2.1.0: one die, the d6 (T20Jarvis)
 import "../../views/tonight.css";
 import "./jarvis.css";
 
@@ -67,7 +68,8 @@ const ROW = 7;
 /** The rail's id for the Surprise me tile. */
 const SURPRISE = "core:surprise";
 /** The reveal: how long each face of the die shows, slowing down, before it lands on the pick. */
-const REEL_STEPS = [80, 90, 105, 125, 150, 190];
+/** 2.1.0 (T20Jarvis): the die hops and tumbles three times in about 0.9 s, then settles on the pick. */
+const REEL_STEPS = [240, 240, 240, 180];
 
 /** Where the bubble hangs from: the centre of Jarvis's mark (x), its foot (y), and the least x the bubble's
  *  left edge may take (the page's edge, in the stage's own coordinates). */
@@ -207,39 +209,6 @@ function bubbleSource(): Element | null {
     ?? document.querySelector(".topbar .aster-brand");
 }
 
-/** The faces the die shows as it rolls, one per step of the reveal. */
-const DIE_ROLL = [3, 6, 2, 4, 1, 5];
-const PIP: Record<string, [number, number]> = { tl: [8, 8], tr: [16, 8], ml: [8, 12], mr: [16, 12], c: [12, 12], bl: [8, 16], br: [16, 16] };
-const FACES: Record<number, string[]> = {
-  1: ["c"], 2: ["tr", "bl"], 3: ["tr", "c", "bl"], 4: ["tl", "tr", "bl", "br"], 5: ["tl", "tr", "c", "bl", "br"], 6: ["tl", "tr", "ml", "mr", "bl", "br"],
-};
-
-/** Surprise me's die: platinum, crimson pips (Core's colours); it tumbles while the stage is "shuffling" (jarvis.css). */
-function Die({ face }: { face: number }) {
-  return <svg className="core-die" viewBox="0 0 24 24" aria-hidden="true">
-    <rect className="core-die-body" x="3" y="3" width="18" height="18" rx="4.4" />
-    {FACES[face].map((spot) => <circle key={spot} className="core-die-pip" cx={PIP[spot][0]} cy={PIP[spot][1]} r="1.75" />)}
-  </svg>;
-}
-
-/** Where the pips sit on a face of the 2.5D die (in % of the face), as on the signed-off board. */
-const PIPS_3D: Record<number, [number, number][]> = {
-  1: [[50, 50]], 2: [[28, 28], [72, 72]], 3: [[26, 26], [50, 50], [74, 74]], 4: [[28, 28], [72, 28], [28, 72], [72, 72]],
-  5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]], 6: [[28, 24], [72, 24], [28, 50], [72, 50], [28, 76], [72, 76]],
-};
-
-/** The die at rest (1.4.0, T13Jarvis): a 2.5D platinum die with crimson pips showing two faces and its top, tilting
- *  slowly every few seconds over a faint starfield. Pressing it still plays the flat roll (Die). */
-function RestingDie() {
-  const face = (side: string, n: number) => <span className={`core-die3d-face is-${side}`}>
-    {PIPS_3D[n].map(([x, y], i) => <i key={i} className="core-die3d-pip" style={{ left: `${x}%`, top: `${y}%` }} />)}
-  </span>;
-  return <span className="core-die3d" aria-hidden="true">
-    <span className="core-die3d-cube">{face("front", 5)}{face("right", 3)}{face("top", 1)}{face("left", 4)}{face("back", 2)}{face("bottom", 6)}</span>
-    <span className="core-die3d-shadow" />
-  </span>;
-}
-
 /** "What do I play now?": a handful of games from the library, each proposed for its own reason. */
 export function JarvisTab({ active }: { active: boolean }) {
   const games = useStore((state) => state.games);
@@ -371,7 +340,7 @@ export function JarvisTab({ active }: { active: boolean }) {
     const chosen = surprisePick(games, not);
     if (!chosen) return;
     if (reduced) return land(chosen);
-    setSurprise({ stage: "shuffling", reel: shuffleReel(games, chosen), step: 0 });
+    setSurprise({ stage: "shuffling", reel: shuffleReel(games, chosen, REEL_STEPS.length), step: 0 });
   }, [games, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
   const onSurpriseNow = useRef(false);
   onSurpriseNow.current = onSurprise;
@@ -479,8 +448,8 @@ export function JarvisTab({ active }: { active: boolean }) {
   }, Layer.view, active);
   const hints: Hint[] = onSurprise
     ? surprise.stage === "landed"
-      ? [["a", surprise.button === 0 ? "Play" : "Pick again"], ["x", "Other ideas"], ["menu", "Options"]]
-      : surprise.stage === "rest" ? [["a", "Surprise me"], ["x", "Other ideas"]] : [["x", "Other ideas"]]
+      ? [["a", surprise.button === 0 ? "Play" : "Roll again"], ["x", "Other ideas"], ["menu", "Options"]]
+      : surprise.stage === "rest" ? [["a", "Roll"], ["x", "Other ideas"]] : [["x", "Other ideas"]]
     : pick ? [["a", "Open"], ["x", "Other ideas"], ["menu", "Options"]] : [];
   useHints(hints, Layer.view, active);
 
@@ -508,8 +477,9 @@ export function JarvisTab({ active }: { active: boolean }) {
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={heroKey} className="tonight-pick" initial={{ opacity: 0, y: reduced ? 0 : 10 }} animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }} transition={{ duration: .24, ease }}>
+          {/* 2.1.0 (T20Jarvis): "Surprise me" is said once, as the title on the die; after the roll, "The die picked". */}
           {onSurprise ? <>
-            <p className="tonight-reason">{t("Surprise me")}</p>
+            {landed && <p className="tonight-reason">{t("The die picked")}</p>}
             {landed ? <>
               <div className="hero-title"><Img srcs={landed.art.logo} className="hero-logo" trim fallback={<GameName name={landed.name} />} /></div>
               <p className="tonight-why">{surpriseWhy(landed)}</p>
@@ -519,12 +489,18 @@ export function JarvisTab({ active }: { active: boolean }) {
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>{t("Play")}
                 </button>
                 <button type="button" className={`btn btn-pill${active && surprise.stage === "landed" && surprise.button === 1 ? " is-focused" : ""}`} onClick={() => shuffle(landed.id)}>
-                  {t("Pick again")}
+                  {t("Roll again")}
                 </button>
               </div>
             </> : <>
               <div className="hero-title"><GameName name={t("Surprise me")} /></div>
-              <p className="tonight-why">{t("An installed game you haven't played in a while.")}</p>
+              <p className="tonight-why">{t("Any game you have installed and haven't played in a while.")}</p>
+              <div className="hero-actions core-surprise-actions">
+                <button type="button" className={`btn btn-play core-surprise-roll${active && surprise.stage === "rest" ? " is-focused" : ""}`}
+                  onClick={() => { setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
+                  <Die size="1.5rem" />{t("Roll")}
+                </button>
+              </div>
             </>}
           </> : pick && game && <>
             <p className="tonight-reason">{TITLES[pick.reason]()}</p>
@@ -547,19 +523,23 @@ export function JarvisTab({ active }: { active: boolean }) {
         {canSurprise && <div key={SURPRISE} role="listitem" className={`tonight-slot core-surprise-slot${onSurprise ? " is-current" : ""}`} data-stage={surprise.stage}>
           <motion.div className="tonight-deal" variants={card}>
             {reelGame
-              ? <Cover key={reelGame.id} game={reelGame} focused={active && onSurprise && surprise.stage !== "landed"} artEdge={edge} alwaysSquare
-                  onClick={() => { setWanted(SURPRISE); if (surprise.stage === "landed") play(surprise.game); }} />
+              ? <span className="core-surprise-landed">
+                  <Cover key={reelGame.id} game={reelGame} focused={active && onSurprise && surprise.stage !== "landed"} artEdge={edge} alwaysSquare
+                    onClick={() => { setWanted(SURPRISE); if (surprise.stage === "landed") play(surprise.game); }} />
+                  <Die className="core-surprise-corner" faces={DIE_TUMBLE[3]} />
+                </span>
               : <div className={`cover library-card game-cover-square core-surprise-card${active && onSurprise ? " is-focused" : ""}`} data-ui-click=""
                   onClick={() => { moved.current = true; setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
                   <div className="cover-frame">
                     <div className="library-card-inner">
-                      {/* A die, which rolls before it lands on the game; at rest the 2.5D one (1.4.0). */}
-                      {surprise.stage === "shuffling" ? <Die face={DIE_ROLL[surprise.step % DIE_ROLL.length]} /> : <RestingDie />}
-                      <span className="library-card-label">{t("Surprise me")}</span>
+                      {/* 2.1.0: the die alone; it hops and tumbles while it rolls, then the game it lands on takes the slot. */}
+                      {surprise.stage === "shuffling"
+                        ? <Die key={surprise.step} className="is-rolling" faces={DIE_TUMBLE[surprise.step % DIE_TUMBLE.length]} />
+                        : <Die className="is-resting" />}
                     </div>
                   </div>
                 </div>}
-            <span className="tonight-slot-reason">{t("Surprise me")}</span>
+            <span className="tonight-slot-reason">{t("Roll the die")}</span>
           </motion.div>
         </div>}
       </motion.div>

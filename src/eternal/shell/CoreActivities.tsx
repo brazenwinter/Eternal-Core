@@ -1,11 +1,11 @@
 // Core's Activities drop-down. History: Aster's own panel, updated (1.2.0); a panel down the left side (1.3.0); a drop
 // from the clock with X clear / hold X clear all and Y update / hold Y update all (1.4.0, T13Activities, T13Hold).
-// Core 2.0.0 (Vonn's 1.4.0 tour, boards T15Activities and T15Header): R3 grows it out of the header itself. The top bar
-// takes on its glass and the glass pours down under the clock, with no seam and rounded inner corners where it meets
-// the bar; the page behind dims and the rows settle in from above. R3 opens it on every screen outside a game, empty or
-// not (../controls). The first row is the Canon Events countdowns when there are any, then Now (downloads and updates
-// until they finish), Today and Earlier. A new notice opens the same glass just far enough for that one notice and folds
-// back up (NoticeDrop.tsx); with Activities open it joins the top of the list, marked new. Hold R3 opens the full page
+// Core 2.1.0 (Vonn's 2.0.0 tour, board T20Activities): R3 drops it straight down from under the time and date, one card of
+// its own glass with its left and right edges on theirs, 12 px below (no glass across the bar any more); it unrolls top
+// edge first, the page behind dims and the rows settle in after it. Rows are two lines, every icon in one 40 px column.
+// R3 opens it on every screen outside a game, empty or not (../controls). The first row is the Canon Events countdowns when there are any, then Now (downloads and updates
+// until they finish), Today and Earlier. A new notice drops from the same spot as 1.4.0's card and folds back up
+// (NoticeDrop.tsx); with Activities open it joins the top of the list, marked new. Hold R3 opens the full page
 // (../activities/ActivitiesPage.tsx). Aster's panel (components/Activities.tsx) comes back with Aster mode.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -20,16 +20,17 @@ import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { useNotifications } from "../../notifications";
 import { sound } from "../../sound";
-import { gameById, useStore } from "../../store";
+import { gameById } from "../../store";
 import { useCoreActivitiesToggle } from "./CoreBrand";
 import { HoldRing, usePressHold, type HoldState } from "../hold";
 import { coreNoticeAction } from "../storefront/afterBuy";
 import { EntryContent, GROUP_LABEL, groupOf, importantNotice, markNoticesSeen, noticesSeenUntil, rowLabel, Section, updateNotice, useActivityModel,
   type Entry } from "../activities/model";
+import { pressSteamRow, steamRowAction } from "../activities/model"; // 2.1.0: Start now on a queued Steam download
 import { useActivitiesPage } from "../activities/open";
 import { CanonCountdownRow } from "../motion/canon";
 import { useCoreShell } from "../controls/state";
-import { NoticeDrop, placeUnderClock, useHeaderGlass } from "./NoticeDrop";
+import { placeUnderClock, useDropState } from "./NoticeDrop";
 import "./core-activities.css";
 
 const priority = Layer.modal + 3;
@@ -85,7 +86,6 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const presses = useCoreActivitiesToggle((state) => state.presses);
   const r3 = useCoreShell((state) => state.activities);
   const pageOpen = useActivitiesPage((state) => state.open);
-  const controlCenter = useStore((state) => state.overlay === "menu");
   const version = useSyncExternalStore(subscribeActivityOrigins, activityOriginVersion);
   const reduced = useReducedMotion();
   const [opened, setOpened] = useState(false);
@@ -123,7 +123,8 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const canCancel = model.canCancel(selected);
   const label = t("Activities");
   const shown = opened && active;
-  useHeaderGlass("activities", shown);
+  useEffect(() => { useDropState.setState({ activitiesOpen: shown }); }, [shown]);
+  useEffect(() => () => useDropState.setState({ activitiesOpen: false }), []);
 
   const open = () => { sound.activitiesOpen(); setFocused(undefined); previousIndex.current = 0; setOpened(true); };
   const toggle = () => {
@@ -160,9 +161,10 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
 
   useLayoutEffect(() => {
     if (!opened) return;
-    placeUnderClock();
-    window.addEventListener("resize", placeUnderClock);
-    return () => window.removeEventListener("resize", placeUnderClock);
+    const place = () => placeUnderClock();
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [opened]);
 
   // Something that starts elsewhere flies into the logo, as it flew into Aster's pill.
@@ -214,6 +216,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   useInput((action, repeat, phase, origin, key) => {
     if (confirmation) return false;
     if (action === "x") return hold.handle(repeat, phase, origin, key);
+    if (action === "y" && selected?.kind === "activity" && steamRowAction(selected.row) === "start") { if (!repeat) pressSteamRow(selected.row); return "silent"; } // 2.1.0: Start now
     if (action === "y") return model.actionable.length || selected?.kind === "update" ? holdY.handle(repeat, phase, origin, key) : "silent";
     if (!repeat && (action === "r3" || action === "b" || action === "view")) { close(); return "silent"; }
     if (action === "up" || action === "down") {
@@ -231,7 +234,8 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selectedActivity || (selected?.kind === "update" && gameById(selected.game.id))
     || (selected?.kind === "notice" && model.opensNotice(selected.notice))) hints.push(["a", "Open"]);
-  if (model.actionable.length || done === "y") {
+  if (selected?.kind === "activity" && steamRowAction(selected.row) === "start") hints.push(["y", "Start now"]); // 2.1.0
+  else if (model.actionable.length || done === "y") {
     hints.push(["y", done === "y" ? "Updating all" : holdY.holding ? "Hold to update all" : "Update"]);
   }
   if (canCancel && !hold.holding && done !== "x") hints.push(["x", "Cancel activity"]);
@@ -246,10 +250,9 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
     <AnimatePresence>{shown && <motion.div className="section-navigation-scrim activity-scrim core-drop-scrim" aria-hidden="true"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? .16 : .26, ease }} />}</AnimatePresence>
     <AnimatePresence>{shown && <motion.section id={id} ref={panel} className="core-drop core-activity-drop" role="dialog" aria-label={label}
-      initial={reduced ? { opacity: 0 } : { opacity: 1, clipPath: "inset(0 -1.5rem 100% -1.5rem)" }}
-      animate={reduced ? { opacity: 1, transition: { duration: .16 } } : { opacity: 1, clipPath: "inset(0 -1.5rem 0% -1.5rem)", transition: { duration: .28, ease } }}
-      exit={reduced ? { opacity: 0, transition: { duration: .12 } } : { clipPath: "inset(0 -1.5rem 100% -1.5rem)", transition: { duration: .2, ease: "easeIn" } }}>
-      <span className="core-drop-fillet is-left" aria-hidden="true" /><span className="core-drop-fillet is-right" aria-hidden="true" />
+      initial={reduced ? { opacity: 0 } : { opacity: 1, clipPath: "inset(0 0 100% 0 round 1.375rem)" }}
+      animate={reduced ? { opacity: 1, transition: { duration: .16 } } : { opacity: 1, clipPath: "inset(0 0 0% 0 round 1.375rem)", transition: { duration: .28, ease } }}
+      exit={reduced ? { opacity: 0, transition: { duration: .12 } } : { clipPath: "inset(0 0 100% 0 round 1.375rem)", transition: { duration: .2, ease: "easeIn" } }}>
       <motion.div className="core-drop-body" initial={reduced ? false : { opacity: 0, y: "-.875rem" }} animate={{ opacity: 1, y: 0 }}
         transition={{ duration: reduced ? 0 : .26, delay: reduced ? 0 : .08, ease }}>
         <CanonCountdownRow />
@@ -264,14 +267,13 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
                 className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${hold.holding && entry.kind === "notice" && !updateNotice(entry.notice) ? " is-clearing" : ""}`}
                 aria-label={rowLabel(entry)} aria-disabled={entry.kind === "update" && !entry.game.actionable || undefined}
                 onFocus={() => setFocused(entry.id)} onClick={() => model.activate(entry)}>
-                <EntryContent entry={entry} seenUntil={seenUntil} />
+                <EntryContent entry={entry} seenUntil={seenUntil} twoLine />
               </button>
             </div>;
           })}
         </SetupScroll> : <p className="core-drop-quiet">{t(quiet)}</p>}
       </motion.div>
     </motion.section>}</AnimatePresence>
-    <NoticeDrop suppressed={shown || pageOpen || controlCenter} />
     {shown && <FooterHoldRing action="x" state={hold} />}
     {shown && <FooterHoldRing action="y" state={holdY} />}
     {host && flights.length > 0 && createPortal(flights.map((flight) => <FlyingActivity key={flight.key} flight={flight}

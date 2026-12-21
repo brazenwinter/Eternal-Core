@@ -149,6 +149,12 @@ export async function makeControlCenterWindow(ticket: number, onClosed: () => vo
   return target;
 }
 
+/** Core 2.1.0: the Control Center's own window over a game, while it is open (picture in picture docks onto its
+ *  Player card, src/eternal/media/pipPlayer.ts). */
+export function controlCenterChild(): Window | undefined {
+  return panel && !panel.child.closed ? panel.child : undefined;
+}
+
 export function clearControlCenterWindow(ticket?: number) {
   if (ticket != null && panel?.ticket !== ticket) return;
   window.clearTimeout(deadline);

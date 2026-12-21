@@ -208,3 +208,97 @@
 }
 .core-buy-button.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
 .core-buy-button > .core-store-line { bottom: .5rem; }
+
+/* ---- Buy, Core 2.1.0 (T20Store): one row, the cheapest; More ways to buy on Y ---- */
+.core-buy.is-sheet { width: 42rem; gap: .75rem; padding: 1.5rem; }
+.core-buy-top { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.core-buy-art { flex: none; width: 7.25rem; height: 3.375rem; border-radius: .5rem; overflow: hidden; background: #1b1b1e; }
+.core-buy-art img { width: 100%; height: 100%; object-fit: cover; }
+.core-buy-titles { min-width: 0; }
+.core-buy-titles h2 { margin: 0; font-size: 1.625rem; font-weight: 700; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-buy-quiet { font-size: 1rem; font-weight: 600; color: var(--ui-ink-3); }
+.core-buy-titles .core-buy-quiet { margin-top: .125rem; }
+.core-buy-best { position: relative; display: grid; gap: .25rem; padding: 1.25rem 1.375rem 1.375rem; border-radius: 1.25rem; background: #1b1b1e; }
+.core-buy-best-line { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.core-buy-best-line.is-sub { font-size: 1.0625rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-buy-best-shop { font-size: 1.875rem; font-weight: 700; }
+.core-buy-best-price { font-size: 2.625rem; font-weight: 780; line-height: 1.05; color: color-mix(in oklab, var(--ui-accent) 78%, #fff); white-space: nowrap; }
+.core-buy-was { margin-right: .625rem; font-size: 1.0625rem; font-weight: 600; color: var(--ui-ink-3); text-decoration: line-through; }
+.core-buy-go {
+  position: relative; justify-self: start; margin-top: .875rem; height: 4.25rem; padding: 0 2rem; border: 0; border-radius: 1rem;
+  background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.4375rem; font-weight: 700;
+  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+}
+.core-buy-go.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-buy-go > .core-store-line { bottom: -.8125rem; }
+.core-buy-row {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem; min-height: 4.125rem;
+  padding: .5rem 1.125rem; box-sizing: border-box; border-radius: .875rem; background: #131315;
+  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+}
+.core-buy-row.is-focused { background: #1b1b1e; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-buy-row > .core-store-line { left: 1.125rem; bottom: .3125rem; translate: none; }
+.core-buy-row.is-key { grid-template-columns: auto minmax(0, 1fr) auto; background: transparent; border: 1px dashed rgb(244 244 241 / .22); }
+.core-buy-row.is-key.is-focused { border-color: transparent; }
+.core-buy-row.is-more { min-height: 3.75rem; }
+.core-buy-row-text { min-width: 0; }
+.core-buy-row-name { font-size: 1.3125rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-buy-row-sub { margin-top: .0625rem; font-size: .9375rem; font-weight: 600; color: var(--ui-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-buy-row-side { display: inline-flex; align-items: center; gap: .75rem; font-size: 1.0625rem; font-weight: 650; color: var(--ui-ink-2); white-space: nowrap; }
+.core-buy-row-price { font-size: 1.4375rem; font-weight: 750; color: color-mix(in oklab, var(--ui-accent) 78%, #fff); white-space: nowrap; }
+.core-buy-row-out { display: inline-flex; align-items: center; gap: .375rem; color: rgb(244 244 241 / .8); }
+.core-buy-group { display: flex; align-items: baseline; gap: .625rem; margin: .5rem .125rem 0; }
+.core-buy-group > span:first-child { font-size: .9375rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: #f4f4f1; }
+.core-buy-group > span + span { font-size: .875rem; font-weight: 600; color: var(--ui-ink-3); }
+.core-buy-group.is-quiet > span:first-child { color: var(--ui-ink-3); }
+.core-buy-also { padding: 0 .25rem; font-size: 1rem; font-weight: 600; color: var(--ui-ink-2); }
+
+/* ---- Exclusives (Core 2.1.0, T20Store): games Steam doesn't sell ---- */
+.core-excl-intro { margin: 0 0 .25rem; font-size: 1.125rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-excl-shelf .core-store-shelf-head { align-items: center; }
+.core-excl-shelf .core-store-rail { padding-top: .75rem; padding-bottom: 1.25rem; }
+.core-excl-chips { display: flex; gap: .5rem; margin-left: .75rem; }
+.core-excl-chip {
+  display: inline-flex; align-items: center; height: 2.25rem; padding: 0 .875rem; border-radius: 999px; box-sizing: border-box;
+  font-size: .9375rem; font-weight: 650; color: var(--ui-ink-2); background: rgb(244 244 241 / .06); border: 1px solid rgb(244 244 241 / .12);
+}
+.core-excl-chip.is-on { color: #0b0b0c; background: #f4f4f1; border-color: transparent; }
+
+.core-excl-free {
+  position: relative; flex: none; width: 34.75rem; height: 14.5rem; border-radius: 1.125rem; overflow: hidden; background: #131315;
+  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+}
+.core-excl-free.is-mystery { background: radial-gradient(40% 60% at 70% 40%, var(--ui-accent-glow), transparent 70%), linear-gradient(160deg, #1a1a22, #07070a); }
+.core-excl-free.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); z-index: 1; overflow: visible; }
+.core-excl-free-art, .core-excl-free-art img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 1.125rem; object-fit: cover; }
+.core-excl-free-shade { position: absolute; inset: 0; border-radius: 1.125rem; background: linear-gradient(90deg, rgb(0 0 0 / .78), rgb(0 0 0 / .1) 70%); pointer-events: none; }
+.core-excl-free-text { position: absolute; left: 1.625rem; top: 1.375rem; right: 1.625rem; }
+.core-excl-label { font-size: .875rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in oklab, var(--ui-accent) 60%, #fff); }
+.core-excl-free-title { margin-top: .5rem; font-size: 1.875rem; font-weight: 750; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-excl-free-line { margin-top: .5rem; font-size: 1.0625rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-excl-free-button {
+  position: absolute; left: 1.625rem; bottom: 1.375rem; display: inline-flex; align-items: center; height: 3.125rem; padding: 0 1.375rem;
+  border-radius: .875rem; box-sizing: border-box; font-size: 1.125rem; font-weight: 700; background: rgb(244 244 241 / .12); color: #f4f4f1;
+}
+.core-excl-free-button.is-claim { background: #f4f4f1; color: #0b0b0c; }
+.core-excl-free > .core-store-line { bottom: -.8125rem; }
+
+.core-excl-tile-wrap { flex: none; width: 18.75rem; }
+.core-excl-tile {
+  position: relative; width: 18.75rem; height: 8.75rem; border-radius: .875rem; background: #131315;
+  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+}
+.core-excl-tile.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); z-index: 1; }
+.core-excl-tile-art, .core-excl-tile-art img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: .875rem; object-fit: cover; }
+.core-excl-tile-title {
+  position: absolute; left: .875rem; top: .75rem; right: .875rem; font-size: 1.1875rem; font-weight: 750; line-height: 1.12;
+  text-shadow: 0 1px 4px rgb(0 0 0 / .6); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.core-excl-store {
+  position: absolute; left: .75rem; bottom: .6875rem; padding: .1875rem .5625rem; border-radius: .4375rem; background: rgb(0 0 0 / .55);
+  font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .9);
+}
+.core-excl-price { position: absolute; right: .75rem; bottom: .625rem; display: flex; align-items: center; gap: .5rem; font-size: 1.1875rem; font-weight: 750; }
+.core-excl-price .core-store-off { height: 1.6875rem; padding: 0 .4375rem; font-size: .9375rem; }
+.core-excl-tile > .core-store-line { bottom: -.8125rem; }
+.core-excl-sub { margin-top: .5rem; font-size: .9375rem; font-weight: 600; color: var(--ui-ink-2); }

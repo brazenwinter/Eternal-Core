@@ -2,8 +2,9 @@
 // choice's picture and words on the right. LB and RB move between steps, A picks, Y installs with the current
 // picks, B stops the install.
 import { motion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useHints } from "../../components/Hints";
+import { useScrollFocus } from "../../hooks";
 import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { toast } from "../../store";
@@ -63,6 +64,9 @@ export function FomodWizard({ job, modName, onClose }: { job: Job; modName: stri
   const current = steps[Math.min(at, steps.length - 1)];
   const flat = current ? current.step.groups.flatMap((group, g) => group.options.map((option, o) => ({ group, g, option, o }))) : [];
   const focused = flat[Math.min(focus, flat.length - 1)];
+  // 2.1.0: a step with more choices than fit scrolls with the focus.
+  const optionsRef = useRef<HTMLDivElement>(null);
+  useScrollFocus(optionsRef, `${at}:${focus}`);
 
   const pick = (g: number, o: number) => {
     if (!current) return;
@@ -115,7 +119,7 @@ export function FomodWizard({ job, modName, onClose }: { job: Job; modName: stri
         {steps.map(({ step, s }, index) => <span key={s} className={`core-fomod-step${index === at ? " is-on" : ""}`}><i>{index + 1}</i>{step.name}</span>)}
       </nav>
       <div className="core-fomod-body">
-        <div className="core-fomod-options">
+        <div className="core-fomod-options" ref={optionsRef}>
           {current?.step.groups.map((group, g) => <div key={g} className="core-fomod-group">
             <div className="core-forge-sec">{group.name && group.name !== current.step.name ? `${group.name} · ${groupLabel(group.kind)}` : groupLabel(group.kind)}</div>
             {group.options.map((option, o) => {

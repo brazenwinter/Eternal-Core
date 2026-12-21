@@ -163,8 +163,8 @@ export function CanonHome({ active }: { active: boolean }) {
     }
   }, Layer.view + 1, active && open);
 
-  // 2.0.0 (T15Header): the season is a slim strip along the top bar's bottom edge on every page, and the countdowns are
-  // the first row of Activities (CanonCountdownRow); the big bar on Home is gone.
+  // 2.0.0 (T15Header): the countdowns are the first row of Activities (CanonCountdownRow); the big bar on Home is gone.
+  // 2.1.0 (T20Header): the season hangs right under the time and date, as wide as they are, on every page.
   if (!marks) return null;
   return <>
     <CanonStrip look={look} />
@@ -172,14 +172,42 @@ export function CanonHome({ active }: { active: boolean }) {
   </>;
 }
 
-/** The season along the bar's bottom edge: a garland at Christmas, a snow line the rest of the winter. */
+/** Where the top bar's time and date block is, measured (2.1.0): the season hangs right under it, exactly as wide. */
+function useClockBox(on: boolean) {
+  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!on) return;
+    let last = "";
+    const read = () => {
+      const rect = document.querySelector<HTMLElement>(".topbar .topbar-clock")?.getBoundingClientRect();
+      const next = rect && rect.width > 0 ? { left: Math.round(rect.left), top: Math.round(rect.bottom), width: Math.round(rect.width) } : null;
+      const key = JSON.stringify(next);
+      if (key !== last) { last = key; setBox(next); }
+    };
+    read();
+    const node = document.querySelector<HTMLElement>(".topbar .topbar-clock");
+    const watch = new ResizeObserver(read);
+    if (node) watch.observe(node);
+    window.addEventListener("resize", read);
+    // The clock can be drawn after the season (or move when the date or weather changes): a slow look keeps up.
+    const timer = window.setInterval(read, 2000);
+    return () => { watch.disconnect(); window.removeEventListener("resize", read); window.clearInterval(timer); };
+  }, [on]);
+  return box;
+}
+
+/** The season right under the time and date (2.1.0, Vonn's Option A, board T20Header): a garland at Christmas, a snow line
+ *  the rest of the winter, exactly as wide as the time and date block and 6 px under it. Nothing at the bar's edge. */
 function CanonStrip({ look }: { look?: "christmas" }) {
   const events = useEternal("canonEvents");
   const month = new Date().getMonth();
   const winter = events && (month === 11 || month <= 1);
-  if (look === "christmas") return <div className="core-canon-strip" aria-hidden="true"><Garland /></div>;
-  if (winter) return <div className="core-canon-strip is-snow" aria-hidden="true"><SnowLine /></div>;
-  return null;
+  const kind = look === "christmas" ? "christmas" : winter ? "snow" : null;
+  const box = useClockBox(!!kind);
+  if (!kind || !box) return null;
+  const style = { left: box.left, width: box.width, "--core-canon-top": `${box.top}px` } as CSSProperties;
+  if (kind === "christmas") return <div className="core-canon-strip" style={style} aria-hidden="true"><Garland /></div>;
+  return <div className="core-canon-strip is-snow" style={style} aria-hidden="true"><SnowLine /></div>;
 }
 
 /** Canon Events' countdowns, the first row of the Activities drop-down ("Christmas in 4 days · New Year in 11"). */
@@ -189,10 +217,13 @@ export function CanonCountdownRow() {
   const marks = useCoreMarks();
   const [first, second] = countdowns;
   if (!marks || !first) return null;
+  // 2.1.0 (T20Activities): the same 40 px icon square, in the same column, as every row under it; two lines.
   return <div className="core-canon-cdrow" role="status">
-    {look === "christmas" ? <SnowflakeIcon /> : <span className="core-canon-cdrow-dot" aria-hidden="true" />}
-    <span className="core-canon-countdown-main">{countdownText(first)}</span>
-    {second && <span className="core-canon-countdown-next">· {countdownShort(second)}</span>}
+    <span className="core-canon-cdrow-icon" aria-hidden="true">{look === "christmas" ? <SnowflakeIcon /> : <span className="core-canon-cdrow-dot" />}</span>
+    <span className="core-canon-cdrow-text">
+      <span className="core-canon-countdown-main">{countdownText(first)}</span>
+      {second && <span className="core-canon-countdown-next">{countdownShort(second)}</span>}
+    </span>
   </div>;
 }
 
@@ -231,15 +262,15 @@ function SnowflakeIcon() {
   </svg>;
 }
 
-/** Shallow swags under Orbit, crimson and white twisted, small bulbs at the low points that twinkle. */
+/** Shallow swags under the time and date, crimson and white twisted, small bulbs at the low points that twinkle. */
 function Garland() {
-  // 2.0.0 (T15Header): thirteen shallow swags across the whole bar, 16 px deep at 1080p.
-  const swags = 13, width = 1920, step = width / swags;
+  // 2.1.0 (T20Header): three shallow swags as wide as the time and date (about 340 px at 1080p), 16 px deep.
+  const swags = 3, width = 340, step = width / swags;
   const path = "M0 3 " + Array.from({ length: swags }, (_, i) => `Q${(step * i + step / 2).toFixed(1)} 13 ${(step * (i + 1)).toFixed(1)} 3`).join(" ");
   return <svg className="core-canon-garland" viewBox={`0 0 ${width} 16`} preserveAspectRatio="none" aria-hidden="true">
-    <path d={path} fill="none" stroke="#E0314A" strokeWidth="1.8" strokeLinecap="round" opacity=".85" vectorEffect="non-scaling-stroke" />
-    <path d={path} fill="none" stroke="#f4f4f1" strokeWidth="1.8" strokeDasharray="5 8" strokeLinecap="round" opacity=".8" vectorEffect="non-scaling-stroke" />
-    {Array.from({ length: swags }, (_, i) => <ellipse key={i} className={`core-canon-bulb b${i % 3}`} cx={step * i + step / 2} cy="8.6" rx="2.6" ry="2.6"
+    <path d={path} fill="none" stroke="#E0314A" strokeWidth="2" strokeLinecap="round" opacity=".9" />
+    <path d={path} fill="none" stroke="#f4f4f1" strokeWidth="2" strokeDasharray="5 8" strokeLinecap="round" opacity=".85" />
+    {Array.from({ length: swags }, (_, i) => <ellipse key={i} className={`core-canon-bulb b${i % 3}`} cx={step * i + step / 2} cy="8.6" rx="2.8" ry="2.8"
       fill={i % 2 === 0 ? "#E0314A" : "#f4f4f1"} style={{ "--i": i } as CSSProperties} />)}
   </svg>;
 }
@@ -260,7 +291,7 @@ const SNOW_LINE = (() => {
   return { d, flakes };
 })();
 function SnowLine() {
-  return <svg className="core-canon-snowline" viewBox="0 0 1920 44" preserveAspectRatio="none" aria-hidden="true">
+  return <svg className="core-canon-snowline" viewBox="0 0 1920 44" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
     <path d={SNOW_LINE.d} fill="#f4f8ff" opacity=".92" />
     <path d={SNOW_LINE.d} fill="none" stroke="#cfe3ff" strokeWidth="1" opacity=".5" vectorEffect="non-scaling-stroke" />
     {SNOW_LINE.flakes.map((flake, i) => <circle key={i} className={`core-canon-flakefall f${i % 4}`} cx={flake.x} cy={flake.y} r={flake.r} fill="#fff" opacity={flake.o} />)}

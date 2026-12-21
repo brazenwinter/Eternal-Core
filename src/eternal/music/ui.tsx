@@ -102,3 +102,26 @@ export function Pill({ id, active = false, filter = false, children, onPress, cl
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return <div className="cm-empty" role="status"><strong>{title}</strong>{children && <span>{children}</span>}</div>;
 }
+
+/** Core 2.1.0 (T20Music): a Speed dial tile, YouTube Music's way: square art with its name on it. */
+export function DialTile({ id, title, subtitle, art, round, onPress, pin }: {
+  id: string; title: string; subtitle?: string; art?: string | null; round?: boolean; onPress: () => void; pin?: MusicRef;
+}) {
+  const props = useFocusProps(id, `cm-dial-tile${round ? " is-round" : ""}`);
+  const { pins } = useMusicFocus();
+  if (pin) pins.set(id, pin);
+  return <button type="button" {...props} onClick={onPress} aria-label={[title, subtitle].filter(Boolean).join(", ")}>
+    <Art src={art} round={round} icon={round ? "artist" : "music"} title={art ? undefined : title} />
+    {art && <span className="cm-dial-name"><span className="cm-dial-title">{title}</span></span>}
+    <span className="cm-focus-line" aria-hidden="true" />
+  </button>;
+}
+
+/** A calm line where a part of the page couldn't be read (never the same words twice in a row). */
+const CALM = [
+  ["Couldn't reach YouTube Music", "Your own music and pins are still here. Core tries again in a minute."],
+  ["YouTube Music isn't answering", "Probably a moment's hiccup on its side. Core will ask again shortly."],
+  ["No word from YouTube Music", "Nothing's lost; the shelves come back on the next try."],
+] as const;
+let calmTurn = 0;
+export function calmLine() { calmTurn = (calmTurn + 1) % CALM.length; return CALM[calmTurn]; }

@@ -2,8 +2,9 @@
 // Five text tabs switched with LB/RB like Aster's News page (Now Playing, Leaderboard, Hall of Fame, Past picks,
 // Vote; Core 2.0.0 dropped Reviews, which a pick's own page still shows) and a pick's own page (A on a pick).
 // Since 2.0.0 (T15Club) every tab is in Now Playing's look: charcoal cards on black, art first, the event's colour
-// on a dot and a small capital kicker, big plain numbers, and the crimson ring on what you're on. Drawn from the approved boards of 19 Dec 2026 in Aster's
-// styles. Core reads the club and never posts: logging a completion and voting open the club's Discord or forum.
+// on a dot and a small capital kicker, big plain numbers, and the crimson ring on what you're on. Since 2.1.0 (Vonn's 2.0.0
+// tour, T20Club) every tab is laid out for the whole page instead of fixed narrow columns. Drawn from the approved boards
+// of 19 Dec 2026 in Aster's styles. Core reads the club and never posts: logging a completion and voting open the club's Discord or forum.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Glyph } from "../../components/Glyph";
 import { useHints, type Hint } from "../../components/Hints";
@@ -233,6 +234,14 @@ const SORTS: [SortKey, string][] = [
   ["beaten", "Most beaten"], ["hardcore", "Most hardcore"], ["mastered", "Most mastered"], ["firsts", "Most first clears"],
   ["firstHundred", "Most first to 100%"], ["completed", "Most at 100%"], ["hours", "Most hours"], ["rating", "Highest rating"],
 ];
+/** 2.1.0 (T20Club): the table's figures, in this order (the club's board gives these; crowns, streaks and each member's
+ *  last clear aren't on it). */
+type TableKey = Exclude<SortKey, "firstHundred">;
+const TABLE_COLUMNS: [TableKey, string][] = [
+  ["beaten", "Beaten"], ["hardcore", "Hardcore"], ["completed", "At 100%"], ["mastered", "Mastered"], ["firsts", "First clears"], ["hours", "Hours"], ["rating", "Rating"],
+];
+/** Rows in the table before your own is pinned under it. */
+const TOP_ROWS = 15;
 /** The podium's colours, first to third (T15Club). */
 const PODIUM = ["#C9B04F", "#c9ccd2", "#c98a5a"];
 
@@ -244,8 +253,8 @@ function Avatar({ name, tone }: { name: string; tone?: string }) {
   return <span className="core-club-avatar" style={tone ? { background: tone } : undefined} aria-hidden="true">{initials(name)}</span>;
 }
 
-/** 2.0.0 (T15Club): in the Now Playing look. The top three on a podium (#2, #1, #3), the table under it with five
- *  columns, and your own row pinned at the bottom. */
+/** 2.1.0 (T20Club): the whole page. On the left the top three on a podium (#2, #1, #3), your standing and your latest
+ *  clears; on the right the full table, every figure the board has, your own row pinned at the bottom. */
 function Leaderboard({ active, site }: PanelProps) {
   const boards = site?.boards ?? [];
   const [boardAt, setBoardAt] = useState(0);
@@ -261,10 +270,10 @@ function Leaderboard({ active, site }: PanelProps) {
     return [...board.rows].sort((a, b) => (Number(b[key] ?? -1) - Number(a[key] ?? -1)) || b.beaten - a.beaten);
   }, [board, key]);
   const isYou = (row: LeaderRow) => !!clubName && (row.slug && member?.slug === row.slug || row.name.toLowerCase() === clubName.toLowerCase());
-  const top = rows.slice(0, 10);
+  const top = rows.slice(0, TOP_ROWS);
   const youAt = rows.findIndex(isYou);
   const shown: { row: LeaderRow; place: number }[] = top.map((row, index) => ({ row, place: index }));
-  if (youAt >= 10) shown.push({ row: rows[youAt], place: youAt });
+  if (youAt >= TOP_ROWS) shown.push({ row: rows[youAt], place: youAt });
   const podium = Math.min(3, shown.length);
   const at = Math.min(focus, Math.max(0, shown.length - 1));
   const box = useRef<HTMLDivElement>(null);
@@ -297,61 +306,85 @@ function Leaderboard({ active, site }: PanelProps) {
 
   if (!board) return <>{unreadNote(site, "leaderboard") ?? <Calm>{t("The leaderboard isn't here yet. Core reads the club's site once an hour.")}</Calm>}</>;
   const value = (n: number | null | undefined) => n == null ? "–" : numberText(n);
-  // The fourth column follows the sort (hardcore by default and when sorted by beaten or hours).
-  const extraKey: Exclude<SortKey, "beaten" | "hours"> = key === "beaten" || key === "hours" ? "hardcore" : key;
-  const extraLabel = SORTS.find(([id]) => id === extraKey)?.[1].replace(/^(Most|Highest) /, "") ?? "";
-  const extraValue = (row: LeaderRow) => extraKey === "rating" ? (row.rating == null ? "–" : ratingText(row.rating)) : value(row[extraKey] as number | null | undefined);
   const score = (row: LeaderRow) => key === "rating" ? (row.rating == null ? "–" : ratingText(row.rating))
     : key === "hours" ? value(row.hours == null ? null : Math.round(row.hours)) : value((row[key] as number | null | undefined) ?? null);
   const scoreLabel = key === "beaten" ? t("beaten") : t(SORTS[sort][1].replace(/^(Most|Highest) /, ""));
+  // 2.1.0 (T20Club): every figure the club's board gives, one column each; a column nobody has a figure in stays out.
+  const columns = TABLE_COLUMNS.filter(([id]) => id === "beaten" || board.rows.some((row) => row[id] != null));
+  const grid = { gridTemplateColumns: `3rem 2.25rem minmax(0, 1fr) ${columns.map(() => "minmax(5.5rem, 7.5rem)").join(" ")}` } as CSSProperties;
+  const cell = (row: LeaderRow, id: TableKey) => id === "hours" ? value(row.hours == null ? null : Math.round(row.hours))
+    : id === "rating" ? (row.rating == null ? "–" : ratingText(row.rating)) : value(row[id] as number | null | undefined);
   const line = ({ row, place }: { row: LeaderRow; place: number }, index: number) => {
     const you = isYou(row);
     const focused = active && index === at;
-    return <div key={row.name + place} className={`core-club-lb-row${you ? " is-you" : ""}${focused ? " is-focused" : ""}`} onClick={() => setFocus(index)}>
+    return <div key={row.name + place} className={`core-club-lb-row${you ? " is-you" : ""}${focused ? " is-focused" : ""}`} style={grid} onClick={() => setFocus(index)}>
       <span className="core-club-quiet core-club-num">{key === "beaten" ? row.rank : place + 1}</span>
-      <Avatar name={you ? t("You") : row.name} tone={you ? "var(--core-crimson, #E0314A)" : undefined} />
+      <Avatar name={you ? t("You") : row.name} tone={you ? "var(--ui-accent, #E0314A)" : undefined} />
       <span className="core-club-lb-name">{you ? t("You") : row.name}</span>
-      <span className="core-club-num">{row.beaten}</span>
-      <span className="core-club-muted core-club-num">{extraValue(row)}</span>
-      <span className="core-club-muted core-club-num">{value(row.hours == null ? null : Math.round(row.hours))}</span>
+      {columns.map(([id], n) => <span key={id} className={`core-club-num${n ? " core-club-muted" : ""}${id === key ? " is-sorted" : ""}`}>{cell(row, id)}</span>)}
       {focused && <FocusLine />}
     </div>;
   };
   const table = shown.slice(podium);
+  // Your standing: your place, and what it takes to pass the member just ahead.
+  const youRow = youAt >= 0 ? rows[youAt] : null;
+  const ahead = youAt > 0 ? rows[youAt - 1] : null;
+  const toPass = youRow && ahead && key === "beaten" ? Math.max(1, ahead.beaten - youRow.beaten + 1) : 0;
+  const place = member?.rank ?? (youRow ? (key === "beaten" ? youRow.rank : youAt + 1) : null);
+  const recent = (member?.games ?? []).filter((game) => game.at).slice(0, 3);
   return <div className="core-club-lb">
-    {unreadNote(site, "leaderboard")}
-    <div className="core-club-chips core-club-filters">
-      <Chip tone="quiet">{boardTitle(board)}</Chip>
-      <Chip>{t(SORTS[sort][1])}</Chip>
-      {!clubName && <span className="core-club-quiet">{t("Add your club name in Settings › Accounts to see your place")}</span>}
-    </div>
-    {podium > 0 && <div className="core-club-podium">
-      {[1, 0, 2].filter((place) => place < podium).map((place) => {
-        const { row } = shown[place];
-        const you = isYou(row);
-        const focused = active && at === place;
-        return <div key={row.name + place} className={`core-club-card core-club-step is-place-${place + 1}${focused ? " is-focused" : ""}`} onClick={() => setFocus(place)}>
-          <span className="core-club-step-place" style={{ color: PODIUM[place] }}>#{key === "beaten" ? row.rank : place + 1}</span>
-          <Avatar name={you ? t("You") : row.name} tone={PODIUM[place]} />
-          <span className="core-club-ell core-club-step-name">{you ? t("You") : row.name}</span>
-          <span className="core-club-step-score">{score(row)}<span className="core-club-quiet"> {scoreLabel}</span></span>
-          {focused && <FocusLine />}
-        </div>;
-      })}
-    </div>}
-    {table.length > 0 && <div className="core-club-lb-table" ref={box}>
-      <div className="core-club-lb-row is-head">
-        <span className="core-club-num">#</span><span /><span>{t("Member")}</span><span className="core-club-num">{t("Beaten")}</span>
-        <span className="core-club-num">{t(extraLabel.charAt(0).toUpperCase() + extraLabel.slice(1))}</span><span className="core-club-num">{t("Hours")}</span>
+    <div className="core-club-lb-side">
+      {podium > 0 && <div className="core-club-podium">
+        {[1, 0, 2].filter((spot) => spot < podium).map((spot) => {
+          const { row } = shown[spot];
+          const you = isYou(row);
+          const focused = active && at === spot;
+          return <div key={row.name + spot} className={`core-club-card core-club-step is-place-${spot + 1}${focused ? " is-focused" : ""}`} onClick={() => setFocus(spot)}>
+            <span className="core-club-step-place" style={{ color: PODIUM[spot] }}>#{key === "beaten" ? row.rank : spot + 1}</span>
+            <Avatar name={you ? t("You") : row.name} tone={PODIUM[spot]} />
+            <span className="core-club-ell core-club-step-name">{you ? t("You") : row.name}</span>
+            <span className="core-club-step-score">{score(row)}<span className="core-club-quiet"> {scoreLabel}</span></span>
+            {focused && <FocusLine />}
+          </div>;
+        })}
+      </div>}
+      <div className="core-club-card core-club-standing">
+        <span className="core-club-label">{t("Your standing")}</span>
+        {place != null ? <>
+          <div className="core-club-standing-place"><span>#{place}</span>{(member?.of ?? rows.length) > 0 && <span className="core-club-muted">{t("of {n} members", { n: member?.of ?? rows.length })}</span>}</div>
+          <div className="core-club-standing-figures">{[
+            youRow && t("{n} beaten", { n: youRow.beaten }), youRow?.hardcore != null && t("{n} hardcore", { n: youRow.hardcore }),
+            (youRow?.hours ?? member?.hours) != null && t("{n} hours", { n: Math.round((youRow?.hours ?? member?.hours)!) }),
+          ].filter(Boolean).join(" · ")}</div>
+          {ahead && toPass > 0 && <div className="core-club-muted">{t("{n} more beaten passes {name} for #{place}", { n: toPass, name: ahead.name, place: key === "beaten" ? ahead.rank : youAt })}</div>}
+        </> : <Calm>{clubName ? t("Your name isn't on this board yet.") : t("Add your club name in Settings › Accounts to see your place.")}</Calm>}
       </div>
-      {table.map((entry, index) => {
-        const pinned = entry.place >= 10;
-        return <div key={entry.row.name + entry.place} className="core-club-lb-slot">
-          {pinned && <div className="core-club-lb-gap" aria-hidden="true" />}
-          {line(entry, index + podium)}
-        </div>;
-      })}
-    </div>}
+      {recent.length > 0 && <div className="core-club-card core-club-recent">
+        <span className="core-club-label">{t("Your latest clears")}</span>
+        {recent.map((game) => <div key={game.title + game.at} className="core-club-row"><span className="core-club-ell core-club-strong">{game.title}</span>
+          <span className="core-club-quiet">{when(game.at) ? formatDay(when(game.at)!) : ""}</span></div>)}
+      </div>}
+    </div>
+    <div className="core-club-lb-main">
+      {unreadNote(site, "leaderboard")}
+      <div className="core-club-chips core-club-filters">
+        <Chip tone="quiet">{boardTitle(board)}</Chip>
+        <Chip>{t(SORTS[sort][1])}</Chip>
+      </div>
+      {table.length > 0 && <div className="core-club-lb-table" ref={box}>
+        <div className="core-club-lb-row is-head" style={grid}>
+          <span className="core-club-num">#</span><span /><span>{t("Member")}</span>
+          {columns.map(([id, label]) => <span key={id} className="core-club-num">{t(label)}</span>)}
+        </div>
+        {table.map((entry, index) => {
+          const pinned = entry.place >= TOP_ROWS;
+          return <div key={entry.row.name + entry.place} className="core-club-lb-slot">
+            {pinned && <div className="core-club-lb-gap" aria-hidden="true" />}
+            {line(entry, index + podium)}
+          </div>;
+        })}
+      </div>}
+    </div>
   </div>;
 }
 
@@ -360,7 +393,8 @@ function Leaderboard({ active, site }: PanelProps) {
 const CROWN_KINDS = ["month", "romhack", "season"] as const;
 
 /** 2.0.0 (T15Club): your season as three cover slots (Month, Romhack, Season) that tick off as you beat them, the
- *  club's figures beside them, and its lists under those. */
+ *  club's figures beside them, and its lists under those. 2.1.0 (T20Club): the whole page; your crowns large on the
+ *  left, the figures four across and the lists beside them. */
 function HallOfFame({ active, feed, site, picks }: PanelProps) {
   const hall = site?.hall;
   const season = useMemo(() => seasonState(feed, site), [feed, site]);
@@ -425,9 +459,9 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
         </div>}
         {lists.map((list, index) => {
           const slot = 1 + (figures.length ? 1 : 0) + index;
-          return <div key={list.title} className={`core-club-card core-club-list${active && at === slot ? " is-focused" : ""}`} onClick={() => setFocus(slot)}>
+          return <div key={list.title} className={`core-club-card core-club-list${index === 2 ? " is-wide" : ""}${active && at === slot ? " is-focused" : ""}`} onClick={() => setFocus(slot)}>
             <span className="core-club-label">{list.title}</span>
-            {list.rows.slice(0, 3).map((row) => <div key={row.name} className="core-club-row"><span className="core-club-ell">{row.name}</span><span className="core-club-muted">{row.value}</span></div>)}
+            {list.rows.slice(0, index === 2 ? 4 : 6).map((row) => <div key={row.name} className="core-club-row"><span className="core-club-ell">{row.name}</span><span className="core-club-muted">{row.value}</span></div>)}
             {active && at === slot && <FocusLine />}
           </div>;
         })}
@@ -439,7 +473,7 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
 
 // ---- Past picks -------------------------------------------------------------------------------
 
-const PAST_COLUMNS = 6;
+const PAST_COLUMNS = 7; // 2.1.0 (T20Club): seven covers to a row
 
 /** 2.0.0 (T15Club): a grid of covers with the event and the date under each; In library sits on the art. */
 function PastPicks({ active, feed, open }: PanelProps) {
@@ -505,14 +539,17 @@ function PastPicks({ active, feed, open }: PanelProps) {
 
 // ---- Vote -------------------------------------------------------------------------------------
 
-/** 2.0.0 (T15Club): three columns; the header holds the deadline and Vote in Discord. */
+const VOTE_ROWS = 7;
+
+/** 2.0.0 (T15Club): the header holds the deadline and Vote in Discord. 2.1.0 (T20Club): four events across (the
+ *  holiday special too), seven nominees each with their art, your library marked. */
 function Vote({ active, feed, site, picks }: PanelProps) {
   const games = useLibraryGames();
-  const groups = (site?.nominations ?? []).filter((group) => group.event === "month" || group.event === "romhack" || group.event === "season").slice(0, 3);
+  const groups = (site?.nominations ?? []).filter((group) => group.event === "month" || group.event === "romhack" || group.event === "season" || group.event === "special").slice(0, 4);
   const [column, setColumn] = useState(0);
   const [row, setRow] = useState(0);
   const col = Math.min(column, Math.max(0, groups.length - 1));
-  const items = groups[col]?.items.slice(0, 8) ?? [];
+  const items = groups[col]?.items.slice(0, VOTE_ROWS) ?? [];
   const at = Math.min(row, Math.max(0, items.length - 1));
   const current = items[at];
   const match = current ? libraryGame(games, current) : null;
@@ -551,16 +588,17 @@ function Vote({ active, feed, site, picks }: PanelProps) {
     </div>
     <div className="core-club-vote-columns">
       {groups.map((group, index) => {
-        const more = (group.count ?? group.items.length) - Math.min(group.items.length, 8);
+        const more = (group.count ?? group.items.length) - Math.min(group.items.length, VOTE_ROWS);
         return <section key={group.event} className="core-club-vote-column">
           <Kicker event={group.event}>{eventShort(group.event)}</Kicker>
           <span className="core-club-quiet">{[group.count != null && t("{n} nominated", { n: group.count }), group.opens && when(group.opens)! > Date.now()
             && t("vote opens {when}", { when: formatMoment(when(group.opens)!) })].filter(Boolean).join(" · ")}</span>
-          {group.items.slice(0, 8).map((item, itemIndex) => {
+          {group.items.slice(0, VOTE_ROWS).map((item, itemIndex) => {
             const focused = active && index === col && itemIndex === at;
             const owned = !!libraryGame(games, item);
             return <div key={item.title + itemIndex} className={`core-club-vote-row${focused ? " is-focused" : ""}`} onClick={() => { setColumn(index); setRow(itemIndex); }}>
-              <span className="core-club-ell"><span className="core-club-strong">{item.title}</span>{item.console && <span className="core-club-quiet"> · {item.console}</span>}</span>
+              <Art src={item.cover} title={item.title} className="core-club-vote-art" />
+              <span className="core-club-vote-text"><span className="core-club-ell core-club-strong">{item.title}</span>{item.console && <span className="core-club-ell core-club-quiet">{item.console}</span>}</span>
               {owned && <Chip>{t("In library")}</Chip>}
               {focused && <FocusLine />}
             </div>;

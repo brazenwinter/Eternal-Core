@@ -9,7 +9,9 @@ import { useEffect } from "react";
 
 export type DialKind = "track" | "album" | "playlist" | "station" | "artist" | "podcast" | "episode";
 export type DialItem = { kind: DialKind; id: string; title: string; subtitle?: string | null; art?: string | null; path: string;
-  videoId?: string | null; playlistId?: string | null };
+  videoId?: string | null; playlistId?: string | null;
+  /** 2.1.0: YouTube Music says this song is one of your uploads; its length in seconds where a list shows one. */
+  upload?: boolean; seconds?: number };
 type DialAnswer = { signedIn: boolean; source: "speed_dial" | "history" | ""; items: DialItem[] };
 
 export type YtmEpisode = { id: string; title: string; date?: string | null; seconds?: number; played?: number; summary?: string | null;
@@ -29,7 +31,8 @@ function lastGood(): DialItem[] {
   } catch { return []; }
 }
 
-export const useYouTubeDial = create<{ items: DialItem[]; source: string; at: number; loading: boolean }>(() => ({
+/** `error`: 2.1.0, the last read failed (the page's short reason; the Music tab says it couldn't reach YouTube Music). */
+export const useYouTubeDial = create<{ items: DialItem[]; source: string; at: number; loading: boolean; error?: string }>(() => ({
   items: lastGood(), source: "cached", at: 0, loading: false,
 }));
 
@@ -40,13 +43,13 @@ export async function loadYouTubeDial(force = false) {
   useYouTubeDial.setState({ loading: true });
   try {
     const answer = await core<DialAnswer | null>("ytm_speed_dial");
-    if (answer && !answer.signedIn) { useYouTubeDial.setState({ items: [], source: "", at: Date.now() }); return; }
+    if (answer && !answer.signedIn) { useYouTubeDial.setState({ items: [], source: "", at: Date.now(), error: undefined }); return; }
     const items = (answer?.items ?? []).slice(0, 27);
     if (items.length) {
-      useYouTubeDial.setState({ items, source: answer!.source, at: Date.now() });
+      useYouTubeDial.setState({ items, source: answer!.source, at: Date.now(), error: undefined });
       try { localStorage.setItem(LAST_GOOD, JSON.stringify({ items, source: answer!.source })); } catch { /* the session keeps it */ }
-    } else useYouTubeDial.setState({ at: Date.now() }); // keep the last good dial
-  } catch { useYouTubeDial.setState({ at: Date.now() - DIAL_KEEP + 60_000 }); } // try again in a minute
+    } else useYouTubeDial.setState({ at: Date.now(), error: undefined }); // keep the last good dial
+  } catch (error) { useYouTubeDial.setState({ at: Date.now() - DIAL_KEEP + 60_000, error: String(error ?? "failed") }); } // try again in a minute
   finally { useYouTubeDial.setState({ loading: false }); }
 }
 
@@ -58,7 +61,7 @@ export function useYouTubeDialItems(active: boolean) {
   return linked ? items : [];
 }
 
-export const useYouTubePodcasts = create<{ shows: YtmShow[]; later: YtmEpisode[]; fresh: YtmEpisode[]; at: number; loading: boolean; signedIn: boolean }>(() => ({
+export const useYouTubePodcasts = create<{ shows: YtmShow[]; later: YtmEpisode[]; fresh: YtmEpisode[]; at: number; loading: boolean; signedIn: boolean; error?: string }>(() => ({
   shows: [], later: [], fresh: [], at: 0, loading: false, signedIn: false,
 }));
 
@@ -69,8 +72,8 @@ export async function loadYouTubePodcasts(force = false) {
   useYouTubePodcasts.setState({ loading: true });
   try {
     const answer = await core<PodcastAnswer | null>("ytm_podcasts");
-    if (answer) useYouTubePodcasts.setState({ shows: answer.shows ?? [], later: answer.later ?? [], fresh: answer.fresh ?? [], signedIn: answer.signedIn, at: Date.now() });
-  } catch { useYouTubePodcasts.setState({ at: Date.now() - PODCASTS_KEEP + 60_000 }); }
+    if (answer) useYouTubePodcasts.setState({ shows: answer.shows ?? [], later: answer.later ?? [], fresh: answer.fresh ?? [], signedIn: answer.signedIn, at: Date.now(), error: undefined });
+  } catch (error) { useYouTubePodcasts.setState({ at: Date.now() - PODCASTS_KEEP + 60_000, error: String(error ?? "failed") }); }
   finally { useYouTubePodcasts.setState({ loading: false }); }
 }
 
@@ -88,3 +91,37 @@ export function youTubeShow(id: string): Promise<YtmShowPage | null> {
 /** A station's songs (a mix or radio from Speed dial). */
 export const youTubeStation = (playlistId: string, videoId?: string | null) =>
   core<{ playlistId: string; tracks: import("../../youtubeMusic").YouTubeMusicItem[] }>("ytm_station", { playlistId, videoId: videoId ?? null });
+
+// ---- Home, as YouTube Music lays it out (2.1.0, T20Music) ----
+export type YtmChip = { title: string; params: string | null; selected: boolean };
+export type YtmShelf = { title: string; strapline?: string | null; layout: "dial" | "list" | "tiles"; items: DialItem[] };
+type HomeAnswer = { signedIn: boolean; chips: YtmChip[]; shelves: YtmShelf[] };
+const HOME_KEEP = 20 * 60_000;
+
+/** YouTube Music's home for the chip chosen (`params`, null for everything): its chips and shelves. `error` when the
+ *  last read failed; the last good home stays shown. */
+export const useYouTubeHome = create<{ chips: YtmChip[]; shelves: YtmShelf[]; params: string | null; at: number; loading: boolean; signedIn: boolean; error?: string }>(() => ({
+  chips: [], shelves: [], params: null, at: 0, loading: false, signedIn: true,
+}));
+let homeAsk = 0;
+export async function loadYouTubeHome(params: string | null = useYouTubeHome.getState().params, force = false) {
+  const state = useYouTubeHome.getState();
+  if (!force && params === state.params && (state.loading || Date.now() - state.at < HOME_KEEP)) return;
+  const ask = ++homeAsk;
+  useYouTubeHome.setState({ loading: true, params });
+  try {
+    const answer = await core<HomeAnswer | null>("ytm_home", { params });
+    if (ask !== homeAsk) return;
+    // The home's own Speed dial shelf is the dial too (no second request for it).
+    const dial = !params ? answer?.shelves?.find((shelf) => shelf.layout === "dial")?.items ?? [] : [];
+    if (dial.length) {
+      useYouTubeDial.setState({ items: dial.slice(0, 27), source: "speed_dial", at: Date.now(), error: undefined });
+      try { localStorage.setItem(LAST_GOOD, JSON.stringify({ items: dial.slice(0, 27), source: "speed_dial" })); } catch { /* the session keeps it */ }
+    }
+    useYouTubeHome.setState({ chips: answer?.chips?.length ? answer.chips : state.chips, shelves: answer?.shelves ?? [], signedIn: answer?.signedIn ?? true,
+      at: Date.now(), error: undefined });
+  } catch (error) {
+    if (ask !== homeAsk) return;
+    useYouTubeHome.setState({ at: Date.now() - HOME_KEEP + 60_000, error: String(error ?? "failed") });
+  } finally { if (ask === homeAsk) useYouTubeHome.setState({ loading: false }); }
+}

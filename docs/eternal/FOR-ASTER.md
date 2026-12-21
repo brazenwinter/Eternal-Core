@@ -240,3 +240,18 @@ How to keep this list:
   quality, then the best of the rest; a source that errors or shows no picture in 15 s hands over to the next (four at
   most). Unreleased episodes are never played next.
 - **Commit:** Core 2.0.0 (build/2.0-stremio, src/eternal/streams/useNextEpisode.ts, nextUp.ts, NextEpisodeCard.tsx).
+
+
+## 19. The launch curtain lifts on a game window that hasn't drawn yet, and drops itself for a launcher in front
+- **What:** in `src-tauri/src/launch_curtain.rs` the reveal (`ready_to_reveal`) only asks that the game's window has
+  filled the screen and held still (750 ms). A game such as Red Dead Redemption fills the screen with its own window
+  before its first frame, so the TV shows the window's empty background (light grey, with its - □ × buttons) for
+  seconds. Separately, the cover branch drops the curtain's topmost layer whenever the front window isn't a "launch
+  surface", so a platform launcher of the launch (Rockstar's) is drawn over the curtain, and every raise of the curtain
+  to the top of the topmost band also covers other always-on-top windows the user wants to keep seeing.
+- **Fix (Core 2.1.0, while Core's Warp is on):** wait for the first picture before the reveal (PresentMon frames for
+  the process when its capture already runs, else a 7 × 7 sample of `PrintWindow(PW_RENDERFULLCONTENT)` on a thread of
+  its own: one light flat colour is blank), never more than 6 s; treat a known launcher's windows as part of the launch
+  in the cover branch and in `keep_above`; re-raise the picture-in-picture window after the curtain is raised.
+- **Where:** src-tauri/src/eternal/first_frame.rs, warp_launchers.rs, and three marked lines in launch_curtain.rs.
+

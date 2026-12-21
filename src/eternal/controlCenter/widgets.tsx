@@ -20,6 +20,9 @@ import { MediaPreview, openMedia } from "./media";
 import { ControlWidgetPreview } from "../control/ControlWidget"; // Core 2.0.0
 import { openControlPage } from "../control/open";
 import { useEffect } from "react";
+import { useCoreMarks } from "../shell/marks";
+import { SlotCard } from "./slot"; // Core 2.1.0
+import { PlayerExtended } from "./player"; // Core 2.1.0
 import "./core-control-center.css";
 
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
@@ -32,8 +35,8 @@ export function CoreWidgetPreview({ id, active, priority, expand, leave, device 
     case "sound": return <SoundPreview device={device} active={active} priority={priority} expand={expand} />;
     case "jarvis": return <JarvisPreview leave={leave} />;
     case "tools": return <ToolsPreview leave={leave} />;
-    case "club": return <ClubWidget active={active} expand={() => leave(() => openClubTab(), false)} />;
-    case "achievements": return <AchievementsWidget active={active} expand={() => leave(openAchievementsPage, false)} />;
+    case "club": return <ClubWidget active={active} expand={() => leave(() => openClubTab(), false, true)} />;
+    case "achievements": return <AchievementsWidget active={active} expand={() => leave(openAchievementsPage, false, true)} />;
     case "media": return <MediaPreview active={active} leave={leave} priority={priority} />;
     case "control": return <ControlWidgetPreview active={active} priority={priority} />;
     case "entities": return <EntitiesPreview active={active} priority={priority} expand={expand} />;
@@ -66,8 +69,8 @@ export function CoreWidgetPage({ id, back, leave, device, priority, extended }: 
     case "sound": return <SoundPage device={device} back={back} priority={priority} />;
     case "jarvis": return <JarvisPage back={back} leave={leave} priority={priority} />;
     case "tools": return <ToolsPage back={back} leave={leave} priority={priority} />;
-    case "club": return <WidgetSheet id={id} back={back} priority={priority}><ClubWidget active expand={() => leave(() => openClubTab(), false)} /></WidgetSheet>;
-    case "achievements": return <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false)} /></WidgetSheet>;
+    case "club": return <WidgetSheet id={id} back={back} priority={priority}><ClubWidget active expand={() => leave(() => openClubTab(), false, true)} /></WidgetSheet>;
+    case "achievements": return <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false, true)} /></WidgetSheet>;
     case "media": return <MediaOpener back={back} leave={leave} />;
     case "control": return <ControlOpener back={back} leave={leave} />;
     case "entities": return <EntitiesPage back={back} priority={priority} />;
@@ -82,6 +85,22 @@ function MediaOpener({ back, leave }: { back: () => void; leave: Leave }) {
 
 /** Core 2.0.0: the Core Control card's page is full Core Control (hold Start, or A on the card with one widget). */
 function ControlOpener({ back, leave }: { back: () => void; leave: Leave }) {
-  useEffect(() => { leave(() => openControlPage(), false); back(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { leave(() => openControlPage(), false, true); back(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
+}
+
+/** Core 2.1.0: the game slot's card, Quick Resume or Now Playing (slot.tsx); Aster's widget in Aster mode. */
+export function CoreSlotPreview({ active, priority, leave, onPaged, children }: {
+  active: boolean; priority: number; leave: Leave; onPaged: (paged: boolean) => void; children: ReactNode;
+}) {
+  const core = useCoreMarks();
+  return core ? <SlotCard active={active} priority={priority} leave={leave} onPaged={onPaged} /> : <>{children}</>;
+}
+
+/** Core 2.1.0: Start on the Player opens its extended view (player.tsx); its page stays Aster's library (hold Start: Music). */
+export function CorePlayerPage({ extended, back, leave, device, priority, children }: {
+  extended?: boolean; back: () => void; leave: Leave; device: QuickDevice; priority: number; children: ReactNode;
+}) {
+  const core = useCoreMarks();
+  return core && extended ? <PlayerExtended back={back} leave={leave} device={device} priority={priority} /> : <>{children}</>;
 }

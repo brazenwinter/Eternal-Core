@@ -13,6 +13,12 @@
 //! program instead, checked game by game: the program must be in the game's folder where the table says, and Steam
 //! must be running (the program still talks to Steam, with Steam's own SteamAppId in its environment so it doesn't
 //! hand itself back to Steam's entry). Otherwise the game starts through Steam as before.
+//!
+//! Core 2.1.0 (2.0.0 tour: "a Settings to skip all launchers before game start if possible"): the one setting is now
+//! "Skip launchers before the game starts (when possible)" and the table is wider again (Cities: Skylines, Crusader
+//! Kings II, more of Creative Assembly's). The launchers a game needs to prove it's yours (EA, Ubisoft, Rockstar,
+//! Battle.net, anti-cheat starters) are still never skipped: Warp keeps those under its cover until the game has
+//! drawn (warp_launchers.rs, first_frame.rs).
 
 use std::ffi::OsString;
 use crate::model::Game;
@@ -28,7 +34,7 @@ const MENU_LAUNCHERS: [(u32, &str, &str); 3] = [
 
 /// Core 2.0.0: Steam app id → the game's own program, relative to its folder, where Steam's entry only opens a menu
 /// launcher with no skip switch. Only games known to run straight from their program while Steam runs.
-const DIRECT_PROGRAMS: [(u32, &str, &str); 17] = [
+const DIRECT_PROGRAMS: [(u32, &str, &str); 22] = [
     // Bethesda's launchers (a Play button and the graphics settings).
     (377_160, "Fallout4.exe", "Fallout 4"),
     (489_830, "SkyrimSE.exe", "The Elder Scrolls V: Skyrim Special Edition"),
@@ -45,11 +51,16 @@ const DIRECT_PROGRAMS: [(u32, &str, &str); 17] = [
     (1_158_310, "binaries/ck3.exe", "Crusader Kings III"),
     (529_340, "binaries/victoria3.exe", "Victoria 3"),
     (859_580, "binaries/imperator.exe", "Imperator: Rome"),
+    (203_770, "CK2game.exe", "Crusader Kings II"), // 2.1.0
+    (255_710, "Cities.exe", "Cities: Skylines"), // 2.1.0
     // Private Division's launcher.
     (220_200, "KSP_x64.exe", "Kerbal Space Program"),
     // Creative Assembly's launcher.
     (1_142_710, "Warhammer3.exe", "Total War: WARHAMMER III"),
     (594_570, "Warhammer2.exe", "Total War: WARHAMMER II"),
+    (364_360, "Warhammer.exe", "Total War: WARHAMMER"), // 2.1.0
+    (779_340, "Three_Kingdoms.exe", "Total War: THREE KINGDOMS"), // 2.1.0
+    (325_610, "Attila.exe", "Total War: ATTILA"), // 2.1.0
 ];
 
 /// Launchers Core never skips, whatever a table says: they're how the game proves it's yours.

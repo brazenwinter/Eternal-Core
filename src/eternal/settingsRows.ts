@@ -24,6 +24,9 @@ import { captureRows } from "./media/settingsRows"; // Core 1.4.0
 import { mcpRows } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
 import { providerRows } from "./livetv/providers"; // Core 2.0.0: Live TV providers
 import { preferredSourceLabel } from "./streams/PreferredSources"; // Core 2.0.0: Stremio's preferred source
+import { customizingGame, openGameCustomizationPage } from "./game/customize"; // Core 2.1.0: Customization for one game
+import { hdrRows } from "./game/hdr"; // Core 2.1.0: Keep HDR on
+import { quickResumeRows } from "./resume/settingsRows"; // Core 2.1.0: Quick Resume
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -159,8 +162,20 @@ function artworkAndThemes<R extends AnyRow>(artwork: R[], themes: R[]): R[] {
   return [
     ...artwork,
     ...(themes.length ? [group(t("Game themes")), ...themes] : []),
-    group(t("Launch")), ...warp, ...launchers,
+    group(t("Launch")), ...warp, ...launchers, ...(quickResumeRows() as unknown as R[]),
     ...(boxArt.length ? [group(t("Box art for emulated games")), ...boxArt] : []),
+  ];
+}
+
+/** 2.1.0: Settings › Customization opened from a game's Options starts with that game's own three pages. */
+function gameCustomizationRows(): CoreRow[] {
+  const game = customizingGame();
+  if (!game) return [];
+  return [
+    { kind: "group", label: game.name },
+    { kind: "button", id: "core-game-artwork", label: t("Artwork"), detail: t("Cover, background and logo"), run: () => openGameCustomizationPage("artwork") },
+    { kind: "button", id: "core-game-theme", label: t("Game theme"), detail: t("Music on the game's page"), run: () => openGameCustomizationPage("theme") },
+    { kind: "button", id: "core-game-curtain", label: t("Launch curtain"), detail: t("What shows while it starts"), run: () => openGameCustomizationPage("curtain") },
   ];
 }
 
@@ -217,6 +232,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   // 2.0.0: Customization gathers its rows from Game themes, General (Warp), Gaming Mode (launchers) and Emulation (box art).
   if (coreMarksOn()) {
     if (category === "artwork" && all) out = artworkAndThemes(out, all.gameThemes ?? []);
+    if (category === "artwork") out = [...(gameCustomizationRows() as unknown as R[]), ...out]; // 2.1.0: opened from a game's Options
     if (category === "appearance") out = out.filter((row) => row.id !== "core-warp");
     if (category === "emulation") {
       const boxGroup = t("Box art");
@@ -235,6 +251,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   }
   if (category === "cinema") insert("shoulder-seek", stremioNextRows(setFlow)); // Core 2.0.0: next episode, preferred source
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
+  if (category === "video" && coreMarksOn()) out = [...out, ...(hdrRows() as unknown as R[])]; // 2.1.0: Keep HDR on
   if (category === "accounts") {
     const itad = useCoreSecrets.getState().set.includes("itad-key");
     const ggdeals = useCoreSecrets.getState().set.includes("ggdeals-key"); // Core 1.3.0: key-site prices
@@ -243,12 +260,12 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
       { id: "enter", label: t("Enter key") }, { id: "open", label: t("Open {site}", { site }) }],
       choose: (value) => value === "open" ? void api.openUrl(url).catch((error) => toast(errorText(error), "warn")) : setFlow(flow) });
     out = [...out, ...([{ kind: "group", label: t("Prices") }, { kind: "button", id: "core-itad", label: "IsThereAnyDeal",
-      // Core 2.0.0: no prompt once gg.deals' key is set (CheapShark covers the official shops without a key).
-      detail: itad || ggdeals ? undefined : t("Add your free API key to see the best price for store games"),
+      // Core 2.1.0: the store's default price source (CheapShark stands in without it).
+      detail: itad ? undefined : t("Prices from every official store, in your currency. A free key from isthereanydeal.com."),
       value: itad ? t("Connected") : undefined, run: () => setFlow("core:itad-key"),
       choices: keyChoices("core:itad-key", "IsThereAnyDeal", "https://isthereanydeal.com/apps/my/") },
     { kind: "button", id: "core-ggdeals", label: "gg.deals",
-      detail: ggdeals ? undefined : t("Store and key-site prices. A free key from gg.deals, on its API page once you're signed in there."),
+      detail: ggdeals ? undefined : t("The lowest key-site price, on Buy's Compare key sites. A free key from gg.deals' API page."),
       value: ggdeals ? t("Connected") : undefined, run: () => setFlow("core:ggdeals-key"),
       choices: keyChoices("core:ggdeals-key", "gg.deals", "https://gg.deals/api/") }] satisfies CoreRow[] as unknown as R[])];
     const clubName = eternalSettings().clubName.trim();

@@ -1,5 +1,5 @@
 //! Core's Steam storefront (Core 1.3.0, src/eternal/storefront): every price for a game in one answer
-//! (IsThereAnyDeal and gg.deals, each only with its key), a game's DLC and whether a deal on sale includes
+//! (IsThereAnyDeal by default, CheapShark without its key, gg.deals' key-shop price with its key), a game's DLC and whether a deal on sale includes
 //! all of it, and the store's lists sorted by Steam itself (price, reviews, release date, name), optionally
 //! only Steam Deck verified games. Steam's public store endpoints only; no key, no sign-in.
 
@@ -27,16 +27,19 @@ pub struct AllPrices {
     pub problems: Vec<String>,
 }
 
-/// Both services at once; either can be missing (no key, game unknown, no answer).
+/// Every service at once; any can be missing (no key, game unknown, no answer). Core 2.1.0: IsThereAnyDeal is the
+/// default; CheapShark stands in when its key isn't set or it doesn't answer. gg.deals (with its key) gives only
+/// its lowest key-shop price, shown with its credit on Buy's "Compare key sites" row.
 pub async fn prices(appid: u32, country: &str) -> AllPrices {
-    // CheapShark stands in for IsThereAnyDeal when its key isn't set (only whether it's there matters here).
-    let use_cheapshark = super::vault::get("itad-key").is_none();
-    let cheap = async { if use_cheapshark { Some(super::cheapshark::prices(appid).await) } else { None } };
-    let (itad, ggdeals, cheapshark) = futures::join!(super::itad::prices(appid, country), super::ggdeals::prices(appid, country), cheap);
+    let has_itad = super::vault::get("itad-key").is_some(); // only whether it's there matters here
+    let (itad, ggdeals) = futures::join!(super::itad::prices(appid, country), super::ggdeals::prices(appid, country));
     let mut problems = Vec::new();
+    let itad_failed = has_itad && itad.is_err();
     let itad = itad.unwrap_or_else(|problem| { problems.push(problem); None });
     let ggdeals = ggdeals.unwrap_or_else(|problem| { problems.push(problem); None });
-    let cheapshark = cheapshark.and_then(|found| found.unwrap_or_else(|problem| { problems.push(problem); None }));
+    let cheapshark = if !has_itad || itad_failed {
+        super::cheapshark::prices(appid).await.unwrap_or_else(|problem| { problems.push(problem); None })
+    } else { None };
     AllPrices { itad, ggdeals, cheapshark, problems }
 }
 

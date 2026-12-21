@@ -475,7 +475,7 @@ impl Audio {
     }
 
     /// Plays one of your uploads inside Core's signed-in YouTube Music page: the page resolves and plays it with
-    /// its own sign-in; Core drives that player and reads where it is. Blocking (up to about 20 s).
+    /// its own sign-in; Core drives that player and reads where it is. Blocking (up to about 30 s).
     pub(crate) fn open_page(app: &tauri::AppHandle, id: &str, title: &str, volume: f64, offset: f64) -> Result<Self, &'static str> {
         // Core's own output stops while the page plays.
         if let Ok(mut feed) = FEED.lock() { for (old, _) in feed.segments.drain(..) { old.done.store(true, Ordering::Release); } }
@@ -483,7 +483,8 @@ impl Audio {
             .map_err(|_| FAIL)?;
         if loaded.as_bool() != Some(true) { return Err(FAIL); }
         let read = |app: &tauri::AppHandle| crate::eternal::ytm_page::quick(app, "pageState", json!({})).unwrap_or_default();
-        let until = Instant::now() + Duration::from_secs(15);
+        // 2.1.0: up to 25 s, since the page may open the upload's own address and start it there (ytm_page.js pageLoad).
+        let until = Instant::now() + Duration::from_secs(25);
         let first = loop {
             let value = read(app);
             let ours = value["id"].as_str() == Some(id);

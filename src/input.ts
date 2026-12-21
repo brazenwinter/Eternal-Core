@@ -324,6 +324,15 @@ export function setCorePadPreferences(prompts: (profile: PadProfile) => PadProfi
 type CoreRemap = (pad: { native?: NativePad; id?: string }, button: number) => Action | null | undefined;
 let coreRemap: CoreRemap | null = null;
 export function setCoreRemap(remap: CoreRemap | null) { coreRemap = remap; }
+// Core 2.1.0: Core Control's stick deadzones for moving around Core (src/eternal/control/uiRemap.ts); undefined keeps Aster's.
+type CoreSticks = (pad: { native?: NativePad; id?: string }, axes: readonly number[]) => readonly number[] | undefined;
+let coreSticks: CoreSticks | null = null;
+export function setCoreSticks(sticks: CoreSticks | null) { coreSticks = sticks; }
+function coreAxes(pad: NavigationGamepad): readonly number[] {
+  if (!coreSticks) return pad.axes;
+  const native = pad.index < 0 ? nativeState?.pads.find((item) => item.id === -pad.index - 1) : undefined;
+  return coreSticks({ native, id: (pad as Partial<Gamepad>).id }, pad.axes) ?? pad.axes;
+}
 function coreButton(pad: NavigationGamepad, button: number, action: Action): Action | null {
   if (!coreRemap) return action;
   const native = pad.index < 0 ? nativeState?.pads.find((item) => item.id === -pad.index - 1) : undefined;
@@ -792,7 +801,7 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
       const b = pad.buttons[i];
       if (b && (b.pressed || b.value > 0.5)) { const mapped = coreButton(pad, i, action); if (mapped) out.add(mapped); } // Core: remapping
     }
-    const [x = 0, y = 0, rightX = 0, rightY = 0] = pad.axes;
+    const [x = 0, y = 0, rightX = 0, rightY = 0] = coreAxes(pad); // Core 2.1.0: Core Control's deadzones
     moving ||= Math.hypot(x, y) > ANALOG_DEAD_ZONE || (pad.mapping === "standard" && Math.hypot(rightX, rightY) > .2);
     if (pad.mapping === "standard" && Math.hypot(rightX, rightY) > Math.hypot(rightStick.x, rightStick.y)) rightStick = { x: rightX, y: rightY };
     // The D-pad was read from the button table above. A two-axis editor gets

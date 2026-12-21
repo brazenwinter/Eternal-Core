@@ -28,6 +28,8 @@ export type PodcastProgress = { position: number; duration: number; at: number; 
 type Saved = {
   recent: MusicRef[];
   searches: string[];
+  /** 2.1.0: what you opened from Search lately (Search's Recent searches, with their art). */
+  searchPicks: MusicRef[];
   shows: PodcastShow[];
   progress: Record<string, PodcastProgress>;
   played: Record<string, number>;
@@ -35,7 +37,7 @@ type Saved = {
 };
 
 const KEY = "core.music.v14";
-const EMPTY: Saved = { recent: [], searches: [], shows: [], progress: {}, played: {}, speed: 1 };
+const EMPTY: Saved = { recent: [], searches: [], searchPicks: [], shows: [], progress: {}, played: {}, speed: 1 };
 
 function load(): Saved {
   try {
@@ -70,6 +72,13 @@ export function rememberSearch(query: string) {
   if (!text) return;
   const searches = [text, ...useMusicMemory.getState().searches.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 10);
   useMusicMemory.setState({ searches });
+}
+export function rememberSearchPick(ref: MusicRef) {
+  const searchPicks = [trimPaths(ref), ...useMusicMemory.getState().searchPicks.filter((item) => item.key !== ref.key)].slice(0, 8);
+  useMusicMemory.setState({ searchPicks });
+}
+export function forgetSearchPick(key: string) {
+  useMusicMemory.setState({ searchPicks: useMusicMemory.getState().searchPicks.filter((item) => item.key !== key) });
 }
 export function forgetSearch(query: string) {
   useMusicMemory.setState({ searches: useMusicMemory.getState().searches.filter((item) => item !== query) });

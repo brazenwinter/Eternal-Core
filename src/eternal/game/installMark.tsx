@@ -9,6 +9,7 @@ import type { Game, InstallProgress } from "../../types";
 import { DOWNLOAD } from "../../components/Glyph";
 import { size as sizeText } from "../../util";
 import { DownloadMark } from "./DownloadRing";
+import { steamPhase, steamPhaseMark } from "../devices/steamPhase";
 import "./install.css";
 
 /** A download's percent, or null while it hasn't a figure yet (queued, starting, waiting on Steam). */
@@ -18,8 +19,18 @@ export function downloadPercent(install: InstallProgress | undefined): number | 
   return install.total > 0 || install.percent > 0 ? install.percent : null;
 }
 
+/** 2.1.0 (board T20Library): the mark says the same step as the row: Starting, 42%, Installing, 2nd in line. */
+function markOf(install: InstallProgress): { percent: number | null; label?: string } {
+  const percent = downloadPercent(install);
+  if (install.state === "installing") return { percent, label: t("Installing") };
+  if (install.state === "paused") return { percent, label: t("Paused") };
+  if (install.state !== "pending" && install.state !== "client") return { percent };
+  const label = install.id.startsWith("steam:") ? steamPhaseMark(install.id) : undefined;
+  return steamPhase(install.id)?.phase === "queued" ? { percent: 0, label } : { percent: null, label: label ?? t("Starting") };
+}
+
 export function CoreInstallMark({ game, install, focused }: { game: Game; install: InstallProgress | undefined; focused: boolean }) {
-  if (install) return <DownloadMark className="core-install-mark" percent={downloadPercent(install)} />;
+  if (install) return <DownloadMark className="core-install-mark" {...markOf(install)} />;
   const size = game.sizeBytes ? sizeText(game.sizeBytes) : "";
   return (
     <span className={`core-install-mark${focused && size ? " has-size" : ""}`} aria-label={size ? t("Not installed · {size}", { size }) : t("Not installed")}>

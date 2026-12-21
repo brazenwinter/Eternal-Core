@@ -5,12 +5,14 @@ import { watchLgtv } from "./lgtv";
 import { CoreSaver } from "./saver";
 import { CoreSleep } from "./sleep";
 import { CoreWarpClose, watchWarp } from "./warp";
+import { CoreWarpResume } from "../resume/WarpResume"; // Core 2.1.0: Quick Resume's "Resuming" (build/2.1-resume)
 
 export function CoreMotionLayer({ active }: { active: boolean }) {
   return <>
     <CanonHome active={active} />
     <CoreSaver />
     <CoreWarpClose />
+    <CoreWarpResume />
     <CoreSleep />
   </>;
 }

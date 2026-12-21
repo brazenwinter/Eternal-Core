@@ -1,10 +1,13 @@
 //! Core Control beside Steam (Mark II spec › How it works beside Steam).
 //!
-//! - Steam's "Xbox Configuration Support" is switched off, so Steam passes Core's virtual Xbox pad to games
-//!   untouched. It lives in config/config.vdf (InstallConfigStore › Software › Valve › Steam,
-//!   `SteamController_XBoxSupport`). Steam rewrites that file as it closes, so Core changes it only while Steam
-//!   is closed, after a copy to config.vdf.core-backup, the way it already handles the Wii Remote
-//!   (steam_tools.rs). What it was before is kept in %LOCALAPPDATA%\Core\Control\steam.json.
+//! - Steam's "Xbox Configuration Support" is switched off while a Core Control game runs, so Steam passes Core's
+//!   virtual Xbox pad to that game untouched, and put back as it was once the session ends (2.1.0, tour review:
+//!   in 2.0.0 it stayed off for good, which broke Steam Input in Steam itself and in Steam-mode games). It lives
+//!   in config/config.vdf (InstallConfigStore › Software › Valve › Steam, `SteamController_XBoxSupport`). Steam
+//!   rewrites that file as it closes, so Core changes it only while Steam is closed, after a copy to
+//!   config.vdf.core-backup, the way it already handles the Wii Remote (steam_tools.rs). With Steam open at either
+//!   end, the change waits until Steam is closed. What it was before, and whether Core still owes it back, is kept
+//!   in %LOCALAPPDATA%\Core\Control\steam.json.
 //! - A Steam game falls back to Steam Input when Steam's store lists it with Steam Input API support (its
 //!   in-game actions). The answer is asked once per game and kept in steam-input.json.
 
@@ -17,9 +20,38 @@ use std::time::Duration;
 const KEY: &str = "SteamController_XBoxSupport";
 const TARGET: [&str; 4] = ["InstallConfigStore", "Software", "Valve", "Steam"];
 
+/// steam.json. `done`: Core switched Steam's Xbox support off and owes it back (2.0.0 wrote the same shape when it
+/// switched it off for good, so a 2.0.0 install is put back after its first session-free check).
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct Changed { done: bool, previous: Option<String> }
+
+fn state_path() -> Option<PathBuf> { folder().map(|dir| dir.join("steam.json")) }
+
+fn load_changed() -> Changed {
+    state_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Written through a temporary file and a rename, the last copy kept beside it (settings_guard's rules).
+fn save_changed(changed: &Changed) {
+    let Some(path) = state_path() else { return };
+    let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+    let Ok(text) = serde_json::to_string(changed) else { return };
+    if path.exists() { let _ = std::fs::copy(&path, path.with_extension("json.bak")); }
+    let temporary = path.with_extension("json.tmp");
+    if std::fs::write(&temporary, text).is_ok() { let _ = std::fs::rename(&temporary, &path); }
+}
+
+/// config.vdf rewritten with Steam's Xbox support set to `to`, a backup kept first. False if anything failed.
+fn write_value(config: &std::path::Path, text: &str, to: &str) -> bool {
+    let Some(next) = edit(text, to) else {
+        crate::log::warn("[core] control: Steam's settings file isn't laid out as expected, so Core left it alone");
+        return false;
+    };
+    if std::fs::copy(config, config.with_extension("vdf.core-backup")).is_err() { return false; }
+    let temporary = config.with_extension("vdf.core-tmp");
+    std::fs::write(&temporary, next).is_ok() && std::fs::rename(&temporary, config).is_ok()
+}
 
 fn folder() -> Option<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("Control")) }
 
@@ -77,29 +109,43 @@ pub fn edit(text: &str, to: &str) -> Option<String> {
 
 static BUSY: Mutex<()> = Mutex::new(());
 
-/// Switches Steam's Xbox support off once, while Steam is closed. Returns true when it is off now.
+/// For a Core Control game session: switches Steam's Xbox support off, while Steam is closed. Returns true when it
+/// is off now. Off by the player's own choice stays theirs: Core then owes nothing back.
 pub fn ensure_xbox_support_off() -> bool {
     let Ok(_guard) = BUSY.try_lock() else { return false };
     let Some(config) = config() else { return false };
-    let state_path = folder().map(|dir| dir.join("steam.json"));
-    let mut changed: Changed = state_path.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let changed = load_changed();
     let Ok(text) = std::fs::read_to_string(&config) else { return false };
     if value(&text).as_deref() == Some("0") { return true; }
-    if crate::eternal::steam_tools::steam_running() { return false; }
-    let Some(next) = edit(&text, "0") else {
-        crate::log::warn("[core] control: Steam's settings file isn't laid out as expected, so Core left it alone");
+    if crate::eternal::steam_tools::steam_running() {
+        crate::log::info("[core] control: Steam is open, so its Xbox configuration support stays as it is for this game");
         return false;
-    };
-    if std::fs::copy(&config, config.with_extension("vdf.core-backup")).is_err() { return false; }
-    let temporary = config.with_extension("vdf.core-tmp");
-    if std::fs::write(&temporary, next).is_err() || std::fs::rename(&temporary, &config).is_err() { return false; }
-    if !changed.done { changed = Changed { done: true, previous: value(&text) }; }
-    if let Some(path) = state_path {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-        let _ = std::fs::write(&path, serde_json::to_string(&changed).unwrap_or_default());
     }
-    crate::log::info("[core] control: Steam's Xbox configuration support switched off (Steam was closed)");
+    if !write_value(&config, &text, "0") { return false; }
+    if !changed.done { save_changed(&Changed { done: true, previous: value(&text) }); }
+    crate::log::info("[core] control: Steam's Xbox configuration support switched off for this game (Steam was closed)");
+    true
+}
+
+/// Whether Core switched Steam's Xbox support off and still has to put it back.
+pub fn owes_restore() -> bool { load_changed().done }
+
+/// After the last Core Control game: puts Steam's Xbox support back as it was, while Steam is closed. True when
+/// nothing is owed any more.
+pub fn restore_xbox_support() -> bool {
+    let Ok(_guard) = BUSY.try_lock() else { return false };
+    let changed = load_changed();
+    if !changed.done { return true; }
+    let Some(config) = config() else { save_changed(&Changed::default()); return true }; // Steam's gone: nothing to put back
+    if crate::eternal::steam_tools::steam_running() { return false; }
+    let Ok(text) = std::fs::read_to_string(&config) else { return false };
+    // Only Core's own "0" is undone: a value Steam or the player set since then stays.
+    if value(&text).as_deref() == Some("0") {
+        let to = changed.previous.clone().filter(|previous| previous != "0").unwrap_or_else(|| "1".into());
+        if !write_value(&config, &text, &to) { return false; }
+    }
+    save_changed(&Changed::default());
+    crate::log::info("[core] control: Steam's Xbox configuration support put back as it was");
     true
 }
 

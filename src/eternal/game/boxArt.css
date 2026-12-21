@@ -1,15 +1,8 @@
 /* Core 1.4.0, box art option 2 (boxArt.tsx, board T13BoxArt2). The banner is drawn at the tile's own width. */
 .core-box-banner { position: absolute; inset: 0 0 auto 0; display: block; width: 100%; height: auto; z-index: 1; pointer-events: none; }
-/* Portrait tiles: the art fills them (no blurred side fill). */
-.cover[data-core-boxart] .cover-frame > .cover-img-fitted { object-fit: cover; }
-.cover[data-core-boxart] .cover-frame > .cover-image-fill { display: none; }
-/* A box scan: its bottom strip (rating, seals, publisher) is pushed out of the tile; Core's banner covers its own. */
-.cover[data-core-boxart="scan"] .cover-frame > .cover-img-fitted {
-  transform-origin: 50% 0;
-  transform: scale(calc(1 / (1 - var(--core-box-bottom, .08))));
-}
-/* 2.0.0: the real banner strip (a PNG cropped from an official scan) at the tile's width; the fallback crops the top of
-   the game's own scan to the same strip. */
+/* Clean art fills its portrait tile (no blurred side fill). 2.1.0: a box scan is never cut or stretched any more: it keeps
+   Aster's own fitting, whole, in the console's box shape (boxArt.tsx). */
+.cover[data-core-boxart="clean"] .cover-frame > .cover-img-fitted { object-fit: cover; }
+.cover[data-core-boxart="clean"] .cover-frame > .cover-image-fill { display: none; }
+/* 2.0.0: the real banner strip (a PNG cropped from an official scan) at the tile's width. */
 img.core-box-banner { object-fit: cover; object-position: 50% 0; }
-.core-box-banner.is-crop { overflow: hidden; height: auto; }
-.core-box-banner.is-crop > img { display: block; width: 100%; height: auto; }

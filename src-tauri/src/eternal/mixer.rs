@@ -54,11 +54,15 @@ pub struct AppSession {
 
 #[cfg(windows)]
 pub use platform::{app_sessions, apps, mic_state, set_level, set_mic_muted, set_pid_volume};
+#[cfg(windows)]
+pub use platform::set_pid_mute; // Core 2.1.0: Quick Resume (resume.rs)
 
 #[cfg(not(windows))]
 pub fn app_sessions() -> Vec<AppSession> { Vec::new() }
 #[cfg(not(windows))]
 pub fn set_pid_volume(_: u32, _: f32) {}
+#[cfg(not(windows))]
+pub fn set_pid_mute(_: u32, _: bool) -> bool { false }
 
 #[cfg(not(windows))]
 pub fn apps() -> Result<Vec<MixerApp>, String> { Ok(Vec::new()) }
@@ -211,6 +215,20 @@ mod platform {
         for entry in sessions().unwrap_or_default().into_iter().filter(|entry| entry.pid == pid) {
             unsafe { let _ = entry.volume.SetMasterVolume(level.clamp(0.0, 1.0), null()); }
         }
+    }
+
+    /// Core 2.1.0 (Quick Resume): mutes (or unmutes) the sessions of one process on the default output that aren't
+    /// already so. True when it changed any.
+    pub fn set_pid_mute(pid: u32, muted: bool) -> bool {
+        let _com = Com::join();
+        let mut changed = false;
+        for entry in sessions().unwrap_or_default().into_iter().filter(|entry| entry.pid == pid) {
+            unsafe {
+                if entry.volume.GetMute().map(|m| m.as_bool()).unwrap_or(!muted) == muted { continue; }
+                changed |= entry.volume.SetMute(muted, null()).is_ok();
+            }
+        }
+        changed
     }
 
     /// Whether the default microphone is muted, and which apps have it open.

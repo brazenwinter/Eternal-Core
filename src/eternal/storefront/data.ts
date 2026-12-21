@@ -72,38 +72,31 @@ export function heroArt(game: Game): string[] {
 // ---- Prices -----------------------------------------------------------------------------------------
 
 type ItadDeal = { shop: string; price: string; regular?: string | null; cut: number; amount: number };
-type ItadPrices = { best?: ItadDeal | null; steam?: ItadDeal | null; lowest?: string | null; store?: ItadDeal | null; stores?: ItadDeal[] };
+type ItadPrices = { best?: ItadDeal | null; steam?: ItadDeal | null; lowest?: string | null; store?: ItadDeal | null; stores?: ItadDeal[]; elsewhere?: ItadDeal[] };
 type GgPrices = { retail?: string | null; retailAmount?: number | null; keys?: string | null; keysAmount?: number | null; lowestRetail?: string | null; lowestKeys?: string | null };
-/** Core 2.0.0: CheapShark's Steam-key shops (US dollars), only when IsThereAnyDeal isn't set up (src-tauri/src/eternal/cheapshark.rs). */
+/** Core 2.0.0: CheapShark's Steam-key shops (US dollars), when IsThereAnyDeal isn't set up or doesn't answer (src-tauri/src/eternal/cheapshark.rs). */
 type CheapPrices = { stores: ItadDeal[]; lowest?: string | null };
 type AllPrices = { itad: ItadPrices | null; ggdeals: GgPrices | null; cheapshark?: CheapPrices | null; problems: string[] };
-/** One shop on gg.deals' page (src-tauri/src/eternal/ggdeals_page.rs); key sites carry Core's fee estimate. */
-type ShopOffer = { shop: string; price: string; amount: number; total?: string; totalAmount?: number; fees?: string; feesKnown: boolean };
-type PageOffers = { official: ShopOffer[]; keys: ShopOffer[] };
 
-/** One way to buy: who sells it, what it costs now, and what it cost before. Key sites: `price` includes Core's fee
- *  estimate (`fees`), and `others` are the next cheapest shops for the Buy sheet's second line. */
+/** One way to buy: who sells it, what it costs now, and what it cost before. */
 export type Offer = {
   shop: string; price: string; amount: number | null; was?: string | null; cut?: number; source: "steam" | "itad" | "ggdeals" | "cheapshark";
-  fees?: string | null; others?: { shop: string; price: string }[];
 };
 
 export type GamePrices = {
   at: number;
   steam: Offer | null;
-  /** The cheapest official shop that sells Steam keys (Humble, Green Man Gaming, Fanatical, GamesPlanet,
-   *  WinGameStore, IndieGala); never GOG or Epic, which don't. */
-  store: Offer | null;
-  /** The cheapest key site, fees included (gg.deals' page), or gg.deals' cheapest key price when the page can't be read
-   *  (shop "gg.deals"; Buy then opens Core's usual key site's search page, never gg.deals). */
+  /** Every official shop that sells Steam keys, cheapest first (Core 2.1.0: IsThereAnyDeal by default, any shop whose
+   *  DRM is Steam; CheapShark without its key). Never GOG or Epic, which sell their own copies. */
+  stores: Offer[];
+  /** gg.deals' lowest key-shop price, with its key (Buy's "Compare key sites" row, with gg.deals' credit). */
   keys: Offer | null;
+  /** The same game on another platform's own store (GOG, Epic…), for "Also on GOG $17.99". */
+  elsewhere: { shop: string; price: string }[];
   lowest: string | null;
-  lowestKeys: string | null;
-  /** The services that answered, for "Prices from …". */
+  /** The services that answered. */
   sources: string[];
   problems: string[];
-  /** gg.deals' page is being read (each shop, with fees). */
-  reading: boolean;
 };
 
 export type DlcInfo = { count: number; allDlc?: { name: string; price?: string | null; cut: number } | null };
@@ -118,14 +111,11 @@ export const useStorePrices = create<PriceState>(() => ({ prices: {}, dlc: {}, l
 const country = () => (locale().split("-")[1] ?? navigator.language.split("-")[1] ?? "US").toUpperCase();
 const KEEP_MS = 30 * 60_000;
 
-/** Up to two shops after the first, for "Also official: Humble $24.49 · Fanatical $24.99". */
-const others = (list: { shop: string; price: string }[]) => list.slice(1, 3).map(({ shop, price }) => ({ shop, price }));
-
-function combine(game: Game, found: AllPrices, page: PageOffers | null, reading: boolean): GamePrices {
+function combine(game: Game, found: AllPrices): GamePrices {
   const steamText = game.price && !isFree(game) ? game.price : found.itad?.steam?.price ?? null;
   const steam: Offer | null = steamText ? { shop: "Steam", price: steamText, amount: priceAmount(steamText), was: wasOf(game), cut: game.discount ?? 0, source: "steam" } : null;
   const gg = found.ggdeals;
-  // Official Steam-key shops from both services, one row per shop, cheapest first.
+  // Official Steam-key shops, one row per shop, cheapest first.
   const official = new Map<string, Offer>();
   const add = (offer: Offer) => {
     const known = official.get(offer.shop.toLowerCase());
@@ -133,21 +123,14 @@ function combine(game: Game, found: AllPrices, page: PageOffers | null, reading:
   };
   for (const deal of found.itad?.stores ?? []) add({ shop: deal.shop, price: deal.price, amount: deal.amount, was: deal.cut ? deal.regular : null, cut: deal.cut, source: "itad" });
   for (const deal of found.cheapshark?.stores ?? []) add({ shop: deal.shop, price: deal.price, amount: deal.amount, was: deal.cut ? deal.regular : null, cut: deal.cut, source: "cheapshark" });
-  for (const offer of page?.official ?? []) add({ shop: offer.shop, price: offer.price, amount: offer.amount, source: "ggdeals" });
   const stores = [...official.values()].sort((a, b) => (a.amount ?? Infinity) - (b.amount ?? Infinity));
-  const store: Offer | null = stores[0] ? { ...stores[0], others: others(stores) } : null;
-  const keyList = (page?.keys ?? []).map((offer) => ({ shop: offer.shop, price: offer.total ?? offer.price, amount: offer.totalAmount ?? offer.amount, fees: offer.fees ?? null }));
-  const keys: Offer | null = keyList[0] ? { ...keyList[0], source: "ggdeals", others: others(keyList) }
-    : gg?.keys ? { shop: "gg.deals", price: gg.keys, amount: gg.keysAmount ?? priceAmount(gg.keys), source: "ggdeals" } : null;
+  const keys: Offer | null = gg?.keys ? { shop: "gg.deals", price: gg.keys, amount: gg.keysAmount ?? priceAmount(gg.keys), source: "ggdeals" } : null;
+  const elsewhere = (found.itad?.elsewhere ?? []).slice(0, 2).map(({ shop, price }) => ({ shop, price }));
   const sources = [found.itad && "IsThereAnyDeal", found.cheapshark && "CheapShark", gg && "gg.deals"].filter(Boolean) as string[];
-  return { at: Date.now(), steam, store, keys, lowest: found.itad?.lowest ?? gg?.lowestRetail ?? found.cheapshark?.lowest ?? null, lowestKeys: gg?.lowestKeys ?? null, sources, problems: found.problems ?? [], reading };
+  return { at: Date.now(), steam, stores, keys, elsewhere, lowest: found.itad?.lowest ?? found.cheapshark?.lowest ?? gg?.lowestRetail ?? null, sources, problems: found.problems ?? [] };
 }
 
-/** What each service answered last, per game, so gg.deals' page can join it when it's read. */
-const answers = new Map<number, AllPrices>();
-const pages = new Map<number, PageOffers | null>();
-
-/** Every price for a store game (Steam's own, plus IsThereAnyDeal and gg.deals with each shop on its page), kept 30 minutes. */
+/** Every price for a store game (Steam's own, IsThereAnyDeal's or CheapShark's shops, gg.deals' key price), kept 30 minutes. */
 export async function loadPrices(game: Game, force = false) {
   const appid = game.steamAppId;
   if (!appid) return;
@@ -157,10 +140,6 @@ export async function loadPrices(game: Game, force = false) {
   useStorePrices.setState((s) => ({ loading: { ...s.loading, [appid]: true } }));
   // Which keys are set is read once per run (it used to wait for Settings to open, so prices didn't show until then).
   if (!useCoreSecrets.getState().loaded) await refreshCoreSecrets();
-  const secrets = useCoreSecrets.getState().set;
-  const gg = secrets.includes("ggdeals-key");
-  const publish = (found: AllPrices, reading: boolean) =>
-    useStorePrices.setState((s) => ({ prices: { ...s.prices, [appid]: combine(game, found, pages.get(appid) ?? null, reading) } }));
   let found: AllPrices = { itad: null, ggdeals: null, problems: [] };
   try {
     // Always asked (Core 2.0.0): CheapShark needs no key, so the cheapest official shop shows without one.
@@ -169,18 +148,8 @@ export async function loadPrices(game: Game, force = false) {
     console.warn("[core] store prices", error);
     found = { itad: null, ggdeals: null, problems: [errorText(error)] };
   } finally {
-    answers.set(appid, found);
-    publish(found, gg && !!found.ggdeals);
-    useStorePrices.setState((s) => ({ loading: { ...s.loading, [appid]: false } }));
+    useStorePrices.setState((s) => ({ prices: { ...s.prices, [appid]: combine(game, found) }, loading: { ...s.loading, [appid]: false } }));
   }
-  // gg.deals' page: each shop and key site, read in a hidden window (a few seconds), then the prices again.
-  if (!gg || !found.ggdeals) return;
-  try {
-    pages.set(appid, await core<PageOffers | null>("store_shop_offers", { appid, country: country() }));
-  } catch (error) {
-    console.warn("[core] gg.deals page", error);
-  }
-  publish(answers.get(appid) ?? found, false);
 }
 
 /** The game's DLC and whether a package on sale includes all of it. */
@@ -195,11 +164,21 @@ export async function loadDlc(game: Game) {
   }
 }
 
-/** The cheapest of the three offers, for "Buy · from $31.20". */
+/** Every official way to buy (Steam and the Steam-key shops), cheapest first; the Buy sheet's main row is the first.
+ *  Key sites aren't among them: their prices are gg.deals', one row away (Core 2.1.0). */
+export function officialOffers(prices: GamePrices | undefined, steamFallback: Offer | null = null): Offer[] {
+  const steam = prices?.steam ?? steamFallback;
+  const list = [...(prices?.stores ?? []), ...(steam ? [steam] : [])];
+  // CheapShark's prices are US dollars: where Steam charges another currency they can't be compared, so they go last.
+  const local = steam ? currencySign(steam.price) : "$";
+  const key = (offer: Offer) => offer.source === "cheapshark" && local !== "$" ? Infinity : offer.amount ?? Infinity;
+  // Steam first among equals: the price is the same and Steam needs no key.
+  return list.sort((a, b) => key(a) - key(b) || (a.amount ?? Infinity) - (b.amount ?? Infinity) || (a.source === "steam" ? -1 : b.source === "steam" ? 1 : 0));
+}
+
+/** The cheapest official offer, for "Buy · from $31.20". */
 export function cheapest(prices: GamePrices | undefined): Offer | null {
-  if (!prices) return null;
-  return [prices.steam, prices.store, prices.keys].filter((offer): offer is Offer => !!offer && offer.amount != null)
-    .sort((a, b) => a.amount! - b.amount!)[0] ?? null;
+  return officialOffers(prices).find((offer) => offer.amount != null) ?? null;
 }
 
 export function sourcesLine(prices: GamePrices | undefined): string | null {

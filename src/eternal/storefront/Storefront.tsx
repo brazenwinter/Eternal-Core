@@ -25,15 +25,18 @@ import {
   capsuleArt, currencySign, deckOf, filterGames, heroArt, loadDlc, loadPrices, ratingText, reviewsOf, shownName, sortedPage, sortGames, useStorePrices, wasOf,
   type DlcInfo, type Filters, type SortId,
 } from "./data";
+import { Exclusives } from "./Exclusives";
 import "./storefront.css";
 
-type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "categories";
+type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "exclusives" | "categories";
 const MODES: { id: ModeId; label: string; list?: string; sort?: SortId }[] = [
   { id: "featured", label: "Featured" },
   { id: "deals", label: "Deals", list: "deals", sort: "discount" },
   { id: "new", label: "New and trending", list: "new" },
   { id: "top", label: "Top sellers", list: "top" },
   { id: "wishlist", label: "Wishlist" },
+  // Core 2.1.0 (T20Store): games Steam doesn't sell (Exclusives.tsx).
+  { id: "exclusives", label: "Exclusives" },
   { id: "categories", label: "Categories" },
 ];
 const SORTS: { id: SortId; label: string }[] = [
@@ -133,7 +136,7 @@ export function Storefront({ active }: { active: boolean }) {
     [listKind, genre?.tag, serverSort, filters.deck, mode.id]);
   const pager = usePager(pagerKey, load, active);
 
-  const isGrid = mode.id !== "featured" && !(mode.id === "categories" && !genre);
+  const isGrid = mode.id !== "featured" && mode.id !== "exclusives" && !(mode.id === "categories" && !genre);
   const gridGames = useMemo(() => {
     if (!isGrid) return [];
     const base = mode.id === "wishlist" ? wishlist : pager.games;
@@ -225,6 +228,10 @@ export function Storefront({ active }: { active: boolean }) {
     switch (action) {
       case "lb": return switchMode(-1);
       case "rb": return switchMode(1);
+    }
+    // The Exclusives tab moves and opens on its own (Exclusives.tsx).
+    if (mode.id === "exclusives") return false;
+    switch (action) {
       case "x":
         if (mode.id === "featured") { toMode("deals"); setPanel(true); return; }
         if (mode.id === "categories" && !genre) return false;
@@ -270,7 +277,7 @@ export function Storefront({ active }: { active: boolean }) {
   if (!(mode.id === "categories" && !genre)) hints.push(["x", "Sort and filter"]);
   hints.push(["y", "Search"], [["lb", "rb"], "Sections"]);
   if (mode.id === "categories" && genre) hints.push(["b", "Back"]);
-  useHints(hints, Layer.view, active && !panel);
+  useHints(hints, Layer.view, active && !panel && mode.id !== "exclusives");
 
   const prices = useStorePrices((s) => (deal?.game.steamAppId ? s.prices[deal.game.steamAppId] : undefined));
   return (
@@ -280,7 +287,7 @@ export function Storefront({ active }: { active: boolean }) {
       <div className="core-store-body" ref={body}>
         {mode.id === "featured" && <>
           {!home && !deal && <p className="core-store-calm" role="status">{t("Opening the store…")}</p>}
-          {deal && <DealOfTheDay game={deal.game} wish={deal.wish} focused={r === 0} bestShop={prices?.store && prices.store.amount != null && (prices.steam?.amount == null || prices.store.amount < prices.steam.amount) ? prices.store : null}
+          {deal && <DealOfTheDay game={deal.game} wish={deal.wish} focused={r === 0} bestShop={prices?.stores[0] && prices.stores[0].amount != null && (prices.steam?.amount == null || prices.stores[0].amount < prices.steam.amount) ? prices.stores[0] : null}
             onClick={() => (r === 0 ? open(deal.game) : setRow(0))} />}
           {shelves.map((s, n) => {
             const rowIndex = deal ? n + 1 : n;
@@ -301,6 +308,7 @@ export function Storefront({ active }: { active: boolean }) {
             </section>;
           })}
         </>}
+        {mode.id === "exclusives" && <Exclusives active={active && !panel} scroller={body} />}
         {mode.id === "categories" && !genre && (
           <div className="core-store-genres">
             {genres.map((g, n) => <div key={g.tag} className={`core-store-genre${n === i ? " is-focused" : ""}`} data-ui-click=""

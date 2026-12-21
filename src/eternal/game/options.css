@@ -1,33 +1,37 @@
-/* Core 2.0.0: Options as a sheet at the right of the game page (board T15Game, px at 1080p ÷ 16). 476 px wide, from
-   176 px down; a 96 px strip of the game's art with "Options" and the game's name; one row after another (40 px icon
-   square, the label and a second line, a chevron or a switch at the right); Core's crimson ring and short white line
-   on the focused row; Uninstall in red, last, after a hairline. The page stays in view behind a light scrim. */
+/* Core 2.1.0 (Vonn's 2.0.0 tour, board T20Game: "it should lie perfectly above the game trailers and art"): Options is a
+   wide sheet sitting exactly above the trailers and art row, the row's left and right edges, its foot 16 px above it
+   (options.tsx measures the row and sets --core-sheet-*), so it stays short: "Options" and the game's name on one line,
+   the full time to beat at the left, the rows in three columns. The page dims behind it. Each row: a 40 px icon square,
+   the label and a second line, a chevron, an outward arrow (a link to Settings) or a switch at the right; Core's ring and
+   short white line on the focused row; Uninstall in red. History: 2.0.0 had it as a narrow sheet at the right. */
 .core-option-sub, .core-option-chevron { display: none; }
 .game-menu-overlay[data-core-sheet] {
-  justify-items: end; align-items: start;
-  padding: 11rem var(--pad-x, 6.5rem) 5.5rem;
-  background: rgb(0 0 0 / .42); -webkit-backdrop-filter: none; backdrop-filter: none;
+  display: block; padding: 0;
+  background: rgb(0 0 0 / .6); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .game-menu-overlay[data-core-sheet] .game-menu-popover {
-  width: min(100%, 29.75rem); max-height: 100%;
-  background: #141416; border-radius: 1.5rem; box-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / .6);
+  position: fixed; left: var(--core-sheet-left, var(--pad-x, 6.5rem)); right: var(--core-sheet-right, var(--pad-x, 6.5rem));
+  bottom: var(--core-sheet-bottom, 5.5rem); width: auto; max-height: calc(100vh - var(--core-sheet-bottom, 5.5rem) - 9rem);
+  background: rgb(20 20 22 / .97); border-radius: 1.375rem; box-shadow: 0 -.625rem 3.125rem rgb(0 0 0 / .6);
 }
-.game-menu-overlay[data-core-sheet] .game-menu-cover-strip { min-height: 6rem; padding: 0 1.375rem .875rem; }
-.game-menu-overlay[data-core-sheet] .game-menu-cover-strip::after { background: linear-gradient(180deg, rgb(20 20 22 / .1), #141416); }
-.game-menu-overlay[data-core-sheet] .game-menu-popover-heading { display: flex; flex-direction: row-reverse; align-items: baseline; justify-content: space-between; gap: .75rem; width: 100%; }
+.game-menu-overlay[data-core-sheet] .game-menu-cover-strip { min-height: 0; padding: 1.25rem 1.5rem 0; background: none; }
+.game-menu-overlay[data-core-sheet] .game-menu-popover-art { display: none; }
+.game-menu-overlay[data-core-sheet] .game-menu-cover-strip::after { display: none; }
+.game-menu-overlay[data-core-sheet] .game-menu-popover-heading { display: flex; flex-direction: row-reverse; align-items: baseline; justify-content: flex-end; gap: .875rem; width: 100%; }
 .game-menu-overlay[data-core-sheet] .game-menu-popover-heading h1 {
   margin: 0; min-width: 0; font-size: 1rem; font-weight: 600; letter-spacing: 0; color: rgb(244 244 241 / .62);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.game-menu-overlay[data-core-sheet] .game-menu-popover-heading p { flex: none; font-size: 1.5625rem; font-weight: 700; color: #f4f4f1; }
-.game-menu-overlay[data-core-sheet] .game-menu-scroll { padding: .75rem .75rem .875rem; }
-.game-menu-overlay[data-core-sheet] .game-menu-layout { gap: .375rem; }
-.game-menu-overlay[data-core-sheet] .game-menu-items { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: .1875rem; }
+.game-menu-overlay[data-core-sheet] .game-menu-popover-heading p { flex: none; margin: 0; font-size: 1.5rem; font-weight: 700; color: #f4f4f1; }
+.game-menu-overlay[data-core-sheet] .game-menu-scroll { padding: 1rem 1.25rem 1.25rem; }
+.game-menu-overlay[data-core-sheet] .game-menu-layout { display: flex; gap: 1rem; align-items: flex-start; }
+.game-menu-overlay[data-core-sheet] .game-menu-layout > .core-options-beat { flex: none; width: 26.25rem; box-sizing: border-box; }
+.game-menu-overlay[data-core-sheet] .game-menu-items { flex: 1 1 auto; min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; gap: .5rem 1rem; }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting,
 .game-menu-overlay[data-core-sheet] .game-menu-items .game-property-toggle {
   position: relative; display: grid; grid-template: none / 2.5rem minmax(0, 1fr) auto; align-items: center; justify-content: stretch;
   gap: .875rem; min-height: 3.75rem; padding: .5rem 1rem; border-radius: .8125rem;
-  background: transparent; color: #f4f4f1; box-shadow: none; scale: none;
+  background: rgb(244 244 241 / .035); color: #f4f4f1; box-shadow: none; scale: none;
 }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting > * { grid-area: auto; }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting:is(:hover, :focus-visible, .is-focused) {
@@ -54,15 +58,11 @@
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting.is-focused .switch:not(.on) > span { background: #f4f4f1; }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting.is-focused .switch.on { background: #E0314A; }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting.is-focused .switch.on > span { background: #f4f4f1; }
-/* Uninstall and Remove: red, last, after a hairline. */
-.game-menu-overlay[data-core-sheet] :is([data-game-menu-action="core-uninstall"], [data-game-menu-action="core-remove"], [data-game-menu-action="core-rom-uninstall"]) { margin-top: .5625rem; }
-.game-menu-overlay[data-core-sheet] :is([data-game-menu-action="core-uninstall"], [data-game-menu-action="core-remove"], [data-game-menu-action="core-rom-uninstall"])::before {
-  content: ""; position: absolute; left: .5rem; right: .5rem; top: -.375rem; height: 1px; background: rgb(244 244 241 / .12);
-}
+/* Uninstall and Remove: red, last. */
 :is([data-game-menu-action="core-uninstall"], [data-game-menu-action="core-remove"]) :is(.game-menu-mark, .setting-label) { color: #FF5C77; }
 .game-menu-overlay[data-core-sheet] :is([data-game-menu-action="core-uninstall"], [data-game-menu-action="core-remove"], [data-game-menu-action="core-rom-uninstall"]) :is(.game-menu-mark, .setting-label) { color: #FF5C77; }
 /* The full time to beat, at the top of the sheet. */
-.core-options-beat { margin: .125rem .25rem .375rem; padding: 1rem .25rem .875rem; border-radius: .875rem; background: var(--core-elev-1, #0e0e10); }
+.core-options-beat { margin: 0; padding: 1rem .25rem .875rem; border-radius: .875rem; background: var(--core-elev-1, #0e0e10); }
 .core-options-beat-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 .875rem; }
 .core-options-beat-head > span:first-child { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56); }
 .core-options-beat-head > span:last-child { font-size: .8125rem; font-weight: 600; color: rgb(244 244 241 / .45); }

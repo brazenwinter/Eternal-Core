@@ -567,6 +567,7 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
             Launch::Exe { .. } => Err("This game isn't installed".into()),
         }.map(|_| None);
     }
+    crate::eternal::resume::before_launch(app, &game.id); // Core 2.1.0: Quick Resume makes room for the new game
     let extra = if resolved.is_some() { Vec::new() } else { crate::launch_arguments::configured(app, game)? };
     // Aster waits for the game before starting it (Mantel 0.5.5). Through the shell, a program
     // that asks for administrator rights can be running before the shell call returns, and the
@@ -1050,6 +1051,7 @@ static CLOSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// whatever is left. Anti-cheat can refuse the second step, and a game stuck inside Windows
 /// can outlive it; that's when this returns an error.
 pub fn close(app: &AppHandle, id: &str) -> Result<(), String> {
+    crate::eternal::resume::before_close(app, id); // Core 2.1.0: a suspended game is let go first, so it can save
     close_session(app, id, false)
 }
 
@@ -1273,6 +1275,7 @@ fn mark_closed(id: String) {
 /// Brings a running game's window to the front. False when it has no window at all,
 /// which happens when a game hangs or keeps running in the background after "closing".
 pub fn switch_to(app: &AppHandle, id: &str) -> bool {
+    if let Some(resumed) = crate::eternal::resume::switch_to(app, id) { return resumed; } // Core 2.1.0: resumes a suspended game
     #[cfg(windows)]
     crate::game_resources::release();
     let Some(running) = app.state::<AppState>().running.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id == id).cloned() else { return false };
@@ -2129,6 +2132,8 @@ pub fn spawn_tracker(app: AppHandle) {
                                 .collect();
                             crate::log::info(&format!("session {id} still open after its game process exited: {}", held.join(", ")));
                         }
+                        // Core 2.1.0: time suspended (Quick Resume) is never played time.
+                        if let Some(frozen) = crate::eternal::resume::parked_time(id) { s.since = (s.since + frozen).min(Instant::now()); }
                         let minutes = s.uncredited_minutes(s.since.elapsed().as_secs(), false);
                         if minutes > 0 {
                             persist_activity(&app, id, minutes, stamps_use(s));
@@ -2717,7 +2722,8 @@ fn keep_game_in_front(app: AppHandle) {
         let state = app.state::<AppState>();
         let running: Vec<String> = state.running.lock().unwrap_or_else(|e| e.into_inner()).iter()
             .filter(|session| session.detected).map(|session| session.id.clone()).collect();
-        let games: Vec<String> = running.into_iter()
+        let running = running.into_iter().filter(|id| !crate::eternal::resume::parked(id)); // Core 2.1.0: suspended isn't playing
+        let games: Vec<String> = running
             .filter(|id| crate::find_game(&state, id).is_some_and(|game| !game.is_app())).collect();
         let [id] = games.as_slice() else { continue };
         tries += 1;
@@ -2740,7 +2746,8 @@ fn keep_screen_on_while_playing(app: &AppHandle, kept_on: &mut bool) {
     let state = app.state::<AppState>();
     let ids: Vec<String> = state.running.lock().unwrap_or_else(|e| e.into_inner()).iter()
         .filter(|session| session.detected).map(|session| session.id.clone()).collect();
-    let playing = ids.iter().any(|id| crate::find_game(&state, id).is_some_and(|game| !game.is_app()));
+    let playing = ids.iter().any(|id| crate::find_game(&state, id).is_some_and(|game| !game.is_app())
+        && !crate::eternal::resume::parked(id)); // Core 2.1.0: a suspended game doesn't keep the screen on
     if playing == *kept_on { return; }
     let flags = if playing { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
     if unsafe { SetThreadExecutionState(flags) } == 0 {

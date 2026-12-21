@@ -572,3 +572,81 @@ Added in 2.0.0 (Show desktop in the Control Center's action row, src/eternal/des
 - `src/components/QuickMenu.tsx`: the `DESKTOP_ICON` / `useDesktopQuickItem` import, `"core-desktop"` in `ICONS`,
   `coreDesktop` beside `coreEmulator` and `...coreDesktop` in the items after the "Switch to Desktop Mode" entry
   (the Tools widget's two rows and the MCP tools are unchanged).
+Added in 2.1.0 (Library downloads, tabs and Emulation art), each marked `Core 2.1.0`:
+
+- `src/views/Details.tsx`: `coreSteamRowPress(game)` first in the download bar's `run` (Start now on a Steam download
+  queued behind others, Retry after Steam didn't answer; src/eternal/devices/steamInstall.ts), and its import.
+- `src/gameInfo.ts`: `coreDetails(id) ?? api.getDetails(...)` in `fetchGameInfo` (a RomM server game's page from the
+  catalog kept on this PC; src/eternal/game/detailsHook.ts), and its import.
+Added in 2.1.0 (shell slice: Orbit, Activities and notices under the clock, the game page, Customization), each marked `Core`:
+
+- `src/components/SectionNavigation.tsx`: Orbit's handler lets L3 and R3 through (`return false` first), so L3 again
+  closes Orbit and R3 opens Activities (src/eternal/controls/CoreControls.tsx).
+- `src/components/Toasts.tsx`: `<NoticeDrop />` inside Aster's banner surface (it goes wherever that surface goes, the
+  Control Center's window over a game included), and banners `coreTakesBanner` claims leave Aster's corners there too
+  (the `!!target ||` exception is gone).
+- `src/views/Details.tsx`: the 2.0.0 five-tile lines are back to 1.4.0's: `coreIconRow(game, actions)` after
+  `coreGameActions` (Forge and Controller as icons after Options; Uninstall, Remove and Mark as complete leave for the
+  sheet), Aster's own `actions.map(...)` draws the row, the stats row and `TimeToBeatDetails` as in 1.4.0.
+- `src/components/GameQuickMenu.tsx`: the first page can be one Settings › Customization asked for
+  (`takeCoreMenuPage(game.id)` in the `page` state); Artwork, Game theme and Launch curtain go back to the menu (the
+  `core-look` page is no longer reached; its title reads Customization).
+
+Added in 2.1.0 (Core Control, src/eternal/control), each marked `Core 2.1.0`:
+
+- `src-tauri/src/guide.rs`: the Core Control block in the controller loop also runs when only
+  `eternal::control::roster_wanted()` is true, and then calls `eternal::control::roster(now, &samples)` instead of `tick`
+  (the widget's slow list of pads; the engine runs only in a game session or the tester and remap page).
+- `src/input.ts`: `setCoreSticks` / `coreAxes` (Core Control's stick deadzones in the menus,
+  src/eternal/control/uiRemap.ts) beside `setCoreRemap`; `activeActions` reads a pad's axes through `coreAxes`.
+Added in 2.1.0 (Warp: launchers stay under it, the first picture, the close cover, the FPS pill), each marked `Core 2.1.0`:
+
+- `src-tauri/src/launch_curtain.rs`: `Layer::keep_above` returns whether it raised the curtain; in the cover branch,
+  `warp_launchers::covering_window(front)` (a covered launcher keeps the curtain up, a shown one stands above it, the
+  game in front sends it back under), a classifier arm for a covered launcher's topmost windows, and
+  `warp_launchers::lift_pip(&app)` after each raise (also where a launch window returns to the front); `client_busy`
+  counts `warp_launchers::busy()`; the reveal also waits for `first_frame::painted(...)` while the cover is up.
+- `src/components/QuickMenu.tsx`: `beginWarpClose(closeTarget.id)` in `activate` before `leave` for the Close item
+  (src/eternal/motion/warp.tsx), and its import.
+
+Added in 2.1.0 (store and Stremio), each marked `Core 2.1.0`:
+
+- `src/views/StreamingTab.tsx`: Continue watching (`viewing`) takes each Stremio item's `lastWatched` as its time and
+  sorts newest first; in Core's look the sources show as `<WaysHero>` (src/eternal/streams/WaysHero.tsx) in place of the
+  quality strip and rows (the rows stay for Aster mode), and LB/RB no longer step the quality there. `WatchHairline`
+  left the import.
+- `src/views/CinemaLoadingScreen.tsx` (new hotspot): after its hooks, a stream in Core's look draws `<CoreStarting>`
+  (src/eternal/streams/Starting.tsx) instead of Aster's opening layout; Aster mode keeps Aster's.
+Added in 2.1.0 (Quick Resume and enhanced sleep, src-tauri/src/eternal/resume.rs, src/eternal/resume/), each marked `Core 2.1.0`:
+
+- `src-tauri/src/launcher.rs`: `launch` calls `crate::eternal::resume::before_launch(...)` before the launch arguments
+  (room for the new game); `close` calls `resume::before_close(...)` first (a suspended game is let go so it can save);
+  `switch_to` resumes a suspended game (`resume::switch_to`); the tracker adds `resume::parked_time(id)` to a session's
+  `since` before crediting minutes (time suspended isn't playtime); `keep_game_in_front` and
+  `keep_screen_on_while_playing` leave suspended games out (`resume::parked`).
+- `src/store.ts`: `!isParked(r.id)` in `gamesRunning` (a suspended game is parked, not playing) and `updateHold()` at the
+  top of `installUpdate` (the first press names the suspended games), both from src/eternal/resume/parked.ts, a leaf
+  module with no imports.
+Added in 2.1.0 (picture in picture and recording, build/2.1-media), each marked `Core 2.1.0`:
+
+- `src-tauri/src/guide.rs`: the `pip::pad(...)` call in the controller loop takes a second argument, a closure that folds
+  every pad's SDL buttons into one bit set (read only while picture in picture's big view is up over a game).
+- `src-tauri/src/launch_curtain.rs`: `Layer::show` calls `crate::eternal::pip::reassert()` right after raising the
+  curtain, so the picture-in-picture window stays above Warp. (Later raises in `keep_above` are covered by build/2.1-warp's
+  `warp_launchers::lift_pip` and by pip.rs's own keep-on-top watch, every 150 ms.)
+- `src/controlCenterWindow.ts`: `controlCenterChild()`, the Control Center's own window while it is open over a game
+  (picture in picture docks onto its Player card, src/eternal/media/pipPlayer.ts).
+Added in 2.1.0 (Control Center: one page style, Player, Quick Resume, Now Playing), each marked `Core 2.1.0`:
+
+- `src/widgetAvailability.ts`: `useCoreRetiredWidget()` (controlCenter/retired.ts) hides the Performance widget in Core
+  (its options live in Now Playing); Aster mode keeps it.
+- `src/components/QuickMenu.tsx`: the game slot's title through `coreActivityTitle(...)` (Quick Resume / Now Playing);
+  `useCoreCloseGame(closeTarget)` (controlCenter/closeGame.ts) gives the bottom row's Close game its label and its run
+  (suspends when Quick Resume may, else a notice and a full close).
+- `src/components/ControlCenterWidgets.tsx`: `<CoreSlotPreview>` round the activity card's preview, `<CorePlayerPage>`
+  round the Music page (Start: the Player's extended view), `extended` and `device` passed to `CoreGameSessionPage`.
+- `src/components/ControlCenterMusic.tsx`: `elapsed`/`duration` in the remote playback state and `useCorePlayer(...)`
+  appended at the end (the Player card's own face reads the same player).
+- No change to `src/eternal/media/pipPlayer.ts` (build/2.1-media's): the Player card and its extended view keep the
+  `data-core-pip-dock` attribute contract, on one slot at a time (the newest mounted, controlCenter/pipDock.ts), and
+  2.1-media's `findDock()` looks for it in the Control Center's own window over a game.

@@ -6,7 +6,7 @@ import { DiscordIncomingCall } from "./DiscordIncomingCall";
 import { NoticeToast } from "./NoticeToast";
 import { openAsterUpdates } from "../asterUpdate";
 import "../notifications.css";
-import { coreTakesBanner } from "../eternal/shell/NoticeDrop"; // Core 2.0.0: notices drop from the clock
+import { coreTakesBanner, NoticeDrop } from "../eternal/shell/NoticeDrop"; // Core 2.1.0: notices drop from under the time, on every page
 
 export function Toasts({ target, inControlCenter, onIncomingCall, onCallPresence, canAnswerCall, onRenderedNoticesChange }: {
   target?: HTMLElement;
@@ -41,10 +41,11 @@ export function Toasts({ target, inControlCenter, onIncomingCall, onCallPresence
   const notices = <div ref={surface} className="aster-notifications" aria-live="polite">
     {NOTIFICATION_POSITIONS.map((anchor) => <div key={anchor} className={`toasts toast-${anchor}`}>
       {anchor === position && <div ref={setCallSlot} className="aster-discord-call-slot" />}
-      <AnimatePresence>{banners.filter((entry) => (entry.position ?? position) === anchor && (!!target || !coreTakesBanner(entry)))
+      <AnimatePresence>{banners.filter((entry) => (entry.position ?? position) === anchor && !coreTakesBanner(entry))
         .map((entry) => <NoticeToast key={entry.id} entry={entry}
           onOpen={entry.media?.open === "aster-update" ? openAsterUpdates : undefined} />)}</AnimatePresence>
     </div>)}
+    <NoticeDrop />{/* Core 2.1.0: under the time and date, in whichever window this surface is in */}
   </div>;
   // Only move the visual surface. Keep the call queue and its listeners mounted.
   return <>

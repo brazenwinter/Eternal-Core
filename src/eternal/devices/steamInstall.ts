@@ -7,28 +7,32 @@ import { isTauri } from "../../api";
 import { t } from "../../i18n";
 import { notify } from "../../notifications";
 import type { Game } from "../../types";
-import { setSteamPhase, steamPhase } from "./steamPhase";
+import { setSteamPhase, steamPhase, steamRowPress } from "./steamPhase";
 
 
 // Several ways of saying each thing, taken in turn, so the same line doesn't come back every time.
+// 2.1.0 (2.0.0 tour: two Alan Wake notices at once): no notice while things go to plan. The row says each step; a
+// notice comes only when Steam needs him, when it didn't answer or turned the game down, and Aster's own
+// "Download complete" at the end. Each kind is said once per download.
 const SAY = {
-  started: ["Downloading {name} through Steam. Progress is in Activities.", "{name} is on its way down. Activities has the progress.",
-    "Steam's fetching {name}. I'll keep an eye on it in Activities."],
-  queued: ["Steam has {name} in its queue. The row stays until it starts.", "{name} is queued in Steam. I'll follow it from here."],
   off: ["I can't start {name} while Steam keeps me out. Turn on Let Core run Steam updates in Settings › Gaming Mode › Steam.",
     "Steam downloads need Let Core run Steam updates (Settings › Gaming Mode › Steam). Then {name} is one press away."],
-  unreachable: ["Steam hasn't opened its door to me yet. Restart Steam from Settings › Gaming Mode › Steam, then try {name} again.",
-    "Steam isn't answering me just now. A restart of Steam usually sorts it; then try {name} again."],
-  needs_you: ["Steam wants your answer before {name} downloads. Its window is up.", "{name} needs a yes from you in Steam's window first."],
+  unreachable: ["Steam didn't answer for {name}. Press its row to try again.", "No word from Steam about {name}. One more press on its row usually does it."],
+  needs_you: ["Steam wants your answer before {name} downloads. Its window is in front.", "{name} needs a word from you in Steam's window first."],
   failed: ["Steam couldn't start {name}{detail}.", "Steam turned {name} down{detail}."],
-  gave_up: ["Steam still hasn't started {name}. It stays in Steam's queue, and shows here once Steam gets to it.",
-    "{name} is still waiting its turn in Steam. I'll pick it up when Steam starts it."],
+  gave_up: ["Steam never took {name}. Press Download to try again.", "{name} didn't make it into Steam's downloads. Another press should do it."],
   unsupported: ["This Steam won't let me start {name} quietly. Restart Steam from Settings › Gaming Mode › Steam, then try again.",
     "Steam isn't taking quiet downloads right now. A restart of Steam (Settings › Gaming Mode › Steam) should fix it for {name}."],
 } as const;
 const turn: Record<string, number> = {};
+/** What was said for each download, so a kind is never said twice for the same one. */
+const said = new Map<string, Set<string>>();
 
-function say(kind: keyof typeof SAY, name: string, detail = "", tone: "info" | "warn" = "info") {
+function say(kind: keyof typeof SAY, id: string, name: string, detail = "", tone: "info" | "warn" = "info") {
+  const done = said.get(id) ?? new Set<string>();
+  if (done.has(kind)) return;
+  done.add(kind);
+  said.set(id, done);
   const lines = SAY[kind];
   const index = (turn[kind] = ((turn[kind] ?? -1) + 1) % lines.length);
   notify(t(lines[index], { name, detail }), tone, "installs");
@@ -44,7 +48,7 @@ async function touchRow(id: string, drop: boolean) {
   if (drop) return store.dropInstall(id);
   store.useStore.setState((state) => {
     const row = state.installs[id];
-    return row && row.state === "pending" ? { installs: { ...state.installs, [id]: { ...row } } } : {};
+    return row && (row.state === "pending" || row.state === "client") ? { installs: { ...state.installs, [id]: { ...row } } } : {};
   });
 }
 
@@ -53,62 +57,104 @@ function listen(): Promise<void> {
   listening ??= import("@tauri-apps/api/event").then(({ listen }) => listen<Step>("core-steam-install", ({ payload }) => {
     const { id, phase } = payload;
     const name = names.get(id) ?? "";
-    console.info("[core] steam install step", id, phase);
+    console.info("[core] steam install step", id, phase, payload.ahead ?? "");
     switch (phase) {
-      case "starting": case "disk": case "needs_you": case "queued":
-        if (phase === "needs_you") say("needs_you", name);
-        if (phase === "queued" && steamPhase(id)?.phase !== "queued") say("queued", name);
-        setSteamPhase(id, { phase, ahead: payload.ahead });
+      case "steam": case "starting": case "disk": case "needs_you":
+        if (phase === "needs_you") say("needs_you", id, name);
+        setSteamPhase(id, { phase });
         return void touchRow(id, false);
-      case "started":
-        // Aster's follower now reports the download itself; the row's words become Steam's progress.
-        setSteamPhase(id, null);
-        say("started", name);
+      case "queued":
+        // Only ever sent while Steam's own queue lists others ahead of it.
+        setSteamPhase(id, payload.ahead ? { phase, ahead: payload.ahead } : null);
+        return void touchRow(id, false);
+      case "started": case "running":
+        // Steam is on it: Aster's follower reports the download itself, in Steam's own figures.
+        if (steamPhase(id)?.phase !== "queued" || phase === "running") setSteamPhase(id, null);
+        return void touchRow(id, false);
+      case "unreachable":
+        // The row stays, saying so, and a press on it tries again.
+        setSteamPhase(id, { phase: "no_answer" });
+        say("unreachable", id, name, "", "warn");
         return void touchRow(id, false);
       case "gave_up":
         setSteamPhase(id, null);
-        say("gave_up", name);
+        say("gave_up", id, name);
+        said.delete(id);
         return void touchRow(id, true);
       default:
         setSteamPhase(id, null);
-        if (phase in SAY) say(phase as keyof typeof SAY, name, payload.detail ? `: ${payload.detail}` : "", phase === "failed" ? "warn" : "info");
-        else say("unreachable", name);
+        if (phase in SAY) say(phase as keyof typeof SAY, id, name, payload.detail ? `: ${payload.detail}` : "", phase === "failed" ? "warn" : "info");
+        else say("unreachable", id, name, "", "warn");
+        said.delete(id);
         return void touchRow(id, true);
     }
   })).then(() => undefined, (error) => { listening = null; throw error; });
   return listening;
 }
 
+async function begin(game: Game): Promise<string> {
+  // invoke directly: coreApi.ts reads the store, and store.ts calls this.
+  const { invoke } = await import("@tauri-apps/api/core");
+  await listen();
+  names.set(game.id, game.name);
+  setSteamPhase(game.id, { phase: "starting" });
+  return invoke<string>("plugin:eternal|steam_install_begin", { id: game.id, name: game.name });
+}
+
 /**
  * Core's way for a Steam game that isn't installed. Answers "started" when Core took the download (the row stays
  * and follows it), "stop" when it can't (the caller drops the row), or null to go on Aster's way (only outside the
  * app, or for a game that isn't Steam's). 1.4.0: a Steam download never falls back to Aster's install, which brought
- * Steam's own window up. 2.0.0 (1.4.0 tour): Core no longer waits on Steam (up to three minutes, "Waiting for
- * Steam"): it starts the download in its own task and returns at once; the row keeps Core's words for each step:
- * Starting download, Preparing disk space, Queued in Steam, Answer in Steam.
+ * Steam's own window up. 2.0.0 (1.4.0 tour): Core no longer waits on Steam: it starts the download in its own task
+ * and returns at once; the row keeps Core's words for each step. 2.1.0: see steamPhase.ts for the words.
  */
 export async function coreSteamInstall(game: Game): Promise<"started" | "stop" | null> {
   if (!isTauri || game.source !== "steam" || game.installed) return null;
+  said.delete(game.id);
   let answer: string;
   try {
-    // invoke directly: coreApi.ts reads the store, and store.ts calls this.
-    const { invoke } = await import("@tauri-apps/api/core");
-    await listen();
-    names.set(game.id, game.name);
-    setSteamPhase(game.id, { phase: "starting" });
-    answer = await invoke<string>("plugin:eternal|steam_install_begin", { id: game.id, name: game.name });
+    answer = await begin(game);
   } catch (error) {
     // 1.4.0: never Aster's install, which brings Steam's own window up ("Waiting for Steam").
     console.warn("[core] steam install", error);
     setSteamPhase(game.id, null);
-    say("unreachable", game.name);
+    say("unreachable", game.id, game.name, "", "warn");
+    said.delete(game.id);
     return "stop";
   }
   console.info("[core] steam install", game.id, answer);
   if (answer === "accepted") return "started";
   setSteamPhase(game.id, null);
-  say(answer === "off" ? "off" : "failed", game.name);
+  say(answer === "off" ? "off" : "failed", game.id, game.name, "", "warn");
+  said.delete(game.id);
   return "stop";
+}
+
+/**
+ * 2.1.0: a press on a Steam row Core started (its Activities row, the game page's download tile). Queued behind
+ * another download: Start now (Steam's own "download now" for it). Steam didn't answer: tries again. Answers whether
+ * the press was the row's.
+ */
+export function coreSteamRowPress(game: Pick<Game, "id" | "name">): boolean {
+  const press = steamRowPress(game.id);
+  if (!press) return false;
+  if (press === "start") {
+    void import("../../store").then((store) => store.resumeSteamTransfer(game.id));
+    return true;
+  }
+  said.delete(game.id);
+  void begin(game as Game).then((answer) => {
+    if (answer === "accepted") return;
+    setSteamPhase(game.id, null);
+    say(answer === "off" ? "off" : "failed", game.id, game.name, "", "warn");
+    void touchRow(game.id, true);
+  }, (error) => {
+    console.warn("[core] steam install retry", error);
+    setSteamPhase(game.id, { phase: "no_answer" });
+    void touchRow(game.id, false);
+  });
+  void touchRow(game.id, false);
+  return true;
 }
 
 /** 2.0.0: a row still waiting on Steam (not yet followed) goes when its download is cancelled. */

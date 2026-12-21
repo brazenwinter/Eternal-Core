@@ -470,6 +470,14 @@ pub fn reading() -> Option<Reading> {
         .max_by(|a, b| a.fps.partial_cmp(&b.fps).unwrap_or(std::cmp::Ordering::Equal))
 }
 
+/// Core 2.1.0: whether this process has shown frames in the last second and a half, from a capture that is already
+/// running (asking doesn't start PresentMon). Warp's hand-off (first_frame.rs) and the overlay (perf_overlay.rs) read it.
+pub fn presenting(pid: u32) -> bool {
+    let now = Instant::now();
+    CAPTURE.lock().is_ok_and(|capture| capture.running && capture.frames.get(&pid)
+        .is_some_and(|frames| frames.times.iter().rev().take(3).filter(|(at, _)| now.duration_since(*at) < Duration::from_millis(1500)).count() >= 3))
+}
+
 #[allow(dead_code)]
 fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 

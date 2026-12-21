@@ -6,58 +6,47 @@
 /* Core's Activities (2.0.0, T15Activities and T15Header). The top bar takes on its glass while Activities or a notice is
    out (.core-header-glass), and the drop pours down from under the clock in the same glass, no seam, with rounded inner
    corners (the fillets) where it meets the bar and rounded outer corners at the foot. 35 rem wide (560 px at 1080p). */
+/* Core 2.1.0 (Vonn's 2.0.0 tour, T20Activities): no glass across the bar any more. Activities is one card of its own glass
+   that drops straight down from under the time and date, its left and right edges on theirs (placeUnderClock in
+   NoticeDrop.tsx measures them), 12 px below, rounded all round; it unrolls top edge first and its rows settle after it.
+   Rows are two lines, every icon (the Canon Events countdown's too) in one 40 px column. */
 :root { --core-bar-glass: rgb(28 28 31 / .72); }
-.core-header-glass {
-  /* Inside the top bar's own stacking context: behind its logo, tabs and clock, above the page. */
-  position: fixed; z-index: -1; left: 0; right: 0; top: 0; height: var(--core-drop-top, var(--shell-header-height, 7rem));
-  background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
-  pointer-events: none;
-}
 .core-drop {
-  position: fixed; z-index: 60; right: var(--core-drop-right, 4.5rem); top: var(--core-drop-top, 7rem);
-  width: min(35rem, calc(100vw - 2 * var(--core-drop-right, 4.5rem)));
-  box-sizing: border-box; border-radius: 0 0 1.5rem 1.5rem;
+  position: fixed; z-index: 60; left: var(--core-drop-left, auto); right: auto; top: var(--core-drop-top, 7rem);
+  width: var(--core-drop-width, 21.25rem); box-sizing: border-box; border-radius: 1.375rem; overflow: hidden;
   background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
   box-shadow: 0 1.875rem 3.75rem rgb(0 0 0 / .55); color: var(--ui-ink-1, #f4f4f1);
 }
-.core-drop-fillet {
-  position: absolute; top: 0; width: 1.5rem; height: 1.5rem; pointer-events: none;
-  background: var(--core-bar-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
-}
-.core-drop-fillet.is-left { left: -1.5rem; -webkit-mask: radial-gradient(circle at 0 100%, transparent 1.47rem, #000 1.5rem); mask: radial-gradient(circle at 0 100%, transparent 1.47rem, #000 1.5rem); }
-.core-drop-fillet.is-right { right: -1.5rem; -webkit-mask: radial-gradient(circle at 100% 100%, transparent 1.47rem, #000 1.5rem); mask: radial-gradient(circle at 100% 100%, transparent 1.47rem, #000 1.5rem); }
 .core-activity-drop { max-height: calc(100vh - var(--core-drop-top, 7rem) - var(--core-drop-bottom, 6.25rem)); display: flex; flex-direction: column; }
-.core-drop-body { display: flex; flex-direction: column; min-height: 0; padding: .875rem .875rem 1rem; }
+.core-drop-body { display: flex; flex-direction: column; gap: .375rem; min-height: 0; padding: .75rem; }
 .core-activity-drop .setup-scroll-frame { flex: 1 1 auto; min-height: 0; }
 .section-navigation-scrim.activity-scrim.core-drop-scrim { z-index: -1; background: rgb(0 0 0 / .45); }
 .core-drop-quiet { margin: .5rem .5rem .75rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .62); }
 
-/* Rows (T15Activities): charcoal, 66 px, a kind line over the title, the time or percent at the right. */
+/* Rows: charcoal, two lines, 60 px; one 40 px icon column (10 px in from the row's edge) for every row. */
 .core-activity-row { position: relative; min-height: 4.125rem; border-radius: .875rem; background: #0e0e10; }
 .core-activity-row .activity-art { width: 3rem; height: 3rem; border-radius: .6875rem; background: #1b1b1e; }
+.core-activity-drop .activity-row-frame { padding-block: .1875rem; }
+.core-activity-drop .core-activity-row { min-height: 3.75rem; padding: .5rem .75rem .5rem .625rem; gap: .75rem; background: rgb(14 14 16 / .7); }
+.core-activity-drop .core-activity-row .activity-art { width: 2.5rem; height: 2.5rem; border-radius: .625rem; }
+.core-activity-drop .activity-row-information { gap: .0625rem; }
+.core-activity-drop .activity-title { font-size: 1.03125rem; }
+.core-activity-drop :is(.activity-row-detail, .activity-speed) { font-size: .84375rem; color: rgb(244 244 241 / .62); }
+.core-activity-drop .core-activity-when { font-size: .8125rem; }
+/* A download's bar runs along the row's foot, under the text, not as a third line. */
+.core-activity-drop .core-activity-row .batch-dialog-bar { position: absolute; left: 3.875rem; right: .75rem; bottom: .4375rem; height: .1875rem; margin: 0; }
+.core-activity-drop .activity-no-progress { display: none; }
 .core-activity-kind { display: flex; align-items: center; gap: .5rem; font-size: .78125rem; font-weight: 700; color: rgb(244 244 241 / .56); }
 .core-activity-when { flex: none; font-size: .90625rem; font-weight: 650; color: rgb(244 244 241 / .62); font-variant-numeric: tabular-nums; white-space: nowrap; margin-inline-end: .25rem; }
 .core-activity-row.is-new { background: rgb(224 49 74 / .10); }
+.core-activity-drop .core-activity-row.is-new { background: rgb(224 49 74 / .14); }
 .core-activity-row.is-new::before { content: ""; position: absolute; left: 0; top: .875rem; bottom: .875rem; width: .25rem; border-radius: .125rem; background: #E0314A; }
 
-/* A notice: Activities opened for one row, then folded back up (NoticeDrop.tsx). */
-.core-notice-window { position: fixed; z-index: 61; right: var(--core-drop-right, 4.5rem); top: var(--core-drop-top, 7rem);
-  width: min(35rem, calc(100vw - 2 * var(--core-drop-right, 4.5rem))); height: 7rem; overflow: hidden; pointer-events: none; }
+/* A notice: 1.4.0's card (Aster's banner in the chosen theme), centred under the time and date (NoticeDrop.tsx sets left). */
+.core-notice-window { position: fixed; z-index: 70; top: var(--core-drop-top, 7rem); left: auto; pointer-events: none; }
 .core-notice-window:empty { display: none; }
-.core-notice-drop {
-  position: absolute; right: 0; top: 0; left: 0; display: flex; align-items: center; gap: .875rem;
-  height: 5.25rem; padding: 0 1.25rem 0 .875rem; overflow: visible; pointer-events: auto; box-shadow: none;
-}
-.core-notice-new { position: absolute; left: 0; top: .875rem; bottom: .875rem; width: .25rem; border-radius: .125rem; background: #E0314A; }
-.core-notice-icon { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .75rem; background: #26272b; overflow: hidden; }
-.core-notice-icon .cc-notice-icon { width: 100%; height: 100%; border-radius: 0; background: transparent; }
-.core-notice-icon .cc-notice-icon svg { width: 52%; height: 52%; }
-.core-notice-icon .cc-notice-icon img { width: 100%; height: 100%; object-fit: cover; }
-.core-notice-text { display: flex; flex-direction: column; min-width: 0; }
-.core-notice-title { display: flex; align-items: baseline; gap: .5rem; font-size: 1.1875rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-notice-count { flex: none; font-size: .875rem; font-weight: 700; color: rgb(244 244 241 / .62); }
-.core-notice-detail { margin-top: .0625rem; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-aster-mode :is(.core-header-glass, .core-drop, .core-notice-window) { display: none; }
+.core-notice-drop { display: flex; justify-content: center; pointer-events: auto; }
+.core-aster-mode :is(.core-drop, .core-notice-window) { display: none; }
 
 .core-activity-title { margin: 0; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .56); letter-spacing: .02em; }
 .core-activity-clock { display: inline-flex; align-items: baseline; gap: .875rem; font-size: 1.625rem; font-weight: 650; font-variant-numeric: tabular-nums; }

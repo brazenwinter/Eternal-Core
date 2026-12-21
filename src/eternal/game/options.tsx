@@ -1,3 +1,6 @@
+// Core 2.1.0 (2.0.0 tour, board T20Game): the page is back to 1.4.0's icon row (GameTiles.tsx); Options is a wide sheet
+// sitting exactly above the trailers row, the rows in three columns (options.css), Close game, Cancel and Manage in Steam
+// back on the page, and "Artwork and theme" is Customization, a link to Settings › Customization for the game (customize.ts).
 // Core 2.0.0 (1.4.0 tour, board T15Game): with the five tiles, Options is a sheet at the right of the page, one row
 // after another: the full time to beat at the top, then Game settings, Artwork and theme (one row for artwork, the
 // game theme and the launch curtain), DLC, the Mods profile (Forge), Aster's own rows, Mark as complete, and Uninstall
@@ -7,21 +10,21 @@
 // T13RomOptions and T13Dlc: Game settings and DLC first; Mark as complete, and on a ROM a red Uninstall that takes
 // a second press like every other game's (Vonn: "the same word as other games"), last. Install stays the main
 // button on a ROM's page until the ROM is here.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { emulatedGameSettings } from "../../emulator";
-import { api } from "../../api";
 import { errorText, t } from "../../i18n";
-import { askCancel, closeGameDetails, closeRunning, removeCustomGameFromAster, toast, uninstall, useStore } from "../../store";
+import { closeGameDetails, removeCustomGameFromAster, toast, uninstall, useStore } from "../../store";
 import type { Game } from "../../types";
 import { useFaceLabels } from "../../components/Glyph";
 import { isEmulatedGame } from "../../views/libraryView";
 import { core } from "../coreApi";
-import { cancelRommGame, isRommServerGame, useRommInstall } from "../romm/rommLibrary";
+import { isRommServerGame } from "../romm/rommLibrary";
 import { formatHours, useHltb } from "../hltb";
 import { useFiveTiles } from "./GameTiles";
 import { isSteamUtility } from "../utilities";
 import { toggleComplete, useCompletedOn } from "./complete";
 import { openCoreGamePage } from "./pages";
+import { openCustomizationFor } from "./customize";
 import { forgeOptionItems } from "../forge/tile";
 import { pickedRommArt, setPickedRommArt } from "./rommArt";
 import { size as sizeText } from "../../util";
@@ -29,15 +32,15 @@ import "./options.css";
 
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void;
   /** 2.0.0 sheet: a second line under the label, and a chevron for a row that opens a page. */
-  sub?: string; chevron?: boolean };
+  sub?: string; chevron?: boolean;
+  /** 2.1.0: a row that leaves for another place (Settings): the outward arrow instead of the chevron. */
+  external?: boolean };
 
 const SETTINGS = <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>;
 const DLC = <path d="M9 4h4a1 1 0 0 1 1 1v1.5a1.5 1.5 0 0 0 3 0V5a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v4h-1.5a1.5 1.5 0 0 0 0 3H20v4a1 1 0 0 1-1 1h-4v-1.5a1.5 1.5 0 0 0-3 0V17H8a1 1 0 0 1-1-1v-3.5H5.5a1.5 1.5 0 0 1 0-3H7V5a1 1 0 0 1 1-1z" />;
 const CHECK = <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></>;
 const TRASH = <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />;
 const IMAGE = <><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.7" /><path d="m21 16-5-5-8.5 8.5" /></>;
-const STOP = <path d="M6 6l12 12M18 6 6 18" />;
-const OPEN = <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />;
 
 const GONE = ["{name} is in the Recycle Bin. Install brings it back from RomM.", "{name} is off this PC, in the Recycle Bin if you change your mind."];
 let goneLine = 0;
@@ -71,7 +74,7 @@ const STORE_UNINSTALL = ["itch", "battlenet", "gog", "ea", "ubisoft"];
  * tiles (`sheet`): `top` (Close game, Cancel, Manage in Steam), `mods` (Forge's profile) and `end` (Uninstall or Remove),
  * placed by `coreOptionOrder`.
  */
-export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => void): { first: Item[]; last: Item[]; top: Item[]; mods: Item[]; end: Item[]; sheet: boolean } {
+export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => void): { first: Item[]; last: Item[]; top: Item[]; mods: Item[]; end: Item[]; sheet: boolean; customize?: Item } {
   const faceLabel = useFaceLabels();
   const completed = useCompletedOn(game.id);
   const { armed, arm, clear } = useArmed();
@@ -79,10 +82,6 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   // A RomM server title (not in the library yet) gets the sheet too: its Cancel left the page with the five tiles.
   const sheet = useFiveTiles(game) && (inLibrary || isRommServerGame(game));
   const running = useStore((state) => state.running.some((entry) => entry.id === game.id));
-  const closing = useStore((state) => state.closing.includes(game.id));
-  const storeInstall = useStore((state) => state.installs[game.id]);
-  const rommInstall = useRommInstall(game.id);
-  const install = storeInstall ?? rommInstall;
   const none = { first: [], last: [], top: [], mods: [], end: [], sheet: false };
   if (game.kind === "app" || game.site || isSteamUtility(game)) return none;
   const rom = isEmulatedGame(game);
@@ -121,24 +120,8 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
     else last.push(item);
   }
   if (!sheet) return { first, last, top: [], mods: [], end: [], sheet: false };
-  // 2.0.0: what left the page for Options.
+  // 2.1.0: Close game, Cancel and Manage in Steam are back on the page's row (GameTiles.tsx), so the sheet has no `top`.
   const top: Item[] = [];
-  if (running && game.installed) top.push({ id: "core-close-game", icon: STOP, busy: closing,
-    label: closing ? t("Closing…") : armed === "close" ? again : t("Close game"), sub: t("Ends {name}", { name: game.name }),
-    run: () => {
-      if (closing) return;
-      if (armed !== "close") return arm("close");
-      clear();
-      close();
-      void closeRunning(game.id);
-    } });
-  if (install && install.state !== "done" && !install.update) {
-    top.push({ id: "core-cancel-download", icon: STOP, label: install.state === "canceling" ? t("Canceling…") : t("Cancel download"),
-      sub: t("Stops it and frees the space"), busy: install.state === "canceling",
-      run: () => { close(); if (isRommServerGame(game)) cancelRommGame(game); else askCancel(game); } });
-    if (game.source === "steam") top.push({ id: "core-steam-downloads", icon: OPEN, label: t("Manage in Steam"), sub: t("Steam's own Downloads page"), chevron: true,
-      run: () => { close(); void api.openSteamDownloads().catch((error) => toast(errorText(error), "warn")); } });
-  }
   const mods: Item[] = forgeRows;
   const storeGame = game.managedInstall || game.source === "xbox" || game.source === "steam" || STORE_UNINSTALL.includes(game.source);
   if (!rom && game.installed && storeGame && !running) {
@@ -162,7 +145,10 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
         void removeCustomGameFromAster(game.id).then(() => toast(t("Removed {name} from Core", { name: game.name })), (error) => toast(errorText(error), "warn"));
       } });
   }
-  return { first, last, top, mods, end, sheet: true };
+  // 2.1.0 (T20Game): "Artwork and theme" became Customization, a link to Settings › Customization for this game.
+  const customize: Item = { id: "core-customize", label: t("Customization"), icon: IMAGE, sub: t("Opens Settings › Customization"), external: true,
+    run: () => { close(); openCustomizationFor(game); } };
+  return { first, last, top, mods, end, sheet: true, customize };
 }
 
 const ASTER_SUBS: Record<string, string> = {
@@ -181,7 +167,7 @@ export function coreOptionOrder<I extends Item>(core: ReturnType<typeof useCoreO
   const pick = (id: string) => { const item = by.get(id); if (item) by.delete(id); return item ? [{ ...item, sub: item.sub ?? (ASTER_SUBS[id] ? t(ASTER_SUBS[id]) : undefined) }] : []; };
   const lookIds = ["artwork", "theme", "curtain"].filter((id) => by.has(id));
   lookIds.forEach((id) => by.delete(id));
-  const look = lookIds.length ? [{ id: "core-look", label: t("Artwork and theme"), icon: IMAGE, sub: t("Artwork, game theme, launch curtain"), chevron: true, run: openLook } as I] : [];
+  const look = lookIds.length ? [(core.customize ?? { id: "core-look", label: t("Customization"), icon: IMAGE, chevron: true, run: openLook }) as I] : [];
   const coreIds = new Set([...core.first, ...core.last, ...core.top, ...core.mods, ...core.end].map((item) => item.id));
   for (const id of coreIds) by.delete(id);
   const settings = core.first.filter((item) => item.id === "core-game-settings") as I[];
@@ -205,7 +191,8 @@ export function CoreOptionSub({ item }: { item: object }) {
   return sub ? <span className="core-option-sub">{sub}</span> : null;
 }
 export function CoreOptionChevron({ item }: { item: object }) {
-  const { chevron, checked } = item as { chevron?: boolean; checked?: boolean };
+  const { chevron, checked, external } = item as { chevron?: boolean; checked?: boolean; external?: boolean };
+  if (external) return <svg className="core-option-chevron is-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>;
   return chevron && checked === undefined
     ? <svg className="core-option-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
     : null;
@@ -214,7 +201,41 @@ export function CoreOptionChevron({ item }: { item: object }) {
 const mark = (hours: number, scale: number) => <span className="core-beat-mark" style={{ left: `${(hours / scale) * 100}%` }} />;
 
 /** The full time to beat, at the top of the sheet (board T15Game): the three lengths, and where your hours sit. */
+/** 2.1.0 (T20Game): the sheet sits exactly above the page's trailers and art row: the row's left edge, the same inset on
+ *  the right (the page's content column), its foot 16 px above the row's first tile. With no row, the column's edges
+ *  above the hints. Measured from the game page behind (views/Details.tsx), written on the sheet's overlay. */
+function useSheetOverTrailers(anchor: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const overlay = anchor.current?.closest<HTMLElement>(".game-menu-overlay[data-core-sheet]");
+    if (!overlay) return;
+    const place = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const shot = document.querySelector<HTMLElement>(".details-page .shots .shot")?.getBoundingClientRect();
+      if (!shot || shot.width <= 0 || shot.top >= window.innerHeight) {
+        ["--core-sheet-left", "--core-sheet-right", "--core-sheet-bottom"].forEach((name) => overlay.style.removeProperty(name));
+        return;
+      }
+      const left = Math.max(0, shot.left);
+      overlay.style.setProperty("--core-sheet-left", `${left}px`);
+      overlay.style.setProperty("--core-sheet-right", `${left}px`);
+      overlay.style.setProperty("--core-sheet-bottom", `${Math.max(rem, window.innerHeight - shot.top + rem)}px`);
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    const page = document.querySelector(".details-page");
+    if (page) watch.observe(page);
+    window.addEventListener("resize", place);
+    return () => { watch.disconnect(); window.removeEventListener("resize", place); };
+  }, [anchor]);
+}
+
 export function CoreOptionsHead({ game }: { game: Game }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  useSheetOverTrailers(anchor);
+  return <><span ref={anchor} hidden /><CoreOptionsBeat game={game} /></>;
+}
+
+function CoreOptionsBeat({ game }: { game: Game }) {
   const times = useHltb(game);
   if (!times || !(times.main > 0 || times.extras > 0 || times.completionist > 0)) return null;
   const lengths: [string, number][] = [["Main", times.main], ["Main + extras", times.extras], ["Completionist", times.completionist]];

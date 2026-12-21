@@ -21,13 +21,15 @@ export function DownloadRing({ percent, size = 1.5, className = "" }: { percent:
   );
 }
 
-/** The ring with its percent, in the glass mark the tiles use ("38%"). */
-export function DownloadMark({ percent, className = "" }: { percent: number | null; className?: string }) {
-  const known = percent != null && Number.isFinite(percent) && percent > 0;
+/** The ring with its percent, in the glass mark the tiles use ("38%"). 2.1.0 (board T20Library): `label` says the step
+ * instead of the percent ("Starting", "Installing", "2nd in line"); `percent` 0 with a label is an empty, still ring. */
+export function DownloadMark({ percent, label, className = "" }: { percent: number | null; label?: string; className?: string }) {
+  const known = percent != null && Number.isFinite(percent) && (percent > 0 || !!label);
+  const text = label ?? (known ? `${Math.round(percent!)}%` : undefined);
   return (
-    <span className={`core-dl-mark ${className}`} role="img" aria-label={known ? `${Math.round(percent!)}%` : undefined}>
+    <span className={`core-dl-mark ${className}`} role="img" aria-label={text}>
       <DownloadRing percent={known ? percent : null} />
-      {known && <span className="core-dl-mark-text">{Math.round(percent!)}%</span>}
+      {text && <span className="core-dl-mark-text">{text}</span>}
     </span>
   );
 }

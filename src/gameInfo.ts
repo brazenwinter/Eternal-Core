@@ -5,6 +5,7 @@ import { api, isTauri } from "./api";
 import { errorText, locale } from "./i18n";
 import { gameById, isCatalog, isStoreItem, useStore } from "./store";
 import type { Achievement, Details, Game } from "./types";
+import { coreDetails } from "./eternal/game/detailsHook"; // Core 2.1.0
 
 /**
  * What a game's page asks for (its details: genres, scores, description…), kept for the session so
@@ -70,7 +71,7 @@ export function fetchGameInfo(id: string, maxAgeMs = Infinity): Promise<Details 
   const pending = asking.get(key);
   if (pending?.revision === revision) return pending.request;
   const requestId = ++detailsRequestId;
-  const request = api.getDetails(id, requestId).then((result) => {
+  const request = (coreDetails(id) ?? api.getDetails(id, requestId)).then((result) => { // Core 2.1.0: a RomM game's page (src/eternal/game/detailsHook.ts)
     if (revision !== currentRevision(id)) return null;
     const previous = cache.get(key);
     const partial = partials.get(key);

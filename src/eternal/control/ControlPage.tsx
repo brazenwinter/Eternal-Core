@@ -55,11 +55,14 @@ export function ControlPage({ active }: { active: boolean }) {
   const live = useLivePads(active, 80);
   const pads = live.length ? live : state?.pads ?? [];
   const [padKey, setPadKey] = useState<string | null>(options.pad ?? null);
+  // Opened again on another controller (hold Start on the widget): show that one (2.1.0).
+  useEffect(() => { if (options.pad) setPadKey(options.pad); }, [options]);
   const pad = pads.find((item) => item.key === padKey) ?? pads.find((item) => item.player === 1) ?? pads[0];
   const kind: Kind = pad?.kind ?? "xbox";
   const def = padFor(kind);
   const game = options.game ?? (state?.game ? { id: state.game, name: state.gameName ?? "" } : null);
   const games = useEternal("controlGames");
+  const menusToo = useEternal("controlMenus");
   const mode: Mode = (game && games[game.id]) || "core";
   const [scope, setScope] = useState<"game" | "all">(game ? "game" : "all");
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -343,10 +346,8 @@ export function ControlPage({ active }: { active: boolean }) {
       </div>
       <div className="core-ctl-chips">
         {chips.map((item, n) => <span key={item.id} className={`core-ctl-chip${item.id === activeChip ? " is-on" : ""}${zone === "profiles" && chip === n ? " is-focused" : ""}`}>{item.label}</span>)}
-        <span className="core-ctl-divider" />
-        <span className="core-ctl-chip is-on">{t("Gameplay")}</span>
-        <span className="core-ctl-chip is-off">{t("Menus")}</span>
-        <span className="core-ctl-q">{t("More sets in 2.1.0")}</span>
+        {/* 2.1.0: the default profiles move you around Core's menus too (Settings › Controllers). */}
+        {scope === "all" && menusToo && <><span className="core-ctl-divider" /><span className="core-ctl-q">{t("Also moves you around Core")}</span></>}
       </div>
       {pad ? <>
         <div className="core-ctl-readout"><span className="core-ctl-pill is-small"><i className="core-ctl-dot-live" />{t("Read from the pad")} · {summary}</span></div>

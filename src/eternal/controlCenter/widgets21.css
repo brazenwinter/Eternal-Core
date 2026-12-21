@@ -1,0 +1,225 @@
+/* Core 2.1.0, the Control Center (board T20Widgets, his 2.0.0 tour). Sizes from the boards at 1920 × 1080 (1rem = 16px).
+   1. One page style: Core's panel (#131315, 1.5rem corners, a 1.625rem title) for every page and extended view.
+   2. Every widget one cell, Core Control included (ids.ts).
+   3. The three key widgets: Player, Quick Resume and Now Playing, and their extended views.
+   Aster mode (.core-aster-mode on the root) keeps Aster's own pages. */
+
+/* ---- 1. One page style ---- */
+:root:not(.core-aster-mode) .cc-workspace:not(.cc-dashboard-workspace, .cc-news-workspace) {
+  margin: 0 auto; width: min(100%, 92rem); padding: 1.375rem 1.625rem 1.25rem;
+  border-radius: 1.5rem; background: #131315; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6);
+}
+:root:not(.core-aster-mode) :is(.cc-workspace, .core-cc-extended-card) .cc-widget-heading h2 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.01em; }
+:root:not(.core-aster-mode) :is(.cc-workspace, .core-cc-extended-card) .cc-widget-row {
+  border-radius: .875rem; background: #1b1b1e; box-shadow: none; min-height: 3.5rem; padding: .6rem 1rem;
+}
+:root:not(.core-aster-mode) :is(.cc-workspace, .core-cc-extended-card) .cc-widget-row:is(.is-focused, :focus-visible) { box-shadow: var(--ui-focus); }
+:root:not(.core-aster-mode) :is(.cc-workspace, .core-cc-extended-card) .core-panel-section > h3 {
+  font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56);
+}
+/* The extended view is the same panel, grown out of its card (extended.tsx keeps the motion). */
+:root:not(.core-aster-mode) .core-cc-extended-card {
+  width: min(73.75rem, 92vw); height: min(38.75rem, 86vh); padding: 1.375rem 1.625rem 1.25rem;
+  border: 0; border-radius: 1.5rem; background: #131315; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6);
+}
+:root:not(.core-aster-mode) .core-cc-extended-scrim { background: rgb(0 0 0 / .62); }
+
+/* ---- 2. One cell each: ids.ts widgetSpan is 1 for every widget (control.css's double width goes in build/2.1-fc) ---- */
+
+/* ---- Core's panel (xpanel.tsx) ---- */
+.core-xp { display: flex; flex-direction: column; gap: 1.25rem; height: 100%; min-height: 0; color: #f4f4f1; }
+.core-xp-head { flex: none; display: flex; align-items: center; gap: .875rem; min-width: 0; height: 2.5rem; }
+.core-xp-head h2 { margin: 0; font-size: 1.625rem; font-weight: 700; white-space: nowrap; }
+.core-xp-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(244 244 241 / .72); font-size: 1.0625rem; font-weight: 600; }
+.core-xp-chip { margin-left: auto; flex: none; padding: .25rem .625rem; border-radius: .5rem; background: rgb(244 244 241 / .10); font-size: .84rem; font-weight: 600; white-space: nowrap; }
+.core-xp-body { position: relative; flex: 1; min-height: 0; display: grid; gap: 1.75rem; }
+.core-xp-foot { flex: none; display: flex; align-items: center; gap: 1.625rem; height: 1.875rem; color: rgb(244 244 241 / .7); font-size: .94rem; font-weight: 600; }
+.core-xp-hint { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.core-xp-section { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56); white-space: nowrap; }
+.core-xp-col { display: flex; flex-direction: column; gap: .625rem; min-width: 0; min-height: 0; }
+.core-xp-scroll { overflow: hidden auto; scrollbar-width: none; min-height: 0; padding: .25rem; margin: -.25rem; }
+.core-xp-note { color: rgb(244 244 241 / .56); font-size: .875rem; font-weight: 600; }
+.core-xi { flex: none; width: calc(1.375rem * var(--s, 1)); height: calc(1.375rem * var(--s, 1)); }
+
+/* Focus: the accent ring and Core's short white line, on everything that takes the pad here. */
+:is(.core-vt, .core-xr, .core-tb, .core-xlist-row).is-focused { box-shadow: var(--ui-focus); }
+:is(.core-vt, .core-xr, .core-tb, .core-xlist-row)::after {
+  content: ""; position: absolute; left: 50%; bottom: .375rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity .15s ease;
+}
+:is(.core-vt, .core-xr, .core-tb, .core-xlist-row).is-focused::after { opacity: 1; }
+.core-vt::after { left: .875rem; translate: 0 0; }
+
+/* A value button: what it is, small; what's set, big. */
+.core-vt {
+  position: relative; display: grid; align-content: center; gap: .3rem; height: 5.5rem; min-width: 0; padding: 0 .875rem;
+  border-radius: .875rem; background: #1d1e22; color: #f4f4f1; text-align: start;
+}
+.core-vt-label { display: flex; align-items: center; gap: .45rem; min-width: 0; overflow: hidden; white-space: nowrap;
+  font-size: .72rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: rgb(244 244 241 / .58); }
+.core-vt-label .core-xi { width: .94rem; height: .94rem; }
+.core-vt-value { font-size: 1.19rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-vt.is-disabled { opacity: .45; }
+.core-vt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
+
+/* A row. */
+.core-xr {
+  position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; align-items: center; gap: .875rem;
+  min-height: 3.75rem; padding: .5rem .875rem; border-radius: .875rem; background: #1b1b1e; color: #f4f4f1; text-align: start;
+}
+.core-xr-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .625rem; background: rgb(244 244 241 / .07); }
+.core-xr-icon .core-xi { width: 1.25rem; height: 1.25rem; }
+.core-xr-copy { display: grid; gap: .1rem; min-width: 0; }
+.core-xr-copy strong { font-size: 1.03rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-xr-copy small { font-size: .84rem; font-weight: 550; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-xr-right { display: flex; align-items: center; color: rgb(244 244 241 / .72); font-size: .9rem; font-weight: 650; white-space: nowrap; }
+.core-xr.is-danger { color: #FF5C77; }
+.core-xr.is-danger .core-xr-copy strong { color: #FF5C77; }
+.core-xr.is-disabled { opacity: .45; }
+.core-vpill { display: inline-flex; align-items: center; height: 1.875rem; padding: 0 .75rem; border-radius: .5625rem; background: rgb(244 244 241 / .12);
+  font-size: .875rem; font-weight: 700; color: #f4f4f1; white-space: nowrap; }
+.core-xr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+
+/* A list row in the extended views (Up next, suspended games). */
+.core-xlist-row {
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .875rem;
+  min-height: 3.625rem; padding: .25rem .75rem .25rem .375rem; border-radius: .75rem; color: #f4f4f1; text-align: start;
+}
+.core-xlist-row.is-current { background: rgb(244 244 241 / .08); }
+.core-xlist-art { position: relative; flex: none; width: 5.75rem; height: 3.25rem; border-radius: .5625rem; overflow: hidden; background: #1d1e22; }
+.core-xlist-art.is-square { width: 2.75rem; height: 2.75rem; }
+.core-xlist-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-xlist-copy { display: grid; gap: .1rem; min-width: 0; }
+.core-xlist-copy strong { font-size: 1.03rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-xlist-copy small { font-size: .84rem; font-weight: 600; color: rgb(244 244 241 / .56); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-xlist-right { font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* The moon mark of a suspended game. */
+.core-moon { position: absolute; left: .25rem; top: .25rem; display: grid; place-items: center; width: 1.125rem; height: 1.125rem; border-radius: 50%;
+  background: rgb(0 0 0 / .62); box-shadow: inset 0 0 0 1.5px var(--ui-accent, #E0314A); color: #f4f4f1; }
+.core-moon .core-xi { width: .62rem; height: .62rem; }
+.core-moon-inline { display: inline-grid; color: color-mix(in srgb, var(--ui-accent, #E0314A) 55%, #fff); }
+.core-moon-inline .core-xi { width: 1.125rem; height: 1.125rem; }
+
+/* A bar (playback, achievements). */
+.core-bar { position: relative; flex: 1; min-width: 0; height: .3125rem; border-radius: 999px; background: rgb(244 244 241 / .18); }
+.core-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--ui-accent, #E0314A); }
+.core-bar.is-paused > i { background: rgb(244 244 241 / .55); }
+.core-bar.is-thick { height: .375rem; }
+.core-bar > b { position: absolute; top: 50%; width: 1rem; height: 1rem; margin: -.5rem 0 0 -.5rem; border-radius: 50%; background: #fff; }
+
+/* ---- 3a. Quick Resume and Now Playing: one slot, two faces (today's card: the art fills it) ---- */
+.cc-widget-activity .cc-card-heading h2 { text-shadow: 0 2px 10px rgb(0 0 0 / .65); }
+.core-slot { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.core-slot-art { position: absolute; inset: 0; background: #1b1b1e; }
+.core-slot-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-slot-art.is-fading { animation: core-slot-in .28s ease-out both; }
+@keyframes core-slot-in { from { opacity: 0; } to { opacity: 1; } }
+.core-slot::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(0deg, rgb(0 0 0 / .78) 8%, rgb(0 0 0 / .28) 46%, transparent 64%), linear-gradient(180deg, rgb(0 0 0 / .42), transparent 24%); }
+.core-slot-copy { position: absolute; left: 1.375rem; right: 1.375rem; bottom: 2.75rem; color: #f4f4f1; text-shadow: 0 2px 10px rgb(0 0 0 / .65); pointer-events: none; }
+.core-slot-copy.is-np { bottom: 3.625rem; }
+.core-slot-name { font-size: 1.94rem; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-slot-line { margin-top: .25rem; display: flex; align-items: center; gap: 1.375rem; font-size: 1.19rem; font-weight: 600; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.core-slot-line > span { display: inline-flex; align-items: center; gap: .45rem; }
+.core-slot-foot { position: absolute; left: 1.5rem; right: 1.375rem; bottom: 1.5rem; height: 1.25rem; display: flex; align-items: center; gap: 1rem;
+  color: #f4f4f1; text-shadow: 0 2px 10px rgb(0 0 0 / .65); pointer-events: none; }
+.core-slot-foot.is-np { bottom: 1.375rem; height: 1.625rem; }
+.core-slot-dots { display: flex; gap: .94rem; }
+.core-slot-dots i { width: .5625rem; height: .5625rem; border-radius: 50%; background: rgb(244 244 241 / .55); transition: background-color .16s ease; }
+.core-slot-dots i.is-on { background: var(--ui-accent, #E0314A); }
+.core-slot-key { margin-left: auto; display: inline-flex; align-items: center; gap: .5rem; font-size: .875rem; font-weight: 650; white-space: nowrap; }
+.core-slot-ach { font-size: 1.125rem; font-weight: 650; white-space: nowrap; }
+.core-slot-ach-bar { width: 10.625rem; display: flex; }
+.core-livedot { display: inline-block; width: .5625rem; height: .5625rem; border-radius: 50%; background: #4fd58b; box-shadow: 0 0 0 4px rgb(79 213 139 / .18); flex: none; }
+.core-slot-empty { position: absolute; left: 1.375rem; right: 1.375rem; bottom: 1.5rem; color: rgb(244 244 241 / .72); font-size: 1.05rem; font-weight: 600; }
+.cc-widget-activity.core-slot-armed .cc-card-heading h2::after { content: ""; }
+@media (prefers-reduced-motion: reduce) { .core-slot-art.is-fading { animation: none; } }
+
+/* The Quick Resume and Now Playing extended views. */
+.core-xp-split { display: grid; gap: 1.75rem; height: 100%; min-height: 0; }
+.core-qr-x { grid-template-columns: 35rem minmax(0, 1fr); }
+.core-np-x { grid-template-columns: 26.25rem minmax(0, 1fr); }
+.core-hero { position: relative; flex: none; border-radius: 1rem; overflow: hidden; background: #1b1b1e; color: #f4f4f1; }
+.core-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgb(0 0 0 / .8) 8%, rgb(0 0 0 / .25) 50%, transparent 70%); }
+.core-hero-copy { position: absolute; z-index: 1; left: 1.25rem; right: 1.25rem; bottom: 2.5rem; text-shadow: 0 2px 10px rgb(0 0 0 / .65); }
+.core-hero-copy.is-np { bottom: 3.25rem; }
+.core-hero-name { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hero-line { margin-top: .2rem; display: flex; align-items: center; gap: 1.25rem; font-size: 1.0625rem; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.core-hero-line > span { display: inline-flex; align-items: center; gap: .45rem; }
+.core-hero-foot { position: absolute; z-index: 1; left: 1.375rem; right: 1.25rem; bottom: 1rem; height: 1.5rem; display: flex; align-items: center; gap: .875rem;
+  font-size: 1.0625rem; font-weight: 650; text-shadow: 0 2px 10px rgb(0 0 0 / .65); white-space: nowrap; }
+.core-hero-foot .core-slot-dots + span { margin-left: auto; font-size: .875rem; }
+.core-np-now { display: flex; align-items: baseline; gap: 1rem; font-size: .94rem; font-weight: 650; white-space: nowrap; overflow: hidden; }
+.core-np-now span { color: rgb(244 244 241 / .72); }
+.core-np-graph { display: block; width: 100%; height: 3.625rem; color: #f4f4f1; }
+
+/* ---- 3b. The Player card: the content is the focus; a bar between the times with the name under it ---- */
+.core-player { position: absolute; left: 1.375rem; right: 1.375rem; top: 3.125rem; bottom: 1.125rem; display: flex; flex-direction: column; gap: .625rem;
+  color: #f4f4f1; pointer-events: none; }
+.core-player-src { flex: none; height: 1.75rem; display: flex; align-items: center; gap: .5625rem; font-size: 1rem; font-weight: 650; white-space: nowrap; }
+.core-player-src .core-xi { width: 1.125rem; height: 1.125rem; }
+.core-player-vals { margin-left: auto; display: flex; align-items: center; gap: .875rem; font-size: .9rem; font-weight: 650; color: rgb(244 244 241 / .78); }
+.core-player-vals > span { display: inline-flex; align-items: center; gap: .45rem; height: 1.75rem; padding: 0; border-radius: .5rem; transition: background-color .2s ease, padding .2s ease; }
+.core-player-vals > span.is-changing { padding: 0 .5rem; background: rgb(244 244 241 / .16); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .55); }
+.core-player-stage { position: relative; flex: 1 1 0; min-height: 0; }
+.core-player-media { position: absolute; left: 50%; top: 0; translate: -50% 0; height: 100%; max-width: 100%; aspect-ratio: 1;
+  border-radius: .75rem; overflow: hidden; background: #0b0b0c; box-shadow: 0 .875rem 1.875rem rgb(0 0 0 / .5); }
+.core-player-media.is-art { border-radius: .875rem; }
+.core-player-media.is-video { aspect-ratio: var(--core-pip-aspect, 1.7778); width: auto; background: transparent; box-shadow: none; }
+.core-player-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-player-media .core-player-placeholder { display: grid; place-items: center; width: 100%; height: 100%; color: rgb(244 244 241 / .4); }
+.core-player-media .core-player-placeholder .core-xi { width: 3rem; height: 3rem; }
+.core-player-paused { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .45); }
+.core-player-paused > span { display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 50%; background: rgb(0 0 0 / .6); }
+.core-player-paused .core-xi { width: 1.625rem; height: 1.625rem; }
+.core-player-time { flex: none; display: flex; align-items: center; gap: .75rem; font-size: .875rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.core-player-name { flex: none; display: flex; align-items: baseline; gap: .75rem; min-width: 0; }
+.core-player-name strong { min-width: 0; font-size: 1.25rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-player-name span { margin-left: auto; flex: none; max-width: 50%; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .72);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-player-empty { margin: auto 0; text-align: center; color: rgb(244 244 241 / .72);
+  font-size: 1.05rem; font-weight: 600; }
+.core-player-empty small { display: block; margin-top: .35rem; font-size: .875rem; color: rgb(244 244 241 / .5); }
+/* The card's own pages (Speed dial) keep their place under the heading. */
+.cc-widget-music .core-player ~ .core-music-pages { position: absolute; right: 1.375rem; top: 1.1rem; }
+
+/* The Player, extended. */
+.core-px { display: grid; gap: 1.75rem; height: 100%; min-height: 0; grid-template-columns: auto 25.625rem minmax(0, 1fr); align-items: start; }
+.core-px-art { display: flex; flex-direction: column; gap: 1rem; width: 26.25rem; }
+.core-px-art.is-music { width: 19.6875rem; }
+.core-px-picture { position: relative; width: 100%; aspect-ratio: var(--core-pip-aspect, 1.3333); max-height: 19.6875rem; border-radius: 1rem; overflow: hidden;
+  background: #0b0b0c; box-shadow: 0 1.125rem 2.5rem rgb(0 0 0 / .5); }
+.core-px-art.is-music .core-px-picture { aspect-ratio: 1; border-radius: 1.125rem; }
+.core-px-picture img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-px-name { font-size: 1.625rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-px-sub { margin-top: .25rem; font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-px-mid { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; padding-top: .375rem; }
+.core-px-seek { display: flex; align-items: center; gap: .875rem; font-size: .94rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.core-px-transport { display: flex; align-items: center; justify-content: center; gap: 1.125rem; }
+.core-tb { position: relative; display: grid; place-items: center; width: 3.375rem; height: 3.375rem; border-radius: 50%; background: rgb(244 244 241 / .08); color: #f4f4f1; }
+.core-tb .core-xi { width: 1.5rem; height: 1.5rem; }
+.core-tb.is-main { width: 4.375rem; height: 4.375rem; background: var(--ui-accent, #E0314A); color: #fff; }
+.core-tb.is-main .core-xi { width: 1.75rem; height: 1.75rem; }
+.core-tb.is-focused { box-shadow: 0 0 0 3px rgb(244 244 241 / .9); }
+.core-tb::after { bottom: -.8rem; }
+.core-tb:disabled { opacity: .4; }
+.core-px-side { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 0; height: 100%; }
+.core-px-side .core-xp-scroll { flex: 1; }
+
+/* ---- Achievements widget: a quiet mark while entered (A), when its pages turn ---- */
+.core-ach-widget.is-open .core-ach-widget-dots .is-on { background: var(--ui-accent, #E0314A); }
+
+/* ---- Media's full page: nothing cut off (§12.6, T20Media) — the grid sits inside the page, the focus ring and line in full ---- */
+:root:not(.core-aster-mode) .core-media-page .core-media-body { overflow: clip; overflow-clip-margin: 1.5rem; }
+:root:not(.core-aster-mode) .core-media-page :is(.core-media-tiles, .core-media-group) { left: 1.5rem; right: 1.5rem; }
+.core-player-closing { position: absolute; left: 50%; top: 45%; translate: -50% -50%; display: inline-flex; align-items: center; gap: .6rem; padding: .5rem .9rem;
+  border-radius: 999px; background: rgb(0 0 0 / .7); font-size: .9rem; font-weight: 650; white-space: nowrap; }
+
+/* Reduce Motion and Settings' animations off: no fades or slides here. */
+@media (prefers-reduced-motion: reduce) { .core-player-vals > span, :is(.core-vt, .core-xr, .core-tb, .core-xlist-row)::after { transition: none; } }
+:root[data-animations-off] :is(.core-slot-art.is-fading) { animation: none; }
+:root[data-animations-off] :is(.core-player-vals > span, .core-vt, .core-xr, .core-tb, .core-xlist-row)::after,
+:root[data-animations-off] .core-player-vals > span { transition: none; }

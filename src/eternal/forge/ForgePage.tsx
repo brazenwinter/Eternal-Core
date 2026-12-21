@@ -3,7 +3,7 @@
 // in clash order with a side card for the focused one: its clashes, the winner of each file, and X to make the
 // other mod win the focused file. Y opens profiles, ☰ the mod's options. Opens over the game page.
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { EmulationEnhancements } from "../../components/EmulationEnhancements";
 import { useHints, type Hint } from "../../components/Hints";
@@ -11,6 +11,7 @@ import type { PanelRow } from "../../components/PanelList";
 import { SettingsPopup } from "../../components/SettingsPopup";
 import { TextPrompt } from "../../components/TextPrompt";
 import { api } from "../../api";
+import { useScrollFocus } from "../../hooks";
 import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { toast, useStore } from "../../store";
@@ -20,6 +21,7 @@ import { forge, gameRef, refreshOverview, refreshTile, sizeText, sourceName, use
   type BrowseAnswer, type ForgeTab, type GameRef, type GameView, type Job, type Listing, type ModView, type NexusStatus, type Plugin } from "./api";
 import { useForgeJobs, useForgeQuickClose, watchJobs } from "./background";
 import { FomodWizard } from "./FomodWizard";
+import { appendListings, gridMove, listMove, nearEnd, shownTab, swapped } from "./nav";
 import { PhoneCode } from "./PhoneCode";
 import { agoText, FORGE_ICON } from "./tile";
 import "./forge.css";
@@ -62,7 +64,7 @@ type Popup = null | "profiles" | "options" | "remove" | "phone" | "key" | "legac
   | { prompt: "add" | "copy" | "rename" | "search" } | { fomod: Job };
 
 function ForgePage({ game, active }: { game: Game; active: boolean }) {
-  const tab = useForgePage((state) => state.tab);
+  const wantedTab = useForgePage((state) => state.tab);
   const [ref, setRef] = useState<GameRef | null>(null);
   const [view, setView] = useState<GameView | null>(null);
   const [error, setError] = useState("");
@@ -76,6 +78,9 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const [source, setSource] = useState<string | null>(null);
   const [browse, setBrowse] = useState<BrowseAnswer | null>(null);
   const [browsing, setBrowsing] = useState(false);
+  const [browsePage, setBrowsePage] = useState(1);
+  const [browseMore, setBrowseMore] = useState(true);
+  const browseRun = useRef(0);
   const [nexus, setNexus] = useState<NexusStatus | null>(null);
   const [requirements, setRequirements] = useState<{ listing: Listing; needs: [number, string][] } | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
@@ -92,6 +97,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   }, [ref, game]);
   useEffect(() => { void reload(); }, [game.id]);
   useEffect(() => { void forge.nexusStatus(false).then(setNexus).catch(() => {}); }, []);
+  // Jobs from before this page opened (a FOMOD waiting on its picks, a Nexus page, a change waiting for the game to close).
+  useEffect(() => { watchJobs(); }, []);
   // A job finishing changes what's installed.
   const jobKey = jobs.map((job) => `${job.id}:${job.state}`).join(",");
   useEffect(() => { void reload(); }, [jobKey]);
@@ -106,7 +113,9 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   }, []);
 
   const tabs: ForgeTab[] = rom ? ["installed", "browse", "saves"] : view?.mods.length || view?.bethesda ? ["installed", "browse", "order", "updates", "saves"] : ["installed", "browse", "updates", "saves"];
-  const setTab = (next: ForgeTab) => { useForgePage.setState({ tab: next }); setFocus(0); setSide(null); setPicked(null); };
+  // The tab is kept between games: a ROM opened after a PC game's Load order shows Installed, not an empty Load order.
+  const tab = view ? shownTab(wantedTab, tabs, "installed") : wantedTab;
+  const setTab = (next: ForgeTab) => { useForgePage.setState({ tab: next }); setFocus(0); setSide(null); setPicked(null); setOrder(null); setPlugins(null); };
   const close = () => useForgePage.setState({ game: null });
   const act = async (work: Promise<string[]>, done?: string) => {
     try { const notes = await work; say(notes); if (done && !notes.includes("waiting")) toast(done, "good"); }
@@ -118,11 +127,32 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   // ——— Browse ———
   const runBrowse = useCallback(async (nextQuery: string, nextSource: string | null) => {
     const current = ref ?? await gameRef(game);
+    const run = ++browseRun.current;
     setBrowsing(true);
-    try { setBrowse(await forge.browse(current, nextQuery, nextSource)); }
-    catch (reason) { setBrowse({ items: [], sources: [] }); fail(reason); }
-    finally { setBrowsing(false); }
+    setBrowsePage(1);
+    try {
+      const answer = await forge.browse(current, nextQuery, nextSource);
+      if (run === browseRun.current) { setBrowse(answer); setBrowseMore(answer.items.length > 0); }
+    } catch (reason) { if (run === browseRun.current) { setBrowse({ items: [], sources: [] }); setBrowseMore(false); fail(reason); } }
+    finally { if (run === browseRun.current) setBrowsing(false); }
   }, [ref, game]);
+  // The next page of results, asked for when the focus reaches the last row.
+  const browseNext = useCallback(async () => {
+    if (browsing || !browseMore || !browse) return;
+    const current = ref ?? await gameRef(game);
+    const page = browsePage + 1;
+    const run = browseRun.current;
+    setBrowsing(true);
+    try {
+      const answer = await forge.browse(current, query, source, page);
+      if (run !== browseRun.current) return; // a new search or source took over meanwhile
+      const merged = appendListings(browse.items, answer.items);
+      setBrowse({ items: merged.items, sources: browse.sources });
+      setBrowsePage(page);
+      setBrowseMore(merged.added > 0);
+    } catch { if (run === browseRun.current) setBrowseMore(false); }
+    finally { if (run === browseRun.current) setBrowsing(false); }
+  }, [browsing, browseMore, browse, browsePage, ref, game, query, source]);
   useEffect(() => { if (tab === "browse" && !browse && !browsing) void runBrowse(query, source); }, [tab]);
 
   const install = async (listing: Listing, skipNeeds = false) => {
@@ -175,9 +205,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const movePicked = (direction: -1 | 1) => {
     if (picked === null) return false;
     const target = picked + direction;
-    if (target < 0 || target >= orderList.length) return "edge" as const;
-    const next = [...orderList];
-    [next[picked], next[target]] = [next[target], next[picked]];
+    const next = swapped(orderList, picked, direction);
+    if (!next) return "edge" as const;
     if (view?.bethesda) {
       const base = plugins ?? view.plugins;
       setPlugins(next.map((name) => base.find((plugin) => plugin.name === name)!).filter(Boolean));
@@ -193,7 +222,27 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     else if (order) void act(forge.order(ref, order));
   };
 
-  const busy = popup !== null;
+  // A popup whose subject went away (a reload took the focused mod) closes, so the page never sits under nothing.
+  const popupShows = popup === null ? false
+    : popup === "options" || popup === "remove" ? !!focusedMod
+    : popup === "phone" ? !!ref
+    : popup === "restore" ? !!restoreId
+    : popup === "requirements" ? !!requirements
+    : typeof popup === "object" && "fomod" in popup ? !!popup.fomod.installer
+    : true;
+  useEffect(() => { if (popup !== null && !popupShows) setPopup(null); }, [popup, popupShows]);
+  const busy = popup !== null && popupShows;
+  // Browse: the next page comes once the focus reaches the last row.
+  useEffect(() => { if (tab === "browse" && listings.length && nearEnd(at, count, COLS)) void browseNext(); }, [tab, at, count]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The focused row stays in view in every list: the mods, the clashes, the Browse grid, Load order, Updates, Saves.
+  const listRef = useRef<HTMLDivElement>(null);
+  const clashRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  useScrollFocus(listRef, `${tab}:${at}:${side === null}:${count}`);
+  useScrollFocus(clashRef, `${focusedMod?.id}:${side}`);
+  useScrollFocus(gridRef, `${tab}:${at}:${count}`);
+
   useInput((action) => {
     if (action === "b") {
       if (picked !== null) { setPicked(null); setOrder(null); setPlugins(null); return; }
@@ -206,6 +255,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       return setTab(tabs[index]);
     }
     if (action === "home" || action === "view") return false;
+    // Forge couldn't open this game: A tries again.
+    if (!view && error && tab !== "browse") { if (action === "a") { setError(""); void reload(); return; } if (action !== "up" && action !== "down") return "silent"; }
     // The side card's clash rows (Installed).
     if (side !== null) {
       if (action === "up") return side > 0 ? setSide(side - 1) : "edge";
@@ -215,10 +266,10 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       return "silent";
     }
     if (tab === "browse") {
-      const grid = action === "left" || action === "right";
-      if (action === "up") return at >= COLS ? setFocus(at - COLS) : "edge";
-      if (action === "down") return at + COLS < count ? setFocus(at + COLS) : at < count - 1 && Math.floor(at / COLS) < Math.floor((count - 1) / COLS) ? setFocus(count - 1) : "edge";
-      if (grid) { const next = at + (action === "left" ? -1 : 1); return next >= 0 && next < count ? setFocus(next) : "edge"; }
+      if (action === "up" || action === "down" || action === "left" || action === "right") {
+        const next = gridMove(at, count, COLS, action);
+        return next === "edge" ? "edge" : setFocus(next);
+      }
       if (action === "y") return setPopup({ prompt: "search" });
       if (action === "x") {
         const index = SOURCES.findIndex(([id]) => id === source);
@@ -237,11 +288,15 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       if (action === "menu") return setPopup("key");
       return "silent";
     }
-    if (action === "up") { if (picked !== null) return movePicked(-1); return at > 0 ? setFocus(at - 1) : "edge"; }
-    if (action === "down") { if (picked !== null) return movePicked(1); return at < count - 1 ? setFocus(at + 1) : "edge"; }
+    if (action === "up" || action === "down") {
+      if (picked !== null) return movePicked(action === "up" ? -1 : 1);
+      const next = listMove(at, count, action);
+      return next === "edge" ? "edge" : setFocus(next);
+    }
     if (tab === "installed") {
       if (action === "right" && focusedMod && modClashes.length) return setSide(0);
-      if (action === "y") return setPopup("profiles");
+      if (action === "y") return rom ? "silent" : setPopup("profiles");
+      if (action === "x" && focusedRow?.kind === "job") { void forge.cancel(focusedRow.job.id).then(() => toast(t("Stopped."), "info")); return; }
       if (action === "x" && rom && view?.romPatched && ref) {
         const next = view.romChoice === "original" ? "patched" : "original";
         void forge.romChoice(ref, next).then(() => { toast(next === "patched" ? t("Play patched") : t("Play original"), "good"); void reload(); void refreshOverview(); }, fail);
@@ -261,7 +316,6 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         }
         if (focusedRow?.kind === "emulator") return setPopup("emulator");
       }
-      if (action === "x" && focusedRow?.kind === "job") { void forge.cancel(focusedRow.job.id).then(() => toast(t("Stopped."), "info")); return; }
       return "silent";
     }
     if (tab === "order") {
@@ -296,7 +350,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   }, PRIORITY, active && !busy);
 
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
-  if (tab === "installed") {
+  if (!view && error && tab !== "browse") hints.push(["a", "Try again"], ["b", "Back"]);
+  else if (tab === "installed") {
     if (side !== null) hints.push(["x", "Swap winner"], ["b", "Back"]);
     else {
       if (focusedRow?.kind === "mod") hints.push(["a", "On or off"]);
@@ -365,13 +420,13 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const jobLine = (job: Job) => ({
     queued: t("Waiting its turn"), resolving: t("Finding the file"), "nexus-page": t("Press A, then the page's mod manager download button"),
     downloading: job.total ? t("Downloading · {done} of {total}", { done: sizeText(job.received), total: sizeText(job.total) }) : t("Downloading · {done}", { done: sizeText(job.received) }),
-    unpacking: t("Unpacking"), choosing: t("Waiting for your picks"), placing: t("Placing it"),
+    unpacking: t("Unpacking"), choosing: t("Waiting for your picks · A opens them"), placing: t("Placing it"), waiting: t("Goes in when the game closes"),
   } as Record<string, string>)[job.state] ?? job.state;
 
   const installedBody = <div className="core-forge-split">
-    <div className="core-forge-list">
+    <div className="core-forge-list" ref={listRef}>
       {!view && !error && <div className="core-forge-empty">{t("Opening Forge…")}</div>}
-      {error && <div className="core-forge-empty">{error}</div>}
+      {error && <div className="core-forge-empty">{error}{!view && <span>{t("A tries again.")}</span>}</div>}
       {view && !installedRows.length && <div className="core-forge-empty">{t("No mods yet. Browse has some, or send one from your phone.")}<span>{t("RB for Browse.")}</span></div>}
       {rom && installedRows.some((row) => row.kind === "mod" && row.mod.place === "rom-patch") && <div className="core-forge-sec">{t("ROM patches")}</div>}
       {installedRows.map((row, index) => {
@@ -433,7 +488,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         {focusedMod.warning && <p className="core-forge-note is-warn">{focusedMod.warning}</p>}
         {modClashes.length > 0 && <>
           <div className="core-forge-sec">{t("Clashes")}</div>
-          <div className="core-forge-clashes">{modClashes.slice(0, 40).map((clash, index) => <div key={clash.rel}
+          <div className="core-forge-clashes" ref={clashRef}>{modClashes.map((clash, index) => <div key={clash.rel}
             className={`core-forge-row is-small${side === index ? " is-focused" : ""}`}>
             <span className="core-forge-ell" style={{ flex: 1 }}>{clash.rel.replace(/\//g, "\\")}</span>
             <span className={`core-forge-badge ${clash.winner === focusedMod.id ? "is-good" : "is-grey"}`}>{t("{name} wins", { name: nameOf(clash.winner) })}</span>
@@ -451,7 +506,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       {SOURCES.map(([id, label]) => <span key={label} className={`core-pill core-forge-tab is-small${source === id ? " is-active" : ""}`}>{t(label)}</span>)}
       {browse?.sources.filter((entry) => !entry.ok && entry.note).map((entry) => <span key={entry.id} className="core-forge-meta">{entry.name}: {entry.note}</span>)}
     </div>
-    <div className="core-forge-grid">
+    <div className="core-forge-grid" ref={gridRef}>
       {keyCard && <div className={`core-forge-card-tile is-key${at === 0 ? " is-focused" : ""}`}>
         <span className="core-forge-ico is-big"><Svg size={1.6}>{PHONE}</Svg></span><strong>{t("Add your Nexus Mods key")}</strong>
         <small>{t("Scan with your phone and paste it there. Downloads from Nexus need it.")}</small></div>}
@@ -467,12 +522,13 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
           <small>{t("{n} downloads", { n: listing.downloads.toLocaleString() })}</small>
         </div>;
       })}
-      {browsing && <div className="core-forge-empty">{t("Asking the mod sites…")}</div>}
+      {browsing && <div className="core-forge-empty">{listings.length ? t("Asking for more…") : t("Asking the mod sites…")}</div>}
       {!browsing && browse && !listings.length && <div className="core-forge-empty">{query ? t("Nothing for “{q}”.", { q: query }) : t("No mods found for this game on these sites.")}</div>}
     </div>
   </div>;
 
-  const orderBody = <div className="core-forge-list is-wide">
+  const notReady = !view && <div className="core-forge-empty">{error || t("Opening Forge…")}{error && <span>{t("A tries again.")}</span>}</div>;
+  const orderBody = <div className="core-forge-list is-wide" ref={listRef}>
     <p className="core-forge-note">{view?.bethesda ? t("The plugin list as the game loads it. A picks one up, the D-pad moves it, A drops it. Y sorts with LOOT's masterlist.")
       : t("The mod list is the clash order: a mod lower in the list wins. A picks one up, the D-pad moves it, A drops it.")}</p>
     {orderList.map((id, index) => {
@@ -488,7 +544,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     {!orderList.length && <div className="core-forge-empty">{view?.bethesda ? t("No plugins from Forge's mods yet.") : t("No mods to order yet.")}</div>}
   </div>;
 
-  const updatesBody = <div className="core-forge-list is-wide">
+  const updatesBody = <div className="core-forge-list is-wide" ref={listRef}>
     {updatable.map((entry, index) => <div key={entry.id} className={`core-forge-row${index === at ? " is-focused" : ""}`}>
       <div className="core-forge-row-text"><div className="core-forge-ell">{entry.name}</div><div className="core-forge-meta">{t("{from} → {to} · {source}", { from: entry.version || "?", to: entry.update ?? "", source: sourceName(entry.source) })}</div></div>
       <span className="core-forge-badge is-red">{t("Update")}</span>
@@ -496,7 +552,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     {!updatable.length && <div className="core-forge-empty">{t("Everything's current.")}<span>{t("Forge checks every source when Core starts and every 6 hours. Updates never install by themselves.")}</span></div>}
   </div>;
 
-  const savesBody = <div className="core-forge-list is-wide">
+  const savesBody = <div className="core-forge-list is-wide" ref={listRef}>
     <p className="core-forge-note">{t("Before Forge changes this game's mods, it copies the saves. The newest 10 copies are kept.")}</p>
     {(view?.saves ?? []).map((copy, index) => <div key={copy.id} className={`core-forge-row${index === at ? " is-focused" : ""}`}>
       <div className="core-forge-row-text"><div className="core-forge-ell">{new Date(copy.at * 1000).toLocaleString()}</div>
@@ -513,9 +569,9 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     <div className="core-forge-body">
       {tab === "installed" && installedBody}
       {tab === "browse" && browseBody}
-      {tab === "order" && orderBody}
-      {tab === "updates" && updatesBody}
-      {tab === "saves" && savesBody}
+      {tab === "order" && (notReady || orderBody)}
+      {tab === "updates" && (notReady || updatesBody)}
+      {tab === "saves" && (notReady || savesBody)}
     </div>
     <AnimatePresence>
       {popup === "profiles" && <SettingsPopup key="profiles" label={t("Profiles")} heading={t("Mods profiles")} rows={profileRows} onClose={() => setPopup(null)} />}

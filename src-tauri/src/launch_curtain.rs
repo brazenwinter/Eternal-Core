@@ -1441,11 +1441,13 @@ impl Layer {
                 !layer.set_alpha(255) || SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, POSITION) == 0 {
                 return None;
             }
+            crate::eternal::pip::reassert(); // Core 2.1.0: picture in picture stays above Warp's curtain
             Some(layer)
         }
     }
 
-    fn keep_above(&self, classify: impl Fn(HWND) -> CurtainOrder) {
+    /// Core 2.1.0: says whether the curtain was raised (the picture-in-picture video then goes back above it).
+    fn keep_above(&self, classify: impl Fn(HWND) -> CurtainOrder) -> bool {
         unsafe {
             let hwnd = self.handle as HWND;
             // An unactivated, topmost splash can still move ahead of the curtain.
@@ -1456,7 +1458,9 @@ impl Layer {
             }).skip(1).take(128).map(classify);
             if should_raise(windows_above, topmost(hwnd)) {
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, POSITION);
+                return true;
             }
+            false
         }
     }
 
@@ -2068,7 +2072,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     }
                     crate::log::info(&format!("launch {}: a launch window returned to the front; waiting for the game again", game.id));
                     fullscreen_reveal = None;
-                    if let Some(hwnd) = main_hwnd.filter(|_| launcher_page.is_none()) { layer = Layer::show(hwnd); }
+                    if let Some(hwnd) = main_hwnd.filter(|_| launcher_page.is_none()) {
+                        layer = Layer::show(hwnd);
+                        if layer.is_some() { crate::eternal::warp_launchers::lift_pip(&app); } // Core 2.1.0
+                    }
                     continue;
                 }
                 if at.elapsed() < SETTLE_AFTER_RELEASE {
@@ -2377,16 +2384,28 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             } else if show_cover && !guide_open && !steam_input && configuration.is_none() && fullscreen_reveal.is_none()
                 && launcher_page.is_none() {
                 if let Some(hwnd) = main_hwnd {
-                    let cover = if let Some(surface) = foreground {
+                    // Core 2.1.0: a launcher Warp covers is part of the launch here too, so Warp stays above it (Some(true)),
+                    // unless the player asked to see it (Some(false)). The game's own window sends it back under.
+                    let warp_launcher = crate::eternal::warp_launchers::covering_window(front as isize);
+                    if warp_launcher.is_none() && foreground.is_some_and(|surface| surface.identified) {
+                        crate::eternal::warp_launchers::game_in_front();
+                    }
+                    let cover = if warp_launcher == Some(false) {
+                        false
+                    } else if let Some(surface) = foreground {
                         unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) == surface.monitor }
                     } else {
                         (library_in_front && unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) == MonitorFromWindow(front, MONITOR_DEFAULTTONULL) }) || launch_surface(&target, front, hwnd)
+                            || warp_launcher == Some(true)
                     };
                     if cover {
                         unseen_retail_since = None;
-                        if layer.is_none() { layer = Layer::show(hwnd); }
+                        if layer.is_none() {
+                            layer = Layer::show(hwnd);
+                            if layer.is_some() { crate::eternal::warp_launchers::lift_pip(&app); } // Core 2.1.0
+                        }
                         if let Some(curtain) = layer.as_ref() {
-                            curtain.keep_above(|above| {
+                            let raised = curtain.keep_above(|above| {
                                 if steam && unsafe { IsWindowVisible(above) } != 0 && steam_window(above) {
                                     if passive_steam_window(above) {
                                         CurtainOrder::Cover
@@ -2398,10 +2417,14 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                                     else { CurtainOrder::LeaveAbove }
                                 } else if above == front || launch_surface(&target, above, hwnd) {
                                     CurtainOrder::Cover
+                                } else if let Some(keep) = crate::eternal::warp_launchers::covering_window(above as isize) {
+                                    // Core 2.1.0: a covered launcher's topmost window (Rockstar's banner) stays under Warp.
+                                    if keep { CurtainOrder::Cover } else { CurtainOrder::LeaveAbove }
                                 } else {
                                     CurtainOrder::Unrelated
                                 }
                             });
+                            if raised { crate::eternal::warp_launchers::lift_pip(&app); } // Core 2.1.0
                         }
                     } else if layer.is_some() && !front.is_null() && !hold_unseen_retail(&mut unseen_retail_since, now,
                         || unseen_retail_front(&target, front, hwnd)) {
@@ -2524,7 +2547,8 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 && (!surface.fullscreen && !xenia || expected_exit_surface.as_ref()
                     .is_none_or(|expected| matches_emulator_exit_surface(expected, *surface))));
             let client_busy = configuration.is_some() || transferring || steam_input
-                || matches!(prompt, Mode::Covered(_) | Mode::Native(_));
+                || matches!(prompt, Mode::Covered(_) | Mode::Native(_))
+                || crate::eternal::warp_launchers::busy(); // Core 2.1.0: a launcher under Warp is a launcher page
             if let Some(audio) = duck.as_mut() {
                 if let Some(surface) = game_surface.filter(|s| s.identified && s.birth >= guard.started_at) {
                     audio_source = Some((surface.game, surface.birth));
@@ -2643,7 +2667,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             }
             let Some(sound_until) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
                 .filter(|r| r.serial == serial).map(|r| r.sound_until) else { return; };
-            if ready_to_reveal(now, stable_duration, hold, show_cover, guard.minimum_until, sound_until) {
+            // Core 2.1.0: under Warp the game is shown only once it has drawn (eternal/first_frame.rs), never its blank window.
+            if ready_to_reveal(now, stable_duration, hold, show_cover, guard.minimum_until, sound_until)
+                && (!show_cover || target.emulator || !surface.identified
+                    || crate::eternal::first_frame::painted(surface.hwnd as isize, surface.game)) {
                 if !foreground_confirmed(surface) {
                     activate(surface);
                     // Windows can keep a ready renderer behind Aster even after repeated requests.

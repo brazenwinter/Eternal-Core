@@ -45,23 +45,37 @@
 .core-ctl-sheet { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(0 0 0 / .72); }
 .core-ctl-sheet .core-ctl-list { width: 28rem; }
 
-/* ——— The Control Center widget: double width ——— */
-.cc-widgets .cc-widget.cc-widget-control { grid-column: span 2; }
-.core-ctl-widget { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.core-ctl-widget-head { display: flex; align-items: center; gap: .75rem; min-width: 0; }
-.core-ctl-widget-name { font-size: 1.375rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-ctl-battery { color: #4fd58b; font-weight: 700; font-size: 1.0625rem; }
-.core-ctl-widget-art { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
-.core-ctl-widget-art > svg { max-width: 92%; max-height: 100%; width: auto; height: auto; }
-.core-ctl-widget-callout { position: absolute; right: 1rem; bottom: 1.25rem; min-width: 14rem; padding: .75rem 1rem; border-radius: 1.125rem; background: #141416;
-  border: 1px solid rgb(224 49 74 / .6); box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .7); }
-.core-ctl-widget-callout.is-soft { border-color: rgb(244 244 241 / .16); color: rgb(244 244 241 / .72); font-weight: 600; }
-.core-ctl-callout-main { font-size: 1.25rem; font-weight: 700; margin-top: .125rem; }
-.core-ctl-widget-list { position: absolute; top: 0; right: 0; width: 16rem; z-index: 2; }
-.core-ctl-widget-list .core-ctl-list { max-height: 100%; }
-.core-ctl-dots { display: flex; justify-content: center; gap: .5rem; padding-top: .5rem; }
+/* ——— The Control Center widget: one cell (2.1.0, board T20Control). The drawing on the left, what it does on the right;
+   Start's extended view (controlCenter/extended.tsx) shows the same, larger. ——— */
+.core-ctl-widget { position: relative; display: flex; flex-direction: column; gap: .5rem; height: 100%; min-height: 0; }
+.core-ctl-widget-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 1rem; align-items: center; }
+.core-ctl-widget-art { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; }
+.core-ctl-widget-art > svg { width: 100%; height: auto; max-height: 100%; }
+.core-ctl-widget-info { position: relative; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: .3125rem; }
+.core-ctl-widget-head { display: flex; align-items: center; gap: .5rem; min-width: 0; margin-bottom: .375rem; }
+.core-ctl-widget-name { min-width: 0; font-size: 1.125rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-ctl-battery { color: #4fd58b; font-weight: 700; font-size: .9375rem; }
+.core-ctl-widget-profile { font-size: 1.3125rem; font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.core-ctl-widget-line { font-size: .9375rem; font-weight: 600; line-height: 1.35; color: rgb(244 244 241 / .78); }
+.core-ctl-widget-changes { line-height: 1.35; }
+.core-ctl-widget-callout { padding: .75rem .875rem; border-radius: 1rem; background: #141416; border: 1px solid rgb(224 49 74 / .6); }
+.core-ctl-widget-callout.is-soft { border-color: rgb(244 244 241 / .16); color: rgb(244 244 241 / .72); font-weight: 600; line-height: 1.35; }
+.core-ctl-callout-main { font-size: 1.125rem; font-weight: 700; margin-top: .125rem; }
+.core-ctl-widget-list { position: absolute; inset: 0; z-index: 2; }
+.core-ctl-widget-list .core-ctl-list { max-height: 100%; box-sizing: border-box; }
+.core-ctl-widget-foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 2.125rem; }
+.core-ctl-pill.is-live { background: rgb(79 213 139 / .16); color: #7BE0A0; box-shadow: none; }
+.core-ctl-dots { display: flex; justify-content: center; gap: .5rem; }
 .core-ctl-dots > span { width: .375rem; height: .375rem; border-radius: .1875rem; background: rgb(244 244 241 / .3); transition: width .2s ease, background-color .2s ease; }
 .core-ctl-dots > span.is-on { width: 1.375rem; background: #E0314A; }
+.core-ctl-widget-empty { display: grid; place-content: center; text-align: center; gap: .375rem; height: 100%; }
+.core-ctl-widget-empty > p { margin: 0; font-size: 1.125rem; font-weight: 650; }
+.core-ctl-widget-empty > span { color: rgb(244 244 241 / .56); font-weight: 600; }
+/* Start's extended view: the drawing takes the room it now has. */
+.core-cc-extended-preview .core-ctl-widget-body { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 2rem; }
+.core-cc-extended-preview .core-ctl-widget-profile { font-size: 1.75rem; }
+.core-cc-extended-preview .core-ctl-widget-line { font-size: 1.0625rem; }
 
 /* ——— The full page (remap) ——— */
 .core-ctl-page { position: absolute; inset: 0; z-index: 20; background: #000; color: #f4f4f1; overflow: hidden; }

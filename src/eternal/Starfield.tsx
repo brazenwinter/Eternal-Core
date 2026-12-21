@@ -3,8 +3,6 @@
 // (19 Dec 2026), with one drawing loop only, Aster's real game and video state, and Core settings.
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { idleFor } from "../input";
-import { useStore } from "../store";
 import { useCinemaPlayerOpen } from "../cinemaState";
 import { useEternal } from "./settings";
 import { useAnimationsHeld, useReportVideo } from "./shell/hold";
@@ -30,10 +28,10 @@ const LAYER_RADIUS = [1.0, 1.4, 1.9] as const;
 const LAYER_ALPHA: readonly (readonly [number, number])[] = [[0.25, 0.45], [0.45, 0.7], [0.8, 1]];
 // About 30 frames a second: at 28 px a second the near stars would visibly step at 10.
 const FRAME_INTERVAL_MS = 33;
-// 2.0.0 (the 1.4.0 tour, "the animation cost is noticeable"): about 8 frames a second when nothing has moved for 30 s and
-// under the Control Center, where the drift is barely seen.
+// 2.0.0 slowed the field to about 8 frames a second when idle and under the Control Center; 2.1.0 (Vonn's 2.0.0 tour,
+// "snow back to 1.4") draws every frame again, since Canon Events' snow stuttered against the stepping stars. Only a
+// field fully covered by a page's own field rests (useStarStack below). The `slow` prop stays for any caller that wants it.
 const SLOW_FRAME_INTERVAL_MS = 125;
-const IDLE_SLOW_MS = 30_000;
 
 const CRIMSON = ["138, 33, 47", "192, 44, 65"] as const;
 
@@ -252,16 +250,6 @@ export function Starfield({ enabled = true, density = "sparse", paused = false, 
 const useStarStack = create<{ ids: number[] }>(() => ({ ids: [] }));
 let nextStarId = 0;
 
-/** Nothing pressed or moved for 30 s, checked every few seconds. */
-function useIdleSlow() {
-  const [idle, setIdle] = useState(false);
-  useEffect(() => {
-    const timer = window.setInterval(() => setIdle(idleFor() > IDLE_SLOW_MS), 3000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return idle;
-}
-
 export function CoreStarfield() {
   const enabled = useEternal("starfield");
   const density = useEternal("starfieldDensity");
@@ -274,10 +262,8 @@ export function CoreStarfield() {
     return () => useStarStack.setState((state) => ({ ids: state.ids.filter((entry) => entry !== id) }));
   }, [id]);
   const covered = useStarStack((state) => state.ids.length > 0 && state.ids[state.ids.length - 1] !== id);
-  const underControlCenter = useStore((state) => state.overlay === "menu");
-  const idle = useIdleSlow();
   return <>
-    <Starfield enabled={enabled} density={density} paused={held || covered} slow={idle || underControlCenter} backdrop={oled ? "#000000" : "#0b0b0c"} />
+    <Starfield enabled={enabled} density={density} paused={held || covered} backdrop={oled ? "#000000" : "#0b0b0c"} />
     <CanonSky />{/* 1.4.0: Canon Events' snow over the stars (motion/canon.tsx) */}
   </>;
 }

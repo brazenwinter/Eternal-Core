@@ -87,7 +87,7 @@ async fn run(app: AppHandle) {
     loop {
         let options = options();
         if !options.on { hide(&app); break; }
-        let front = game_in_front();
+        let front = game_in_front(&app);
         let status = crate::eternal::presentmon::status();
         let reading = if status.ready { crate::eternal::presentmon::reading() } else { None };
         if let Some(reading) = &reading { history.push(reading.frame_ms); }
@@ -108,7 +108,8 @@ async fn run(app: AppHandle) {
                     vram_used: vram.used, vram_total: vram.total,
                     history: history.clone(),
                     lossless: options.lossless.clone(), opti: options.opti.clone(),
-                    fps_note: if status.ready { None } else if status.approved { Some("FPS reader didn't start".into()) } else { Some("FPS needs a one-time approval".into()) },
+                    // 2.1.0 (Vonn's 2.0.0 tour): the approval note is the widget's business, never over a game.
+                    fps_note: None,
                     scale: 1.0,
                 };
                 show(&app, hwnd, &options.level, &options.position, frame);
@@ -120,20 +121,34 @@ async fn run(app: AppHandle) {
 }
 
 /// The window in front, when it's a game's (not Core's, not the desktop's).
+///
+/// 2.1.0 (Vonn's 2.0.0 tour: the FPS pill came up over Rockstar's launcher during Warp, and over Stremio): only a
+/// game Core launched, never an app, never a launcher or helper of the launch (Rockstar's, EA's, an anti-cheat
+/// starter), never while Warp still covers the launch, and only once that game's own window is drawing (its
+/// PresentMon frames when the capture runs, otherwise its window is the one Warp handed over). A window that merely
+/// presents frames (a video player) no longer counts.
 #[cfg(windows)]
-fn game_in_front() -> Option<isize> {
+fn game_in_front(app: &AppHandle) -> Option<isize> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_null() { return None; }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-    if pid == 0 || pid == std::process::id() { return None; }
-    let presenting = crate::eternal::presentmon::status().ready
-        && crate::eternal::presentmon::reading().is_some_and(|reading| reading.pid == pid);
-    (presenting || crate::launcher::window_game_id(pid).is_some()).then_some(hwnd as isize)
+    if pid == 0 || pid == std::process::id() || crate::eternal::resume::parked_pid(pid) { return None; } // 2.1.0: not over a suspended game
+    if crate::launch_curtain::covering_main() { return None; }
+    let id = crate::launcher::window_game_id(pid)?;
+    let exe = crate::launcher::exe_of(pid)?;
+    let file = crate::launcher::file_name(&exe).to_ascii_lowercase();
+    if crate::launch_curtain::auxiliary(&file) || crate::launch_curtain::launcher_image(&exe)
+        || crate::eternal::warp_launchers::known(std::path::Path::new(&exe)).is_some() { return None; }
+    let is_app = app.state::<crate::store::AppState>().cache.lock().map(|cache| cache.library.iter()
+        .any(|game| game.id == id && game.is_app())).unwrap_or(true);
+    if is_app { return None; }
+    if crate::eternal::presentmon::status().running && !crate::eternal::presentmon::presenting(pid) { return None; }
+    Some(hwnd as isize)
 }
 #[cfg(not(windows))]
-fn game_in_front() -> Option<isize> { None }
+fn game_in_front(_app: &AppHandle) -> Option<isize> { None }
 
 #[cfg(windows)]
 fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: Frame) {

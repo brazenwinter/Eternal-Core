@@ -24,6 +24,7 @@ import type { StoreUpdate, UpdateSource } from "./storeUpdates";
 import { steamHandoff, steamHandoffNotice } from "./eternal/devices/steamHandoff"; // Core: Steam updates hand-off
 import { coreSteamCancel, coreSteamInstall } from "./eternal/devices/steamInstall"; // Core: Steam downloads out of sight
 import { saveBeforeClose } from "./eternal/game/closing"; // Core: save before closing an emulator
+import { isParked, updateHold } from "./eternal/resume/parked"; // Core 2.1.0: Quick Resume (a leaf, no imports)
 
 export type View = import("./types").BuiltinTab | `custom:${string}`;
 export type Overlay = "menu" | "search" | null;
@@ -255,7 +256,7 @@ export const hasEmulatedGames = (s: { games: Game[] }) => s.games.some((g) => !!
 export const isGame = (g: Game) => g.kind !== "app";
 
 /** What's running, leaving out apps: Spotify being open says nothing about where the player is. */
-export const gamesRunning = (s: { running: Running[]; games: Game[] }) => s.running.filter((r) => !s.games.some((g) => g.id === r.id && (!isGame(g) || isTool(g)))); // Core: tools aren't games (src/eternal/utilities.ts)
+export const gamesRunning = (s: { running: Running[]; games: Game[] }) => s.running.filter((r) => !s.games.some((g) => g.id === r.id && (!isGame(g) || isTool(g))) && !isParked(r.id)); // Core: tools aren't games (src/eternal/utilities.ts); 2.1.0: a suspended game is parked, not playing (eternal/resume/parked.ts)
 
 // A launch reserves time before the first IPC. Keep the reservation until the
 // last game exits, including when the player opens the Center or uses Alt+Tab.
@@ -871,6 +872,7 @@ export async function checkForUpdateNow() {
 
 export async function installUpdate() {
   if (gamesRunning(get()).length) return toast(t("Close the game first, then update"), "warn");
+  { const held = updateHold(); if (held) return toast(held, "warn"); } // Core 2.1.0: suspended games are named first
   const version = get().update ?? "";
   set({ updateOffer: null, updating: { version, downloaded: 0, total: null, restartIn: null } });
   const patch = (p: Partial<Updating>) => set((s) => ({ updating: s.updating && { ...s.updating, ...p } }));

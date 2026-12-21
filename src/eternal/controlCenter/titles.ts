@@ -3,7 +3,8 @@
 // ControlCenterWidgets.tsx and Settings.tsx; the names are read each time, so Aster mode switches them at once.
 import { coreMarksOn } from "../shell/marks";
 
-const RENAMED: Record<string, string> = { music: "Player" };
+// Core 2.1.0: "Your game" is the game slot, Now Playing while a game runs and Quick Resume otherwise (slot.tsx).
+const RENAMED: Record<string, string> = { music: "Player", activity: "Now Playing" };
 
 export function withCoreTitles<T extends Record<string, string>>(titles: T): T {
   for (const [id, name] of Object.entries(RENAMED)) {
@@ -12,4 +13,10 @@ export function withCoreTitles<T extends Record<string, string>>(titles: T): T {
     Object.defineProperty(titles, id, { enumerable: true, configurable: true, get: () => coreMarksOn() ? name : aster });
   }
   return titles;
+}
+
+/** Core 2.1.0: the game slot's title on its card (QuickMenu.tsx): Now Playing while a game runs, Quick Resume otherwise. */
+export function coreActivityTitle(running: boolean, aster: string): string {
+  if (!coreMarksOn()) return aster;
+  return running ? "Now Playing" : "Quick Resume";
 }

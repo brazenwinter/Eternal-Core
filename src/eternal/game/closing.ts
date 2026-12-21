@@ -8,11 +8,14 @@ import { notify } from "../../notifications";
 import { gameById } from "../../store";
 import { isEmulatedGame } from "../../views/libraryView";
 import { gamePref } from "./prefs";
+import { isParked } from "../resume/parked";
 
 const SAVED = ["Saved your place in {name} before closing.", "{name}: a save state first, then off it goes.", "Your progress in {name} is in a save state."];
 let line = 0;
 
 export async function saveBeforeClose(id: string): Promise<void> {
+  // Core 2.1.0: a suspended game is let go first, so it hears the save and the close (resume/api.ts, resume.rs).
+  if (isTauri && isParked(id)) await import("@tauri-apps/api/core").then(({ invoke }) => invoke("plugin:eternal|resume_release", { id })).catch(() => {});
   const game = gameById(id);
   if (!isTauri || !game || !isEmulatedGame(game) || !gamePref("saveBeforeClose")) return;
   try {

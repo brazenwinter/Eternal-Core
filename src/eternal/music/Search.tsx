@@ -1,7 +1,8 @@
-// Music › Search (Core 1.4.0, T14MusicSearch): pure black, a dark-glass search box, recent searches as chips,
-// Browse categories and soundtracks from your games, so music starts with the D-pad. Y opens the keyboard,
-// X asks by voice (voice.ts), Menu removes a recent search. Results: on this PC, then YouTube Music's artists,
-// songs, albums and playlists, then podcasts.
+// Music › Search (Core 2.1.0, T20Music; YouTube Music's Search, as a full tab): the big search bar, your recent searches
+// with their art, the words you searched as history rows, Explore (New releases, Charts, Moods and genres, Podcasts),
+// the moods themselves and soundtracks from your games, so music starts with the D-pad. A on the bar or Y opens the
+// keyboard, X asks by voice (voice.ts), Menu removes a recent search. Results: on this PC, then YouTube Music's
+// artists, songs, albums and playlists, then podcasts. (1.4.0 drew it as a pure black page; 2.0.0 put it on Y only.)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AsterSearchField } from "../../components/AsterSearchField";
 import { InlineKeyboard } from "../../components/InlineKeyboard";
@@ -10,9 +11,9 @@ import { Layer, useInput } from "../../input";
 import { useStore } from "../../store";
 import { youtubeMusicBrowse } from "../../youtubeMusic";
 import { fromYouTube, playEntry, refOf, searchLocal, type MusicEntry } from "./catalog";
-import { CategoryIcon, ClockIcon, MicIcon, SearchIcon } from "./icons";
+import { ArrowUpLeftIcon, CategoryIcon, ChartIcon, ClockIcon, DiscIcon, MicIcon, PodcastIcon, SearchIcon, SmileIcon } from "./icons";
 import { searchPodcasts } from "./podcastPlayer";
-import { forgetSearch, rememberSearch, useMusicMemory, type PodcastShow } from "./state";
+import { forgetSearch, forgetSearchPick, rememberSearch, rememberSearchPick, useMusicMemory, type MusicRef, type PodcastShow } from "./state";
 import { Empty, Section, SongRow, Tile, useFocusProps, useMusicFocus } from "./ui";
 import { askVoice } from "./voice";
 
@@ -29,8 +30,9 @@ export const CATEGORIES = [
 
 type Results = { query: string; local: MusicEntry[]; youtube: MusicEntry[]; podcasts: PodcastShow[]; loading: boolean; playlistsFirst: boolean };
 
-export function MusicSearch({ active, openShow, exit }: { active: boolean; openShow: (show: PodcastShow) => void; exit: () => void }) {
+export function MusicSearch({ active, openShow, exit, podcasts }: { active: boolean; openShow: (show: PodcastShow) => void; exit: () => void; podcasts: () => void }) {
   const searches = useMusicMemory((state) => state.searches);
+  const picks = useMusicMemory((state) => state.searchPicks);
   const games = useStore((state) => state.games);
   const { focused, focus } = useMusicFocus();
   const [draft, setDraft] = useState("");
@@ -68,6 +70,7 @@ export function MusicSearch({ active, openShow, exit }: { active: boolean; openS
     if (action === "y") { setKeyboard(true); return; }
     if (action === "x") { askVoice("music", (text) => run(text)); return; }
     if (action === "menu" && focused.startsWith("recent:")) { forgetSearch(focused.slice(7)); focus(""); return; }
+    if (action === "menu" && focused.startsWith("pick:")) { forgetSearchPick(focused.slice(5)); focus(""); return; }
     if (action === "b") {
       if (results) { request.current++; setResults(null); setDraft(""); focus(""); return; }
       exit();
@@ -75,6 +78,9 @@ export function MusicSearch({ active, openShow, exit }: { active: boolean; openS
     }
     return false;
   }, Layer.view + 2, active && !keyboard);
+
+  /** Plays a result and keeps it for Recent searches. */
+  const open = (entry: MusicEntry, list?: MusicEntry[]) => { rememberSearchPick(refOf(entry)); void playEntry(entry, list); };
 
   const groups = results && [
     { id: "pc", title: "On this PC", entries: results.local },
@@ -89,18 +95,30 @@ export function MusicSearch({ active, openShow, exit }: { active: boolean; openS
       <AsterSearchField ref={field} focused={focused === "search:field"} data-cm="search:field" tabIndex={-1}
         aria-label={t("Search music")} placeholder={t("Songs, albums, artists, podcasts")} value={draft}
         onChange={(event) => setDraft(event.target.value)} onClick={() => setKeyboard(true)} submit={() => run(draft)} submitLabel={t("Search")} />
-      <span className="cm-input-scope">{t("YouTube Music and this PC")}</span>
-      <KeyChip id="search:keyboard" label={t("Keyboard")} glyph="Y" onPress={() => setKeyboard(true)} />
-      <KeyChip id="search:voice" label={t("Voice")} glyph="X" icon={<MicIcon size={20} />} onPress={() => askVoice("music", (text) => run(text))} />
+      <KeyChip id="search:voice" label={t("Voice")} glyph="X" icon={<MicIcon size={22} />} onPress={() => askVoice("music", (text) => run(text))} />
     </div>
 
     {!results && <>
-      {searches.length > 0 && <Section title={t("Recent searches")} note={t("A searches again · Menu removes one")}>
-        <div className="cm-chips cinema-rail">
-          {searches.map((query) => <Chip key={query} id={`recent:${query}`} onPress={() => run(query)}><ClockIcon size={18} />{query}</Chip>)}
+      {picks.length > 0 && <Section title={t("Recent searches")} note={t("Menu removes one")}>
+        <div className="cm-rail cinema-rail">
+          {picks.map((ref: MusicRef) => <Tile key={ref.key} id={`pick:${ref.key}`} title={ref.title} subtitle={ref.subtitle} art={ref.art}
+            round={ref.kind === "artist"} onPress={() => { rememberSearchPick(ref); void playEntry(ref); }} pin={ref} />)}
         </div>
       </Section>}
-      <Section title={t("Browse categories")} note={t("A opens playlists and stations")}>
+      {searches.length > 0 && <Section title={picks.length ? t("Searched lately") : t("Recent searches")} note={picks.length ? undefined : t("Menu removes one")}>
+        <div className="cm-history">
+          {searches.slice(0, 8).map((query) => <History key={query} id={`recent:${query}`} onPress={() => run(query)}>{query}</History>)}
+        </div>
+      </Section>}
+      <Section title={t("Explore")}>
+        <div className="cm-explore">
+          <Explore id="explore:new" icon={<DiscIcon size={30} />} label={t("New releases")} onPress={() => run("new releases", t("New releases"), true)} />
+          <Explore id="explore:charts" icon={<ChartIcon size={30} />} label={t("Charts")} onPress={() => run("top songs charts", t("Charts"), true)} />
+          <Explore id="explore:moods" icon={<SmileIcon size={30} />} label={t("Moods and genres")} onPress={() => focus("cat:chill")} />
+          <Explore id="explore:podcasts" icon={<PodcastIcon size={30} />} label={t("Podcasts")} onPress={podcasts} />
+        </div>
+      </Section>
+      <Section title={t("Moods and genres")} note={t("A opens playlists and stations")}>
         <div className="cm-cats cinema-rail">
           {CATEGORIES.map((category) => <Category key={category.id} id={`cat:${category.id}`} icon={category.id} label={t(category.label)}
             tint={category.tint} onPress={() => run(category.query, t(category.label), true)} />)}
@@ -120,13 +138,13 @@ export function MusicSearch({ active, openShow, exit }: { active: boolean; openS
         ? <Section key={group.id} title={t(group.title)}><div className="cm-list">
             {group.entries.slice(0, group.id === "pc" ? 10 : 8).map((entry) => entry.kind === "song"
               ? <SongRow key={entry.key} id={`r:${entry.key}`} title={entry.title} subtitle={entry.subtitle} art={entry.art} source={group.id === "pc" ? "pc" : undefined}
-                  duration={entry.duration} onPress={() => void playEntry(entry, group.entries)} pin={refOf(entry)} />
+                  duration={entry.duration} onPress={() => open(entry, group.entries)} pin={refOf(entry)} />
               : <SongRow key={entry.key} id={`r:${entry.key}`} title={entry.title} subtitle={entry.subtitle} art={entry.art} source="pc"
-                  onPress={() => void playEntry(entry)} pin={refOf(entry)} />)}
+                  onPress={() => open(entry)} pin={refOf(entry)} />)}
           </div></Section>
         : <Section key={group.id} title={t(group.title)}><div className="cm-rail cinema-rail">
             {group.entries.slice(0, 12).map((entry) => <Tile key={entry.key} id={`r:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
-              art={entry.art} round={entry.kind === "artist"} onPress={() => void playEntry(entry)} pin={refOf(entry)} />)}
+              art={entry.art} round={entry.kind === "artist"} onPress={() => open(entry)} pin={refOf(entry)} />)}
           </div></Section>)}
       {results.podcasts.length > 0 && <Section title={t("Podcasts")}><div className="cm-rail cinema-rail">
         {results.podcasts.map((show) => <Tile key={show.feed} id={`pod:${show.feed}`} title={show.title} subtitle={show.author ?? undefined}
@@ -145,9 +163,22 @@ function KeyChip({ id, label, glyph, icon, onPress }: { id: string; label: strin
   return <button type="button" {...props} onClick={onPress}>{icon}<span className="cm-key" aria-hidden="true">{glyph}</span>{label}</button>;
 }
 
-function Chip({ id, children, onPress }: { id: string; children: React.ReactNode; onPress: () => void }) {
-  const props = useFocusProps(id, "cm-chip");
-  return <button type="button" {...props} onClick={onPress}>{children}<span className="cm-focus-line" aria-hidden="true" /></button>;
+/** A history row: the words you searched, a clock before them and the arrow that puts them back in the bar. */
+function History({ id, children, onPress }: { id: string; children: React.ReactNode; onPress: () => void }) {
+  const props = useFocusProps(id, "cm-history-row");
+  return <button type="button" {...props} onClick={onPress}>
+    <span className="cm-history-icon"><ClockIcon size={24} /></span><span className="cm-ell">{children}</span>
+    <span className="cm-history-go"><ArrowUpLeftIcon size={22} /></span>
+    <span className="cm-focus-line" aria-hidden="true" />
+  </button>;
+}
+
+function Explore({ id, icon, label, onPress }: { id: string; icon: React.ReactNode; label: string; onPress: () => void }) {
+  const props = useFocusProps(id, "cm-explore-tile");
+  return <button type="button" {...props} onClick={onPress}>
+    <span className="cm-explore-icon">{icon}</span><span className="cm-explore-label">{label}</span>
+    <span className="cm-focus-line" aria-hidden="true" />
+  </button>;
 }
 
 function Category({ id, icon, label, tint, onPress }: { id: string; icon: string; label: string; tint: readonly [string, string]; onPress: () => void }) {

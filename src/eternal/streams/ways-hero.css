@@ -1,0 +1,38 @@
+/* Core 2.1.0: Ways to watch led by the picture (WaysHero.tsx), from board T20Stremio at 1920x1080 (1rem = 16px). */
+.core-ways-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 30rem); gap: 2.5rem; align-items: start; margin-top: 1rem; }
+.core-ways-picture { position: relative; aspect-ratio: 16 / 9; border-radius: 1.375rem; overflow: hidden; background: #101319; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6); }
+.core-ways-still, .core-ways-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-ways-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(0deg, rgb(0 0 0 / .88) 4%, rgb(0 0 0 / .45) 38%, transparent 62%), linear-gradient(90deg, rgb(0 0 0 / .45), transparent 55%);
+}
+.core-ways-lead { position: absolute; left: 2.75rem; right: 2.75rem; bottom: 2.75rem; display: flex; align-items: center; gap: 1.375rem; flex-wrap: wrap; }
+.core-ways-play {
+  position: relative; display: inline-flex; align-items: center; gap: .75rem; height: 4.5rem; padding: 0 2.25rem; border: 0; border-radius: 1.125rem;
+  background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.5rem; font-weight: 750;
+  transition: box-shadow var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out);
+}
+.core-ways-play svg { width: 1.625rem; height: 1.625rem; }
+.core-ways-play.is-focused, .core-ways-play:focus-visible { outline: none; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-ways-play:disabled { opacity: .55; }
+.core-ways-line {
+  position: absolute; left: 50%; bottom: -.875rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem); height: 3px;
+  border-radius: 999px; background: var(--core-focus-line, #fff);
+}
+.core-ways-plain { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .78); }
+.core-ways-others h3 { margin: .25rem 0 0; font-size: 1.375rem; font-weight: 700; }
+.core-ways-list { display: grid; gap: .5rem; margin-top: .875rem; }
+.core-ways-other {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; align-items: center; height: 4rem; padding: 0 .625rem 0 1.25rem;
+  border: 0; border-radius: .875rem; background: rgb(244 244 241 / .055); color: var(--ui-ink-1, #f4f4f1); font: inherit; text-align: left;
+  transition: box-shadow var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out), background var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out);
+}
+.core-ways-other.is-focused, .core-ways-other:focus-visible { outline: none; background: #1b1b1e; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-ways-other:disabled { opacity: .5; }
+.core-ways-other.is-more { grid-template-columns: 1fr; height: 3.25rem; background: transparent; }
+.core-ways-other-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.25rem; }
+.core-ways-other-label strong { font-weight: 700; }
+.core-ways-other-label span { font-weight: 600; color: var(--ui-ink-2, rgb(244 244 241 / .72)); }
+.core-ways-other.is-more .core-ways-other-label { font-size: 1rem; font-weight: 600; color: var(--ui-ink-3, rgb(244 244 241 / .52)); }
+.core-ways-other-play { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: rgb(244 244 241 / .08); }
+.core-ways-other-play svg { width: 1.125rem; height: 1.125rem; }

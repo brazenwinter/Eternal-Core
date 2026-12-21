@@ -10,8 +10,10 @@ const DAY = 86_400;
 /** "A while": not played these 30 days (or never). */
 const A_WHILE = 30 * DAY;
 const PICKED_KEY = "core.jarvis.surprise.v1";
-/** The last few surprises don't come back straight away. */
-const PICKED_MEMORY = 5;
+/** 2.1.0 (Vonn's 2.0.0 tour): Surprise me remembers half the installed games (at least two), and the last two picks
+ *  never come straight back, whatever the pool. */
+const pickedMemory = (installed: number) => Math.max(2, Math.floor(installed / 2));
+const NEVER_AGAIN = 2;
 /** Something short: a main story under this many hours (HowLongToBeat, when known). */
 const SHORT_HOURS = 10;
 
@@ -29,14 +31,19 @@ function picked(): string[] {
  *  With none of those, installed games not played this week; then any installed game. */
 export function surprisePool(games: Game[]): Game[] {
   const installed = installedGames(games);
-  const recent = new Set(picked());
+  const history = picked();
+  const recent = new Set(history.slice(-pickedMemory(installed.length)));
+  const last = new Set(history.slice(-NEVER_AGAIN));
+  const fresh = (list: Game[]) => list.filter((game) => !last.has(game.id));
   const idle = (limit: number) => installed.filter((game) => !game.lastPlayed || now() - game.lastPlayed > limit);
   const first = idle(A_WHILE).filter((game) => !recent.has(game.id));
   if (first.length) return first;
-  const second = idle(A_WHILE);
+  const second = fresh(idle(A_WHILE));
   if (second.length) return second;
-  const third = idle(7 * DAY);
-  return third.length ? third : installed;
+  const third = fresh(idle(7 * DAY));
+  if (third.length) return third;
+  const any = fresh(installed);
+  return any.length ? any : installed;
 }
 
 const random = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
@@ -47,7 +54,7 @@ export function surprisePick(games: Game[], not?: string): Game | null {
   const choices = pool.length > 1 && not ? pool.filter((game) => game.id !== not) : pool;
   const game = choices.length ? random(choices) : null;
   if (game) {
-    try { localStorage.setItem(PICKED_KEY, JSON.stringify([...picked().filter((id) => id !== game.id), game.id].slice(-PICKED_MEMORY))); } catch { /* full */ }
+    try { localStorage.setItem(PICKED_KEY, JSON.stringify([...picked().filter((id) => id !== game.id), game.id].slice(-pickedMemory(installedGames(games).length)))); } catch { /* full */ }
   }
   return game;
 }

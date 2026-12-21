@@ -1,3 +1,5 @@
+// Core 2.1.0 (T20Music): Continue listening as three cards, New episodes beside Your shows, then Episodes for later;
+// the episode playing is in the Music tab's player bar.
 // Music › Podcasts (Core 1.4.0, T13MusicLibrary): shows you follow, Continue listening, new episodes with New,
 // Played and time-left marks, and the playback speed. A show opens its page (Follow, every episode). Shows are
 // found through Search (Y). X marks an episode played or not.
@@ -8,13 +10,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useServiceLinks } from "../../serviceLinks";
 import { youtubeMusicOpen } from "../../youtubeMusic";
 import { loadYouTubePodcasts, useYouTubePodcasts, youTubeShow, type YtmEpisode, type YtmShowPage } from "./ytm";
-import { MusicTransportIcon } from "../../components/MusicTransportIcon";
 import { t } from "../../i18n";
 import { toast } from "../../store";
 import { CheckIcon, GaugeIcon } from "./icons";
-import { jumpPodcast, length, playEpisode, podcastFeed, timeLeft, togglePodcast, usePodcastPlayer, type PodcastEpisode, type PodcastFeed } from "./podcastPlayer";
+import { length, playEpisode, podcastFeed, timeLeft, usePodcastPlayer, type PodcastEpisode, type PodcastFeed } from "./podcastPlayer";
 import { markPlayed, nextSpeed, toggleFollow, useMusicMemory, type PodcastShow } from "./state";
-import { Art, Empty, Pill, Section, SongRow, Tile, useFocusProps } from "./ui";
+import { Art, calmLine, Empty, Pill, Section, SongRow, Tile, useFocusProps } from "./ui";
 
 type Listed = PodcastEpisode & { show: PodcastShow };
 const DAY = 86_400_000;
@@ -56,50 +57,83 @@ export function MusicPodcasts({ active, openShow, setOpenShow }: { active: boole
   const shows = useMusicMemory((state) => state.shows);
   const speed = useMusicMemory((state) => state.speed);
   const progress = useMusicMemory((state) => state.progress);
+  const playedMarks = useMusicMemory((state) => state.played);
   const episodes = useFollowedEpisodes(shows, active && !openShow);
-  const listening = Object.entries(progress).sort((a, b) => b[1].at - a[1].at).slice(0, 3);
   const linked = useServiceLinks((links) => links.youtubeMusic);
   const ytm = useYouTubePodcasts();
+  const nowEpisode = usePodcastPlayer((state) => state.episode);
   useEffect(() => { if (active && linked) void loadYouTubePodcasts(); }, [active, linked]);
   const ytmShows: PodcastShow[] = linked ? ytm.shows.map((show) => ({ id: show.id, title: show.title, author: show.author, art: show.art, feed: `ytm:${show.id}` })) : [];
   const allShows = [...ytmShows, ...shows.filter((show) => !ytmShows.some((own) => own.title === show.title))];
   const later = linked ? ytm.later : [];
   const fresh = linked ? ytm.fresh : [];
 
+  // Continue listening (2.1.0, T20Music): episodes started here and YouTube Music episodes part-way through, newest first.
+  const continuing = useMemo(() => {
+    const cards: { key: string; show: string; title: string; art?: string | null; pct: number; left: string; play: () => void }[] =
+      Object.entries(progress).sort((a, b) => b[1].at - a[1].at).slice(0, 3).map(([id, item]) => ({
+        key: `continue:${id}`, show: item.show, title: item.title, art: item.art, pct: item.duration ? item.position / item.duration : 0,
+        left: timeLeft(item.position, item.duration), play: () => playEpisode({ id, title: item.title, show: item.show, art: item.art, audio: item.audio }),
+      }));
+    for (const episode of [...later, ...fresh]) {
+      if (cards.length >= 3) break;
+      const pct = episode.played ?? 0;
+      if (pct <= 0 || pct >= 95 || playedMarks[`ytm:${episode.id}`] || cards.some((card) => card.key === `continue:ytm:${episode.id}`)) continue;
+      cards.push({ key: `continue:ytm:${episode.id}`, show: episode.show ?? "", title: episode.title, art: episode.art, pct: pct / 100,
+        left: episode.seconds ? timeLeft((episode.seconds * pct) / 100, episode.seconds) : "", play: () => playYouTubeEpisode(episode) });
+    }
+    return cards;
+  }, [progress, later, fresh, playedMarks]);
+  const [calmTitle, calmBody] = useMemo(() => calmLine(), [ytm.error]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (openShow) return openShow.feed.startsWith("ytm:")
     ? <YouTubeShowPage show={openShow} active={active} back={() => setOpenShow(null)} />
     : <ShowPage show={openShow} active={active} back={() => setOpenShow(null)} />;
+  const newCount = fresh.length + episodes.length;
   return <div className="cm-podcasts">
-    <NowPlayingEpisode />
-    <div className="cm-filters">
-      <Pill id="pod:speed" onPress={() => toast(`${t("Playback speed")} ${nextSpeed()}×`, "info")}><GaugeIcon size={18} />{speed}×</Pill>
-      <span className="cm-count">{t("Playback speed")}</span>
-    </div>
     {!allShows.length && !later.length && !fresh.length && (ytm.loading
       ? <p className="cm-muted" role="status">{t("Reading your podcasts…")}</p>
-      : <Empty title={t("No shows yet")}>{t("Press Y to search for one, then follow it from its page.")}</Empty>)}
-    {allShows.length > 0 && <Section title={t("Your shows")} note={`${allShows.length} ${t(allShows.length === 1 ? "show" : "shows")}`}>
-      <div className="cm-rail cinema-rail">
-        {allShows.map((show) => <Tile key={show.feed} id={`show:${show.feed}`} title={show.title} subtitle={show.author ?? undefined} art={show.art} onPress={() => setOpenShow(show)} />)}
+      : linked && ytm.error ? <Empty title={t(calmTitle)}>{t(calmBody)}</Empty>
+      : <Empty title={t("No shows yet")}>{t("Search finds a show; follow it from its page, or follow it in YouTube Music.")}</Empty>)}
+
+    {continuing.length > 0 && <Section title={t("Continue listening")} note={nowEpisode
+      ? <Pill id="pod:speed" onPress={() => toast(`${t("Playback speed")} ${nextSpeed()}×`, "info")}><GaugeIcon size={18} />{`${speed}×`}</Pill> : undefined}>
+      <div className="cm-continue">
+        {continuing.map((card) => <ContinueCard key={card.key} id={card.key} show={card.show} title={card.title} art={card.art} pct={card.pct} left={card.left} onPress={card.play} />)}
       </div>
     </Section>}
-    {listening.length > 0 && <Section title={t("Continue listening")}>
-      <div className="cm-list">
-        {listening.map(([id, item]) => <SongRow key={id} id={`pc:${id}`} title={item.title} subtitle={item.show} art={item.art}
-          trailing={<span className="cm-mark">{timeLeft(item.position, item.duration)}</span>}
-          onPress={() => playEpisode({ id, title: item.title, show: item.show, art: item.art, audio: item.audio })} />)}
-      </div>
-    </Section>}
+
+    <div className="cm-pod-columns">
+      {newCount > 0 && <Section title={t("New episodes")} note={allShows.length ? t("{count} from your shows", { count: String(newCount) }) : undefined}>
+        <div className="cm-list">
+          {fresh.slice(0, 24).map((episode) => <YouTubeEpisodeRow key={`new:${episode.id}`} episode={episode} fresh />)}
+          {episodes.slice(0, Math.max(6, 24 - fresh.length)).map((episode) => <EpisodeRow key={episode.show.feed + episode.id} episode={episode} />)}
+        </div>
+      </Section>}
+      {allShows.length > 0 && <Section title={t("Your shows")} className="cm-pod-shows">
+        <div className="cm-show-grid">
+          {allShows.map((show) => <Tile key={show.feed} id={`show:${show.feed}`} title={show.title} subtitle={show.author ?? undefined} art={show.art} onPress={() => setOpenShow(show)} />)}
+        </div>
+      </Section>}
+    </div>
+
     {later.length > 0 && <Section title={t("Episodes for later")} note={`${later.length}`}>
       <div className="cm-list">{later.slice(0, 24).map((episode) => <YouTubeEpisodeRow key={`later:${episode.id}`} episode={episode} />)}</div>
     </Section>}
-    {(fresh.length > 0 || episodes.length > 0) && <Section title={t("New episodes")}>
-      <div className="cm-list">
-        {fresh.slice(0, 24).map((episode) => <YouTubeEpisodeRow key={`new:${episode.id}`} episode={episode} />)}
-        {episodes.slice(0, Math.max(6, 24 - fresh.length)).map((episode) => <EpisodeRow key={episode.show.feed + episode.id} episode={episode} />)}
-      </div>
-    </Section>}
   </div>;
+}
+
+function ContinueCard({ id, show, title, art, pct, left, onPress }: { id: string; show: string; title: string; art?: string | null; pct: number; left: string; onPress: () => void }) {
+  const props = useFocusProps(id, "cm-continue-card");
+  return <button type="button" {...props} onClick={onPress}>
+    <Art src={art} icon="music" title={art ? undefined : show || title} />
+    <span className="cm-continue-copy">
+      <small className="cm-ell">{show}</small>
+      <strong className="cm-ell">{title}</strong>
+      <span className="cm-progress"><span className="cm-bar"><i style={{ width: `${Math.round(Math.min(1, pct) * 100)}%` }} /></span><small>{left}</small></span>
+    </span>
+    <span className="cm-focus-line" aria-hidden="true" />
+  </button>;
 }
 
 function EpisodeRow({ episode }: { episode: Listed }) {
@@ -116,10 +150,11 @@ export function playYouTubeEpisode(episode: YtmEpisode, showTitle?: string | nul
     .catch(() => toast(t("Could not open YouTube Music"), "warn"));
 }
 
-function YouTubeEpisodeRow({ episode, showTitle }: { episode: YtmEpisode; showTitle?: string | null }) {
+function YouTubeEpisodeRow({ episode, showTitle, fresh = false }: { episode: YtmEpisode; showTitle?: string | null; fresh?: boolean }) {
   const markedPlayed = useMusicMemory((state) => !!state.played[`ytm:${episode.id}`]);
   const played = markedPlayed || (episode.played ?? 0) >= 95;
   const mark = played ? <span className="cm-mark is-played"><CheckIcon size={16} />{t("Played")}</span>
+    : fresh && !(episode.played ?? 0) ? <span className="cm-mark is-new"><i />{length(episode.seconds) || t("New")}</span>
     : (episode.played ?? 0) > 0 && episode.seconds ? <span className="cm-mark"><span className="cm-bar"><i style={{ width: `${Math.round(episode.played ?? 0)}%` }} /></span>
       {timeLeft((episode.seconds * (episode.played ?? 0)) / 100, episode.seconds)}</span>
     : <span className="cm-mark">{length(episode.seconds)}</span>;
@@ -195,26 +230,4 @@ function ShowPage({ show, active, back }: { show: PodcastShow; active: boolean; 
       <div className="cm-list">{feed.episodes.slice(0, 60).map((episode) => <EpisodeRow key={episode.id} episode={{ ...episode, show: full }} />)}</div>
     </Section>}
   </div>;
-}
-
-/** The episode playing, with its controls. */
-function NowPlayingEpisode() {
-  const { episode, playing, position, duration } = usePodcastPlayer();
-  const back = useFocusProps("pod:back10", "cm-round");
-  const toggle = useFocusProps("pod:toggle", "cm-round cm-play");
-  const ahead = useFocusProps("pod:ahead30", "cm-round");
-  if (!episode) return null;
-  return <section className="cm-episode-now core-surface-glass" aria-label={t("Playing")}>
-    <Art src={episode.art} />
-    <div className="cm-episode-copy">
-      <small className="cm-ell">{episode.show}</small>
-      <strong className="cm-ell">{episode.title}</strong>
-      <span className="cm-progress"><span className="cm-bar"><i style={{ width: duration ? `${Math.round(position / duration * 100)}%` : "0%" }} /></span><small>{timeLeft(position, duration)}</small></span>
-    </div>
-    <div className="cm-episode-controls">
-      <button type="button" {...back} aria-label={t("Back 10 seconds")} onClick={() => jumpPodcast(-10)}>−10</button>
-      <button type="button" {...toggle} aria-label={playing ? t("Pause") : t("Play")} onClick={togglePodcast}><MusicTransportIcon name={playing ? "pause" : "play"} /></button>
-      <button type="button" {...ahead} aria-label={t("Ahead 30 seconds")} onClick={() => jumpPodcast(30)}>+30</button>
-    </div>
-  </section>;
 }

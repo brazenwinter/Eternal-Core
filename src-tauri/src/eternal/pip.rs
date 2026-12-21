@@ -8,6 +8,13 @@
 //! after black bars are cut away), with rounded corners and nothing else; it glides (one window that moves, so
 //! the video never restarts) onto the Control Center's Player card and into the middle of Warp, and back to its
 //! corner. While it plays, the game's own sound is lowered through its Windows audio session and put back after.
+//!
+//! 2.1.0 (the 2.0.0 tour, board T20Pip): Windows' own thin window border is switched off along with the rounded
+//! corners asking for it; the window docks onto the Player card inside the Control Center's own window during games
+//! (`dock`, placed from that window's client area, so its zoom and DPI count); it stays on top of everything,
+//! re-asserting itself when a newer always-on-top window (a launcher's banner, Warp's curtain) covers it (`keep_on_top`,
+//! `reassert`); and View + Menu again grows it to about 85% of the screen's height with its controls (`set_big`), where
+//! the controller drives it over a game (`pad`) and Core Control holds the game's input meanwhile.
 
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,6 +25,10 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 static CHORD: AtomicBool = AtomicBool::new(false);
 /// Each move gets a number; a newer one stops an older glide.
 static MOVE: AtomicU64 = AtomicU64::new(0);
+/// 2.1.0: the big view is up (about 85% of the screen, with its controls); over a game it takes the controller.
+static BIG: AtomicBool = AtomicBool::new(false);
+/// 2.1.0: each opening of the window gets a number; its keep-on-top watch ends when a newer one starts.
+static KEEPER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
@@ -38,15 +49,80 @@ pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
 
 pub(crate) fn is_open() -> bool { OPEN.load(Ordering::Acquire) }
 
-/// Every tick of the controller loop: View and Menu held together on any pad. While the window is up and a
-/// game is in front, the press asks Core's page to bring the video back.
-pub(crate) fn pad(app: &AppHandle, chord: bool) {
-    if CHORD.swap(chord, Ordering::AcqRel) == chord || !chord { return; }
-    // Over an emulator with Core's shortcut scheme, View + Menu is Select + Start: Core's in-game menu has it.
-    if is_open() && !super::procs::core_in_front() && !crate::emulators::core_hotkeys::menu_chord_applies(app) {
-        crate::log::info("pip: View + Menu over the game");
-        let _ = app.emit_to("main", "core-pip-chord", ());
+/// 2.1.0: the big view is up. Core Control keeps the game's input to itself meanwhile (control/mod.rs).
+pub(crate) fn big() -> bool { BIG.load(Ordering::Acquire) && is_open() }
+
+/// SDL's gamepad buttons (SDL3 numbering) the big view reads over a game.
+const SOUTH: u32 = 0;
+const EAST: u32 = 1;
+const WEST: u32 = 2;
+const UP: u32 = 11;
+const DOWN: u32 = 12;
+const LEFT: u32 = 13;
+const RIGHT: u32 = 14;
+/// Holding B this long closes the video instead of shrinking it.
+const HOLD_B: std::time::Duration = std::time::Duration::from_millis(700);
+/// A held D-pad repeats after this, then every `REPEAT_EVERY`.
+const REPEAT_AFTER: std::time::Duration = std::time::Duration::from_millis(450);
+const REPEAT_EVERY: std::time::Duration = std::time::Duration::from_millis(160);
+
+#[derive(Default)]
+struct BigPad { previous: u32, b_since: Option<std::time::Instant>, b_held: bool, repeat_at: Option<std::time::Instant> }
+static BIG_PAD: std::sync::LazyLock<std::sync::Mutex<BigPad>> = std::sync::LazyLock::new(Default::default);
+
+/// Every tick of the controller loop: View and Menu held together on any pad, and (read only while the big view is up)
+/// every pad's buttons as SDL bits. While the window is up and a game is in front, the chord asks Core's page to grow
+/// or shrink the video; while the big view is up over a game, A, B, X and the D-pad drive it (Core's page hears the
+/// pad itself when Core is in front).
+pub(crate) fn pad(app: &AppHandle, chord: bool, buttons: impl FnOnce() -> u32) {
+    if CHORD.swap(chord, Ordering::AcqRel) != chord && chord {
+        // Over an emulator with Core's shortcut scheme, View + Menu is Select + Start: Core's in-game menu has it.
+        if is_open() && !super::procs::core_in_front() && !crate::emulators::core_hotkeys::menu_chord_applies(app) {
+            crate::log::info("pip: View + Menu over the game");
+            let _ = app.emit_to("main", "core-pip-chord", ());
+        }
     }
+    let mut state = BIG_PAD.lock().unwrap_or_else(|e| e.into_inner());
+    if !big() || chord || super::procs::core_in_front() || control_center_up() {
+        *state = BigPad::default();
+        return;
+    }
+    let now_down = buttons();
+    let was = state.previous;
+    state.previous = now_down;
+    let pressed = |bit: u32| now_down & (1 << bit) != 0;
+    let edge = |bit: u32| pressed(bit) && was & (1 << bit) == 0;
+    let send = |button: &str| { let _ = app.emit_to("main", "core-pip-pad", button); };
+    let now = std::time::Instant::now();
+    if edge(SOUTH) { send("a"); }
+    if edge(WEST) { send("x"); }
+    // B: a press shrinks the video back to its corner, a hold closes it.
+    if pressed(EAST) {
+        let since = *state.b_since.get_or_insert(now);
+        if !state.b_held && now.duration_since(since) >= HOLD_B { state.b_held = true; send("hold-b"); }
+    } else if let Some(_since) = state.b_since.take() {
+        if !std::mem::take(&mut state.b_held) { send("b"); }
+    }
+    // The D-pad: seek and volume, repeating while held.
+    let pad_bits = [(UP, "up"), (DOWN, "down"), (LEFT, "left"), (RIGHT, "right")];
+    let mut any = false;
+    for (bit, name) in pad_bits {
+        if edge(bit) { send(name); state.repeat_at = Some(now + REPEAT_AFTER); }
+        any |= pressed(bit);
+    }
+    if !any { state.repeat_at = None; }
+    else if let Some(at) = state.repeat_at.filter(|at| now >= *at) {
+        for (bit, name) in pad_bits { if pressed(bit) { send(name); } }
+        state.repeat_at = Some(at.max(now) + REPEAT_EVERY);
+    }
+}
+
+/// The Control Center is on screen (its own panel window takes the controller then).
+fn control_center_up() -> bool {
+    #[cfg(windows)]
+    { crate::guide::presented() }
+    #[cfg(not(windows))]
+    { false }
 }
 
 /// The corner's rectangle for a video of `aspect` (width over height; None: 16:9) on the screen in front.
@@ -122,7 +198,11 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
                     return Err("The window couldn't be placed".to_owned());
                 }
             }
-            OPEN.store(true, Ordering::Release);
+            // 2.1.0: the border can come back when Windows re-creates the frame; asking again costs nothing.
+            round_corners(hwnd.0 as isize);
+            PIP_HWND.store(hwnd.0 as usize, Ordering::Release);
+            let opening = !OPEN.swap(true, Ordering::AcqRel);
+            if opening { keep_on_top(&handle, hwnd.0 as isize); }
             Ok(())
         })();
         let _ = sender.send(result);
@@ -131,13 +211,20 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
 }
 
 /// Windows 11 rounds the window's corners itself, the mpv picture under the page included (older Windows: square).
+/// 2.1.0 (the 2.0.0 tour's "white box"): a rounded window also gets Windows 11's own 1 px light border, so the
+/// border's colour is set to none (older Windows refuses the attribute and draws no border anyway).
 #[cfg(windows)]
 fn round_corners(hwnd: isize) {
-    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    /// DWMWA_COLOR_NONE: no border at all.
+    const COLOR_NONE: u32 = 0xFFFF_FFFE;
     let preference = DWMWCP_ROUND;
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, std::ptr::from_ref(&preference).cast(),
             std::mem::size_of_val(&preference) as u32);
+        let none = COLOR_NONE;
+        let result = DwmSetWindowAttribute(hwnd as _, DWMWA_BORDER_COLOR as u32, std::ptr::from_ref(&none).cast(), std::mem::size_of_val(&none) as u32);
+        if result != 0 { crate::log::info(&format!("pip: Windows kept its window border ({result:#x})")); }
     }
 }
 
@@ -180,10 +267,171 @@ pub(crate) fn glide(app: &AppHandle, target: Rect, ms: u32) -> Result<(), String
     { let _ = (app, target, ms); Ok(()) }
 }
 
+/// 2.1.0: onto a slot of a Core page (the Player card's), given in that page's CSS pixels with the page's own size,
+/// so the window lands on it whatever the page's zoom and the screen's DPI. `label` is the window the page is in: Core's
+/// main window, or the Control Center's own window over a game ("control-center").
+pub(crate) fn dock(app: &AppHandle, label: &str, rect: CssRect, view: CssSize, ms: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+        if !(view.width > 1.0 && view.height > 1.0) { return Err("The page has no size".into()); }
+        let window = app.get_webview_window(label).ok_or("That window isn't open")?;
+        let hwnd = window.hwnd().map_err(|_| "That window isn't open".to_owned())?.0;
+        let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut origin = POINT { x: 0, y: 0 };
+        if unsafe { GetClientRect(hwnd as _, &mut client) } == 0 || unsafe { ClientToScreen(hwnd as _, &mut origin) } == 0 {
+            return Err("That window isn't on screen".into());
+        }
+        let sx = f64::from(client.right - client.left) / view.width;
+        let sy = f64::from(client.bottom - client.top) / view.height;
+        let target = Rect {
+            x: origin.x + (rect.x * sx).round() as i32, y: origin.y + (rect.y * sy).round() as i32,
+            width: (rect.width * sx).round() as i32, height: (rect.height * sy).round() as i32,
+        };
+        glide(app, target, ms)
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, label, rect, view, ms); Ok(()) }
+}
+
+/// A box on a page, in its CSS pixels.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct CssRect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+/// A page's own size, in its CSS pixels.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct CssSize { pub width: f64, pub height: f64 }
+
+/// 2.1.0 (T20Pip): the big view, about 85% of the screen's height in the video's own shape, centred on the screen the
+/// video is on; `on: false` only ends it (the page then glides the window back where it belongs).
+pub(crate) fn set_big(app: &AppHandle, on: bool, aspect: Option<f64>, ms: u32) -> Result<(), String> {
+    if !on { BIG.store(false, Ordering::Release); return Ok(()); }
+    if !is_open() { return Err("Nothing is playing in picture in picture".into()); }
+    #[cfg(windows)]
+    {
+        let target = big_rect(app, aspect)?;
+        BIG.store(true, Ordering::Release);
+        crate::log::info("pip: big view");
+        glide(app, target, ms)
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, aspect, ms); Err("Picture in picture needs Windows".into()) }
+}
+
+#[cfg(windows)]
+fn big_rect(app: &AppHandle, aspect: Option<f64>) -> Result<Rect, String> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let hwnd = app.get_webview_window(LABEL).and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize).ok_or("The window isn't there")?;
+    let screen = unsafe {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+        if GetMonitorInfoW(MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST), &mut info) == 0 { return Err("No screen to show it on".into()); }
+        info.rcMonitor
+    };
+    let (screen_w, screen_h) = (f64::from(screen.right - screen.left), f64::from(screen.bottom - screen.top));
+    let aspect = aspect.filter(|value| value.is_finite() && (0.3..=4.0).contains(value)).unwrap_or(16.0 / 9.0);
+    let mut height = screen_h * 0.85;
+    let mut width = height * aspect;
+    if width > screen_w * 0.92 { width = screen_w * 0.92; height = width / aspect; }
+    let (width, height) = (width.round() as i32, height.round() as i32);
+    Ok(Rect { x: screen.left + (screen.right - screen.left - width) / 2, y: screen.top + (screen.bottom - screen.top - height) / 2, width, height })
+}
+
+// ---- On top of everything (2.1.0) ------------------------------------------------------------------------------------
+
+/// How often the window checks that nothing newer covers it.
+const KEEP_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
+/// Another program that keeps raising itself over the video is let be after this many raises in `FIGHT_WINDOW`.
+const FIGHT_LIMIT: u32 = 24;
+const FIGHT_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// While the window is open: whenever another always-on-top window that can be seen (a launcher's banner, Warp's
+/// curtain, the Control Center's window) comes in front of it where they overlap, it goes back on top, without taking
+/// the focus. Windows that only draw over everything and take no clicks (Core's capture pill, FPS overlays) are left above.
+#[cfg(windows)]
+fn keep_on_top(app: &AppHandle, hwnd: isize) {
+    let serial = KEEPER.fetch_add(1, Ordering::AcqRel) + 1;
+    let main = app.get_webview_window("main").and_then(|window| window.hwnd().ok()).map_or(0, |hwnd| hwnd.0 as isize);
+    let _ = std::thread::Builder::new().name("core-pip-top".into()).spawn(move || {
+        let mut raised: std::collections::HashMap<isize, (u32, std::time::Instant)> = std::collections::HashMap::new();
+        while is_open() && KEEPER.load(Ordering::Acquire) == serial {
+            if let Some(above) = covering(hwnd, main) {
+                let now = std::time::Instant::now();
+                let entry = raised.entry(above).or_insert((0, now));
+                // A window it gave in to is let be for a minute before the video tries again.
+                let window = if entry.0 >= FIGHT_LIMIT { std::time::Duration::from_secs(60) } else { FIGHT_WINDOW };
+                if now.duration_since(entry.1) > window { *entry = (0, now); }
+                entry.0 += 1;
+                if entry.0 == FIGHT_LIMIT { crate::log::info(&format!("pip: a window keeps raising itself over the video ({above:#x}); letting it be")); }
+                if entry.0 < FIGHT_LIMIT { raise(hwnd); }
+            }
+            std::thread::sleep(KEEP_EVERY);
+        }
+    });
+}
+#[cfg(not(windows))]
+fn keep_on_top(_: &AppHandle, _: isize) {}
+
+/// Puts the window back on top now (Warp's curtain calls this right after raising itself).
+pub(crate) fn reassert() {
+    #[cfg(windows)]
+    {
+        if !is_open() { return; }
+        let hwnd = PIP_HWND.load(Ordering::Acquire);
+        if hwnd != 0 { raise(hwnd as isize); }
+    }
+}
+static PIP_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
+fn raise(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE};
+    unsafe { SetWindowPos(hwnd as _, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) };
+}
+
+/// The first window above ours that should be under it, if any.
+#[cfg(windows)]
+fn covering(hwnd: isize, main: isize) -> Option<isize> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV, WS_EX_TOPMOST, WS_EX_TRANSPARENT};
+    let mut ours = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetWindowRect(hwnd as _, &mut ours) } == 0 { return None; }
+    let me = std::process::id();
+    let mut above = unsafe { GetWindow(hwnd as _, GW_HWNDPREV) };
+    let mut steps = 0;
+    while !above.is_null() && steps < 256 {
+        steps += 1;
+        let current = above;
+        above = unsafe { GetWindow(current, GW_HWNDPREV) };
+        let style = unsafe { GetWindowLongPtrW(current, GWL_EXSTYLE) };
+        if style & WS_EX_TOPMOST as isize == 0 { continue; }
+        if unsafe { IsWindowVisible(current) } == 0 || unsafe { IsIconic(current) } != 0 { continue; }
+        let mut cloaked = 0u32;
+        let read = unsafe { DwmGetWindowAttribute(current, DWMWA_CLOAKED as u32, std::ptr::from_mut(&mut cloaked).cast(), 4) };
+        if read == 0 && cloaked != 0 { continue; }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(current, &mut pid) };
+        let click_through = style & WS_EX_TRANSPARENT as isize != 0;
+        // Core's main window (Warp's curtain is the main window made click-through) goes under; Core's other
+        // click-through windows (the REC pill, the FPS overlay) stay above, as do other programs' overlays.
+        if click_through && !(pid == me && current as isize == main) { continue; }
+        let mut theirs = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(current, &mut theirs) } == 0 { continue; }
+        let overlap = theirs.left < ours.right && ours.left < theirs.right && theirs.top < ours.bottom && ours.top < theirs.bottom;
+        if overlap && theirs.right - theirs.left > 8 && theirs.bottom - theirs.top > 8 { return Some(current as isize); }
+    }
+    None
+}
+
 /// Takes the window away (its page has already stopped the video); with `front`, Core comes back in front for
 /// the video to carry on full screen.
 pub(crate) fn close(app: &AppHandle, front: bool) {
     OPEN.store(false, Ordering::Release);
+    BIG.store(false, Ordering::Release);
+    KEEPER.fetch_add(1, Ordering::AcqRel);
     MOVE.fetch_add(1, Ordering::AcqRel);
     duck(false, Vec::new());
     if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }

@@ -12,6 +12,7 @@ import { CaptureToast } from "./media/CaptureToast";
 import { ForgeLayer } from "./forge/ForgePage"; // Core 2.0.0
 import { useControlPage } from "./control/open"; // Core 2.0.0
 import { useActivitiesPage } from "./activities/open";
+import { PipBigInput } from "./media/PipBigInput"; // Core 2.1.0: picture in picture's big view over Core
 
 type Host = ComponentType<{ selected: boolean; keepAlive?: boolean; children: (selected: boolean, setWaiting: (waiting: boolean) => void) => ReactNode }>;
 
@@ -42,5 +43,6 @@ export function CoreViews({ view, active, Host }: { view: string; active: boolea
     </Suspense>
     <CaptureToast interactive onOpen={(path) => openMediaPage(path)} />
     <ForgeLayer active={active} />{/* 2.0.0: a game's Forge page (forge/) */}
+    <PipBigInput />{/* 2.1.0: the big view's buttons while Core is in front (media/) */}
   </>;
 }

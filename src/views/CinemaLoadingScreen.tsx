@@ -6,6 +6,8 @@ import { locale, t } from "../i18n";
 import { cinemaText as c } from "../locales/cinema";
 import { safeMediaUrl } from "../stremio";
 import { CinemaPopcorn } from "./CinemaPopcorn";
+import { useCoreMarks } from "../eternal/shell/marks";
+import { CoreStarting } from "../eternal/streams/Starting";
 import type { CinemaArtwork } from "./CinemaPlayer";
 
 /**
@@ -163,6 +165,14 @@ export function CinemaLoadingScreen({ title, artwork, kind, phase, sample, jobId
   const rate = new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const percent = new Intl.NumberFormat(locale(), { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const words = stream ? phase ?? streamPhase(reading) : undefined;
+
+  // Core 2.1.0: a calm start, the figures only on X after 10 s, the popcorn in the corner (src/eternal/streams/Starting.tsx).
+  const coreLook = useCoreMarks();
+  if (stream && coreLook) {
+    return <CoreStarting title={title} image={image} artReady={artReady} logo={logo && logo !== failedLogo ? logo : null}
+      logoReady={!!logo && (logoReady || artCache.has(logo))} onLogo={() => { if (logo) artCache.add(logo); setLogoReady(true); }}
+      onLogoFailed={() => setFailedLogo(logo ?? "")} reading={reading} leaving={leaving} continued={continued} />;
+  }
 
   return <div ref={root} className={`cinema-player-status is-opening is-${kind}${continued ? " is-continued" : ""}${leaving ? " is-leaving" : ""}`}
     aria-hidden={leaving || undefined} role="status" aria-label={words ?? title}>

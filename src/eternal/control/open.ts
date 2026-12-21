@@ -14,9 +14,16 @@ export type ControlPageOptions = {
 
 export const useControlPage = create<{ open: boolean; options: ControlPageOptions }>(() => ({ open: false, options: {} }));
 
+/** The controller the Control Center widget shows, so hold Start opens the full page on it (2.1.0). Kept for a few
+ *  seconds after the widget goes, since the Control Center closes before the page opens. */
+let widgetPad: { key: string; at: number } | null = null;
+const WIDGET_PAD_MS = 5000;
+export function rememberWidgetPad(key: string | null) { widgetPad = key ? { key, at: Date.now() } : widgetPad && { ...widgetPad, at: Date.now() }; }
+
 export function openControlPage(options: ControlPageOptions = {}) {
+  const recent = widgetPad && Date.now() - widgetPad.at < WIDGET_PAD_MS ? widgetPad.key : null;
   useStore.setState({ overlay: null });
-  useControlPage.setState({ open: true, options });
+  useControlPage.setState({ open: true, options: options.pad === undefined && recent ? { ...options, pad: recent } : options });
 }
 
 export function closeControlPage() { useControlPage.setState({ open: false }); }

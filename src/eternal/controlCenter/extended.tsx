@@ -49,11 +49,12 @@ export function openWidgetFullPage(id: AnyWidget, leave: Leave): boolean {
   switch (id) {
     case "music": show({ view: "music" }); return true;
     case "jarvis": show({ view: "tonight" }); return true;
-    case "club": leave(() => openClubTab(), false); return true;
-    case "achievements": leave(openAchievementsPage, false); return true;
+    // Core 2.1.0 (§12.2): showMain, so from a game the page comes to the front instead of opening behind the game.
+    case "club": leave(() => openClubTab(), false, true); return true;
+    case "achievements": leave(openAchievementsPage, false, true); return true;
     case "notifications": leave(openActivitiesPage, false, true); return true;
     case "media": openMedia(leave as (action: () => void, restore?: boolean, showMain?: boolean) => void); return true;
-    case "control": leave(() => openControlPage(), false); return true;
+    case "control": leave(() => openControlPage(), false, true); return true;
     default: return false; // News, Your games, Performance, Weather, Quick settings, Sound, Tools, Apps, Discord
   }
 }

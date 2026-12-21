@@ -10,18 +10,15 @@
 }
 
 
-/* Surprise me: Aster's library card with a die (1.3.0), which tumbles while it rolls, then the game it lands on. */
-.core-surprise-card .library-card-inner .core-die { overflow: visible; transform-box: fill-box; transform-origin: center; }
-.core-die-body { fill: #DCE4EE; stroke: #8B98A9; stroke-width: .6; }
-.core-die-pip { fill: #E0314A; }
-@keyframes core-die-roll {
-  0% { rotate: -16deg; translate: 0 0; } 30% { rotate: 18deg; translate: 0 -14%; }
-  62% { rotate: -6deg; translate: 0 3%; } 100% { rotate: -16deg; translate: 0 0; }
-}
-.core-surprise-slot[data-stage="shuffling"] .core-die { animation: core-die-roll .34s cubic-bezier(.3, .6, .4, 1) infinite; }
-@media (prefers-reduced-motion: reduce) { .core-surprise-slot .core-die { animation: none; } }
-/* The die at rest (1.4.0, T13Jarvis): a 2.5D cube, platinum faces and crimson pips, tilting slowly every few
-   seconds over a faint starfield. Still (its first pose) with reduced motion or while animations rest. */
+/* Surprise me (2.1.0, T20Jarvis): the card is the die alone over a faint starfield (Die.tsx: charcoal glass, accent pips);
+   it tilts a little now and then at rest, hops and tumbles while it rolls, and sits small in the corner of the game it
+   picked. Still with reduced motion or while animations rest. */
+.core-die { display: block; overflow: visible; }
+.core-die-pip-light { stop-color: color-mix(in oklab, var(--ui-accent, #E0314A) 62%, #fff); }
+.core-die-pip-mid { stop-color: var(--ui-accent, #E0314A); }
+.core-die-pip-dark { stop-color: color-mix(in oklab, var(--ui-accent, #E0314A) 55%, #000); }
+.core-die-glow { stop-color: var(--ui-accent, #E0314A); }
+.core-die-rim { stroke: var(--ui-accent, #E0314A); }
 .core-surprise-card .cover-frame {
   background:
     radial-gradient(1px 1px at 18% 22%, rgb(255 255 255 / .55), transparent), radial-gradient(1.5px 1.5px at 72% 14%, rgb(255 255 255 / .4), transparent),
@@ -29,39 +26,20 @@
     radial-gradient(1px 1px at 52% 40%, rgb(255 255 255 / .35), transparent), radial-gradient(1px 1px at 9% 58%, rgb(255 255 255 / .4), transparent),
     radial-gradient(1px 1px at 63% 88%, rgb(255 255 255 / .45), transparent), #000;
 }
-.core-die3d { position: relative; display: block; width: 6.5rem; height: 6.5rem; perspective: 43.75rem; margin: 0 auto; }
-.core-die3d-cube {
-  position: absolute; inset: 0; transform-style: preserve-3d;
-  transform: rotateX(-3deg) rotateY(-34deg) rotateZ(0deg);
-  animation: core-die-tilt 10s ease-in-out infinite;
+.core-surprise-card .library-card-inner { display: grid; place-items: center; }
+.core-surprise-card .core-die { width: 61%; height: auto; }
+.core-die.is-resting .core-die-body { transform-box: fill-box; transform-origin: 50% 45%; animation: core-die-tilt 7s ease-in-out infinite; }
+@keyframes core-die-tilt { 0%, 30%, 100% { transform: rotate(0); } 38%, 62% { transform: rotate(-5deg) translateY(-2px); } 70%, 92% { transform: rotate(3deg); } }
+.core-die.is-rolling .core-die-body { transform-box: fill-box; transform-origin: 50% 55%; animation: core-die-hop .24s cubic-bezier(.3, .6, .4, 1) both; }
+@keyframes core-die-hop {
+  0% { transform: translateY(0) rotate(-28deg); } 45% { transform: translateY(-16%) rotate(8deg); }
+  80% { transform: translateY(2%) rotate(-3deg); } 100% { transform: translateY(0) rotate(0); }
 }
-@keyframes core-die-tilt {
-  0%, 26% { transform: rotateX(-3deg) rotateY(-34deg) rotateZ(0deg); }
-  34%, 58% { transform: rotateX(-5deg) rotateY(-54deg) rotateZ(4deg); }
-  66%, 90% { transform: rotateX(-2deg) rotateY(-22deg) rotateZ(-5deg); }
-  100% { transform: rotateX(-3deg) rotateY(-34deg) rotateZ(0deg); }
-}
-.core-die3d-face {
-  position: absolute; inset: 0; border-radius: 1.125rem; backface-visibility: hidden;
-  background: linear-gradient(145deg, #fbfbfc 0%, #dfe1e6 38%, #a9adb5 78%, #8b8f98 100%);
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .55), inset 0 -.5rem 1rem rgb(0 0 0 / .22);
-}
-.core-die3d-face.is-front { transform: translateZ(3.25rem); }
-.core-die3d-face.is-right { transform: rotateY(90deg) translateZ(3.25rem); filter: brightness(.78); }
-.core-die3d-face.is-top { transform: rotateX(90deg) translateZ(3.25rem); filter: brightness(1.08); }
-.core-die3d-face.is-left { transform: rotateY(-90deg) translateZ(3.25rem); }
-.core-die3d-face.is-back { transform: rotateY(180deg) translateZ(3.25rem); }
-.core-die3d-face.is-bottom { transform: rotateX(-90deg) translateZ(3.25rem); }
-.core-die3d-pip {
-  position: absolute; width: 1.125rem; height: 1.125rem; margin: -.5625rem 0 0 -.5625rem; border-radius: 50%;
-  background: radial-gradient(circle at 38% 34%, #FF7A8E, #E0314A 55%, #7A1424); box-shadow: inset 0 2px 3px rgb(0 0 0 / .35);
-}
-.core-die3d-shadow {
-  position: absolute; left: 50%; bottom: -.375rem; width: 6.875rem; height: 1rem; margin-left: -3.4375rem; border-radius: 50%;
-  background: radial-gradient(ellipse, rgb(224 49 74 / .22), transparent 70%);
-}
-:root.core-anim-hold .core-die3d-cube { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) { .core-die3d-cube { animation: none; } }
-/* Play and Pick again under the landed game, as Home's hero puts its buttons. */
+.core-surprise-landed { position: relative; display: block; }
+.core-surprise-corner { position: absolute; right: .5rem; bottom: .375rem; width: 1.875rem; height: auto; z-index: 2; pointer-events: none; }
+.core-surprise-roll .core-die { margin-right: .5rem; }
+:root.core-anim-hold .core-die .core-die-body { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .core-die .core-die-body { animation: none !important; } }
+/* Play and Roll again under the landed game (Roll at rest), as Home's hero puts its buttons. */
 .core-jarvis-tab .core-surprise-actions { margin-top: 2rem; }
 .core-jarvis-tab .tonight-pick .hero-title h1 { margin: 0; }

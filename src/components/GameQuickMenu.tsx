@@ -30,6 +30,7 @@ import { InlineKeyboard } from "./InlineKeyboard";
 import { SetupScroll } from "./SetupScroll";
 import "./game-quick-menu.css";
 import { useLosslessProperty } from "../eternal/lossless/lossless"; // Core: Lossless Scaling per game
+import { takeCoreMenuPage } from "../eternal/game/customize"; // Core 2.1.0
 import { coreArtworkDraft, coreLookRows, coreOptionOrder, CoreOptionChevron, CoreOptionsHead, CoreOptionSub, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, Uninstall; 2.0.0 the sheet
 
 type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator" | "core-look"; // Core 2.0.0: core-look
@@ -77,7 +78,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const prefs = useStore((state) => state.settings?.aster);
   const coreLossless = useLosslessProperty(current, !!libraryGame && !appMenu && !current.site); // Core: Lossless Scaling
   const coreItems = useCoreOptionItems(current, !!libraryGame, onClose); // Core: src/eternal/game/options.tsx
-  const [page, setPage] = useState<Page>("menu");
+  const [page, setPage] = useState<Page>(() => (takeCoreMenuPage(game.id) as Page | null) ?? "menu"); // Core 2.1.0: a page Settings › Customization asked for
   const [removalOpen, setRemovalOpen] = useState(false);
   const removed = useRef(false);
   const [menuFocus, setMenuFocus] = useState("properties");
@@ -203,7 +204,6 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const back = () => {
     if (page === "menu") return onClose();
     if (page === "core-look") { setMenuFocus("core-look"); return setPage("menu"); } // Core 2.0.0
-    if (coreItems.sheet && (page === "artwork" || page === "theme" || page === "curtain")) return setPage("core-look"); // Core 2.0.0
     if (page === "metadata") setMetadata(undefined);
     // Emulation opens from the menu and from Properties: it goes back where it was opened.
     setPage(page === "metadata" || page === "association" ? "properties" : "menu");
@@ -452,7 +452,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     [t("Playtime"), playedTime(current.playtimeMinutes)],
     ...(lastSession ? [[t("Last played"), lastSession] as [string, ReactNode]] : []),
   ];
-  const title = t(page === "properties" ? "Properties" : page === "core-look" ? "Artwork and theme" : appMenu ? "App options" : coreItems.sheet ? "Options" : "Game options"); // Core 2.0.0
+  const title = t(page === "properties" ? "Properties" : page === "core-look" ? "Customization" : appMenu ? "App options" : coreItems.sheet ? "Options" : "Game options"); // Core 2.0.0
   const content = <SetupScroll label={title} className="game-menu-content" frameClassName="is-panel-list game-menu-scroll" viewportRef={list}>
       <div className={`game-menu-layout ${page === "properties" ? "is-properties" : ""}`} data-game-menu-view={page} tabIndex={-1} ref={body}>
         {page === "properties" && <dl className="game-menu-facts">{facts.map(([key, value]) => (
