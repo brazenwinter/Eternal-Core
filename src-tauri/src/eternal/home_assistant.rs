@@ -6,8 +6,9 @@
 //!   `binary_sensor.core_streaming`, `binary_sensor.core_awake`, `sensor.core_controller`, `binary_sensor.core_video`)
 //!   and `core_event` events (a game starting, a video starting, Core going to sleep);
 //! - what Home Assistant may ask of Core comes over Home Assistant's own WebSocket API: Core subscribes to the
-//!   `core_command` event and answers only the actions listed in `Command` (sleep, launch a game). Nothing else is
-//!   read. Security actions (locks, the garage, the alarm) don't exist here: Core can neither see nor send them.
+//!   `core_command` event and answers only the actions listed in `Command` (sleep, launch a game, toggle the mic
+//!   mute, set the output volume, show the desktop, bring Core back). Nothing else is read. Security actions
+//!   (locks, the garage, the alarm) don't exist here: Core can neither see nor send them.
 //!
 //! No port is opened on the PC: Core connects out to Home Assistant, like the Home Assistant app on a phone.
 
@@ -40,10 +41,17 @@ pub struct Status { pub listening: bool, pub error: Option<String> }
 #[serde(rename_all = "camelCase")]
 pub struct Test { pub ms: u64, pub name: Option<String>, pub version: Option<String> }
 
-/// What Home Assistant may ask, and nothing more.
+/// What Home Assistant may ask, and nothing more. `level` is only set for `volume` (0..100, clamped);
+/// the fields an action doesn't use are None and are left out of the event.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Command { pub action: String, pub game: Option<String> }
+pub struct Command {
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+}
 
 /// The address as the player typed it: http or https, no sign-in in it, nothing after the host and port.
 fn base(address: &str) -> Result<reqwest::Url, String> {
@@ -136,13 +144,20 @@ impl Truncate for serde_json::Map<String, Value> {
 
 /// Reads one `core_command` event's data into an action Core answers, or None.
 fn command(data: &Value) -> Option<Command> {
-    let action = data.get("action")?.as_str()?;
+    let action = data.get("action")?.as_str()?.trim();
     match action {
-        "sleep" => Some(Command { action: "sleep".into(), game: None }),
+        "sleep" => Some(Command { action: "sleep".into(), game: None, level: None }),
         "launch" => {
             let game = data.get("game")?.as_str()?.trim();
             (!game.is_empty() && game.len() <= 200 && !game.chars().any(char::is_control))
-                .then(|| Command { action: "launch".into(), game: Some(game.to_owned()) })
+                .then(|| Command { action: "launch".into(), game: Some(game.to_owned()), level: None })
+        }
+        "mute" | "show_desktop" | "restore_core" => Some(Command { action: action.into(), game: None, level: None }),
+        // `volume` must carry a number: "volume" alone (or "volume": null/"loud") is ignored rather than
+        // guessing a level. The level is rounded, and anything outside 0..100 is clamped to the range.
+        "volume" => {
+            let level = data.get("level")?.as_f64()?;
+            level.is_finite().then(|| Command { action: "volume".into(), game: None, level: Some(level.round().clamp(0.0, 100.0) as u8) })
         }
         _ => None,
     }
@@ -283,11 +298,27 @@ mod tests {
 
     #[test]
     fn only_listed_actions_are_answered() {
-        assert_eq!(command(&json!({"action": "sleep"})), Some(Command { action: "sleep".into(), game: None }));
+        let plain = |action: &str| Some(Command { action: action.into(), game: None, level: None });
+        assert_eq!(command(&json!({"action": "sleep"})), plain("sleep"));
         assert_eq!(command(&json!({"action": "launch", "game": "Starfield"})).and_then(|c| c.game), Some("Starfield".into()));
         assert_eq!(command(&json!({"action": "launch"})), None);
         assert_eq!(command(&json!({"action": "unlock", "entity": "lock.front_door"})), None);
         assert_eq!(command(&json!({"action": "open_garage"})), None);
+        // Core 2.1.0 (Eternal): the mic, the volume, the desktop and Core back in front.
+        assert_eq!(command(&json!({"action": "mute"})), plain("mute"));
+        assert_eq!(command(&json!({"action": "show_desktop"})), plain("show_desktop"));
+        assert_eq!(command(&json!({"action": "restore_core"})), plain("restore_core"));
+        // `volume` needs a level: a number 0..100, rounded and clamped; nothing guessed when it's missing.
+        assert_eq!(command(&json!({"action": "volume", "level": 30})).and_then(|c| c.level), Some(30));
+        assert_eq!(command(&json!({"action": "volume", "level": 30})).map(|c| c.action), Some("volume".into()));
+        assert_eq!(command(&json!({"action": "volume", "level": 150})).and_then(|c| c.level), Some(100));
+        assert_eq!(command(&json!({"action": "volume", "level": -5})).and_then(|c| c.level), Some(0));
+        assert_eq!(command(&json!({"action": "volume", "level": 42.6})).and_then(|c| c.level), Some(43));
+        assert_eq!(command(&json!({"action": "volume", "level": "loud"})), None);
+        assert_eq!(command(&json!({"action": "volume", "level": null})), None);
+        assert_eq!(command(&json!({"action": "volume"})), None);
+        // An unknown action is still ignored, whatever else the event carries.
+        assert_eq!(command(&json!({"action": "format_disk", "level": 50, "game": "x"})), None);
     }
 
     #[test]

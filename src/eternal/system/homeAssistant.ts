@@ -3,7 +3,8 @@
 // to sleep with the house or start a game (through its `core_command` event), and its own automations dim the
 // lights while a video plays (binary_sensor.core_video). Nothing runs until an address and a token are set, and each
 // part can be turned off in Settings › Home Assistant. Security actions (locks, the garage, the alarm) never run
-// from Core: the Rust side answers only "sleep" and "launch" (src-tauri/src/eternal/home_assistant.rs).
+// from Core: the Rust side answers only the actions in Command (sleep, launch, mute, volume, show_desktop,
+// restore_core) (src-tauri/src/eternal/home_assistant.rs).
 import { create } from "zustand";
 import { api, isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
@@ -125,7 +126,7 @@ async function shareControllers() {
 
 // ——— What Home Assistant may ask ———
 
-type Command = { action: "sleep" | "launch"; game?: string | null };
+type Command = { action: "sleep" | "launch" | "mute" | "volume" | "show_desktop" | "restore_core"; game?: string | null; level?: number | null };
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -149,6 +150,30 @@ async function answer(command: Command) {
     if (gamesRunning(state).length) return void notify(t("Home Assistant asked for {game}. Close the game that's running first.", { game: game.name }), "info", "system");
     openGameDetails(game);
     await launchFromDetails(game);
+    return;
+  }
+  if (command.action === "mute") {
+    if (!prefs.haAllow.micMute) return;
+    const mic = await core<{ muted: boolean | null }>("mic_state").catch(() => null);
+    if (mic?.muted == null) return void notify(t("Home Assistant asked to mute the microphone, but Core couldn't reach it."), "warn", "system");
+    await core("mic_mute", { muted: !mic.muted }).catch((error) => notify(errorText(error), "warn", "system"));
+    return;
+  }
+  if (command.action === "volume" && typeof command.level === "number") {
+    if (!prefs.haAllow.volume) return;
+    const level = Math.max(0, Math.min(100, Math.round(command.level)));
+    // The PC's own output volume (the same call the Audio widget's volume slider makes).
+    await api.setVolume(level).catch((error) => notify(errorText(error), "warn", "system"));
+    return;
+  }
+  if (command.action === "show_desktop") {
+    if (!prefs.haAllow.desktop) return;
+    await core("desktop_show").catch((error) => notify(errorText(error), "warn", "system"));
+    return;
+  }
+  if (command.action === "restore_core") {
+    if (!prefs.haAllow.desktop) return;
+    await core("desktop_restore").catch((error) => notify(errorText(error), "warn", "system"));
   }
 }
 
@@ -196,7 +221,7 @@ async function start() {
     if (now - tick > 3 * 60_000) { delete last["binary_sensor.core_awake"]; void publish("binary_sensor.core_awake", "on"); void fire("awake"); }
     tick = now;
   }, 60_000));
-  if (prefs.haAllow.sleep || prefs.haAllow.launch) {
+  if (prefs.haAllow.sleep || prefs.haAllow.launch || prefs.haAllow.micMute || prefs.haAllow.volume || prefs.haAllow.desktop) {
     const { listen } = await import("@tauri-apps/api/event");
     const off = await listen<Command>("core-ha-command", ({ payload }) => void answer(payload));
     if (runningFor !== key) { off(); return; }

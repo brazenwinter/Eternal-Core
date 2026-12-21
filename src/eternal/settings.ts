@@ -115,7 +115,7 @@ export interface EternalSettings {
   /** Home Assistant: its address (the token lives in Credential Manager), what Core shares, what it may ask. */
   haUrl?: string;
   haShare?: Record<"playing" | "music" | "streaming" | "awake" | "controllers", boolean>;
-  haAllow?: Record<"movie" | "sleep" | "launch", boolean>;
+  haAllow?: Record<"movie" | "sleep" | "launch" | "micMute" | "volume" | "desktop", boolean>;
   /** Core 2.0.0: entities the player controls from the Control Center's Entities widget (domain.object_id). */
   haEntities?: { entity: string; label: string }[];
   /** Core 1.4.0, capture: the capture button on (press: screenshot, hold: clip), and where captures go ("" =
@@ -234,7 +234,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   backupLastNight: "",
   haUrl: "",
   haShare: { playing: true, music: true, streaming: true, awake: true, controllers: true },
-  haAllow: { movie: true, sleep: true, launch: true },
+  haAllow: { movie: true, sleep: true, launch: true, micMute: false, volume: false, desktop: false },
   haEntities: [],
   captureButton: true,
   captureFolder: "",
