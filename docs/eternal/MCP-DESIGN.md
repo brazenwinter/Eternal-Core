@@ -418,7 +418,7 @@ Core Control (reads only; no profile can be saved, chosen or created from MCP):
   own pick and why.
 
 Other 2.0 reads:
-- `warp_launcher_state()` — the launcher Warp is covering now, or stepped aside for.
+- `warp_launcher_state()` — the launcher Warp is covering now, whether it needs the player, and whether it's shown over Warp (Core 2.1.0's State: `covering`, `needsYou`, `shown`).
 - `lgtv_status()` — whether an LG TV is paired and whether Windows Firewall would block its answers.
 - `capture_status()` — whether a clip is recording, where captures go, whether Game Bar captures are on.
 - `fps_status()` — PresentMon present / approved / running and how (kept beside `tuning_read`, not inside it).

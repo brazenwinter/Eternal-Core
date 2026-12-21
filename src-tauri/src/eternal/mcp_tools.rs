@@ -1360,7 +1360,8 @@ fn warp_launcher_state() -> Value {
     let state = warp_launchers::state();
     json!({
         "covering": state.covering.as_deref().map(|value| clip(value, 80)),
-        "steppedAside": state.stepped_aside.as_deref().map(|value| clip(value, 80))
+        "needsYou": state.needs_you,
+        "shown": state.shown
     })
 }
 
@@ -1706,18 +1707,20 @@ async fn control_show_all(app: &AppHandle, args: &Value) -> Result<Value, String
     // Persist the same Core setting the Settings page writes (so the controller loop and the next
     // start see it), then flip the runtime switch now.
     let state = app.state::<AppState>();
-    let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
-    let previous = user.settings.aster.clone();
+    // The lock guard is scoped so it is never held across the await below (the spawned future must be Send).
     {
-        let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
-        let eternal = aster.entry("eternal".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
-        eternal.insert("controlShowAll".to_string(), json!(enabled));
+        let mut user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+        let previous = user.settings.aster.clone();
+        {
+            let aster = user.settings.aster.get_or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+            let eternal = aster.entry("eternal".to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("Could not save changes")?;
+            eternal.insert("controlShowAll".to_string(), json!(enabled));
+        }
+        if let Err(error) = state.save_user_checked(&user) {
+            user.settings.aster = previous;
+            return Err(error);
+        }
     }
-    if let Err(error) = state.save_user_checked(&user) {
-        user.settings.aster = previous;
-        return Err(error);
-    }
-    drop(user);
     control::control_show_all(enabled).await;
     Ok(json!({"ok": true, "showAll": enabled}))
 }
