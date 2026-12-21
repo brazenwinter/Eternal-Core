@@ -62,6 +62,11 @@
 //! Core 2.0.0 (21 Dec, branch `lane/launcher`): "Launch through…" — `launcher_get(id)` (read-only) and the
 //! two write tools `launcher_set(id, program, args?, cwd?)` / `launcher_clear(id)` (both in `WRITE_TOOLS`),
 //! for the per-game program kept in `settings.aster.eternal.gameLaunchers` (eternal/launcher_override.rs).
+//!
+//! Steam Controller: `controller_state()` (read-only: whether Valve's controller is present and whether
+//! Steam is running, plus Core Control's pads and driver summary) and `steam_start()` (in `WRITE_TOOLS`:
+//! starts Steam in the background with `-silent`, the same call the frontend's prompt and
+//! `steam_controller_start_steam` make; refused without a controller or when Steam already runs).
 
 use std::collections::HashSet;
 
@@ -125,6 +130,7 @@ const WRITE_TOOLS: &[&str] = &[
     "launcher_set",
     "launcher_clear",
     "ha_service",
+    "steam_start",
 ];
 
 /// Whether the player has armed the write tools (Settings › MCP › Allow changes, stored as
@@ -600,6 +606,18 @@ pub fn list() -> Vec<ToolSpec> {
             }),
             &["domain", "service"],
         ),
+        spec(
+            "controller_state",
+            "Returns the Steam Controller state Core's controller prompt reads: whether a Valve Steam Controller is connected (present) and whether Steam is running (steamRunning), plus the live pads Core Control sees and its driver flags (driver, showAll, hidden, game). Read-only.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            "steam_start",
+            "CHANGES things — requires the arming flag. Starts Steam in the background (-silent) so Windows exposes the Steam Controller through Steam Input, the same call Core's controller prompt makes. Refused when no Steam Controller is present or Steam is already running.",
+            json!({}),
+            &[],
+        ),
     ]
 }
 
@@ -668,6 +686,8 @@ pub async fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, Str
         "launcher_set" => launcher_set(app, &args).await,
         "launcher_clear" => launcher_clear(app, &args).await,
         "ha_service" => ha_service(app, &args).await,
+        "controller_state" => controller_state().await,
+        "steam_start" => steam_start().await,
         other => Err(format!("Unknown tool: {}", clip(other, 80))),
     }
 }
@@ -1781,6 +1801,43 @@ async fn restore_core(app: &AppHandle) -> Result<Value, String> {
     Ok(json!({"ok": true, "changed": changed, "gamingMode": super::desktop::active(), "desktopOpen": super::desktop::desktop_open()}))
 }
 
+// ——— Steam Controller (eternal/steam_controller.rs) ———
+
+/// Whether a Steam Controller is connected and Steam runs, plus the Core Control pads. Read-only.
+async fn controller_state() -> Result<Value, String> {
+    let controller = tauri::async_runtime::spawn_blocking(steam_controller::state)
+        .await
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false });
+    let control = control_state().await;
+    let mut out = Map::new();
+    out.insert("present".into(), json!(controller.present));
+    out.insert("steamRunning".into(), json!(controller.steam_running));
+    for key in ["driver", "showAll", "hidden", "game", "pads"] {
+        if let Some(value) = control.get(key) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// Starts Steam in the background (`-silent`) so Steam Input exposes the controller. Gated by
+/// `WRITE_TOOLS` above; refused cleanly when there is no controller or Steam already runs.
+async fn steam_start() -> Result<Value, String> {
+    let before = tauri::async_runtime::spawn_blocking(steam_controller::state)
+        .await
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false });
+    if !before.present {
+        return Err("No Steam Controller is connected — connect or pair it first, then try again".into());
+    }
+    if before.steam_running {
+        return Err("Steam is already running — the controller is exposed through Steam Input".into());
+    }
+    tauri::async_runtime::spawn_blocking(steam_controller::start_steam)
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(json!({"ok": true, "starting": true}))
+}
+
 // ——— Core 2.0.0: "Launch through…" (eternal/launcher_override.rs) ———
 
 /// The saved launch-through choice for one game. Read-only, so never gated.
@@ -1919,13 +1976,13 @@ mod tests {
         for name in ["forge_set_enabled", "forge_order", "forge_profile", "forge_remove", "forge_update",
             "forge_free", "forge_check_updates", "control_set_mode", "control_profile_choose",
             "control_show_all", "steam_install_begin", "lgtv_open_firewall", "show_desktop", "restore_core",
-            "launcher_set", "launcher_clear", "ha_service"] {
+            "launcher_set", "launcher_clear", "ha_service", "steam_start"] {
             assert!(gated.contains(name), "{} must be gated", name);
             let tool = tools.iter().find(|tool| tool.name == name).unwrap();
             assert!(tool.description.contains("arming flag"), "{} should say it needs the arming flag", name);
         }
         // The read-only tier is not gated.
-        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status", "launcher_get", "ha_status"] {
+        for name in ["library_list", "game_info", "forge_state", "forge_mods", "control_state", "fps_status", "launcher_get", "ha_status", "controller_state"] {
             assert!(!gated.contains(name), "{} is read-only and should not be gated", name);
         }
     }
