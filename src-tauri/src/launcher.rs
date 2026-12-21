@@ -668,7 +668,15 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
     #[cfg(windows)] // Core 2.0.0: a menu launcher skipped by starting the game's own program (eternal/launch_skip.rs)
     let core_direct = match &game.launch { Launch::Uri { uri } if !game.managed_install => crate::eternal::launch_skip::direct_program(
         &app.state::<AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).settings, game, uri), _ => None };
-    let started: Result<Option<u32>, String> = (|| Ok(if game.managed_install {
+    // Core 2.0.0: "Launch through…" — a program the player chose for this game starts it instead (eternal/launcher_override.rs).
+    let core_override = resolved.is_none().then(|| crate::eternal::launcher_override::resolve(
+        &app.state::<AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).settings, game)).flatten();
+    let started: Result<Option<u32>, String> = (|| Ok(if let Some(over) = core_override.as_ref() { // Core 2.0.0: "Launch through…" (eternal/launcher_override.rs)
+        let child = crate::eternal::launcher_override::command(over, game)?.spawn().map_err(|error| format!("Couldn't start the game: {error}"))?;
+        #[cfg(windows)]
+        { spawned_process = child_identity(&child); }
+        Some(child.id())
+    } else if game.managed_install {
         crate::store_game_operations::launch(app, game, &extra)?
     } else { match &game.launch {
         // A shortcut to a program runs that program, as the shortcut would. Through the shell,

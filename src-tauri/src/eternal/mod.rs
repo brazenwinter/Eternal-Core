@@ -66,6 +66,9 @@ pub mod cheapshark;
 // Core 1.4.0: the game page (HowLongToBeat's page, DLC, launchers, ROM files, box art, save before close).
 pub mod steam_dlc;
 pub mod launch_skip;
+// Core 2.0.0: "Launch through…" — a per-game program that starts a game instead of its own target.
+pub mod launcher_override;
+pub mod launcher_override_cmd;
 pub mod rom_files;
 pub mod boxart;
 pub mod emu_save;
@@ -626,6 +629,14 @@ fn steam_controller_layout(appid: u32) -> Result<(), String> {
     steam_dlc::controller_layout(appid)
 }
 
+/// Core 2.0.0: the launch-through choice saved for a game, if any (`settings.aster.eternal.gameLaunchers`).
+/// Read at launch by eternal/launcher_override.rs, listed by the Game settings page.
+pub(crate) fn launcher_override_value(settings: &crate::store::Settings, id: &str) -> Option<launcher_override::Override> {
+    let value = settings.aster.as_ref()?.get("eternal")?.get("gameLaunchers")?.get(id)?.clone();
+    let choice: launcher_override::Override = serde_json::from_value(value).ok()?;
+    (!choice.program.trim().is_empty()).then_some(choice)
+}
+
 #[derive(serde::Serialize)]
 struct LauncherSkip { known: bool, how: Option<&'static str> }
 
@@ -998,6 +1009,8 @@ pub fn init() -> TauriPlugin<Wry> {
             fps_status, fps_setup, fps_reading, perf_overlay_set, opti_state, opti_install, opti_remove, opti_configure,
             lossless_profile_save, steam_input_open, guide_videos, guide_chapters, guide_list, guide_read,
             steam_dlc_list, steam_dlc_switch, steam_download_cancel, steam_controller_layout, launch_skip_known, rom_to_recycle_bin,
+            launcher_override_cmd::launcher_override_get, launcher_override_cmd::launcher_override_set, launcher_override_cmd::launcher_override_clear,
+            launcher_override_cmd::launcher_pick_program,
             boxart_clean, boxart_region_set, emulator_save_state,
             store_shop_offers, steam_owns, steam_follow_downloads,
             podcast_search, podcast_feed,

@@ -318,6 +318,9 @@ Proposed shape (not built):
 Not started. Needs a decision on where the override lives (settings blob vs a dedicated file
 under `Core/` in the data folder) and whether it replaces or wraps the normal launch.
 
+**Built (21 Dec, branch `lane/launcher`) — "Launch through…":** see the `launcher_tools` note at the end
+of this file.
+
 ## AI layer — deferred to a later release (20 Dec 18:47Z)
 
 Decision: "AI layer is a later release, let's brainstorm it much more first. And honestly any openai
@@ -553,3 +556,99 @@ Not compiled here: **no cargo/rustc/node on this box**. Types were checked by ha
 (e.g. `forge::forge_free(Vec<storage::Spare>)`, `control::control_profile_choose(String, String,
 Option<String>)`, `control::control_live() -> Vec<LivePad>`, `steam_install::begin(&AppHandle, &str,
 &str) -> &'static str`, `lgtv::open_firewall() -> Result<(), String>` on both Windows and elsewhere).
+
+## launcher_tools — per-game "Launch through…" (added 21 Dec 2026, branch `lane/launcher`)
+
+Requested, 20 Dec: *"allowing alternative launchers for games — starting a game through a mod manager"*.
+A game can be started through a different program than its own target: a mod tool's launcher (the mod manager for
+the game), a script that sets something up first, a different build.
+
+**Store.** `settings.aster.eternal.gameLaunchers[<game id>] = { program, args?, cwd? }` — Core-owned free
+JSON, the same shape as the proposed launcher override above, beside `gameLaunchOptions` /
+`gameSettings`. `program` is a full path (an .exe/.bat/.cmd/.lnk, or a folder holding one — the first
+launchable file at its top is used); `args` is a command-line string (≤2048 bytes, no control characters);
+`cwd` is a full folder path (≤4096 bytes), empty = the game's own folder. Written by Game settings and by
+`launcher_set`; both check the program and folder exist on disk at save time.
+
+**Launch hook** (`src-tauri/src/eternal/launcher_override.rs`). One Core-marked block in
+`launcher::launch` (hotspot, beside the existing `launch_skip::direct_program` line):
+
+```rust
+// Core 2.0.0: "Launch through…" — a program the player chose for this game starts it instead (eternal/launcher_override.rs).
+let core_override = resolved.is_none().then(|| crate::eternal::launcher_override::resolve(
+    &app.state::<AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).settings, game)).flatten();
+let started: Result<Option<u32>, String> = (|| Ok(if let Some(over) = core_override.as_ref() { // Core 2.0.0
+    let child = crate::eternal::launcher_override::command(over, game)?.spawn()…?;
+    … spawned_process = child_identity(&child); Some(child.id())
+} else if game.managed_install {
+    crate::store_game_operations::launch(app, game, &extra)?
+} else { match &game.launch { … } }))();
+```
+
+- **Where:** after `emulators::game_for_launch` and before the `managed_install` check, so an override
+  wins over the stored target for any non-emulated game (URI or Exe, managed store or not). An emulated
+  game (`resolved.is_some()`) never takes the override — its emulator is its launcher; the Game settings
+  row is shown for PC games only and `launcher_set` refuses `emu-*` games.
+- **Arguments:** `target_argument(game)` is the game's own command line (exe path + args, quoted) or its
+  URI, appended after the program's `args` unless those already contain it (case-insensitive) or hold a
+  `{…}` placeholder. For Steam games `SteamAppId`/`SteamGameId` are set in the environment, as
+  `launch_skip::direct_command` does.
+- **Start folder:** `cwd` if set, else `game.install_dir`, else the program's folder.
+- **Tracking:** the spawned pid is returned as the launch pid (`spawned_process` on Windows), so Aster's
+  running/close flow sees it; `trackable` is unchanged (a game with `install_dir`/`exe_names` is tracked as
+  before). The shell launch prompt (code 5) does not apply: the program is started directly, visible
+  (`creation_flags(CREATE_NEW_CONSOLE)` so console tools get a window).
+- **Missing on disk:** `resolve()` logs `[core] launch <id>: the program it launches through is missing`
+  and returns None → the game launches through its own target as before (no hard failure at launch time;
+  Game settings shows "Missing" and `launcher_get` reports `exists:false`).
+
+**MCP tools** (in `eternal/mcp_tools.rs`, same transport):
+
+| tool | gate | does |
+| --- | --- | --- |
+| `launcher_get(id)` | read-only | `{ id, program, args, cwd, exists }` or all-null fields when not set |
+| `launcher_set(id, program, args?, cwd?)` | `WRITE_TOOLS` | validates (`launcher_override::valid`), writes `eternal.gameLaunchers[id]`, saves via `save_user_checked` with rollback; refuses emulated games |
+| `launcher_clear(id)` | `WRITE_TOOLS` | removes the entry (the game launches as it is again) |
+
+Validation: `id` = `required_id` (≤200, no control chars); `program` ≤4096 and must exist as a file or as a
+folder holding a launchable file; `args` ≤2048; `cwd` ≤4096 and must be an existing absolute folder; any
+control character refused. `launcher_set`/`launcher_clear` are in `WRITE_TOOLS` (arming flag, Settings ›
+MCP › Allow changes); the `list_and_gate_agree` test was extended to include them and to assert
+`launcher_get` is not gated.
+
+**Tauri commands** (eternal plugin, `src-tauri/src/eternal/launcher_override_cmd.rs`, listed in
+`build_support.rs` and `mod.rs`'s `generate_handler!`): `launcher_override_get(id)`,
+`launcher_override_set(id, program, args?, cwd?)`, `launcher_override_clear(id)`, and
+`launcher_pick_program(path?, kind)` (a folder browser over `pick::list_dir` for the page).
+
+**UI.** Game settings › Launch now has a **"Launch through…"** row (`GameSettingsPage.tsx`); it shows the
+chosen program's name or "Missing" when the file has gone, and opens `Launch through…`
+(`src/eternal/game/LauncherOverridePage.tsx`, a new core game page kind `launch-through` in `pages.tsx`):
+Program (FolderPicker, `mode="launchFile"`), Arguments (TextPrompt, with the game's location shown as the
+hint), Start folder (FolderPicker), Save, and "Launch as it is" to remove. Saving the program happens on
+pick; arguments and folder save through the same `launcher_override_set`.
+
+**Files touched by this feature**
+
+- `src-tauri/src/eternal/launcher_override.rs` — new; store lookup, validation, argument/command build, tests.
+- `src-tauri/src/eternal/launcher_override_cmd.rs` — new; the four plugin commands.
+- `src-tauri/src/eternal/mod.rs` — `pub mod launcher_override; pub mod launcher_override_cmd;`,
+  `pub(crate) fn launcher_override_value`, four commands in `generate_handler!`.
+- `src-tauri/src/eternal/build_support.rs` — the four command names in the InlinedPlugin list.
+- `src-tauri/src/eternal/mcp_tools.rs` — `launcher_get`, `launcher_set`, `launcher_clear` specs, dispatch,
+  handlers, `WRITE_TOOLS`, test updates.
+- `src-tauri/src/launcher.rs` — **hotspot**: the `core_override` line + match arm described above.
+- `src/eternal/game/LauncherOverridePage.tsx` — new page.
+- `src/eternal/game/pages.tsx` — `kinds` `launch-through` + route.
+- `src/eternal/game/GameSettingsPage.tsx` — the "Launch through…" row and its `launcher_override_get` read.
+- `docs/eternal/MCP-DESIGN.md` — this note.
+
+Not compiled here: **no cargo/rustc/node on this box**. Hand-checked against the tree:
+`crate::launch_arguments::parse` is `pub(crate) fn parse(&str) -> Result<Vec<OsString>, String>`;
+`crate::store::Settings.aster: Option<serde_json::Value>`; `state.save_user_checked(&UserData)`;
+`crate::pick::list_dir(Option<&str>, bool, bool, bool) -> Result<Listing, String>` with `Entry { name, path,
+kind }` (kinds include `dir`, `drive`, `exe`, `lnk`, `bat`, `url`); `Game` is `Deserialize` with
+`Launch::Exe` tagged `kind:"exe"`; `PanelRow` has `value`, `disabled`, `detail`, `sectionTitle`;
+`FolderPicker` props `mode` (`launchFile` / `folder`), `initial`, `cancelDirect`, `onDone`, `title`.
+Unverified by compiler: the `Game::default()`-free test fixture (uses `serde_json::from_value`), the
+`if let Some(over) = core_override.as_ref()` branch in `launcher.rs`, and the `CREATE_NEW_CONSOLE` value.
