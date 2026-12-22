@@ -17,13 +17,14 @@ import { COLOURS, COLOUR_NAMES, COLOUR_SWATCH, LEVELS, LEVEL_NAMES, POSITIONS, P
   setOverlayLook, setUpFps, stepOverlay, useFps, useFpsStatus, useLosslessChoice, useOptiChoice, useOverlayLook, type OverlayLook } from "../perf/state";
 import { OverlayFigures, type OverlayFrame } from "../perf/Figures";
 import "../perf/overlay.css";
+import { chooseOverlayLevel, useOverlayChoice, type OverlayLevel } from "../perf/state";
+import { overlayShown } from "../perf/overlayRules";
 import { Img } from "../../components/Img";
 import { Glyph } from "../../components/Glyph";
 import { useWidgetPager } from "./pager";
 import { LosslessMenu, OptiMenu, losslessRowText, optiRowText, useOptiState } from "../perf/menus";
 import { create } from "zustand";
 import { isTauri } from "../../api";
-import { patchAster } from "../../aster";
 import { t } from "../../i18n";
 import { useInput } from "../../input";
 import { toast, useStore } from "../../store";
@@ -97,10 +98,15 @@ export function usePerformanceFeed(on: boolean) {
   return useFeed();
 }
 
-export const usePerformancePinned = () => useStore((s) => !!s.settings?.aster?.corePerformancePinned);
+/** Core 2.3.0: whether the overlay shows, read as the overlay window reads it (the game in front's own level included). */
+export const usePerformancePinned = () => useOverlayChoice() !== "off";
+/** Core 2.3.0: the same one switch as the Control Center's tiles (overlayRules.ts): off for the game in front too. */
 export function togglePerformancePin() {
-  const pinned = !!useStore.getState().settings?.aster?.corePerformancePinned;
-  void patchAster({ corePerformancePinned: !pinned }).catch(() => toast(t("Could not save settings"), "warn"));
+  const state = useStore.getState();
+  const aster = state.settings?.aster;
+  const front = state.running.find((entry) => entry.detected)?.id ?? null;
+  const shown = overlayShown(aster?.corePerfOverlay, !!aster?.corePerformancePinned, front);
+  chooseOverlayLevel(shown.on ? "off" : (LEVELS.includes(shown.level as OverlayLevel) ? shown.level as OverlayLevel : "compact"));
 }
 
 const percent = (value: number | null | undefined) => value == null ? "–" : `${Math.round(value)}%`;

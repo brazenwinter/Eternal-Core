@@ -29,10 +29,11 @@ import { situationOf } from "./api";
 import { JarvisCore } from "./marks";
 import { gameFacts, jarvisSpeak } from "./speak";
 import { playJarvisMoment, publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
-import { shuffleReel, surprisePick, surprisePool } from "./surprise";
-import { Die, DIE_TUMBLE } from "./Die"; // 2.1.0: one die, the d6 (T20Jarvis)
+import { nothingLeftLine, shuffleReel, surprisePick, surprisePool } from "./surprise";
+import { Die, nextDieValue } from "./Die"; // 2.2.0: a real cube that tumbles (T21Jarvis)
 import "../../views/tonight.css";
 import "./jarvis.css";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 
 const TITLES: Record<TonightReason, () => string> = {
   resume: () => t("You are playing it"),
@@ -201,12 +202,15 @@ function turned(pool: Game[], seen: string[], picks: TonightPick[]) {
 /** Surprise me's states (signed off): at rest, shuffling through a few covers, landed with Play and Pick again. */
 type Surprise = { stage: "rest" } | { stage: "shuffling"; reel: Game[]; step: number } | { stage: "landed"; game: Game; button: 0 | 1 };
 
-/** Where the bubble hangs from: Jarvis's core in the bar (the tab's own icon beside the Core mark). */
-function bubbleSource(): Element | null {
-  return document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon > *")
-    ?? document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon")
-    ?? document.querySelector(".topbar .aster-brand .accented-aster-logo-head")
-    ?? document.querySelector(".topbar .aster-brand");
+/** Where the bubble hangs from: Jarvis's core in the bar (the tab's own icon beside the Core mark).
+ *  Core 2.3.0 (2.2.0 tour: "text box coming from core logo not Jarvis logo"): never the Core logo. While Orbit is
+ *  open or closing the bar's icon is hidden, so the bubble waits for it; `late` (Orbit left open) takes Jarvis's
+ *  own tab in Orbit instead. */
+function bubbleSource(late = false): Element | null {
+  const bar = document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon > *")
+    ?? document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon");
+  if (bar || !late) return bar;
+  return Array.from(document.querySelectorAll(".core-jarvis-icon")).find((icon) => icon.getBoundingClientRect().width > 0) ?? null;
 }
 
 /** "What do I play now?": a handful of games from the library, each proposed for its own reason. */
@@ -251,6 +255,8 @@ export function JarvisTab({ active }: { active: boolean }) {
   // Core: Surprise me ends the row while there is an installed game to draw.
   const canSurprise = useMemo(() => surprisePool(games).length > 0, [games]);
   const [surprise, setSurprise] = useState<Surprise>({ stage: "rest" });
+  const [dieValue, setDieValue] = useState(5); // 2.2.0: the face toward you
+  const [rolls, setRolls] = useState(0);
   const [wanted, setWanted] = useState<string | null>(null);
   const [dir, setDir] = useState<"l" | "r">("r");
   const onSurprise = canSurprise && (wanted === SURPRISE || !picks.length);
@@ -289,8 +295,8 @@ export function JarvisTab({ active }: { active: boolean }) {
   const [anchor, setAnchor] = useState<BubbleAnchor>();
   useLayoutEffect(() => {
     if (!active) { setAnchor(undefined); return; }
-    const read = () => {
-      const source = bubbleSource();
+    const read = (late = false) => {
+      const source = bubbleSource(late);
       const box = stage.current?.getBoundingClientRect();
       const mark = source?.getBoundingClientRect();
       if (!box || !mark?.width) return undefined;
@@ -302,13 +308,13 @@ export function JarvisTab({ active }: { active: boolean }) {
     const started = performance.now();
     let frame = 0, still = 0, before = "";
     const watch = () => {
-      const place = read();
+      const waited = performance.now() - started;
+      const place = read(waited > 3000);
       const key = place ? `${place.x},${place.y},${place.min}` : "";
       still = key && key === before ? still + 1 : 0;
       before = key;
-      const waited = performance.now() - started;
       if (place && still >= 3 && waited >= BUBBLE_WAIT) return setAnchor(place);
-      if (waited < 3000) frame = requestAnimationFrame(watch);
+      if (waited < 8000) frame = requestAnimationFrame(watch);
     };
     frame = requestAnimationFrame(watch);
     const resized = () => { const place = read(); if (place) setAnchor((current) => current && place); };
@@ -338,7 +344,9 @@ export function JarvisTab({ active }: { active: boolean }) {
   // Surprise me: a few covers go by, slowing down, then it lands on the pick and Jarvis says so.
   const shuffle = useCallback((not?: string) => {
     const chosen = surprisePick(games, not);
-    if (!chosen) return;
+    if (!chosen) { setComment(nothingLeftLine()); return; } // 2.2.0: says so when nothing is left to pick
+    setDieValue((showing) => nextDieValue(showing)); // 2.2.0: every roll lands on another face
+    setRolls((n) => n + 1);
     if (reduced) return land(chosen);
     setSurprise({ stage: "shuffling", reel: shuffleReel(games, chosen, REEL_STEPS.length), step: 0 });
   }, [games, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -406,6 +414,15 @@ export function JarvisTab({ active }: { active: boolean }) {
   const open = useCallback((item: Game) => { setWanted(item.id); playJarvisMoment("pleased"); openGameDetails(item); }, []);
   const options = useCallback((item: Game) => { setWanted(item.id); openGameMenu(item); }, []);
   const play = (item: Game) => { playJarvisMoment("pleased"); openGameDetails(item); void launchFromDetails(item); };
+  const [sheet, setSheet] = useState(false);
+  const otherIdeas = () => {
+    moved.current = true;
+    listen();
+    setWanted(null);
+    // Fewer than a full row left: the round starts again, so the row is never down to a game or two.
+    setSeen(turned(pool, seen, picks));
+    setTurn((value) => value + 1);
+  };
 
   useInput((action) => {
     if (!pick && !onSurprise) return false;
@@ -431,27 +448,27 @@ export function JarvisTab({ active }: { active: boolean }) {
         if (surprise.stage === "landed") return surprise.button === 0 ? play(surprise.game) : shuffle(surprise.game.id);
         return "silent";
       }
-      if (action === "menu") return landed ? openGameMenu(landed) : "edge";
     } else if (pick) {
       if (action === "a") return open(pick.game);
-      if (action === "menu") return options(pick.game);
     }
-    if (action === "x") {
-      moved.current = true;
-      listen();
-      setWanted(null);
-      // Fewer than a full row left: the round starts again, so the row is never down to a game or two.
-      setSeen(turned(pool, seen, picks));
-      return setTurn((value) => value + 1);
-    }
+    // Core 2.3.0 (the 22 Dec control rules): X opens Options (Other ideas first, then the game's options; were X and
+    // Start), and Start, the page's own menu, deals other ideas at once.
+    if (action === "x") return setSheet(true); // meaning: options
+    if (action === "menu") return otherIdeas(); // meaning: more
     return false;
-  }, Layer.view, active);
+  }, Layer.view, active && !sheet);
   const hints: Hint[] = onSurprise
     ? surprise.stage === "landed"
-      ? [["a", surprise.button === 0 ? "Play" : "Roll again"], ["x", "Other ideas"], ["menu", "Options"]]
-      : surprise.stage === "rest" ? [["a", "Roll"], ["x", "Other ideas"]] : [["x", "Other ideas"]]
-    : pick ? [["a", "Open"], ["x", "Other ideas"], ["menu", "Options"]] : [];
-  useHints(hints, Layer.view, active);
+      ? [["a", surprise.button === 0 ? "Play" : "Roll again"], ["x", "Options"], ["menu", "Other ideas"]]
+      : surprise.stage === "rest" ? [["a", "Roll"], ["x", "Options"], ["menu", "Other ideas"]] : [["x", "Options"], ["menu", "Other ideas"]]
+    : pick ? [["a", "Open"], ["x", "Options"], ["menu", "Other ideas"]] : [];
+  useHints(hints, Layer.view, active && !sheet);
+  const sheetGame = onSurprise ? landed : pick?.game;
+  const sheetRows: SheetRow[] = [
+    { id: "ideas", label: t("Other ideas"), sub: t("A new row of picks"), icon: SHEET_ICONS.refresh, run: () => { otherIdeas(); } },
+    ...(sheetGame ? [{ id: "game", label: t("Game options"), sub: sheetGame.name, icon: SHEET_ICONS.sliders, chevron: true, run: () => options(sheetGame) }] : []),
+  ];
+  const sheetView = <OptionsSheet open={sheet && active} title={t("Options")} context={sheetGame?.name} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />;
 
   if (!picks.length && !canSurprise) return <main className="tonight tonight-empty" aria-label={t("Jarvis")}>
     <JarvisCore size="5.2rem" />
@@ -469,6 +486,7 @@ export function JarvisTab({ active }: { active: boolean }) {
   const reelGame = landed;
   const heroKey = onSurprise ? `${SURPRISE}:${landed?.id ?? "waiting"}` : game?.id ?? "none";
   return <main ref={stage} className="tonight core-jarvis-tab" aria-label={t("Jarvis")} data-dir={dir}>
+    {sheetView}
     <AnimatePresence mode="wait">
       {active && anchor && voice && <TonightBubble key={voice} voice={voice} anchor={anchor} reduced={reduced} />}
     </AnimatePresence>
@@ -498,7 +516,7 @@ export function JarvisTab({ active }: { active: boolean }) {
               <div className="hero-actions core-surprise-actions">
                 <button type="button" className={`btn btn-play core-surprise-roll${active && surprise.stage === "rest" ? " is-focused" : ""}`}
                   onClick={() => { setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
-                  <Die size="1.5rem" />{t("Roll")}
+                  <Die size="1.5rem" still value={dieValue} />{t("Roll")}
                 </button>
               </div>
             </>}
@@ -526,16 +544,15 @@ export function JarvisTab({ active }: { active: boolean }) {
               ? <span className="core-surprise-landed">
                   <Cover key={reelGame.id} game={reelGame} focused={active && onSurprise && surprise.stage !== "landed"} artEdge={edge} alwaysSquare
                     onClick={() => { setWanted(SURPRISE); if (surprise.stage === "landed") play(surprise.game); }} />
-                  <Die className="core-surprise-corner" faces={DIE_TUMBLE[3]} />
+                  <Die className="core-surprise-corner" still value={dieValue} />
                 </span>
               : <div className={`cover library-card game-cover-square core-surprise-card${active && onSurprise ? " is-focused" : ""}`} data-ui-click=""
                   onClick={() => { moved.current = true; setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
                   <div className="cover-frame">
                     <div className="library-card-inner">
-                      {/* 2.1.0: the die alone; it hops and tumbles while it rolls, then the game it lands on takes the slot. */}
-                      {surprise.stage === "shuffling"
-                        ? <Die key={surprise.step} className="is-rolling" faces={DIE_TUMBLE[surprise.step % DIE_TUMBLE.length]} />
-                        : <Die className="is-resting" />}
+                      {/* The die alone; it hops and tumbles while it rolls, then the game it lands on takes the slot. */}
+                      {/* 2.2.0: one continuous tumble per roll, landing on a new face */}
+                      {surprise.stage === "shuffling" ? <Die key={`roll-${rolls}`} rolling value={dieValue} /> : <Die value={dieValue} />}
                     </div>
                   </div>
                 </div>}

@@ -1,0 +1,124 @@
+/* Core 2.3.0, the Control Center (his 2.2.0 tour, signed off 22 Dec; boards T22Controls, T22QuickResume, T22Player).
+   Sizes from the boards at 1920 × 1080 (1rem = 16px; at 4K the root grows with the screen).
+   1. One page indicator for every widget (dots.tsx).
+   2. The options sheet (X) for every widget (options.tsx).
+   3. Quick Resume and Now Playing: the art takes the card's round corners, no title shadow.
+   4. Now Playing's extended view: nine value tiles, 3 × 3, that fit.
+   5. The Player's Speed dial page: the cover on the left, the pins on the right.
+   6. The Media widget's clips show their first frame.
+   Aster mode (.core-aster-mode on the root) keeps Aster's own pages; these classes only exist on Core's. */
+
+/* ---- 1. One page indicator: grey 8 px dots, the page you're on a 22 × 8 px pill in the accent, centred, 14 px above the
+   card's foot, 6 px apart ---- */
+.core-wdots { position: absolute; left: 0; right: 0; bottom: .875rem; z-index: 4; height: .5rem; display: flex; justify-content: center; align-items: center;
+  gap: .375rem; pointer-events: none; }
+.core-wdots.is-inline { position: static; display: inline-flex; }
+.core-wdots i { display: block; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: rgb(244 244 241 / .3);
+  transition: width .22s cubic-bezier(.2,.8,.25,1), background-color .22s ease, border-radius .22s ease; }
+.core-wdots i.is-on { width: 1.375rem; border-radius: .25rem; background: var(--ui-accent, #E0314A); }
+@media (prefers-reduced-motion: reduce) { .core-wdots i { transition: none; } }
+
+/* ---- 2. The options sheet: one sheet from the right, over the Control Center ---- */
+.core-wopt { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
+.core-wopt-sheet {
+  position: absolute; right: 3.5rem; top: 50%; translate: 0 -50%; width: min(36.25rem, 44vw); max-height: min(36rem, 84vh);
+  display: flex; flex-direction: column; gap: .875rem; padding: 1.125rem 1.375rem 1rem; box-sizing: border-box; pointer-events: auto;
+  border-radius: 1.375rem; background: #1b1b1e; color: #f4f4f1;
+  box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .65), inset 0 0 0 1px rgb(244 244 241 / .06);
+}
+.core-wopt-head { flex: none; display: flex; align-items: baseline; gap: .75rem; min-width: 0; height: 1.875rem; white-space: nowrap; }
+.core-wopt-head b { font-size: 1.3125rem; font-weight: 700; }
+.core-wopt-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(244 244 241 / .72); font-size: .9375rem; font-weight: 650; }
+.core-wopt-list { flex: 0 1 auto; min-height: 0; display: grid; align-content: start; gap: .375rem; overflow: hidden auto; scrollbar-width: none;
+  padding: .25rem; margin: -.25rem; }
+.core-wopt-list::-webkit-scrollbar { display: none; }
+.core-wopt-row {
+  position: relative; display: grid; grid-template-columns: 1.875rem minmax(0, 1fr) auto; align-items: center; gap: .75rem;
+  min-height: 3.125rem; padding: .375rem .875rem; box-sizing: border-box; border: 0; border-radius: .8125rem; background: #232428;
+  color: #f4f4f1; font: inherit; text-align: start; cursor: pointer;
+}
+.core-wopt-row.is-focused { background: #26272c; box-shadow: var(--ui-focus); }
+.core-wopt-row::after {
+  content: ""; position: absolute; left: 50%; bottom: .3125rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity .15s ease;
+}
+.core-wopt-row.is-focused::after { opacity: 1; }
+.core-wopt-row.is-disabled { opacity: .45; cursor: default; }
+.core-wopt-row.is-danger, .core-wopt-row.is-danger strong { color: #FF5C77; }
+.core-wopt-icon { display: grid; place-items: center; color: inherit; }
+.core-wopt-icon .core-xi { width: 1.25rem; height: 1.25rem; }
+.core-wopt-copy { display: grid; gap: .1rem; min-width: 0; }
+.core-wopt-copy strong { font-size: 1.03rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-wopt-copy small { font-size: .8125rem; font-weight: 600; color: rgb(244 244 241 / .55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-wopt-state { font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .72); white-space: nowrap; }
+.core-wopt-ring { position: absolute; right: .75rem; top: 50%; translate: 0 -50%; width: 1.75rem; height: 1.75rem; }
+.core-wopt-note { flex: none; margin: 0; color: rgb(244 244 241 / .56); font-size: .875rem; font-weight: 650; line-height: 1.35; }
+
+/* ---- 3. Quick Resume and Now Playing: the art takes the card's round corners; no title shadow, no dark band on top ---- */
+:root:not(.core-aster-mode) .cc-widget-activity .cc-card-heading h2 { text-shadow: none; }
+.core-slot { border-radius: var(--cc-widget-radius, 1.5rem); corner-shape: var(--ui-corner); }
+.core-slot::after { background: linear-gradient(0deg, rgb(0 0 0 / .8) 6%, rgb(0 0 0 / .3) 44%, transparent 64%); }
+.core-slot.is-dim::after { background: linear-gradient(0deg, rgb(0 0 0 / .8) 6%, rgb(0 0 0 / .3) 44%, transparent 64%); }
+.core-slot-copy, .core-slot-foot { text-shadow: 0 1px 2px rgb(0 0 0 / .4); }
+.core-slot-copy.is-23 { bottom: 2.25rem; }
+.core-slot-line .core-slot-ach23 { display: inline-flex; align-items: center; gap: .625rem; }
+.core-slot-ach23 .core-bar { flex: none; width: 5.625rem; }
+/* "A, then A again": the badge at the card's top right once the card is entered. */
+.core-slot-arm {
+  position: absolute; right: 1.25rem; top: .875rem; z-index: 3; display: flex; align-items: center; gap: .5625rem; height: 2.125rem; padding: 0 .75rem;
+  border-radius: .625rem; background: rgb(19 19 21 / .78); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: #f4f4f1; font-size: .90625rem; font-weight: 700; white-space: nowrap; pointer-events: none;
+}
+.core-slot-arm small { font-size: inherit; font-weight: 650; color: rgb(244 244 241 / .62); }
+
+/* ---- 4. Now Playing, extended: 3 × 3 value tiles, 88 px tall, in a column that never clips them ---- */
+.core-np-x > .core-xp-col.core-np-right { overflow: visible; }
+.core-np-right > .core-xp-scroll { flex: 0 1 auto; }
+.core-np-panel .core-np-x .core-vt { height: 5.5rem; }
+.core-vt-x { position: absolute; right: .5625rem; top: .5625rem; display: inline-grid; place-items: center; line-height: 0; pointer-events: none; }
+
+/* ---- 5. The Player's Speed dial page (T22Player): cover 200 px at the left, pins 95 px, 3 × 2, 8 px apart, on the right ---- */
+.core-sd23 { position: absolute; inset: 0; color: #f4f4f1; }
+.core-sd23-label { position: absolute; right: 1.25rem; top: 1.125rem; color: rgb(244 244 241 / .72); font-size: .9375rem; font-weight: 650; white-space: nowrap; }
+.core-sd23-cover { position: absolute; left: 1.375rem; top: 4.875rem; width: 12.5rem; height: 12.5rem; border-radius: .875rem; overflow: hidden;
+  background: #1b1b1e; box-shadow: 0 .875rem 1.875rem rgb(0 0 0 / .5); }
+.core-sd23-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-sd23-cover .core-player-placeholder { display: grid; place-items: center; width: 100%; height: 100%; color: rgb(244 244 241 / .4); }
+.core-sd23-cover.is-empty { display: grid; place-items: center; text-align: center; box-shadow: none; }
+.core-sd23-cover.is-empty b { display: block; margin-top: .625rem; font-size: 1rem; font-weight: 700; }
+.core-sd23-cover.is-empty small { display: block; margin-top: .2rem; color: rgb(244 244 241 / .55); font-size: .84rem; font-weight: 600; }
+.core-sd23-cover.is-empty .core-xi { width: 2.125rem; height: 2.125rem; color: rgb(244 244 241 / .4); }
+.core-sd23-cover.is-in { animation: core-sd23-cover .34s cubic-bezier(.2,.8,.25,1) both; }
+@keyframes core-sd23-cover { from { transform: translateX(4.5rem) scale(1.22); transform-origin: 0 0; } to { transform: none; } }
+.core-sd23-pins { position: absolute; left: 15.375rem; top: 4.875rem; display: grid; grid-template-columns: repeat(3, 5.9375rem); grid-auto-rows: 5.9375rem; gap: .5rem; }
+.core-sd23-pins.is-in { animation: core-sd23-pins .34s cubic-bezier(.2,.8,.25,1) both; }
+@keyframes core-sd23-pins { from { opacity: 0; transform: translateX(2.5rem); } to { opacity: 1; transform: none; } }
+.core-sd23-pin { position: relative; display: block; width: 5.9375rem; height: 5.9375rem; padding: 0; border: 0; border-radius: .75rem; overflow: visible;
+  background: #1d1e22; color: #f4f4f1; font: inherit; text-align: start; cursor: pointer; }
+.core-sd23-pin > .core-sd23-art { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.core-sd23-pin > .core-sd23-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-sd23-pin > .core-sd23-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgb(0 0 0 / .66), transparent 62%); }
+.core-sd23-pin > strong { position: absolute; left: .5rem; right: .5rem; bottom: .4375rem; z-index: 1; font-size: .84375rem; font-weight: 750; line-height: 1.1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sd23-pin.is-empty { background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .1); cursor: default; }
+.core-sd23-pin:focus-visible, .core-sd23-pin:focus { outline: none; box-shadow: var(--ui-focus); }
+.core-sd23-pin::after {
+  content: ""; position: absolute; left: 50%; bottom: -.5625rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0;
+}
+.core-sd23-pin:focus::after { opacity: 1; }
+.core-sd23-last { position: absolute; left: 1.375rem; right: 1.375rem; top: 19.625rem; color: rgb(244 244 241 / .55); font-size: .9375rem; font-weight: 650;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { :is(.core-sd23-cover, .core-sd23-pins).is-in { animation: core-slot-in .2s ease-out both; } }
+
+/* The Player's three icons are buttons now (A enters, then A presses): the focused one takes the ring. */
+.core-p22-tri > button { display: grid; place-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; pointer-events: auto;
+  border-radius: 50%; }
+.core-p22-tri > button:focus { outline: none; box-shadow: var(--ui-focus); }
+
+/* ---- 6. The Media widget: a clip's first frame, as the Media page draws it ---- */
+.core-media-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; background: #0b0b0c; }
+.core-media-thumb.is-clip > .aster-icon { position: absolute; }
+.core-np-panel [data-core-focus="overlay"] .core-vt-label { padding-right: 1.5rem; }
+.core-p22-tri > button { width: 2.75rem; height: 2.75rem; color: #f4f4f1; transition: color .15s ease; }
+.core-p22-tri > button.is-lit { color: var(--ui-accent, #E0314A); }

@@ -3,10 +3,17 @@
 import { useEffect, useState } from "react";
 import type { Game } from "../types";
 
-export type HltbTimes = { main: number; extras: number; completionist: number; gameId: number; name: string };
+export type HltbTimes = {
+  main: number; extras: number; completionist: number; gameId: number; name: string;
+  /** 2.2.0: average multiplayer hours, where HowLongToBeat has them (0 or absent otherwise). */
+  multiplayer?: number;
+  /** 2.2.0: no single-player at all; main, extras and completionist are 0 then. */
+  multiplayerOnly?: boolean;
+};
 
 // v2 (1.3.0): 1.2.0 cached a failed lookup as "none" for a day, which hid the times on every game.
-const PREFIX = "core.hltb.v2:";
+// v3 (2.2.0): answers carry multiplayer hours and leave story lengths out of multiplayer-only games (Counter-Strike 2).
+const PREFIX = "core.hltb.v3:";
 const HIT_MS = 7 * 24 * 3600 * 1000;
 const MISS_MS = 24 * 3600 * 1000;
 const pending = new Map<string, Promise<HltbTimes | null>>();

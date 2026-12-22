@@ -541,7 +541,7 @@ pub async fn youtube_music_browse(
 }
 
 #[tauri::command]
-pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: String, queue: Option<Vec<YouTubeMusicItem>>, radio: Option<bool>) -> Result<(), &'static str> {
+pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: String, queue: Option<Vec<YouTubeMusicItem>>, radio: Option<bool>, start: Option<f64>) -> Result<(), &'static str> {
     let url = content_url(&path).filter(|url| url.path() == "/watch").ok_or("youtube-music-content")?;
     #[cfg(windows)]
     {
@@ -566,12 +566,14 @@ pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: S
             player.core.radio_misses = 0;
             player.core.radio_busy = false;
             player.core.failures = 0;
+            // Core 2.3.0 (2.2.0 tour, "Continue listening starts from the beginning"): an episode carries on where you stopped.
+            player.seek = start.filter(|at| at.is_finite() && *at >= 1.).map(|at| (at, true));
             gen
         };
         load_order(service.2.clone(), service.1.clone(), order, gen).await
     }
     #[cfg(not(windows))]
-    { let _ = (service, url, queue, radio); Err("youtube-music-browser") }
+    { let _ = (service, url, queue, radio, start); Err("youtube-music-browser") }
 }
 #[cfg(test)]
 mod tests {
@@ -780,6 +782,13 @@ impl Player {
     fn tick(&mut self) -> Option<Tick> {
         if self.pending { return None; }
         let audio = self.audio.as_mut()?;
+        // Core 2.3.0: YouTube Music paused an upload because the account plays on another device: say so and wait.
+        if audio.take_elsewhere() {
+            audio.pause();
+            self.core.still_since = None;
+            self.core.notice = Some((crate::eternal::ytm_native::ELSEWHERE_LINE.into(), Instant::now() + Duration::from_secs(20)));
+            return None;
+        }
         if audio.failed() {
             let id = self.order.current.as_ref().map(entry_id).unwrap_or_default();
             crate::log::warn(&format!("[core] YouTube Music: {id} stopped playing; skipping it"));
@@ -815,7 +824,7 @@ impl Player {
                 self.core.last_elapsed = elapsed;
                 self.core.still_since = None;
                 if elapsed > 5. { self.core.failures = 0; }
-            } else if self.core.still_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(2800) {
+            } else if self.core.still_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(if in_page { 9000 } else { 2800 }) {
                 self.core.still_since = None;
                 let id = self.order.current.as_ref().map(entry_id).unwrap_or_default();
                 self.core.lined_up = None;
@@ -1125,6 +1134,15 @@ async fn load_order(
         }
         .await;
         match attempt {
+            // Core 2.3.0: an upload held up by another device isn't skipped; the player says why instead.
+            Err(error) if error == crate::eternal::ytm_native::ELSEWHERE => {
+                if let Ok(mut player) = state.lock() {
+                    if player.generation == generation {
+                        player.core.notice = Some((crate::eternal::ytm_native::ELSEWHERE_LINE.into(), Instant::now() + Duration::from_secs(20)));
+                    }
+                }
+                break Err(error);
+            }
             Err(error) if skipped < 5 => {
                 let current = order.current.as_ref().map(entry_id).unwrap_or_default();
                 crate::eternal::ytm_prefetch::invalidate(&current);

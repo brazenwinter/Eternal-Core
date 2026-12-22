@@ -1,7 +1,9 @@
-// Steam Controller (2026): the drawing from Core 2.0.0, in the 640 × 360 box. A traced outline (a top-down photo of the pad) replaces
-// `body` and the parts' places here, without touching any other pad.
-import { STICK, dpad } from "./shared";
+// Steam Controller (2026): traced from his photo since Core 2.3.0 (`art`, board T22CoreControl). `body` and `parts` stay as the old
+// 640 × 360 drawing: `parts` still says which controls sit on the back, and pads without a trace use them.
+import { STICK, dpad, DPAD_ON } from "./shared";
 import type { Pad } from "./types";
+import { steamController2026 } from "./art/steam-controller-2026";
+import { steamController2026Back } from "./art/steam-controller-2026-back";
 
 export const pad: Pad = {
   kind: "steam2026", label: "Steam Controller (2026)", back: true, analog: true, rumble: true, sticks: ["ls", "rs"],
@@ -18,4 +20,5 @@ export const pad: Pad = {
     { id: "home", shape: "circle", x: 320, y: 48, w: 14, label: "", view: "front" }, { id: "misc2", shape: "circle", x: 320, y: 92, w: 8, label: "", view: "front" },
     { id: "l4", shape: "pill", x: 90, y: 175, w: 32, h: 12, label: "L4", view: "back" }, { id: "l5", shape: "pill", x: 140, y: 182, w: 32, h: 12, label: "L5", view: "back" },
     { id: "r4", shape: "pill", x: 550, y: 175, w: 32, h: 12, label: "R4", view: "back" }, { id: "r5", shape: "pill", x: 500, y: 182, w: 32, h: 12, label: "R5", view: "back" }],
+  art: { front: steamController2026, back: steamController2026Back, map: { ...DPAD_ON("dpad"), lt: "trigger-lt", rt: "trigger-rt", lb: "bumper-lb", rb: "bumper-rb", ls: "stick-l", rs: "stick-r", l3: "stick-l", r3: "stick-r", "trackpad-l": "trackpad-l", "trackpad-r": "trackpad-r", home: "btn-steam", view: "btn-view", menu: "btn-menu", misc2: "btn-qam", a: "btn-a", b: "btn-b", x: "btn-x", y: "btn-y", l4: "btn-l4", l5: "btn-l5", r4: "btn-r4", r5: "btn-r5" } },
 };

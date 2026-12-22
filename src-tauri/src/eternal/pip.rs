@@ -15,6 +15,11 @@
 //! re-asserting itself when a newer always-on-top window (a launcher's banner, Warp's curtain) covers it (`keep_on_top`,
 //! `reassert`); and View + Menu again grows it to about 85% of the screen's height with its controls (`set_big`), where
 //! the controller drives it over a game (`pad`) and Core Control holds the game's input meanwhile.
+//!
+//! 2.2.0 (the 2.1.0 tour): Core's main window is found as a window, never as a webview window (window_lookup.rs), so the
+//! glides onto the Player card and into Warp's middle work while Discord's page sits in it; the keep-on-top watch answers
+//! Windows' own reports of the window in front and the order of windows (SetWinEventHook), and never gives in during a
+//! launch (`launching`).
 
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -56,12 +61,17 @@ pub(crate) fn big() -> bool { BIG.load(Ordering::Acquire) && is_open() }
 const SOUTH: u32 = 0;
 const EAST: u32 = 1;
 const WEST: u32 = 2;
+const LEFT_SHOULDER: u32 = 9;
+const RIGHT_SHOULDER: u32 = 10;
 const UP: u32 = 11;
 const DOWN: u32 = 12;
 const LEFT: u32 = 13;
 const RIGHT: u32 = 14;
-/// Holding B this long closes the video instead of shrinking it.
-const HOLD_B: std::time::Duration = std::time::Duration::from_millis(700);
+/// Holding B this long closes the video instead of shrinking it (2.3.0: the control rules' one-second hold with a ring,
+/// src/eternal/controls/map.ts CONFIRM_MS).
+const HOLD_B: std::time::Duration = std::time::Duration::from_millis(1000);
+/// Let go of B before this and it's a press (back to the corner); between this and HOLD_B nothing happens (map.ts TAP_LIMIT_MS).
+const TAP_B: std::time::Duration = std::time::Duration::from_millis(420);
 /// A held D-pad repeats after this, then every `REPEAT_EVERY`.
 const REPEAT_AFTER: std::time::Duration = std::time::Duration::from_millis(450);
 const REPEAT_EVERY: std::time::Duration = std::time::Duration::from_millis(160);
@@ -72,7 +82,7 @@ static BIG_PAD: std::sync::LazyLock<std::sync::Mutex<BigPad>> = std::sync::LazyL
 
 /// Every tick of the controller loop: View and Menu held together on any pad, and (read only while the big view is up)
 /// every pad's buttons as SDL bits. While the window is up and a game is in front, the chord asks Core's page to grow
-/// or shrink the video; while the big view is up over a game, A, B, X and the D-pad drive it (Core's page hears the
+/// or shrink the video; while the big view is up over a game, A, B, X, the D-pad and LB/RB drive it (Core's page hears the
 /// pad itself when Core is in front).
 pub(crate) fn pad(app: &AppHandle, chord: bool, buttons: impl FnOnce() -> u32) {
     if CHORD.swap(chord, Ordering::AcqRel) != chord && chord {
@@ -96,15 +106,18 @@ pub(crate) fn pad(app: &AppHandle, chord: bool, buttons: impl FnOnce() -> u32) {
     let now = std::time::Instant::now();
     if edge(SOUTH) { send("a"); }
     if edge(WEST) { send("x"); }
-    // B: a press shrinks the video back to its corner, a hold closes it.
+    // B: a press shrinks the video back to its corner, a hold of a second closes it; Core's page draws the ring from
+    // "b-down" (2.3.0) and takes it away on "b", "b-cancel" or "hold-b".
     if pressed(EAST) {
+        if state.b_since.is_none() { send("b-down"); }
         let since = *state.b_since.get_or_insert(now);
         if !state.b_held && now.duration_since(since) >= HOLD_B { state.b_held = true; send("hold-b"); }
-    } else if let Some(_since) = state.b_since.take() {
-        if !std::mem::take(&mut state.b_held) { send("b"); }
+    } else if let Some(since) = state.b_since.take() {
+        if !std::mem::take(&mut state.b_held) { send(if now.duration_since(since) <= TAP_B { "b" } else { "b-cancel" }); }
     }
-    // The D-pad: seek and volume, repeating while held.
-    let pad_bits = [(UP, "up"), (DOWN, "down"), (LEFT, "left"), (RIGHT, "right")];
+    // The D-pad moves along the row (left, right) and sets the volume (up, down); LB and RB skip 10 s (2.3.0). All repeat
+    // while held.
+    let pad_bits = [(UP, "up"), (DOWN, "down"), (LEFT, "left"), (RIGHT, "right"), (LEFT_SHOULDER, "lb"), (RIGHT_SHOULDER, "rb")];
     let mut any = false;
     for (bit, name) in pad_bits {
         if edge(bit) { send(name); state.repeat_at = Some(now + REPEAT_AFTER); }
@@ -277,7 +290,10 @@ pub(crate) fn dock(app: &AppHandle, label: &str, rect: CssRect, view: CssSize, m
         use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
         if !(view.width > 1.0 && view.height > 1.0) { return Err("The page has no size".into()); }
-        let window = app.get_webview_window(label).ok_or("That window isn't open")?;
+        // 2.2.0: the window itself, never asked as a webview window: once Discord's page sits in Core's main window too,
+        // Tauri no longer finds "main" that way (window_lookup.rs), and every glide onto the Player card or Warp failed.
+        let window = if label == "main" { super::window_lookup::main_window(app) } else { app.get_window(label) }
+            .ok_or("That window isn't open")?;
         let hwnd = window.hwnd().map_err(|_| "That window isn't open".to_owned())?.0;
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let mut origin = POINT { x: 0, y: 0 };
@@ -337,40 +353,150 @@ fn big_rect(app: &AppHandle, aspect: Option<f64>) -> Result<Rect, String> {
     Ok(Rect { x: screen.left + (screen.right - screen.left - width) / 2, y: screen.top + (screen.bottom - screen.top - height) / 2, width, height })
 }
 
-// ---- On top of everything (2.1.0) ------------------------------------------------------------------------------------
+// ---- On top of everything (2.1.0; 2.2.0 follows Windows' own reports) -----------------------------------------------
 
-/// How often the window checks that nothing newer covers it.
-const KEEP_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
-/// Another program that keeps raising itself over the video is let be after this many raises in `FIGHT_WINDOW`.
+/// Another program that keeps raising itself over the video is let be after this many raises in `FIGHT_WINDOW`, except
+/// during a game's launch (2.2.0): then the video never gives in, so a launcher's banner can't take it under Warp.
 const FIGHT_LIMIT: u32 = 24;
 const FIGHT_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+/// 2.2.0: the quickest the video goes back on top again; a report sooner than this is answered on the next tick.
+const RAISE_GAP: std::time::Duration = std::time::Duration::from_millis(40);
+/// 2.2.0: the keeper's tick (answers a report held back by `RAISE_GAP`), and its slow look in case one went unreported.
+const TICK_MS: u32 = 50;
+const LOOK_EVERY_TICKS: u32 = 10;
+
+/// 2.2.0: Core's main window (Warp's click-through curtain is that window), for `covering`.
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// 2.2.0: Warp's middle holds the video (the page says so with each move): a launch is on.
+static WARP_STAGE: AtomicBool = AtomicBool::new(false);
+/// 2.2.0: the keeper's thread, so a close (or a newer opening) ends its message loop at once.
+static KEEPER_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 2.2.0: the page tells Rust with each move whether the video is on Warp's middle.
+pub(crate) fn set_warp_stage(on: bool) { WARP_STAGE.store(on, Ordering::Release); }
+
+/// A game is launching: Warp holds the video, Warp's curtain covers Core, or a launcher Warp covers is up.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launching() -> bool {
+    WARP_STAGE.load(Ordering::Acquire) || crate::launch_curtain::covering_main() || super::warp_launchers::busy()
+}
+
+#[cfg(windows)]
+struct Fight {
+    raised: std::collections::HashMap<isize, (u32, std::time::Instant)>,
+    last_raise: Option<std::time::Instant>,
+    pending: bool,
+    said_launch: bool,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static FIGHT: std::cell::RefCell<Fight> = std::cell::RefCell::new(Fight {
+        raised: std::collections::HashMap::new(), last_raise: None, pending: false, said_launch: false });
+}
+
+/// Looks once: if a window that should be under the video is over it, the video goes back on top (not more often than
+/// `RAISE_GAP`; a look held back is done on the next tick).
+#[cfg(windows)]
+fn look_once() {
+    let hwnd = PIP_HWND.load(Ordering::Acquire) as isize;
+    if hwnd == 0 || !is_open() { return; }
+    let Some(above) = covering(hwnd, MAIN_HWND.load(Ordering::Acquire)) else {
+        FIGHT.with(|fight| fight.borrow_mut().pending = false);
+        return;
+    };
+    FIGHT.with(|fight| {
+        let mut fight = fight.borrow_mut();
+        let now = std::time::Instant::now();
+        if fight.last_raise.is_some_and(|at| now.duration_since(at) < RAISE_GAP) { fight.pending = true; return; }
+        fight.pending = false;
+        let launch = launching();
+        let entry = fight.raised.entry(above).or_insert((0, now));
+        // A window it gave in to is let be for a minute before the video tries again (never during a launch).
+        let window = if entry.0 >= FIGHT_LIMIT && !launch { std::time::Duration::from_secs(60) } else { FIGHT_WINDOW };
+        if now.duration_since(entry.1) > window { *entry = (0, now); }
+        entry.0 = entry.0.saturating_add(1);
+        let count = entry.0;
+        if launch {
+            if count == FIGHT_LIMIT && !fight.said_launch {
+                fight.said_launch = true;
+                crate::log::info(&format!("pip: a window keeps raising itself over the video during a launch ({above:#x}); the video stays on top"));
+            }
+        } else if count == FIGHT_LIMIT {
+            crate::log::info(&format!("pip: a window keeps raising itself over the video ({above:#x}); letting it be"));
+        }
+        if launch || count < FIGHT_LIMIT {
+            raise(hwnd);
+            fight.last_raise = Some(now);
+        }
+        if !launch { fight.said_launch = false; }
+    });
+}
+
+/// Windows' report that the window in front changed, a window showed, or the order of windows changed.
+#[cfg(windows)]
+unsafe extern "system" fn order_changed(_hook: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK, event: u32,
+    window: windows_sys::Win32::Foundation::HWND, object: i32, child: i32, _thread: u32, _time: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_SHOW, OBJID_WINDOW};
+    // A shown window counts only for a whole window (not a caret or a menu item inside one).
+    if event == EVENT_OBJECT_SHOW && (object != OBJID_WINDOW || child != 0) { return; }
+    if window as isize == PIP_HWND.load(Ordering::Acquire) as isize && event != EVENT_OBJECT_SHOW { return; }
+    look_once();
+}
 
 /// While the window is open: whenever another always-on-top window that can be seen (a launcher's banner, Warp's
 /// curtain, the Control Center's window) comes in front of it where they overlap, it goes back on top, without taking
 /// the focus. Windows that only draw over everything and take no clicks (Core's capture pill, FPS overlays) are left above.
+/// 2.2.0 (the 2.1.0 tour: the video went under a launcher during a launch): it answers Windows' own reports of the window
+/// in front and of the order of windows changing (SetWinEventHook), at once, instead of looking every 150 ms, and it
+/// never gives in while a game launches.
 #[cfg(windows)]
-fn keep_on_top(app: &AppHandle, hwnd: isize) {
+fn keep_on_top(app: &AppHandle, _hwnd: isize) {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, KillTimer, PostThreadMessageW, SetTimer, EVENT_OBJECT_REORDER,
+        EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT, WM_QUIT, WM_TIMER};
     let serial = KEEPER.fetch_add(1, Ordering::AcqRel) + 1;
-    let main = app.get_webview_window("main").and_then(|window| window.hwnd().ok()).map_or(0, |hwnd| hwnd.0 as isize);
-    let _ = std::thread::Builder::new().name("core-pip-top".into()).spawn(move || {
-        let mut raised: std::collections::HashMap<isize, (u32, std::time::Instant)> = std::collections::HashMap::new();
-        while is_open() && KEEPER.load(Ordering::Acquire) == serial {
-            if let Some(above) = covering(hwnd, main) {
-                let now = std::time::Instant::now();
-                let entry = raised.entry(above).or_insert((0, now));
-                // A window it gave in to is let be for a minute before the video tries again.
-                let window = if entry.0 >= FIGHT_LIMIT { std::time::Duration::from_secs(60) } else { FIGHT_WINDOW };
-                if now.duration_since(entry.1) > window { *entry = (0, now); }
-                entry.0 += 1;
-                if entry.0 == FIGHT_LIMIT { crate::log::info(&format!("pip: a window keeps raising itself over the video ({above:#x}); letting it be")); }
-                if entry.0 < FIGHT_LIMIT { raise(hwnd); }
+    let previous = KEEPER_THREAD.swap(0, Ordering::AcqRel);
+    if previous != 0 { unsafe { PostThreadMessageW(previous, WM_QUIT, 0, 0) }; }
+    let main = super::window_lookup::main_window(app).and_then(|window| window.hwnd().ok()).map_or(0, |hwnd| hwnd.0 as isize);
+    if main == 0 { crate::log::warn("pip: Core's own window wasn't found; Warp's curtain may cover the video"); }
+    MAIN_HWND.store(main, Ordering::Release);
+    let _ = std::thread::Builder::new().name("core-pip-top".into()).spawn(move || unsafe {
+        KEEPER_THREAD.store(GetCurrentThreadId(), Ordering::Release);
+        let hooks = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER)]
+            .map(|(first, last)| SetWinEventHook(first, last, std::ptr::null_mut(), Some(order_changed), 0, 0, WINEVENT_OUTOFCONTEXT));
+        if hooks.iter().all(|hook| hook.is_null()) { crate::log::warn("pip: Windows' window reports unavailable; looking every half second"); }
+        let timer = SetTimer(std::ptr::null_mut(), 0, TICK_MS, None);
+        look_once();
+        let mut ticks = 0u32;
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if !is_open() || KEEPER.load(Ordering::Acquire) != serial { break; }
+            if msg.message == WM_TIMER {
+                ticks = ticks.wrapping_add(1);
+                let pending = FIGHT.with(|fight| fight.borrow().pending);
+                if pending || ticks % LOOK_EVERY_TICKS == 0 { look_once(); }
             }
-            std::thread::sleep(KEEP_EVERY);
         }
+        if timer != 0 { KillTimer(std::ptr::null_mut(), timer); }
+        for hook in hooks { if !hook.is_null() { UnhookWinEvent(hook); } }
+        let _ = KEEPER_THREAD.compare_exchange(GetCurrentThreadId(), 0, Ordering::AcqRel, Ordering::Acquire);
     });
 }
 #[cfg(not(windows))]
 fn keep_on_top(_: &AppHandle, _: isize) {}
+
+/// 2.2.0: ends the keeper's message loop now (the window closed).
+fn stop_keeper() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+        let thread = KEEPER_THREAD.swap(0, Ordering::AcqRel);
+        if thread != 0 { unsafe { PostThreadMessageW(thread, WM_QUIT, 0, 0) }; }
+    }
+}
 
 /// Puts the window back on top now (Warp's curtain calls this right after raising itself).
 pub(crate) fn reassert() {
@@ -432,6 +558,8 @@ pub(crate) fn close(app: &AppHandle, front: bool) {
     OPEN.store(false, Ordering::Release);
     BIG.store(false, Ordering::Release);
     KEEPER.fetch_add(1, Ordering::AcqRel);
+    stop_keeper();
+    WARP_STAGE.store(false, Ordering::Release);
     MOVE.fetch_add(1, Ordering::AcqRel);
     duck(false, Vec::new());
     if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }

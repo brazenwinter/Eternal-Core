@@ -2,6 +2,8 @@
 // the order Core tries them (sourcePrefs.ts). The pop-up works like Library tabs (libraryTabs.tsx): A or X picks an
 // add-on up, up and down move it with the others sliding out of its way, A or X keeps the new place, B puts it back;
 // Y goes back to Core's own order (every add-on equal, FlixStreams last). Live TV keeps its own providers.
+import { useMeanings } from "../controls/useMeanings";
+import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Hint } from "../../components/Hints";
@@ -47,6 +49,7 @@ export function PreferredSourcesManager({ onClose }: { onClose: () => void }) {
     }
   }, [draft]);
   const pick = (name: string) => { setDraft(ordered.slice()); setMoving(name); };
+  const shown = draft ?? ordered;
   const confirm = (keep: boolean) => {
     // The whole list as shown is kept, so the order is exactly what the owner sees.
     if (keep && draft) save(draft);
@@ -70,15 +73,20 @@ export function PreferredSourcesManager({ onClose }: { onClose: () => void }) {
       }
       return "silent";
     }
-    if (action === "x" && !repeat && focus) return pick(focus);
-    if (action === "y" && !repeat && saved.length) {
-      save([]);
-      toast(t("Back to Core's order: every add-on alike, FlixStreams last."), "info", "stremio");
-      return;
-    }
     return false;
-  }, Layer.modal + 1, true);
-  const shown = draft ?? ordered;
+  }, Layer.modal + 1, !!draft);
+  // Core 2.3.0 (the 22 Dec control rules): hold A (or A) picks an add-on up (was X); Core's order moved into X's Options
+  // (was Y, which is search everywhere).
+  const [sheet, setSheet] = useState(false);
+  const coresOrder = () => {
+    save([]);
+    toast(t("Back to Core's order: every add-on alike, FlixStreams last."), "info", "stremio");
+  };
+  useMeanings("item", {
+    select: () => (focus ? pick(focus) : "edge"),
+    move: () => (focus ? pick(focus) : "edge"),
+    options: () => setSheet(true),
+  }, Layer.modal + 1, !draft && !sheet && shown.length > 0);
   const rows: PanelRow[] = shown.map((name, index) => ({
     id: name, label: name,
     detail: index === 0 ? t("Tried first") : isIptvFirstAddon(name) ? t("Mostly for Live TV") : undefined,
@@ -89,10 +97,14 @@ export function PreferredSourcesManager({ onClose }: { onClose: () => void }) {
   }));
   if (!rows.length) rows.push({ id: "none", label: loaded ? t("No add-ons with ways to watch yet") : t("Looking for your add-ons…"),
     detail: loaded ? t("Add one in Stremio and it shows up here.") : undefined, readOnly: true });
-  const hints: Hint[] = draft ? [["dpad", "Move"], ["b", "Put back"]] : shown.length ? [["x", "Move"], ...(saved.length ? [["y", "Core's order"] as Hint] : [])] : [];
-  return <SettingsPopup label={t("Preferred source")} heading={t("Preferred source")}
+  const hints: Hint[] = draft ? [["dpad", "Move"], ["b", "Put back"]] : shown.length ? [["a", "Move"], ["x", "Options"]] : [];
+  return <>{sheet && <OptionsSheet open context={focus ?? undefined} priority={Layer.modal + 6} onClose={() => setSheet(false)}
+    sections={[{ rows: [
+      ...(focus ? [{ id: "move", label: t("Move"), sub: t("Or hold A on it"), icon: SHEET_ICONS.move, run: () => pick(focus) }] : []),
+      { id: "core", label: t("Back to Core's order"), sub: t("Every add-on alike, FlixStreams last"), icon: SHEET_ICONS.undo, disabled: !saved.length, run: coresOrder },
+    ] }]} />}<SettingsPopup active={!sheet} label={t("Preferred source")} heading={t("Preferred source")}
     intro={draft ? t("Up and down move it. A keeps it there, B puts it back.")
       : t("The first add-on is tried first, for Ways to watch and the next episode. Live TV keeps its own.")}
     rows={rows} initialId={moving ?? focus ?? shown[0]} extraHints={hints} listKey="preferred-source"
-    onFocusRow={draft ? undefined : setFocus} onClose={() => draft ? confirm(false) : onClose()} />;
+    onFocusRow={draft ? undefined : setFocus} onClose={() => draft ? confirm(false) : onClose()} /></>;
 }

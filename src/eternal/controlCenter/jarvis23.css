@@ -1,0 +1,45 @@
+/* Core 2.3.0: the Jarvis widget (jarvis.tsx, board T22Jarvis). His mark and his bubble keep his cyan; focus is Core's
+   crimson with the short white line, like every other card. No :has(). */
+.core-jw { display: flex; flex-direction: column; gap: max(6px, .55rem); min-height: 0; height: 100%; color: var(--ink, #f4f4f1); }
+.core-jw-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-width: 0; }
+.core-jw-head > strong { font-size: max(14px, 1.35rem); font-weight: 740; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-jw-pill {
+  flex: none; display: inline-flex; align-items: center; gap: .45rem; padding: .3rem .75rem; border-radius: 999px;
+  background: rgb(244 244 241 / .08); font-size: max(10px, .82rem); font-weight: 700; color: rgb(244 244 241 / .78);
+}
+.core-jw-pill > i { width: .5rem; height: .5rem; border-radius: 50%; background: #8a9099; }
+.core-jw-pill.is-home > i { background: #43d17a; box-shadow: 0 0 .5rem rgb(67 209 122 / .6); }
+.core-jw-asked { margin: 0; min-height: 1.2em; font-size: max(11px, .92rem); color: rgb(244 244 241 / .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-jw-asked > b { margin-right: .4rem; color: rgb(244 244 241 / .85); font-weight: 700; }
+.core-jw-say { display: flex; align-items: flex-start; gap: max(10px, 1rem); min-width: 0; }
+.core-jw-mark { flex: none; width: max(40px, 4.4rem); height: max(40px, 4.4rem); }
+.core-jw-bubble {
+  position: relative; flex: 1; min-width: 0; margin: 0; padding: .7rem .95rem; border-radius: var(--ui-radius-md, 14px); corner-shape: var(--ui-corner);
+  background: #23282E; color: #f4f4f1; font-size: max(12px, 1.06rem); font-weight: 560; line-height: 1.38;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.core-jw-bubble.is-long { font-size: max(11px, .96rem); -webkit-line-clamp: 4; }
+.core-jw-act {
+  align-self: flex-start; margin-left: calc(max(40px, 4.4rem) + max(10px, 1rem)); display: inline-flex; align-items: center; gap: .55rem;
+  padding: .32rem .75rem; border-radius: 999px; background: rgb(244 244 241 / .1); color: inherit; font-size: max(11px, .9rem); font-weight: 650;
+}
+.core-jw-act > kbd { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 1.5px solid currentColor;
+  font: 700 .7rem/1 inherit; opacity: .8; }
+.core-jw-tiles { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: max(6px, .5rem); }
+.core-jw-tile {
+  position: relative; display: flex; align-items: center; gap: .6rem; min-width: 0; padding: .62rem .8rem;
+  border-radius: var(--ui-radius-sm, 10px); corner-shape: var(--ui-corner); background: #1a1d21; color: inherit; text-align: left;
+}
+.core-jw-tile > span { flex: 1; min-width: 0; font-size: max(11px, .95rem); font-weight: 640; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-jw-tile > small { flex: none; font-size: max(9px, .78rem); color: rgb(244 244 241 / .55); white-space: nowrap; }
+.core-jw-icon { flex: none; width: 1.15rem; height: 1.15rem; opacity: .75; }
+.cc-widget .core-jw :is(.core-jw-tile, .core-jw-act)[data-cc-widget-control] { outline: none; }
+.cc-widget.is-entered .core-jw :is(.core-jw-tile, .core-jw-act):is(:focus, :hover) { box-shadow: 0 0 0 2px var(--ui-accent, #E0314A); background: #26272c; }
+.cc-widget.is-entered .core-jw :is(.core-jw-tile, .core-jw-act):focus::after {
+  content: ""; position: absolute; left: 50%; bottom: .18rem; translate: -50% 0; width: 1.8rem; height: 2px; border-radius: 999px; background: #fff;
+}
+.core-jw-act { position: relative; }
+.core-jw.is-page { height: auto; margin-bottom: .6rem; }
+.core-jw.is-page .core-jw-bubble { -webkit-line-clamp: unset; font-size: max(14px, 1.3rem); }
+.core-jw.is-page .core-jw-mark { width: max(56px, 6rem); height: max(56px, 6rem); }
+@media (prefers-reduced-motion: reduce) { .core-jw-tile, .core-jw-act { transition: none; } }

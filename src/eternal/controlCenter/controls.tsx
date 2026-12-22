@@ -27,8 +27,10 @@ const owned = new Map<string, { inside: boolean; busy: boolean }>();
 export function setWidgetOwnsPad(id: string, state: { inside: boolean; busy: boolean } | null) {
   if (state && (state.inside || state.busy)) owned.set(id, state); else owned.delete(id);
 }
-export const widgetInside = (id: string) => !!owned.get(id)?.inside || !!owned.get(id)?.busy;
-export const widgetBusy = (id: string) => !!owned.get(id)?.busy;
+// 2.3.0: a widget's options sheet (options.tsx) owns the pad under "<id>:options", beside the widget's own state.
+const states = (id: string) => [owned.get(id), owned.get(`${id}:options`)];
+export const widgetInside = (id: string) => states(id).some((state) => !!state?.inside || !!state?.busy);
+export const widgetBusy = (id: string) => states(id).some((state) => !!state?.busy);
 
 /**
  * Hold A to reorder. `take` is called for every A by the Control Center's pass-through layer: it returns a result when

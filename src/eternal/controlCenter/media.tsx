@@ -1,6 +1,6 @@
 // Core's Media widget (1.4.0, T14Media, left part): the latest capture large, three more beside a count of
-// the rest, today's new ones and the totals in the header, and Open Media. A (or Open Media) opens the Media
-// page through openCoreRoute("media"); the captures come from listCaptures() (src/eternal/media/captures.ts).
+// the rest, today's new ones and the totals in the header. A opens its extended view (2.3.0, the one rule), A there or
+// hold Start opens the Media page through openCoreRoute("media"); the captures come from listCaptures() (src/eternal/media/captures.ts).
 // Both belong to the Media work; nothing captured shows a calm empty card.
 import { useEffect, useState } from "react";
 import { toSrc } from "../../api";
@@ -11,6 +11,8 @@ import { AsterIcon } from "../../components/AsterIcon";
 import { Img } from "../../components/Img";
 import { listCaptures, type Capture } from "../media/captures";
 import { openCoreRoute } from "../routes";
+import { localVideo } from "../media/CaptureToast";
+import "./widgets23.css";
 
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
 
@@ -58,23 +60,33 @@ function when(at: number) {
   return today ? t("today, {time}", { time }) : new Intl.DateTimeFormat(locale(), { month: "short", day: "numeric" }).format(date);
 }
 
+/** 2.3.0 (his 2.2.0 tour, "video preview is blank"): a clip shows its first frame, as the Media page draws it (a muted
+ *  video that loads only its start); the video icon stays as the fallback when WebView2 can't decode it. */
+function ClipFrame({ path }: { path: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <AsterIcon name="video" />;
+  return <video src={localVideo(path)} muted preload="metadata" playsInline disablePictureInPicture tabIndex={-1} aria-hidden="true"
+    onError={() => { setFailed(true); console.warn("[core:media] widget: a clip's first frame didn't load"); }} />;
+}
+
 function Thumb({ item, large = false }: { item: Capture; large?: boolean }) {
   const picture = item.thumb ?? (item.kind === "screenshot" ? item.path : null);
-  return <span className={`core-media-thumb${large ? " is-large" : ""}`}>
-    {picture ? <Img srcs={[toSrc(picture)]} /> : <AsterIcon name="video" />}
+  return <span className={`core-media-thumb${large ? " is-large" : ""}${!picture && item.kind === "clip" ? " is-clip" : ""}`}>
+    {picture ? <Img srcs={[toSrc(picture)]} /> : item.kind === "clip" ? <ClipFrame path={item.path} /> : <AsterIcon name="video" />}
     {large && <span className="core-media-source">{SOURCE[item.source] ?? item.source}</span>}
     {item.kind === "clip" && item.durationSeconds ? <span className="core-media-length">{length(item.durationSeconds)}</span> : null}
   </span>;
 }
 
-export function MediaPreview({ active, leave, priority }: { active: boolean; leave: Leave; priority: number }) {
+export function MediaPreview({ active, leave, priority, opens = false }: { active: boolean; leave: Leave; priority: number; opens?: boolean }) {
   const list = useCaptures(active);
-  // A on the card opens Media at once.
+  // 2.3.0 (T22Controls): A on the card opens its extended view, as on every card with nothing to press (QuickMenu.tsx);
+  // in the extended view (`opens`), A goes on to the Media page.
   useInput((action, repeat) => {
     if (action !== "a" || repeat) return false;
     openMedia(leave);
     return;
-  }, priority, active);
+  }, priority, active && opens);
   if (list === null) return <div className="cc-widget-state"><p>{t("Looking for your captures…")}</p></div>;
   if (!list.length) return <div className="cc-widget-state core-media-empty">
     <p>{t("Nothing captured yet")}</p>

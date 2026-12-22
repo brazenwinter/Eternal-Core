@@ -36,6 +36,7 @@ import { isSteamUtility } from "../utilities";
 import { coreMarksOn, useCoreMarks, useReducedMotionSetting } from "./common";
 import { WarpField } from "./WarpField";
 import { useWarpPip } from "./warpPip"; // 2.0.0: Warp with picture in picture (T15WarpPip)
+import { WarpMusic } from "./warpMusic"; // 2.3.0: Warp with music (T22PiP)
 import "./motion.css";
 
 const warpOn = () => coreMarksOn() && eternalSettings().warp;
@@ -145,6 +146,7 @@ export function CoreWarpLaunch({ phase, message }: { phase: string; message?: st
         originX={.5} originY={.47} className="core-warp-stars" />
     </div>
     {WARP_PIP_HOOK.render?.({ phase, handoff })}
+    <WarpMusic root={root} on={on && !notice} handoff={handoff} />
     {!notice && <div className={`core-warp-launch-ui${logo ? " is-placed" : ""}`} data-handoff={handoff || undefined} style={placed}>
       <div className="core-warp-line"><b style={{ width: `${fill}%` }} /></div>
       <div className="core-warp-step" key={words} role="status">{words}</div>

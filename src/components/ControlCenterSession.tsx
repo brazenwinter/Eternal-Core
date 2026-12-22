@@ -16,6 +16,7 @@ import { Img } from "./Img";
 import { CarouselPicture, carouselMotion, decodePicture, pictureSources, readyPicture, useCarousel } from "./ControlCenterCarousel";
 import "./control-center-session.css";
 import { isTool } from "../eternal/utilities"; // Core: tools live in the Tools widget
+import { isParked } from "../eternal/resume/parked"; // Core 2.2.0: a suspended game is not the one being played
 
 type ActiveSession = { game: Game; running: Running };
 const emptyAchievements: AchievementRead = { list: null, error: null, catalogOnly: false };
@@ -25,6 +26,7 @@ const requests = new Map<string, Promise<AchievementRead>>();
 
 export function chooseActiveSession(running: Running[], games: Game[]): ActiveSession | null {
   for (const entry of newestLaunches(running)) {
+    if (isParked(entry.id)) continue; // Core 2.2.0: suspended games go back to Quick Resume
     const game = games.find((item) => item.id === entry.id);
     if (game && isGame(game) && !isTool(game)) return { game, running: entry }; // Core: not Lossless Scaling & co.
   }

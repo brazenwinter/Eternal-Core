@@ -1,9 +1,10 @@
 // Xbox Series controller, front view, drawn to its real size (Core 2.1.0): 153 × 103 mm, every control where it sits on
-// the real pad (proportions checked on board T20Control, pads.py). Not traced yet: an exact trace needs a straight-down
-// photo of the pad, and drops in here as the body path and the parts' outlines, in the same 640 × 360 box.
+// the real pad (proportions checked on board T20Control, pads.py). Since 2.3.0 the traced drawing from his photo (`art`)
+// is what Core shows; this measured one stays for the parts' list.
 import { frame, mirror, polygon, smooth, type Point } from "./geometry";
-import { dpad } from "./shared";
+import { dpad, DPAD_ON } from "./shared";
 import type { Pad, Part } from "./types";
+import { xboxSeries } from "./art/xbox-series";
 
 /** The right half of the outline, top centre clockwise to bottom centre, in mm from the centre line and the top. */
 const HALF: Point[] = [[0, 11], [14, 10.4], [28, 7.6], [40, 5.2], [52, 6.2], [62, 10.5], [70, 18.5], [74.6, 30], [76.2, 44], [75.4, 60],
@@ -45,4 +46,5 @@ export const pad: Pad = {
     { id: "capture", shape: "pill", x: f.x(0), y: f.y(45.3), w: f.s(3.1), h: f.s(3.4), view: "front" },
     { id: "home", shape: "circle", x: f.x(0), y: f.y(20), w: f.s(6.6), label: "", view: "front" },
   ],
+  art: { front: xboxSeries, map: { ...DPAD_ON("dpad"), lt: "trigger-lt", rt: "trigger-rt", lb: "bumper-lb", rb: "bumper-rb", ls: "stick-l", rs: "stick-r", l3: "stick-l", r3: "stick-r", home: "btn-guide", view: "btn-view", menu: "btn-menu", capture: "btn-share", a: "btn-a", b: "btn-b", x: "btn-x", y: "btn-y" } },
 };

@@ -168,16 +168,15 @@ export function MediaPage({ active }: { active: boolean }) {
         return "edge";
       }
       case "a": return setViewing(i);
-      case "x": return void share(current);
-      case "menu": return setOptions(true);
+      // Core 2.3.0 (the 22 Dec control rules): X opens the capture's Options, Share first (was Share at once; Start opened them).
+      case "x": return setOptions(true);
       case "home": case "view": case "y": return false;
       default: return "silent";
     }
   }, PRIORITY, active && !busy);
   const hints: Hint[] = [];
-  if (current) hints.push(["a", "View"], ["x", "Share"]);
+  if (current) hints.push(["a", "View"], ["x", "Options"]);
   hints.push([["lb", "rb"], "Filters"]);
-  if (current) hints.push(["menu", "Options"]);
   hints.push(["b", "Back"]);
   useHints(hints, PRIORITY, active && !busy);
 
@@ -185,12 +184,12 @@ export function MediaPage({ active }: { active: boolean }) {
   const nearRows = [focusRow - 4, focusRow + 8];
   const rowsToDraw = rows.map((row, r) => ({ row, r })).filter(({ r }) => tops[r] >= offset - TILE_REM * 2 && tops[r] <= offset + 72);
   const optionRows = current ? [
+    { id: "share", label: t("Share"), detail: t("Copies the file, ready to paste"), run: () => { setOptions(false); void share(current); } },
     ...(current.gameId ? [{ id: "game", label: t("Open the game"), run: () => {
       const found = useStore.getState().games.find((entry) => entry.id === current.gameId);
       setOptions(false);
       if (found) { closeMediaPage(); openGameDetails(found); }
     } }] : []),
-    { id: "share", label: t("Share"), detail: t("Copies the file, ready to paste"), run: () => { setOptions(false); void share(current); } },
     { id: "delete", label: t("Delete"), detail: t("Sends it to the Recycle Bin"), run: () => { setOptions(false); setDeleting(current); } },
   ] : [];
 

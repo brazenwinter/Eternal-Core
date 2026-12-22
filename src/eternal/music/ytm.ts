@@ -14,8 +14,9 @@ export type DialItem = { kind: DialKind; id: string; title: string; subtitle?: s
   upload?: boolean; seconds?: number };
 type DialAnswer = { signedIn: boolean; source: "speed_dial" | "history" | ""; items: DialItem[] };
 
+/** `start`: 2.3.0, where you stopped (seconds, 0 for the start); `video`: a video podcast's episode (it can be watched). */
 export type YtmEpisode = { id: string; title: string; date?: string | null; seconds?: number; played?: number; summary?: string | null;
-  art?: string | null; show?: string | null; showId?: string | null };
+  art?: string | null; show?: string | null; showId?: string | null; start?: number; video?: boolean };
 export type YtmShow = { id: string; title: string; author?: string | null; art?: string | null };
 type PodcastAnswer = { signedIn: boolean; shows: YtmShow[]; later: YtmEpisode[]; fresh: YtmEpisode[] };
 export type YtmShowPage = YtmShow & { description?: string | null; episodes: YtmEpisode[] };
@@ -125,3 +126,28 @@ export async function loadYouTubeHome(params: string | null = useYouTubeHome.get
     useYouTubeHome.setState({ at: Date.now() - HOME_KEEP + 60_000, error: String(error ?? "failed") });
   } finally { if (ask === homeAsk) useYouTubeHome.setState({ loading: false }); }
 }
+
+// ---- Explore (2.3.0, 2.2.0 tour "Explore buttons search instead of opening") ----
+/** A mood or genre from YouTube Music's Moods and genres: its name, its colour and the params that open its page. */
+export type YtmMood = { title: string; params: string; color: string | null };
+export type YtmExplorePage = { signedIn: boolean; title: string; shelves: YtmShelf[]; moods: { title: string; items: YtmMood[] }[] };
+export type ExploreId = "FEmusic_new_releases" | "FEmusic_charts" | "FEmusic_moods_and_genres" | "FEmusic_moods_and_genres_category";
+const EXPLORE_KEEP = 15 * 60_000;
+const explored = new Map<string, { at: number; page: Promise<YtmExplorePage | null> }>();
+
+/** One of YouTube Music's Explore pages (a mood's page with its `params`), asked once every fifteen minutes at most. */
+export function youTubeExplore(browseId: ExploreId, params?: string | null): Promise<YtmExplorePage | null> {
+  const key = `${browseId}:${params ?? ""}`;
+  const kept = explored.get(key);
+  if (kept && Date.now() - kept.at < EXPLORE_KEEP) return kept.page;
+  const page = core<YtmExplorePage | null>("ytm_explore", { browseId, params: params ?? null });
+  explored.set(key, { at: Date.now(), page });
+  page.catch(() => explored.delete(key));
+  return page;
+}
+
+/** The moods for Search's Moods and genres row: every mood YouTube Music lists, its own sections in its order. */
+export const moodsOf = (page: YtmExplorePage | null | undefined): YtmMood[] => {
+  const seen = new Set<string>();
+  return (page?.moods ?? []).flatMap((section) => section.items).filter((mood) => !seen.has(mood.params) && !!seen.add(mood.params));
+};

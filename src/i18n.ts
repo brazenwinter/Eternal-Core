@@ -28,6 +28,7 @@ import { tonightStrings } from "./locales/tonight";
 import { deviceStrings } from "./locales/devices";
 import { nativeEmulatorStrings } from "./locales/native-emulator";
 import { nativeSettingHelpTranslations } from "./locales/native-setting-help";
+import { coreStrings } from "./locales/core"; // Core: its strings in Aster's files
 import { extraLanguages } from "./locales/translations/languages";
 
 /** Forms of a counted phrase, by `Intl.PluralRules` category; `other` is the fallback. */
@@ -113,7 +114,7 @@ const XBOX_BRAND = /(?<!Microsoft )\bXbox\b/g;
 /** A string in a language other than the interface's, such as setup's greeting in the language
  *  the player is looking at. */
 export function tIn(id: string, text: string): string {
-  const entry = deviceStrings[id]?.[text] ?? tonightStrings[id]?.[text] ?? steamDialogStrings[id]?.[text] ?? controllerBatteryStrings[id]?.[text] ?? activityPanelStrings[id]?.[text] ?? navigationStrings[id]?.[text] ?? windowsUpdateStrings[id]?.[text] ?? asterUpdateStrings[id]?.[text] ?? creditsStrings[id]?.[text] ?? libraryViewStrings[id]?.[text] ?? stremioSettingsStrings[id]?.[text] ?? settingsHelpStrings[id]?.[text] ?? batchStrings[id]?.[text] ?? desktopStrings[id]?.[text] ?? discordStrings[id]?.[text] ?? emulationSetupStrings[id]?.[text] ?? emulatorStrings[id]?.[text] ?? serviceStrings[id]?.[text] ?? setupExtrasStrings[id]?.[text] ?? controlCenterStrings[id]?.[text] ?? gameCustomizationStrings[id]?.[text] ?? musicWelcomeStrings[id]?.[text] ?? nativeEmulatorStrings[id]?.[text] ?? nativeSettingHelpTranslations[id]?.[text] ?? CATALOGS[id]?.[text] ?? text;
+  const entry = deviceStrings[id]?.[text] ?? tonightStrings[id]?.[text] ?? steamDialogStrings[id]?.[text] ?? controllerBatteryStrings[id]?.[text] ?? activityPanelStrings[id]?.[text] ?? navigationStrings[id]?.[text] ?? windowsUpdateStrings[id]?.[text] ?? asterUpdateStrings[id]?.[text] ?? creditsStrings[id]?.[text] ?? libraryViewStrings[id]?.[text] ?? stremioSettingsStrings[id]?.[text] ?? settingsHelpStrings[id]?.[text] ?? batchStrings[id]?.[text] ?? desktopStrings[id]?.[text] ?? discordStrings[id]?.[text] ?? emulationSetupStrings[id]?.[text] ?? emulatorStrings[id]?.[text] ?? serviceStrings[id]?.[text] ?? setupExtrasStrings[id]?.[text] ?? controlCenterStrings[id]?.[text] ?? gameCustomizationStrings[id]?.[text] ?? musicWelcomeStrings[id]?.[text] ?? nativeEmulatorStrings[id]?.[text] ?? nativeSettingHelpTranslations[id]?.[text] ?? coreStrings[id]?.[text] ?? CATALOGS[id]?.[text] ?? text;
   return coreBrand(text, (typeof entry === "string" ? entry : entry.other).replace(XBOX_BRAND, "XBOX"));
 }
 
@@ -158,7 +159,7 @@ export const errorText = (e: unknown) => {
  * else the first number among the vars.
  */
 export function t(text: string, vars?: Record<string, string | number>): string {
-  const entry = deviceStrings[lang]?.[text] ?? tonightStrings[lang]?.[text] ?? steamDialogStrings[lang]?.[text] ?? controllerBatteryStrings[lang]?.[text] ?? activityPanelStrings[lang]?.[text] ?? navigationStrings[lang]?.[text] ?? windowsUpdateStrings[lang]?.[text] ?? asterUpdateStrings[lang]?.[text] ?? creditsStrings[lang]?.[text] ?? libraryViewStrings[lang]?.[text] ?? stremioSettingsStrings[lang]?.[text] ?? settingsHelpStrings[lang]?.[text] ?? batchStrings[lang]?.[text] ?? desktopStrings[lang]?.[text] ?? discordStrings[lang]?.[text] ?? emulationSetupStrings[lang]?.[text] ?? emulatorStrings[lang]?.[text] ?? serviceStrings[lang]?.[text] ?? setupExtrasStrings[lang]?.[text] ?? controlCenterStrings[lang]?.[text] ?? gameCustomizationStrings[lang]?.[text] ?? musicWelcomeStrings[lang]?.[text] ?? nativeEmulatorStrings[lang]?.[text] ?? nativeSettingHelpTranslations[lang]?.[text] ?? catalog[text] ?? text;
+  const entry = deviceStrings[lang]?.[text] ?? tonightStrings[lang]?.[text] ?? steamDialogStrings[lang]?.[text] ?? controllerBatteryStrings[lang]?.[text] ?? activityPanelStrings[lang]?.[text] ?? navigationStrings[lang]?.[text] ?? windowsUpdateStrings[lang]?.[text] ?? asterUpdateStrings[lang]?.[text] ?? creditsStrings[lang]?.[text] ?? libraryViewStrings[lang]?.[text] ?? stremioSettingsStrings[lang]?.[text] ?? settingsHelpStrings[lang]?.[text] ?? batchStrings[lang]?.[text] ?? desktopStrings[lang]?.[text] ?? discordStrings[lang]?.[text] ?? emulationSetupStrings[lang]?.[text] ?? emulatorStrings[lang]?.[text] ?? serviceStrings[lang]?.[text] ?? setupExtrasStrings[lang]?.[text] ?? controlCenterStrings[lang]?.[text] ?? gameCustomizationStrings[lang]?.[text] ?? musicWelcomeStrings[lang]?.[text] ?? nativeEmulatorStrings[lang]?.[text] ?? nativeSettingHelpTranslations[lang]?.[text] ?? coreStrings[lang]?.[text] ?? catalog[text] ?? text;
   let s: string;
   if (typeof entry === "string") s = entry;
   else {

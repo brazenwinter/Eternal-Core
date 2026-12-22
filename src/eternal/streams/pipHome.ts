@@ -1,0 +1,86 @@
+// Core 2.2.0 (the 2.1.0 tour, board T21Stremio: "Pressing pip shortcut in stremio should open up the pip then send UI
+// back to home"): View + Menu while Streaming's player plays, with no game running, puts the video in picture in picture
+// (the media code's own togglePip, unchanged) and lands on Home. Listens only to picture in picture's public state event.
+//
+// Leaving the Streaming tab normally closes its player (StreamingTab's closeOnLeave). While picture in picture holds a
+// video from it, the paused player is kept instead: a torrent's stream and the next episode still need it. When the
+// video comes back to full screen (its player plays again), Core goes back to Streaming; when it's closed in its
+// corner, the player closes as leaving the tab would have done.
+//
+// Core 2.3.0 (2.2.0 tour: "a mix of Home and still the content that cannot be exited until PiP is closed"): while the
+// player is held this way it stops owning the screen. mpv's see-through (`aster-mpv-active`, MpvPlayback.tsx asks
+// `usePipHoldsStream`) is dropped and the portalled player is hidden (`html.core-pip-holds-stream`, streams.css), so Home
+// shows whole with the video only in its corner; coming back to Streaming gives both back.
+import { useEffect, useRef } from "react";
+import { create } from "zustand";
+import { api } from "../../api";
+import { gamesRunning, useStore } from "../../store";
+import { PIP_STATE_EVENT, type PipState } from "../media/pip";
+import "./streams.css";
+
+/** Whether picture in picture holds Streaming's (paused) player while Core shows another page. */
+export const usePipHoldsStream = create<{ held: boolean }>(() => ({ held: false }));
+
+function hold(held: boolean) {
+  if (usePipHoldsStream.getState().held === held) return;
+  usePipHoldsStream.setState({ held });
+  document.documentElement.classList.toggle("core-pip-holds-stream", held);
+  try { api.log("info", `[core:pip] Streaming's player ${held ? "held behind Home (not drawn, no see-through)" : "back in front or closed"}`); } catch { /* outside the app */ }
+}
+
+/** mpv's page goes see-through only while its picture is the screen: never while picture in picture holds it. */
+export function streamSeeThrough(started: boolean, videoOut: boolean, held: boolean): boolean {
+  return started && videoOut && !held;
+}
+
+async function streamingPlayerPlaying(): Promise<boolean> {
+  const element = document.querySelector<HTMLVideoElement>("video.aster-native-video");
+  if (element && !element.paused && !element.ended) return true;
+  try {
+    const mpv = await import("../../cinemaMpv");
+    const [path, pause] = await Promise.all([mpv.getText("path"), mpv.getText("pause")]);
+    return !!path && pause === "no";
+  } catch { return false; }
+}
+
+/** `playerOpen`: Streaming's player is up. `closeAway`: what leaving the tab does (closes the player). Returns whether
+ *  picture in picture holds the player now, for closeOnLeave to keep it. */
+export function usePipLandsHome(playerOpen: boolean, closeAway: () => void) {
+  const held = useRef(false);
+  const open = useRef(playerOpen);
+  open.current = playerOpen;
+  const away = useRef(closeAway);
+  away.current = closeAway;
+  useEffect(() => {
+    let was = false;
+    const onState = (event: Event) => {
+      const state = (event as CustomEvent<PipState>).detail;
+      if (!state || typeof state.active !== "boolean") return;
+      const now = state.active;
+      if (now && !was) {
+        const store = useStore.getState();
+        if (store.view === "streaming" && open.current && !gamesRunning(store).length) {
+          held.current = true;
+          hold(true);
+          useStore.setState({ view: "home", overlay: null });
+        }
+      } else if (!now && was && held.current) {
+        held.current = false;
+        // backToFullScreen has already set the player playing; closing in the corner leaves it paused.
+        window.setTimeout(() => void streamingPlayerPlaying().then((playing) => {
+          if (playing) { useStore.setState({ view: "streaming", overlay: null }); hold(false); }
+          else {
+            if (useStore.getState().view !== "streaming") away.current();
+            hold(false);
+          }
+        }), 200);
+      }
+      was = now;
+    };
+    window.addEventListener(PIP_STATE_EVENT, onState);
+    // Going back to Streaming by hand (Orbit) while picture in picture still runs: the player is in front again.
+    const unsubscribe = useStore.subscribe((state) => { if (held.current && state.view === "streaming") hold(false); else if (held.current && state.view !== "streaming") hold(true); });
+    return () => { window.removeEventListener(PIP_STATE_EVENT, onState); unsubscribe(); hold(false); };
+  }, []);
+  return held;
+}

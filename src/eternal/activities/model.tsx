@@ -90,8 +90,9 @@ function transferLine(row: ActivityRow, update: boolean): string | undefined {
   return [`${Math.round(100 * done / total)}%`, speedText(row.speed), timeLeft((total - done) / row.speed)].join(" · ");
 }
 
-/** The Steam row Core started that waits on a press of its own (Start now, Retry), or undefined. */
-export function steamRowAction(row: ActivityRow | undefined): "start" | "retry" | undefined {
+/** The Steam row Core started that waits on a press of its own (Start now, Retry, 2.2.0: Open Steam, 2.3.0: Sign in), or
+ *  undefined. */
+export function steamRowAction(row: ActivityRow | undefined): "start" | "retry" | "open" | "sign_in" | undefined {
   return row?.kind === "install" && row.gameId ? steamRowPress(row.gameId) : undefined;
 }
 
@@ -230,8 +231,13 @@ export function useActivityModel(active: boolean, close: () => void) {
     }
     if (entry.row.kind === "install" && entry.row.state === "queued" && entry.id.startsWith("install:") && updating.has(entry.row.gameId)) return "silent" as const;
     if (entry.row.resume) { entry.row.resume(); return "silent" as const; }
-    // 2.1.0: A on a Steam row Steam didn't answer tries again (Start now is Y).
-    if (steamRowAction(entry.row) === "retry" && pressSteamRow(entry.row)) return "silent" as const;
+    // 2.1.0: A on a Steam row Steam didn't answer tries again (Start now is Y). 2.2.0: A on "Steam needs you" opens Steam.
+    // 2.3.0: A on a held row tries again; A on "Sign in to Steam in Settings" goes there.
+    const steamPress = steamRowAction(entry.row);
+    if ((steamPress === "retry" || steamPress === "open" || steamPress === "sign_in") && pressSteamRow(entry.row)) {
+      if (steamPress === "sign_in") close();
+      return "silent" as const;
+    }
     close();
     entry.row.open();
   };

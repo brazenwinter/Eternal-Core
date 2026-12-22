@@ -17,6 +17,7 @@ import { Layer, useInput } from "../../input";
 import { useStore } from "../../store";
 import { CinemaPlayer, playerPriority } from "../../views/CinemaPlayer";
 import { useEternal } from "../settings";
+import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
 import { guideOrder, loadLiveTv, onNow, toggleFavourite, useLiveTv, wantProgrammes, type LiveChannel, type Programme } from "./liveTvData";
 import { SportsView } from "./SportsView";
 import { providerName } from "./providers";
@@ -25,8 +26,6 @@ import "./livetv.css";
 const HALF_HOUR = 1800;
 /** The grid shows three hours: six half-hour columns. */
 const SPAN = 6 * HALF_HOUR;
-/** LB/RB move the grid by an hour. */
-const STEP = 2 * HALF_HOUR;
 const ROWS = 7;
 const BANNER_MS = 5000;
 
@@ -60,6 +59,7 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
   const [playing, setPlaying] = useState<LiveChannel | null>(null);
   // Live TV opens on Sports each time (this view mounts with the section).
   const [tab, setTab] = useState<"sports" | "guide">("sports");
+  const [sheet, setSheet] = useState(false); // Core 2.3.0: the guide's Options (X)
   const watching = !!playing;
   const now = useNow(active || watching);
   const clock = (seconds: number) => timeText(new Date(seconds * 1000), timeFormat);
@@ -133,28 +133,16 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
         setSelected(next.key);
         return;
       }
+      // Core 2.3.0 (the 22 Dec control rules): the time moves on the D-pad only (L1/R1 were earlier and later; they're the
+      // Streaming tab's sections), and Favourite is in X's Options (was Y, which is search everywhere).
       case "left": return move(-1);
       case "right": return move(1);
-      case "lb":
-      case "rb": {
-        const next = windowStart + (action === "rb" ? STEP : -STEP);
-        // At now, LB goes back to Sports (and from there to Stremio's other sections).
-        if (next < earliest) {
-          if (windowStart <= earliest) { setTab("sports"); return; }
-          setStart(earliest);
-          setFocusTime(undefined);
-          return;
-        }
-        setStart(next);
-        setFocusTime(next);
-        return;
-      }
       case "a": if (channel) watch(channel); return;
-      case "y": if (channel) void toggleFavourite(channel.key); return;
+      case "x": return channel ? setSheet(true) : "edge"; // meaning: options
       default: return false;
     }
-  }, Layer.view + 2, active && !watching && tab === "guide");
-  // Sports | Guide: LT/RT as Aster's inner tabs; RB from Sports to the guide (the guide handles its own LB/RB).
+  }, Layer.view + 2, active && !watching && tab === "guide" && !sheet);
+  // Sports | Guide: L2/R2, a second row of tabs.
   useInput((action) => {
     if (action === "lt" || action === "rt") {
       const next = action === "rt" ? "guide" : "sports";
@@ -162,12 +150,11 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
       setTab(next);
       return;
     }
-    if (action === "rb" && tab === "sports") { setTab("guide"); return; }
     return false;
-  }, Layer.view + 3, active && !watching && channels.length > 0);
+  }, Layer.view + 3, active && !watching && channels.length > 0 && !sheet);
   const favourite = !!channel && favourites.includes(channel.key);
-  useHints(channels.length ? [["a", "Watch"], [["lb", "rb"], t("Earlier / later")], ["y", favourite ? t("Remove favourite") : t("Favourite")]] : [],
-    Layer.view + 2, active && !watching && channels.length > 0 && tab === "guide");
+  useHints(channels.length ? [["a", "Watch"], ["dpadx", t("Earlier / later")], ["x", "Options"], [["lt", "rt"], t("Sports / Guide")]] : [],
+    Layer.view + 2, active && !watching && channels.length > 0 && tab === "guide" && !sheet);
 
   if (!status) return <div className="core-livetv" />;
   if (!status.configured) return <div className="core-livetv core-livetv-empty">
@@ -185,6 +172,11 @@ export function CoreLiveTv({ active, tabActive }: { active: boolean; tabActive: 
   // 2.0.0 (Vonn's tour photo: the guide drawn over the playing stream): while a channel plays, the guide and Sports step
   // out of sight (kept, so B comes back to the same place); A on the banner brings the guide back on demand.
   return <div className="core-livetv" data-tabbed="" data-watching={watching || undefined}>
+    <OptionsSheet open={sheet && !!channel && active} context={channel?.name} onClose={() => setSheet(false)} sections={[{ rows: channel ? [
+      { id: "watch", label: t("Watch"), icon: SHEET_ICONS.play, run: () => watch(channel) },
+      { id: "favourite", label: t("Favourite"), sub: t("Favourites come first in the guide"), icon: SHEET_ICONS.star, value: favourite ? t("On") : t("Off"),
+        run: () => { void toggleFavourite(channel.key); return "stay" as const; } },
+    ] : [] }]} />
     {tabs}
     {missing.length > 0 && <div className="core-livetv-missing">{missing.length === 1
       ? t("{name}'s list didn't answer; its channels are missing for now.", { name: missing[0] })

@@ -9,6 +9,10 @@
 // (nextUp.ts: same add-on and release first). A source that errors, or shows no picture in time, hands over to the
 // next one, up to four, with one calm line each; when none starts, the episode's own Ways to watch opens with a word
 // why. StreamingTab supplies the playing itself through `Host`; this keeps the order and the clock.
+//
+// Core 2.2.0 (the 2.1.0 tour, "Should auto play best stream within a few seconds"): the same chain plays the Best match
+// of the page on screen once Ways to watch's countdown runs out (autoplay.ts, `playBest`). A movie has no episode, so
+// a pick's `video` may be missing; when none of its sources starts, the page's Ways to watch stays, with a word why.
 import { useEffect, useMemo, useRef } from "react";
 import { api } from "../../api";
 import { language, t } from "../../i18n";
@@ -16,15 +20,16 @@ import { toast } from "../../store";
 import { getStreams, getSubtitles, type Manifest, type Meta, type Stream, type Subtitle, type Video } from "../../stremio";
 import { useEternal } from "../settings";
 import type { UpNext } from "./NextEpisodeCard";
-import { bingeGroupOf, episodeCode, isReleased, nextCandidates, START_GRACE_MS, TORRENT_GRACE_MS } from "./nextUp";
-import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext } from "./pipNext";
+import { bingeGroupOf, episodeCode, isReleased, nextCandidates, NEXT_TRIES, START_GRACE_MS, TORRENT_GRACE_MS } from "./nextUp";
+import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext, type PipSeries } from "./pipNext";
+import { episodeOrder } from "../media/pipEpisodes";
 import { useSourceRanker } from "./sourcePrefs";
 
 type Addon = { url: string; manifest: Manifest };
 type Back = "detail" | "sources";
 
 /** How StreamingTab plays a source for an episode other than the one on its page. */
-export type NextPick = { video: Video; back: Back; subtitles: Subtitle[]; onFail: () => void };
+export type NextPick = { video?: Video; back: Back; subtitles: Subtitle[]; onFail: () => void };
 
 export type NextHost = {
   addons: Addon[];
@@ -41,10 +46,15 @@ export type NextHost = {
   pick: (stream: Stream, next: NextPick) => void;
   /** Nothing started: open that episode's own Ways to watch. */
   giveUp: (video: Video) => void;
+  /** 2.2.0: where an episode played in picture in picture got to, for Continue watching. */
+  record?: (video: Video, position: number, duration: number) => void;
+  /** Core 2.2.0: the page's own Best match didn't start, nor the ways after it: back to its Ways to watch. */
+  stayOnSources: (back: Back) => void;
 };
 
 type Fetched = { streams: Stream[]; subtitles: Subtitle[] };
-type Chain = { video: Video; back: Back; candidates: Stream[]; subtitles: Subtitle[]; index: number; attempt?: string; timer?: number };
+/** `best`: the page's own Best match (2.2.0), not the next episode. */
+type Chain = { video?: Video; back: Back; candidates: Stream[]; subtitles: Subtitle[]; index: number; attempt?: string; timer?: number; best?: boolean };
 
 const FETCH_CAP_MS = 12_000;
 const NOTES = [
@@ -101,18 +111,26 @@ export function useNextEpisodePlayback(host: NextHost) {
       current.attempt = undefined;
       current.index++;
       const { candidates, video, back, subtitles } = current;
-      if (current.index >= candidates.length) {
+      const what = current.best ? "best match" : "next episode";
+      if (current.index >= candidates.length && current.best) {
+        api.log("warn", `Core best match: none of ${candidates.length} sources started`);
+        toast(t("None of these would start by itself. Pick one here."), "warn", "stremio");
+        stop();
+        hostRef.current.stayOnSources(back);
+        return;
+      }
+      if (current.index >= candidates.length || !video && !current.best) {
         api.log("warn", `Core next episode: none of ${candidates.length} sources started`);
         toast(t("None of the ways to watch the next episode would start. Pick one here."), "warn", "stremio");
         stop();
         nextEpisodeGaveUp(); // Core 2.1.0: picture in picture stops waiting for it
-        hostRef.current.giveUp(video);
+        if (video) hostRef.current.giveUp(video);
         return;
       }
       const stream = candidates[current.index];
       const source = stream.provider || t("another add-on");
       // Names only: an add-on's address can hold a key.
-      api.log("info", `Core next episode: source ${current.index + 1} of ${candidates.length} (${stream.provider ?? "add-on"})`);
+      api.log("info", `Core ${what}: source ${current.index + 1} of ${candidates.length} (${stream.provider ?? "add-on"})`);
       if (current.index > 0) toast(t(NOTES[Math.min(current.index, NOTES.length) - 1], { source }), "info", "stremio");
       const mine = token.current;
       const index = current.index;
@@ -154,7 +172,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         const index = current.index;
         current.timer = window.setTimeout(() => {
           if (chain.current !== current || current.index !== index) return;
-          api.log("warn", `Core next episode: no picture in time from source ${index + 1}`);
+          api.log("warn", `Core ${current.best ? "best match" : "next episode"}: no picture in time from source ${index + 1}`);
           tryNext();
         }, torrent ? TORRENT_GRACE_MS : START_GRACE_MS);
       },
@@ -165,6 +183,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         lastPick.current = current.candidates[current.index];
         clearTimer();
         chain.current = null;
+        if (current.best) return; // 2.2.0: the page's own pick; the next episode's look-ahead and picture in picture are untouched
         prefetch.current = null;
         nextEpisodeStarted(url); // Core 2.1.0: picture in picture takes it over when it waits for it
       },
@@ -175,6 +194,13 @@ export function useNextEpisodePlayback(host: NextHost) {
       },
       stop,
       playNext,
+      /** Core 2.2.0: plays the page's Best match (`best`), handing over to the next best way when it doesn't start. */
+      playBest(streams: Stream[], best: Stream, video: Video | undefined, back: Back, subtitles: Subtitle[]) {
+        stop();
+        const rest = nextCandidates(streams, undefined, hostRef.current.playable, rankerRef.current, language()).filter((stream) => stream !== best);
+        chain.current = { video, back, candidates: [best, ...rest].slice(0, NEXT_TRIES), subtitles, index: -1, best: true };
+        tryNext();
+      },
       prepare(video: Video) { if (hostRef.current.addons.length) void fetchFor(video); },
     };
   }, []);
@@ -192,7 +218,16 @@ export function useNextEpisodePlayback(host: NextHost) {
   useEffect(() => {
     if (!upNext || !next) { publishPipUpNext(undefined); return; }
     publishPipUpNext({ show, title: upNext.title, code: upNext.code, auto: upNext.auto,
-      prepare: () => api$.prepare(next), play: () => api$.playNext(next) });
+      prepare: () => api$.prepare(next), play: () => api$.playNext(next),
+      // 2.2.0: picture in picture's own copy, so the next episode needs no Streaming player.
+      series: (): PipSeries | undefined => {
+        const h = hostRef.current;
+        if (!h.meta || h.meta.type !== "series") return undefined;
+        const list = episodeOrder(h.meta.videos);
+        const at = list.findIndex((video) => video.id === next.id);
+        return { addons: [...h.addons], meta: h.meta, playing: at > 0 ? list[at - 1] : undefined, next, lastPick: lastPick.current,
+          playable: h.playable, rank: rankerRef.current, locale: language(), record: h.record };
+      } });
   }, [upNext?.title, upNext?.code, upNext?.auto, next, show, api$]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => publishPipUpNext(undefined), []);
   return { ...api$, upNext, canPlayNext: !!upNext };

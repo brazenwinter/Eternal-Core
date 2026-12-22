@@ -12,9 +12,28 @@ type Shell = {
   navigationBusy: boolean;
   /** R3 presses for the Activities drop-down (each one toggles it). */
   activities: number;
+  /** 2.3.0: the search group to open on (the screen's own results first); taken once by Core's search when it opens. */
+  searchFirst?: SearchFirst;
 };
 
 export const useCoreShell = create<Shell>(() => ({ ready: false, available: false, navigationBusy: false, activities: 0 }));
+
+/** Core's search groups (src/eternal/search/sources.ts GROUPS) that a screen's own results fall in. */
+export type SearchFirst = "all" | "games" | "apps" | "store" | "music" | "watch" | "settings";
+const FIRST: Record<string, SearchFirst> = {
+  settings: "settings", apps: "apps", music: "music", spotify: "music", youtubeMusic: "music",
+  streaming: "watch", livetv: "watch", cinema: "watch",
+  store: "store", steam: "store", gamepass: "store", xboxstore: "store",
+  library: "games", emulation: "games",
+};
+/** The group Y's search opens on, from the screen it was pressed on. */
+export const searchFirstFor = (view: string): SearchFirst => FIRST[view] ?? "all";
+/** Core's search, opening: the group asked for (then forgotten), or All. */
+export function takeSearchFirst(): SearchFirst {
+  const first = useCoreShell.getState().searchFirst ?? "all";
+  if (first !== "all") useCoreShell.setState({ searchFirst: undefined });
+  return first;
+}
 
 /** R3: open the Activities drop-down, or close it when it's open. */
 export const toggleActivities = () => useCoreShell.setState((state) => ({ activities: state.activities + 1 }));

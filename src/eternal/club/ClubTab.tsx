@@ -13,6 +13,7 @@ import { useScrollFocus } from "../../hooks";
 import { t } from "../../i18n";
 import { Layer, useInput, type Action } from "../../input";
 import { useEternal } from "../settings";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import {
   beatenBy, currentPicks, endsText, EVENT_COLOR, eventName, eventShort, EVENTS, formatDay, formatMoment, formatRange, formatSoon,
   hoursText, initials, latestRun, libraryGame, libraryLabel, logCompletion, memberPage, nextWeekReveal, numberText, openLink, pastPick,
@@ -163,6 +164,8 @@ function PlayingNow({ active, feed, site, picks, open }: PanelProps) {
   const reveal = useMemo(() => nextWeekReveal(feed, site), [feed, site]);
   const clubName = useEternal("clubName");
 
+  // Core 2.3.0 (the 22 Dec control rules): X opens the pick's Options (Log completion first, was X; Show in library).
+  const [sheet, setSheet] = useState(false);
   useInput((action) => {
     if (!cards.length) return false;
     if (moves.has(action)) {
@@ -170,10 +173,17 @@ function PlayingNow({ active, feed, site, picks, open }: PanelProps) {
       return next !== undefined && next < cards.length ? setFocus(next) : "edge";
     }
     if (action === "a") return open(cards[at]);
-    if (action === "x") return logCompletion(cards[at]);
+    if (action === "x") return setSheet(true); // meaning: options
     return false;
-  }, PANEL, active);
-  useHints(cards.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["x", "Log completion"]] : [[["lb", "rb"], "Tabs"]], PANEL, active);
+  }, PANEL, active && !sheet);
+  useHints(cards.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["x", "Options"]] : [[["lb", "rb"], "Tabs"]], PANEL, active && !sheet);
+  const sheetFor = cards[at];
+  const sheetMatch = sheetFor ? libraryGame(games, sheetFor) : null;
+  const nowRows: SheetRow[] = sheetFor ? [
+    { id: "log", label: t("Log completion"), sub: sheetFor.title, icon: SHEET_ICONS.check, run: () => logCompletion(sheetFor) },
+    ...(sheetMatch ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(sheetMatch) }] : []),
+  ] : [];
+  const nowSheet = <OptionsSheet open={sheet && active} context={sheetFor?.title} sections={[{ rows: nowRows }]} onClose={() => setSheet(false)} />;
 
   if (!cards.length) return <NoClub feed={feed} site={site} />;
   // The three small cards of 1.3.0 became one status line.
@@ -186,6 +196,7 @@ function PlayingNow({ active, feed, site, picks, open }: PanelProps) {
   const leadMatch = libraryGame(games, lead);
   const leadBeaten = !!beatenBy(member, lead);
   return <div className="core-club-now">
+    {nowSheet}
     {feed?.offline && <Calm>{t("Couldn't reach the club just now. This is what Core saw last.")}</Calm>}
     <p className="core-club-status">{status}</p>
     <div className="core-club-now-grid">
@@ -280,7 +291,8 @@ function Leaderboard({ active, site }: PanelProps) {
   useScrollFocus(box, Math.max(0, at - podium));
 
   useInput((action) => {
-    if (action === "y") { setSort((sort + 1) % SORTS.length); return setFocus(0); }
+    // Core 2.3.0: Start sorts (the page's menu; was Y, which is search everywhere now).
+    if (action === "menu") { setSort((sort + 1) % SORTS.length); return setFocus(0); } // meaning: more
     // On the podium, left and right walk it (#2, #1, #3 as drawn); in the table they change the board.
     if (at < podium && (action === "left" || action === "right")) {
       const order = [1, 0, 2].filter((place) => place < podium);
@@ -301,7 +313,7 @@ function Leaderboard({ active, site }: PanelProps) {
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (shown.length) hints.push(["a", "Open member"]);
   if (boards.length > 1) hints.push(["dpadx", "Board"]);
-  hints.push(["y", "Sort and filter"]);
+  hints.push(["menu", "Sort"]);
   useHints(hints, PANEL, active);
 
   if (!board) return <>{unreadNote(site, "leaderboard") ?? <Calm>{t("The leaderboard isn't here yet. Core reads the club's site once an hour.")}</Calm>}</>;
@@ -491,7 +503,8 @@ function PastPicks({ active, feed, open }: PanelProps) {
   const filters: (ClubEvent | "all")[] = ["all", ...EVENTS];
 
   useInput((action) => {
-    if (action === "y") { setFilter(filters[(filters.indexOf(filter) + 1) % filters.length]); return setFocus(0); }
+    // Core 2.3.0: Start filters (the page's menu; was Y).
+    if (action === "menu") { setFilter(filters[(filters.indexOf(filter) + 1) % filters.length]); return setFocus(0); } // meaning: more
     if (!list.length) return false;
     const column = at % PAST_COLUMNS;
     if (action === "left") return column > 0 ? setFocus(at - 1) : "edge";
@@ -501,7 +514,7 @@ function PastPicks({ active, feed, open }: PanelProps) {
     if (action === "a") return open(pastPick(list[at]));
     return false;
   }, PANEL, active);
-  useHints(list.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["y", "Sort and filter"]] : [[["lb", "rb"], "Tabs"], ["y", "Sort and filter"]], PANEL, active);
+  useHints(list.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["menu", "Filter"]] : [[["lb", "rb"], "Tabs"], ["menu", "Filter"]], PANEL, active);
 
   if (!all.length) return <NoClub feed={feed} site={null} />;
   return <div className="core-club-past">
@@ -553,6 +566,7 @@ function Vote({ active, feed, site, picks }: PanelProps) {
   const at = Math.min(row, Math.max(0, items.length - 1));
   const current = items[at];
   const match = current ? libraryGame(games, current) : null;
+  const [sheet, setSheet] = useState(false);
 
   const vote = picks.find((pick) => pick.vote)?.vote ?? feed?.schedule.votes[0];
   const opens = when(groups.find((group) => group.opens)?.opens ?? vote?.opens);
@@ -566,17 +580,20 @@ function Vote({ active, feed, site, picks }: PanelProps) {
     if (action === "up") return at > 0 ? setRow(at - 1) : "edge";
     if (action === "down") return at < items.length - 1 ? setRow(at + 1) : "edge";
     if (action === "a") return voteInDiscord();
-    if (action === "y") return match ? showInLibrary(match) : "edge";
+    // Core 2.3.0: X opens the game's Options (Show in library, was Y).
+    if (action === "x") return match ? setSheet(true) : "edge"; // meaning: options
     return false;
-  }, PANEL, active);
+  }, PANEL, active && !sheet);
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (groups.length) hints.push(["a", "Vote in Discord"]);
-  if (match) hints.push(["y", "Show in library"]);
-  useHints(hints, PANEL, active);
+  if (match) hints.push(["x", "Options"]);
+  useHints(hints, PANEL, active && !sheet);
 
   if (!groups.length) return <>{unreadNote(site, "nominations") ?? <Calm>{t("No nominations to show right now. Core reads the club's site once an hour.")}</Calm>}</>;
   const deadline = closes ? t("Closes {when}", { when: formatMoment(closes) }) : opens ? t("Opens {when}", { when: formatMoment(opens) }) : "";
   return <div className="core-club-vote">
+    <OptionsSheet open={sheet && active && !!match} context={current?.title} onClose={() => setSheet(false)}
+      sections={[{ rows: match ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(match) }] : [] }]} />
     {unreadNote(site, "nominations")}
     <div className="core-club-card core-club-vote-head">
       <div className="core-club-vote-head-text">
@@ -627,6 +644,11 @@ function PickPage({ pick, active, site, onBack }: { pick: ClubPick; active: bool
     ...(!match && pick.page ? [{ id: "page", label: t("Club page"), run: () => openLink(pick.page) }] : []),
   ];
   const at = Math.min(focus, Math.max(0, actions.length - 1));
+  const [sheet, setSheet] = useState(false);
+  const pickRows: SheetRow[] = [
+    ...(!pick.past ? [{ id: "log", label: t("Log completion"), icon: SHEET_ICONS.check, run: () => logCompletion(pick) }] : []),
+    ...(match ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(match) }] : []),
+  ];
   const reviews = (site?.reviews ?? []).filter((review) => sameGame({ title: review.game, slug: review.slug }, pick)).slice(0, 3);
   const beaten = beatenBy(site?.member, pick);
 
@@ -635,17 +657,16 @@ function PickPage({ pick, active, site, onBack }: { pick: ClubPick; active: bool
     if (action === "left") return at > 0 ? setFocus(at - 1) : "edge";
     if (action === "right") return at < actions.length - 1 ? setFocus(at + 1) : "edge";
     if (action === "a") return actions[at]?.run();
-    if (action === "x" && !pick.past) return logCompletion(pick);
-    if (action === "y") return match ? showInLibrary(match) : "edge";
-    if (action === "home" || action === "view" || action === "menu") return false;
+    // Core 2.3.0 (the 22 Dec control rules): X opens the pick's Options (Log completion, Show in library; were X and Y).
+    if (action === "x") return pickRows.length ? setSheet(true) : "edge"; // meaning: options
+    if (action === "home" || action === "view" || action === "menu" || action === "y") return false;
     return "silent";
-  }, PAGE, active);
+  }, PAGE, active && !sheet);
   const hints: Hint[] = [];
   if (actions[at]) hints.push(["a", actions[at].label]);
-  if (!pick.past) hints.push(["x", "Log completion"]);
-  if (match) hints.push(["y", "Show in library"]);
+  if (pickRows.length) hints.push(["x", "Options"]);
   hints.push(["b", "Back"]);
-  useHints(hints, PAGE, active);
+  useHints(hints, PAGE, active && !sheet);
 
   const months = pick.event === "month" || pick.event === "romhack" || pick.event === "season";
   const range = formatRange(pick.starts, pick.ends, months);
@@ -657,6 +678,7 @@ function PickPage({ pick, active, site, onBack }: { pick: ClubPick; active: bool
   const stats = [pick.hours && [hoursText(pick.hours).replace(/^about /, ""), t("average to beat")], pick.beaten != null && [numberText(pick.beaten), t("beaten")],
     pick.hundred != null && [numberText(pick.hundred), t("at 100%")], pick.rating != null && [ratingText(pick.rating), t("club rating")]].filter(Boolean) as [string, string][];
   return <section className="core-club-pick" aria-label={pick.title}>
+    <OptionsSheet open={sheet && active} context={pick.title} sections={[{ rows: pickRows }]} onClose={() => setSheet(false)} />
     <Art src={pick.cover} title={pick.title} inLibrary={!!match} className="core-club-pick-art" />
     <div className="core-club-pick-body">
       <Kicker event={pick.event}>{[eventName(pick), range].filter(Boolean).join(" · ")}</Kicker>

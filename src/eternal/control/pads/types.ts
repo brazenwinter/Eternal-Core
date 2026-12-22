@@ -18,6 +18,13 @@ export type Part = {
   tint?: string;
 };
 
+/** A traced drawing (Core 2.3.0, his photos): the SVG's inner markup in its own viewBox, every input a group with
+ *  `data-part` (its id on the board), and the board's name for each input. */
+export type PadArt = { viewBox: string; label: string; parts: Record<string, string>; markup: string };
+
+/** Which traced input(s) each of Core's control ids lights (the D-pad's four directions light the whole D-pad). */
+export type ArtMap = Record<string, string | string[]>;
+
 export type Pad = {
   kind: Kind;
   label: string;
@@ -39,4 +46,7 @@ export type Pad = {
   parts: Part[];
   /** No tuning (the Wii Remote: Dolphin owns its pointer and motion). */
   noTuning?: boolean;
+  /** 2.3.0: the traced drawing, front (and back where the pad has a traced back), and Core's ids on it. When set, it
+   *  replaces `body` and `parts` in every drawing; `parts` still says which controls sit on the back. */
+  art?: { front: PadArt; back?: PadArt; map: ArtMap; variants?: { id: string; label: string; front: PadArt; map?: ArtMap }[] };
 };

@@ -115,7 +115,9 @@ function productLabel(game: ArtworkProduct) {
   return `${game.title}${game.releaseYear ? ` (${game.releaseYear})` : ""}${game.platform ? ` [${game.platform}]` : ""}`;
 }
 
-export function ArtPicker({ game, onClose, draft, backdrop }: { game: Game; onClose: () => void; draft?: {
+export function ArtPicker({ game, onClose, draft, backdrop, initialKind }: { game: Game; onClose: () => void;
+/** Core 2.2.0: the slot to open on (the per-game Customization page's row), when there's no draft. */
+initialKind?: ArtKind; draft?: {
   /** The slot the review opened; the other slots are reachable with the tabs. */
   kind: ArtKind; picked: Partial<Record<ArtKind, string | null>>;
   pick: (src: string | null, importLink: boolean, slot: ArtKind) => Promise<string | null>;
@@ -143,7 +145,8 @@ backdrop?: { current?: string;
   const kinds = backdrop ? [BACKGROUND] : app ? APP_KINDS : game.emulationPlatform ? EMULATED_GAME_KINDS : PC_GAME_KINDS;
   const savedKinds = kinds;
   const [artTab, setArtTab] = useState<Exclude<ArtworkTab, "saved">>(
-    backdrop ? "hero" : draft?.kind === "hero" || draft?.kind === "logo" || draft?.kind === "square_cover" ? draft.kind : "cover");
+    backdrop ? "hero" : draft?.kind === "hero" || draft?.kind === "logo" || draft?.kind === "square_cover" ? draft.kind
+      : !draft && (initialKind === "hero" || initialKind === "logo" || initialKind === "square_cover") ? initialKind : "cover");
   const meta = kinds.find(({ tab }) => tab === artTab) ?? kinds[0];
   const kind = meta.id;
   const filterKind = kind === "square_cover" ? "cover" : kind;

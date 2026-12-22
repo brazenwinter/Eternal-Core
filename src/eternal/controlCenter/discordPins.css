@@ -1,0 +1,73 @@
+/* Core 2.3.0: the Discord widget's pins (discordPins.tsx, board T22Discord). Sized in the card's own units (cqw/cqh)
+   like Aster's Discord card, so it fits every Control Center size. No :has(). */
+.core-dpins {
+  --dp-pad: 4.1cqw;
+  --dp-small: max(10px, min(3.1cqw, 4.4cqh));
+  --dp-fill: color-mix(in srgb, var(--ink, #f4f4f1) 8%, transparent);
+  --dp-focus: var(--cc-highlight, var(--ui-accent, #E0314A));
+  height: 100cqh; display: grid; grid-template-rows: 15cqh 5.5cqh 25cqh 5.5cqh 15cqh minmax(0, 1fr);
+  padding: 0 var(--dp-pad) 3cqh; color: var(--ink, #f4f4f1); min-width: 0;
+}
+.core-dpins-head { display: flex; align-items: center; justify-content: space-between; gap: 2cqw; min-width: 0; }
+.core-dpins-head > strong { display: flex; align-items: center; gap: 1.7cqw; font-size: min(4.6cqw, 6.6cqh); font-weight: 740; letter-spacing: -.03em; }
+.core-dpins-head > strong .dc-icon { width: 4.8cqw; height: auto; }
+.core-dpins-head > span { font-size: var(--dp-small); opacity: .7; }
+.core-dpins-label { margin: 0; align-self: end; font-size: max(9px, min(2.4cqw, 3.5cqh)); font-weight: 760; letter-spacing: .07em; text-transform: uppercase; opacity: .6; }
+
+.core-dpins-row { display: flex; align-items: center; gap: 1.4cqw; min-width: 0; overflow: hidden; scroll-behavior: smooth; }
+.core-dpin {
+  flex: 0 0 17.5cqw; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1.4cqh;
+  padding: 1.2cqh .6cqw; border-radius: 2.2cqw; color: inherit; background: transparent; position: relative;
+}
+.cc-widget .core-dpin[data-cc-widget-control], .cc-widget .core-dpins-face[data-cc-widget-control] { outline: none; }
+.core-dpin > b { max-width: 100%; font-size: var(--dp-small); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dpin .dc-avatar { --size: min(10.5cqw, 14.5cqh); }
+.core-dpin .dc-avatar-face { transition: box-shadow .16s ease; }
+.core-dpin:is(:focus, :hover) .dc-avatar-face, .core-dpin:is(:focus, :hover) .core-dpin-tile {
+  box-shadow: 0 0 0 .6cqw var(--dc-panel, #000), 0 0 0 1.1cqw var(--dp-focus);
+}
+.core-dpin:focus::after {
+  content: ""; position: absolute; left: 50%; bottom: -.4cqh; translate: -50% 0; width: 4cqw; height: 2px; border-radius: 999px; background: #fff;
+}
+.core-dpin-tile {
+  position: relative; width: min(10.5cqw, 14.5cqh); aspect-ratio: 1; display: grid; place-items: center;
+  border-radius: 28%; background: #23282E; color: #f4f4f1; transition: box-shadow .16s ease;
+}
+.core-dpin-tile .dc-icon { width: 52%; height: auto; }
+.core-dpin-tile.is-voice { color: #57f287; }
+.core-dpin-tile > em {
+  position: absolute; right: -.6cqw; bottom: -.6cqw; min-width: 3.6cqw; padding: 0 .8cqw; border-radius: 999px; font-style: normal;
+  font-size: max(9px, min(2.4cqw, 3.4cqh)); font-weight: 760; line-height: 1.6; text-align: center; color: #fff; background: var(--ui-accent, #E0314A);
+}
+.core-dpin-tile.is-voice > em { background: #248046; }
+.core-dpins-hash { font-size: min(6cqw, 8.5cqh); font-weight: 700; line-height: 1; opacity: .9; }
+.core-dpins-empty { margin: 0; font-size: var(--dp-small); opacity: .65; line-height: 1.35; }
+
+.core-dpins-faces { display: flex; align-items: center; gap: 1.6cqw; min-width: 0; overflow: hidden; }
+.core-dpins-face { flex: none; padding: .4cqw; border-radius: 50%; background: transparent; color: inherit; }
+.core-dpins-face .dc-avatar { --size: min(7.4cqw, 10.5cqh); }
+.core-dpins-face .dc-avatar-face { transition: box-shadow .16s ease; }
+.core-dpins-face:is(:focus, :hover) .dc-avatar-face { box-shadow: 0 0 0 .5cqw var(--dc-panel, #000), 0 0 0 .95cqw var(--dp-focus); }
+
+.core-dpins-line {
+  align-self: end; min-width: 0; display: grid; gap: .9cqh; padding: 2.2cqh 2.6cqw; border-radius: 2.4cqw; background: var(--dp-fill);
+}
+.core-dpins-line-head { display: flex; align-items: center; gap: 1.3cqw; min-width: 0; font-size: var(--dp-small); }
+.core-dpins-line-head > b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dpins-line-head > small { opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.core-dpins-line-head > time { margin-left: auto; opacity: .6; white-space: nowrap; }
+.core-dpins-line-head .dc-icon { width: 3.2cqw; height: auto; opacity: .75; }
+.core-dpins-line-head .core-dpins-hash { font-size: inherit; opacity: .6; }
+.core-dpins-a {
+  margin-left: auto; padding: .4cqh 1.6cqw; border-radius: 999px; font-size: max(9px, min(2.4cqw, 3.4cqh)); font-weight: 700;
+  background: rgb(244 244 241 / .12);
+}
+.core-dpins-line-head > time + .core-dpins-a { margin-left: 1.2cqw; }
+.core-dpins-line-text {
+  display: flex; align-items: center; gap: 1.2cqw; min-width: 0; font-size: var(--dp-small); font-weight: 520;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.core-dpins-line-text > b { flex: none; font-weight: 700; }
+.core-dpins-mini { display: inline-flex; flex: none; }
+.core-dpins-mini .dc-avatar { --size: min(4cqw, 5.6cqh); }
+.core-dpins-mini .dc-avatar + .dc-avatar { margin-left: -1.2cqw; }

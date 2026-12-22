@@ -52,9 +52,11 @@ const VENDOR: u16 = 0x057e;
 const PRODUCTS: [u16; 2] = [0x0306, 0x0330];
 
 /// (byte, bit, action): byte 1 holds the D-pad and plus, byte 2 the rest (WiiBrew, "Core Buttons").
-const BUTTONS: [(usize, u8, &str); 9] = [
+/// Core 2.3.0 (the controls map): 1 is X (options) and 2 is Y (search; held, Jarvis), so a Wii Remote alone reaches
+/// every meaning; minus is View (tap Orbit, hold Home on this remote, src/eternal/devices/wiimote.ts).
+const BUTTONS: [(usize, u8, &str); 11] = [
     (1, 0x08, "up"), (1, 0x04, "down"), (1, 0x01, "left"), (1, 0x02, "right"), (1, 0x10, "menu"),
-    (2, 0x08, "a"), (2, 0x04, "b"), (2, 0x10, "view"), (2, 0x80, "home"),
+    (2, 0x08, "a"), (2, 0x04, "b"), (2, 0x10, "view"), (2, 0x80, "home"), (2, 0x02, "x"), (2, 0x01, "y"),
 ];
 
 /// The core buttons of an input report, for every report that carries them.
@@ -403,6 +405,16 @@ mod tests {
         assert_eq!(presses.len(), 2);
         assert!(buttons(&[0x3d, 0, 0]).is_none());
         assert!(changes(state, state).is_empty());
+    }
+
+    #[test]
+    fn one_and_two_are_x_and_y() {
+        // 1 (0x02) and 2 (0x01) in byte 2 (Core 2.3.0: they sent nothing before).
+        let state = buttons(&[0x30, 0x00, 0x03]).unwrap();
+        let presses = changes(0, state);
+        assert!(presses.iter().any(|p| p.action == "x" && p.pressed));
+        assert!(presses.iter().any(|p| p.action == "y" && p.pressed));
+        assert_eq!(presses.len(), 2);
     }
 
     #[test]

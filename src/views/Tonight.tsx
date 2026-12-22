@@ -1,3 +1,4 @@
+import { coreMarksOn } from "../eternal/shell/marks"; // Core 2.3.0
 import { isEmulatedGame } from "./libraryView";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -293,8 +294,10 @@ export function Tonight({ active }: { active: boolean }) {
     }
     if (action === "up" || action === "down") return "edge";
     if (action === "a") return open(pick.game);
-    if (action === "menu") return options(pick.game);
-    if (action === "x") {
+    // Core 2.3.0: in Core, X is the game's Options and Start deals other ideas (the other way round in Aster mode).
+    const swap = coreMarksOn();
+    if (action === (swap ? "x" : "menu")) return options(pick.game);
+    if (action === (swap ? "menu" : "x")) {
       moved.current = true;
       setWanted(null);
       // Fewer than a full row left: the round starts again, so the row is never down to a game or two.
@@ -303,7 +306,7 @@ export function Tonight({ active }: { active: boolean }) {
     }
     return false;
   }, Layer.view, active);
-  useHints(pick ? [["a", "Open"], ["x", "Other ideas"], ["menu", "Game options"], ["home", "Control Center"]] : [["home", "Control Center"]],
+  useHints(pick ? [["a", "Open"], [coreMarksOn() ? "menu" : "x", "Other ideas"], [coreMarksOn() ? "x" : "menu", "Game options"], ["home", "Control Center"]] : [["home", "Control Center"]],
     Layer.view, active);
 
   if (!pick || !game) return <main className="tonight tonight-empty" aria-label={t("For you")}>

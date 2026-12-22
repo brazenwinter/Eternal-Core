@@ -62,7 +62,7 @@ export function CoreSettings({ category, flow, active, onClose }: { category: st
   const current = flow as CoreFlow;
   const secret = SECRET_OF[current];
   const titles: Record<CoreFlow, [string, string]> = {
-    "core:itad-key": [t("IsThereAnyDeal API key"), t("A free key from isthereanydeal.com, under Apps. It's kept in Windows' Credential Manager. Leave it empty to remove it.")],
+    "core:itad-key": [t("IsThereAnyDeal API key"), t("The key you already have. It's kept in Windows' Credential Manager. Leave it empty to remove it.")],
     "core:ggdeals-key": [t("gg.deals API key"), t("A free key from gg.deals, on its API page once you're signed in there. It's kept in Windows' Credential Manager. Leave it empty to remove it.")],
     "core:romm-url": [t("RomM address"), t("Your RomM server, for example http://serverv3:8080")],
     "core:romm-username": [t("RomM username"), t("Kept in Windows' Credential Manager.")],

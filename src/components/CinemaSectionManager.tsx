@@ -10,6 +10,9 @@ import { Layer, useInput } from "../input";
 import { toast, useStore } from "../store";
 import type { Hint, PanelRow } from "../ui";
 import { SettingsPopup } from "./SettingsPopup";
+import { holdToMove } from "../eternal/ui/holdToMove"; // Core 2.3.0: hold A moves, X opens Options
+import { EditorSheet } from "../eternal/ui/editorSheets";
+import { coreMarksOn } from "../eternal/shell/marks";
 
 export function CinemaSectionManager({ onClose }: { onClose: () => void }) {
   const prefs = useStore((s) => s.settings?.aster);
@@ -48,7 +51,13 @@ export function CinemaSectionManager({ onClose }: { onClose: () => void }) {
     setDraft(null);
     setMoving(null);
   };
-  useInput((action, repeat) => {
+  const [coreSheet, setCoreSheet] = useState(false); // Core 2.3.0
+  const startMove = () => {
+    if (!current || all.length < 2) return;
+    setDraft(all.map(({ id }) => id));
+    setMoving(current.id);
+  };
+  useInput((action, repeat, _phase, origin) => {
     if (draft) {
       // Andrea, 14 Dec: «se premo A o B mentre sto spostando non succede un cazzo»: A fell into the
       // "silent" below before reaching the row, and X, which started the move, did too. Both keep the new place.
@@ -66,13 +75,13 @@ export function CinemaSectionManager({ onClose }: { onClose: () => void }) {
       }
       return "silent";
     }
-    if (action === "x" && current && all.length > 1) {
-      setDraft(all.map(({ id }) => id));
-      setMoving(current.id);
-      return;
-    }
+    // Core 2.3.0: hold A picks the section up, A still shows or hides it; X opens its Options.
+    const held = holdToMove(action, origin, { tap: () => { if (current) toggle(current.id); }, hold: startMove });
+    if (held) return held;
+    if (action === "x" && coreMarksOn()) { if (current) setCoreSheet(true); return; }
+    if (action === "x" && current && all.length > 1) { startMove(); return; }
     return false;
-  }, Layer.modal + 1, all.length > 0);
+  }, Layer.modal + 1, all.length > 0 && !coreSheet);
   const rows: PanelRow[] = all.length ? shownItems.map((section) => {
     const visible = !hidden.includes(section.id);
     return {
@@ -83,8 +92,9 @@ export function CinemaSectionManager({ onClose }: { onClose: () => void }) {
       run: () => draft ? confirm(true) : toggle(section.id),
     };
   }) : [{ id: "none", label: t("Open Stremio once to see its sections here"), readOnly: true }];
-  const hints: Hint[] = draft ? [["dpad", "Move"]] : all.length > 1 ? [["x", "Reorder sections"]] : [];
-  return <SettingsPopup label={t("Manage sections")} heading={t("Manage sections")} rows={rows} extraHints={hints}
+  const hints: Hint[] = draft ? [["dpad", "Move"]] : coreMarksOn() ? [["a", "Show or hide · hold: move"], ["x", "Options"]] : all.length > 1 ? [["x", "Reorder sections"]] : [];
+  return <>{coreSheet && current && <EditorSheet name={current.label} canMove={all.length > 1} onMove={startMove}
+    onToggle={() => toggle(current.id)} shown={!hidden.includes(current.id)} onClose={() => setCoreSheet(false)} />}<SettingsPopup active={!coreSheet} label={t("Manage sections")} heading={t("Manage sections")} rows={rows} extraHints={hints}
     listKey="overview" initialId={moving ?? focus ?? undefined}
-    onFocusRow={draft ? undefined : setFocus} onClose={onClose} />;
+    onFocusRow={draft ? undefined : setFocus} onClose={onClose} /></>;
 }

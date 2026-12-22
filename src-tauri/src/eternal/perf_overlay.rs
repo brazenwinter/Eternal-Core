@@ -76,7 +76,10 @@ pub fn set(app: &AppHandle, options: Options) {
         tauri::async_runtime::spawn(async move { run(app).await; LOOPING.store(false, Ordering::SeqCst); });
         crate::log::info("[core] performance overlay: pinned over games");
     }
-    if !on { hide(app); }
+    if !on {
+        crate::log::info("[core:overlay] off: hidden");
+        hide(app);
+    }
 }
 
 fn options() -> Options { OPTIONS.lock().map(|options| options.clone()).unwrap_or_default() }
@@ -173,6 +176,9 @@ fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: F
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if SHOWN.load(Ordering::Relaxed) != shown { return; }
+        // 2.3.0 (his 2.2.0 tour, "fps never turns off"): a loop pass that read the options before Off can arrive after
+        // Off's hide; read them again here so it never shows the overlay once more.
+        if !options().on { return; }
         let window = handle.get_webview_window(LABEL).or_else(|| {
             let mut builder = WebviewWindowBuilder::new(&handle, LABEL, WebviewUrl::App("index.html?overlay=core-perf".into()))
                 .title("Core").visible(false).focused(false).focusable(false).decorations(false)

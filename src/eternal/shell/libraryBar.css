@@ -1,0 +1,56 @@
+/* Core 2.3.0 (board T22Library): the Library's and Emulation's tab bar, Orbit's motion and look (libraryBar.tsx).
+   Sizes as Orbit's: tab 3.125 rem, the one you're on 3.375 rem, icons 2 rem, the name 1.5 rem, the rest muted grey.
+   The pill is one element gliding under the tabs; the tabs themselves carry no ring, halo, tint or background. */
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .filter-track { gap: .5rem; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter {
+  display: inline-flex; align-items: center; justify-content: flex-start;
+  height: 3.125rem; min-width: 3.125rem; padding: 0; gap: 0;
+  border-radius: 1rem; background: none; box-shadow: none; outline: none;
+  color: rgb(244 244 241 / .45); font-size: 1.5rem; font-weight: 650;
+}
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active { height: 3.375rem; color: #f4f4f1; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter:is(.is-active, .is-focused, :focus-visible, :hover) {
+  background: none; box-shadow: none; outline: none;
+}
+html[data-pointer-navigation]:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter:not(:disabled):hover { background: none; box-shadow: none; }
+/* The icon: a 2 rem mark in a 3.125 rem square, colour taken out of the ones at rest. */
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > :is(svg, .source-icon, .game-pass-mark, .emulation-console-mark--badge) {
+  flex: none; width: 2rem; height: 2rem; margin-inline: .5625rem;
+}
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > .emulation-console-mark--extended { flex: none; font-size: 2rem; margin-inline: .75rem; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter:not(.is-active) > :first-child { filter: grayscale(1); opacity: .8; }
+/* The name: folded to nothing unless it's the tab you're on; it opens at its true width. */
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > .core-bar-name {
+  display: grid; grid-template-columns: minmax(0, 0fr); min-width: 0; opacity: 0; max-width: none; mask-image: none;
+}
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > .core-bar-name > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active > .core-bar-name:not(.filter-label-hidden) { grid-template-columns: minmax(0, 1fr); opacity: 1; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active > .core-bar-name:not(.filter-label-hidden) > span { margin-inline-end: .875rem; }
+/* Show tab names off: icons only, the one you're on too (as Orbit). */
+:root.core-tab-names-off:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active > .core-bar-name { grid-template-columns: minmax(0, 0fr); opacity: 0; }
+:root.core-tab-names-off:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active > .core-bar-name > span { margin-inline-end: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > .core-bar-name {
+    transition: grid-template-columns .3s cubic-bezier(.16, 1, .3, 1), opacity .24s cubic-bezier(.16, 1, .3, 1);
+  }
+  :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter > .core-bar-name > span { transition: margin-inline-end .3s cubic-bezier(.16, 1, .3, 1); }
+  :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter { transition: color .3s cubic-bezier(.16, 1, .3, 1), height .3s cubic-bezier(.16, 1, .3, 1); }
+}
+/* The pill: borderless smoked glass (blur 14) with the 26 x 3 px crimson bar 9 px under it, as Orbit's (orbit.css). */
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide {
+  position: absolute; left: 0; top: 0; z-index: 0;
+  border-radius: 1rem; background: var(--core-glass, rgb(244 244 241 / .12));
+  opacity: 0; pointer-events: none; will-change: transform, width;
+  transition: opacity .16s cubic-bezier(.16, 1, .3, 1);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide[data-ready] { opacity: 1; }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide::after {
+  content: ""; position: absolute; left: 50%; bottom: -.5625rem; width: 1.625rem; height: .1875rem; translate: -50% 0;
+  border-radius: 999px; background: var(--core-crimson, #E0314A);
+}
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter { z-index: 1; }
+/* The grid's heading when counts are on: "Steam  1,690 games". */
+.core-library-count { display: flex; align-items: baseline; gap: .75rem; margin: 0 0 .25rem; }
+.core-library-count > b { font-size: 1.1875rem; font-weight: 700; color: #f4f4f1; }
+.core-library-count > span { font-size: .9375rem; font-weight: 650; color: rgb(244 244 241 / .56); }

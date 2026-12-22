@@ -2,13 +2,15 @@
 // and the per-game choices for OptiScaler and Lossless Scaling. Settings live under settings.aster (free JSON).
 import { useEffect } from "react";
 import { create } from "zustand";
-import { isTauri } from "../../api";
+import { api, isTauri } from "../../api";
 import { patchAster } from "../../aster";
 import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import { core } from "../coreApi";
 import { useLossless } from "../lossless/state";
+import type { AsterSettings } from "../../types";
 import { eternalSettings } from "../settings";
+import { chooseOverlay, overlayChoice, overlayShown, type OverlayChoice } from "./overlayRules";
 
 /** 2.0.0 (T15Perf, as Core Legacy's overlay): four levels. "compact" is FPS, CPU and GPU (its 1.4.0 id is kept,
  *  so saved choices and Game settings still read). */
@@ -96,6 +98,23 @@ export function setOverlayLook(kind: keyof typeof LISTS, value: string) {
   const own = kind === "level" && game ? saved.games?.[game] : undefined;
   const change = own && own !== "off" && game ? { games: { ...saved.games, [game]: value as OverlayLevel } } : { [kind]: value };
   void patchAster({ corePerfOverlay: { ...saved, ...change } }).catch(() => toast(t("Could not save settings"), "warn"));
+}
+
+/** Core 2.3.0: what the overlay shows right now, as the overlay window reads it ("off" while it's hidden). Every tile and
+ *  list in the Control Center reads this, so none can say Off while the game's own level keeps it on (overlayRules.ts). */
+export function useOverlayChoice(): OverlayChoice {
+  return useStore((state) => overlayChoice(state.settings?.aster?.corePerfOverlay, !!state.settings?.aster?.corePerformancePinned,
+    gameInFront(state), DEFAULT_LOOK.level) as OverlayChoice);
+}
+
+/** Core 2.3.0: one switch. Off turns it off for the game in front too; a level turns it on there at that level. */
+export function chooseOverlayLevel(choice: OverlayChoice) {
+  const state = useStore.getState();
+  const game = gameInFront(state);
+  const { overlay, pinned } = chooseOverlay(state.settings?.aster?.corePerfOverlay, game, choice);
+  api.log("info", `[core:overlay] chosen ${choice}${game && overlay.games?.[game] !== undefined ? " (the game in front follows)" : ""}`);
+  void patchAster({ corePerfOverlay: overlay as NonNullable<AsterSettings["corePerfOverlay"]>, corePerformancePinned: pinned })
+    .catch(() => toast(t("Could not save settings"), "warn"));
 }
 
 /** One game's own overlay choice; undefined when it follows the widget. */
@@ -192,13 +211,14 @@ export function watchPerfOverlay() {
     const aster = state.settings?.aster;
     const game = gameInFront(state);
     // A game's own choice (Game settings) wins while it's in front: off hides it, a level shows it at that level.
-    const own = game ? aster?.corePerfOverlay?.games?.[game] : undefined;
-    const on = (own ? own !== "off" : !!aster?.corePerformancePinned) && !(aster?.eternal?.asterMode ?? false);
+    // Core 2.3.0: the same reading the Control Center shows (overlayRules.ts).
+    const shown = overlayShown(aster?.corePerfOverlay, !!aster?.corePerformancePinned, game);
+    const on = shown.on && !(aster?.eternal?.asterMode ?? false);
     const lossless = useLossless.getState();
     const scaling = game && (lossless.scalingGame === game || eternalSettings().losslessGames.includes(game));
     const options = {
       on,
-      level: known(LEVELS, own && own !== "off" ? own : aster?.corePerfOverlay?.level, DEFAULT_LOOK.level),
+      level: known(LEVELS, shown.level, DEFAULT_LOOK.level),
       style: known(STYLES, aster?.corePerfOverlay?.style, DEFAULT_LOOK.style),
       position: known(POSITIONS, aster?.corePerfOverlay?.position, DEFAULT_LOOK.position),
       colour: known(COLOURS, aster?.corePerfOverlay?.colour, DEFAULT_LOOK.colour),

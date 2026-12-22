@@ -1,0 +1,19 @@
+/* Core 2.3.0: the ring that fills while A is held on a Close button (closeFully.tsx): a 2.6 rem circle centred on the
+   button's icon. Inside a round icon button it sits round the button itself. */
+.core-close-ring-slot {
+  position: absolute;
+  top: 50%;
+  left: var(--core-close-ring-x, 50%);
+  width: 2.6rem;
+  height: 2.6rem;
+  translate: -50% -50%;
+  pointer-events: none;
+  z-index: 2;
+}
+.core-close-ring-slot > .core-hold-ring { position: absolute; inset: 0; }
+/* The game page's Close game: the ring round its icon (.95 rem padding, a 1.45 rem icon; styles.css .details-option). */
+.details-actions .details-command[data-core-close-hold] { position: relative; --core-close-ring-x: calc(.95rem + .725rem); }
+/* The Control Center's footer: round the round button, as the power button's ring. */
+.cc-footer .cc-item > .core-close-ring-slot { width: calc(100% + .6rem); height: calc(100% + .6rem); }
+/* A row in a panel (Now Playing's Close game, Quick Resume's Close game fully): a ring at the row's right end. */
+.core-xr-right > .core-close-ring-slot { position: relative; display: block; top: auto; left: auto; translate: none; width: 2rem; height: 2rem; }

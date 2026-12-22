@@ -21,3 +21,44 @@
   top: calc(var(--core-pip-bottom, 70vh) + 4.1rem) !important;
   translate: -50% 0 !important;
 }
+
+/* Warp with music (2.3.0, T22PiP, warpMusic.tsx): the song's card takes the video's place in the middle (the logo above and
+   the line below come from the rules above, through .core-warp-pip). Sizes are the board's px at 1080p (1rem = 16px). */
+.core-warp-music-card {
+  position: fixed; z-index: 4; display: grid; grid-template-columns: 14.75rem minmax(0, 1fr); gap: 2.125rem; align-items: center;
+  padding: 2rem; box-sizing: border-box; border-radius: 1.875rem; background: rgb(28 28 31 / .72); color: #f4f4f1;
+  box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6);
+  animation: core-warp-music-in .45s cubic-bezier(.16, 1, .3, 1) both;
+  transition: opacity .35s ease, transform .35s ease;
+}
+@keyframes core-warp-music-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+.core-warp-music-card[data-handoff] { opacity: 0; transform: scale(.96); }
+.core-warp-music-art { width: 14.75rem; height: 14.75rem; border-radius: 1.125rem; overflow: hidden; background: linear-gradient(150deg, #2a2a2e, #0b0b0d); }
+.core-warp-music-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-warp-music-text { min-width: 0; }
+.core-warp-music-source { font-size: .9375rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; color: rgb(244 244 241 / .6); }
+.core-warp-music-title { margin-top: .625rem; font-size: 2.5rem; font-weight: 700; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-warp-music-artist { margin-top: .375rem; font-size: 1.375rem; font-weight: 600; color: rgb(244 244 241 / .6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-warp-music-time { margin-top: 1.375rem; display: flex; align-items: center; gap: .875rem; font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.core-warp-music-time .is-muted { color: rgb(244 244 241 / .6); }
+.core-warp-music-bar { position: relative; flex: 1; height: .3125rem; border-radius: 999px; background: rgb(244 244 241 / .18); }
+.core-warp-music-bar > b { display: block; height: 100%; border-radius: 999px; background: var(--accent, #E0314A); transition: width .5s linear; }
+.core-warp-music-level { margin-top: 1.125rem; display: flex; align-items: center; gap: .75rem; color: #f4f4f1; }
+.core-warp-music-level svg { width: 1.375rem; height: 1.375rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.core-warp-music-meter { width: 10rem; height: .375rem; flex: none; border-radius: 999px; background: rgb(244 244 241 / .2); overflow: hidden; }
+.core-warp-music-meter > b { display: block; height: 100%; background: currentColor; }
+.core-warp-music-chip { display: inline-flex; align-items: center; padding: .25rem .625rem; border-radius: .5rem; background: rgb(244 244 241 / .10);
+  font-size: .9375rem; font-weight: 600; white-space: nowrap; }
+.core-warp-music-level.is-fading { color: #FF8A9C; }
+.core-warp-music-level.is-fading .core-warp-music-chip { background: rgb(224 49 74 / .18); color: #FF9AAA; }
+/* Y and what it does now, at the foot of the screen like Warp's other asks. */
+.core-warp-music-hint {
+  position: fixed; z-index: 4; right: 4.5rem; bottom: 3.75rem; display: inline-flex; align-items: center; gap: .5rem;
+  font-size: .9375rem; font-weight: 650; color: rgb(244 244 241 / .72);
+}
+@media (prefers-reduced-motion: reduce) {
+  .core-warp-music-card { animation: none; transition: opacity .2s ease; }
+  .core-warp-music-card[data-handoff] { transform: none; }
+}
+.core-warp-music-card[data-reduced] { animation: none; transition: opacity .2s ease; }
+.core-warp-music-card[data-reduced][data-handoff] { transform: none; }

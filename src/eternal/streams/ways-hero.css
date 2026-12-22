@@ -1,29 +1,38 @@
 /* Core 2.1.0: Ways to watch led by the picture (WaysHero.tsx), from board T20Stremio at 1920x1080 (1rem = 16px). */
-.core-ways-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 30rem); gap: 2.5rem; align-items: start; margin-top: 1rem; }
-.core-ways-picture { position: relative; aspect-ratio: 16 / 9; border-radius: 1.375rem; overflow: hidden; background: #101319; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6); }
+/* Core 2.2.0 (T21Stremio): one screen. The picture is 46% of the screen's height (497 px at 1080p, the same share at
+   4K) in 16:9, with nothing over it; Play best match, its line and the other ways stand in the column beside it. */
+.core-ways-hero { display: grid; grid-template-columns: minmax(0, calc(46vh * 16 / 9)) minmax(18rem, 1fr); gap: 2.5rem; align-items: start; margin-top: 1rem; }
+.core-ways-picture { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 46vh; border-radius: 1.25rem; overflow: hidden; background: #101319; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6); }
 .core-ways-still, .core-ways-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.core-ways-shade {
-  position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(0deg, rgb(0 0 0 / .88) 4%, rgb(0 0 0 / .45) 38%, transparent 62%), linear-gradient(90deg, rgb(0 0 0 / .45), transparent 55%);
-}
-.core-ways-lead { position: absolute; left: 2.75rem; right: 2.75rem; bottom: 2.75rem; display: flex; align-items: center; gap: 1.375rem; flex-wrap: wrap; }
+.core-ways-side { min-width: 0; max-width: 49.25rem; }
+.core-ways-lead { display: flex; flex-direction: column; align-items: flex-start; gap: .375rem; }
 .core-ways-play {
-  position: relative; display: inline-flex; align-items: center; gap: .75rem; height: 4.5rem; padding: 0 2.25rem; border: 0; border-radius: 1.125rem;
-  background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.5rem; font-weight: 750;
+  position: relative; display: inline-flex; align-items: center; gap: 1rem; height: 4.75rem; padding: 0 1.875rem 0 1.375rem; margin-bottom: .75rem;
+  border: 0; border-radius: 1.125rem; background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.5625rem; font-weight: 750; white-space: nowrap;
   transition: box-shadow var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out);
 }
-.core-ways-play svg { width: 1.625rem; height: 1.625rem; }
+.core-ways-play > svg:not(.core-ways-ring) { width: 1.625rem; height: 1.625rem; }
+.core-ways-ring { width: 2.375rem; height: 2.375rem; flex: none; }
+.core-ways-ring-fill { stroke: var(--accent, #E0314A); transition: stroke-dashoffset .1s linear; }
+.core-ways-count { min-width: 9.5rem; font-size: 1.1875rem; font-weight: 650; color: rgb(11 11 12 / .55); font-variant-numeric: tabular-nums; }
 .core-ways-play.is-focused, .core-ways-play:focus-visible { outline: none; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
 .core-ways-play:disabled { opacity: .55; }
 .core-ways-line {
   position: absolute; left: 50%; bottom: -.875rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem); height: 3px;
   border-radius: 999px; background: var(--core-focus-line, #fff);
 }
-.core-ways-plain { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .78); }
-.core-ways-others h3 { margin: .25rem 0 0; font-size: 1.375rem; font-weight: 700; }
+.core-ways-plain { font-size: 1.25rem; font-weight: 650; color: #f4f4f1; }
+.core-ways-what { font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-ways-note { display: inline-flex; align-items: center; gap: .375rem; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .56); }
+@media (prefers-reduced-motion: reduce) { .core-ways-ring-fill { transition: none; } }
+.core-ways-others { margin-top: 2.125rem; }
+/* The episode's heading on this page: a smaller logo and title, so the whole page fits the screen. */
+.app:not(.aster-light) .cinema-page[data-core-watch] .cinema-title-episode .cinema-title-name { --cinema-logo-height: min(7.5vh, 5.5rem); }
+.app:not(.aster-light) .cinema-page[data-core-watch] .cinema-title-episode .cinema-episode-title { font-size: 2rem; letter-spacing: -.01em; }
+.core-ways-others h3 { margin: 0; font-size: 1.375rem; font-weight: 700; }
 .core-ways-list { display: grid; gap: .5rem; margin-top: .875rem; }
 .core-ways-other {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; align-items: center; height: 4rem; padding: 0 .625rem 0 1.25rem;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; align-items: center; height: 3.75rem; padding: 0 .625rem 0 1.25rem;
   border: 0; border-radius: .875rem; background: rgb(244 244 241 / .055); color: var(--ui-ink-1, #f4f4f1); font: inherit; text-align: left;
   transition: box-shadow var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out), background var(--ui-dur-base, .18s) var(--ui-ease-out, ease-out);
 }

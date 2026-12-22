@@ -1,7 +1,9 @@
 import { coreSteamRowPress } from "../eternal/devices/steamInstall"; // Core 2.1.0
-import { CoreAchievementsStat, TimeToBeatDetails, TimeToBeatStat, coreGameActions, timeToBeat, useHltb } from "../eternal/game/gamePage"; // Core: the game page (src/eternal/game)
+import { CoreAchievementsStat, TimeToBeatStat, coreGameActions, timeToBeat, useHltb } from "../eternal/game/gamePage"; // Core: the game page (src/eternal/game)
 import { useCompletedOn } from "../eternal/game/complete";
 import { coreIconRow, useFiveTiles } from "../eternal/game/GameTiles"; // Core 2.1.0: 1.4.0's icon row with Forge and Controller
+import { coreSuspendedActions, SuspendedPageTag, useCoreSuspendedPage } from "../eternal/game/suspendedPage"; import { closeHints, closeWithQuickResume, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0
+import { gamePageOwnsInput } from "../eternal/shell/overPage"; import { useCoreOverPage } from "../eternal/shell/overPageHook"; // Core 2.2.0
 import { coreStoreActions, StorePriceCard, useStorePage } from "../eternal/storefront/details";
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
@@ -420,6 +422,7 @@ export function Details() {
   const libraryGame = detailsId ? games.find((entry) => entry.id === detailsId) : undefined;
   const game = libraryGame ?? (detailsId ? gameById(detailsId) : null);
   const open = !!game && present;
+  const coreButtons = gamePageOwnsInput(open, useCoreOverPage()); // Core 2.2.0: paused while Forge or Core Control is open over the page
   const gogPortrait = useGogCover(game, { enabled: open && showCover && !squareCover, edge: artEdge.large() });
   const [, safeToRemove] = usePresence();
   const removeNow = useRef(safeToRemove);
@@ -556,6 +559,7 @@ export function Details() {
   useStorePage(game); // Core: a store game's prices and DLC (src/eternal/storefront/details.tsx)
   const coreHltb = useHltb(game && !isCatalog(game) ? game : null); // Core: time to beat (src/eternal/game/gamePage.tsx)
   const coreFive = useFiveTiles(game); // Core 2.1.0: Core's game page (the icon row, Options as the sheet)
+  const coreSuspendedAt = useCoreSuspendedPage(game, coreFive); // Core 2.3.0: a suspended game's page (moon, Resume)
   const coreBeat = game && !isStoreItem(game) ? timeToBeat(game, coreHltb) : null;
   const coreCompleted = useCompletedOn(game?.id);
   const actions = game ? actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin)
@@ -574,7 +578,8 @@ export function Details() {
         if (closing) return;
         if (!armed) return setArmed(true);
         setArmed(false);
-        closeRunning(game.id);
+        if (coreFive && !failedEmulator) void closeWithQuickResume(game); // Core 2.3.0: a press suspends; holding A closes fully
+        else closeRunning(game.id);
       },
     });
   }
@@ -611,6 +616,7 @@ export function Details() {
     if (editions >= 0 && editions < options) actions.splice(options, 0, ...actions.splice(editions, 1));
     coreGameActions(game, actions, coreCompleted, isEmulatedGame(game), !isStoreItem(game) && !isCatalog(game)); // Core: Forge, Mark as complete, ROM Uninstall in Options
     if (coreFive) coreIconRow(game, actions); // Core 2.1.0: Play, Achievements, Options, Forge, Controller
+    if (coreFive) coreSuspendedActions(game, actions, coreSuspendedAt, () => closeGameDetails()); // Core 2.3.0: Resume through Quick Resume
   }
   // The focus follows the action, not its place: when the game starts or stops, the list changes («Close
   // game» comes and goes) and the same place could hold «Uninstall». An action that disappears hands the
@@ -764,6 +770,10 @@ export function Details() {
     setViewer({ key: mediaKey(item), scope: mediaScope, cachedIgn });
   };
   const close = () => closeGameDetails();
+  // Core 2.3.0: hold A for a second on Close game closes the game fully (a ring fills); a tap is the usual press.
+  const coreCloseFocused = coreFive && !viewing && zone === "actions" && actions[actionIndex]?.id === "quit" && !failedEmulator && !closing;
+  const coreCloseHold = useHoldToCloseFully({ game, active: coreButtons && coreCloseFocused, priority: Layer.page + 1,
+    onTap: () => actions[actionIndex]?.run(), where: "the game page" });
 
   useInput(
     (a) => {
@@ -801,6 +811,8 @@ export function Details() {
         case "y":
           return trailerCandidate ? chooseTrailer(trailerCandidate) : "edge";
         case "x":
+          if (coreFive && game) return openGameMenu(game); // Core 2.3.0: X is Options on the game page too (meaning: options)
+          return "silent";
         case "lt":
         case "rt":
           return "silent";
@@ -809,7 +821,7 @@ export function Details() {
       }
     },
     Layer.page,
-    open,
+    coreButtons,
   );
   useHints(
     viewing && viewerIdle ? [] : viewing?.kind === "video"
@@ -820,13 +832,15 @@ export function Details() {
         ? trailerCandidate ? [["a", "View"], ["y", "Set as primary trailer"], ["b", "Back"]] : [["a", "View"], ["b", "Back"]]
         : zone === "reading"
           ? [["b", "Back"]]
+        : coreCloseFocused
+          ? [...closeHints(armed ? "Confirm" : "Close game"), ["b", "Back"]] // Core 2.3.0
         : armed
           ? [["a", "Confirm"], ["b", "Back"]]
           : game && (isCatalog(game) || isStoreItem(game))
           ? [["a", "Select"], ["b", "Back"]]
           : [["a", "Select"], ["menu", "Game options"], ["b", "Back"]],
     Layer.page,
-    open,
+    coreButtons,
   );
 
   // Before the first paint: the Home's elements are taken over where they stand.
@@ -926,6 +940,7 @@ export function Details() {
           {game.tags?.includes("leaving") && <span className="details-leaving">{t("Leaving soon")}</span>}
           {game.tags?.includes("new") && <span>{t("New")}</span>}
           {info?.genres?.slice(0, 3).map((g) => <span key={g}>{g}</span>)}
+          <SuspendedPageTag at={coreSuspendedAt} />{/* Core 2.3.0 */}
         </motion.div>
         <motion.div className="details-title" {...(sharing && shared?.logo ? still : enter(0.02))}>
           <Img srcs={game.art.logo.length ? game.art.logo : info?.logo ?? []} className="details-logo" trim />
@@ -964,6 +979,7 @@ export function Details() {
               key={act.id}
               type="button"
               data-details-action={act.id}
+              data-core-close-hold={act.id === "quit" && coreCloseFocused ? "" : undefined}
               aria-label={act.label}
               className={`details-command btn ${act.primary ? "btn-play" : "btn-pill details-option"} ${n === focusedAction ? "is-focused" : ""} ${act.progress != null ? "has-progress" : ""} ${act.armed ? "is-armed" : ""} ${act.busy ? "is-busy" : ""}`}
               style={act.progress != null ? ({ "--progress": act.progress / 100 } as React.CSSProperties) : undefined}
@@ -985,6 +1001,7 @@ export function Details() {
                 {act.icon}
               </svg>}
               <span className="btn-label" aria-hidden="true"><span>{act.label}</span></span>
+              {act.id === "quit" && coreCloseFocused && coreCloseHold.ring()}{/* Core 2.3.0 */}
             </button>
           ))}
         </motion.div>
@@ -1006,7 +1023,6 @@ export function Details() {
             {info?.releaseDate && <span>{info.releaseDate}</span>}
           </motion.div>
         )}
-        {!install && <TimeToBeatDetails times={coreHltb} />}{/* Core: HowLongToBeat's breakdown, in Details */}
         {!!info?.features?.length && (
           <motion.div className="details-tags" {...enter(0.34)}>
             {info.features.map((f) => <span key={f}>{featureLabel(f)}</span>)}

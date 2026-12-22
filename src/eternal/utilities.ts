@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
 import type { Game } from "../types";
+import { isSteamNonGame } from "./steamTypes";
 
 export const STEAM_UTILITIES: ReadonlySet<number> = new Set([
   993090,  // Lossless Scaling
@@ -39,10 +40,11 @@ const TOOL_EXES = new Set([
   "wallpaper32.exe", "wallpaper64.exe", "obs64.exe", "soundpad.exe", "virtualdesktop.streamer.exe",
 ]);
 
-/** True for Steam software, launchers and Steam itself. */
+/** True for Steam software, launchers and Steam itself, and (2.3.0) anything Steam's own type says isn't a game. */
 export function isTool(game: Game | null | undefined): boolean {
   if (!game) return false;
   if (isSteamUtility(game)) return true;
+  if (isSteamNonGame(game)) return true; // Core 2.3.0: Steam's own type (Tool, Application, …), steamTypes.ts
   return TOOL_NAMES.test(game.name.trim());
 }
 

@@ -1,0 +1,55 @@
+/* Core 2.3.0, Quick settings (board T22QuickSettings; px at 1080p ÷ 16 = rem): the new tiles on the card, the Bluetooth
+   panel and Start's fifteen value buttons. AMOLED card #131315, value buttons #1d1e22, the accent for focus. */
+
+/* ---- The card's new tiles ---- */
+.core-extra-tile .cc-quick-control > svg { flex: none; }
+.core-pad-levels { display: inline-flex; gap: .625rem; align-items: center; font-variant-numeric: tabular-nums; }
+.core-pad-levels > span { display: inline-flex; align-items: center; gap: .3rem; }
+.core-pad-levels i { position: relative; width: 1.25rem; height: .625rem; border-radius: .15rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .7); }
+.core-pad-levels i b { position: absolute; left: .15rem; top: .15rem; bottom: .15rem; max-width: calc(100% - .3rem); border-radius: 1px; background: #f4f4f1; }
+
+/* ---- The Bluetooth panel: over the Control Center, the extended view's size ---- */
+.core-btp-layer { position: absolute; inset: 0; z-index: 45; display: grid; place-items: center; }
+.core-btp-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .55); backdrop-filter: blur(4px); }
+.core-btp-card { position: relative; width: min(73.75rem, 92vw); height: min(38.75rem, 86vh); padding: 1.375rem 1.625rem 1.25rem; box-sizing: border-box;
+  border-radius: 1.5rem; background: #131315; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6); }
+.core-btp .core-xp-body { display: block; }
+.core-btp-body { display: grid; grid-template-columns: minmax(0, 37.5rem) minmax(0, 1fr); gap: 1.75rem; height: 100%; min-height: 0; }
+.core-btp-left, .core-btp-right { display: flex; flex-direction: column; gap: .625rem; min-width: 0; min-height: 0; }
+.core-btp-tiles { display: grid; grid-template-columns: 16.25rem minmax(0, 1fr); gap: .625rem; flex: none; }
+.core-btp-split { display: flex; justify-content: space-between; margin-top: .375rem; }
+.core-btp-list { display: grid; align-content: start; gap: .375rem; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: .25rem; margin: -.25rem; }
+.core-btp-row { position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto auto; align-items: center; gap: .875rem;
+  height: 3.875rem; padding: 0 .875rem; border-radius: .875rem; background: #1b1b1e; box-sizing: border-box; }
+.core-btp-row.is-found { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
+.core-btp-row.is-focused { box-shadow: var(--ui-focus, 0 0 0 3px #E0314A); background: #26272c; }
+.core-btp-row.is-focused::after { content: ""; position: absolute; left: 50%; bottom: .3rem; translate: -50% 0; width: 2.2rem; height: 2px; border-radius: 999px; background: #fff; }
+.core-btp-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .625rem; background: rgb(244 244 241 / .07); color: rgb(244 244 241 / .55); }
+.core-btp-row.is-on .core-btp-icon { color: #f4f4f1; }
+.core-btp-icon svg { width: 1.3rem; height: 1.3rem; }
+.core-btp-copy { display: grid; gap: .0625rem; min-width: 0; }
+.core-btp-copy strong { font-size: 1.0625rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-btp-copy small { font-size: .84rem; font-weight: 600; color: rgb(244 244 241 / .55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-btp-row.is-on .core-btp-copy small { color: #4fd58b; }
+.core-btp-batt { display: inline-flex; align-items: center; gap: .4375rem; font-size: .875rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.core-btp-row:not(.is-on) .core-btp-batt { opacity: .5; }
+.core-btp-batt i { position: relative; width: 1.5rem; height: .75rem; border-radius: .1875rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .7); }
+.core-btp-batt i b { position: absolute; left: .1875rem; top: .1875rem; bottom: .1875rem; max-width: calc(100% - .375rem); border-radius: 1px; background: #f4f4f1; }
+.core-btp-act { display: inline-flex; align-items: center; height: 1.875rem; padding: 0 .75rem; border-radius: .5625rem; font-size: .875rem; font-weight: 700;
+  white-space: nowrap; background: #f4f4f1; color: #111; }
+.core-btp-row.is-found:not(.is-focused) .core-btp-act { background: rgb(244 244 241 / .12); color: #f4f4f1; }
+.core-btp-lead { margin: 0; font-size: .94rem; font-weight: 600; color: rgb(244 244 241 / .7); }
+.core-btp-code { display: grid; gap: .25rem; padding: 1rem 1.125rem; border-radius: 1rem; background: #1b1b1e; box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); }
+.core-btp-code strong { font-size: 1.0625rem; }
+.core-btp-code small { color: rgb(244 244 241 / .6); font-weight: 600; }
+.core-btp-code output { margin-top: .25rem; font-size: 2.25rem; font-weight: 800; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+
+/* ---- Start on Quick settings: three groups of five value buttons ---- */
+.core-qx-host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.core-qx .core-xp-body { display: block; }
+.core-qx-groups { display: grid; gap: 1.125rem; }
+.core-qx-split { display: flex; justify-content: space-between; }
+.core-qx-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .625rem; margin-top: .5rem; }
+.core-qx-pin { position: absolute; right: .625rem; top: .625rem; display: grid; color: #FF8A9C; }
+.core-qx-pin svg { width: .95rem; height: .95rem; }
+.core-qx-note { margin: .75rem 0 0; }

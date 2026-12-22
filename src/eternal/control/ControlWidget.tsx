@@ -1,44 +1,40 @@
-// The Core Control widget (board M2ControlWidget, Mark II spec › The widget; 2.1.0 board T20Control): one cell like
-// every widget, the controller in use drawn to size beside its player number, battery, profile, what the game sees and
-// what's changed, and a dot for each connected controller. Start's extended view shows the same, larger.
+// The Core Control widget (board M2ControlWidget, Mark II spec › The widget; 2.1.0 board T20Control; 2.3.0 board
+// T22CoreControl): one cell like every widget, the controller in use in its traced drawing beside its player number,
+// battery, profile, what the game sees and what's changed, and a dot for each connected controller.
 // 2.1.0: outside action mode the widget never reads the pads live (that was the "always in testing mode" look); the
 // list of controllers comes from Core Control's slow roster.
-// A enters it. Inside: Left/Right (or LB/RB) move between controllers, Y moves to the next profile (a short toast),
-// hold Y lists every profile, X starts action mode, B leaves. Start and hold A follow the Control Center's rule for every
-// widget (controlCenter/controls.tsx): Start the extended view, hold Start full Core Control, hold A on the card moves widgets.
-// Action mode: every press is caught and lights up on the cutout with what it does; holding it opens its remap list
+// 2.3.0, the one widget rule (his 22 Dec answers): the right stick turns between controllers on the card and inside; A
+// enters, and inside the D-pad does too; X is the widget's options (profiles, next profile, action mode, how a Wii Remote
+// is drawn, Core Control); B leaves. L1/R1 stay the Control Center's pages and Y stays search. Start is the extended view
+// (Extended.tsx, its own view now), hold Start full Core Control, hold A on the card moves widgets.
+// Action mode: every press is caught and lights up on the drawing with what it does; holding it opens its remap list
 // right there, and a pick saves to the current profile at once. Home leaves, and so do 15 seconds without a press.
 // Nothing reaches the game meanwhile (the Control Center is in front). Sticks count only past 60% and triggers past
-// 50%, so drift or a brushed trigger can't take over.
+// 50%, so drift or a brushed trigger can't take over. (Action mode reads every button: the tester, not a menu.)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHints } from "../../components/Hints";
 import { useControllerBatteries } from "../../controllerBatteryState";
 import { errorText, t } from "../../i18n";
 import { useInput } from "../../input";
 import { toast } from "../../store";
-import { chooseProfile, controlProfile, controlProfiles, saveProfile, useControl, watchControl, type LivePad, type Profile } from "./api";
+import { saveProfile, useControl, watchControl, type Profile } from "./api";
 import { bindingLabel, choices, defaultBinding } from "./bindings";
-import { rememberWidgetPad } from "./open";
+import { openControlPage, rememberWidgetPad } from "./open";
 import { activeControls, isCoreOwned, nameOf, padFor } from "./controls";
 import { ControllerDrawing } from "./Drawing";
 import { useLivePads } from "./live";
 import { setWidgetOwnsPad } from "../controlCenter/controls";
+import { useWidgetPager } from "../controlCenter/pager";
+import { batteryOf, padTitle, pickProfile, profileChoices, usePadProfile, usePadVariant } from "./widgetModel";
 import { RemapList, type ListItem } from "./RemapList";
 import "./control.css";
 
 const HOLD_MS = 600;
 const IDLE_MS = 15000;
 
-function batteryText(pad: LivePad | undefined, batteries: ReturnType<typeof useControllerBatteries>) {
-  if (!pad) return null;
-  const item = batteries.find((b) => b.id === pad.id) ?? batteries.find((b) => b.name && pad.name && b.name.toLowerCase() === pad.name.toLowerCase());
-  const battery = item?.battery;
-  if (battery?.kind === "percent") return `${Math.floor(battery.percent)}%`;
-  if (battery?.kind === "charging") return t("Charging");
-  return null;
-}
-
-export function ControlWidgetPreview({ active, priority }: { active: boolean; priority: number }) {
+export function ControlWidgetPreview({ active, priority, leave }: {
+  active: boolean; priority: number; leave?: (action: () => void, restore?: boolean, showMain?: boolean) => void;
+}) {
   const state = useControl((s) => s.state);
   useEffect(() => watchControl(), []);
   const [inside, setInside] = useState(false);
@@ -50,10 +46,10 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
   const def = padFor(pad?.kind);
   const batteries = useControllerBatteries();
   const game = state?.game ?? null;
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profile, setProfile] = usePadProfile(pad, game);
+  const [variant, setVariant] = usePadVariant(pad?.key);
   const [list, setList] = useState<null | { title: string; items: ListItem[]; selected?: string; pick: (value: string) => void }>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const yTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdStart = useRef<{ control: string; at: number } | null>(null);
   const lastPress = useRef(Date.now());
   const quiet = useRef(true);
@@ -68,72 +64,71 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
     setWidgetOwnsPad("control", { inside, busy: action || !!list });
     return () => setWidgetOwnsPad("control", null);
   }, [active, inside, action, list]);
-  useEffect(() => {
-    if (!pad) { setProfile(null); return; }
-    let live = true;
-    controlProfile(game, pad.kind).then((next) => { if (live) setProfile(next); }).catch(() => {});
-    return () => { live = false; };
-  }, [pad?.key, pad?.kind, game]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  const applyProfile = (id: string) => {
+    if (!pad) return;
+    void pickProfile(pad, game, id).then((next) => { setProfile(next); toast(t("Profile: {name}", { name: next.name }), "info"); })
+      .catch((error) => toast(errorText(error), "warn"));
+  };
   const nextProfile = async () => {
     if (!pad) return;
-    try {
-      const all = await controlProfiles(pad.kind);
-      const options = [`default.${pad.kind}`, ...all.filter((item) => item.id.startsWith("custom.") || (game && item.game === game)).map((item) => item.id)];
-      const unique = [...new Set(options)];
-      const at = unique.indexOf(profile?.id ?? "");
-      const next = unique[(at + 1) % unique.length];
-      if (game) await chooseProfile(game, pad.kind, next);
-      const resolved = game ? await controlProfile(game, pad.kind) : all.find((item) => item.id === next) ?? await controlProfile(null, pad.kind);
-      setProfile(resolved);
-      toast(t("Profile: {name}", { name: resolved.name }), "info");
-    } catch (error) { toast(errorText(error), "warn"); }
+    const all = await profileChoices(pad, game);
+    const at = all.findIndex((item) => item.id === profile?.id);
+    const next = all[(at + 1) % Math.max(1, all.length)];
+    if (next) applyProfile(next.id);
   };
   const listProfiles = async () => {
     if (!pad) return;
-    const all = await controlProfiles(pad.kind).catch(() => [] as Profile[]);
-    const items: ListItem[] = [{ value: `default.${pad.kind}`, label: t("Default") },
-      ...all.filter((item) => item.id.startsWith("custom.") || (game && item.game === game)).map((item) => ({ value: item.id, label: item.name }))];
-    setList({ title: t("Profiles"), items, selected: profile?.id, pick: (value) => {
+    const all = await profileChoices(pad, game);
+    setList({ title: t("Profiles"), items: all.map((item) => ({ value: item.id, label: item.name })), selected: profile?.id,
+      pick: (value) => { setList(null); applyProfile(value); } });
+  };
+  const startAction = () => { if (!pad) return; setInside(true); setAction(true); lastPress.current = Date.now(); quiet.current = false; setShown(null); };
+  // X: the widget's options, one list (the rules' X sheet for this widget).
+  const openOptions = () => {
+    if (!pad) return;
+    const items: ListItem[] = [{ value: "profiles", label: t("Profiles…"), detail: profile?.name }, { value: "next", label: t("Next profile") },
+      { value: "action", label: t("Action mode"), detail: t("Try each button") }];
+    for (const alt of def.art?.variants ?? []) items.push({ value: variant === alt.id ? "variant:" : `variant:${alt.id}`,
+      label: variant === alt.id ? t("Draw it as the {name}", { name: t(def.art!.front.label) }) : t("Draw it as the {name}", { name: t(alt.label) }) });
+    if (leave) items.push({ value: "full", label: t("Open Core Control") });
+    setList({ title: t("Options"), items, pick: (value) => {
       setList(null);
-      const apply = game ? chooseProfile(game, pad.kind, value).then(() => controlProfile(game, pad.kind))
-        : Promise.resolve(all.find((item) => item.id === value) ?? profile);
-      void apply.then((next) => { if (next) { setProfile(next); toast(t("Profile: {name}", { name: next.name }), "info"); } }).catch((error) => toast(errorText(error), "warn"));
+      if (value === "profiles") void listProfiles();
+      else if (value === "next") void nextProfile();
+      else if (value === "action") startAction();
+      else if (value.startsWith("variant:")) setVariant(value.slice(8) || null);
+      else if (value === "full") leave?.(() => openControlPage({ pad: pad.key }), false, true);
     } });
   };
+  // meaning: pages (the right stick turns between controllers, on the card and inside)
+  useWidgetPager("control", active && pads.length > 1 && !action && !list, (direction) => {
+    setIndex((at) => (at + direction + pads.length) % pads.length);
+    return true;
+  });
 
   // ——— Inside the widget ———
-  useInput((act, repeat, phase) => {
+  useInput((act, repeat) => {
     if (list) return false;
     if (action) {
-      // Action mode catches every press; Home leaves it.
+      // Action mode catches every press (the tester, not a menu); Home leaves it.
       if (act === "home") { setAction(false); return "silent"; }
       return "silent";
     }
+    // meaning: options (on the card and inside)
+    if (act === "x") { if (!repeat) openOptions(); return pad ? undefined : "edge"; }
     if (!inside) {
       if (act === "a" && !repeat) { setInside(true); return; }
       return false;
     }
-    if (act === "home" || act === "menu") return false; // Start: the extended view and full page, as on every widget
     if (act === "b") { setInside(false); return; }
-    if (act === "left" || act === "right" || act === "lb" || act === "rb") {
+    if (act === "left" || act === "right") {
       if (pads.length < 2) return "edge";
-      setIndex((at) => (at + (act === "left" || act === "lb" ? -1 : 1) + pads.length) % pads.length); return;
+      setIndex((at) => (at + (act === "left" ? -1 : 1) + pads.length) % pads.length); return;
     }
-    if (act === "y") {
-      if (phase === "release") {
-        if (yTimer.current) { clearTimeout(yTimer.current); yTimer.current = null; void nextProfile(); }
-        return;
-      }
-      if (repeat) return "silent";
-      if (!phase) { void nextProfile(); return; }
-      yTimer.current = setTimeout(() => { yTimer.current = null; void listProfiles(); }, HOLD_MS);
-      return;
-    }
-    if (act === "x") { if (!pad) return "edge"; setAction(true); lastPress.current = Date.now(); quiet.current = false; setShown(null); return; }
-    return "silent";
+    if (act === "a" || act === "up" || act === "down") return act === "a" ? "silent" : "edge";
+    return false; // L1/R1, Y, Start, Home, the sticks: the Control Center's, as on every widget
   }, priority, active);
-  useHints(action ? [["home", "Leave action mode"]] : inside ? [["dpadx", "Controller"], ["y", "Next profile"], ["menu", "Expand"], ["x", "Action mode"], ["b", "Leave"]] : [],
+  useHints(action ? [["home", "Leave action mode"]] : inside ? [["dpadx", "Controller"], ["x", "Options"], ["menu", "Expand"], ["b", "Leave"]] : [],
     priority, active && (inside || action) && !list);
 
   // ——— Action mode: read the pad itself ———
@@ -185,7 +180,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
   };
 
   if (!state?.pads.length && !pads.length) return <div className="cc-widget-state core-ctl-widget-empty"><p>{t("No controller yet")}</p><span>{t("Switch one on and it shows up here.")}</span></div>;
-  const battery = batteryText(pad, batteries);
+  const battery = batteryOf(pad, batteries).text;
   const changed = profile ? Object.entries(profile.bindings).filter(([control, binding]) => !isCoreOwned(control) && binding !== defaultBinding(control)) : [];
   const changes = !profile ? "" : changed.length === 0 ? t("Every button as it comes")
     : changed.length === 1 ? t("{control} sends {binding}", { control: nameOf(def, changed[0][0]), binding: bindingLabel(changed[0][1]) })
@@ -196,7 +191,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
   return <div className={`core-ctl-widget${inside ? " is-inside" : ""}${action ? " is-action" : ""}`}>
     <div className="core-ctl-widget-body">
       <div className="core-ctl-widget-art">
-        {pad && <ControllerDrawing pad={def} view={view} lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={300} />}
+        {pad && <ControllerDrawing pad={def} view={view} variant={variant} lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={300} height={190} />}
       </div>
       <div className="core-ctl-widget-info">
         {action ? (shown && !list ? <div className="core-ctl-widget-callout">
@@ -207,7 +202,7 @@ export function ControlWidgetPreview({ active, priority }: { active: boolean; pr
           : <>
             <div className="core-ctl-widget-head">
               {pad?.player ? <span className="core-ctl-badge">P{pad.player}</span> : null}
-              <span className="core-ctl-widget-name">{pad ? (def.kind === "generic" ? pad.name || t(def.label) : t(def.label)) : ""}</span>
+              <span className="core-ctl-widget-name">{padTitle(def, pad)}</span>
               {battery && <span className="core-ctl-battery">{battery}</span>}
             </div>
             <div className="core-ctl-sec">{t("Profile")}</div>

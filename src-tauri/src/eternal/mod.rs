@@ -110,6 +110,17 @@ pub mod screen_probe; // Core 2.1.0: what covers the bottom left after a restart
 pub mod exclusives; // Core 2.1.0: the store's Exclusives tab
 // Core 2.1.0: Quick Resume and enhanced sleep (suspend, resume, the refusal rules, room before a launch).
 pub mod resume;
+pub mod window_lookup;
+pub mod steam_silent; // Core 2.2.0: Steam stays in the tray unless the player asks for it
+pub mod bluetooth; // Core 2.2.0: the Bluetooth tile in Quick settings (Windows' own radio switch)
+pub mod bluetooth_devices; // Core 2.3.0: the Bluetooth panel (paired devices, battery, connect and disconnect)
+pub mod quick_tiles; // Core 2.3.0: Quick settings' Game Mode, Auto HDR, variable refresh and network tiles
+pub mod power_guard; // Core 2.2.0: a warning before a restart or shutdown with a suspended game
+pub mod app_close; // Core 2.3.0: Apps page, hold A on Close forces an app closed
+pub mod shortcuts; // Core 2.3.0: View + a button over a game (the controls map's shortcuts)
+pub mod steam_remote; // Core 2.3.0: Steam downloads through Steam's Remote Downloads (Scarlett's way)
+pub mod steam_web_read; // Core 2.3.0: two fixed Steam web pages read with Core's Steam sign-in
+pub mod steam_types; // Core 2.3.0: Steam's own type per app (Game, Tool, Application) so tools stay out of Quick Resume
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -408,14 +419,14 @@ async fn desktop_restore(app: AppHandle) -> Result<bool, String> {
 
 /// The Retro Games Club's picks, from its free API (read every 15 minutes at most, kept on disk).
 #[tauri::command]
-async fn club_feed(force: Option<bool>) -> club::Feed {
-    club::feed(force.unwrap_or(false)).await
+async fn club_feed(app: AppHandle, force: Option<bool>) -> club::Feed {
+    club::feed_now(&app, force.unwrap_or(false)).await
 }
 
 /// The club's public pages (leaderboard, Hall of Fame, reviews, nominations, the member's own page), hourly at most.
 #[tauri::command]
-async fn club_site(name: Option<String>, force: Option<bool>) -> club::Site {
-    club::site(name, force.unwrap_or(false)).await
+async fn club_site(app: AppHandle, name: Option<String>, force: Option<bool>) -> club::Site {
+    club::site_now(&app, name, force.unwrap_or(false)).await
 }
 
 // Core 1.2.0, devices: the Wii Remote on a DolphinBar, Steam's switches, Lossless Scaling, the Radeon driver.
@@ -493,6 +504,10 @@ async fn animation_hold() -> Option<hold::InFront> {
 async fn steam_install_background(app: AppHandle, id: String, name: String) -> steam_install::Outcome {
     steam_install::install(&app, &id, &name.chars().take(120).collect::<String>()).await
 }
+
+/// Core 2.2.0: A on "Steam needs you": Steam comes forward for this press only ("shown", "opened", "failed").
+#[tauri::command]
+fn steam_install_open(id: String) -> &'static str { steam_install::open_for_player(&id) }
 
 /// Core 2.0.0: a Steam download started in its own task; answers at once (accepted, off or failed) and reports each
 /// step as `core-steam-install` (eternal/steam_install.rs).
@@ -639,9 +654,9 @@ async fn guide_read(id: String) -> Result<guides::GuideText, String> { guides::r
 
 /// A game's DLC: every one Steam's store lists, with what the player owns and has on from Steam itself.
 #[tauri::command]
-async fn steam_dlc_list(appid: u32, country: Option<String>) -> Result<steam_dlc::DlcList, String> {
+async fn steam_dlc_list(app: AppHandle, appid: u32, country: Option<String>) -> Result<steam_dlc::DlcList, String> {
     if appid == 0 { return Err("Not a Steam game".into()); }
-    steam_dlc::list(appid, country.as_deref().unwrap_or("US")).await
+    steam_dlc::list(&app, appid, country.as_deref().unwrap_or("US")).await
 }
 
 /// Turns an owned DLC on or off through Steam ("ok", "dialog", "off", "unreachable").
@@ -653,12 +668,9 @@ async fn steam_dlc_switch(appid: u32, dlc: u32, enabled: bool) -> &'static str {
 
 /// Cancel on a downloading Steam game: out of Steam's queue, and Core stops following it.
 #[tauri::command]
-async fn steam_download_cancel(id: String) -> &'static str {
-    let Some(appid) = id.strip_prefix("steam:").and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 0) else { return "unreachable" };
-    let state = steam_dlc::dequeue(appid).await;
-    if state == "ok" { crate::steam_install::detach(&id); }
-    crate::log::info(&format!("[core] steam cancel {id}: {state}"));
-    state
+async fn steam_download_cancel(app: AppHandle, id: String) -> &'static str {
+    // Core 2.3.0: only a download Core started for a game that wasn't installed is removed; the rest leave the queue.
+    steam_install::cancel(&app, &id).await
 }
 
 /// Game settings › Controller layout: Steam Input's layout screen for the game.
@@ -926,6 +938,34 @@ async fn ha_entity_state(address: String, entity: String) -> Result<ha_control::
     ha_control::entity_state(&address, &entity).await
 }
 
+/// Core 2.2.0: hold Y asks Jarvis at home (Home Assistant's conversation API, naming the Jarvis agent).
+#[tauri::command]
+async fn ha_ask(address: String, words: String, context: Option<String>, agent: Option<String>, conversation: Option<String>) -> Result<home_assistant::Reply, String> {
+    home_assistant::ask(&address, &words, context.as_deref(), agent.as_deref(), conversation.as_deref()).await
+}
+
+/// Core 2.2.0: the assistants Home Assistant has, to find Jarvis.
+#[tauri::command]
+async fn ha_assistants(address: String) -> Result<home_assistant::Assistants, String> { home_assistant::assistants(&address).await }
+
+/// Core 2.3.0: Jarvis says home's answer in home's own voice (Home Assistant's text-to-speech); None when home has none.
+#[tauri::command]
+async fn ha_speak(address: String, text: String, agent: Option<String>) -> Result<Option<home_assistant::Spoken>, String> {
+    home_assistant::speak(&address, &text, agent.as_deref()).await
+}
+
+/// Core 2.2.0: Core is about to restart or shut the PC down itself, after asking: its own shutdown isn't held back.
+#[tauri::command]
+fn power_guard_allow(app: AppHandle) { power_guard::allow(&app); }
+
+/// Core 2.3.0: the shortcut table from Settings › Controllers › Shortcuts; Rust keeps the ones that work over games.
+#[tauri::command]
+fn shortcuts_in_games(list: Vec<shortcuts::Entry>) { shortcuts::set_table(&list); }
+
+/// Core 2.3.0: the Mute all sound shortcut.
+#[tauri::command]
+async fn shortcut_mute() -> Result<(), String> { tauri::async_runtime::spawn_blocking(shortcuts::mute).await.map_err(|e| e.to_string())? }
+
 // Core 1.4.0, media: the capture button, the Media page, picture in picture, voice in Search.
 
 /// The capture button on or off, where captures go (None: Videos › Captures) and the running game's name.
@@ -985,7 +1025,8 @@ async fn capture_recycle(app: AppHandle, path: String) -> Result<(), String> {
 /// Opens or moves the picture-in-picture window (an async command: it waits for the main thread). 2.0.0: `aspect`
 /// shapes it to the video's picture, `glide` (ms) moves an open window there smoothly.
 #[tauri::command]
-async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect: Option<f64>, glide: Option<u32>) -> Result<(), String> {
+async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect: Option<f64>, glide: Option<u32>, warp: Option<bool>) -> Result<(), String> {
+    if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: whether Warp's middle holds the video
     tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0))).await.map_err(|error| error.to_string())?
 }
 
@@ -1002,8 +1043,9 @@ fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
 
 /// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
 #[tauri::command]
-fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32) -> Result<(), String> {
+fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32, warp: Option<bool>) -> Result<(), String> {
     if label != "main" && label != "control-center" { return Err("Not a Core window".into()); }
+    if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: a launch is on while Warp's middle holds the video
     pip::dock(&app, &label, rect, view, ms)
 }
 
@@ -1048,8 +1090,7 @@ fn warp_launcher_hide() { warp_launchers::hide(); }
 /// window, front to back; the page logs its own side (src/eternal/shell/whiteBox.ts).
 #[tauri::command]
 async fn screen_probe(app: AppHandle, reason: String) -> Vec<screen_probe::Seen> {
-    use tauri::Manager;
-    let main = app.get_webview_window("main").and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize).unwrap_or(0);
+    let main = window_lookup::main_window(&app).and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize).unwrap_or(0);
     let reason: String = reason.chars().filter(|c| !c.is_control()).take(60).collect();
     let seen = tauri::async_runtime::spawn_blocking(move || screen_probe::windows_over(main)).await.unwrap_or_default();
     screen_probe::log(&reason, &seen);
@@ -1129,15 +1170,29 @@ pub fn init() -> TauriPlugin<Wry> {
             desktop_show, desktop_restore,
             screen_probe,
             warp_launcher_hide,
-            ytm_page::ytm_home, ytm_page::ytm_song_info, ytm_page::ytm_lyrics, ytm_page::ytm_rate, ytm_page::ytm_save,
+            ytm_page::ytm_home, ytm_page::ytm_song_info, ytm_page::ytm_lyrics, ytm_page::ytm_rate, ytm_page::ytm_save, ytm_page::ytm_explore,
+            warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
             store_exclusives, store_not_on_steam, store_open_exclusive,
             resume::resume_state, resume::resume_check, resume::resume_suspend, resume::resume_resume, resume::resume_release, resume::resume_force_close,
-            pip_dock, pip_big])
+            pip_dock, pip_big,
+            steam_install_open,
+            bluetooth::bluetooth_state, bluetooth::bluetooth_set,
+            ha_ask, ha_assistants, power_guard_allow,
+            shortcuts_in_games, shortcut_mute,
+            steam_types::steam_app_types,
+            ha_speak,
+            bluetooth_devices::bluetooth_devices, bluetooth_devices::bluetooth_audio_connect,
+            quick_tiles::quick_extras, quick_tiles::quick_extra_set, quick_tiles::quick_network,
+            app_close::app_force_close,
+            shortcuts_in_games, shortcut_mute])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
             control::init(app); // Core 2.0.0: Core Control clears what a previous run hid, keeps Steam's Xbox support off
             resume::init(app); // Core 2.1.0: Quick Resume picks up games still suspended from before Core restarted
+            steam_silent::start(app); // Core 2.2.0: Steam's windows stay hidden unless the player asks for Steam
+            club::warm_up(app); // Core 2.2.0: the club's data is read a minute after Core starts
+            power_guard::init(app); // Core 2.2.0: Windows' own shutdown screen names a suspended game
             Ok(())
         })
         .build()

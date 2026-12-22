@@ -10,6 +10,11 @@
 //! Everything read is kept in Core's data folder (%LOCALAPPDATA%\Core\Club) and served from there when
 //! the club can't be reached. A page that stops parsing keeps its last good copy and is listed in
 //! `unread`, so the screen can say so calmly.
+//!
+//! Core 2.2.0 (2.1.0 tour: the Club was slow the first time): what's kept on this PC is shown straight away and the
+//! club is read behind it (`core-club` carries the fresh copy to the screen); the club is read once a minute after
+//! Core starts, so the first visit has something to show; the API's small files are read one after another with no
+//! pause (the pages keep theirs).
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -32,6 +37,8 @@ const MEMBER_RETRY: u64 = 10 * 60;
 /// After a failed read, wait this long before trying again.
 const RETRY_AFTER: u64 = 2 * 60;
 const PAGE_GAP: Duration = Duration::from_millis(1500);
+/// Core 2.2.0: the club is read this long after Core starts, so the first visit has something to show.
+const WARM_UP_AFTER: Duration = Duration::from_secs(60);
 const LIMIT: usize = 6 * 1024 * 1024;
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
@@ -122,14 +129,12 @@ pub async fn feed(force: bool) -> Feed {
                 cache.current = current;
                 cache.current_at = time;
                 cache.failed = false;
+                // 2.2.0: small files, one after another with no pause (the API's own pace is kept by the ages above).
                 if time.saturating_sub(cache.schedule_at) >= SCHEDULE_EVERY {
-                    tokio::time::sleep(PAGE_GAP).await;
                     if let Ok(schedule) = fetch_json("schedule.json").await { cache.schedule = schedule; cache.schedule_at = time; }
-                    tokio::time::sleep(PAGE_GAP).await;
                     if let Ok(index) = fetch_json("index.json").await { cache.index = index; }
                 }
                 if time.saturating_sub(cache.games_at) >= GAMES_EVERY {
-                    tokio::time::sleep(PAGE_GAP).await;
                     if let Ok(games) = fetch_json("games.json").await { cache.games = games; cache.games_at = time; }
                 }
             }
@@ -140,6 +145,10 @@ pub async fn feed(force: bool) -> Feed {
         }
         keep("api.json", &cache);
     }
+    feed_of(&cache)
+}
+
+fn feed_of(cache: &ApiCache) -> Feed {
     Feed {
         fetched_at: (cache.current_at > 0).then_some(cache.current_at),
         offline: cache.failed,
@@ -148,6 +157,91 @@ pub async fn feed(force: bool) -> Feed {
         games: club_api::games(&cache.games),
         links: club_api::index_info(&[&cache.index, &cache.current]),
     }
+}
+
+/// Whether a read of the API is due (the same ages `feed` keeps).
+fn feed_due(cache: &ApiCache, force: bool) -> bool {
+    let time = now();
+    let age = time.saturating_sub(cache.current_at);
+    let due = cache.current_at == 0 || age >= CURRENT_EVERY || force && age >= FORCED_AFTER;
+    due && time.saturating_sub(cache.tried_at) >= RETRY_AFTER
+}
+
+/// Whether a read of the pages is due (the same ages `site` keeps), or the member's name changed.
+fn site_due(cache: &SiteCache, name: &str, force: bool) -> bool {
+    let time = now();
+    let age = time.saturating_sub(cache.site.fetched_at.unwrap_or(0));
+    let due = cache.site.fetched_at.is_none() || age >= PAGES_EVERY || force && age >= PAGES_EVERY / 6;
+    (due && time.saturating_sub(cache.tried_at) >= RETRY_AFTER) || cache.member_name != name
+        || (!name.is_empty() && time.saturating_sub(cache.member_at) >= PAGES_EVERY && time.saturating_sub(cache.member_tried) >= MEMBER_RETRY)
+}
+
+/// One refresh of each kind at a time; a second ask while one runs is the same refresh.
+static FEED_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SITE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The fresh copy for the screen, as `core-club` (`{ feed }`, or `{ site, name }` with the club name it was read for).
+fn tell(app: &tauri::AppHandle, value: serde_json::Value) {
+    use tauri::Emitter;
+    let _ = app.emit("core-club", value);
+}
+
+fn refresh_feed_behind(app: &tauri::AppHandle, force: bool) {
+    use std::sync::atomic::Ordering;
+    if FEED_BUSY.swap(true, Ordering::AcqRel) { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let feed = feed(force).await;
+        FEED_BUSY.store(false, Ordering::Release);
+        tell(&app, serde_json::json!({ "feed": feed }));
+    });
+}
+
+fn refresh_site_behind(app: &tauri::AppHandle, name: Option<String>, force: bool) {
+    use std::sync::atomic::Ordering;
+    if SITE_BUSY.swap(true, Ordering::AcqRel) { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let asked = name.as_deref().map(str::trim).unwrap_or_default().to_owned();
+        let site = site(name, force).await;
+        SITE_BUSY.store(false, Ordering::Release);
+        tell(&app, serde_json::json!({ "site": site, "name": asked }));
+    });
+}
+
+/// Core 2.2.0: the picks as kept on this PC, at once; the club is read behind them when a read is due. Only the very
+/// first time, with nothing kept, does the screen wait for the club.
+pub async fn feed_now(app: &tauri::AppHandle, force: bool) -> Feed {
+    let cache: ApiCache = load("api.json");
+    if cache.current_at == 0 && !FEED_BUSY.load(std::sync::atomic::Ordering::Acquire) { return feed(force).await; }
+    if feed_due(&cache, force) { refresh_feed_behind(app, force); }
+    feed_of(&cache)
+}
+
+/// Core 2.2.0: the pages as kept on this PC, at once (without a member page that belongs to another name); the club
+/// is read behind them when a read is due.
+pub async fn site_now(app: &tauri::AppHandle, name: Option<String>, force: bool) -> Site {
+    let cache: SiteCache = load("site.json");
+    let wanted = name.as_deref().map(|n| n.trim().chars().take(64).collect::<String>()).unwrap_or_default();
+    if cache.site.fetched_at.is_none() && !SITE_BUSY.load(std::sync::atomic::Ordering::Acquire) { return site(name, force).await; }
+    if site_due(&cache, &wanted, force) { refresh_site_behind(app, name, force); }
+    let mut shown = cache.site;
+    if cache.member_name != wanted { shown.member = None; }
+    shown
+}
+
+/// Core 2.2.0: a minute after Core starts, the club is read once (the picks, and the pages for the club name kept
+/// from last time), so the Club opens on fresh data.
+pub fn warm_up(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(WARM_UP_AFTER).await;
+        let cache: ApiCache = load("api.json");
+        if feed_due(&cache, false) { refresh_feed_behind(&app, false); }
+        let pages: SiteCache = load("site.json");
+        let name = pages.member_name.clone();
+        if site_due(&pages, &name, false) { refresh_site_behind(&app, (!name.is_empty()).then_some(name), false); }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -233,7 +327,6 @@ pub async fn site(name: Option<String>, force: bool) -> Site {
                 // No robots.txt (or none readable) means nothing is asked of apps.
                 Err(_) => { cache.disallowed.clear(); cache.robots_at = time; }
             }
-            tokio::time::sleep(PAGE_GAP).await;
         }
         let mut read_any = false;
         match page(&cache.disallowed, "/").await {

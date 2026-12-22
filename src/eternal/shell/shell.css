@@ -1,7 +1,9 @@
 /* Core's shell styles that aren't the orb's (core-orb.css) or the Activities panel's (core-activities.css). */
 
 /* Orbit: Settings › General › Show tab names off leaves the focused tab as an icon, without its name. */
-:root.core-tab-names-off .section-navigation > .tab > .btn-label { display: none; }
+/* 2.2.0: folded away rather than removed, so the name folds on the Library's curve instead of vanishing (orbit.css). */
+:root.core-tab-names-off .section-navigation > .tab > .btn-label { grid-template-columns: minmax(0, 0fr); opacity: 0; }
+:root.core-tab-names-off .section-navigation > .tab > .btn-label > span { margin-inline: 0; }
 
 /* Aster mode (Settings › General): Aster's own look comes back. Its point of light is yellow again, and
    Core's short white line under the focused item steps aside (theme.css draws it from this variable). */
@@ -79,22 +81,5 @@
   pointer-events: none;
 }
 
-/* 2.0.0 (the 1.4.0 tour, board T15Library): the Library's and Emulation's tabs follow the same Show tab names setting as
-   Orbit. Off, every tab that has an icon shows only its icon, except the one you're on; moving with L1/R1, the tab you land
-   on opens out (FilterRibbon's own movement carries the change). On, every tab keeps its name, as before. */
-/* 2.1.0 (2.0.0 tour: "missing the animation… exactly the same on Core library and emulation", board T20Library): the name
-   you leave folds away while the one you land on opens out, together, in 300 ms on Core's ease-out. The names live on
-   max-width and opacity (display: none could not move); the gap beside the icon folds with them. FilterRibbon's own
-   movement measures the row as the change begins, so it leaves this to the transition. Every Emulation tab has an icon
-   (eternal/library.ts), so both rows behave alike. */
-:root:not(.core-aster-mode) .app:is(.view-library, .view-emulation) .section-ribbon-outlet .filter-rail button.filter[data-core-icon] > [data-section-label]:not(.filter-label-hidden) {
-  max-width: 14em; opacity: 1; white-space: nowrap;
-  transition: max-width .3s cubic-bezier(.16, 1, .3, 1), opacity .24s cubic-bezier(.16, 1, .3, 1), margin-inline-start .3s cubic-bezier(.16, 1, .3, 1),
-    --section-label-edge-opacity .14s var(--ui-ease-out);
-}
-:root.core-tab-names-off:not(.core-aster-mode) .app:is(.view-library, .view-emulation) .section-ribbon-outlet .filter-rail button.filter[data-core-icon]:not(.is-active) > [data-section-label] {
-  max-width: 0; opacity: 0; margin-inline-start: -.6rem;
-}
-@media (prefers-reduced-motion: reduce) {
-  :root:not(.core-aster-mode) .app:is(.view-library, .view-emulation) .section-ribbon-outlet .filter-rail button.filter[data-core-icon] > [data-section-label] { transition: none; }
-}
+/* The Library's and Emulation's tabs: 2.0.0 folded the names with Show tab names off, 2.1.0 on max-width. Since 2.3.0 (board
+   T22Library) the bar is Orbit's own motion, one gliding pill and names only on the tab you're on: libraryBar.css. */

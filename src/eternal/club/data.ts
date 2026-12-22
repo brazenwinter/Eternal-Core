@@ -2,7 +2,7 @@
 // club's free API and its public pages, plus what Core works out from it: which picks are in Vonn's library
 // (Emulation, RomM), his place and crowns from his club name, and the club's dates in his own clock.
 import { create } from "zustand";
-import { api } from "../../api";
+import { api, isTauri } from "../../api";
 import { locale, t } from "../../i18n";
 import { launchFromDetails, openGameDetails, toast, useStore } from "../../store";
 import type { Game } from "../../types";
@@ -79,9 +79,26 @@ export const useClub = create<{ feed: Feed | null; site: Site | null; loading: b
 let feedAsked = 0;
 let siteAsked = 0;
 let siteName = "";
+let listening = false;
+
+/** 2.2.0: Rust answers at once with what it keeps and reads the club behind it; the fresh copy arrives here. */
+function listenForFresh() {
+  if (listening || !isTauri) return;
+  listening = true;
+  void import("@tauri-apps/api/event").then(({ listen }) => listen<{ feed?: Feed; site?: Site; name?: string }>("core-club", ({ payload }) => {
+    if (payload.feed) useClub.setState({ feed: payload.feed });
+    if (!payload.site) return;
+    // Read for another club name than the one in Settings now: the pages stand, the member page waits for the next ask.
+    const current = eternalSettings().clubName.trim();
+    if ((payload.name ?? "") !== current) { siteAsked = 0; useClub.setState({ site: { ...payload.site, member: null } }); }
+    else useClub.setState({ site: payload.site });
+  })).catch((error) => { listening = false; console.warn("[core] club updates", error); });
+}
+
 /** Asks Rust for the club's data. Rust itself keeps the club's pace (API every 15 minutes, pages hourly);
  *  this only keeps the screen from asking it more than once a minute. */
 export async function refreshClub(force = false) {
+  listenForFresh();
   const now = Date.now();
   const name = eternalSettings().clubName.trim();
   const asks: Promise<unknown>[] = [];

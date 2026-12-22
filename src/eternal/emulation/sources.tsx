@@ -284,7 +284,7 @@ export function SourceDownloadCard({ entry, onClose }: { entry: SourceEntry; onC
     ...(job && !["done", "error", "canceled"].includes(job.state) ? [
       { id: "background", label: t("Continue in background"), detail: t("Activities keeps its bar"), run: onClose },
       { id: "cancel", label: t("Cancel"), run: () => void core("sources_cancel", { id }).catch(() => {}) },
-    ] : [{ id: "close", label: t("Close"), run: onClose }]),
+    ] : []), // Aster draws no Close control: B closes the finished download, as everywhere else
   ];
   return <SettingsPopup label={entry.name} heading={entry.name} rows={rows} listKey={id ? "job" : "start"}
     initialId={id ? "background" : "download"} onClose={onClose}

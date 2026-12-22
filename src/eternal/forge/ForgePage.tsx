@@ -1,7 +1,13 @@
 // Forge on one game (boards M2ForgeMods and M2ForgeRom): tabs Installed, Browse, Load order, Updates and Saves
 // (a ROM: Installed, Browse, Saves), LB and RB to change tab, B back to the game. The Installed tab lists the mods
 // in clash order with a side card for the focused one: its clashes, the winner of each file, and X to make the
-// other mod win the focused file. Y opens profiles, ☰ the mod's options. Opens over the game page.
+// other mod win the focused file. Opens over the game page.
+// Core 2.3.0 (2.2.0 tour: "Forge: X opens tab filters, inconsistent with the rest", the 22 Dec control rules): Browse's
+// sources are a row of tabs under Forge's own, moved with L2/R2; X opens the focused row's Options from the right (the
+// mod's on/off, update, load order, page and Remove; Swap winner on a clash; Stop on a download; Patched or original on a
+// ROM; a plugin's on/off), Start opens Forge's menu (Profiles, the Nexus Mods key, from your phone, check for updates,
+// copy saves now), Y searches (Browse: the mod sites), and in Load order hold A picks a mod or plugin up, the D-pad
+// moves it, A puts it down and B puts it back.
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
@@ -14,6 +20,9 @@ import { api } from "../../api";
 import { useScrollFocus } from "../../hooks";
 import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
+import { FilterRibbon } from "../../components/FilterRibbon";
+import { useMeanings } from "../controls/useMeanings";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { toast, useStore } from "../../store";
 import type { Game } from "../../types";
 import { CoreStarfield } from "../Starfield";
@@ -84,6 +93,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const [nexus, setNexus] = useState<NexusStatus | null>(null);
   const [requirements, setRequirements] = useState<{ listing: Listing; needs: [number, string][] } | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<"item" | "page" | null>(null);
   const allJobs = useForgeJobs((state) => state.jobs);
   const jobs = useMemo(() => allJobs.filter((job) => job.gameId === game.id && !["done", "error", "canceled"].includes(job.state)), [allJobs, game.id]);
   const rom = view?.kind === "rom";
@@ -243,133 +253,131 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   useScrollFocus(clashRef, `${focusedMod?.id}:${side}`);
   useScrollFocus(gridRef, `${tab}:${at}:${count}`);
 
-  useInput((action) => {
-    if (action === "b") {
-      if (picked !== null) { setPicked(null); setOrder(null); setPlugins(null); return; }
-      if (side !== null) { setSide(null); return; }
-      return close();
-    }
-    if (action === "lb" || action === "rb") {
-      const index = tabs.indexOf(tab) + (action === "lb" ? -1 : 1);
-      if (index < 0 || index >= tabs.length) return "edge";
-      return setTab(tabs[index]);
-    }
-    if (action === "home" || action === "view") return false;
+  const sourceStep = (direction: number) => {
+    const index = SOURCES.findIndex(([id]) => id === source) + direction;
+    if (index < 0 || index >= SOURCES.length) return "edge" as const;
+    const next = SOURCES[index][0];
+    setSource(next); setFocus(0); void runBrowse(query, next);
+  };
+  const flipRom = () => {
+    if (!view || !ref) return;
+    const next = view.romChoice === "original" ? "patched" : "original";
+    void forge.romChoice(ref, next).then(() => { toast(next === "patched" ? t("Play patched") : t("Play original"), "good"); void reload(); void refreshOverview(); }, fail);
+  };
+  const togglePlugin = () => {
+    if (!view?.bethesda || !ref || picked !== null) return;
+    const base = plugins ?? view.plugins;
+    void act(forge.plugins(ref, base.map((plugin, index) => index === at ? { ...plugin, on: !plugin.on } : plugin), false));
+  };
+  const select = () => {
     // Forge couldn't open this game: A tries again.
-    if (!view && error && tab !== "browse") { if (action === "a") { setError(""); void reload(); return; } if (action !== "up" && action !== "down") return "silent"; }
-    // The side card's clash rows (Installed).
+    if (!view && error && tab !== "browse") { setError(""); void reload(); return; }
+    if (side !== null) return swapWinner();
+    if (tab === "browse") {
+      const keyCard = nexus?.key ? -1 : 0;
+      const phoneCard = nexus?.key ? 0 : 1;
+      if (at === keyCard) return setPopup("key");
+      if (at === phoneCard) return setPopup("phone");
+      const listing = listings[at - phoneCard - 1];
+      if (listing) void install(listing);
+      return;
+    }
+    if (tab === "installed") {
+      if (focusedRow?.kind === "mod") return toggleMod(focusedRow.mod);
+      if (focusedRow?.kind === "framework" && ref) {
+        void forge.installFramework(ref, focusedRow.id).then(() => { toast(t("{name} is on its way.", { name: focusedRow.name }), "info"); watchJobs(); }, fail);
+        return;
+      }
+      if (focusedRow?.kind === "job") {
+        if (focusedRow.job.state === "nexus-page") { void forge.nexusOpen(focusedRow.job.id).catch(fail); return; }
+        if (focusedRow.job.state === "choosing" && focusedRow.job.installer) return setPopup({ fomod: focusedRow.job });
+        return "silent" as const;
+      }
+      if (focusedRow?.kind === "emulator") return setPopup("emulator");
+      return "silent" as const;
+    }
+    if (tab === "order") {
+      if (picked !== null) return drop();
+      if (view?.bethesda) return togglePlugin();
+      const entry = mods.find((m) => m.id === orderList[at]);
+      return entry ? toggleMod(entry) : "silent" as const;
+    }
+    if (tab === "updates") {
+      if (updatable[at] && ref) {
+        void forge.update(ref, updatable[at].id).then(() => { toast(t("Updating {name}. The old version stays until a clean session.", { name: updatable[at].name }), "info"); watchJobs(); }, fail);
+      }
+      return;
+    }
+    const copy = view?.saves[at];
+    if (copy) { setRestoreId(copy.id); setPopup("restore"); }
+  };
+  const back = () => {
+    if (picked !== null) { setPicked(null); setOrder(null); setPlugins(null); return; }
+    if (side !== null) { setSide(null); return; }
+    return close();
+  };
+
+  const inputOn = active && !busy && !sheet;
+  // Everything the page doesn't use stops here (the game page is under it); registered first, so it answers last.
+  useInput((action) => (action === "home" || action === "view" ? false : "silent"), PRIORITY, inputOn);
+  // Moving: the D-pad and the left stick.
+  useInput((action) => {
+    if (!view && error && tab !== "browse") return false;
     if (side !== null) {
       if (action === "up") return side > 0 ? setSide(side - 1) : "edge";
       if (action === "down") return side < modClashes.length - 1 ? setSide(side + 1) : "edge";
       if (action === "left") return setSide(null);
-      if (action === "x") return swapWinner();
-      return "silent";
+      return false;
     }
     if (tab === "browse") {
       if (action === "up" || action === "down" || action === "left" || action === "right") {
         const next = gridMove(at, count, COLS, action);
         return next === "edge" ? "edge" : setFocus(next);
       }
-      if (action === "y") return setPopup({ prompt: "search" });
-      if (action === "x") {
-        const index = SOURCES.findIndex(([id]) => id === source);
-        const next = SOURCES[(index + 1) % SOURCES.length][0];
-        setSource(next); setFocus(0); void runBrowse(query, next); return;
-      }
-      if (action === "a") {
-        const keyCard = nexus?.key ? -1 : 0;
-        const phoneCard = nexus?.key ? 0 : 1;
-        if (at === keyCard) return setPopup("key");
-        if (at === phoneCard) return setPopup("phone");
-        const listing = listings[at - phoneCard - 1];
-        if (listing) void install(listing);
-        return;
-      }
-      if (action === "menu") return setPopup("key");
-      return "silent";
+      return false;
     }
     if (action === "up" || action === "down") {
       if (picked !== null) return movePicked(action === "up" ? -1 : 1);
       const next = listMove(at, count, action);
       return next === "edge" ? "edge" : setFocus(next);
     }
-    if (tab === "installed") {
-      if (action === "right" && focusedMod && modClashes.length) return setSide(0);
-      if (action === "y") return rom ? "silent" : setPopup("profiles");
-      if (action === "x" && focusedRow?.kind === "job") { void forge.cancel(focusedRow.job.id).then(() => toast(t("Stopped."), "info")); return; }
-      if (action === "x" && rom && view?.romPatched && ref) {
-        const next = view.romChoice === "original" ? "patched" : "original";
-        void forge.romChoice(ref, next).then(() => { toast(next === "patched" ? t("Play patched") : t("Play original"), "good"); void reload(); void refreshOverview(); }, fail);
-        return;
-      }
-      if (action === "menu" && focusedMod) return setPopup("options");
-      if (action === "a") {
-        if (focusedRow?.kind === "mod") return toggleMod(focusedRow.mod);
-        if (focusedRow?.kind === "framework" && ref) {
-          void forge.installFramework(ref, focusedRow.id).then(() => { toast(t("{name} is on its way.", { name: focusedRow.name }), "info"); watchJobs(); }, fail);
-          return;
-        }
-        if (focusedRow?.kind === "job") {
-          if (focusedRow.job.state === "nexus-page") { void forge.nexusOpen(focusedRow.job.id).catch(fail); return; }
-          if (focusedRow.job.state === "choosing" && focusedRow.job.installer) return setPopup({ fomod: focusedRow.job });
-          return "silent";
-        }
-        if (focusedRow?.kind === "emulator") return setPopup("emulator");
-      }
-      return "silent";
-    }
-    if (tab === "order") {
-      if (action === "a") { if (picked === null) return setPicked(at); return drop(); }
-      if (action === "y" && view?.bethesda && ref) return void act(forge.plugins(ref, [], true), t("Sorted with LOOT's masterlist."));
-      if (action === "x" && view?.bethesda && ref && picked === null) {
-        const base = plugins ?? view.plugins;
-        const next = base.map((plugin, index) => index === at ? { ...plugin, on: !plugin.on } : plugin);
-        void act(forge.plugins(ref, next, false));
-        return;
-      }
-      return "silent";
-    }
-    if (tab === "updates") {
-      if (action === "a" && updatable[at] && ref) {
-        void forge.update(ref, updatable[at].id).then(() => { toast(t("Updating {name}. The old version stays until a clean session.", { name: updatable[at].name }), "info"); watchJobs(); }, fail);
-        return;
-      }
-      if (action === "y") { void forge.checkUpdates().then(() => reload()).then(() => toast(t("Checked every source."), "info"), fail); return; }
-      return "silent";
-    }
-    if (tab === "saves") {
-      const copy = view?.saves[at];
-      if (action === "a" && copy) { setRestoreId(copy.id); return setPopup("restore"); }
-      if (action === "y" && ref) {
-        void forge.saveNow(ref).then((made) => { toast(made ? t("Copied {n} save files.", { n: made.files }) : t("Forge couldn't find this game's saves."), made ? "good" : "info"); void reload(); }, fail);
-        return;
-      }
-      return "silent";
-    }
-    return "silent";
-  }, PRIORITY, active && !busy);
+    if (tab === "installed" && action === "right" && focusedMod && modClashes.length) return setSide(0);
+    return false;
+  }, PRIORITY, inputOn);
+  useMeanings("screen", {
+    back,
+    select: () => select(),
+    tabs: (direction) => {
+      const index = tabs.indexOf(tab) + direction;
+      if (index < 0 || index >= tabs.length) return "edge";
+      return setTab(tabs[index]);
+    },
+    subTabs: tab === "browse" ? (direction) => sourceStep(direction) : undefined,
+    move: tab === "order" && picked === null && orderList.length ? () => setPicked(at) : undefined,
+    options: () => setSheet("item"),
+    search: tab === "browse" ? () => setPopup({ prompt: "search" }) : undefined,
+    more: () => setSheet("page"),
+  }, PRIORITY, inputOn);
 
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (!view && error && tab !== "browse") hints.push(["a", "Try again"], ["b", "Back"]);
   else if (tab === "installed") {
-    if (side !== null) hints.push(["x", "Swap winner"], ["b", "Back"]);
+    if (side !== null) hints.push(["a", "Swap winner"], ["x", "Options"], ["b", "Back"]);
     else {
       if (focusedRow?.kind === "mod") hints.push(["a", "On or off"]);
       if (focusedRow?.kind === "framework") hints.push(["a", "Install"]);
       if (focusedRow?.kind === "job" && focusedRow.job.state === "nexus-page") hints.push(["a", "Open Nexus page"]);
-      if (focusedRow?.kind === "job") hints.push(["x", "Stop"]);
       if (focusedRow?.kind === "emulator") hints.push(["a", "Open"]);
-      if (rom && view?.romPatched) hints.push(["x", "Patched or original"]);
       if (focusedMod && modClashes.length) hints.push(["dpadx", "Clashes"]);
-      if (!rom) hints.push(["y", "Profiles"]);
-      if (focusedMod) hints.push(["menu", "Options"]);
-      hints.push(["b", "Back"]);
+      hints.push(["x", "Options"], ["b", "Back"]);
     }
-  } else if (tab === "browse") hints.push(["a", "Get"], ["x", "Source"], ["y", "Search"], ["b", "Back"]);
-  else if (tab === "order") hints.push(["a", picked === null ? "Pick up" : "Drop"], ...(view?.bethesda ? [["x", "On or off"], ["y", "Sort"]] as Hint[] : []), ["b", picked === null ? "Back" : "Put back"]);
-  else if (tab === "updates") hints.push(...(updatable.length ? [["a", "Update"]] as Hint[] : []), ["y", "Check now"], ["b", "Back"]);
-  else hints.push(...(view?.saves.length ? [["a", "Restore"]] as Hint[] : []), ["y", "Copy saves now"], ["b", "Back"]);
-  useHints(hints, PRIORITY, active && !busy);
+  } else if (tab === "browse") hints.push(["a", "Get"], [["lt", "rt"], "Sources"], ["x", "Options"], ["y", "Search"], ["b", "Back"]);
+  else if (tab === "order") hints.push(...(picked === null ? [["a", "On or off · hold: move"]] as Hint[] : [["a", "Put down"]] as Hint[]),
+    ["x", "Options"], ["b", picked === null ? "Back" : "Put back"]);
+  else if (tab === "updates") hints.push(...(updatable.length ? [["a", "Update"]] as Hint[] : []), ["x", "Options"], ["b", "Back"]);
+  else hints.push(...(view?.saves.length ? [["a", "Restore"]] as Hint[] : []), ["x", "Options"], ["b", "Back"]);
+  hints.push(["menu", "Forge"]);
+  useHints(hints, PRIORITY, inputOn);
 
   // ——— Popups ———
   const profileRows: PanelRow[] = view ? [
@@ -387,21 +395,79 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     ...(view.lastGood ? [{ id: "lkg", label: t("Go back to the last mods that worked"), sectionTitle: t("Last known good"),
       detail: agoText(view.lastGood), run: () => { setPopup(null); if (ref) void act(forge.lastGood(ref), t("Back to the last mods that worked.")); } }] : []),
   ] : [];
-  const optionRows: PanelRow[] = focusedMod ? [
-    { id: "toggle", label: focusedMod.on ? t("Turn off") : t("Turn on"), run: () => { setPopup(null); toggleMod(focusedMod); } },
-    ...(focusedMod.update ? [{ id: "update", label: t("Update to {version}", { version: focusedMod.update }), run: () => {
-      setPopup(null); if (ref) void forge.update(ref, focusedMod.id).then(() => { toast(t("Updating {name}.", { name: focusedMod.name }), "info"); watchJobs(); }, fail);
-    } }] : []),
-    ...(!rom ? [{ id: "up", label: t("Load earlier"), detail: t("Mods lower in the list win clashes"), run: () => {
-      setPopup(null); const ids = mods.map((entry) => entry.id); const i = ids.indexOf(focusedMod.id);
-      if (ref && i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; void act(forge.order(ref, ids)); setFocus(at - 1); }
-    } }, { id: "down", label: t("Load later"), run: () => {
-      setPopup(null); const ids = mods.map((entry) => entry.id); const i = ids.indexOf(focusedMod.id);
-      if (ref && i >= 0 && i < ids.length - 1) { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; void act(forge.order(ref, ids)); setFocus(at + 1); }
-    } }] : []),
-    ...(focusedMod.page ? [{ id: "page", label: t("Open its page"), run: () => { setPopup(null); void api.openUrl(focusedMod.page!).catch(fail); } }] : []),
-    { id: "remove", label: t("Remove"), detail: t("Off in every profile; its files go to the Recycle Bin"), run: () => setPopup("remove") },
-  ] : [];
+  // X: the focused row's Options, from the right (2.3.0). The row's own action first, Remove last and red.
+  const checkUpdates = () => void forge.checkUpdates().then(() => reload()).then(() => toast(t("Checked every source."), "info"), fail);
+  const copySaves = () => {
+    if (ref) void forge.saveNow(ref).then((made) => { toast(made ? t("Copied {n} save files.", { n: made.files }) : t("Forge couldn't find this game's saves."), made ? "good" : "info"); void reload(); }, fail);
+  };
+  const sortWithLoot = () => { if (view?.bethesda && ref) void act(forge.plugins(ref, [], true), t("Sorted with LOOT's masterlist.")); };
+  const moveMod = (by: -1 | 1) => {
+    if (!focusedMod || !ref) return;
+    const ids = mods.map((entry) => entry.id); const i = ids.indexOf(focusedMod.id); const j = i + by;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]]; void act(forge.order(ref, ids)); setFocus(at + by);
+  };
+  const itemRows: SheetRow[] = [];
+  if (tab === "installed" && side !== null && focusedMod) {
+    itemRows.push({ id: "swap", label: t("Swap winner"), sub: t("The other mod wins this file"), icon: SHEET_ICONS.refresh, run: swapWinner },
+      { id: "leave", label: t("Back to the mods"), icon: SHEET_ICONS.list, run: () => setSide(null) });
+  } else if (tab === "installed") {
+    if (focusedMod) {
+      itemRows.push({ id: "toggle", label: focusedMod.on ? t("Turn off") : t("Turn on"), icon: SHEET_ICONS.power, value: focusedMod.on ? t("On") : t("Off"),
+        run: () => { toggleMod(focusedMod); return "stay"; } });
+      if (focusedMod.update) itemRows.push({ id: "update", label: t("Update to {version}", { version: focusedMod.update }), icon: SHEET_ICONS.download, run: () => {
+        if (ref) void forge.update(ref, focusedMod.id).then(() => { toast(t("Updating {name}.", { name: focusedMod.name }), "info"); watchJobs(); }, fail);
+      } });
+      if (modClashes.length) itemRows.push({ id: "clashes", label: t("Its clashes"), sub: t("{n} files · who wins each", { n: modClashes.length }), icon: SHEET_ICONS.list, chevron: true, run: () => setSide(0) });
+      if (!rom) itemRows.push({ id: "earlier", label: t("Load earlier"), sub: t("Mods lower in the list win clashes"), icon: SHEET_ICONS.sort, run: () => moveMod(-1) },
+        { id: "later", label: t("Load later"), icon: SHEET_ICONS.sort, run: () => moveMod(1) });
+      if (focusedMod.page) itemRows.push({ id: "page", label: t("Open its page"), icon: SHEET_ICONS.external, run: () => void api.openUrl(focusedMod.page!).catch(fail) });
+    }
+    if (focusedRow?.kind === "job") {
+      const job = focusedRow.job;
+      if (job.state === "nexus-page") itemRows.push({ id: "nexus", label: t("Open Nexus page"), icon: SHEET_ICONS.external, run: () => void forge.nexusOpen(job.id).catch(fail) });
+      if (job.state === "choosing" && job.installer) itemRows.push({ id: "picks", label: t("Make your picks"), icon: SHEET_ICONS.list, run: () => setPopup({ fomod: job }) });
+      itemRows.push({ id: "stop", label: t("Stop"), sub: job.name, icon: SHEET_ICONS.close, run: () => void forge.cancel(job.id).then(() => toast(t("Stopped."), "info")) });
+    }
+    if (focusedRow?.kind === "framework" && ref) itemRows.push({ id: "framework", label: t("Install {name}", { name: focusedRow.name }), icon: SHEET_ICONS.download,
+      run: () => void forge.installFramework(ref, focusedRow.id).then(() => { toast(t("{name} is on its way.", { name: focusedRow.name }), "info"); watchJobs(); }, fail) });
+    if (focusedRow?.kind === "emulator") itemRows.push({ id: "emulator", label: t("Texture pack, codes and patches"), icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup("emulator") });
+    if (rom && view?.romPatched) itemRows.push({ id: "rom", label: t("When you press Play"), icon: SHEET_ICONS.play,
+      value: view.romChoice === "original" ? t("Original") : t("Patched"), run: () => { flipRom(); return "stay"; } });
+    if (focusedMod) itemRows.push({ id: "remove", label: t("Remove"), sub: t("Off in every profile; its files go to the Recycle Bin"), icon: SHEET_ICONS.trash, danger: true,
+      run: () => setPopup("remove") });
+  } else if (tab === "browse") {
+    const phoneCard = nexus?.key ? 0 : 1;
+    const listing = listings[at - phoneCard - 1];
+    if (listing) {
+      itemRows.push({ id: "get", label: t("Get {name}", { name: listing.name }), sub: [sourceName(listing.source), listing.author].filter(Boolean).join(" · "), icon: SHEET_ICONS.download,
+        run: () => void install(listing) });
+      if (listing.page) itemRows.push({ id: "page", label: t("Open its page"), icon: SHEET_ICONS.external, run: () => void api.openUrl(listing.page!).catch(fail) });
+    }
+    itemRows.push({ id: "phone", label: t("From your phone"), sub: t("Patreon, Discord or a link"), icon: SHEET_ICONS.share, run: () => setPopup("phone") },
+      { id: "key", label: nexus?.key ? t("Nexus Mods key") : t("Add your Nexus Mods key"), sub: t("Downloads from Nexus need it"), icon: SHEET_ICONS.key, run: () => setPopup("key") });
+  } else if (tab === "order") {
+    if (orderList.length && picked === null) {
+      itemRows.push({ id: "pick", label: t("Move"), sub: t("Or hold A on it"), icon: SHEET_ICONS.move, run: () => setPicked(at) });
+      if (view?.bethesda) itemRows.push({ id: "plugin", label: t("On or off"), icon: SHEET_ICONS.power, run: togglePlugin });
+    }
+    if (view?.bethesda) itemRows.push({ id: "loot", label: t("Sort with LOOT"), sub: t("LOOT's masterlist"), icon: SHEET_ICONS.sort, run: sortWithLoot });
+  } else if (tab === "updates") {
+    if (updatable[at] && ref) itemRows.push({ id: "update", label: t("Update {name}", { name: updatable[at].name }), icon: SHEET_ICONS.download, run: () => void select() });
+    itemRows.push({ id: "check", label: t("Check now"), sub: t("Every source"), icon: SHEET_ICONS.refresh, run: checkUpdates });
+  } else {
+    if (view?.saves[at]) itemRows.push({ id: "restore", label: t("Restore these saves"), icon: SHEET_ICONS.undo, run: () => void select() });
+    itemRows.push({ id: "copy", label: t("Copy saves now"), icon: SHEET_ICONS.folder, run: copySaves });
+  }
+  // Start: Forge's own menu.
+  const pageRows: SheetRow[] = [
+    ...(view && !rom && view.profiles.length ? [{ id: "profiles", label: t("Profiles"), sub: t("Profile: {name}", { name: view.active }), icon: SHEET_ICONS.list, chevron: true, run: () => setPopup("profiles") }] : []),
+    { id: "key", label: nexus?.key ? t("Nexus Mods key") : t("Add your Nexus Mods key"), sub: t("Scan with your phone and paste it there"), icon: SHEET_ICONS.key, run: () => setPopup("key") },
+    ...(ref ? [{ id: "phone", label: t("Send a mod from your phone"), icon: SHEET_ICONS.share, run: () => setPopup("phone") }] : []),
+    ...(!rom ? [{ id: "check", label: t("Check for updates"), sub: t("Every source"), icon: SHEET_ICONS.refresh, run: checkUpdates }] : []),
+    ...(view?.bethesda ? [{ id: "loot", label: t("Sort with LOOT"), icon: SHEET_ICONS.sort, run: sortWithLoot }] : []),
+    ...(ref ? [{ id: "copy", label: t("Copy saves now"), icon: SHEET_ICONS.folder, run: copySaves }] : []),
+  ];
 
   const header = <>
     <CoreStarfield />
@@ -493,7 +559,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
             <span className="core-forge-ell" style={{ flex: 1 }}>{clash.rel.replace(/\//g, "\\")}</span>
             <span className={`core-forge-badge ${clash.winner === focusedMod.id ? "is-good" : "is-grey"}`}>{t("{name} wins", { name: nameOf(clash.winner) })}</span>
           </div>)}</div>
-          <p className="core-forge-note">{t("Forge knows every file each mod places, so it can show who wins a clash. X swaps the winner for the focused file.")}</p>
+          <p className="core-forge-note">{t("Forge knows every file each mod places, so it can show who wins a clash. A swaps the winner for the focused file.")}</p>
         </>}
       </> : <p className="core-forge-note">{view?.mods.length ? t("Pick a mod to see what it places.") : t("Mods you add show here, with every file they place.")}</p>}
     </aside>
@@ -503,7 +569,9 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const browseBody = <div className="core-forge-browse">
     <div className="core-forge-browse-bar">
       <span className="core-forge-pill is-search">{query ? t("“{q}”", { q: query }) : t("Search mods")}</span>
-      {SOURCES.map(([id, label]) => <span key={label} className={`core-pill core-forge-tab is-small${source === id ? " is-active" : ""}`}>{t(label)}</span>)}
+      <FilterRibbon showAll buttons={["lt", "rt"]} label={t("Sources")} value={source ?? "all"}
+        items={SOURCES.map(([id, label]) => ({ id: id ?? "all", label: t(label) }))}
+        onSelect={(id) => { const next = id === "all" ? null : id; setSource(next); setFocus(0); void runBrowse(query, next); }} />
       {browse?.sources.filter((entry) => !entry.ok && entry.note).map((entry) => <span key={entry.id} className="core-forge-meta">{entry.name}: {entry.note}</span>)}
     </div>
     <div className="core-forge-grid" ref={gridRef}>
@@ -529,8 +597,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
 
   const notReady = !view && <div className="core-forge-empty">{error || t("Opening Forge…")}{error && <span>{t("A tries again.")}</span>}</div>;
   const orderBody = <div className="core-forge-list is-wide" ref={listRef}>
-    <p className="core-forge-note">{view?.bethesda ? t("The plugin list as the game loads it. A picks one up, the D-pad moves it, A drops it. Y sorts with LOOT's masterlist.")
-      : t("The mod list is the clash order: a mod lower in the list wins. A picks one up, the D-pad moves it, A drops it.")}</p>
+    <p className="core-forge-note">{view?.bethesda ? t("The plugin list as the game loads it. Hold A to pick one up, the D-pad moves it, A puts it down. Start sorts with LOOT's masterlist.")
+      : t("The mod list is the clash order: a mod lower in the list wins. Hold A to pick one up, the D-pad moves it, A puts it down.")}</p>
     {orderList.map((id, index) => {
       const plugin = view?.bethesda ? (plugins ?? view.plugins).find((entry) => entry.name === id) : undefined;
       const entry = view?.bethesda ? undefined : mods.find((m) => m.id === id);
@@ -558,7 +626,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       <div className="core-forge-row-text"><div className="core-forge-ell">{new Date(copy.at * 1000).toLocaleString()}</div>
         <div className="core-forge-meta">{t("{n} files · {size} · {why}", { n: copy.files, size: sizeText(copy.bytes), why: copy.why })}</div></div>
     </div>)}
-    {!view?.saves.length && <div className="core-forge-empty">{t("No save copies yet.")}<span>{t("Y copies them now, if Ludusavi's list knows where this game keeps them.")}</span></div>}
+    {!view?.saves.length && <div className="core-forge-empty">{t("No save copies yet.")}<span>{t("Start, then Copy saves now, if Ludusavi's list knows where this game keeps them.")}</span></div>}
   </div>;
 
   const prompt = popup && typeof popup === "object" && "prompt" in popup ? popup.prompt : null;
@@ -575,7 +643,6 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     </div>
     <AnimatePresence>
       {popup === "profiles" && <SettingsPopup key="profiles" label={t("Profiles")} heading={t("Mods profiles")} rows={profileRows} onClose={() => setPopup(null)} />}
-      {popup === "options" && focusedMod && <SettingsPopup key="options" label={t("Options")} heading={focusedMod.name} rows={optionRows} onClose={() => setPopup(null)} />}
       {popup === "remove" && focusedMod && <ActionConfirmation key="remove" title={t("Remove {name}?", { name: focusedMod.name })}
         description={t("It comes off in every profile, and its staged files go to the Recycle Bin.")} confirmLabel={t("Remove")} icon="trash" danger showCancel
         priority={Layer.modal + 2} close={() => setPopup(null)} confirm={() => { setPopup(null); if (ref) void act(forge.remove(ref, focusedMod.id), t("Removed {name}.", { name: focusedMod.name })); }} />}
@@ -623,5 +690,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       {fomodJob && fomodJob.installer && <FomodWizard key={`fomod-${fomodJob.id}`} job={fomodJob} modName={fomodJob.name}
         onClose={(installed) => { setPopup(null); if (installed) { toast(t("Installing {name} with your picks.", { name: fomodJob.name }), "info"); watchJobs(); } }} />}
     </AnimatePresence>
+    <OptionsSheet open={sheet === "item" && itemRows.length > 0} context={tab === "browse" ? t("Browse") : focusedMod?.name ?? game.name}
+      sections={[{ rows: itemRows }]} onClose={() => setSheet(null)} />
+    <OptionsSheet open={sheet === "page"} title={t("Forge")} context={game.name} sections={[{ rows: pageRows }]} onClose={() => setSheet(null)} />
   </motion.section>;
 }

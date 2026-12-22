@@ -1,0 +1,9 @@
+/* Core 2.3.0: Setup's Skip button (SkipButton.tsx). Quiet pill at the bottom right, above the hint bar. */
+.core-setup-skip {
+  position: absolute; right: 6.5rem; bottom: 6.25rem; z-index: 5;
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: .7rem 1.35rem .7rem 1rem; border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .18); background: rgb(0 0 0 / .55);
+  color: #fff; font: 600 1.05rem/1 inherit; letter-spacing: .01em; cursor: pointer;
+}
+.core-setup-skip:hover { border-color: var(--core-accent, #E0314A); }

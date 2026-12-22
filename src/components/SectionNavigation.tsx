@@ -12,7 +12,8 @@ import { observeSectionLabels } from "./sectionLabelFade";
 import "./section-navigation.css";
 import { orbitStep } from "../eternal/shell/orbit";
 import { orbitZone } from "../eternal/tabs"; // Core: Orbit's three zones (1.4.0)
-import { useCoreMarks } from "../eternal/shell/marks";
+import { coreMarksOn, useCoreMarks } from "../eternal/shell/marks";
+import { GLIDE_MS, glidePill, glideScroll } from "../eternal/shell/orbitGlide"; // Core 2.2.0: Library's 300 ms glide
 
 type Sections = ReturnType<typeof tabsFor>;
 type AccordionProps = {
@@ -104,6 +105,9 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const spacing = Math.max(29, rem * 2.85) + Math.max(5, rem * .65);
   const labels = tabs.map(tabName).join("\u0000");
+  const coreMarks = useCoreMarks(); // Core: the smoked-glass pill and the zones' hairlines (shell/orbit.css)
+  const pill = useRef<HTMLSpanElement>(null); // Core 2.2.0: one pill that glides between tabs
+  const revealed = useRef(false); // Core 2.2.0: the row jumps into place as Orbit opens, then glides
 
   useLayoutEffect(() => {
     if (track.current) return observeSectionLabels(track.current);
@@ -133,11 +137,13 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
       const before = button === row.firstElementChild ? gutter : fade;
       const after = button === last ? gutter : fade;
       if (buttonLeft < row.scrollLeft + before || buttonLeft + button.offsetWidth > row.scrollLeft + row.clientWidth - after) {
-        row.scrollLeft = Math.min(maxScroll, Math.max(0, buttonLeft + (button.offsetWidth - row.clientWidth) / 2));
+        const left = Math.min(maxScroll, Math.max(0, buttonLeft + (button.offsetWidth - row.clientWidth) / 2));
+        if (coreMarks && revealed.current) glideScroll(row, left, !!reduced); else row.scrollLeft = left; // Core 2.2.0
       }
       showScrollEdges();
     };
     revealButton();
+    revealed.current = true;
     const resize = new ResizeObserver(revealButton);
     resize.observe(row);
     for (const tab of row.children) resize.observe(tab);
@@ -148,11 +154,31 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
     };
   }, [focused, present, interactive, labels]);
 
+  // Core 2.2.0: the pill glides to the focused tab (first placed without a glide), and keeps to it as the row resizes.
+  useLayoutEffect(() => {
+    const row = track.current;
+    const glide = pill.current;
+    const button = row?.querySelector<HTMLElement>(".tab.is-focused");
+    if (!coreMarks || !present || !row || !glide || !button) return;
+    const first = !glide.dataset.placed;
+    glide.dataset.placed = "";
+    let stop = glidePill(glide, button, !!reduced, first);
+    const started = performance.now();
+    const resize = new ResizeObserver(() => {
+      if (performance.now() - started < GLIDE_MS + 150) return; // the glide itself follows the folding names
+      stop();
+      stop = glidePill(glide, button, true, true);
+    });
+    for (const tab of row.children) resize.observe(tab);
+    return () => { stop(); resize.disconnect(); };
+  }, [focused, present, labels, coreMarks, reduced]);
+
   const movingToSlot = !!chosen && chosen === focused && !reduced;
-  const coreMarks = useCoreMarks(); // Core: the smoked-glass pill and the zones' hairlines (shell/orbit.css)
+  const pillReady = coreMarks && present && !!focused && entered.current.has(focused); // Core 2.2.0
   return <div className="section-navigation-frame">
     <nav ref={track} aria-label={t("Navigation menu")} inert={!present || !interactive}
-      aria-hidden={!interactive || undefined} className="section-navigation">
+      aria-hidden={!interactive || undefined} className="section-navigation" data-core-glide={coreMarks || undefined}>
+    {coreMarks && <span ref={pill} className="core-orbit-glide" data-ready={pillReady || undefined} aria-hidden="true" />}
     {tabs.map((tab, index) => {
       const label = tabName(tab);
       const pinned = interactive && index === 0;
@@ -223,7 +249,7 @@ export function SectionNavigation({ slot, tabs, current, onSelect, onClose, cont
   useInput((action, repeat) => {
     if (action === "l3" || action === "r3") return false; // Core: L3 again closes Orbit, R3 opens Activities (CoreControls)
     if (!present) return "silent";
-    if (action === "b" || action === "view") {
+    if (action === "b" || action === "view" && !coreMarksOn()) { // Core 2.3.0: View closes nothing in Core (B does)
       if (!repeat) onClose();
       return "silent";
     }
@@ -240,7 +266,7 @@ export function SectionNavigation({ slot, tabs, current, onSelect, onClose, cont
     }
     return "silent";
   }, priority);
-  useHints([["view", "Close"], ["a", "Select"]], priority);
+  useHints([[coreMarksOn() ? "b" : "view", "Close"], ["a", "Select"]], priority); // Core 2.3.0: B closes Orbit
 
   return <dialog className="section-navigation-dialog" ref={dialog} aria-label={t("Navigation menu")}
     onCancel={(event) => { event.preventDefault(); if (present) onClose(); }}>

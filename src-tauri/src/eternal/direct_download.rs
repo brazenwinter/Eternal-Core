@@ -35,6 +35,13 @@ pub struct Job {
     pub media: Option<Value>,
     #[serde(default)]
     pub streamable: bool,
+    /// Core 2.3.0: a subtitle file saved beside a video download (Stremio's Options: "Subtitles with the download").
+    /// Lists leave these out; they follow their video.
+    #[serde(default)]
+    pub subtitle: bool,
+    /// A fixed file name (a subtitle's), kept only in Core's own data file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
     /// The link itself, kept only in Core's own data file to resume; never sent to the frontend.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     url: String,
@@ -49,6 +56,12 @@ pub struct Request {
     pub media_id: Option<String>,
     pub video_id: Option<String>,
     pub media: Option<Value>,
+    /// Core 2.3.0: this link is a subtitle file for the download with this id; it's saved in that download's folder.
+    #[serde(default)]
+    pub subtitle_for: Option<String>,
+    /// The subtitle's language code ("en"), for its file name.
+    #[serde(default)]
+    pub subtitle_lang: Option<String>,
 }
 
 struct Running { stop: Arc<AtomicBool> }
@@ -118,9 +131,19 @@ fn file_name(response: &reqwest::Response, title: &str) -> String {
     name.unwrap_or_else(|| format!("{}.mkv", safe_label(title)))
 }
 
+/// Core 2.3.0: a subtitle's file name beside its video: the video's title, the language and the subtitle's own extension
+/// (srt, vtt, ass, ssa or sub; srt when the link doesn't say), so players pick it up with the video.
+pub fn subtitle_file_name(title: &str, lang: Option<&str>, link_path: &str) -> String {
+    let extension = link_path.rsplit('/').next().and_then(|last| last.rsplit_once('.')).map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa" | "sub")).unwrap_or_else(|| "srt".into());
+    let lang: String = lang.unwrap_or("").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-').take(12).collect();
+    if lang.is_empty() { format!("{}.{extension}", safe_label(title)) } else { format!("{}.{lang}.{extension}", safe_label(title)) }
+}
+
 pub fn enqueue(request: Request) -> Result<Job, String> {
     let url = reqwest::Url::parse(request.url.trim()).map_err(|_| "This stream can't be downloaded")?;
     if !matches!(url.scheme(), "http" | "https") { return Err("This stream can't be downloaded".into()); }
+    if let Some(video_id) = request.subtitle_for.as_deref() { return enqueue_subtitle(&url, video_id, request.subtitle_lang.as_deref()); }
     let folder = Path::new(request.folder.trim());
     if !folder.is_absolute() || !folder.is_dir() { return Err("Invalid download folder".into()); }
     let title = safe_label(&request.title);
@@ -137,6 +160,27 @@ pub fn enqueue(request: Request) -> Result<Job, String> {
         jobs.push(job.clone());
         save(&jobs);
     }
+    start(&id);
+    Ok(Job { url: String::new(), ..job })
+}
+
+/// A subtitle file into its video download's own folder (never anywhere else).
+fn enqueue_subtitle(url: &reqwest::Url, video_id: &str, lang: Option<&str>) -> Result<Job, String> {
+    let video = JOBS.lock().map_err(|_| "busy")?.iter().find(|job| job.id == video_id).cloned().ok_or("The download for these subtitles isn't in the list")?;
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let id = format!("{PREFIX}{time:x}-{:x}", SERIAL.fetch_add(1, Ordering::Relaxed));
+    let name = subtitle_file_name(&video.title, lang, url.path());
+    let job = Job {
+        id: id.clone(), title: format!("{} · {}", video.title, lang.unwrap_or("subtitles")), folder: video.folder.clone(), status: "queued".into(),
+        media_id: video.media_id.clone(), video_id: video.video_id.clone(), subtitle: true, file: Some(name), url: url.to_string(), ..Default::default()
+    };
+    {
+        let mut jobs = JOBS.lock().map_err(|_| "busy")?;
+        if jobs.iter().any(|existing| existing.url == job.url && existing.folder == job.folder && existing.status != "error") { return Ok(Job { url: String::new(), ..job }); }
+        jobs.push(job.clone());
+        save(&jobs);
+    }
+    crate::log::info(&format!("[core:stremio] subtitles ({}) queued beside download {video_id}", lang.unwrap_or("?")));
     start(&id);
     Ok(Job { url: String::new(), ..job })
 }
@@ -171,6 +215,7 @@ async fn run(id: &str, stop: &AtomicBool) -> Result<(), String> {
     if !response.status().is_success() { return Err(FAILED.into()); }
     let resumed = have > 0 && response.status().as_u16() == 206;
     let name = job.path.as_ref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned())
+        .or_else(|| job.file.clone())
         .unwrap_or_else(|| file_name(&response, &job.title));
     let target = job.folder.join(&name);
     let total = response.content_length().map(|length| if resumed { length + have } else { length });
@@ -245,5 +290,13 @@ mod tests {
     fn labels_are_safe_file_names() {
         assert_eq!(super::safe_label("Movie: Part 2/3?"), "Movie  Part 2 3");
         assert_eq!(super::safe_label("..."), "Download");
+    }
+
+    #[test]
+    fn subtitles_are_named_after_their_video() {
+        assert_eq!(super::subtitle_file_name("The Simpsons · Roasting", Some("en"), "/subs/abc.srt"), "The Simpsons · Roasting.en.srt");
+        assert_eq!(super::subtitle_file_name("Film", Some("pt-BR"), "/get?id=1"), "Film.pt-BR.srt");
+        assert_eq!(super::subtitle_file_name("Film", None, "/x/file.VTT"), "Film.vtt");
+        assert_eq!(super::subtitle_file_name("Film", Some("../x"), "/a.exe"), "Film.x.srt");
     }
 }

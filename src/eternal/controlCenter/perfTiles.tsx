@@ -4,7 +4,6 @@
 // OptiScaler and Lossless Scaling keep their engines, and every setting keeps the key the Performance widget used
 // (corePerformancePinned, corePerfOverlay, coreOptiGames, coreLosslessChoices, losslessGames).
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { patchAster } from "../../aster";
 import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import type { Game } from "../../types";
@@ -12,22 +11,26 @@ import { useRadeonControls } from "../../components/amdControls";
 import { core } from "../coreApi";
 import { setEternal, useEternal } from "../settings";
 import { useLossless } from "../lossless/state";
-import { setCoreGameSettings, useCoreGameSettings } from "../game/prefs";
+import { setCoreGameSettings, setGamePrefs, useCoreGameSettings, useGamePref } from "../game/prefs";
 import { addOptiScaler, configureOpti, removeOptiScaler, useOptiState, writeProfile } from "../perf/menus";
 import {
-  COLOURS, COLOUR_NAMES, LEVELS, LEVEL_NAMES, LOSSLESS_DEFAULT, OPTI_DEFAULT, POSITIONS, POSITION_NAMES, STYLES, STYLE_NAMES,
-  saveLosslessChoice, saveOptiChoice, setOverlayLook, useLosslessChoice, useOptiChoice, useOverlayLook,
+  COLOURS, COLOUR_NAMES, LEVEL_NAMES, LOSSLESS_DEFAULT, OPTI_DEFAULT, POSITIONS, POSITION_NAMES, STYLES, STYLE_NAMES,
+  chooseOverlayLevel, saveLosslessChoice, saveOptiChoice, setOverlayLook, useLosslessChoice, useOptiChoice, useOverlayChoice, useOverlayLook,
   type LosslessChoice, type OptiChoice,
 } from "../perf/state";
 import { gameForProgram } from "../media/mixerApps";
 import type { MixerApp } from "./audio";
 import { ICONS } from "./xpanel";
+import type { SheetRow } from "./options";
+import type { OverlayChoice } from "../perf/overlayRules";
 
 export type QuickTile = {
   id: string; label: string; value: string; icon: ReactNode; disabled?: boolean; note?: string;
   press: () => void;
   /** Left and Right, for levels. */
   step?: (direction: -1 | 1) => void;
+  /** 2.3.0: X on the tile opens its options sheet. */
+  options?: boolean;
 };
 
 const cycle = <T,>(list: readonly T[], current: T) => list[(list.indexOf(current) + 1) % list.length];
@@ -41,6 +44,8 @@ const QUALITIES: OptiChoice["quality"][] = ["native", "quality", "balanced", "pe
 const CONTROL_NAMES = { core: "Core Control", steam: "Steam Input", direct: "Game's own" } as const;
 const CONTROL_ORDER = ["core", "steam", "direct"] as const;
 const HDR_ORDER = [undefined, "on", "off"] as const;
+/** 2.2.0: what Skip launchers can't skip, said wherever the switch is (launch_skip.rs never skips these). */
+export const SKIP_NOTE = "Can't skip EA app, Ubisoft Connect, Rockstar or Battle.net: they check you own the game, so they wait under Warp";
 
 /** The game's own sound in the mixer: its rows and their level (read here, since over a game Core's own page is hidden). */
 function useGameVolume(game: Game) {
@@ -72,8 +77,7 @@ function useGameVolume(game: Game) {
 }
 
 export function useNowPlayingTiles(game: Game): QuickTile[] {
-  const pinned = useStore((state) => !!state.settings?.aster?.corePerformancePinned);
-  const look = useOverlayLook();
+  const choice = useOverlayChoice();
   const lossless = useLossless((state) => state.installed);
   const losslessGames = useEternal("losslessGames");
   const losslessChoice = useLosslessChoice(game.id);
@@ -83,23 +87,15 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
   const controlGames = useEternal("controlGames");
   const radeon = useRadeonControls(true);
   const volume = useGameVolume(game);
+  const skipLaunchers = useGamePref("skipLaunchers");
 
-  // FPS overlay: Off, then the four levels (Select's pin and the level, as the Performance widget kept them).
+  // FPS overlay: Off, then the levels. 2.3.0: one switch (overlayRules.ts): the tile reads what the overlay really shows,
+  // and its Off turns it off for the game in front too. X on the tile opens its options (levels, corner, look, colour).
   const overlay: QuickTile = {
-    id: "overlay", label: "FPS overlay", icon: ICONS.gauge, value: t(pinned ? LEVEL_NAMES[look.level] : "Off"),
-    press: () => {
-      if (!pinned) { setOverlayLook("level", LEVELS[0]); void patchAster({ corePerformancePinned: true }).catch(saveFailed); return; }
-      const next = LEVELS[LEVELS.indexOf(look.level) + 1];
-      if (next) setOverlayLook("level", next);
-      else void patchAster({ corePerformancePinned: false }).catch(saveFailed);
-    },
+    id: "overlay", label: "FPS overlay", icon: ICONS.gauge, value: t(choice === "off" ? "Off" : LEVEL_NAMES[choice]),
+    options: true,
+    press: () => chooseOverlayLevel(nextOverlayChoice(choice)),
   };
-  const position: QuickTile = { id: "position", label: "Overlay position", icon: ICONS.corner, value: t(POSITION_NAMES[look.position]),
-    press: () => setOverlayLook("position", cycle(POSITIONS, look.position)) };
-  const style: QuickTile = { id: "look", label: "Overlay look", icon: ICONS.eye, value: t(STYLE_NAMES[look.style]),
-    press: () => setOverlayLook("style", cycle(STYLES, look.style)) };
-  const colour: QuickTile = { id: "colour", label: "Overlay colour", icon: ICONS.palette, value: t(COLOUR_NAMES[look.colour]),
-    press: () => setOverlayLook("colour", cycle(COLOURS, look.colour)) };
 
   // Frame generation: Lossless Scaling's profile for this game (Off takes the game off Lossless Scaling's list).
   const lsOn = losslessGames.includes(game.id);
@@ -186,5 +182,39 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
     step: (direction) => { if (volume.level != null) volume.set(volume.level + direction * 5); },
   };
 
-  return [overlay, position, style, colour, frameGen, upscaling, quality, limit, hdr, control, gameVolume];
+  // 2.2.0 (his 2.0.0 and 2.1.0 tours, "In game"): Settings › Library's skip launchers switch, here too (one setting).
+  const skip: QuickTile = {
+    id: "skip", label: "Skip launchers", icon: ICONS.skip, value: t(skipLaunchers ? "On" : "Off"), note: t(SKIP_NOTE),
+    press: () => void setGamePrefs({ skipLaunchers: !skipLaunchers }).catch(saveFailed),
+  };
+
+  // 2.3.0 (T22QuickResume): nine tiles, 3 × 3, that fit; the overlay's corner, look and colour moved into its X sheet.
+  return [overlay, frameGen, upscaling, quality, limit, hdr, control, gameVolume, skip];
+}
+
+/** The overlay tile's next value on A: Off, then each level, then Off again (1.4.0's middle level only while it's in use). */
+export function nextOverlayChoice(choice: OverlayChoice): OverlayChoice {
+  const order: OverlayChoice[] = ["off", "fps", "graph", ...(choice === "compact" ? ["compact" as const] : []), "full"];
+  return order[(order.indexOf(choice) + 1) % order.length];
+}
+
+/** The FPS overlay's options (X on its tile, T22QuickResume): the levels as a list where moving only moves the focus and
+ *  A picks one, so a trip past Full to Off never turns it back on; then Corner, Look and Colour. */
+export function useOverlaySheetRows(): SheetRow[] {
+  const choice = useOverlayChoice();
+  const look = useOverlayLook();
+  const levels: { level: OverlayChoice; title: string; sub: string }[] = [
+    { level: "off", title: "Off", sub: "Nothing on screen" },
+    { level: "fps", title: "FPS only", sub: "One small number" },
+    { level: "graph", title: "FPS and frame time", sub: "With a frame-time line" },
+    ...(choice === "compact" ? [{ level: "compact" as const, title: "FPS, CPU and GPU", sub: "Two figures more" }] : []),
+    { level: "full", title: "Full", sub: "CPU, GPU, memory and frame time" },
+  ];
+  return [
+    ...levels.map((row): SheetRow => ({ id: `level:${row.level}`, title: t(row.title), sub: t(row.sub), chosen: row.level === choice,
+      press: () => { if (row.level !== choice) chooseOverlayLevel(row.level); } })),
+    { id: "corner", title: t("Corner"), icon: ICONS.corner, value: t(POSITION_NAMES[look.position]), press: () => setOverlayLook("position", cycle(POSITIONS, look.position)) },
+    { id: "look", title: t("Look"), icon: ICONS.eye, value: t(STYLE_NAMES[look.style]), press: () => setOverlayLook("style", cycle(STYLES, look.style)) },
+    { id: "colour", title: t("Colour"), icon: ICONS.palette, value: t(COLOUR_NAMES[look.colour]), press: () => setOverlayLook("colour", cycle(COLOURS, look.colour)) },
+  ];
 }

@@ -2,7 +2,7 @@
 
 Core (GPL-3.0-or-later) is a fork of Aster (see UPSTREAM.md). Beyond Aster, it adapts these, with their notices kept here.
 
-## Scarlett (Quick Resume, Core 2.1.0)
+## Scarlett (Quick Resume, Core 2.1.0; Steam downloads, Core 2.3.0)
 
 Core's Quick Resume (src-tauri/src/eternal/resume.rs) follows the approach of Scarlett's Quick Resume
 (https://github.com/Eltarras/scarlett, C#): suspending a game's processes with `NtSuspendProcess`, pushing their memory
@@ -10,6 +10,15 @@ to the page file, keeping commit free before a launch, waiting for the window to
 own Rust. Adapted closely, from `Scarlett/Services/FrameLimiter/AntiCheatCheck.cs`: the anti-cheat file, folder, program
 and library names (`marker`, `anticheat_program`, `anticheat_module`) and the protected-games list (`ONLINE`, whose
 first 22 entries are Scarlett's; the rest are Core's own additions).
+
+Core 2.3.0's Steam downloads (src-tauri/src/eternal/steam_remote.rs, steam_install.rs, steam_web_read.rs) follow
+Scarlett's Steam installer, rewritten in Rust: Steam's Remote Downloads service (`IClientCommService`:
+`GetAllClientLogonInfo`, `GetClientAppList`, `InstallClientApp`, `SetClientAppUpdateState`, `UninstallClientApp`) with the
+signed-in session's Web API token (`/chat/clientjstoken`, renewed by a page load, never used within ten minutes of its
+end), form fields with an `input_json` retry on HTTP 400, this PC found by machine name, the evidence that Steam took a
+game on, the stub record (`StateFlags` 1026) and quiet Steam restart as the last resort, and the record's failure codes.
+From `Scarlett/Services/Downloads/SteamRemoteClient.cs`, `SteamRemoteData.cs`, `SteamInstaller.cs` and
+`Scarlett/Services/Library/SteamWebToken.cs`, `SteamCommunity.cs`.
 
 ```
 MIT License

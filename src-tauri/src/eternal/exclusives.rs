@@ -5,7 +5,8 @@
 //! - Epic exclusives: Epic's store search (the same GraphQL Core reads for metadata), newest releases plus a few
 //!   well-known Epic titles, kept only when Steam doesn't sell them.
 //! - GOG: GOG's public catalogue by best sellers, kept only when Steam doesn't sell them.
-//! - EA app, Ubisoft, Battle.net: no public lists exist, so IsThereAnyDeal's list for that shop, only with its key.
+//! - EA app, Battle.net: no public lists exist, so IsThereAnyDeal's list for that shop, only with its key.
+//!   Core 2.2.0: the Ubisoft section is gone. IsThereAnyDeal lists no Ubisoft deals, so it was always empty.
 //! - PC Game Pass comes from Aster's own catalogue in the frontend, which asks `not_on_steam` for its titles.
 //!
 //! "Not on Steam" (ggdeals-stores.md's plan): IsThereAnyDeal's game info names a Steam app (with its key, for games
@@ -385,31 +386,37 @@ static LISTS: LazyLock<Mutex<HashMap<String, (Instant, Vec<Section>)>>> = LazyLo
 /// Every section, in the tab's order (PC Game Pass is the frontend's), each with the games Steam doesn't sell.
 pub async fn sections(country: &str) -> Vec<Section> {
     let country = country_code(country);
-    if let Some((at, kept)) = LISTS.lock().ok().and_then(|lists| lists.get(&country).cloned()) {
+    // Core 2.2.0: kept apart with and without the IsThereAnyDeal key, so adding the key fills EA app and Battle.net
+    // straight away (only whether it's there matters here).
+    let cache = format!("{country}:{}", super::vault::get("itad-key").is_some());
+    if let Some((at, kept)) = LISTS.lock().ok().and_then(|lists| lists.get(&cache).cloned()) {
         if at.elapsed() < LIST_KEEP { return kept; }
     }
     let plain = |found: Result<Vec<Item>, String>| found.map(|items| items.into_iter().map(|item| (item, None)).collect::<Vec<_>>());
-    let (free, epic, gog, ea, ubisoft, battlenet) = futures::join!(
+    let (free, epic, gog, ea, battlenet) = futures::join!(
         epic_free(&country),
         async { plain(epic_exclusives(&country).await) },
         async { plain(gog_bestsellers(&country).await) },
         itad_shop(&["EA Store", "EA App", "EA"], "EA app", &country),
-        itad_shop(&["Ubisoft Store", "Ubisoft"], "Ubisoft", &country),
         itad_shop(&["Blizzard", "Battle.net"], "Battle.net", &country),
     );
     let mut out = vec![match free {
         Ok(items) => Section { id: "free", items, failed: false },
         Err(error) => { crate::log::info(&format!("[core] exclusives: Epic's free games didn't load ({error})")); Section { id: "free", items: Vec::new(), failed: true } }
     }];
-    for (id, found) in [("epic", epic), ("ea", ea), ("ubisoft", ubisoft), ("battlenet", battlenet), ("gog", gog)] {
+    for (id, found) in [("epic", epic), ("ea", ea), ("battlenet", battlenet), ("gog", gog)] {
         out.push(match found {
             Ok(items) => Section { id, items: only_exclusives(items).await, failed: false },
             Err(error) => { crate::log::info(&format!("[core] exclusives: {id} didn't load ({error})")); Section { id, items: Vec::new(), failed: true } }
         });
     }
+    // Core 2.2.0: one line per read, so an empty section can be told from a failed one in Core's log.
+    crate::log::info(&format!("[core] exclusives: {}", out.iter()
+        .map(|section| if section.failed { format!("{} failed", section.id) } else { format!("{} {}", section.id, section.items.len()) })
+        .collect::<Vec<_>>().join(", ")));
     let complete = !out.iter().any(|section| section.failed);
     if complete {
-        if let Ok(mut lists) = LISTS.lock() { lists.insert(country, (Instant::now(), out.clone())); }
+        if let Ok(mut lists) = LISTS.lock() { lists.insert(cache, (Instant::now(), out.clone())); }
     }
     out
 }

@@ -9,7 +9,8 @@ import type { Game } from "../../types";
 import type { JarvisSituation } from "./lines";
 import { gameFacts, jarvisSpeak } from "./speak";
 import { publishJarvisLine, useJarvisState } from "./state";
-import { finishPick, shortPick, surprisePick } from "./surprise";
+import { finishPick, nothingLeftLine, shortPick, surprisePick } from "./surprise";
+import { t } from "../../i18n";
 
 /** Aster's reasons are Jarvis's situations of the same name. */
 export const situationOf = (reason: TonightReason): JarvisSituation => reason;
@@ -51,7 +52,7 @@ function onMainScreen(action: () => void) {
  * Surprise me / Something short / Finish one from the widget. Surprise me opens the Jarvis tab and runs its
  * reveal there (or, with the Jarvis tab hidden, opens a surprise game's page); the other two open the picked
  * game's page, and Jarvis says why. With nothing to pick (no installed game, no HowLongToBeat time known yet
- * for Something short), Surprise me's pick stands in.
+ * for Something short), Jarvis says so (2.2.0; before, Surprise me's pick stood in).
  */
 export function jarvisPick(kind: "surprise" | "short" | "finish"): void {
   const games = useStore.getState().games;
@@ -59,13 +60,16 @@ export function jarvisPick(kind: "surprise" | "short" | "finish"): void {
     publishJarvisLine(jarvisSpeak(situation, gameFacts(game)));
     openGameDetails(game);
   });
+  // 2.2.0 (T21Jarvis): with nothing that fits, Jarvis says so instead of quietly running Surprise me.
   if (kind === "short") {
     const game = shortPick(games);
     if (game) return open(game, "any");
+    return publishJarvisLine(t("No short games installed that I know of, sir."));
   }
   if (kind === "finish") {
     const found = finishPick(games);
     if (found) return open(found.game, situationOf(found.reason));
+    return publishJarvisLine(t("Nothing close to finished right now, sir."));
   }
   if (tabOrder().includes("tonight")) {
     return onMainScreen(() => {
@@ -75,4 +79,5 @@ export function jarvisPick(kind: "surprise" | "short" | "finish"): void {
   }
   const game = surprisePick(games);
   if (game) open(game, "surprise");
+  else publishJarvisLine(nothingLeftLine());
 }

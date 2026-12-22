@@ -97,6 +97,14 @@ watchWhiteBox();
 // Core 2.1.0: Quick Resume follows Rust's suspended games and their notices (resume/api.ts; main window only).
 import { watchResume } from "./resume/api";
 watchResume();
+// Core 2.2.0: a Steam Controller in Steam's Desktop layout (keys and mouse) counts as the controller (devices/steamKeys.ts).
+import { watchSteamKeys } from "./devices/steamKeys";
+watchSteamKeys();
+// Core 2.3.0: Steam's own type for each Steam app (Tool, Application, …), so tools stay out of Quick Resume (steamTypes.ts).
+import { watchSteamTypes } from "./steamTypes";
+watchSteamTypes((listener) => useStore.subscribe((state, previous) => { if (state.games !== previous.games) listener(state.games); }),
+  useStore.getState().games, () => useStore.setState((state) => ({ games: [...state.games] })));
+
 // Core 2.2.0 (UI Tier 1): the session recap card after a game exits, and Jarvis's quiet word on launch and on
 // an achievement (session/index.ts, jarvis/ambient.ts). Both listen to existing events; no upstream file changes.
 import { watchSessionRecap } from "./session";

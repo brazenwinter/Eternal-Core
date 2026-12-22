@@ -20,8 +20,10 @@ import { MusicPodcasts, toggleEpisodePlayed } from "./Podcasts";
 import { MusicSearch } from "./Search";
 import { PlayerBar } from "./PlayerBar";
 import { openFullPlayer, useCoreMusic, usePlayerNow } from "./source";
-import { togglePin, type MusicRef, type PodcastShow } from "./state";
+import { isPinned, togglePin, type MusicRef, type PodcastShow } from "./state";
 import { FocusContext } from "./ui";
+import { useMeanings } from "../controls/useMeanings";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import "./core-music14.css";
 
 type Tab = "home" | "library" | "podcasts" | "search";
@@ -121,23 +123,6 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
   }
 
   useInput((action, repeat) => {
-    if (action === "lb" || action === "rb") {
-      if (!repeat) go(ORDER[(Math.max(0, ORDER.indexOf(tab)) + (action === "lb" ? ORDER.length - 1 : 1)) % ORDER.length]);
-      return;
-    }
-    if (action === "menu") { if (repeat || !now) return now ? "silent" : false; openFullPlayer(now); return; }
-    if (action === "lt" || action === "rt") { if (!repeat) skip(action === "rt" ? 1 : -1); return; }
-    if (action === "y") { if (!repeat) go("search"); return; }
-    if (action === "x") {
-      if (repeat) return "silent";
-      const pin = pins.get(focused);
-      if (pin) {
-        const done = togglePin(pin);
-        toast(done === "full" ? t("Speed dial is full. Unpin something first.") : done === "pinned" ? t("Pinned to Speed dial") : t("Taken off Speed dial"), "info");
-        return;
-      }
-      return toggleEpisodePlayed(focused) ? undefined : "silent";
-    }
     if (action === "b") {
       if (onBar) { setFocused(remembered.current[tab] ?? ""); return; }
       if (openShow) { setOpenShow(null); setFocused(""); return; }
@@ -170,11 +155,42 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     return moved;
   }, Layer.view + 1, active && !account);
 
-  const onEpisode = focused.startsWith("ep:");
+  // Core 2.3.0 (the controls map): L1/R1 tabs, L2/R2 the list's top and end, X this item's Options (pin, played, the
+  // track before or after), Y search, Start the full player. The search tab's own keys stay with MusicSearch.
+  const [sheet, setSheet] = useState(false);
+  const toEnd = (side: number) => {
+    const list = nodes();
+    const node = side < 0 ? list[0] : list[list.length - 1];
+    if (!node) return "edge" as const;
+    setFocused(node.dataset.cm ?? "");
+  };
+  useMeanings("screen", {
+    tabs: (side) => go(ORDER[(Math.max(0, ORDER.indexOf(tab)) + (side < 0 ? ORDER.length - 1 : 1)) % ORDER.length]),
+    listEnds: (side) => toEnd(side),
+    options: () => { if (tab === "search") return false; if (onBar || !sheetRows.length) return "silent"; setSheet(true); },
+    search: () => { if (tab === "search") return false; go("search"); },
+    more: () => { if (!now || (tab === "search" && (focused.startsWith("recent:") || focused.startsWith("pick:")))) return false; openFullPlayer(now); },
+  }, Layer.view + 1, active && !account && !sheet);
+  const pin = pins.get(focused);
+  const sheetRows: SheetRow[] = [
+    ...(pin ? [{ id: "pin", label: isPinned(pin.key) ? t("Take off Speed dial") : t("Pin to Speed dial"), icon: SHEET_ICONS.pin, run: () => {
+      const done = togglePin(pin);
+      toast(done === "full" ? t("Speed dial is full. Unpin something first.") : done === "pinned" ? t("Pinned to Speed dial") : t("Taken off Speed dial"), "info");
+    } }] : []),
+    ...(focused.startsWith("ep:") ? [{ id: "played", label: t("Played or not played"), icon: SHEET_ICONS.check, run: () => { toggleEpisodePlayed(focused); } }] : []),
+    ...(now ? [
+      { id: "prev", label: t("Previous track"), icon: SHEET_ICONS.undo, run: () => { skip(-1); return "stay" as const; } },
+      { id: "next", label: t("Next track"), icon: SHEET_ICONS.play, run: () => { skip(1); return "stay" as const; } },
+      { id: "full", label: t("Full player"), icon: SHEET_ICONS.note, chevron: true, run: () => openFullPlayer(now) },
+    ] : []),
+  ];
+
   const removable = tab === "search" && (focused.startsWith("recent:") || focused.startsWith("pick:"));
   const hints: Hint[] = [
-    ["a", onBar ? "Select" : tab === "search" && !focused.startsWith("r:") && !focused.startsWith("pick:") ? "Open" : "Play"],
-    ...(tab === "search" ? [["x", "Voice"] as Hint] : pins.has(focused) ? [["x", "Pin to Speed dial"] as Hint] : onEpisode ? [["x", "Played"] as Hint] : []),
+    ["a", onBar ? "Select" : focused.startsWith("watch:") ? "Watch"
+      : (tab === "search" && !focused.startsWith("r:") && !focused.startsWith("pick:")) || focused.startsWith("r:mood:") ? "Open" : "Play"],
+    // 2.3.0: Search's X no longer asks by voice (it never listened); elsewhere X is this item's Options.
+    ...(tab !== "search" && !onBar && sheetRows.length ? [["x", "Options"] as Hint] : []),
     ...(tab === "search" ? [["y", "Keyboard"] as Hint] : [["y", "Search"] as Hint]),
     ...(removable ? [["menu", "Remove"] as Hint] : now ? [["menu", "Full player"] as Hint] : []),
     [["lb", "rb"], "Tabs"],
@@ -198,6 +214,7 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
           openShow={(show) => { setOpenShow(show); setTab("podcasts"); setFocused(""); }} />}
       </div>
       <PlayerBar active={active} />
+      <OptionsSheet open={sheet} context={t("Music")} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />
     </FocusContext.Provider>
     {account && active && <MusicAccount provider="youtubeMusic" startPairing completion="stay"
       onConnected={() => { setAccount(false); void loadMusicCatalog(true, true); }} onClose={() => setAccount(false)} />}

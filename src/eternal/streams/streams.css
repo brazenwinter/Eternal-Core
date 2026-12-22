@@ -32,3 +32,7 @@
 }
 .core-way-detail-list dt { color: var(--ink-2); font-weight: 600; }
 .core-way-detail-list dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Core 2.3.0: picture in picture holds Streaming's paused player while Home is shown (pipHome.ts): the player stops
+   owning the screen, so Home is whole and the video is only in its corner. */
+html.core-pip-holds-stream .app > .aster-streaming-player { visibility: hidden; pointer-events: none; }

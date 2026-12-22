@@ -1,9 +1,14 @@
 // The Wii Remote on a DolphinBar in mode 4 (src-tauri/src/eternal/wiimote.rs reads it). Its buttons
 // become Aster's own input actions: D-pad to move, A to select, B to go back, Home for Core (the
-// Control Center), plus for Options and minus for Orbit. Held D-pad directions repeat like a pad's.
+// Control Center), plus for Start. Held D-pad directions repeat like a pad's.
+// Core 2.3.0 (the controls map's stand-ins, map.ts STAND_INS): 1 is X (options), 2 is Y (search; held 0.6 s, Jarvis).
+// Minus is View: tapped alone it is L3 (Orbit), held alone Home; held with another button it is a shortcut (− + ↑
+// Activities, − + ← / → L1 / R1, − + A a screenshot, ../controls/shortcuts.ts).
 import { create } from "zustand";
 import { isTauri } from "../../api";
 import { dispatch, type Action } from "../../input";
+import { HOLD_MS, TAP_LIMIT_MS } from "../controls/map";
+import { chordEvent, runShell } from "../controls/shortcuts";
 import { useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings } from "../settings";
@@ -14,10 +19,58 @@ export const useWiimote = create<{ status: WiimoteStatus; pressed: Action[] }>((
 const REPEATS = new Set<Action>(["up", "down", "left", "right"]);
 const timers = new Map<Action, number>();
 
+/** Minus held: when, whether another button joined it (a shortcut), whether its hold (Home) fired. */
+let minus: { since: number; chord: boolean; fired: boolean; timer: number; held: Set<Action> } | null = null;
+/** 2 held: tap is search on release, hold is Jarvis. */
+let two: { since: number; fired: boolean; timer: number } | null = null;
+/** Buttons pressed as part of a minus chord: their release is the chord's, never a screen's. */
+const chordKeep = new Set<Action>();
+
 function press(action: Action, pressed: boolean) {
   useWiimote.setState((s) => ({ pressed: pressed ? [...s.pressed.filter((a) => a !== action), action] : s.pressed.filter((a) => a !== action) }));
   window.clearTimeout(timers.get(action));
   timers.delete(action);
+  if (action === "view") {
+    if (pressed) {
+      const entry = { since: performance.now(), chord: false, fired: false, timer: 0, held: new Set<Action>() };
+      entry.timer = window.setTimeout(() => { if (minus === entry && !entry.chord) { entry.fired = true; runShell("home"); } }, HOLD_MS);
+      minus = entry;
+      return;
+    }
+    const entry = minus;
+    minus = null;
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    if (entry.chord) chordEvent("end", undefined, [...entry.held], true);
+    else if (!entry.fired && performance.now() - entry.since <= TAP_LIMIT_MS) dispatch("l3");
+    return;
+  }
+  if (minus) {
+    minus.chord = true;
+    if (pressed) { minus.held.add(action); chordKeep.add(action); chordEvent("press", action, [...minus.held], true); }
+    else { minus.held.delete(action); chordKeep.delete(action); chordEvent("release", action, [...minus.held], true); }
+    return;
+  }
+  if (chordKeep.has(action)) { if (!pressed) chordKeep.delete(action); return; }
+  if (action === "y") {
+    if (pressed) {
+      const entry = { since: performance.now(), fired: false, timer: 0 };
+      entry.timer = window.setTimeout(() => {
+        if (two !== entry) return;
+        entry.fired = true;
+        // Jarvis listens while 2 stays down (the remote's presses never reach input.ts's held buttons).
+        void import("../controls/VoicePanel").then(({ startTalking }) => startTalking(() => useWiimote.getState().pressed.includes("y")));
+      }, HOLD_MS);
+      two = entry;
+      return;
+    }
+    const entry = two;
+    two = null;
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    if (!entry.fired && performance.now() - entry.since <= TAP_LIMIT_MS) dispatch("y");
+    return;
+  }
   if (!pressed) return;
   dispatch(action);
   if (!REPEATS.has(action)) return;

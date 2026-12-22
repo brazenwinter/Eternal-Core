@@ -16,6 +16,7 @@ import { optionsPriority, PlaybackShell, PlaybackTransport, playerPriority, seek
 import { CinemaLoadingError, CinemaLoadingScreen } from "./CinemaLoadingScreen";
 import { CinemaOptions, type CinemaOptionSection } from "./CinemaOptions";
 import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
+import { streamSeeThrough, usePipHoldsStream } from "../eternal/streams/pipHome"; // Core 2.3.0
 
 /**
  * Stremio playback through libmpv, drawn by mpv under a transparent WebView: every container and codec,
@@ -149,7 +150,8 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
 
   // The page shows through to mpv's picture: the app and the player turn transparent while it plays.
   // Keep the opaque loading screen until mpv has presented a frame below the WebView.
-  const seeThrough = started && videoOut;
+  const pipHeld = usePipHoldsStream((state) => state.held); // Core 2.3.0: picture in picture holds it behind Home
+  const seeThrough = streamSeeThrough(started, videoOut, pipHeld);
   useLayoutEffect(() => {
     if (!seeThrough) return;
     document.documentElement.classList.add("aster-mpv-active");

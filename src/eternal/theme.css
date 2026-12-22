@@ -71,6 +71,9 @@
 /* Home (1.4.0, owner's tour): the running game has no dot on its art; its short line under the art shows all the
    time, in green, focused or not (Cover.tsx core-is-running). */
 .cover.core-is-running .cover-frame::before { opacity: 1; background: var(--home-session-green, var(--ui-good, #3ddc84)); }
+/* 2.3.0 (2.2.0 tour): a game in Quick Resume wears the same line in Core's crimson, instead of 2.2.0's moon badge. Fixed
+   crimson, not the accent: the Automatic accent takes colours from the art. */
+.cover.core-is-suspended .cover-frame::before { opacity: 1; background: var(--core-crimson, #E0314A); }
 /* 2.0.0 (the 1.4.0 tour): the dot he still saw was the hero's "Running" over the game's art, not the tile's. Core shows the
    word in green with no dot; the tile keeps its green line (Cover.tsx core-is-running is set only on Home's rail). */
 :root:not(.core-aster-mode) .home .hero-eyebrow .live .live-dot { display: none; }

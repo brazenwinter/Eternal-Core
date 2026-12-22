@@ -153,6 +153,9 @@ fn now_ms() -> i64 {
 /// Whether a game is suspended.
 pub fn parked(id: &str) -> bool { state().games.iter().any(|game| game.id == id) }
 
+/// The suspended games' names, newest first (power_guard.rs, for Windows' shutdown screen).
+pub fn suspended_titles() -> Vec<String> { shown(&state()).into_iter().map(|game| game.title).collect() }
+
 /// Whether a process belongs to a suspended game.
 pub fn parked_pid(pid: u32) -> bool { state().games.iter().any(|game| game.processes.iter().any(|p| p.pid == pid)) }
 
@@ -246,7 +249,10 @@ pub fn snapshot(take_lost: bool) -> Snapshot {
     Snapshot { suspended: shown(&state), verdicts: state.verdicts.clone(), free_bytes, lost }
 }
 
-fn emit_state(app: &AppHandle) { let _ = app.emit(STATE_EVENT, snapshot(false)); }
+fn emit_state(app: &AppHandle) {
+    let _ = app.emit(STATE_EVENT, snapshot(false));
+    super::power_guard::sync(app); // Core 2.2.0: Windows' shutdown screen names the suspended games
+}
 
 fn emit_phase(app: &AppHandle, id: &str, title: &str, phase: &str, reason: Option<&str>, sleep: bool) {
     let _ = app.emit(PHASE_EVENT, Phase { id, title, phase, reason, sleep });

@@ -1,13 +1,37 @@
-/* Hold Y: Jarvis's small answer panel, under the top bar in the middle (Core 2.0.0). */
+/* Hold Y: Jarvis's answer panel under the top bar (Core 2.0.0). Core 2.3.0 (T22Jarvis): at the left under the bar, his
+   own mark speaking with the bubble coming out of it, a pill for who answered, and the panel's own hints. Sizes are the
+   board's px at 1080p (1rem = 16px). */
 .core-voice {
-  position: fixed; z-index: 60; top: 7.5rem; left: 50%; translate: -50% 0;
-  display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: 1rem; align-items: center;
-  width: min(44rem, calc(100vw - 6rem)); padding: 1.125rem 1.5rem; box-sizing: border-box;
-  border-radius: 1.375rem; color: var(--core-ink, #f4f4f1); box-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / .5);
+  position: fixed; z-index: 60; top: 7.875rem; left: 6.5rem;
+  display: flex; flex-direction: column;
+  width: min(43.75rem, calc(100vw - 8rem)); padding: 1.25rem 1.5rem; box-sizing: border-box;
+  border-radius: 1.375rem; color: var(--core-ink, #f4f4f1); box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .55);
+  background: rgb(28 28 31 / .82);
 }
-.core-voice-text { display: flex; flex-direction: column; min-width: 0; gap: .125rem; }
-.core-voice-cap { font-size: .8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--core-ink-muted, rgb(244 244 241 / .45)); }
-.core-voice-said { font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-voice-said:empty { display: none; }
-.core-voice-line { font-size: 1.25rem; font-weight: 620; line-height: 1.35; }
+.core-voice-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 1.75rem; }
+.core-voice-said { min-width: 0; font-size: 1rem; font-weight: 650; color: rgb(244 244 241 / .56); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Who answered: home (green dot) or Core on its own (grey dot). */
+.core-voice-pill {
+  display: inline-flex; align-items: center; gap: .5rem; flex: none; height: 1.75rem; padding: 0 .6875rem; border-radius: 999px;
+  background: rgb(244 244 241 / .08); font-size: .84375rem; font-weight: 700; white-space: nowrap; color: var(--core-ink, #f4f4f1);
+}
+.core-voice-pill > i { width: .5625rem; height: .5625rem; border-radius: 50%; background: rgb(244 244 241 / .45); flex: none; }
+.core-voice-pill.is-home > i { background: #4fd58b; box-shadow: 0 0 0 .25rem rgb(79 213 139 / .18); }
+.core-voice-body { margin-top: .875rem; display: flex; align-items: flex-start; gap: 1.5rem; }
+.core-voice-body > .core-jarvis-core { flex: none; }
+.core-voice-bubble {
+  position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .375rem;
+  padding: .875rem 1.125rem; border-radius: 1.125rem; background: #26272c;
+}
+/* The tail points left, at Jarvis's mark. */
+.core-voice-tail { position: absolute; left: -.5625rem; top: 1.875rem; width: 1.125rem; height: 1.125rem; rotate: 45deg; border-radius: .1875rem; background: #26272c; }
+.core-voice-line { position: relative; font-size: 1.3125rem; font-weight: 600; line-height: 1.38; }
 .core-voice-line.is-waiting { color: rgb(244 244 241 / .62); }
+/* Core 2.2.0: Jarvis at home can say more than a line: smaller type, six lines at most. */
+.core-voice-line.is-long { font-size: 1.0625rem; line-height: 1.4; }
+.core-voice-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+/* Why Core answered instead of home, or why it can't hear: one plain line. */
+.core-voice-note { position: relative; font-size: .90625rem; font-weight: 600; line-height: 1.35; color: rgb(244 244 241 / .56); }
+.core-voice-hints { margin-top: .875rem; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-size: .90625rem; font-weight: 650; color: rgb(244 244 241 / .56); }
+.core-voice-hints > span { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.core-voice-key { display: inline-flex; align-items: center; gap: .25rem; }

@@ -1,7 +1,23 @@
 // Included by build.rs in place of `tauri_build::build()`: the same build, plus the permissions of
 // Core's "eternal" plugin (src/eternal/mod.rs). Keep this command list in step with generate_handler! in mod.rs.
 tauri_build::try_build(
-    tauri_build::Attributes::new().plugin(
+    tauri_build::Attributes::new()
+        // Core 2.2.0: test executables never get Tauri's resource manifest (it's linked into the app's own exe only), so
+        // they stop at once on Windows with STATUS_ENTRYPOINT_NOT_FOUND (comctl32 v6 imports). For the CI test build
+        // only (CORE_TEST_MANIFEST set), the same manifest is embedded by the linker in every target instead.
+        .windows_attributes({
+            println!("cargo:rerun-if-env-changed=CORE_TEST_MANIFEST");
+            if std::env::var_os("CORE_TEST_MANIFEST").is_some() {
+                let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/eternal/test-common-controls.manifest");
+                println!("cargo:rerun-if-changed={}", manifest.display());
+                println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+                println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+                tauri_build::WindowsAttributes::new_without_app_manifest()
+            } else {
+                tauri_build::WindowsAttributes::new()
+            }
+        })
+        .plugin(
         "eternal",
         tauri_build::InlinedPlugin::new()
             .commands(&[
@@ -43,13 +59,21 @@ tauri_build::try_build(
                 "steam_install_begin", "boxart_banners", "catalog_art", "catalog_details",
                 "pip_glide", "pip_duck",
                 "ytm_speed_dial", "ytm_podcasts", "ytm_podcast_show", "ytm_station",
-                "ytm_home", "ytm_song_info", "ytm_lyrics", "ytm_rate", "ytm_save",
+                "ytm_home", "ytm_song_info", "ytm_lyrics", "ytm_rate", "ytm_save", "ytm_explore",
                 "warp_launcher_state", "warp_launcher_step_aside", "lgtv_legacy", "lgtv_firewall", "lgtv_firewall_open",
                 "screen_probe",
                 "warp_launcher_hide",
                 "store_exclusives", "store_not_on_steam", "store_open_exclusive",
                 "resume_state", "resume_check", "resume_suspend", "resume_resume", "resume_release", "resume_force_close",
                 "pip_dock", "pip_big",
+                "steam_install_open",
+                "bluetooth_state", "bluetooth_set",
+                "ha_ask", "ha_assistants", "power_guard_allow",
+                "app_force_close",
+                "shortcuts_in_games", "shortcut_mute",
+                "steam_app_types",
+                "ha_speak",
+                "bluetooth_devices", "bluetooth_audio_connect", "quick_extras", "quick_extra_set", "quick_network",
             ])
             .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
     ),

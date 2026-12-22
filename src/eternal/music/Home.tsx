@@ -13,7 +13,7 @@ import { CastIcon, SignInIcon } from "./icons";
 import { playSpeedDial, refOfPin, speedDialKind, useSpeedDialTiles, useSpeedDial } from "./speedDial";
 import { useMusicMemory, type MusicRef } from "./state";
 import { calmLine, DialTile, Empty, Pill, Section, Shelf, SongRow, Tile, useFocusProps } from "./ui";
-import { loadYouTubeHome, useYouTubeHome, type DialItem, type YtmShelf } from "./ytm";
+import { loadYouTubeHome, useYouTubeHome, type DialItem, type YtmChip, type YtmShelf } from "./ytm";
 
 const pinFor = (item: DialItem): MusicRef | undefined => item.kind === "episode" || item.kind === "podcast" ? undefined
   : { ...refOf(entryOf(item)), ...(item.kind === "station" ? { kind: "station" as const } : {}) };
@@ -59,11 +59,18 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
   const againItems: (MusicRef | MusicEntry)[] = again?.items.length ? again.items.slice(0, 12).map(entryOf) : recent.slice(0, 8);
   const [calmTitle, calmBody] = useMemo(() => calmLine(), [home.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 2.3.0 (2.2.0 tour, "every button works or goes"): the chosen chip is the one YouTube Music marks as chosen (or the
+  // one asked for), a chip's page shows that it's loading or why it couldn't load, and the chosen chip again goes back
+  // to everything. Play from your phone sits at the end of the chip row (it was below fourteen shelves).
+  const chosen = (chip: YtmChip) => !!chip.params && (home.params ? chip.params === home.params : chip.selected);
   return <div className="cm-home">
-    {linked && home.chips.length > 0 && <div className="cm-moods" role="group" aria-label={t("Moods")}>
-      {home.chips.map((chip) => <Pill key={chip.title} id={`mood:${chip.title}`} filter active={!!chip.params && chip.params === home.params}
-        onPress={() => void loadYouTubeHome(chip.params && chip.params !== home.params ? chip.params : null)}>{chip.title}</Pill>)}
-    </div>}
+    <div className="cm-moods" role="group" aria-label={t("Moods")}>
+      {linked && home.chips.map((chip) => <Pill key={chip.title} id={`mood:${chip.title}`} filter active={chosen(chip)}
+        onPress={() => void loadYouTubeHome(chip.params && !chosen(chip) ? chip.params : null)}>{chip.title}</Pill>)}
+      <CastPill />
+    </div>
+    {linked && filtered && home.loading && <p className="cm-muted cm-mood-line" role="status">{t("Changing the mood…")}</p>}
+    {linked && filtered && !home.loading && home.error && shelves.length > 0 && <p className="cm-muted cm-mood-line" role="status">{t("That mood didn't load. These are the shelves from before.")}</p>}
 
     {!linked && <SignInRow onPress={signIn} />}
     {linked && home.error && !shelves.length && <Empty title={t(calmTitle)}>{t(calmBody)}</Empty>}
@@ -91,22 +98,21 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
 
     {mixed && <FeedShelf shelf={mixed} index={-1} />}
     {rest.map((shelf, index) => <FeedShelf key={`${shelf.title}:${index}`} shelf={shelf} index={index} />)}
-
-    <CastCard />
   </div>;
 }
 
-/** One of YouTube Music's shelves: songs as two columns of rows, everything else as a row of tiles. */
-function FeedShelf({ shelf, index }: { shelf: YtmShelf; index: number }) {
+/** One of YouTube Music's shelves: songs as two columns of rows, everything else as a row of tiles. `prefix` keeps the
+ *  focus keys of another page's shelves apart (Explore). */
+export function FeedShelf({ shelf, index, prefix = "feed", rows = 8 }: { shelf: YtmShelf; index: number; prefix?: string; rows?: number }) {
   const songs = shelf.layout === "list" && shelf.items.every((item) => item.kind === "track" || item.kind === "episode");
   if (songs) return <Section title={shelf.title} note={shelf.strapline ?? undefined}>
     <div className="cm-list cm-two">
-      {shelf.items.slice(0, 8).map((item) => <SongRow key={item.kind + item.id} id={`feed:${index}:${item.kind}:${item.id}`} title={item.title}
+      {shelf.items.slice(0, rows).map((item) => <SongRow key={item.kind + item.id} id={`${prefix}:${index}:${item.kind}:${item.id}`} title={item.title}
         subtitle={item.subtitle ?? undefined} art={item.art} duration={item.seconds} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
     </div>
   </Section>;
   return <Shelf title={shelf.title} note={shelf.strapline ?? undefined} className="cm-big">
-    {shelf.items.map((item) => <Tile key={item.kind + item.id} id={`feed:${index}:${item.kind}:${item.id}`} title={item.title} subtitle={item.subtitle ?? undefined}
+    {shelf.items.map((item) => <Tile key={item.kind + item.id} id={`${prefix}:${index}:${item.kind}:${item.id}`} title={item.title} subtitle={item.subtitle ?? undefined}
       art={item.art} round={isRound(item)} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
   </Shelf>;
 }
@@ -120,16 +126,12 @@ function SignInRow({ onPress }: { onPress: () => void }) {
   </button>;
 }
 
-/** Play from your phone: YouTube's TV page, where the phone's YouTube and YouTube Music apps can cast. */
-function CastCard() {
-  const props = useFocusProps("cast", "cm-card cm-cast");
+/** Play from your phone: YouTube's TV page, where the phone's YouTube and YouTube Music apps can cast. 2.3.0: a pill at
+ *  the end of the chip row, the first thing on Home (2.2.0 tour, "Play from phone moves up"). */
+function CastPill() {
   const open = () => {
     useStore.setState({ youtubeSiteOpen: true, youtubeSiteBackground: false, overlay: null, gameMenu: null });
     toast(t("On your phone, tap Cast in YouTube or YouTube Music and pick this TV. First time: link it with the TV code in YouTube's settings here."), "info");
   };
-  return <button type="button" {...props} onClick={open}>
-    <span className="cm-card-icon"><CastIcon size={28} /></span>
-    <span><strong>{t("Play from your phone")}</strong><small>{t("Cast from the YouTube Music app; it plays here on the TV.")}</small></span>
-    <span className="cm-focus-line" aria-hidden="true" />
-  </button>;
+  return <Pill id="cast" className="cm-cast-pill" onPress={open}><CastIcon size={20} />{t("Play from phone")}</Pill>;
 }

@@ -27,7 +27,10 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), String> {
     let app = app.clone();
     std::thread::Builder::new().name("core-voice".into()).spawn(move || listen(app, ready_tx, stop_rx))
         .map_err(|_| "Voice isn't available".to_owned())?;
-    let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|_| "Windows didn't start listening".to_owned())?;
+    let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|_| {
+        crate::log::warn("[core:jarvis] voice: Windows didn't start listening within 8 s");
+        "Windows didn't start listening within 8 seconds. Is a microphone set as the default input?".to_owned()
+    })?;
     if ready.is_ok() { *STOP.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx); }
     ready
 }
@@ -53,7 +56,7 @@ fn listen(app: AppHandle, ready: mpsc::Sender<Result<(), String>>, stop: mpsc::R
         } else if error.code().0 as u32 == 0x8007_0005 {
             "Windows isn't letting Core use the microphone (Settings › Privacy › Microphone)".to_owned()
         } else {
-            format!("Windows couldn't listen ({})", error.message())
+            format!("Windows couldn't listen ({}, code 0x{:08X})", error.message().to_string().trim(), error.code().0 as u32)
         }
     };
     let started = (|| -> Result<(SpeechRecognizer, SpeechContinuousRecognitionSession), String> {
@@ -83,7 +86,7 @@ fn listen(app: AppHandle, ready: mpsc::Sender<Result<(), String>>, stop: mpsc::R
     })();
     let (recognizer, session) = match started {
         Ok(started) => { let _ = ready.send(Ok(())); started }
-        Err(message) => { crate::log::info(&format!("voice: {message}")); let _ = ready.send(Err(message)); return; }
+        Err(message) => { crate::log::warn(&format!("[core:jarvis] voice: {message}")); let _ = ready.send(Err(message)); return; }
     };
     // Held at most a minute; letting go of Y stops it sooner.
     let _ = stop.recv_timeout(std::time::Duration::from_secs(60));

@@ -158,7 +158,8 @@ export function CanonHome({ active }: { active: boolean }) {
       case "up": case "b": if (!repeat) close(); return;
       case "down": return "edge";
       case "a": if (!repeat && picks[index]) { close(); openGameDetails(picks[index].game); } return;
-      case "menu": if (!repeat && picks[index]) openGameMenu(picks[index].game); return;
+      // Core 2.3.0 (the 22 Dec control rules): X is the pick's game Options (was Start).
+      case "x": if (!repeat && picks[index]) openGameMenu(picks[index].game); return; // meaning: options
       default: return false;
     }
   }, Layer.view + 1, active && open);

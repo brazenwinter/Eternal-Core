@@ -7,6 +7,8 @@ use serde_json::Value;
 fn keys(value: Option<&Value>) -> usize { value.and_then(Value::as_object).map_or(0, |map| map.len()) }
 
 pub(crate) fn looks_like_reset(previous: &Settings, next: &Settings) -> bool {
+    // Still the first-run settings (src/firstRun.json): nothing of the user's to lose, so the first save goes through.
+    if previous.aster == Settings::default().aster { return false; }
     aster_looks_reset(previous.aster.as_ref(), next.aster.as_ref())
 }
 

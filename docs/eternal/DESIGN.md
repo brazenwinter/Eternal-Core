@@ -154,6 +154,43 @@ Two standing rules from Vonn (19 Dec 2026). They apply to every Core change.
      bar; Start opens the quick performance settings, the old Performance widget's). The Player keeps today's card with the
      content as the focus: a bar between the times, the name under it, A pauses; a video's corner and size are plain values,
      never a drawing. Close game says what it does (Suspends / Closes fully).
+   - Control Center, 2.2.0 (2.1.0 tour, signed off 21 Dec, T21Player/T21Overlay; widgets22.css): the Player card is the blend
+     of his two Gemini ideas: at rest no buttons, the biggest picture the cell allows, the bar with both times, the name and
+     its source; focused, three bare icons (10 s back, pause/play, 10 s on) fade in under the picture, which shrinks only
+     enough for them, and a press shows a glass mark over the picture that fades. The PiP icon in the header is the video's
+     corner and size (a little screen in that corner, larger with the size); X and Y change it. The D-pad's left and right
+     skip on the focused Player card while the left stick still moves between widgets. Now Playing has a second page (right
+     stick): the overlay's levels as a list with a live preview in its real corner, then Corner and Skip launchers. A
+     suspended game never shows as Now Playing. Quick settings gains Bluetooth beside Sound (Windows' own radio switch).
+   - Store, Stremio and Customization, 2.2.0 (the 2.1.0 tour, signed off 21 Dec, T21Stremio/T21Customize): the Store's
+     Exclusives tab right after Featured and a "Not on Steam" shelf on Featured. Ways to watch fits one screen: the
+     picture is 46% of the screen's height with nothing over it, Play best match, its line and the other ways beside it,
+     no second "Ways to watch" title; Play best match fills a ring in the accent over four seconds ("Playing in 3") and
+     plays, any button stops it. A game's Options › Customization is one page with Artwork, Game theme and Launch curtain
+     side by side, every row showing its value and A moving it on; Settings › Customization stays as it was.
+   - Shell, 2.3.0 (the 2.2.0 tour, signed off 22 Dec; T22Library, T22GameView): the Library's and Emulation's tabs move as
+     Orbit's (one gliding glass pill with the crimson bar, only the tab you're on shows its name, counts by the grid's
+     heading); a game in Quick Resume wears a red line on Home's rail as a running game wears green; a suspended game's
+     A opens its page (moon, "Suspended · 12 min ago", Resume); Options slides in from the right, beside the text and above
+     the trailers, rows in two columns; Orbit's icons sit centred again (no gap after a folded name).
+   - Jarvis, picture in picture and Warp music, 2.3.0 (the 2.2.0 tour, signed off 22 Dec, T22Jarvis/T22PiP): hold Y's panel sits
+     under the bar at the left, Jarvis's own mark speaking with the bubble out of it (never the Core logo), a pill saying
+     "Home is answering" (green dot) or "Answering here" (grey) and, when Core answered instead, the plain reason under the
+     answer; home's answers are spoken in home's own voice (Home Assistant's text-to-speech), never Windows'. The big
+     picture-in-picture view is one row with a real focus (10 s back, Pause, 10 s on, Subtitles, Audio, Next, Corner, Full
+     screen, Close; the focused one in the accent with the short white line), its controls fade after 10 s leaving only the
+     picture, and holding B fills a ring on Close. Picture in picture over Home leaves Home whole. In Warp a playing song's
+     card takes the video's place (880 × 300 smoked glass, cover left), fading out as the game starts unless Y keeps it.
+   - Control Center, 2.3.0 (2.2.0 tour, signed off 22 Dec, T22Controls/T22QuickResume/T22Player; widgets23.css): one rule
+     for every widget. On a card the left stick and the D-pad only move between widgets, the right stick turns its pages,
+     A enters (a card with nothing to press opens its extended view), X opens its options in one sheet from the right
+     (options.tsx: moving only moves the focus, A presses, a Close row closes fully on hold A for a second with a ring),
+     Start its extended view and hold Start a real page. One page indicator (dots.tsx): grey 8 px dots, the page you're on
+     a 22 × 8 px pill in the accent, centred 14 px above the card's foot. Quick Resume's art takes the card's round corners
+     and its title has no shadow; Now Playing's pages are the game you're in, then the Quick Resume games (A, then A again,
+     switches: yours suspends first); its extended view is nine value tiles, 3 × 3, with the overlay's levels, corner, look
+     and colour in the FPS overlay tile's X sheet. The Player is entered with A (focus on Pause), Speed dial puts the cover
+     on the left and six pins 3 × 2 on the right. One FPS overlay switch: Off turns it off for the game in front too.
 2. **Anything visually new is mocked up before it's built** (Claude's phone-viewable preview boards since 19 Dec). A new screen, component,
    badge, icon or animation gets a Gemini mock-up first; it's built only from the signed-off joint
    list (Vonn's tour notes, Claude's review and Gemini's mock-ups). Reusing an existing Aster

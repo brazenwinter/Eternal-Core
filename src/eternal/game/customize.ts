@@ -2,6 +2,8 @@
 // Customization for that game. Settings › Customization then opens with the game's own three pages on top (Artwork,
 // Game theme, Launch curtain: Aster's per-game pages, which open over the game's page as before), above Core's
 // everywhere rows. Leaving Settings the way you came brings the game's page back.
+// Core 2.2.0: Options › Customization opens the game's own page instead (CustomizePage.tsx); nothing calls
+// openCustomizationFor now, so Settings › Customization shows just its own rows, as it always has.
 import { openAsterSettings, returnFromSettings } from "../../settingsRoute";
 import { gameById, openGameDetails, openGameMenu, useStore } from "../../store";
 import type { Game } from "../../types";

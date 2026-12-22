@@ -10,6 +10,7 @@ import { useHomeIntro } from "../homeIntro";
 import { useModeTransition } from "../shellPower";
 import { gamesRunning, useStore } from "../store";
 import { externalMediaReason, useExternalMediaBlocks } from "../userMusicPlayback";
+import { useVideoInPip } from "../eternal/music/queueHold"; // Core 2.2.0: quiet while a video plays in picture in picture
 import ambientUrl from "../assets/aster-ambient.ogg";
 
 const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "error"] as const;
@@ -58,11 +59,12 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
   const viewBlocked = blocked || (idle && !(source && desktopSource === source));
   // Spotify, YouTube Music or another app's media session, from the reading game themes share.
   const externalMedia = useExternalMediaBlocks(enabled && !viewBlocked && isTauri);
-  const play = enabled && !viewBlocked && !nativePlayer && !musicPlaying && !otherMedia && !externalMedia && !previewActive && !headphones && !callHold;
+  const pipVideo = useVideoInPip(); // Core 2.2.0
+  const play = enabled && !viewBlocked && !nativePlayer && !musicPlaying && !otherMedia && !externalMedia && !previewActive && !headphones && !callHold && !pipVideo;
   // Every hold and release goes to the log with what caused it, so an interruption names itself.
   const holds = !enabled ? "" : [blocked && "screen", !blocked && viewBlocked && "window-hidden", nativePlayer && "game-or-trailer",
     musicPlaying && "user-music", otherMedia && `media:${otherMediaName.current}`, externalMedia && `external:${externalMediaReason()}`,
-    previewActive && "theme-preview", headphones && "headphones", callHold && "discord-call"].filter(Boolean).join(",");
+    previewActive && "theme-preview", headphones && "headphones", callHold && "discord-call", pipVideo && "pip-video"].filter(Boolean).join(",");
   useEffect(() => {
     if (!enabled) return;
     const player = audio.current;

@@ -32,7 +32,8 @@ use tauri::{AppHandle, Emitter, Manager};
 /// The page event for every capture (main window and the overlay above games).
 pub(crate) const EVENT: &str = "core-capture";
 pub(crate) const OVERLAY: &str = "core-capture";
-const HOLD: Duration = Duration::from_millis(500);
+/// Core 2.3.0: the controls map's one hold length (0.6 s, src/eternal/controls/map.ts HOLD_MS).
+const HOLD: Duration = Duration::from_millis(600);
 const LONGEST_CLIP: Duration = Duration::from_secs(30 * 60);
 const TOAST: Duration = Duration::from_millis(4600);
 /// 2.1.0: after a clip is saved, presses wait this long (the hold that stopped it is still being let go).
@@ -1019,5 +1020,14 @@ pub(crate) mod game_bar {
         if !marker().is_file() { return; }
         crate::log::info("capture: putting Game Bar's captures back on after an interrupted clip");
         if set_captures(true).is_ok() { let _ = std::fs::remove_file(marker()); }
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    /// Core 2.3.0: the capture button's hold (record) is the controls map's one hold length, 0.6 s (map.ts HOLD_MS).
+    #[test]
+    fn capture_hold_is_the_maps_hold() {
+        assert_eq!(super::HOLD.as_millis(), 600);
     }
 }

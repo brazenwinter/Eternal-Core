@@ -23,7 +23,8 @@ pub(crate) fn warp_on() -> bool { SKIP_PROMPTS.load(Ordering::Relaxed) }
 
 /// How long a closing game gets to quit by itself before its processes are ended.
 pub(crate) fn close_grace(aster: Duration) -> Duration {
-    if SKIP_PROMPTS.load(Ordering::Relaxed) { aster.min(Duration::from_millis(2500)) } else { aster }
+    let grace = if SKIP_PROMPTS.load(Ordering::Relaxed) { aster.min(Duration::from_millis(2500)) } else { aster };
+    super::app_close::grace(grace) // Core 2.3.0: an app forced closed from the Apps page gets no grace
 }
 
 /// True when one of these processes shows a standard Windows dialog box (#32770): the game asking whether to quit.

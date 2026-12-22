@@ -4,6 +4,7 @@ import { animateFromTimeline } from "../motion";
 import { Glyph, type Button } from "./Glyph";
 import { HintGlyphButton } from "./Hints";
 import { observeSectionLabels } from "./sectionLabelFade";
+import { useCoreTabBar } from "../eternal/shell/libraryBar"; // Core 2.3.0: the Library's bar moves like Orbit
 import "./filter-ribbon.css";
 
 /** `logoOnly`: the icon is a logo that names the tab by itself (the Emulation library's consoles, Andrea E11);
@@ -30,12 +31,15 @@ export type FilterRibbonProps<T extends string> = {
   tabData?: (id: T) => Record<`data-${string}`, string | undefined>;
   placement?: "topbar";
   appearance?: "text";
+  /** Core 2.3.0: Core's tab bar (Orbit's motion, one gliding pill, names only on the tab you're on), src/eternal/shell/libraryBar.tsx. */
+  coreBar?: boolean;
 };
 
 export function FilterRibbon<T extends string>({ items, value, label, onSelect, focused, buttons = ["lt", "rt"],
-  idPrefix, widgetControlPrefix, controls, showAll = false, onFocusTab, tabData, placement, appearance }: FilterRibbonProps<T>) {
+  idPrefix, widgetControlPrefix, controls, showAll = false, onFocusTab, tabData, placement, appearance, coreBar }: FilterRibbonProps<T>) {
   const track = useRef<HTMLDivElement>(null);
   const inTopBar = placement === "topbar";
+  const core = useCoreTabBar(track, value, inTopBar && !!coreBar); // Core 2.3.0
   const current = Math.max(0, items.findIndex((item) => item.id === value));
   const [overflowing, setOverflowing] = useState(false);
   // Collections changed in quick succession: each move is a short glide
@@ -65,6 +69,7 @@ export function FilterRibbon<T extends string>({ items, value, label, onSelect, 
     if (inTopBar && track.current) return observeSectionLabels(track.current);
   }, [contentKey, inTopBar]);
   const reveal = () => {
+    if (core.on) return; // Core 2.3.0: the row glides to centre the tab (libraryBar.tsx)
     const list = track.current;
     const item = list?.querySelector<HTMLElement>(".is-focused") ?? list?.querySelector<HTMLElement>(".is-active");
     if (!list || !item || !showAll && !inTopBar) return;
@@ -102,7 +107,7 @@ export function FilterRibbon<T extends string>({ items, value, label, onSelect, 
     const from = drawn.current;
     drawn.current = undefined;
     const list = track.current;
-    if (!list || !from) return;
+    if (!list || !from || core.on) return; // Core 2.3.0: real widths move the row, no scaled pieces
     moves.current.forEach((animation) => animation.cancel());
     moves.current = [];
     // The row's own scroll (where every collection is shown) is part of the same movement.
@@ -144,9 +149,10 @@ export function FilterRibbon<T extends string>({ items, value, label, onSelect, 
     return <HintGlyphButton button={button} label={label + (index === 0 ? " ←" : " →")} onActivate={() => dispatch(button)} />;
   };
 
-  return <nav className="filter-rail" data-appearance={appearance} aria-label={label}>
+  return <nav className="filter-rail" data-appearance={appearance} aria-label={label} data-core-bar={core.on || undefined}>
     <span>{shoulder(0)}</span>
     <div className={`filter-track${overflowing ? " is-overflowing" : ""}`} role="tablist" aria-label={label} ref={track} onScroll={measure} style={pace}>
+      {core.pill}
       {items.map((item, index) => {
         // Collections before the previous one wait just left of the row instead of being unmounted,
         // so they leave and come back with the row's own movement.
@@ -157,8 +163,10 @@ export function FilterRibbon<T extends string>({ items, value, label, onSelect, 
           id={idPrefix ? `${idPrefix}-${item.id}` : undefined} aria-controls={selected ? controls : undefined} aria-hidden={gone || undefined} tabIndex={gone ? -1 : undefined}
           onClick={() => onSelect?.(item.id)} onFocus={() => onFocusTab?.(item.id)} data-filter-tab={item.id}
           data-cc-widget-control={widgetControlPrefix && widgetControlPrefix + item.id} data-core-icon={item.icon ? "" : undefined}>{/* Core 2.0.0: tabs as icons (eternal/shell/shell.css) */}
-          {item.icon}<span data-section-label={inTopBar || undefined} className={item.logoOnly && item.icon ? "filter-label-hidden" : undefined}>{item.label}</span>
-          {item.count != null && <span className="filter-count" aria-hidden={!selected || undefined}>{item.count}</span>}
+          {item.icon}{core.on /* Core 2.3.0: the name folds in a grid, as Orbit's; the count sits by the grid instead */
+            ? <span data-section-label className={`core-bar-name${item.logoOnly && item.icon ? " filter-label-hidden" : ""}`}><span>{item.label}</span></span>
+            : <span data-section-label={inTopBar || undefined} className={item.logoOnly && item.icon ? "filter-label-hidden" : undefined}>{item.label}</span>}
+          {item.count != null && !core.on && <span className="filter-count" aria-hidden={!selected || undefined}>{item.count}</span>}
         </button>;
       })}
     </div>

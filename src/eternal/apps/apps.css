@@ -1,0 +1,67 @@
+/* Core 2.3.0: the Apps tab in Core's look (CoreApps.tsx), from board T22Apps at 1920x1080 (1rem = 16px): the sections bar
+   at the top (icons, the focused section's name unfolding on a glass pill that glides like Orbit's), the hero at the left
+   (the section and place, the name at 104 px, Running in green, when it was last opened, the actions), the shelf of 168 px
+   square tiles with Core's ring and the short white line, a green line on a running app; "Found on this PC" under Recent.
+   The user's accent is the ring (his is teal), never a fixed crimson. */
+.core-apps { padding: 0 0 0 var(--pad-x, 6.5rem); }
+.core-apps-bar { position: absolute; left: var(--pad-x, 6.5rem); top: 7.25rem; z-index: 2; display: flex; align-items: center; gap: .625rem; }
+.core-apps-key { display: inline-flex; align-items: center; opacity: .72; }
+.core-apps-tabs { display: flex; align-items: center; gap: .25rem; }
+.core-apps-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 0; height: 2.875rem; padding: 0 .8rem; border: 0; border-radius: .8125rem;
+  background: none; color: rgb(244 244 241 / .45); font: inherit; font-size: 1.25rem; font-weight: 620; white-space: nowrap; cursor: pointer;
+}
+.core-apps-tab.is-on { color: #f4f4f1; }
+.core-apps-pill {
+  position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: rgb(244 244 241 / .12);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.core-apps-pill::after { content: ""; position: absolute; left: 50%; bottom: -.5rem; width: 1.5rem; height: 3px; margin-left: -.75rem; border-radius: 2px; background: var(--accent, #E0314A); }
+.core-apps-tab-icon { display: grid; place-items: center; }
+.core-apps-tab-icon svg { width: 1.5rem; height: 1.5rem; }
+.core-apps-tab-name { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns .32s cubic-bezier(.16,1,.3,1), opacity .2s ease, margin .32s cubic-bezier(.16,1,.3,1); }
+.core-apps-tab-name > span { overflow: hidden; }
+.core-apps-tab.is-on .core-apps-tab-name { grid-template-columns: 1fr; opacity: 1; margin-left: .5625rem; }
+@media (prefers-reduced-motion: reduce) { .core-apps-tab-name { transition: none; } }
+
+.core-apps-hero { position: relative; margin-top: 10.625rem; max-width: 68.75rem; animation: rise .45s var(--ease) both; }
+.core-apps-place { font-size: .9375rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: rgb(244 244 241 / .7); }
+.core-apps-name { margin: .875rem 0 0; font-size: 6.5rem; font-weight: 800; letter-spacing: -.02em; line-height: 1; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.core-apps-logo { display: block; width: min(40rem, 70vw); height: auto; max-height: 9rem; object-fit: contain; object-position: left center; }
+.core-apps-meta { display: flex; align-items: center; gap: .875rem; margin-top: 1.375rem; font-size: 1.25rem; font-weight: 600; }
+.core-apps-running { display: inline-flex; align-items: center; gap: .625rem; color: #7BE3A8; }
+.core-apps-running i { width: .625rem; height: .625rem; border-radius: 50%; background: #4fd58b; box-shadow: 0 0 .5rem rgb(79 213 139 / .7); }
+.core-apps-quiet { color: rgb(244 244 241 / .72); }
+.core-apps-actions { display: flex; gap: .8125rem; margin-top: 1.75rem; }
+.core-apps-action { display: inline-flex; align-items: center; gap: .625rem; height: 3.25rem; padding: 0 1.25rem; border-radius: .875rem;
+  background: rgb(244 244 241 / .1); font-size: 1.125rem; font-weight: 700; }
+.core-apps-action.is-main { background: #f4f4f1; color: #0b0b0c; }
+.core-apps-search { margin: 1rem 0 0; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+
+.core-apps-heading { display: flex; align-items: baseline; gap: .875rem; margin-top: auto; padding-top: 1.5rem; }
+.core-apps-heading.is-found { margin-top: 0; padding-top: 1.25rem; }
+.core-apps-heading b { font-size: 1.375rem; font-weight: 700; }
+.core-apps-heading span { font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .56); }
+.core-apps-shelf { position: relative; flex: none; height: 10.5rem; margin-top: .875rem; margin-bottom: 1rem; }
+.core-apps-shelf.is-found { height: 7.5rem; margin-bottom: 5.5rem; }
+.core-apps-shelf:last-of-type:not(.is-found) { margin-bottom: 5.5rem; }
+.core-apps-shelf.is-resting { opacity: .55; }
+.core-apps-slot { position: absolute; left: 0; top: 0; will-change: transform; }
+.core-apps-tile {
+  position: relative; display: grid; place-items: center; width: 10.5rem; height: 10.5rem; padding: 0; border: 0; border-radius: 1.125rem; overflow: hidden;
+  background: linear-gradient(150deg, var(--tile, #2b2b30), color-mix(in srgb, var(--tile, #2b2b30) 25%, #000) 80%); color: #fff; cursor: pointer;
+}
+.core-apps-shelf.is-found .core-apps-tile { width: 7.5rem; height: 7.5rem; border-radius: .875rem; }
+.core-apps-tile.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-apps-tile-cover, .core-apps-tile-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-apps-tile-icon { width: 58%; height: 58%; }
+.core-apps-tile-icon img { width: 100%; height: 100%; object-fit: contain; }
+.core-apps-tile-letter { padding: 0 .5rem; font-size: 1.125rem; font-weight: 750; line-height: 1.1; text-align: center; }
+.core-apps-tile.is-add { background: rgb(244 244 241 / .06); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); }
+.core-apps-tile.is-add.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-apps-tile-plus svg { width: 2.5rem; height: 2.5rem; }
+.core-apps-tile-badge { position: absolute; right: .625rem; top: .625rem; display: grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: 50%; background: rgb(0 0 0 / .6); }
+.core-apps-tile-badge svg { width: 1.25rem; height: 1.25rem; }
+.core-apps-tile-run { position: absolute; left: .75rem; right: .75rem; bottom: .5rem; height: 4px; border-radius: 999px; background: #4fd58b; box-shadow: 0 0 .5rem rgb(79 213 139 / .6); }
+.core-apps-line { position: absolute; left: 50%; bottom: 1rem; translate: -50% 0; width: 2.1875rem; height: 3px; border-radius: 999px; background: var(--core-focus-line, #fff); }

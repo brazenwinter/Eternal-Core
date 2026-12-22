@@ -332,3 +332,13 @@
 }
 :root[data-animations-off] .cm-bars > i { animation: none; }
 :root[data-animations-off] .cm-dial-tile { transition: none; }
+
+/* Core 2.3.0 (2.2.0 tour, Music): Play from phone at the end of the chip row; a mood's loading line; Explore pages;
+   the Watch pill beside a video podcast's episode. */
+.cm-moods .cm-cast-pill { margin-left: auto; gap: .5rem; display: inline-flex; align-items: center; }
+.cm-mood-line { margin: .25rem 0 0; font-size: .9375rem; }
+.cm-explore-page > .cm-head h2 { font-size: 1.75rem; }
+.cm-explore-page .cm-cats { flex-wrap: wrap; overflow: visible; mask-image: none; }
+.cm-explore-page .cm-explore-back { margin-bottom: .75rem; }
+.cm-ep-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: center; }
+.cm-ep-line .cm-watch { gap: .4375rem; display: inline-flex; align-items: center; height: 2.75rem; }

@@ -1,0 +1,28 @@
+/* Core Control's traced pads (2.3.0, board T22CoreControl; px at 1080p ÷ 16 = rem). The pad in its own colours; the
+   input you're on, or the one just pressed, in the accent with a soft glow; a changed button's callout at the side. */
+.core-pad-art { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 100%; box-sizing: border-box; }
+.core-pad-art.has-callouts { padding-inline: 9.5rem; }
+.core-pad-art-stage { position: relative; }
+.core-pad-art-stage > svg.pad { display: block; width: 100%; height: 100%; overflow: visible; }
+.core-pad-art .pad .in .in-shape { transition: fill .12s ease, stroke .12s ease; }
+.core-pad-art .pad .in.lit .in-shape { fill: var(--ui-accent, #E0314A); stroke: #FF9AAA; stroke-width: 1.6px;
+  filter: drop-shadow(0 0 6px rgb(224 49 74 / .95)); }
+.core-pad-art .pad .in.lit text { fill: #fff; }
+.core-pad-art .pad .in.lit circle, .core-pad-art .pad .in.lit rect { stroke: #fff; }
+.core-pad-art-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.core-pad-art-lines polyline { fill: none; stroke: rgb(244 244 241 / .38); stroke-width: 1.5; }
+.core-pad-art-lines polyline.is-on { stroke: var(--ui-accent, #E0314A); stroke-width: 2; }
+.core-pad-call { position: absolute; translate: 0 -50%; display: inline-flex; align-items: center; gap: .5rem; height: 1.875rem;
+  padding: 0 .6875rem 0 .375rem; border-radius: .5625rem; background: #1d1e22; font-size: .875rem; font-weight: 700;
+  white-space: nowrap; box-sizing: border-box; color: #f4f4f1; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.core-pad-call.is-l { right: calc(100% + .75rem); }
+.core-pad-call.is-r { left: calc(100% + .75rem); }
+.core-pad-call-k { display: inline-grid; place-items: center; min-width: 1.375rem; height: 1.25rem; padding: 0 .3125rem; border-radius: .375rem;
+  background: rgb(244 244 241 / .14); font-size: .72rem; font-weight: 800; color: rgb(244 244 241 / .85); flex: none; }
+.core-pad-call.is-on { background: var(--ui-accent, #E0314A); color: #fff; }
+.core-pad-call.is-on .core-pad-call-k { background: rgb(255 255 255 / .25); color: #fff; }
+.core-pad-art-back { display: flex; justify-content: center; gap: .5rem; margin-top: .5rem; }
+.core-pad-back-chip { display: inline-grid; place-items: center; min-width: 2.25rem; height: 1.5rem; padding: 0 .5rem; border-radius: .5rem;
+  background: rgb(244 244 241 / .10); font-size: .75rem; font-weight: 800; color: rgb(244 244 241 / .75); }
+.core-pad-back-chip.lit { background: var(--ui-accent, #E0314A); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .core-pad-art .pad .in .in-shape { transition: none; } }

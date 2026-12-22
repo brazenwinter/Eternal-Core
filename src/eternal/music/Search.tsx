@@ -1,32 +1,42 @@
 // Music › Search (Core 2.1.0, T20Music; YouTube Music's Search, as a full tab): the big search bar, your recent searches
 // with their art, the words you searched as history rows, Explore (New releases, Charts, Moods and genres, Podcasts),
 // the moods themselves and soundtracks from your games, so music starts with the D-pad. A on the bar or Y opens the
-// keyboard, X asks by voice (voice.ts), Menu removes a recent search. Results: on this PC, then YouTube Music's
-// artists, songs, albums and playlists, then podcasts. (1.4.0 drew it as a pure black page; 2.0.0 put it on Y only.)
+// keyboard, Menu removes a recent search. Results: on this PC, then YouTube Music's artists, songs, albums and
+// playlists, then podcasts. (1.4.0 drew it as a pure black page; 2.0.0 put it on Y only.)
+// Core 2.3.0 (2.2.0 tour, "every button works or goes"): Explore and the moods open YouTube Music's own pages (New
+// releases, Charts, Moods and genres, one mood's page) inside the tab instead of searching for their names; the moods
+// are YouTube Music's real ones; the Voice button, which never listened, is gone (X is options, as everywhere).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AsterSearchField } from "../../components/AsterSearchField";
 import { InlineKeyboard } from "../../components/InlineKeyboard";
 import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
+import { useServiceLinks } from "../../serviceLinks";
 import { useStore } from "../../store";
 import { youtubeMusicBrowse } from "../../youtubeMusic";
 import { fromYouTube, playEntry, refOf, searchLocal, type MusicEntry } from "./catalog";
-import { ArrowUpLeftIcon, CategoryIcon, ChartIcon, ClockIcon, DiscIcon, MicIcon, PodcastIcon, SearchIcon, SmileIcon } from "./icons";
+import { FeedShelf } from "./Home";
+import { ArrowUpLeftIcon, CategoryIcon, ChartIcon, ClockIcon, DiscIcon, PodcastIcon, SearchIcon, SmileIcon } from "./icons";
 import { searchPodcasts } from "./podcastPlayer";
 import { forgetSearch, forgetSearchPick, rememberSearch, rememberSearchPick, useMusicMemory, type MusicRef, type PodcastShow } from "./state";
-import { Empty, Section, SongRow, Tile, useFocusProps, useMusicFocus } from "./ui";
-import { askVoice } from "./voice";
+import { calmLine, Empty, Section, SongRow, Tile, useFocusProps, useMusicFocus } from "./ui";
+import { moodsOf, youTubeExplore, type ExploreId, type YtmExplorePage, type YtmMood } from "./ytm";
 
-export const CATEGORIES = [
-  { id: "chill", label: "Chill", query: "chill playlists", tint: ["#1f5a4c", "#0a1f1a"] },
-  { id: "workout", label: "Workout", query: "workout playlists", tint: ["#8a2a1e", "#2a0b07"] },
-  { id: "focus", label: "Focus", query: "focus music playlists", tint: ["#2c3f8a", "#0b1230"] },
-  { id: "releases", label: "New Releases", query: "new releases", tint: ["#6a2a7a", "#1f0a26"] },
-  { id: "games", label: "Game Soundtracks", query: "video game soundtracks", tint: ["#7a5a16", "#241a05"] },
-  { id: "night", label: "Late Night", query: "late night playlists", tint: ["#26285a", "#08091c"] },
-  { id: "retro", label: "Retro", query: "retro game music", tint: ["#2f6a2a", "#0b1f0a"] },
-  { id: "party", label: "Party", query: "party playlists", tint: ["#8a2a5a", "#28081a"] },
-] as const;
+/** A page of YouTube Music's Explore open inside the Search tab (a mood's page names its `params`). */
+type ExploreAt = { browseId: ExploreId; params?: string | null; title: string };
+const MOODS_SHOWN = 10;
+/** Core's drawn icon for a mood whose name it knows; others show their name alone. */
+export function moodIcon(title: string): string | null {
+  const name = title.toLowerCase();
+  if (/chill|relax|sleep/.test(name)) return "chill";
+  if (/workout|energy|gym|fitness/.test(name)) return "workout";
+  if (/focus|study|concentr/.test(name)) return "focus";
+  if (/party|dance/.test(name)) return "party";
+  if (/game|gaming/.test(name)) return "games";
+  if (/night|evening/.test(name)) return "night";
+  if (/retro|8.?bit|90s|80s/.test(name)) return "retro";
+  return null;
+}
 
 type Results = { query: string; local: MusicEntry[]; youtube: MusicEntry[]; podcasts: PodcastShow[]; loading: boolean; playlistsFirst: boolean };
 
@@ -40,6 +50,18 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
   const [results, setResults] = useState<Results | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const request = useRef(0);
+  const linked = useServiceLinks((links) => links.youtubeMusic);
+  const [pages, setPages] = useState<ExploreAt[]>([]);
+  const at = pages[pages.length - 1];
+  const [moodsPage, setMoodsPage] = useState<YtmExplorePage | null | undefined>();
+  useEffect(() => {
+    if (!active || !linked) return;
+    let live = true;
+    void youTubeExplore("FEmusic_moods_and_genres").then((page) => { if (live) setMoodsPage(page); }, () => { if (live) setMoodsPage(null); });
+    return () => { live = false; };
+  }, [active, linked]);
+  const moods = linked ? moodsOf(moodsPage).slice(0, MOODS_SHOWN) : [];
+  const explore = (next: ExploreAt) => { setPages((before) => [...before, next]); focus(""); };
   const soundtracks = useMemo(() => games.filter((game) => game.kind !== "app" && !game.hidden && game.lastPlayed)
     .sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)).slice(0, 8), [games]);
 
@@ -48,6 +70,7 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
     if (!text) return;
     rememberSearch(label);
     setDraft(label);
+    setPages([]);
     const id = ++request.current;
     setResults({ query: label, local: searchLocal(text), youtube: [], podcasts: [], loading: true, playlistsFirst });
     void Promise.allSettled([youtubeMusicBrowse("home", text), playlistsFirst ? Promise.resolve([]) : searchPodcasts(text)]).then(([yt, pods]) => {
@@ -67,12 +90,12 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
 
   useInput((action, repeat) => {
     if (repeat) return action === "b" ? "silent" : false;
-    if (action === "y") { setKeyboard(true); return; }
-    if (action === "x") { askVoice("music", (text) => run(text)); return; }
+    if (action === "y") { setKeyboard(true); return; } // meaning: search (this screen's own search first)
     if (action === "menu" && focused.startsWith("recent:")) { forgetSearch(focused.slice(7)); focus(""); return; }
     if (action === "menu" && focused.startsWith("pick:")) { forgetSearchPick(focused.slice(5)); focus(""); return; }
     if (action === "b") {
       if (results) { request.current++; setResults(null); setDraft(""); focus(""); return; }
+      if (pages.length) { setPages((before) => before.slice(0, -1)); focus(""); return; }
       exit();
       return;
     }
@@ -95,10 +118,11 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
       <AsterSearchField ref={field} focused={focused === "search:field"} data-cm="search:field" tabIndex={-1}
         aria-label={t("Search music")} placeholder={t("Songs, albums, artists, podcasts")} value={draft}
         onChange={(event) => setDraft(event.target.value)} onClick={() => setKeyboard(true)} submit={() => run(draft)} submitLabel={t("Search")} />
-      <KeyChip id="search:voice" label={t("Voice")} glyph="X" icon={<MicIcon size={22} />} onPress={() => askVoice("music", (text) => run(text))} />
     </div>
 
-    {!results && <>
+    {!results && at && <ExplorePage key={`${at.browseId}:${at.params ?? ""}`} at={at} open={explore} />}
+
+    {!results && !at && <>
       {picks.length > 0 && <Section title={t("Recent searches")} note={t("Menu removes one")}>
         <div className="cm-rail cinema-rail">
           {picks.map((ref: MusicRef) => <Tile key={ref.key} id={`pick:${ref.key}`} title={ref.title} subtitle={ref.subtitle} art={ref.art}
@@ -112,18 +136,20 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
       </Section>}
       <Section title={t("Explore")}>
         <div className="cm-explore">
-          <Explore id="explore:new" icon={<DiscIcon size={30} />} label={t("New releases")} onPress={() => run("new releases", t("New releases"), true)} />
-          <Explore id="explore:charts" icon={<ChartIcon size={30} />} label={t("Charts")} onPress={() => run("top songs charts", t("Charts"), true)} />
-          <Explore id="explore:moods" icon={<SmileIcon size={30} />} label={t("Moods and genres")} onPress={() => focus("cat:chill")} />
+          {linked && <>
+            <Explore id="explore:new" icon={<DiscIcon size={30} />} label={t("New releases")} onPress={() => explore({ browseId: "FEmusic_new_releases", title: t("New releases") })} />
+            <Explore id="explore:charts" icon={<ChartIcon size={30} />} label={t("Charts")} onPress={() => explore({ browseId: "FEmusic_charts", title: t("Charts") })} />
+            <Explore id="explore:moods" icon={<SmileIcon size={30} />} label={t("Moods and genres")} onPress={() => explore({ browseId: "FEmusic_moods_and_genres", title: t("Moods and genres") })} />
+          </>}
           <Explore id="explore:podcasts" icon={<PodcastIcon size={30} />} label={t("Podcasts")} onPress={podcasts} />
         </div>
       </Section>
-      <Section title={t("Moods and genres")} note={t("A opens playlists and stations")}>
+      {moods.length > 0 && <Section title={t("Moods and genres")} note={t("A opens the mood's playlists")}>
         <div className="cm-cats cinema-rail">
-          {CATEGORIES.map((category) => <Category key={category.id} id={`cat:${category.id}`} icon={category.id} label={t(category.label)}
-            tint={category.tint} onPress={() => run(category.query, t(category.label), true)} />)}
+          {moods.map((mood) => <MoodTile key={mood.params} id={`cat:${mood.params}`} mood={mood}
+            onPress={() => explore({ browseId: "FEmusic_moods_and_genres_category", params: mood.params, title: mood.title })} />)}
         </div>
-      </Section>
+      </Section>}
       {soundtracks.length > 0 && <Section title={t("From your games")} note={t("Soundtracks of games in your library")}>
         <div className="cm-rail cinema-rail">
           {soundtracks.map((game) => <Tile key={game.id} id={`ost:${game.id}`} title={game.name} subtitle={t("Soundtrack")}
@@ -158,9 +184,31 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
   </div>;
 }
 
-function KeyChip({ id, label, glyph, icon, onPress }: { id: string; label: string; glyph: string; icon?: React.ReactNode; onPress: () => void }) {
-  const props = useFocusProps(id, "cm-keychip");
-  return <button type="button" {...props} onClick={onPress}>{icon}<span className="cm-key" aria-hidden="true">{glyph}</span>{label}</button>;
+/** One of YouTube Music's Explore pages inside the Search tab: its moods (Moods and genres) and its shelves. Its items
+ *  are keyed "r:" like results, so focus lands on the page's first item when it opens. B goes back a page. */
+function ExplorePage({ at, open }: { at: ExploreAt; open: (next: ExploreAt) => void }) {
+  const [page, setPage] = useState<YtmExplorePage | null | undefined>();
+  useEffect(() => {
+    let live = true;
+    void youTubeExplore(at.browseId, at.params).then((value) => { if (live) setPage(value); }, () => { if (live) setPage(null); });
+    return () => { live = false; };
+  }, [at.browseId, at.params]);
+  const [calmTitle, calmBody] = useMemo(() => calmLine(), [page === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const empty = page && !page.moods.length && !page.shelves.length;
+  return <div className="cm-explore-page" aria-live="polite">
+    <header className="cm-head"><h2>{page?.title || at.title}</h2></header>
+    {page === undefined && <p className="cm-muted" role="status">{t("Opening {name}…", { name: at.title })}</p>}
+    {page === null && <Empty title={t(calmTitle)}>{t(calmBody)}</Empty>}
+    {page && !page.signedIn && <Empty title={t("Sign in to YouTube Music first")}>{t("Home has the sign-in. Explore opens once you're in.")}</Empty>}
+    {page?.moods.map((section, index) => <Section key={`${section.title}:${index}`} title={section.title || t("Moods and genres")}>
+      <div className="cm-cats">
+        {section.items.map((mood) => <MoodTile key={mood.params} id={`r:mood:${mood.params}`} mood={mood}
+          onPress={() => open({ browseId: "FEmusic_moods_and_genres_category", params: mood.params, title: mood.title })} />)}
+      </div>
+    </Section>)}
+    {page?.shelves.map((shelf, index) => <FeedShelf key={`${shelf.title}:${index}`} shelf={shelf} index={index} prefix="r:x" rows={12} />)}
+    {empty && page.signedIn && <Empty title={t("Nothing here just now")}>{t("YouTube Music has this page empty for the moment.")}</Empty>}
+  </div>;
 }
 
 /** A history row: the words you searched, a clock before them and the arrow that puts them back in the bar. */
@@ -181,10 +229,13 @@ function Explore({ id, icon, label, onPress }: { id: string; icon: React.ReactNo
   </button>;
 }
 
-function Category({ id, icon, label, tint, onPress }: { id: string; icon: string; label: string; tint: readonly [string, string]; onPress: () => void }) {
+/** A mood tile, in the colour YouTube Music gives the mood (gunmetal where it gives none). */
+function MoodTile({ id, mood, onPress }: { id: string; mood: YtmMood; onPress: () => void }) {
   const props = useFocusProps(id, "cm-cat");
-  return <button type="button" {...props} style={{ background: `linear-gradient(150deg, ${tint[0]}, ${tint[1]})` }} onClick={onPress}>
-    <span className="cm-cat-icon"><CategoryIcon id={icon} /></span><span className="cm-cat-label">{label}</span>
+  const icon = moodIcon(mood.title);
+  const color = mood.color && /^#[0-9a-f]{6}$/i.test(mood.color) ? mood.color : "#23282E";
+  return <button type="button" {...props} style={{ background: `linear-gradient(150deg, ${color}, color-mix(in srgb, ${color} 28%, #000))` }} onClick={onPress}>
+    <span className="cm-cat-icon">{icon && <CategoryIcon id={icon} />}</span><span className="cm-cat-label">{mood.title}</span>
     <span className="cm-focus-line" aria-hidden="true" />
   </button>;
 }

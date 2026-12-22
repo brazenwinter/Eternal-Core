@@ -21,6 +21,8 @@ import { EyeDirector, NewsScene, type EyePose } from "./asterScenes";
 import "./setup-guide.css";
 import { chooseNewsArticle, enrichNewsEmbed, loadNewsArticle, resolveNewsVideoFile, tidyExcerpt, type NewsArticle, type NewsArticleBlock, type NewsEmbed } from "./newsArticleBlocks";
 import "./news-reader.css";
+import { coreMarksOn } from "../eternal/shell/marks"; // Core 2.3.0
+import { NewsOptions } from "../eternal/news/NewsOptions"; // Core 2.3.0
 
 const providerLabel: Record<NewsEmbed["provider"], string> = {
   youtube: "YouTube", x: "X", instagram: "Instagram", tiktok: "TikTok",
@@ -296,6 +298,7 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
   const [content, setContent] = useState<NewsArticle | null>();
   // The text size picked in one article stays for the next ones.
   const [fontStep, setFontStep] = useState(readFontStep);
+  const [sheet, setSheet] = useState(false); // Core 2.3.0: X's Options
   useEffect(() => { try { localStorage.setItem(FONT_STEP_KEY, String(fontStep)); } catch { /* storage unavailable */ } }, [fontStep]);
   const [focused, setFocused] = useState(-1);
 
@@ -552,6 +555,11 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
     }
     if (action === "a" && media[focused]?.youtubeId) return controlVideo(focused, "toggle");
     if (action === "a") return focused >= 0 ? "silent" : openUrl(article.url);
+    if (coreMarksOn()) { // Core 2.3.0: X opens Options, L2/R2 go to the article's top and end, Start has no job here
+      if (action === "x") { if (!repeat) setSheet(true); return "silent"; }
+      if (action === "menu") return "silent";
+      if (action === "lt" || action === "rt") { setFocused(-1); body.current?.scrollTo({ top: action === "lt" ? 0 : body.current.scrollHeight, behavior: "smooth" }); return; }
+    }
     if (action === "x" && focused >= 0) return controlVideo(focused, "toggle");
     if (action === "menu" && fullscreenIndex >= 0) return showFullscreen(fullscreenIndex);
     if (action === "lb" || action === "rb") return focusMedia(action === "lb" ? -1 : 1);
@@ -573,12 +581,15 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
       return scrollReader(action === "up" ? -1 : 1, repeat);
     }
     return ["home", "view", "search", "y"].includes(action) ? false : "silent";
-  }, priority + (fullscreen ? 3 : 0), present, (action) => !fullscreen && (action === "up" || action === "down"),
+  }, priority + (fullscreen ? 3 : 0), present && !sheet, (action) => !fullscreen && (action === "up" || action === "down"),
   fullscreen ? undefined : moveStick);
   const selected = media[focused];
   const selectedPlayer = selected?.provider === "video" ? selected : undefined;
   const playerRunning = !!selectedPlayer && (selectedPlayer.embedUrl ?? selectedPlayer.url) === activePlayer;
-  const hints: Hint[] = fullscreen ? [["b", "Back"]] : [
+  const hints: Hint[] = fullscreen ? [["b", "Back"]] : coreMarksOn() ? [
+    ...(selectedPlayer && !playerRunning ? [["a", "Play video"] as Hint] : selected?.youtubeId ? [["a", "Play / pause"] as Hint] : !selected ? [["a", "Open original article"] as Hint] : []),
+    ["x", "Options"], ...(media.length ? [[["lb", "rb"], "Article media"] as Hint] : []), activePlayer ? ["b", "Stop video"] : ["b", "Back"],
+  ] : [
     ...(selectedPlayer && !playerRunning ? [["a", "Play video"] as Hint] : selected?.youtubeId ? [["a", "Play / pause"] as Hint]
       : selected ? [["x", "Play / pause"] as Hint] : [["a", "Open original article"] as Hint]),
     ...(fullscreenIndex >= 0 ? [["menu", "Full screen"] as Hint] : []),
@@ -675,5 +686,9 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
       </article>
     </SetupScroll>
   </motion.section>;
-  return <><span hidden ref={placeReader} />{shell && createPortal(reader, shell)}</>;
+  return <><span hidden ref={placeReader} />{shell && createPortal(reader, shell)}
+    {coreMarksOn() && <NewsOptions open={sheet && present} title={article.title} priority={priority + 6} media={focused >= 0 && !!media[focused]}
+      fullScreen={fullscreenIndex >= 0} step={fontStep} steps={FONT_STEPS} onClose={() => setSheet(false)}
+      onPlay={() => controlVideo(focused, "toggle")} onFullScreen={() => showFullscreen(fullscreenIndex)} onOriginal={() => openUrl(article.url)}
+      onText={(by) => setFontStep((value) => Math.max(0, Math.min(FONT_STEPS, value + by)))} />}</>;
 }

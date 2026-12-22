@@ -3,11 +3,16 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { focusedLevel, horizontalRepeater } from "./rightStick.ts";
+import { browserPadProfile, genericPad } from "./padProfiles.ts";
 import { runInNewContext } from "node:vm";
 
 // Run the actual polling loop, SDL mapping and browser fallback with a manual frame clock.
 const input = readFileSync(new URL("./input.ts", import.meta.url), "utf8");
-const source = input.slice(input.indexOf("const BUTTONS:"), input.indexOf("/** Stops any rumble"))
+// Core: its hooks into the loop (Home and View holds, remapping, Core Control's sticks) run too, with nothing set,
+// as on a PC where Core's controls haven't registered yet.
+const source = input.slice(input.indexOf("let coreHomePress"), input.indexOf("export function setHomeHandler("))
+  + input.slice(input.indexOf("// Core: per-controller button remapping"), input.indexOf("function updatePadOwnership("))
+  + input.slice(input.indexOf("const BUTTONS:"), input.indexOf("/** Stops any rumble"))
   + input.slice(input.indexOf("function bindInputWindow("), input.indexOf("export function bindPanelInput("));
 const script = stripTypeScriptTypes(source.replace(/^export /gm, ""));
 function controller() {
@@ -22,7 +27,8 @@ function controller() {
     window, document, focusedLevel, horizontalRepeater, entries: [entry], leadEntry: () => entry, performance: { now: () => time },
     dispatch: (action, repeat, _, phase) => { events.push([action, repeat, phase]); return entry; },
     console: { error(error) { throw error; } }, padProfile: {}, padOwnership: {}, nativeState: null,
-    setDevice() {}, claimPad() {}, updatePadOwnership() {}, browserPadProfile() {},
+    setDevice() {}, claimPad() {}, updatePadOwnership() {}, browserPadProfile, genericPad,
+    corePipChord() {}, coreCaptureButton() {}, // Core 1.4.0: picture in picture and capture (src/eternal/media)
     lastPadPress: 0, lastKeyboardOrPointerAt: 0, recentNativeInput: null, recentBrowserInput: null,
     deferredBrowserInput: null, browserClaim: null, onKey() {}, onMouseSide() {}, markActivity() {},
     installMouseIdle() {}, lastInput: 0,

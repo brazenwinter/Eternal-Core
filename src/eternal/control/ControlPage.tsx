@@ -21,6 +21,7 @@ import { closeControlPage, useControlPage } from "./open";
 import { RemapList, type ListItem } from "./RemapList";
 import { ControlTester } from "./Tester";
 import "./control.css";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 
 const PRIORITY = Layer.page;
 type Zone = "apply" | "profiles" | "strip" | "panel";
@@ -288,17 +289,22 @@ export function ControlPage({ active }: { active: boolean }) {
       return "edge";
     }
   };
+  // Core 2.3.0 (the 22 Dec control rules): X opens Options (Test first, was X; Reset, was Y; the profile as a row, was
+  // L1/R1), Start the page's menu, Y search and hold Y Jarvis like everywhere.
+  const [sheet, setSheet] = useState(false);
+  const sheetRows: SheetRow[] = [
+    { id: "test", label: t("Test buttons"), sub: t("Every button lights up; hold B to leave"), icon: SHEET_ICONS.play, run: () => setTester(true) },
+    ...(zone === "panel" ? [{ id: "reset", label: t("Back to how it came"), sub: nameOf(def, control), icon: SHEET_ICONS.undo,
+      run: () => { resetControl(); toast(t("{control} is back to how it came", { control: nameOf(def, control) }), "info"); } }] : []),
+    ...(chips.length > 1 ? [{ id: "profile", label: t("Profile"), sub: t("A changes it"), icon: SHEET_ICONS.list, value: profile?.name ?? t("None"),
+      run: () => { stepProfile(1); return "stay" as const; } }] : []),
+  ];
   useInput((action) => {
-    if (action === "home") return false;
+    if (action === "home" || action === "y" || action === "lb" || action === "rb") return false;
     if (action === "b") { if (zone === "panel") { setZone("strip"); return; } closeControlPage(); return; }
     if (["up", "down", "left", "right"].includes(action)) return move(action);
-    if (action === "lb" || action === "rb") { stepProfile(action === "lb" ? -1 : 1); return; }
-    if (action === "x") { setTester(true); return; }
-    if (action === "menu") { openOptions(); return; }
-    if (action === "y") {
-      if (zone === "panel") { resetControl(); toast(t("{control} is back to how it came", { control: nameOf(def, control) }), "info"); return; }
-      toast(t("Layouts arrive in 2.1.0"), "info"); return;
-    }
+    if (action === "x") { setSheet(true); return; } // meaning: options
+    if (action === "menu") { openOptions(); return; } // meaning: more
     if (action === "a") {
       if (zone === "apply") { setScope((value) => value === "game" ? "all" : "game"); return; }
       if (zone === "profiles") { void pickChip(chip); return; }
@@ -311,10 +317,9 @@ export function ControlPage({ active }: { active: boolean }) {
       }
     }
     return "silent";
-  }, PRIORITY, active && !list && !tester);
-  const hints: Hint[] = [["lb", "Profile"], ["rb", "Profile"], ["menu", "Options"], ["a", zone === "panel" ? "Change" : "Select"], ["x", "Test"],
-    ["y", zone === "panel" ? "Reset" : "Layouts"], ["b", "Back"]];
-  useHints(hints, PRIORITY, active && !list && !tester);
+  }, PRIORITY, active && !list && !tester && !sheet);
+  const hints: Hint[] = [["a", zone === "panel" ? "Change" : "Select"], ["x", "Options"], ["menu", "Menu"], ["b", "Back"]];
+  useHints(hints, PRIORITY, active && !list && !tester && !sheet);
 
   const lit = pad ? activeControls(pad.buttons, pad.axes) : new Set<string>();
   const part = def.parts.find((item) => item.id === control || (control === "dpad" && item.id === "dpad"));
@@ -329,6 +334,7 @@ export function ControlPage({ active }: { active: boolean }) {
   const triggerTune = profile && def.analog ? { lt: { ...TRIGGER_DEFAULT, ...profile.triggers.lt }, rt: { ...TRIGGER_DEFAULT, ...profile.triggers.rt } } : null;
 
   return <motion.section className="core-ctl-page" aria-label={t("Core Control")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <OptionsSheet open={sheet && active} title={t("Options")} context={profile?.name} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />
     <CoreStarfield />
     {tester ? <ControlTester padKey={pad?.key} onLeave={() => setTester(false)} /> : <>
       <div className="core-ctl-top">
@@ -352,7 +358,7 @@ export function ControlPage({ active }: { active: boolean }) {
       {pad ? <>
         <div className="core-ctl-readout"><span className="core-ctl-pill is-small"><i className="core-ctl-dot-live" />{t("Read from the pad")} · {summary}</span></div>
         <div className="core-ctl-stage">
-          <ControllerDrawing pad={def} view={view} lit={lit} focused={zone === "strip" || zone === "panel" ? control : null} width={640} />
+          <ControllerDrawing pad={def} view={view} lit={lit} focused={zone === "strip" || zone === "panel" ? control : null} width={640} height={380} />
           {callout && <div className="core-ctl-callout"><div className="core-ctl-sec is-red">{nameOf(def, control)}</div><div>{callout}</div></div>}
         </div>
         <div className="core-ctl-strip">

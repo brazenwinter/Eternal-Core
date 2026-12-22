@@ -1,3 +1,4 @@
+import { coreMarksOn } from "../eternal/shell/marks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useScreenEntry } from "../motion";
@@ -154,7 +155,9 @@ function SearchAster() {
           close();
           void launch(g);
           return "silent";
+        case "x": // Core 2.3.0: X is a game's Options in Core (Start in Aster mode)
         case "menu":
+          if ((a === "x") !== coreMarksOn()) return "silent";
           return g && isGame(g) ? openGameMenu(g) : "edge";
         default:
           return "silent";
@@ -165,7 +168,7 @@ function SearchAster() {
   );
   useHints(
     results[i] && isGame(results[i])
-        ? [["a","Details"], ["menu","Game options"], ["b","Close"]]
+        ? [["a","Details"], [coreMarksOn() ? "x" : "menu","Game options"], ["b","Close"]] // Core 2.3.0
         : [["a", "Open app"], ["b", "Close"]],
     Layer.overlay,
     open && zone === "results",

@@ -309,7 +309,9 @@ mod tests {
             profiles\\1\\button_a=\"code:65,engine:keyboard\"\nprofiles\\1\\button_b=\"code:83,engine:keyboard\"\n";
         let written = buttons_config(stock, Some(GUID)).unwrap();
         assert!(written.contains(&format!("profiles\\1\\button_a=\"button:1,engine:sdl,guid:{GUID},port:0\"")));
-        assert!(written.contains(&format!("profiles\\1\\circle_pad=\"axis_x:0,axis_y:1,deadzone:0.100000,engine:sdl,guid:{GUID},port:0\"")));
+        // A key that wasn't in the file is added as `key = value` (emulator_ini.rs); Azahar's Qt INI reader trims both.
+        assert_eq!(optional_windows_value(&written, "Controls", "profiles\\1\\circle_pad").flatten(),
+            Some(format!("\"axis_x:0,axis_y:1,deadzone:0.100000,engine:sdl,guid:{GUID},port:0\"").as_str()));
         assert!(buttons_config(&written, Some(GUID)).is_none());
         let other = "050000004c050000e60c000000016800";
         assert!(buttons_config(&written, Some(other)).unwrap().contains(&format!("guid:{other}")));

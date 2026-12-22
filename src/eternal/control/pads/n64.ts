@@ -1,7 +1,8 @@
-// 8BitDo N64: the drawing from Core 2.0.0, in the 640 × 360 box. A traced outline (a top-down photo of the pad) replaces
-// `body` and the parts' places here, without touching any other pad.
-import { TOP, DPAD_PART, STICK, dpad } from "./shared";
+// 8BitDo N64: traced from his photo since Core 2.3.0 (`art`, board T22CoreControl). `body` and `parts` stay as the old
+// 640 × 360 drawing: `parts` still says which controls sit on the back, and pads without a trace use them.
+import { TOP, DPAD_PART, STICK, dpad, DPAD_ON } from "./shared";
 import type { Pad } from "./types";
+import { pad8bitdo64 } from "./art/8bitdo-64";
 
 export const pad: Pad = {
   kind: "n64", label: "8BitDo N64", back: true, analog: false, rumble: true, sticks: ["ls", "rs"],
@@ -13,4 +14,5 @@ export const pad: Pad = {
     { id: "rs", shape: "dpad", x: 525, y: 150, w: 54, label: "C", view: "front", tint: "#8a6d1f" },
     { id: "menu", shape: "circle", x: 320, y: 150, w: 12, label: "", view: "front", tint: "#8a1f2e" }, { id: "home", shape: "circle", x: 320, y: 118, w: 8, label: "", view: "front" },
     { id: "lt", shape: "trigger", x: 320, y: 300, w: 60, h: 22, label: "Z", view: "back" }],
+  art: { front: pad8bitdo64, map: { ...DPAD_ON("dpad"), lt: "trigger-z", lb: "bumper-l", rb: "bumper-r", ls: "stick-l", rs: ["btn-c-up", "btn-c-left", "btn-c-right", "btn-c-down"], x: "btn-c-down", y: "btn-c-up", view: "btn-minus", home: "btn-home", menu: "btn-start", a: "btn-a", b: "btn-b" } },
 };

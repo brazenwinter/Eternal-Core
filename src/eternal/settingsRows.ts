@@ -132,6 +132,10 @@ function stremioNextRows(setFlow: (flow: string) => void): CoreRow[] {
     { kind: "toggle", id: "core-autoplay-next", label: t("Play next episode automatically"),
       detail: t("Near the end of an episode, the next one counts down and plays. B keeps watching."),
       value: prefs.autoPlayNext, set: (autoPlayNext) => void setEternal({ autoPlayNext }) },
+    // Core 2.2.0 (the 2.1.0 tour, T21Stremio): Ways to watch plays its Best match by itself.
+    { kind: "toggle", id: "core-autoplay-best", label: t("Play the best match by itself"),
+      detail: t("When you pick something to watch, Play best match counts down four seconds and plays. Any button stops it."),
+      value: prefs.autoPlayBest, set: (autoPlayBest) => void setEternal({ autoPlayBest }) },
     { kind: "button", id: "core-preferred-source", label: t("Preferred source"),
       detail: prefs.streamSourceOrder.length ? t("The add-on tried first, for Ways to watch and the next episode")
         : t("Every add-on alike, FlixStreams last. Pick the one tried first."),
@@ -259,11 +263,10 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     const keyChoices = (flow: string, site: string, url: string): CoreChoices => ({ selected: "", options: [
       { id: "enter", label: t("Enter key") }, { id: "open", label: t("Open {site}", { site }) }],
       choose: (value) => value === "open" ? void api.openUrl(url).catch((error) => toast(errorText(error), "warn")) : setFlow(flow) });
-    out = [...out, ...([{ kind: "group", label: t("Prices") }, { kind: "button", id: "core-itad", label: "IsThereAnyDeal",
-      // Core 2.1.0: the store's default price source (CheapShark stands in without it).
-      detail: itad ? undefined : t("Prices from every official store, in your currency. A free key from isthereanydeal.com."),
-      value: itad ? t("Connected") : undefined, run: () => setFlow("core:itad-key"),
-      choices: keyChoices("core:itad-key", "IsThereAnyDeal", "https://isthereanydeal.com/apps/my/") },
+    // Core 2.3.0: IsThereAnyDeal's sign-ups are paused until 2027, so Core no longer asks for its key; CheapShark gives the
+    // prices. A key already stored keeps working, and its row stays so it can be changed or removed.
+    out = [...out, ...([{ kind: "group", label: t("Prices") }, ...(itad ? [{ kind: "button" as const, id: "core-itad", label: "IsThereAnyDeal",
+      value: t("Connected"), run: () => setFlow("core:itad-key") }] : []),
     { kind: "button", id: "core-ggdeals", label: "gg.deals",
       detail: ggdeals ? undefined : t("The lowest key-site price, on Buy's Compare key sites. A free key from gg.deals' API page."),
       value: ggdeals ? t("Connected") : undefined, run: () => setFlow("core:ggdeals-key"),

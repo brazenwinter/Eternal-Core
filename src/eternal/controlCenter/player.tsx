@@ -1,4 +1,5 @@
 // The Player (Core 2.1.0, board T20Widgets row 1 and T20Pip; his 21 Dec notes: "the content should be the focus").
+// 2.2.0 (T21Player): the card face is the blend of his two Gemini ideas (see PlayerFace); the extended view is unchanged.
 // The card as it is today, changed only as he asked: no big Pause pill and no "A for its controls"; a playback bar runs
 // between the two times with the show's or song's name under it; A while the card is focused pauses and plays. A video
 // in picture in picture docks INTO the card's box, a game running or not (pipDock.ts); its corner and size show as plain
@@ -8,10 +9,11 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { dispatch, useInput } from "../../input";
-import { useHints } from "../../components/Hints";
-import { Glyph } from "../../components/Glyph";
+import { useHints, type Hint } from "../../components/Hints";
 import type { QuickDevice } from "../../components/QuickSettingsControls";
 import { HoldRing, usePressHold } from "../hold";
+import { CONFIRM_MS, WidgetOptionsSheet, useWidgetOptions, type SheetRow } from "./options";
+import "./widgets23.css";
 import { sendPipCommand, sendPipVolume, usePipState, PIP_COMMAND_EVENT, type PipState } from "../media/pip";
 import { setEternal, useEternal } from "../settings";
 import { useStore } from "../../store";
@@ -19,6 +21,8 @@ import { usePipDockSlot } from "./pipDock";
 import { shortDeviceName } from "./audioNames";
 import { usePlayerModel } from "./playerModel";
 import { ICONS, ValueTile, XPanel, clockText, useFocusGrid, useKeepInView, type PanelHint } from "./xpanel";
+import { pipMini } from "./cc22";
+import "./widgets22.css";
 
 /** What 2.1.0's picture-in-picture player may add to its state (build/2.1-media); every field is optional. */
 type PipMore = PipState & {
@@ -51,86 +55,177 @@ function useDock(on: boolean) {
   return mine ? { "data-core-pip-dock": "" } : {};
 }
 
-/** The card's face (page one of the Player card); Speed dial stays its page two (musicCard.tsx). */
+type Glyph = "pause" | "play" | "back" | "fwd" | "prev" | "next";
+const GLYPH_ICONS: Record<Glyph, React.ReactNode> = {
+  pause: ICONS.pause, play: ICONS.play, back: ICONS.back10, fwd: ICONS.fwd10, prev: ICONS.prev, next: ICONS.next,
+};
+const GLYPH_NAMES: Record<Glyph, string> = { pause: "Paused", play: "Playing", back: "10 seconds back", fwd: "10 seconds on", prev: "Previous", next: "Next" };
+
+/** 2.2.0: the PiP icon in the card's header: a screen, and the video's small screen inside it, in its corner and at its
+ *  size (T21Player). viewBox 40 × 30; the mini screen is 16:9. */
+function PipIcon({ corner = "bottom-right", size = "medium", changing }: { corner?: PipMore["corner"]; size?: PipMore["size"]; changing: boolean }) {
+  const { x, y, w, h } = pipMini(corner, size);
+  return <span className={`core-p22-pip${changing ? " is-changing" : ""}`}
+    role="img" aria-label={t("Picture in picture: {corner}, {size}", { corner: t(CORNER_NAMES[corner ?? "bottom-right"]).toLowerCase(), size: t(SIZE_NAMES[size ?? "medium"]).toLowerCase() })}>
+    <svg viewBox="0 0 40 30" aria-hidden="true">
+      <rect x="1.6" y="1.6" width="36.8" height="26.8" rx="6" fill="none" stroke="currentColor" strokeWidth="2.4" />
+      <rect className="is-mini" x={x} y={y} width={w} height={h} rx="2" />
+    </svg>
+  </span>;
+}
+
+/** The card's face (page one of the Player card); Speed dial stays its page two (musicCard.tsx).
+ *  2.2.0 (T21Player, the blend of his two Gemini ideas): at rest no buttons at all, the biggest picture the cell allows,
+ *  the bar with both times, the name and its source. Focused, three bare icons fade in under the picture (10 s back,
+ *  pause or play, 10 s on), the picture shrinking only enough for them; a press shows a glass mark over the picture that
+ *  fades. The PiP icon in the header is the video's corner and size. With music the album art takes the picture's place.
+ *  2.3.0 (his 2.2.0 tour and his 22 Dec answer "A to enter, then A to pause"; T22Controls): the card follows the one rule.
+ *  On the card the D-pad and the left stick only move between widgets; A enters with the focus on Pause, the D-pad then
+ *  moves over the three icons and A presses one; L2/R2 change the volume only inside; X opens the options (corner, size,
+ *  subtitles, audio and Close the video for a video; volume, shuffle and repeat for music); hold B for a second, with a
+ *  ring, closes the video. Y is search again, as everywhere. */
 export function PlayerFace({ active, priority }: { active: boolean; priority: number }) {
   const pip = usePipState() as PipMore;
   const player = usePlayerModel(true);
   const video = pip.active;
   const [changing, setChanging] = useState<"corner" | "size" | null>(null);
+  const [glyph, setGlyph] = useState<{ name: Glyph; key: number } | null>(null);
+  const [lit, setLit] = useState<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const glyphTimer = useRef<number | undefined>(undefined);
+  const root = useRef<HTMLDivElement>(null);
+  const options = useWidgetOptions("music", active, priority + 2);
+  useEffect(() => () => { window.clearTimeout(timer.current); window.clearTimeout(glyphTimer.current); }, []);
+  useEffect(() => { if (!active) { setGlyph(null); setLit(null); } }, [active]);
   const flash = (what: "corner" | "size") => {
     setChanging(what);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setChanging(null), 1500);
+    timer.current = window.setTimeout(() => setChanging(null), 900);
   };
+  const mark = (name: Glyph, icon: number) => {
+    setGlyph((before) => ({ name, key: (before?.key ?? 0) + 1 }));
+    setLit(icon);
+    window.clearTimeout(glyphTimer.current);
+    glyphTimer.current = window.setTimeout(() => { setGlyph(null); setLit(null); }, 900);
+  };
+  // Hold B (1 s, the ring) closes the video; a tap goes on as B (out of the card, then the Control Center).
   const passing = useRef(false);
-  const hold = usePressHold({ action: "b", ms: 900,
+  const hold = usePressHold({ action: "b", ms: CONFIRM_MS,
     onTap: () => { passing.current = true; try { dispatch("b"); } finally { passing.current = false; } },
     onDone: () => sendPipCommand("close") });
   const hasMusic = !!player.title;
-  useInput((action, repeat, phase, origin, key) => {
-    if (passing.current) return false;
-    if (video && action === "b") return hold.handle(repeat, phase, origin, key);
-    if (repeat) return action === "a" || action === "x" || action === "y" ? "silent" : false;
-    if (action === "a") {
-      if (video) { sendPipCommand("play-pause"); return; }
-      if (hasMusic) { player.toggle(); return; }
-      return false; // nothing playing: the Control Center opens the Player's page
+  const playing = video ? !!pip.playing : player.playing;
+  const canSeekMusic = !!player.seek;
+  const seekable = video || canSeekMusic;
+  const press = (which: 0 | 1 | 2) => {
+    if (which === 1) {
+      if (video) sendPipCommand("play-pause"); else player.toggle();
+      mark(playing ? "pause" : "play", 1);
+      return;
     }
-    if (video && action === "x") { sendPipCommand("corner"); flash("corner"); return; }
-    if (video && action === "y") { sendPipCommand("size"); flash("size"); return; }
+    const back = which === 0;
+    if (video) { sendPipCommand(back ? "back-10" : "forward-10"); mark(back ? "back" : "fwd", which); return; }
+    if (canSeekMusic) { player.seek!((player.elapsed ?? 0) + (back ? -10 : 10)); mark(back ? "back" : "fwd", which); return; }
+    if (!player.canSkip) return;
+    if (back) player.previous(); else player.next();
+    mark(back ? "prev" : "next", which);
+  };
+  // meaning: closeThis (hold B, ring) on the video. Everything else is the Control Center's rule (QuickMenu.tsx).
+  useInput((action, repeat, phase, origin, key) => {
+    if (passing.current || options.open) return false;
+    if (video && action === "b") return hold.handle(repeat, phase, origin, key);
     return false;
-  }, priority + 2, active, video ? hold.holdRepeat : undefined);
-  useHints(video ? [["a", pip.playing ? "Pause" : "Play"], ["x", "Corner"], ["y", "Size"], ["menu", "More"], ["b", "Hold to close the video"]]
-    : hasMusic ? [["a", player.playing ? "Pause" : "Play"], [["lt", "rt"], "Volume", true], ["menu", "More"]] : [["a", "Choose something"]], priority + 2, active);
+  }, priority + 2, active && video, hold.holdRepeat);
+  const inside = () => !!root.current?.closest(".cc-widget")?.classList.contains("is-entered");
+  const [entered, setEntered] = useState(false);
+  useEffect(() => { // the card's "entered" state is the Control Center's; read it as it changes
+    const card = root.current?.closest(".cc-widget");
+    if (!card) return;
+    const read = () => setEntered(inside());
+    read();
+    const watch = new MutationObserver(read);
+    watch.observe(card, { attributes: true, attributeFilter: ["class"] });
+    return () => watch.disconnect();
+  }, [video, hasMusic]); // eslint-disable-line react-hooks/exhaustive-deps
+  const skipHint = seekable ? "10 s" : "Skip";
+  const closeHint: Hint[] = video ? [["b", "Hold: close the video"]] : [];
+  useHints(!video && !hasMusic ? [["a", "Expand"], ["x", "Options"]]
+    : entered ? [["a", "Select"], ["dpadx", skipHint], ...(video ? [] : [[["lt", "rt"], "Volume", true] as Hint]), ["x", "Options"], ["b", "Back"], ...closeHint]
+    : [["a", "Enter"], ["r3", "Pages", true], ["x", "Options"], ["menu", "Expand"], ...closeHint], priority + 2, active && !options.open);
   const dock = useDock(video);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const sheet = options.open && <WidgetOptionsSheet title={t("Player")} meta={video ? pip.title || t("A video") : player.title || t("Nothing playing")}
+    anchor={anchor} priority={priority + 5} rows={video ? videoRows(pip, flash) : musicRows(player)} onClose={options.close} />;
 
-  if (video) {
-    const progress = pip.duration ? Math.max(0, Math.min(100, 100 * (pip.position ?? 0) / pip.duration)) : 0;
-    const corner = pip.corner ? CORNER_NAMES[pip.corner] : null;
-    const size = pip.size ? SIZE_NAMES[pip.size] : null;
-    return <div className="core-player" style={{ "--core-pip-aspect": String(pip.aspect ?? 16 / 9) } as React.CSSProperties}>
-      <div className="core-player-src">{ICONS.pip}<span>{t("Picture in picture")}</span>
-        {(corner || size) && <span className="core-player-vals">
-          {corner && <span className={changing === "corner" ? "is-changing" : ""}><Glyph b="x" />{t(corner)}</span>}
-          {size && <span className={changing === "size" ? "is-changing" : ""}><Glyph b="y" />{t(size)}</span>}
-        </span>}
-      </div>
-      {/* The video glides onto this box while the Control Center is open (pipPlayer.ts); it shows through, so the box is empty. */}
-      <div className="core-player-stage"><div className="core-player-media is-video" {...dock} aria-hidden="true" /></div>
-      <div className="core-player-time"><span>{clockText(pip.position)}</span>
-        <span className={`core-bar${pip.playing ? "" : " is-paused"}`}><i style={{ width: `${progress}%` }} /></span>
-        <span>{pip.duration ? clockText(pip.duration) : ""}</span></div>
-      <div className="core-player-name"><strong>{pip.title || t("A video")}</strong>
-        <span>{[pip.playing ? null : t("Paused"), pip.detail].filter(Boolean).join(" · ")}</span></div>
-      {hold.holding && <span className="core-player-closing"><HoldRing state={hold} />{t("Keep holding to close")}</span>}
-    </div>;
-  }
-
-  if (!hasMusic) return <div className="core-player">
+  if (!video && !hasMusic) return <div className="core-player">
+    <span ref={anchor} hidden />
     <div className="core-player-src">{ICONS.note}<span>{t("Nothing playing")}</span></div>
     <div className="core-player-empty">{player.signedOut ? t("Sign in to YouTube Music") : t("Quiet in here.")}
       <small>{t("Music, podcasts, or a video in picture in picture")}</small></div>
+    {sheet}
   </div>;
 
-  const duration = player.duration ?? 0;
-  const progress = duration ? Math.max(0, Math.min(100, 100 * (player.elapsed ?? 0) / duration)) : 0;
+  const position = video ? pip.position ?? 0 : player.elapsed ?? 0;
+  const duration = video ? pip.duration ?? 0 : player.duration ?? 0;
+  const progress = duration ? Math.max(0, Math.min(100, 100 * position / duration)) : 0;
   const sourceName = player.source === "youtubeMusic" ? "YouTube Music" : player.source === "podcast" ? t("Podcast") : t("On this PC");
-  return <div className="core-player">
-    <div className="core-player-src">{ICONS.note}<span>{sourceName}</span>
-      {player.volume != null && <span className="core-player-vals"><span>{ICONS.speaker}{player.volume}%</span></span>}
+  const name = video ? pip.title || t("A video") : [player.title, player.artist].filter(Boolean).join(" · ");
+  const source = video ? pip.detail ?? pip.source ?? "" : sourceName;
+  // Pause first in the page's order, so entering the card lands on it; CSS puts it in the middle (order).
+  const icons: { at: 0 | 1 | 2; icon: React.ReactNode; label: string }[] = [
+    { at: 1, icon: playing ? ICONS.pause : ICONS.play, label: playing ? "Pause" : "Play" },
+    { at: 0, icon: seekable ? ICONS.back10 : ICONS.prev, label: seekable ? "10 seconds back" : "Previous" },
+    { at: 2, icon: seekable ? ICONS.fwd10 : ICONS.next, label: seekable ? "10 seconds on" : "Next" },
+  ];
+  return <div ref={root} className={`core-p22${active ? " is-focused" : ""}`} style={{ "--core-pip-aspect": String(pip.aspect ?? 16 / 9) } as React.CSSProperties}>
+    <span ref={anchor} hidden />
+    {video && <PipIcon corner={pip.corner} size={pip.size} changing={!!changing} />}
+    <div className="core-p22-stage">
+      {video
+        // The video glides onto this box while the Control Center is open (pipPlayer.ts); it shows through, so the box is
+        // empty. The glass mark drawn here sits under the video's own window while it's docked.
+        ? <div className="core-p22-media is-video" {...dock} aria-hidden="true">
+          {glyph && <span key={glyph.key} className="core-p22-glyph" aria-label={t(GLYPH_NAMES[glyph.name])}>{GLYPH_ICONS[glyph.name]}</span>}
+        </div>
+        : <div className="core-p22-media is-art">
+          {player.cover ? <img src={player.cover} alt="" draggable={false} /> : <span className="core-player-placeholder">{ICONS.note}</span>}
+          {!player.playing && <span className="core-p22-dim" />}
+          {glyph && <span key={glyph.key} className="core-p22-glyph" aria-label={t(GLYPH_NAMES[glyph.name])}>{GLYPH_ICONS[glyph.name]}</span>}
+        </div>}
     </div>
-    <div className="core-player-stage"><div className="core-player-media is-art">
-      {player.cover ? <img src={player.cover} alt="" draggable={false} /> : <span className="core-player-placeholder">{ICONS.note}</span>}
-      {!player.playing && <span className="core-player-paused"><span>{ICONS.pause}</span></span>}
-    </div></div>
-    <div className="core-player-time"><span>{duration ? clockText(player.elapsed) : ""}</span>
-      <span className={`core-bar${player.playing ? "" : " is-paused"}`}><i style={{ width: `${progress}%` }} /></span>
+    <div className="core-p22-tri">
+      {icons.map(({ at, icon, label }) => <button key={at} type="button" tabIndex={-1} data-cc-widget-control={`player:${at}`} style={{ order: at }}
+        className={lit === at ? "is-lit" : ""} aria-label={t(label)} onClick={() => press(at)}>{icon}</button>)}
+    </div>
+    <div className="core-p22-time"><span>{duration ? clockText(position) : ""}</span>
+      <span className={`core-bar${playing ? "" : " is-paused"}`}><i style={{ width: `${progress}%` }} /></span>
       <span>{duration ? clockText(duration) : ""}</span></div>
-    <div className="core-player-name"><strong>{player.title}</strong>
-      <span>{[player.playing ? null : t("Paused"), player.artist].filter(Boolean).join(" · ")}</span></div>
+    <div className="core-p22-name"><strong>{name}</strong>{source && <span>{source}</span>}</div>
+    {hold.holding && <span className="core-p22-closing"><HoldRing state={hold} />{t("Keep holding to close")}</span>}
+    {sheet}
   </div>;
+}
+
+/** The video's options (X): where it sits and how big, its subtitles and audio, and Close the video. */
+function videoRows(pip: PipMore, flash: (what: "corner" | "size") => void): SheetRow[] {
+  return [
+    { id: "corner", title: t("Corner"), icon: ICONS.pip, value: t(CORNER_NAMES[pip.corner ?? "bottom-right"]), press: () => { sendPipCommand("corner"); flash("corner"); } },
+    { id: "size", title: t("Size"), icon: ICONS.scale, value: t(SIZE_NAMES[pip.size ?? "medium"]), press: () => { sendPipCommand("size"); flash("size"); } },
+    { id: "subtitles", title: t("Subtitles"), icon: ICONS.subtitles, value: pip.subtitles ?? t("Off"), press: () => sendMore("subtitles") },
+    { id: "audio", title: t("Audio"), icon: ICONS.speaker, value: pip.audio ?? t("Default"), press: () => sendMore("audio") },
+    ...(pip.hasNext ? [{ id: "next", title: t("Next episode"), icon: ICONS.next, press: () => sendMore("next") }] : []),
+    { id: "close", title: t("Close the video"), icon: ICONS.close, danger: true, sub: t("Or hold B on the card"), press: () => sendPipCommand("close") },
+  ];
+}
+
+/** The music's options (X): the volume, shuffle and repeat, each showing what's set. */
+function musicRows(player: ReturnType<typeof usePlayerModel>): SheetRow[] {
+  return [
+    ...(player.volume != null ? [{ id: "volume", title: t("Volume"), icon: ICONS.speaker, value: `${Math.round(player.volume)}%`,
+      press: () => player.setVolume(nextLevel(player.volume ?? 0)) }] : []),
+    ...(player.canShuffle ? [{ id: "shuffle", title: t("Shuffle"), icon: ICONS.shuffle, value: t(player.shuffle ? "On" : "Off"), press: player.toggleShuffle }] : []),
+    ...(player.canRepeat ? [{ id: "repeat", title: t("Repeat"), icon: ICONS.repeat, value: t(REPEAT_NAMES[player.repeat] ?? "Off"), press: player.nextRepeat }] : []),
+  ];
 }
 
 // ---- The extended view (Start) ----

@@ -9,6 +9,9 @@
 // every raise of the curtain: pip::reassert, warp_launchers::lift_pip, and pip.rs's keep-on-top watch), it glides in
 // once Warp is black, and it leaves for its corner in about a third of a second as the hand-off begins, before the
 // curtain drops, rather than a second after the game shows. `leaveWarpPip()` lets Warp send it away earlier still, when it knows the curtain is about to go.
+//
+// 2.2.0 (the 2.1.0 tour): it sets off on Warp's first frame instead of 0.9 s in, so a quick game can't skip it, and the
+// move itself works again (Rust found no main window once Discord's page was in it: window_lookup.rs).
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { usePipState } from "../media/pip";
 import { setPipStage } from "../media/pipPlayer";
@@ -22,17 +25,26 @@ export function warpPipBox(aspect: number, width = window.innerWidth, height = w
   return { left: (width - w) / 2, top: height * .445 - h / 2, width: w, height: h };
 }
 
-/** Black and the stars come in first (about 0.9 s), then the video glides in; it leaves in about a third of a second. */
-const AFTER_MS = 900;
+/** 2.2.0 (the 2.1.0 tour: a quick game skipped the middle): it sets off for the middle on Warp's first painted frame,
+ *  where 2.1.0 waited 0.9 s, and a hand-off that comes sooner waits until it has been seen there for `SEEN_MS`. */
 const IN_MS = 650;
 const OUT_MS = 350;
+const SEEN_MS = 700;
 
 let left = false;
-/** Warp's own hook for the moment it knows the curtain is about to drop: the video leaves for its corner now. */
+/** When it set off for the middle in this launch (0: not yet). */
+let setOff = 0;
+let leaveTimer = 0;
+/** Warp's own hook for the moment it knows the curtain is about to drop: the video leaves for its corner now (or, if
+ *  it has only just reached the middle, once it has been seen there). */
 export function leaveWarpPip() {
   if (left) return;
   left = true;
-  setPipStage("warp", null, reducedMotion() ? 0 : OUT_MS);
+  window.clearTimeout(leaveTimer);
+  const go = () => setPipStage("warp", null, reducedMotion() ? 0 : OUT_MS);
+  const wait = setOff && !reducedMotion() ? setOff + SEEN_MS - performance.now() : 0;
+  if (wait > 0) leaveTimer = window.setTimeout(go, wait);
+  else go();
 }
 
 export function useWarpPip(root: RefObject<HTMLElement | null>, on: boolean, handoff: boolean) {
@@ -66,14 +78,21 @@ export function useWarpPip(root: RefObject<HTMLElement | null>, on: boolean, han
   const placed = useRef(false);
   useEffect(() => {
     if (!active || handoff) return;
+    window.clearTimeout(leaveTimer);
     left = false;
+    setOff = 0;
     placed.current = false;
-    const timer = window.setTimeout(() => {
-      if (left) return;
+    let gone = false;
+    const go = () => {
+      if (gone || left || placed.current) return;
       placed.current = true;
+      setOff = performance.now();
       setPipStage("warp", warpPipBox(shape.current), reducedMotion() ? 0 : IN_MS);
-    }, reducedMotion() ? 0 : AFTER_MS);
-    return () => { window.clearTimeout(timer); placed.current = false; leaveWarpPip(); };
+    };
+    // Two frames: Warp's black is on screen. The timer covers a page whose frames are held back.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(go); });
+    const timer = window.setTimeout(go, 120);
+    return () => { gone = true; cancelAnimationFrame(frame); window.clearTimeout(timer); placed.current = false; leaveWarpPip(); };
   }, [active, handoff]);
   // Its shape found meanwhile: it reshapes where it is.
   useEffect(() => {

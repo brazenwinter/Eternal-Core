@@ -14,9 +14,24 @@
 //   tried again with a copy back to the processor for those few seconds; a second look some 40 s in can only cut less.
 //   Every result goes to Core's log.
 // - The next episode of a series: a small card in the corner counts down and the video swaps to the next one in place.
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+//
+// 2.2.0 (the 2.1.0 tour):
+// - Subtitles and audio tracks switch ("sub-next", "audio-next"); each report says what is set now, for the Player's
+//   buttons. Add-on subtitles Streaming had added come along and are added here, and Streaming's choice is kept.
+// - Sleep (T21Sleep): "sleep" fades the picture to black and the sound away, then pauses; "wake" lifts the black and
+//   leaves it paused.
+// - The Next card can say the next episode couldn't start.
+//
+// 2.3.0 (T22PiP, the 2.2.0 tour: "85% view controls aren't accessible on controller, overlay should fade and just show
+// content after 10 seconds"): the big view's controls are one row Core's page moves the focus along (pipPlayer.ts sends
+// "focus" with the buttons that can be pressed): 10 s back, Pause, 10 s on, Subtitles, Audio, Next, Corner, Full screen,
+// Close, the focused one in the accent with the short white line. After 10 s without a press they fade and only the
+// picture is left ("idle"); holding B fills a ring on Close ("ring").
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { playbackLanguageName } from "../../cinemaPlayback";
 import type { PipSource } from "./pipPlayer";
+import { matchTrack, nextAudio, nextSubtitle, trackState, type PipTrack } from "./pipTracks";
 import { agreed, cropFromDetect, cropFromVideo, mpvCrop, NO_CROP, sameCrop, shapeOf, type Crop } from "./pipShape";
 import "./media.css";
 
@@ -44,9 +59,33 @@ function clock(seconds: number) {
 
 const CORNER_WORDS: Record<string, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
 
-type NextCard = { show: boolean; title: string; code: string; left: number; starting: boolean };
-type Command = { cmd: string; by?: number; level?: number; on?: boolean; accent?: string; button?: string; corner?: string; source?: PipSource }
-  & Partial<NextCard>;
+type NextCard = { show: boolean; title: string; code: string; left: number; starting: boolean; failed?: boolean };
+type Command = { cmd: string; by?: number; level?: number; on?: boolean; accent?: string; button?: string; corner?: string; source?: PipSource;
+  ms?: number; enabled?: string[] } & Partial<NextCard>;
+
+const nameOf = (lang: string) => { try { return playbackLanguageName(lang); } catch { return lang; } };
+const sameLanguage = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || nameOf(a).toLowerCase() === nameOf(b).toLowerCase();
+
+/** 2.2.0: a web video's own tracks, as pipTracks.ts reads them. */
+function htmlTrackList(player: HTMLVideoElement): PipTrack[] {
+  const subs: PipTrack[] = [...player.textTracks].map((track, index) => ({ id: index, type: "sub", lang: track.language || undefined,
+    title: track.label || undefined, selected: track.mode === "showing" })).filter((_, index) => /^(subtitles|captions)$/.test(player.textTracks[index].kind));
+  // Chromium lists audio tracks only behind a flag; when it doesn't, the button stays greyed out.
+  const list = (player as HTMLVideoElement & { audioTracks?: ArrayLike<{ id: string; language: string; label: string; enabled: boolean }> }).audioTracks;
+  const audio: PipTrack[] = list ? Array.from(list).map((track, index) => ({ id: index, type: "audio", lang: track.language || undefined,
+    title: track.label || undefined, selected: track.enabled })) : [];
+  return [...subs, ...audio];
+}
+
+/** 2.3.0: one button of the big view's row: the focus in the accent with the short white line; greyed out when it can't
+ *  be pressed now (before the first "focus" every button counts). */
+function RowControl({ id, label, focus, lit, big, small, children }: {
+  id: string; label: string; focus: { button: string; enabled: string[] }; lit: string | null; big?: boolean; small?: boolean; children: ReactNode;
+}) {
+  const off = focus.enabled.length > 0 && !focus.enabled.includes(id);
+  const cls = `core-pip-big-btn${big ? " is-play" : ""}${small ? " is-small" : ""}${focus.button === id ? " is-focus" : ""}${lit === id ? " is-lit" : ""}${off ? " is-off" : ""}`;
+  return <span className={cls} aria-label={label} aria-disabled={off || undefined} aria-current={focus.button === id || undefined}>{children}</span>;
+}
 
 export function PipWindow() {
   const [source, setSource] = useState<PipSource | null>(null);
@@ -61,6 +100,14 @@ export function PipWindow() {
   const mpv = useRef<Mpv | null>(null);
   const ended = useRef(false);
   const timers = useRef<{ lit?: number; corner?: number }>({});
+  /** 2.2.0: the sleep's black over the picture (sleep.tsx), and its fade time. */
+  const [dark, setDark] = useState<{ on: boolean; ms: number }>({ on: false, ms: 0 });
+  /** 2.3.0: the row's focus and what can be pressed, the fade, the hold-B ring and a moment of the volume. */
+  const [focus, setFocus] = useState<{ button: string; enabled: string[] }>({ button: "play", enabled: [] });
+  const [idle, setIdle] = useState(false);
+  const [ring, setRing] = useState<{ on: boolean; ms: number }>({ on: false, ms: 1000 });
+  const [volumeShown, setVolumeShown] = useState(false);
+  const volumeTimer = useRef(0);
 
   // Ask Core for the video once listening.
   useEffect(() => {
@@ -95,6 +142,21 @@ export function PipWindow() {
       for (let tries = 0; alive && tries < 40 && !(dw && dh); tries++) { await sleep(250); dw = await number("dwidth"); dh = await number("dheight"); }
       if (!alive || !dw || !dh) return;
       await tellShape(shapeOf(dw, dh));
+      // 2.2.0: the add-on subtitles Streaming had, and the subtitle and audio track chosen there.
+      for (const sub of source.subtitles ?? []) {
+        await api.command("sub-add", [sub.url, "auto", sub.title || sub.lang || "", sub.lang || ""]).catch(() => {});
+      }
+      if (source.wish && live()) {
+        const list = await api.getProperty<unknown>("track-list", "node").catch(() => null);
+        const tracks = Array.isArray(list) ? list as PipTrack[] : [];
+        const audio = matchTrack(tracks, "audio", source.wish.audio, sameLanguage);
+        if (audio) await api.setProperty("aid", String(audio.id)).catch(() => {});
+        if (source.wish.sub === null) await api.setProperty("sid", "no").catch(() => {});
+        else {
+          const sub = matchTrack(tracks, "sub", source.wish.sub, sameLanguage);
+          if (sub) await api.setProperty("sid", String(sub.id)).catch(() => {});
+        }
+      }
 
       // Bars baked into the film: cropdetect over a few seconds of picture, then the filter goes again. The filter reads
       // the decoded picture, which the graphics card keeps to itself unless it copies it back, so a look that finds
@@ -183,16 +245,35 @@ export function PipWindow() {
     })().catch(() => {});
   };
 
-  const read = async (): Promise<{ position: number; duration: number; playing: boolean; ended: boolean; volume: number }> => {
+  /** 2.2.0: the tracks now (mpv's track-list, or the web video's own). */
+  const tracksNow = async (): Promise<PipTrack[]> => {
+    const player = video.current;
+    if (player) return htmlTrackList(player);
+    const api = mpv.current;
+    if (!api) return [];
+    const list = await api.getProperty<unknown>("track-list", "node").catch(() => null);
+    return Array.isArray(list) ? list as PipTrack[] : [];
+  };
+  const wishOf = (tracks: PipTrack[]) => {
+    const sub = tracks.find((track) => track.type === "sub" && track.selected);
+    const audio = tracks.find((track) => track.type === "audio" && track.selected);
+    return { sub: sub ? { lang: sub.lang, title: sub.title } : tracks.some((track) => track.type === "sub") ? null : undefined,
+      audio: audio ? { lang: audio.lang, title: audio.title } : undefined };
+  };
+  const read = async (): Promise<{ position: number; duration: number; playing: boolean; ended: boolean; volume: number; url?: string;
+    tracks?: { subtitles?: string | null; audio?: string }; wish?: ReturnType<typeof wishOf> }> => {
+    const tracks = await tracksNow().catch((): PipTrack[] => []);
+    const extra = { url: source?.url, tracks: trackState(tracks, nameOf), wish: wishOf(tracks),
+      audioCount: tracks.filter((track) => track.type === "audio").length };
     const player = video.current;
     if (player) return { position: player.currentTime, duration: player.duration || 0, playing: !player.paused, ended: player.ended,
-      volume: Math.round(player.volume * 100) };
+      volume: Math.round(player.volume * 100), ...extra };
     const api = mpv.current;
-    if (!api) return { ...status, ended: ended.current };
+    if (!api) return { ...status, ended: ended.current, ...extra };
     const text = async (name: string) => { try { return await api.getProperty<string | null>(name, "string"); } catch { return null; } };
     const [position, duration, pause, eof, volume] = await Promise.all([text("time-pos"), text("duration"), text("pause"), text("eof-reached"), text("volume")]);
     return { position: Number(position) || status.position, duration: Number(duration) || status.duration, playing: pause !== "yes", ended: eof === "yes",
-      volume: volume == null ? status.volume : Math.round(Number(volume) || 0) };
+      volume: volume == null ? status.volume : Math.round(Number(volume) || 0), ...extra };
   };
 
   // Every half second, where it got to (a quarter second in the big view, for its seek bar).
@@ -228,9 +309,21 @@ export function PipWindow() {
           if (player) { player.volume = level / 100; player.muted = false; }
           else if (api) await api.setProperty("volume", level).catch(() => {});
           setStatus((now) => ({ ...now, volume: level }));
+          // 2.3.0: the big view shows the level for a moment.
+          window.clearTimeout(volumeTimer.current);
+          setVolumeShown(true);
+          volumeTimer.current = window.setTimeout(() => setVolumeShown(false), 1400);
         } else if (payload.cmd === "big") {
           setBig(!!payload.on);
           if (payload.accent) setAccent(payload.accent);
+          setIdle(false);
+          setRing({ on: false, ms: 1000 });
+        } else if (payload.cmd === "focus" && payload.button) {
+          setFocus({ button: payload.button, enabled: payload.enabled ?? [] });
+        } else if (payload.cmd === "idle") {
+          setIdle(!!payload.on);
+        } else if (payload.cmd === "ring") {
+          setRing({ on: !!payload.on, ms: Math.max(200, Math.min(3000, payload.ms ?? 1000)) });
         } else if (payload.cmd === "flash" && payload.button) {
           window.clearTimeout(timers.current.lit);
           setLit(payload.button);
@@ -242,14 +335,50 @@ export function PipWindow() {
           timers.current.corner = window.setTimeout(() => { setCornerNote(null); setLit(null); }, 1600);
         } else if (payload.cmd === "next") {
           if (payload.accent) setAccent(payload.accent);
-          setNext(payload.show ? { show: true, title: payload.title ?? "", code: payload.code ?? "", left: payload.left ?? 0, starting: !!payload.starting } : null);
+          setNext(payload.show ? { show: true, title: payload.title ?? "", code: payload.code ?? "", left: payload.left ?? 0, starting: !!payload.starting,
+            failed: !!payload.failed } : null);
         } else if (payload.cmd === "swap" && payload.source) {
           // 2.1.0: the next episode, in the same window.
           ended.current = false;
           looked.current = false;
           setCrop(NO_CROP);
           setNext(null);
+          // 2.2.0: no report of the last episode's place counts for the new one.
+          setStatus((now) => ({ ...now, position: payload.source?.at ?? 0, duration: 0, playing: true }));
           setSource(payload.source);
+        } else if (payload.cmd === "sub-next" || payload.cmd === "audio-next") {
+          // 2.2.0: the Player's Subtitles and Audio buttons.
+          const tracks = await tracksNow().catch((): PipTrack[] => []);
+          const to = payload.cmd === "sub-next" ? nextSubtitle(tracks) : nextAudio(tracks);
+          if (to === undefined) return;
+          if (api) await api.setProperty(payload.cmd === "sub-next" ? "sid" : "aid", String(to)).catch(() => {});
+          else if (player && payload.cmd === "sub-next") {
+            [...player.textTracks].forEach((track, index) => { track.mode = index === to ? "showing" : "disabled"; });
+          } else if (player) {
+            const list = (player as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> }).audioTracks;
+            if (list) Array.from(list).forEach((track, index) => { track.enabled = index === to; });
+          }
+          const now = await read().catch(() => null);
+          if (now) await emitTo("main", "core-pip-report", now);
+        } else if (payload.cmd === "sleep") {
+          // 2.2.0 (T21Sleep): the picture fades to black and the sound away, then it pauses.
+          const ms = Math.max(0, Math.min(4000, payload.ms ?? 0));
+          setDark({ on: true, ms });
+          const steps = ms ? 12 : 0;
+          const from = player ? player.volume : Number(await api?.getProperty<string | null>("volume", "string").catch(() => null)) || 100;
+          for (let step = 1; step <= steps; step++) {
+            await sleep(ms / steps);
+            const level = from * (1 - step / steps);
+            if (player) player.volume = level;
+            else if (api) await api.setProperty("volume", Math.round(level)).catch(() => {});
+          }
+          if (player) { player.pause(); player.volume = from; }
+          if (api) { await api.setProperty("pause", true).catch(() => {}); await api.setProperty("volume", Math.round(from)).catch(() => {}); }
+          setStatus((now) => ({ ...now, playing: false }));
+          const now = await read().catch(() => null);
+          if (now) await emitTo("main", "core-pip-report", now);
+        } else if (payload.cmd === "wake") {
+          setDark({ on: false, ms: 0 });
         } else if (payload.cmd === "stop") {
           const final = await read().catch(() => ({ ...status, ended: false }));
           if (player) player.pause();
@@ -278,50 +407,69 @@ export function PipWindow() {
         void tellShape(shapeOf(element.videoWidth, element.videoHeight));
       }}
       onPlaying={(event) => lookForBars(event.currentTarget)}
-      onEnded={() => { ended.current = true; }} />}
-    {big && <div className="core-pip-big" role="group" aria-label={t("Video controls")}>
-      <div className="core-pip-big-hint">{t("View + Menu or B: back to its corner")}</div>
+      onEnded={() => { ended.current = true; }}>
+      {(source.subtitles ?? []).map((sub, index) => <track key={sub.url} kind="subtitles" src={sub.url} srcLang={sub.lang} label={sub.title || sub.lang}
+        default={!!source.wish?.sub && index === (source.subtitles ?? []).findIndex((item) => item.lang === source.wish?.sub?.lang)} />)}
+    </video>}
+    {big && <div className={`core-pip-big${idle ? " is-idle" : ""}`} role="group" aria-label={t("Video controls")}>
+      <div className="core-pip-big-hint">{t("◀ ▶ choose · Ⓐ press · LB RB 10 s · ▲ ▼ volume · Ⓑ to its corner · hold Ⓑ close")}</div>
       <div className="core-pip-big-shade" aria-hidden="true" />
       <div className="core-pip-big-seek">
         <span>{clock(status.position)}</span>
         <div className="core-pip-big-bar"><b style={{ width: `${share * 100}%` }} /><i style={{ left: `${share * 100}%` }} /></div>
         <span className="is-muted">{clock(status.duration)}</span>
       </div>
+      {volumeShown && <div className="core-pip-big-level" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
+        <span className="core-pip-big-volume"><b style={{ width: `${status.volume}%` }} /></span>
+      </div>}
       <div className="core-pip-big-row">
         <span className="core-pip-big-title">{source.title}</span>
         <span className="core-pip-big-mid">
-          <span className={`core-pip-big-btn${lit === "back" ? " is-lit" : ""}`} aria-label={t("Back 10 seconds")}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" /><text x="12" y="15.2">10</text></svg>
-          </span>
-          <span className={`core-pip-big-play${lit === "play" ? " is-lit" : ""}`} aria-label={status.playing ? t("Pause") : t("Play")}>
+          <RowControl id="back" label={t("10 s back")} focus={focus} lit={lit}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 12a7.4 7.4 0 1 0 2.3-5.4" /><path d="M4.4 3.4v4.2h4.2" /><text x="12.4" y="15">10</text></svg>
+          </RowControl>
+          <RowControl id="play" label={status.playing ? t("Pause") : t("Play")} focus={focus} lit={lit} big>
             {status.playing
-              ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
-              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>}
-          </span>
-          <span className={`core-pip-big-btn${lit === "forward" ? " is-lit" : ""}`} aria-label={t("Forward 10 seconds")}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5" /><text x="12" y="15.2">10</text></svg>
-          </span>
+              ? <svg viewBox="0 0 24 24" aria-hidden="true" className="is-filled"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+              : <svg viewBox="0 0 24 24" aria-hidden="true" className="is-filled"><path d="M8 5.5v13l10.5-6.5z" /></svg>}
+          </RowControl>
+          <RowControl id="forward" label={t("10 s on")} focus={focus} lit={lit}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 12a7.4 7.4 0 1 1-2.3-5.4" /><path d="M19.6 3.4v4.2h-4.2" /><text x="11.6" y="15">10</text></svg>
+          </RowControl>
         </span>
         <span className="core-pip-big-end">
-          <span className={`core-pip-big-btn is-small${lit === "volume" ? " is-lit" : ""}`} aria-label={t("Volume")}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
-          </span>
-          <span className="core-pip-big-volume"><b style={{ width: `${status.volume}%` }} /></span>
-          <span className={`core-pip-big-btn is-small${lit === "corner" ? " is-lit" : ""}`} aria-label={t("Corner")}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 8h3v3" /></svg>
+          <RowControl id="subtitles" label={t("Subtitles")} focus={focus} lit={lit} small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3" /></svg>
+          </RowControl>
+          <RowControl id="audio" label={t("Audio")} focus={focus} lit={lit} small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" /></svg>
+          </RowControl>
+          <RowControl id="next" label={t("Next episode")} focus={focus} lit={lit} small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14l11-7z" /><path d="M19 5v14" /></svg>
+          </RowControl>
+          <RowControl id="corner" label={t("Corner")} focus={focus} lit={lit} small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><rect x="12.5" y="7" width="5.5" height="4" rx="1" /></svg>
             {cornerNote && <span className="core-pip-big-note">{t(cornerNote)}</span>}
-          </span>
-          <span className="core-pip-big-btn is-small" aria-label={t("Close")}>
+          </RowControl>
+          <RowControl id="full" label={t("Full screen")} focus={focus} lit={lit} small>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          </RowControl>
+          <RowControl id="close" label={t("Close")} focus={focus} lit={lit} small>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </span>
+            {ring.on && <svg className="core-pip-big-ring" viewBox="0 0 40 40" aria-hidden="true" style={{ "--ring-ms": `${ring.ms}ms` } as CSSProperties}>
+              <circle cx="20" cy="20" r="18" pathLength={100} />
+            </svg>}
+          </RowControl>
         </span>
       </div>
     </div>}
     {next?.show && <div className="core-pip-next" role="status" aria-live="polite">
       <span className="core-pip-next-label">{t("Next episode")}</span>
       <strong className="core-pip-next-title">{next.code ? <span>{next.code}</span> : null}{next.title}</strong>
-      <span className="core-pip-next-line">{next.starting ? t("Finding a way to watch it…") : t("Playing in {n} s", { n: next.left })}</span>
-      <span className="core-pip-next-bar" aria-hidden="true"><span style={{ transform: `scaleX(${next.starting ? 1 : (10 - next.left) / 10})` }} /></span>
+      <span className="core-pip-next-line">{next.failed ? t("Couldn't start the next episode.") : next.starting ? t("Finding a way to watch it…") : t("Playing in {n} s", { n: next.left })}</span>
+      {!next.failed && <span className="core-pip-next-bar" aria-hidden="true"><span style={{ transform: `scaleX(${next.starting ? 1 : (10 - next.left) / 10})` }} /></span>}
     </div>}
+    <div className="core-pip-dark" aria-hidden="true" style={{ opacity: dark.on ? 1 : 0, transition: `opacity ${dark.on ? dark.ms : 0}ms ease` }} />
   </div>;
 }

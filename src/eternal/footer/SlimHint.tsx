@@ -9,6 +9,7 @@ import { Layer } from "../../input";
 import { useMusic } from "../../music";
 import { useStore } from "../../store";
 import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
+import { usualHint } from "../controls/map"; // 2.3.0: the controls map says what each button usually means
 import "./slim-hint.css";
 
 const SHOW_MS = 4000;
@@ -28,6 +29,7 @@ export function unusualHints(items: readonly Hint[], view: string, priority: num
     if (keys.some((key) => key === "a" || key === "b" || key === "home" || key === "view" || key === "dpad" || key === "stick")) return false;
     if (keys.length === 1 && keys[0] === "y" && SEARCH.test(label)) return false;
     if (keys.length === 1 && (keys[0] === "x" || keys[0] === "menu") && OPTIONS.test(label.trim())) return false;
+    if (keys.every((key) => usualHint(key, label.trim()))) return false; // the map's own words for that button
     return true;
   });
 }

@@ -13,12 +13,19 @@ async function invoke<T>(command: string, args?: Record<string, unknown>) {
 
 export async function coreDirectJobs(): Promise<CinemaDownload[]> {
   if (!isTauri) return [];
-  return invoke<CinemaDownload[]>("direct_download_jobs").catch(() => []);
+  // 2.3.0: subtitle files saved beside a download follow their video; the lists leave them out.
+  const jobs = await invoke<(CinemaDownload & { subtitle?: boolean })[]>("direct_download_jobs").catch(() => []);
+  return jobs.filter((job) => !job.subtitle);
 }
 
 export function coreDirectAdd(request: CinemaDownloadRequest): Promise<CinemaDownload> {
   const { url, title, folder, mediaId, videoId, media } = request;
   return invoke<CinemaDownload>("direct_download_add", { request: { url, title, folder: folder ?? "", mediaId, videoId, media } });
+}
+
+/** Core 2.3.0: a subtitle file (an http(s) link from the add-ons) saved in the folder of the download `videoJob`. */
+export function coreSubtitleAdd(url: string, videoJob: string, lang: string | undefined): Promise<CinemaDownload> {
+  return invoke<CinemaDownload>("direct_download_add", { request: { url, title: "", folder: "", subtitleFor: videoJob, subtitleLang: lang } });
 }
 
 export function coreDirectAction(id: string, action: string): Promise<void> {

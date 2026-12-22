@@ -1,6 +1,6 @@
 // Core 1.4.0, the game page (Vonn's 1.3.0 tour, boards T13Beat and T13Game, signed off 20 Dec):
 // - Time to beat is built in: "12 / 32 hours", written and drawn exactly like "31 / 50 achievements" beside it
-//   (Aster's own achievements figure), in place of the separate Played figure; the breakdown is in Details.
+//   (Aster's own achievements figure), in place of the separate Played figure; the breakdown is only in Options (2.2.0).
 // - The achievements bar takes the colour of how far you are: grey, crimson from 50%, gold from 75%, crimson to
 //   gold from 90%, the six stones at 100% (Core Legacy's rarity colours, achievements/rarity.tsx).
 // - An anvil after Options opens the game's Forge page (2.0.0); a Mark as complete card becomes "Completed · 19 Dec 2026".
@@ -10,7 +10,8 @@ import type { CSSProperties, ReactNode } from "react";
 import { t } from "../../i18n";
 import { openForge } from "../forge/tile";
 import type { Achievements, Game } from "../../types";
-import { formatHours, useHltb, type HltbTimes } from "../hltb";
+import { useHltb, type HltbTimes } from "../hltb";
+import { beatGoal } from "./beatRules";
 import { STONES } from "../achievements/rarity";
 import { useCoreMarks } from "../shell/marks";
 import { completedDate, toggleComplete } from "./complete";
@@ -43,11 +44,6 @@ export function CoreAchievementsStat({ a, onOpen }: { a: Achievements; onOpen?: 
   );
 }
 
-/** The time to measure against: the main story, or the next length once that's passed. */
-function target(times: HltbTimes, hours: number): number {
-  const lengths = [times.main, times.extras, times.completionist].filter((value) => value > 0);
-  return lengths.find((value) => hours < value) ?? lengths[lengths.length - 1] ?? 0;
-}
 
 const wholeHours = (hours: number) => (hours >= 10 || hours === 0 ? Math.round(hours) : Math.round(hours * 10) / 10);
 
@@ -58,8 +54,8 @@ const wholeHours = (hours: number) => (hours >= 10 || hours === 0 ? Math.round(h
 export function timeToBeat(game: Game | null | undefined, times: HltbTimes | null): { played: number; goal: number } | null {
   if (!game || !times) return null;
   const played = (game.playtimeMinutes || 0) / 60;
-  const goal = target(times, played);
-  return goal > 0 ? { played, goal } : null;
+  const goal = beatGoal(times, played); // 2.2.0: none for a multiplayer-only game (beatRules.ts)
+  return goal && goal > 0 ? { played, goal } : null;
 }
 
 export { useHltb };
@@ -72,19 +68,6 @@ export function TimeToBeatStat({ beat }: { beat: { played: number; goal: number 
       <span className="stat-label">{t("Hours")}</span>
       <span className="stat-meter"><span style={{ width: `${percent}%` }} /></span>
     </div>
-  );
-}
-
-/** Details: HowLongToBeat's three lengths, credited, under the description (no box on the page itself). */
-export function TimeToBeatDetails({ times }: { times: HltbTimes | null | undefined }) {
-  if (!times || !(times.main > 0 || times.extras > 0 || times.completionist > 0)) return null;
-  const rows: [string, number][] = [["Main story", times.main], ["Main + extras", times.extras], ["Completionist", times.completionist]];
-  return (
-    <section className="core-beat-details" aria-label={t("Time to beat")}>
-      <h2>{t("Time to beat")}</h2>
-      <dl>{rows.filter(([, value]) => value > 0).map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{formatHours(value)}</dd></div>)}</dl>
-      <p>{t("Times from HowLongToBeat")}</p>
-    </section>
   );
 }
 

@@ -6,6 +6,30 @@
 // picture nears its end, pipPlayer.ts shows a small Next card inside the video, counts down, then asks this same logic
 // to play the next episode (same add-on and release first, then the next best source). Streaming's own player starts
 // it, muted, behind the game; the moment it shows a picture, picture in picture takes it over and the player pauses.
+//
+// 2.2.0 (the 2.1.0 tour: the window closed when an episode ended): Streaming's player closes once you leave its tab,
+// and the link above went with it. So picture in picture now takes its own copy of the series when it opens (`series`):
+// the add-ons, the show and its episode list, the source the last episode played from and how Streaming ranks sources.
+// It finds and plays each next episode itself (media/pipSeries.ts), with no need for Streaming's player.
+import type { Manifest, Meta, Stream, Video } from "../../stremio";
+
+/** 2.2.0: picture in picture's own copy of a series, taken when it opens. */
+export type PipSeries = {
+  addons: { url: string; manifest: Manifest }[];
+  meta: Meta;
+  /** The episode that went into picture in picture, and the one after it. */
+  playing?: Video;
+  next?: Video;
+  /** The source the episode in picture in picture plays from (the next one starts from the same add-on and release). */
+  lastPick?: Stream;
+  /** Can play inside Core (Streaming's own test). */
+  playable: (stream: Stream) => boolean;
+  /** Preferred source first (Settings › Stremio). */
+  rank: (provider: string | undefined) => number;
+  locale: string;
+  /** Where an episode got to, for Continue watching (Streaming keeps the list). */
+  record?: (video: Video, position: number, duration: number) => void;
+};
 
 export type PipUpNext = {
   /** The show's name, the next episode's own title and "S2 · E5". */
@@ -18,6 +42,8 @@ export type PipUpNext = {
   prepare: () => void;
   /** Starts the next episode in Streaming's player (the source chain of useNextEpisode.ts). */
   play: () => void;
+  /** 2.2.0: picture in picture's own copy of the series (see above). */
+  series?: () => PipSeries | undefined;
 };
 
 type Waiter = { started: (url: string) => void; failed: () => void };

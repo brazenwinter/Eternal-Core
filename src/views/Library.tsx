@@ -4,6 +4,7 @@ import { orderLibraryTabs, useLibraryTabPrefs } from "../eternal/libraryTabs";
 import { useCoreVr } from "../eternal/vr";
 import { coreEmulationCollections, useCoreTabDraft, useCoreTabMover } from "../eternal/emulation/tabs";
 import { CoreStoreFilter, coreStoreStep } from "../eternal/libraryStores";
+import { CoreLibraryCount, useBarLead } from "../eternal/shell/libraryBar"; import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0: the bar moves like Orbit
 import { installRommGame, isRommServerGame, useRommInstall, useRommServerTiles } from "../eternal/romm/rommLibrary";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -231,6 +232,9 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     if (filterChoice.id && chosen < 0 && filters[f]) setFilterChoice({ index: f, id: filters[f].id });
   }, [chosen, f, filterChoice.id, filters]);
   const filter = filters[f];
+  const coreBar = useCoreMarks(); // Core 2.3.0 (libraryBar.tsx)
+  const barLead = useBarLead((index) => { setFilterIndex(index); setSelection({ index: 0 }); }, filters.length, !coreBar || !!reduced);
+  const barValue = filters[barLead.lead ?? f]?.id ?? filter.id;
   // A new sort or filter enters like another collection: the grid fades in again from the top.
   const page = filter.id + (filter.view?.key ? ":" + filter.view.key : "");
   const filterPage = useScreenEntry<HTMLDivElement>(page);
@@ -352,6 +356,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   });
 
   const switchFilter = (d: number) => {
+    if (coreBar) return barLead.step(f, d); // Core 2.3.0: the bar moves at once, the grid once the pill lands
     const next = f + d;
     if (next < 0 || next >= filters.length) return "edge" as const;
     setFilterIndex(next);
@@ -482,7 +487,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
         {custom ? <div className="library-custom-title">
           <h1>{custom.name}</h1>
           {showCounts && <span className="filter-count">{t(filter.games.length === 1 ? "1 game" : "{n} games", { n: filter.games.length })}</span>}
-        </div> : <SectionRibbon active={active && !viewPanel} preserveSpace={false} showAll label={t("Filter")} value={filter.id}
+        </div> : <SectionRibbon active={active && !viewPanel} preserveSpace={false} showAll label={t("Filter")} value={barValue} coreBar={coreBar}
           items={filters.map((entry) => {
             const icon = libraryIcons[entry.id];
             return {
@@ -494,12 +499,15 @@ export function Library({ active, custom, emulation = false }: { active: boolean
             };
           })}
           onSelect={(id) => {
+            barLead.cancel(); // Core 2.3.0
             setFilterIndex(filters.findIndex((entry) => entry.id === id));
             setSelection({ index: 0 });
           }} />}
         {!custom && <CoreStoreFilter filter={filter} showCounts={showCounts} />}{/* Core: store filter inside Other stores */}
+        {!custom && coreBar && showCounts && <CoreLibraryCount name={t(filter.label)}
+          line={t(filter.games.length === 1 ? "1 game" : "{n} games", { n: filter.games.length.toLocaleString(locale()) })} />}{/* Core 2.3.0: the count left the bar */}
       </div>,
-    [active, viewPanel, showCounts, custom, f, filter.games.length, filters, language]);
+    [active, viewPanel, showCounts, custom, f, filter.games.length, filters, language, barValue, coreBar]);
 
   return (
     <main className="library">

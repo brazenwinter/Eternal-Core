@@ -1,6 +1,8 @@
-// One controller scheme on every page outside a game (Core 2.0.0, Vonn's 1.4.0 tour and board T15Controls):
+// One controller scheme on every page outside a game (Core 2.0.0, Vonn's 1.4.0 tour and board T15Controls; Core 2.3.0, his
+// rules of 22 Dec and board T22ControlMap, the meanings in map.ts):
 //   L3 Orbit · hold L3 Home           R3 Activities · hold R3 the Activities page
-//   hold View (Select) Settings       Y search · hold Y talk to Jarvis
+//   Y search (one search, this screen's own results first) · hold Y talk to Jarvis, on every screen and page
+//   View (Select) only the shortcut key: View + a button is a shortcut (shortcuts.ts); no hold View for Settings
 //   L2/R2 the top or bottom of a long list (where the screen has no use of its own for them)
 //   Home twice: the game and the last Core screen (home.ts)
 // A, B, X, Menu, the sticks and L1/R1 stay with each screen (the Control Center's hold A, Start and hold Y are in
@@ -8,20 +10,20 @@
 // other press through. Aster mode keeps Aster's own R3 (its Activities panel handles it).
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { coreFastNavigation, coreLeadStep, Layer, setCoreViewHold, topPriority, useInput } from "../../input";
+import { coreFastNavigation, coreLeadStep, Layer, topPriority, useInput } from "../../input";
 import { sound } from "../../sound";
 import { useStore } from "../../store";
 import { coreTopHintLabel } from "../../components/Hints";
 import { useCoreMarks } from "../shell/marks";
 import { openActivitiesPage } from "../activities/open";
 import { pressOrHold } from "./hold";
-import { toggleActivities, useCoreShell } from "./state";
+import { registerShell, watchShortcuts } from "./shortcuts";
+import { searchFirstFor, toggleActivities, useCoreShell } from "./state";
+import { setShellMeaning } from "./useMeanings";
 import { startTalking, VoicePanel } from "./VoicePanel";
 
 type Section = "home" | "settings";
 
-/** Views that answer Y with a search of their own (App.tsx's own list): there Y stays theirs, hold Y too. */
-const OWN_Y = new Set(["streaming", "music", "spotify", "youtubeMusic", "settings", "apps", "news", "discord"]);
 const MAX_STEPS = 400;
 const MAX_JUMP_MS = 450;
 
@@ -55,11 +57,18 @@ function jumpToEnd(direction: "up" | "down") {
   return steps > 0;
 }
 
+/** Core's search, with the screen's own results first (2.3.0: one search everywhere). */
+export function openCoreSearch(view: string) {
+  if (useStore.getState().overlay) return;
+  useCoreShell.setState({ searchFirst: searchFirstFor(view) });
+  useStore.setState({ overlay: "search" });
+}
+
 export function CoreControls({ available, view, shellShortcuts, navigationOpen, navigationClosing, openNavigation, closeNavigation, goTo }: {
   /** Core can take the shell's buttons: loaded, past setup and the welcome, nothing launching, no text being typed. */
   available: boolean;
   view: string;
-  /** The tab itself is in front (no page, menu or overlay over it). */
+  /** The tab itself is in front (no page, menu or overlay over it). Since 2.3.0 Y and hold Y work on pages too. */
   shellShortcuts: boolean;
   navigationOpen: boolean;
   navigationClosing: boolean;
@@ -68,17 +77,25 @@ export function CoreControls({ available, view, shellShortcuts, navigationOpen, 
   goTo: (section: Section) => void;
 }) {
   const core = useCoreMarks();
-  const latest = useRef({ goTo, openNavigation, closeNavigation, navigationOpen });
-  latest.current = { goTo, openNavigation, closeNavigation, navigationOpen };
+  const latest = useRef({ goTo, openNavigation, closeNavigation, navigationOpen, view, available, shellShortcuts });
+  latest.current = { goTo, openNavigation, closeNavigation, navigationOpen, view, available, shellShortcuts };
 
   useEffect(() => {
     useCoreShell.setState({ ready: true, available, navigationBusy: navigationOpen || navigationClosing });
   }, [available, navigationOpen, navigationClosing]);
 
-  // Hold View: Settings, from anywhere Core has the pad (read in input.ts, where View's press is seen).
+  // 2.3.0: what the shell's actions do, for stand-ins (small pads' View, View + ↑) and shortcuts (shortcuts.ts).
   useEffect(() => {
-    setCoreViewHold(() => { if (available) latest.current.goTo("settings"); });
-  }, [available]);
+    const ready = () => latest.current.available;
+    const orbit = () => { if (!ready()) return; if (latest.current.navigationOpen) latest.current.closeNavigation(); else latest.current.openNavigation(); };
+    const home = () => { if (ready()) latest.current.goTo("home"); };
+    const activities = () => { if (!ready() || !core) return; if (latest.current.navigationOpen) latest.current.closeNavigation(); toggleActivities(); };
+    const activitiesPage = () => { if (!ready() || !core) return; if (latest.current.navigationOpen) latest.current.closeNavigation(); openActivitiesPage(); };
+    registerShell({ orbit, home, activities, activitiesPage, jarvis: startTalking, search: () => openCoreSearch(latest.current.view),
+      settings: () => { if (ready()) latest.current.goTo("settings"); } });
+    setShellMeaning("jarvis", () => { startTalking(); });
+    watchShortcuts();
+  }, [core]);
 
   useInput((action, repeat, _phase, origin) => {
     if (repeat) return action === "l3" || action === "r3" ? "silent" : false;
@@ -98,15 +115,16 @@ export function CoreControls({ available, view, shellShortcuts, navigationOpen, 
       return "silent";
     }
     if (action === "y" || action === "search") {
-      // Only where Y means Core's search: the tab itself in front, nothing over it.
+      // Every tab and page and Orbit (2.3.0), but not over a menu, a sheet or a dialog, which keep their own buttons.
+      // Aster mode keeps Aster's own Y (App.tsx).
       const state = useStore.getState();
-      if (!shellShortcuts || navigationOpen || OWN_Y.has(view) || state.overlay || topPriority() >= Layer.page) return false;
-      // A screen that gives Y a job of its own (Install on a RomM game) keeps it.
+      if (!core || state.overlay || !navigationOpen && topPriority() >= Layer.overlay) return false;
+      // A screen that still gives Y a job of its own (Install on a RomM game) keeps it until its slice moves it to X.
       const said = coreTopHintLabel("y");
-      if (said && !/search/i.test(said)) return false;
+      if (said && !/search|jarvis/i.test(said)) return false;
       pressOrHold(action, origin, {
-        tap: () => { if (!useStore.getState().overlay) useStore.setState({ overlay: "search" }); },
-        hold: () => { if (action === "y") startTalking(); },
+        tap: () => { if (latest.current.navigationOpen) latest.current.closeNavigation(); openCoreSearch(latest.current.view); },
+        hold: () => { if (latest.current.navigationOpen) latest.current.closeNavigation(); if (action === "y") startTalking(); },
       });
       return "silent";
     }

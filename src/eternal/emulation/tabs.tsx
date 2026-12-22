@@ -126,13 +126,14 @@ export function useCoreTabMover(set: TabSet | null, ids: readonly string[], acti
     useTabMove.setState({ draft: next });
   };
   useInput((action, repeat) => {
-    if (action === "lb" || action === "left") return step(-1);
-    if (action === "rb" || action === "right") return step(1);
+    // Core 2.3.0 (the 22 Dec control rules): the D-pad moves what's picked up (L1/R1 stay the tabs' own buttons).
+    if (action === "left") return step(-1);
+    if (action === "right") return step(1);
     if (action === "a") return repeat ? "silent" : finish(true);
     if (action === "b") return finish(false);
     return "silent";
   }, Layer.modal, live);
-  useHints([[["lb", "rb"], "Move"], ["a", "Keep here"], ["b", "Put back"]], Layer.modal, live);
+  useHints([["dpadx", "Move"], ["a", "Keep here"], ["b", "Put back"]], Layer.modal, live);
 }
 
 /** Sort and filter's first row on a tab that can move. */
@@ -141,7 +142,7 @@ export function moveTabRow(id: string, close: () => void) {
   const shown = set ? useTabMove.getState().shown[set] ?? [] : [];
   if (!set || shown.length < 2 || !shown.includes(id)) return null;
   return {
-    id: "core-move-tab", label: t("Move this tab"), value: t("L1 R1 to move"), detail: t("Pick it up, then slide it along"),
+    id: "core-move-tab", label: t("Move this tab"), value: t("The D-pad moves it"), detail: t("Pick it up, then slide it along"),
     run: () => { close(); window.setTimeout(() => startTabMove(id), 0); },
   };
 }

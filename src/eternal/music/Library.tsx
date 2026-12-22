@@ -78,7 +78,8 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
     <div className="cm-filters" role="group" aria-label={t("Library")}>
       {LIBRARY_FILTERS.map(([id, label]) => <Pill key={id} id={`filter:${id}`} filter active={filter === id} onPress={() => choose(id)}>{t(label)}</Pill>)}
       <span className="cm-lib-tools">
-        {filter !== "podcasts" && <Pill id="lib:order" onPress={() => setOrder(order === "recent" ? "title" : "recent")}>{order === "recent" ? t("Recently added") : t("A to Z")}</Pill>}
+        {filter !== "podcasts" && <Pill id="lib:order" onPress={() => setOrder(order === "recent" ? "title" : "recent")}>{order === "recent" ? t("Default order") : t("A to Z")}</Pill>}
+        {/* 2.3.0: the order is the libraries' own (not dates), so it says Default; Grid or List now holds on Uploads too. */}
         {!isSongs && filter !== "podcasts" && <Pill id="lib:view" onPress={() => setGrid(!grid)}>{grid ? <GridIcon size={22} /> : <ListIcon size={22} />}{grid ? t("Grid") : t("List")}</Pill>}
       </span>
     </div>
@@ -107,7 +108,7 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
     </div>}
 
     {tiles.length > 0 && <Section title={filter === "uploads" ? t("Uploaded albums") : t(LIBRARY_FILTERS.find(([id]) => id === filter)![1])}>
-      {grid || filter === "uploads"
+      {grid
         ? <div className="cm-grid">{tiles.slice(0, limit).map((entry) => <Tile key={entry.key} id={`lib:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
             art={entry.art} round={entry.kind === "artist"} onPress={() => void playEntry(entry)} pin={refOf(entry)} />)}</div>
         : <div className="cm-list cm-two cm-tall">{tiles.slice(0, limit).map((entry) => <SongRow key={entry.key} id={`lib:${entry.key}`} title={entry.title}

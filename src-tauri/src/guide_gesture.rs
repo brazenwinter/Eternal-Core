@@ -28,7 +28,7 @@ impl GuideGesture {
             self.started = if down && !dismiss_keyboard() { Some(now) } else { None };
         }
         let started = self.started?;
-        let long = now.duration_since(started) >= Duration::from_millis(650);
+        let long = now.duration_since(started) >= Duration::from_millis(600); // Core 2.3.0: the controls map's hold (0.6 s)
         if long || !down {
             self.started = None;
             Some(long)

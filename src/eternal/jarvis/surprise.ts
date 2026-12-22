@@ -1,19 +1,16 @@
-// Surprise me (signed off 19 Dec 2026): an installed game you haven't played in a while, picked at random,
-// and the other quick picks the Control Center's Jarvis widget offers (Something short, Finish one).
+// Surprise me (signed off 19 Dec 2026): an installed game, favouring the ones you haven't played in longest, and the
+// other quick picks the Control Center's Jarvis widget offers (Something short, Finish one). 2.2.0: never the same game
+// twice in a row, the last five sit out where there are enough games, and Jarvis says when nothing is left.
 import { isGame } from "../../store";
 import { tonightPicks, type TonightReason } from "../../tonight";
 import type { Game } from "../../types";
 import { hltbCached } from "../hltb";
 import { isTool } from "../utilities";
+import { t } from "../../i18n";
+import { SIT_OUT, surpriseCandidates, surpriseWeight, weightedDraw } from "./surpriseRules";
+export { surpriseCandidates, surpriseWeight, weightedDraw };
 
-const DAY = 86_400;
-/** "A while": not played these 30 days (or never). */
-const A_WHILE = 30 * DAY;
-const PICKED_KEY = "core.jarvis.surprise.v1";
-/** 2.1.0 (Vonn's 2.0.0 tour): Surprise me remembers half the installed games (at least two), and the last two picks
- *  never come straight back, whatever the pool. */
-const pickedMemory = (installed: number) => Math.max(2, Math.floor(installed / 2));
-const NEVER_AGAIN = 2;
+const PICKED_KEY = "core.jarvis.surprise.v2";
 /** Something short: a main story under this many hours (HowLongToBeat, when known). */
 const SHORT_HOURS = 10;
 
@@ -27,36 +24,30 @@ function picked(): string[] {
   } catch { return []; }
 }
 
-/** The games Surprise me draws from: installed, not played in a while, not among the last few surprises.
- *  With none of those, installed games not played this week; then any installed game. */
+/** Every game Surprise me can ever pick: installed games (not tools, not hidden). */
 export function surprisePool(games: Game[]): Game[] {
-  const installed = installedGames(games);
-  const history = picked();
-  const recent = new Set(history.slice(-pickedMemory(installed.length)));
-  const last = new Set(history.slice(-NEVER_AGAIN));
-  const fresh = (list: Game[]) => list.filter((game) => !last.has(game.id));
-  const idle = (limit: number) => installed.filter((game) => !game.lastPlayed || now() - game.lastPlayed > limit);
-  const first = idle(A_WHILE).filter((game) => !recent.has(game.id));
-  if (first.length) return first;
-  const second = fresh(idle(A_WHILE));
-  if (second.length) return second;
-  const third = fresh(idle(7 * DAY));
-  if (third.length) return third;
-  const any = fresh(installed);
-  return any.length ? any : installed;
+  return installedGames(games);
 }
 
-const random = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-
-/** One surprise, remembered so it doesn't come straight back. */
+/** One surprise, remembered so it sits out the next rolls. Null when nothing is left to pick (say so: nothingLeftLine). */
 export function surprisePick(games: Game[], not?: string): Game | null {
-  const pool = surprisePool(games);
-  const choices = pool.length > 1 && not ? pool.filter((game) => game.id !== not) : pool;
-  const game = choices.length ? random(choices) : null;
+  const game = weightedDraw(surpriseCandidates(surprisePool(games), picked(), not), (item) => surpriseWeight(item, now()));
   if (game) {
-    try { localStorage.setItem(PICKED_KEY, JSON.stringify([...picked().filter((id) => id !== game.id), game.id].slice(-pickedMemory(installedGames(games).length)))); } catch { /* full */ }
+    try { localStorage.setItem(PICKED_KEY, JSON.stringify([...picked().filter((id) => id !== game.id), game.id].slice(-SIT_OUT * 2))); } catch { /* full */ }
   }
   return game;
+}
+
+const NOTHING_LEFT = [
+  "That's the only game installed, sir, and I just gave it to you.",
+  "I'm out of surprises. Install something and I'll find more.",
+  "Nothing new to roll for, I'm afraid. The die is honest about it.",
+];
+let nothingSaid = -1;
+/** What Jarvis says when a roll has nothing left to pick, never the same line twice running. */
+export function nothingLeftLine(): string {
+  nothingSaid = (nothingSaid + 1 + Math.floor(Math.random() * (NOTHING_LEFT.length - 1))) % NOTHING_LEFT.length;
+  return t(NOTHING_LEFT[nothingSaid]);
 }
 
 /** The covers the reveal runs through before it lands: a few others from the pool, the pick last. */

@@ -5,7 +5,11 @@
    Aster mode keeps Aster's own row (the classes and the mark aren't set then). */
 
 /* The rest: 45% white, colour taken out of marks that have their own (Jarvis). */
-.section-navigation > .tab.core-pill { border-radius: 1rem; color: var(--core-ink); }
+/* 2.3.0 (2.2.0 tour: icons off-centre): no gap inside the tab. .core-pill's .5rem gap stayed to the right of the icon
+   after a folded name, so the icon sat 4 px left of the pill's and the bar's centre (8 px at 4K). The open name keeps its
+   own space (its margin in section-navigation.css), and a folded one is nothing at all, so icon, pill and bar share one
+   centre. */
+.section-navigation > .tab.core-pill { border-radius: 1rem; color: var(--core-ink); gap: 0; }
 .section-navigation > .tab.core-pill:not(.is-active) > .section-icon { opacity: .5; filter: grayscale(1); }
 .section-navigation > .tab.core-pill:not(.is-active):is(:hover, :focus-visible) { background: none; box-shadow: none; }
 .section-navigation > .tab.core-pill[aria-current="page"]:not(.is-active) { color: var(--core-ink); }
@@ -14,7 +18,6 @@
 .section-navigation > .tab.core-pill.is-active,
 .section-navigation > .tab.core-pill.is-active.is-focused[data-selection-ready] {
   height: 3.375rem;
-  padding-inline-end: .25rem;
   background: var(--core-glass);
   box-shadow: none;
 }
@@ -44,4 +47,45 @@
   translate: 0 -50%;
   background: rgb(244 244 241 / .2);
   pointer-events: none;
+}
+
+/* 2.2.0 (2.1.0 tour: "Library tab scroll and Orbit tab scroll animations are different"): one pill glides from the tab you
+   leave to the tab you land on, and the row scrolls with it, in 300 ms on Core's ease-out, as the Library's tabs move
+   (shell/orbitGlide.ts). The pill and its short bar move off the tab onto that one element; the tab keeps its size. */
+.section-navigation[data-core-glide] > .core-orbit-glide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 1rem;
+  background: var(--core-glass);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s cubic-bezier(.16, 1, .3, 1);
+  will-change: transform, width;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.section-navigation[data-core-glide] > .core-orbit-glide[data-ready] { opacity: 1; }
+.section-navigation[data-core-glide] > .core-orbit-glide::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -.5625rem;
+  width: 1.625rem;
+  height: .1875rem;
+  translate: -50% 0;
+  border-radius: 999px;
+  background: var(--core-crimson);
+}
+.section-navigation[data-core-glide] > .tab.core-pill.is-active,
+.section-navigation[data-core-glide] > .tab.core-pill.is-active.is-focused[data-selection-ready] {
+  background: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.section-navigation[data-core-glide] > .tab.core-pill.is-active::after { opacity: 0; }
+/* The name you land on opens out and the one you leave folds, on the same curve and time as the Library's names. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.core-aster-mode) .section-navigation > .tab > .btn-label {
+    transition: grid-template-columns .3s cubic-bezier(.16, 1, .3, 1), opacity .24s cubic-bezier(.16, 1, .3, 1);
+  }
+  :root:not(.core-aster-mode) .section-navigation > .tab > .btn-label > span { transition: margin-inline-start .3s cubic-bezier(.16, 1, .3, 1); }
 }

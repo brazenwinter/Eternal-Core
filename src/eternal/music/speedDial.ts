@@ -10,7 +10,7 @@ import { patchAster } from "../../aster";
 import { t } from "../../i18n";
 import type { Track } from "../../asterApi";
 import { toast, useStore } from "../../store";
-import { playEntry, tracksFor, type MusicEntry } from "./catalog";
+import { openFailed, playEntry, tracksFor, type MusicEntry } from "./catalog";
 import type { MusicRef, MusicSource } from "./state";
 
 export const SPEED_DIAL_SIZE = 6;
@@ -134,7 +134,7 @@ export async function playSpeedDial(pin: SpeedDialPin) {
       openPodcastShow({ id: pin.path.replace("/browse/", ""), title: pin.title, art: pin.art, feed: `ytm:${pin.path.replace("/browse/", "")}` });
       return;
     }
-  } catch { toast(t("Could not open YouTube Music"), "warn"); return; }
+  } catch (error) { openFailed(error); return; }
   await playEntry(refOfPin(pin) as MusicEntry);
 }
 

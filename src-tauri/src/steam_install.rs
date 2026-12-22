@@ -115,7 +115,8 @@ const LIVE_CHECK: Duration = Duration::from_secs(2);
 
 fn live_transfer(appid: u32) -> Option<crate::steam_update_client::LiveTransfer> {
     #[cfg(windows)]
-    { tauri::async_runtime::block_on(crate::steam_update_client::live_transfer(appid)) }
+    { // Core 2.3.0: Steam's Remote Downloads figures first, for a download Core started that way (eternal/steam_remote.rs).
+      crate::eternal::steam_remote::live(appid).or_else(|| tauri::async_runtime::block_on(crate::steam_update_client::live_transfer(appid))) }
     #[cfg(not(windows))]
     { let _ = appid; None }
 }

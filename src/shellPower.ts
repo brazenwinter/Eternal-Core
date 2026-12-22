@@ -62,11 +62,14 @@ export async function shellPowerAction(action: "shutdown" | "restart" | "desktop
   }
 }
 
-export function requestShellPowerAction(action: Parameters<typeof shellPowerAction>[0]) {
+export function requestShellPowerAction(action: Parameters<typeof shellPowerAction>[0], coreWarned = false) {
   if (action !== "desktop" && action !== "fullscreen") {
+    // Core 2.2.0: with a game suspended, Core asks first (src/eternal/resume/powerGuard.tsx); `coreWarned`: already asked.
     // Core: before shutdown, the sleep animation (when on for shutdown) and the LG TV off (src/eternal/motion/power.ts).
-    void (action === "shutdown" ? coreBeforeShutdown() : Promise.resolve()).then(() => shellPowerAction(action))
-      .catch((error) => toast(errorText(error), "warn"));
+    void import("./eternal/resume/powerGuard").then(({ coreConfirmPower }) => coreConfirmPower(action, coreWarned)).then((go) => {
+      if (!go) return;
+      return (action === "shutdown" ? coreBeforeShutdown() : Promise.resolve()).then(() => shellPowerAction(action));
+    }).catch((error) => toast(errorText(error), "warn"));
     return;
   }
   if (switchingModes) {

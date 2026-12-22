@@ -38,7 +38,7 @@ fn on_service(window: &WebviewWindow) -> bool {
 
 /// The page, made when first needed and kept while Core runs. Waits up to 25 s for YouTube Music to start in it.
 fn page(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window("main")?;
+    crate::eternal::window_lookup::main_window(app)?;
     let _one = BUILDING.lock().ok()?;
     let window = match app.get_webview_window(LABEL) {
         Some(window) => {
@@ -51,11 +51,21 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
             let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(HOME.parse().ok()?));
             // Same process options as the other YouTube Music windows, or WebView2 refuses a second environment.
             let builder = match crate::login_window::browser_args(app) { Some(args) => builder.additional_browser_args(args), None => builder };
-            builder.title("YouTube Music · Core").data_directory(profile).inner_size(1280.0, 800.0)
-                .visible(false).focused(false).skip_taskbar(true).devtools(false)
+            // 2.3.0: never shown, focused or listed, and off-screen should anything ever show it (as hltb_page.rs).
+            let window = builder.title("YouTube Music · Core").data_directory(profile).inner_size(1280.0, 800.0)
+                .visible(false).focused(false).skip_taskbar(true).decorations(false).shadow(false).position(-32000.0, -32000.0).devtools(false)
                 .on_navigation(crate::youtube_music::allowed_page)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .build().map_err(|error| crate::log::warn(&format!("[core] YouTube Music page: {error}"))).ok()?
+                .build().map_err(|error| crate::log::warn(&format!("[core:music] YouTube Music page: {error}"))).ok()?;
+            #[cfg(windows)]
+            if let Ok(hwnd) = window.hwnd() {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd.0, GWL_EXSTYLE, (style & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize);
+                }
+            }
+            window
         }
     };
     let until = Instant::now() + Duration::from_secs(25);
@@ -68,7 +78,7 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    crate::log::warn("[core] YouTube Music page didn't start in 25 s");
+    crate::log::warn("[core:music] YouTube Music page didn't start in 25 s");
     None
 }
 
@@ -107,6 +117,30 @@ pub(crate) fn quick(app: &AppHandle, name: &str, args: Value) -> Option<Value> {
 pub(crate) fn send(app: &AppHandle, name: &str, args: Value) {
     if let (Some(window), Ok(name)) = (app.get_webview_window(LABEL), serde_json::to_string(name)) {
         let _ = window.eval(format!("(() => {{ {BRIDGE}; window.__coreYtm.call({name}, {args}); }})()"));
+    }
+}
+
+// ---- Awake while an upload plays (2.3.0, 2.2.0 tour "uploads don't play") ----
+
+/// Chromium slows a page it thinks nobody sees: timers once a second, then once a minute after five minutes. YouTube
+/// Music's player starts a song through timers, so a hidden page could sit for the whole 25 s without starting an
+/// upload. While an upload is wanted, the page is told it is on show (WebView2's own visibility switch, the way the
+/// hidden Spotify and HowLongToBeat pages already work); its window stays hidden and off-screen, so nothing ever
+/// appears. When the upload stops, the page goes back to resting.
+pub(crate) fn awake(app: &AppHandle, on: bool) {
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.with_webview(move |view| unsafe { let _ = view.controller().SetIsVisible(on); });
+    }
+    #[cfg(not(windows))]
+    let _ = (app, on);
+}
+
+/// Aster's catalog window shares the account and can mount YouTube's own (muted) player; YouTube Music allows one
+/// stream per account, so it is stopped before the page plays an upload. Nothing is read from it.
+pub(crate) fn quiet_catalog(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("ytmusic-catalog") {
+        let _ = window.eval("document.querySelectorAll('video').forEach((v) => { try { v.pause(); } catch {} })");
     }
 }
 
@@ -168,11 +202,31 @@ pub(crate) async fn ytm_speed_dial(app: AppHandle) -> Result<Value, String> {
 /// Core 2.1.0: YouTube Music's home as it lays it out: its mood chips and its shelves (`params`: a chip's).
 #[tauri::command]
 pub(crate) async fn ytm_home(app: AppHandle, params: Option<String>) -> Result<Value, String> {
-    let params = params.filter(|value| !value.is_empty() && value.len() <= 400
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'%' | b'=' | b'+' | b'/')));
+    let params = params.filter(|value| good_params(value));
     let answer = logged(&app, "home", json!({ "params": params }), Duration::from_secs(30)).await?;
     note_uploads(&answer);
     Ok(answer)
+}
+
+/// Core 2.3.0 (2.2.0 tour, "Explore buttons search instead of opening"): New releases, Charts, Moods and genres or
+/// one mood's page (`params`, from Moods and genres), as YouTube Music lays it out.
+#[tauri::command]
+pub(crate) async fn ytm_explore(app: AppHandle, browse_id: String, params: Option<String>) -> Result<Value, String> {
+    if !explore_page(&browse_id) { return Err("youtube-music-content".into()); }
+    let params = params.filter(|value| good_params(value));
+    if browse_id == "FEmusic_moods_and_genres_category" && params.is_none() { return Err("youtube-music-content".into()); }
+    let answer = logged(&app, "explore", json!({ "browseId": browse_id, "params": params }), Duration::from_secs(30)).await?;
+    note_uploads(&answer);
+    Ok(answer)
+}
+
+fn explore_page(id: &str) -> bool {
+    matches!(id, "FEmusic_new_releases" | "FEmusic_charts" | "FEmusic_moods_and_genres" | "FEmusic_moods_and_genres_category")
+}
+
+fn good_params(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 400
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'%' | b'=' | b'+' | b'/'))
 }
 
 /// Your YouTube Music podcasts: shows in your library, Episodes for later, New episodes.
@@ -232,4 +286,24 @@ pub(crate) async fn ytm_station(app: AppHandle, video_id: Option<String>, playli
     Ok(json!({ "playlistId": list, "tracks": tracks.into_iter().filter(|track| !track.episode).map(|track| json!({
         "id": track.id, "title": track.title, "subtitle": track.artist, "art": track.art, "kind": "track", "path": format!("/watch?v={}", track.id),
     })).collect::<Vec<_>>() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn explore_opens_only_youtube_musics_own_pages() {
+        assert!(explore_page("FEmusic_new_releases") && explore_page("FEmusic_charts") && explore_page("FEmusic_moods_and_genres"));
+        assert!(explore_page("FEmusic_moods_and_genres_category"));
+        assert!(!explore_page("FEmusic_history") && !explore_page("FEmusic_library_privately_owned_tracks") && !explore_page(""));
+    }
+    #[test]
+    fn params_are_youtube_musics_own_tokens_only() {
+        assert!(good_params("ggMPOg1uX1JOQWZFeDByc2Jm"));
+        assert!(good_params("ggMPOg1uX1%3D%3D"));
+        assert!(!good_params(""));
+        assert!(!good_params("a b"));
+        assert!(!good_params("\"); alert(1); //"));
+        assert!(!good_params(&"a".repeat(401)));
+    }
 }

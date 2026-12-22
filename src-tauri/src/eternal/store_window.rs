@@ -80,7 +80,7 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let label = format!("{LABEL}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     if crate::login_window::browser_args(app).is_none() { log("the main window's browser arguments weren't found; WebView2 may refuse the shared profile"); }
-    if app.get_webview_window("main").is_none() { log("no main window to own the store window"); }
+    if crate::eternal::window_lookup::main_window(app).is_none() { log("no main window to own the store window"); }
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .data_directory(crate::paths::get().main_webview().to_path_buf());
     let window = crate::login_window::configure(app, builder)

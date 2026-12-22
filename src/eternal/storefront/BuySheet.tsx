@@ -3,7 +3,8 @@
 // price and a big "Buy at <shop>" that A presses straight away. Y (or the row under it) opens More ways to buy: the
 // other official shops, Steam, and one "Compare key sites" row that opens the game's page on gg.deals, with
 // gg.deals' small credit on that row only (and its lowest key price when its key is set). Prices come from
-// IsThereAnyDeal by default (CheapShark without its key). Nothing else on the sheet: no sources, no fine print.
+// CheapShark (Core 2.3.0: IsThereAnyDeal's sign-ups are paused until 2027, so Core no longer asks for its key; a key
+// already stored still works and then comes first). Nothing else on the sheet: no sources, no fine print.
 // Each way opens the seller's own page, where Vonn pays (src-tauri/src/eternal/buy.rs). After a shop's window
 // closes, Core offers "Activate key ····-XXXX?" from the clipboard and opens Steam's own page with the key filled
 // in. Mounted once by CoreViews.
@@ -68,7 +69,7 @@ function BuySheet({ active }: { active: boolean }) {
   const prices = useStorePrices((s) => s.prices[appid]);
   const loading = useStorePrices((s) => !!s.loading[appid]);
   const secrets = useCoreSecrets((s) => s.set);
-  const itad = secrets.includes("itad-key"), gg = secrets.includes("ggdeals-key");
+  const gg = secrets.includes("ggdeals-key"); // 2.3.0: no IsThereAnyDeal key is asked for
   const [prompt, setPrompt] = useState<KeyRow | null>(null);
   const [more, setMore] = useState(false);
   const [mainAt, setMainAt] = useState(0);
@@ -84,7 +85,6 @@ function BuySheet({ active }: { active: boolean }) {
     ...offers.slice(1).filter((offer) => offer.source !== "steam").map((offer): MoreRow => ({ kind: "offer", offer })),
     ...offers.slice(1).filter((offer) => offer.source === "steam").map((offer): MoreRow => ({ kind: "offer", offer })),
     { kind: "keys", offer: prices?.keys ?? null },
-    ...(!itad ? [{ kind: "key" as const, key: { id: "itad-key" as const, name: t("Add IsThereAnyDeal key"), sub: t("Prices from every official store, in your currency. A free key from isthereanydeal.com.") } }] : []),
     ...(!gg ? [{ kind: "key" as const, key: { id: "ggdeals-key" as const, name: t("Add gg.deals key"), sub: t("Shows the lowest key-site price on Compare key sites. A free key from gg.deals.") } }] : []),
   ];
   const others = offers.length - (offers.length ? 1 : 0) + 1; // the other official ways, and Compare key sites

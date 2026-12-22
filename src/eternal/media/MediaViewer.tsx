@@ -1,5 +1,6 @@
 // A capture full screen, from the Media page: screenshots fill the screen; clips play, A pauses, the d-pad goes
-// ten seconds back or on, L1 and R1 step to the capture before or after, X shares, B goes back. A playing clip
+// ten seconds back or on, L1 and R1 step to the capture before or after, X opens its Options (Share; Core 2.3.0: was Share at
+// once), B goes back. A playing clip
 // can shrink into picture in picture with View + Menu like any of Core's videos (pipPlayer.ts finds it).
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -10,6 +11,7 @@ import { Layer, useInput } from "../../input";
 import { clipTime } from "./capture";
 import type { Capture } from "./captures";
 import { localVideo } from "./CaptureToast";
+import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
 
 const PRIORITY = Layer.overlay + 2;
 
@@ -20,6 +22,7 @@ export function MediaViewer({ list, index, onIndex, onShare, onClose, active }: 
   const video = useRef<HTMLVideoElement>(null);
   const [time, setTime] = useState({ at: 0, length: 0, playing: false });
   useEffect(() => { setTime({ at: 0, length: 0, playing: false }); }, [item?.path]);
+  const [sheet, setSheet] = useState(false);
   useInput((action) => {
     const player = video.current;
     switch (action) {
@@ -30,15 +33,15 @@ export function MediaViewer({ list, index, onIndex, onShare, onClose, active }: 
         if (player) { player.currentTime = Math.max(0, Math.min(player.duration || 0, player.currentTime + (action === "left" ? -10 : 10))); return; }
         return action === "left" ? (index > 0 ? onIndex(index - 1) : "edge") : (index < list.length - 1 ? onIndex(index + 1) : "edge");
       case "a": if (player) { if (player.paused) void player.play().catch(() => {}); else player.pause(); } return;
-      case "x": return onShare(item);
+      case "x": return setSheet(true); // meaning: options
       case "home": case "view": case "menu": return false;
       default: return "silent";
     }
-  }, PRIORITY, active && !!item);
+  }, PRIORITY, active && !!item && !sheet);
   const hints: Hint[] = item?.kind === "clip"
-    ? [["a", time.playing ? "Pause" : "Play"], ["dpadx", "10 seconds"], [["lb", "rb"], "Previous / next"], ["x", "Share"], ["b", "Back"]]
-    : [["dpadx", "Previous / next"], ["x", "Share"], ["b", "Back"]];
-  useHints(hints, PRIORITY, active && !!item);
+    ? [["a", time.playing ? "Pause" : "Play"], ["dpadx", "10 seconds"], [["lb", "rb"], "Previous / next"], ["x", "Options"], ["b", "Back"]]
+    : [["dpadx", "Previous / next"], ["x", "Options"], ["b", "Back"]];
+  useHints(hints, PRIORITY, active && !!item && !sheet);
   if (!item) return null;
   return <motion.div className="core-media-viewer" role="dialog" aria-label={item.game ?? t("Capture")}
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
@@ -54,5 +57,7 @@ export function MediaViewer({ list, index, onIndex, onShare, onClose, active }: 
       {item.kind === "clip" && <span className="core-media-viewer-time">{clipTime(time.at)} / {clipTime(time.length)}</span>}
       <span className="core-media-viewer-count">{t("{n} of {total}", { n: index + 1, total: list.length })}</span>
     </div>
+    <OptionsSheet open={sheet && active} context={item.game ?? t("Capture")} onClose={() => setSheet(false)}
+      sections={[{ rows: [{ id: "share", label: t("Share"), sub: t("Copies the file, ready to paste"), icon: SHEET_ICONS.share, run: () => onShare(item) }] }]} />
   </motion.div>;
 }

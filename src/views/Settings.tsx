@@ -6,6 +6,7 @@ import { CORE_WIDGETS, CORE_WIDGET_TITLES } from "../eternal/controlCenter/ids";
 import { withCoreTitles } from "../eternal/controlCenter/titles"; // Core 2.0.0: the Player
 
 import { useCoreDevices } from "../eternal/devices/controllers";
+import { coreSettingsCategoryStep, useCoreSettingsScroll } from "../eternal/controls/settingsControls"; // Core 2.3.0
 import { useSurfaceSuspended } from "../surface";
 import { useWidgetAvailability } from "../widgetAvailability";
 import { previewPadLight } from "../padLight";
@@ -1599,7 +1600,8 @@ function SettingsInput({ active, zone, onCategory, onRow, onEnter, onLeave, onBa
 }) {
   useInput((action) => {
     if (action === "y" || action === "search") { onSearch(); return; }
-    if (action === "lt" || action === "rt") return onCategory(action === "lt" ? -1 : 1);
+    const categoryStep = coreSettingsCategoryStep(action); // Core 2.3.0: L1/R1 in Core, L2/R2 in Aster mode
+    if (categoryStep) return onCategory(categoryStep);
     if (zone === "categories") {
       if (action === "b") return onBack();
       if (action === "up" || action === "down") return onCategory(action === "up" ? -1 : 1);
@@ -1614,6 +1616,7 @@ function SettingsInput({ active, zone, onCategory, onRow, onEnter, onLeave, onBa
     if (action === "x" && onPreview) { onPreview(); return; }
     return false;
   }, Layer.view, active);
+  useCoreSettingsScroll(active); // Core 2.3.0: the right stick scrolls the rows
   const hasOrigin = useSettingsRoute((state) => state.origin !== null);
   useHints(searching ? [["a", "Select"], ["y", "Search settings"], ["b", "Clear search"], ["home", "Control Center"]]
     : zone === "categories" ? hasOrigin ? [["a", "Open"], ["y", "Search settings"], ["b", "Back"], ["home", "Control Center"]]

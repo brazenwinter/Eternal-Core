@@ -75,7 +75,8 @@ test("the Music widget reads ahead one collection at a time and tells loading, e
   const file = source("./components/ControlCenterMusicLibrary.tsx");
   assert.match(file, /if \(readingAhead\.current\) return;/);
   assert.match(file, /\.finally\(\(\) => \{ readingAhead\.current = false; \}\)/);
-  assert.match(file, /if \(!page\.message\) pages\.current\.set\(levelKey, page\);/);
+  // A list that failed or came back empty is not kept, so going back to it asks again.
+  assert.match(file, /if \(!page\.message && page\.items\.length\) pages\.current\.set\(levelKey, page\);/);
   assert.match(file, /\{!page \|\| arriving \? <AsterLoader/);
   assert.match(file, /failed \? \[\["a", "Try again"\]/);
 });

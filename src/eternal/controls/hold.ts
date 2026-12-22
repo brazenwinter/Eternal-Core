@@ -3,17 +3,21 @@
 // reads how long the pad button has been down straight from input.ts, so it works from a pass-through layer over any
 // screen. A key on the keyboard has no hold: it taps. (Hold A on the Control Center's widgets is controlCenter/controls.tsx's
 // useWidgetReorderHold, the one hold-A mechanism.)
+// Core 2.3.0: the lengths come from the controls map (map.ts): HOLD_MS for a second meaning, CONFIRM_MS (with a ring)
+// for anything final; useMeanings (./useMeanings.ts) runs every screen's holds through here.
 import { coreHeldMs, type Action, type Handler } from "../../input";
+import { HOLD_MS, TAP_LIMIT_MS } from "./map";
 
 type Origin = Parameters<Handler>[3];
-export const SHELL_HOLD_MS = 600;
-/** Let go after this and before the hold fires, and nothing happens (a press that changed its mind). */
-const TAP_LIMIT_MS = 420;
+export const SHELL_HOLD_MS = HOLD_MS;
 
 const watching = new Map<Action, number>();
 
-/** Starts watching a press of `action`: `tap` when it's let go quickly, `hold` once it's held `ms`. */
-export function pressOrHold(action: Action, origin: Origin, handlers: { tap: () => void; hold: () => void; ms?: number; onStart?: () => void }) {
+/** Starts watching a press of `action`: `tap` when it's let go quickly, `hold` once it's held `ms`. `onEnd` is told when
+ *  the press is over or the hold fired (a ring can go). */
+export function pressOrHold(action: Action, origin: Origin, handlers: {
+  tap: () => void; hold: () => void; ms?: number; onStart?: () => void; onEnd?: (held: boolean) => void;
+}) {
   if (origin === "interface") { handlers.tap(); return; }
   if (watching.has(action)) return;
   const ms = handlers.ms ?? SHELL_HOLD_MS;
@@ -28,9 +32,13 @@ export function pressOrHold(action: Action, origin: Origin, handlers: { tap: () 
       window.clearInterval(timer);
       watching.delete(action);
       if (!fired && held === 0 && performance.now() - started <= TAP_LIMIT_MS) handlers.tap();
+      if (!fired) handlers.onEnd?.(false);
       return;
     }
-    if (!fired && held >= ms) { fired = true; handlers.hold(); }
+    if (!fired && held >= ms) { fired = true; handlers.onEnd?.(true); handlers.hold(); }
   }, 30);
   watching.set(action, timer);
 }
+
+/** True while a press of `action` is being watched here (a hold is under way). */
+export const pressWatched = (action: Action) => watching.has(action);

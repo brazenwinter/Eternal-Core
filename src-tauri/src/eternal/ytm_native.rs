@@ -339,11 +339,42 @@ impl Drop for Decoder {
 
 enum Kind {
     Native { state: Arc<SegmentState>, cancelled: Arc<AtomicBool>, _decoder: Decoder },
-    Page { app: tauri::AppHandle, snapshot: Arc<Mutex<PageSnapshot>>, stop: Arc<AtomicBool>, paused: AtomicBool },
+    Page { app: tauri::AppHandle, snapshot: Arc<Mutex<PageSnapshot>>, stop: Arc<AtomicBool>, paused: AtomicBool, token: u64 },
 }
 
+/// `away`: 2.3.0, YouTube Music has just paused the upload because the account is playing on another device (read
+/// once by [`Audio::take_elsewhere`]).
 #[derive(Default, Clone)]
-struct PageSnapshot { time: f64, duration: f64, ended: bool, failed: bool, paused: bool, title: String }
+struct PageSnapshot { time: f64, duration: f64, ended: bool, failed: bool, paused: bool, title: String, away: bool }
+
+/// The error `open_page` gives when YouTube Music says the account is playing on another device (no skipping then).
+pub(crate) const ELSEWHERE: &str = "youtube-music-elsewhere";
+/// The player card's line for it (shown longer than a skip's line).
+pub(crate) const ELSEWHERE_LINE: &str = "YouTube Music is playing on another device. Play here to take it back.";
+/// Which upload owns the page now: each `open_page` takes the next number, and only the owner may stop the page or
+/// let it rest (2.3.0: the song before an upload used to stop the upload that replaced it).
+static PAGE_OWNER: AtomicU64 = AtomicU64::new(0);
+
+/// What a look at the page says, in words for the log (no addresses, nothing from the account).
+fn page_words(value: &serde_json::Value, want: &str) -> String {
+    if value.is_null() { return "the page didn't answer".into(); }
+    let song = match value["id"].as_str() { Some(id) if id == want => "ours", Some(_) => "another song", None => "no song" };
+    format!("player {}, video {}, state {}, song {song}, time {:.1} s{}",
+        if value["player"].as_bool() == Some(true) { "yes" } else { "no" },
+        if value["element"].as_bool() == Some(true) { "yes" } else { "no" },
+        value["state"].as_i64().unwrap_or(-2), value["time"].as_f64().unwrap_or(0.),
+        value["error"].as_str().map(|error| format!(", error {}", error.chars().take(40).collect::<String>())).unwrap_or_default())
+}
+
+/// The way the page started an upload, in words for the log.
+fn way_name(way: &str) -> &'static str {
+    match way {
+        "here" => "the page's player (it already had the song)",
+        "queue" => "YouTube Music's own queue",
+        "address" => "the song's own page",
+        _ => "an unknown way",
+    }
+}
 
 pub(crate) struct Audio {
     kind: Kind,
@@ -476,24 +507,60 @@ impl Audio {
 
     /// Plays one of your uploads inside Core's signed-in YouTube Music page: the page resolves and plays it with
     /// its own sign-in; Core drives that player and reads where it is. Blocking (up to about 30 s).
+    /// 2.3.0 (2.2.0 tour, "uploads don't play"): every step is written to the log under [core:music] (the way the
+    /// page started the song, its first state, why Core gave up), the page is kept awake while it plays
+    /// (ytm_page::awake), Aster's catalog window is stopped first, and "playing on another device" is its own answer.
     pub(crate) fn open_page(app: &tauri::AppHandle, id: &str, title: &str, volume: f64, offset: f64) -> Result<Self, &'static str> {
+        let began = Instant::now();
+        let token = PAGE_OWNER.fetch_add(1, Ordering::AcqRel) + 1;
+        crate::log::info(&format!("[core:music] upload {id}: asking Core's YouTube Music page to play it (from {offset:.0} s)"));
         // Core's own output stops while the page plays.
         if let Ok(mut feed) = FEED.lock() { for (old, _) in feed.segments.drain(..) { old.done.store(true, Ordering::Release); } }
-        let loaded = crate::eternal::ytm_page::call_blocking(app, "pageLoad", json!({ "id": id, "start": offset, "volume": volume }), Duration::from_secs(8))
-            .map_err(|_| FAIL)?;
-        if loaded.as_bool() != Some(true) { return Err(FAIL); }
+        crate::eternal::ytm_page::quiet_catalog(app);
+        crate::eternal::ytm_page::awake(app, true); // the page, if it's up already, wakes before it's asked (again below)
+        let give_up = |app: &tauri::AppHandle, why: String| {
+            crate::log::warn(&format!("[core:music] upload {id}: gave up after {} ms: {why}", began.elapsed().as_millis()));
+            crate::eternal::ytm_page::send(app, "pageControl", json!({ "action": "stop", "token": token }));
+            if PAGE_OWNER.load(Ordering::Acquire) == token { crate::eternal::ytm_page::awake(app, false); }
+        };
+        let loaded = match crate::eternal::ytm_page::call_blocking(app, "pageLoad", json!({ "id": id, "start": offset, "volume": volume, "token": token }), Duration::from_secs(8)) {
+            Ok(value) => value,
+            Err(error) => { give_up(app, format!("the page couldn't take it ({error})")); return Err(FAIL); }
+        };
+        if loaded["ok"].as_bool() != Some(true) { give_up(app, "the page refused the song".into()); return Err(FAIL); }
+        crate::eternal::ytm_page::awake(app, true);
+        let mut way = loaded["way"].as_str().unwrap_or("?").to_owned();
+        crate::log::info(&format!("[core:music] upload {id}: started through {}", way_name(&way)));
         let read = |app: &tauri::AppHandle| crate::eternal::ytm_page::quick(app, "pageState", json!({})).unwrap_or_default();
         // 2.1.0: up to 25 s, since the page may open the upload's own address and start it there (ytm_page.js pageLoad).
         let until = Instant::now() + Duration::from_secs(25);
+        let mut first_seen = false;
         let first = loop {
             let value = read(app);
+            if !first_seen && !value.is_null() {
+                first_seen = true;
+                crate::log::info(&format!("[core:music] upload {id}: first look after {} ms: {}", began.elapsed().as_millis(), page_words(&value, id)));
+            }
+            if let Some(now) = value["way"].as_str().filter(|now| *now != way) {
+                way = now.to_owned();
+                crate::log::info(&format!("[core:music] upload {id}: the queue didn't take it in 4 s; now through {}", way_name(&way)));
+            }
             let ours = value["id"].as_str() == Some(id);
             if ours && (value["state"].as_i64() == Some(1) || value["time"].as_f64().unwrap_or(0.) > offset + 0.05) {
+                crate::log::info(&format!("[core:music] upload {id}: playing after {} ms ({})", began.elapsed().as_millis(), way_name(&way)));
                 break PageSnapshot { time: value["time"].as_f64().unwrap_or(offset), duration: value["duration"].as_f64().unwrap_or(0.),
                     title: value["title"].as_str().unwrap_or_default().to_owned(), ..Default::default() };
             }
-            if value["error"].is_string() || Instant::now() >= until {
-                crate::eternal::ytm_page::send(app, "pageControl", json!({ "action": "stop" }));
+            if value["elsewhere"].as_bool() == Some(true) {
+                give_up(app, "YouTube Music says the account is playing on another device".into());
+                return Err(ELSEWHERE);
+            }
+            if let Some(error) = value["error"].as_str() {
+                give_up(app, format!("the page's player reported an error ({})", error.chars().take(40).collect::<String>()));
+                return Err(FAIL);
+            }
+            if Instant::now() >= until {
+                give_up(app, format!("didn't start in 25 s; last look: {}", page_words(&value, id)));
                 return Err(FAIL);
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -504,29 +571,58 @@ impl Audio {
         let (shared, halt, host, want) = (snapshot.clone(), stop.clone(), app.clone(), id.to_owned());
         std::thread::Builder::new().name("youtube-page".into()).spawn(move || {
             let mut silent_since: Option<Instant> = None;
+            let mut was_away = false;
+            let mut unanswered = 0u32;
             while !halt.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(400));
                 let value = read(&host);
                 if halt.load(Ordering::Acquire) { break; }
                 let Ok(mut snapshot) = shared.lock() else { break };
-                if value.is_null() { continue; }
+                // A busy page may not answer in 3 s: its time is unknown then, not stalled (the stall window for
+                // uploads is longer, youtube_music.rs tick).
+                if value.is_null() {
+                    unanswered += 1;
+                    if unanswered == 5 { crate::log::warn(&format!("[core:music] upload {want}: the page stopped answering")); }
+                    continue;
+                }
+                if unanswered >= 5 { crate::log::info(&format!("[core:music] upload {want}: the page answers again")); }
+                unanswered = 0;
                 let ours = value["want"].as_str() == Some(want.as_str());
                 snapshot.time = value["time"].as_f64().unwrap_or(snapshot.time);
                 snapshot.duration = value["duration"].as_f64().filter(|d| *d > 0.).unwrap_or(snapshot.duration);
                 snapshot.paused = value["paused"].as_bool().unwrap_or(snapshot.paused);
                 snapshot.ended = ours && value["ended"].as_bool().unwrap_or(false);
+                let away = ours && value["elsewhere"].as_bool() == Some(true);
+                if away && !was_away {
+                    crate::log::info(&format!("[core:music] upload {want}: YouTube Music paused it; the account is playing on another device"));
+                    snapshot.away = true;
+                }
+                was_away = away;
                 // The page lost the upload (its player shows an error, or nothing loads for 15 s).
-                let unstarted = value["state"].as_i64() == Some(-1);
+                let unstarted = value["state"].as_i64() == Some(-1) && !away;
                 silent_since = if unstarted { silent_since.or(Some(Instant::now())) } else { None };
-                snapshot.failed = !ours || value["error"].is_string() || silent_since.is_some_and(|since| since.elapsed() > Duration::from_secs(15));
+                let failed = !ours || value["error"].is_string() || silent_since.is_some_and(|since| since.elapsed() > Duration::from_secs(15));
+                if failed && !snapshot.failed {
+                    let why = if !ours { "the page dropped it" } else if value["error"].is_string() { "the page's player reported an error" } else { "nothing played for 15 s" };
+                    crate::log::warn(&format!("[core:music] upload {want}: lost at {:.1} s ({why}; {})", snapshot.time, page_words(&value, &want)));
+                }
+                snapshot.failed = failed;
             }
         }).map_err(|_| FAIL)?;
         Ok(Self {
-            kind: Kind::Page { app: app.clone(), snapshot, stop, paused: AtomicBool::new(false) },
+            kind: Kind::Page { app: app.clone(), snapshot, stop, paused: AtomicBool::new(false), token },
             offset,
             title: if first.title.is_empty() { title.to_owned() } else { first.title.clone() },
             duration: first.duration,
         })
+    }
+
+    /// 2.3.0: true once, when YouTube Music has just paused this upload because the account plays elsewhere.
+    pub(crate) fn take_elsewhere(&self) -> bool {
+        match &self.kind {
+            Kind::Page { snapshot, .. } => snapshot.lock().is_ok_and(|mut page| std::mem::take(&mut page.away)),
+            _ => false,
+        }
     }
 
     fn page(&self) -> Option<PageSnapshot> {
@@ -598,9 +694,13 @@ impl Drop for Audio {
                 cancelled.store(true, Ordering::Release);
                 if let Ok(mut feed) = FEED.lock() { feed.segments.retain(|(owner, _)| !Arc::ptr_eq(owner, state)); }
             }
-            Kind::Page { app, stop, .. } => {
+            Kind::Page { app, stop, token, .. } => {
                 stop.store(true, Ordering::Release);
-                crate::eternal::ytm_page::send(app, "pageControl", json!({ "action": "stop" }));
+                // Only while this upload still owns the page: an upload that replaced it keeps playing.
+                if PAGE_OWNER.load(Ordering::Acquire) == *token {
+                    crate::eternal::ytm_page::send(app, "pageControl", json!({ "action": "stop", "token": token }));
+                    crate::eternal::ytm_page::awake(app, false);
+                }
             }
         }
     }
@@ -609,6 +709,16 @@ impl Drop for Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_looks_read_plainly_in_the_log() {
+        assert_eq!(page_words(&serde_json::Value::Null, "abcdefghijk"), "the page didn't answer");
+        let look = serde_json::json!({ "player": true, "element": true, "state": 3, "id": "abcdefghijk", "time": 1.5 });
+        assert_eq!(page_words(&look, "abcdefghijk"), "player yes, video yes, state 3, song ours, time 1.5 s");
+        let other = serde_json::json!({ "player": false, "state": -1, "id": "zzzzzzzzzzz", "error": "media" });
+        assert_eq!(page_words(&other, "abcdefghijk"), "player no, video no, state -1, song another song, time 0.0 s, error media");
+        assert_eq!(way_name("queue"), "YouTube Music's own queue");
+    }
+
     #[test]
     fn pcm_blocks_keep_stereo_frames_across_short_pipe_reads() {
         struct Short(io::Cursor<Vec<u8>>);

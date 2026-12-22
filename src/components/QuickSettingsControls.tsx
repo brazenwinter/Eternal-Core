@@ -28,6 +28,7 @@ import "./quick-settings-board.css";
 import { DeviceOption, shortDeviceName } from "../eternal/controlCenter/audioNames"; // Core: short device names
 import { CORE_AUDIO_PIN_IDS, CoreAudioMenu, CoreAudioTile, coreAudioControls, coreAudioKind, coreAudioPins } from "../eternal/controlCenter/audioMenu"; // Core: Sound and Microphone tiles
 import { useCoreMarks } from "../eternal/shell/marks"; // Core
+import { coreQuickControls } from "../eternal/controlCenter/quickExtras"; // Core 2.3.0
 
 type Channel = "volume" | "microphone" | "brightness";
 type Base = { id: string; label: string; icon: string; detail?: string };
@@ -122,6 +123,7 @@ function useOptions({ quick, audio, selectAudio, selectSpatialAudio, setLevel }:
       ...displayChoice("refresh", t("Refresh rate"), "refreshRate", display.refresh),
       ...(hdr ? [{ id: "hdr", label: "HDR", icon: "hdr", kind: "toggle" as const,
         checked: hdr.enabled, run: () => hdr.set(!hdr.enabled) }] : []),
+      ...(coreMode ? coreQuickControls("display", quick) : []), // Core 2.3.0: Variable refresh, Auto HDR
     ],
     sound: [
       ...(coreMode ? coreAudioControls({ quick, audio, selectAudio, selectSpatialAudio, setLevel }) : []), // Core
@@ -145,6 +147,7 @@ function useOptions({ quick, audio, selectAudio, selectSpatialAudio, setLevel }:
     performance: [
       { id: "system", label: t("System monitor"), icon: "activity", kind: "action", run: () => openPage("system") },
       ...(isTauri ? [{ id: "power", label: t("Power and processor"), icon: "emulator", kind: "action" as const, run: () => openPage("power") }] : []),
+      ...(coreMode ? coreQuickControls("system", quick) : []), // Core 2.3.0: power plan, Game Mode, network, controllers
     ],
     nvidia: nvidia.map((control) => control.toggle
       ? { ...control, icon: "video", kind: "toggle", checked: control.value === "1", run: () => control.select(control.value === "1" ? "0" : "1") }

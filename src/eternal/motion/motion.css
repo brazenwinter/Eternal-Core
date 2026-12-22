@@ -435,3 +435,10 @@
 @media (prefers-reduced-motion: reduce) {
   .core-canon-snow, .core-canon-bulb, .core-canon-glint { animation: none !important; }
 }
+
+/* 2.2.0 (T21Sleep): with a video in picture in picture the video takes the middle (pipPlayer.ts's sleepPipBox); the
+   keyhole comes down to sit just above it, as Warp's logo does, and "To be continued" sits under it. --core-pip-top and
+   --core-pip-bottom are the video's edges on the page (sleep.tsx). */
+.core-sleep[data-pip] { --core-mark-box: min(19vh, calc(var(--core-pip-top, 30vh) - 1rem)); }
+.core-sleep[data-pip] .core-sleep-mark { top: calc(var(--core-pip-top, 30vh) - var(--core-mark-box) / 2 - .5rem); }
+.core-sleep[data-pip] .core-sleep-words { top: calc(var(--core-pip-bottom, 70vh) + 3.5rem); }

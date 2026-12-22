@@ -5,6 +5,7 @@ import { cachedDiscordConversation, discordChannels, discordInvoke, discordSnaps
   pinDiscordFriend, refreshDiscordState, rememberDiscordChannels, rememberDiscordConversation, takeDiscordConversation, useDiscordWidget, visibleDiscordPins, voiceListeners } from "../discord";
 import type { DiscordConversation, DiscordEntry, DiscordFriend, DiscordMessage, DiscordWidgetState, VoiceControl } from "../discord";
 import { guardDiscordChannels } from "../eternal/discordGuard";
+import { coreMarksOn } from "../eternal/shell/marks"; // Core 2.3.0
 import { channelMoreRows } from "../eternal/chat/chat"; // Core 1.4.0: ··· in a channel's header
 import { DiscordApiFailure, discordApi, discordErrorCode, discordErrorText, keys, reloadDiscord, updateDiscordCache, useDiscordRead, useDiscordVoiceRead } from "../discordData";
 import type { DiscordActivity, DiscordApiProfile, DiscordChannels, DiscordEvent, DiscordMessages, DiscordNotify, DiscordSearch, DiscordThread,
@@ -18,6 +19,7 @@ import { useHints, type Hint } from "../components/Hints";
 import { SetupScroll } from "../components/SetupScroll";
 import { TextPrompt } from "../components/TextPrompt";
 import { AsterLoader } from "../components/AsterLoader";
+import { CoreDiscordPinOptions, takeCoreDiscordPlace } from "../eternal/controlCenter/discordPins"; // Core 2.3.0: pin to Control Center
 import { SetupAction } from "../components/SetupAction";
 import { Bone, useLoadingSweep } from "../components/SpotifyArtwork";
 import { DiscordAvatar as Avatar, DiscordIcon as Icon, DiscordMark, activityOf, presenceOf, type DiscordIconName as IconName } from "../components/DiscordParts";
@@ -431,7 +433,11 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     const id = takeDiscordConversation();
     const person = takeDiscordPerson();
     const opened = takeDiscordSection();
-    if (id) openDm(id, true);
+    const place = takeCoreDiscordPlace(); // Core 2.3.0: a pinned server or channel from the Control Center
+    if (place) { setOpening(undefined); setSection("servers"); setGuildId(place.guild); setEventsOf(null);
+      if (place.channel) setChannelBy((all) => ({ ...all, [place.guild]: place.channel! }));
+      plan.current = { col: place.channel ? "chat" : "channels", key: place.channel ? "compose" : undefined }; rerender((n) => n + 1); }
+    else if (id) openDm(id, true);
     else if (person) { void message({ id: person, name: "", messageable: true }); }
     else if (opened) { setOpening(undefined); setSection(opened); plan.current = { col: "first" }; }
     else plan.current ??= { col: focusInfo.col ?? "first" };
@@ -811,6 +817,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
         setAuthor({ host, guild, channel, message: entry.id, account: state?.accountId, id, name: entry.author, avatar: entry.avatar });
       } });
     }
+    if (coreMarksOn() && picturesOf(entry.id).length) rows.unshift({ key: "picture", label: t("Enlarge image"), icon: "image", run: () => { setSheet(null); showPicture(entry.id); } }); // Core 2.3.0: X's Options
     if (entry.text) rows.push({ key: "copy", label: t("Copy text"), icon: "copy", run: () => { closeMenu(); void copyText(discordPlainText(entry.text, entry.refs)); } });
     if (entry.mine && !entry.system) rows.push({ key: "edit", label: t("Edit message"), icon: "edit", run: () => {
       setSheet(null);
@@ -897,7 +904,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
       changeSection(SECTIONS[(at + (action === shoulder[0] ? -1 : 1) + SECTIONS.length) % SECTIONS.length].id);
       return;
     }
-    if (action === "menu" && !menu) {
+    if ((action === "menu" && !coreMarksOn() || action === "x" && coreMarksOn()) && !menu) { // Core 2.3.0: X is the focused item's Options
       const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("[data-dc-friend]") : null;
       if (focused) { setSheet({ kind: "friend", key: "friends", id: focused.dataset.dcFriend! }); focusLater("menu"); return; }
       const messageItem = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>(".dc-msg[data-dc-message]") : null;
@@ -912,7 +919,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
       applyPlan();
       return action === "a" || action === "up" || action === "down" || action === "left" || action === "right" ? "silent" : false;
     }
-    if (action === "x" && current.dataset.dcMessage && !menu && picturesOf(current.dataset.dcMessage).length) {
+    if (action === "x" && !coreMarksOn() && current.dataset.dcMessage && !menu && picturesOf(current.dataset.dcMessage).length) {
       return showPicture(current.dataset.dcMessage);
     }
     if (action === "a") {
@@ -928,10 +935,10 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
 
   const hints: Hint[] = [];
   if (focusInfo.hint && !login) hints.push(["a", focusInfo.hint]);
-  if (!menu && !login && picturesOf(focusInfo.message).length) hints.push(["x", "Enlarge image"]);
+  if (!coreMarksOn() && !menu && !login && picturesOf(focusInfo.message).length) hints.push(["x", "Enlarge image"]);
   if (login) hints.push(["a", "Sign in"]);
   if (focusInfo.adjust) hints.push(["dpad", "Adjust"]);
-  if (focusInfo.menu && !focusInfo.modal) hints.push(["menu", "More actions"]);
+  if (focusInfo.menu && !focusInfo.modal) hints.push([coreMarksOn() ? "x" : "menu", coreMarksOn() ? "Options" : "More actions"]);
   if (!login && !focusInfo.modal) hints.push([[...shoulder], "Tabs"]);
   if (!login && (focusInfo.index > 0 || focusInfo.voice || focusInfo.modal || embedded)) hints.push(["b", focusInfo.modal ? "Close" : "Back"]);
   useHints(viewing ? pictures.length > 1 ? [["dpadx", "Browse"], ["b", "Close"]] : [["b", "Close"]] : hints, priority, active && !writing && !visibleAuthor);
@@ -1204,6 +1211,8 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
           {voicePanel("nav", 0)}</>}
     </div>
     <div ref={popupHost} className="dc-popups" />
+    <CoreDiscordPinOptions root={root} priority={priority} active={active && !writing && !menu && !visibleAuthor && !viewing}
+      places={() => ({ account: state?.accountId, dms, guilds, guild: guilds.find((entry) => entry.id === guildId), channels: listHere })} />{/* Core 2.3.0 */}
     <AnimatePresence>{visibleAuthor && <DiscordAuthorProfile key={visibleAuthor.message} target={visibleAuthor} priority={priority}
       close={closeAuthor} openDm={id => { setAuthor(null); openDm(id, true); }} />}</AnimatePresence>
     <AnimatePresence>{active && viewing && <MessagePicture host={viewing.host} src={pictures[viewing.index]}

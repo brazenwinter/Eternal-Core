@@ -21,6 +21,7 @@ export const NextIcon = ({ size }: { size?: number }) => <svg viewBox="0 0 24 24
 export const GridIcon = ({ size }: { size?: number }) => svg("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", size);
 export const ListIcon = ({ size }: { size?: number }) => svg("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", size);
 export const SignInIcon = ({ size }: { size?: number }) => svg("M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3", size);
+export const VideoIcon = ({ size }: { size?: number }) => svg("M4 6.5h11a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5ZM16.5 10.5l5-3v9l-5-3", size);
 
 export const CATEGORY_ICONS: Record<string, string> = {
   chill: "M5 19c0-8 5-13 15-14-1 10-6 15-14 15M5 19 13 11",

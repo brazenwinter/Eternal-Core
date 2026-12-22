@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 
-const HOLD: Duration = Duration::from_secs(2);
+/// Core 2.3.0: the controls map's hold to confirm (1 s with a ring, src/eternal/controls/map.ts); LaunchScene.tsx HIDE_HOLD_MS matches.
+const HOLD: Duration = Duration::from_millis(1000);
 static WATCH: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
 
@@ -50,7 +51,7 @@ struct Timer {
 }
 
 // The critically damped return is also the clock. Keep in sync with
-// hideResidual() in LaunchScene.tsx. At 10% remaining, a new hold needs 1.8 s.
+// hideResidual() in LaunchScene.tsx. At 10% remaining, a new hold needs 0.9 s.
 fn residual(elapsed: Duration, since_release: Duration) -> Duration {
     if since_release >= Duration::from_millis(320) { return Duration::ZERO; }
     let t = since_release.as_secs_f64() * 26.0;
@@ -142,10 +143,10 @@ mod tests {
     fn pressing_again_reuses_only_the_visible_arc() {
         let start = Instant::now();
         for pause in [1, 16, 65, 110, 150, 210, 319, 320, 900] {
-            let press = Duration::from_millis(1200);
+            let press = Duration::from_millis(900); // Core 2.3.0: under the 1 s hold
             let delay = Duration::from_millis(pause);
             let credit = residual(press, delay);
-            if pause == 65 { assert!((595..=597).contains(&credit.as_millis())); }
+            if pause == 65 { assert!((446..=447).contains(&credit.as_millis())); }
             if pause >= 320 { assert!(credit.is_zero()); }
             let mut timer = Timer::default();
             assert_eq!(timer.tick(start, true, None), Some("keys"));

@@ -1253,6 +1253,12 @@ mod native {
                 crate::eternal::pip::pad(&app, pads.values().any(|pad| pressed(pad.handle, SDL_GAMEPAD_BUTTON_START)
                     && (pressed(pad.handle, 20) || !pad.identity.playstation() && pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK))),
                     || pads.values().fold(0u32, |all, pad| (0..15).fold(all, |all, button| all | u32::from(pressed(pad.handle, button)) << button)));
+                // Core 2.3.0: View + a button over a game runs the shortcuts set to work "In games" (eternal/shortcuts.rs); with Core's
+                // panel open the page reads them itself.
+                if gameplay && !panel_open { crate::eternal::shortcuts::pad(&app, pads.values().map(|pad| (
+                    if pad.identity.playstation() { pressed(pad.handle, 20) } else { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) },
+                    [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19].iter().fold(0u32, |all, &button| all | u32::from(pressed(pad.handle, button)) << button)
+                        | crate::eternal::shortcuts::trigger_bits(axis(pad.handle, 4), axis(pad.handle, 5))))); }
                 let youtube_has_input = !panel_open && crate::site_viewer::TvPad::owns_navigation(foreground);
                 // Gameplay suppresses WebView navigation, but not a deliberate hold on the launch screen.
                 curtain_back.update(|| {

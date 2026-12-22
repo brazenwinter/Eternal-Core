@@ -1,9 +1,10 @@
 // DualSense, front view, drawn to its real size (Core 2.1.0): 160 × 106 mm, every control where it sits on the real
-// pad (proportions checked on board T20Control, pads.py). Not traced yet: an exact trace needs a straight-down photo
-// of the pad, and drops in here as the body path and the parts' outlines, in the same 640 × 360 box.
+// pad (proportions checked on board T20Control, pads.py). Since 2.3.0 the traced drawing from his photo (`art`)
+// is what Core shows; this measured one stays for the parts' list.
 import { frame, mirror, polygon, smooth, type Point } from "./geometry";
-import { dpad } from "./shared";
+import { dpad, DPAD_ON } from "./shared";
 import type { Pad, Part } from "./types";
+import { dualsense } from "./art/dualsense";
 
 /** The right half of the outline, top centre clockwise to bottom centre, in mm from the centre line and the top. */
 const HALF: Point[] = [[0, 7.4], [14, 7.1], [27, 6.6], [40, 5.1], [52, 4.6], [63, 7.0], [72, 13.6], [77.6, 24.5], [80, 38], [79.6, 52],
@@ -55,4 +56,5 @@ export const pad: Pad = {
     stick("ls", -24.5), stick("rs", 24.5),
     { id: "home", shape: "circle", x: f.x(0), y: f.y(59.2), w: f.s(3.7), label: "", view: "front" },
   ],
+  art: { front: dualsense, map: { ...DPAD_ON("dpad"), lt: "trigger-l2", rt: "trigger-r2", lb: "bumper-l1", rb: "bumper-r1", touchpad: "touchpad", view: "btn-create", menu: "btn-options", ls: "stick-l", rs: "stick-r", l3: "stick-l", r3: "stick-r", home: "btn-ps", capture: "btn-mute", y: "btn-triangle", x: "btn-square", b: "btn-circle", a: "btn-cross" } },
 };

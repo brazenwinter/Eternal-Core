@@ -9,6 +9,7 @@ import { useGridColumns, useHandler, useScrollFocus, useWindow } from "../hooks"
 import { t } from "../i18n";
 import { useScreenEntry } from "../motion";
 import { Layer, useInput } from "../input";
+import { coreMarksOn } from "../eternal/shell/marks";
 import { openGameDetails, openGameMenu, setFocus, setSelected, useStore } from "../store";
 import type { Game, StorePage } from "../types";
 
@@ -249,7 +250,9 @@ export function Browse({ active, label, modes, own, xbox = false, emptyText }: {
           if (tile && tile.kind !== "game" && shelf) return activate(shelf, tile.kind);
           if (!game) return "edge";
           return open(game);
+        case "x": // Core 2.3.0: X is a game's Options in Core (Start in Aster mode)
         case "menu":
+          if ((a === "x") !== coreMarksOn()) return false;
           return game ? openGameMenu(game) : "edge";
       }
       if (grid) {
@@ -288,6 +291,7 @@ export function Browse({ active, label, modes, own, xbox = false, emptyText }: {
   else if (tile) hints.push(["a", "Select"]);
   if (modes.length > 1) hints.push([["lb", "rb"], "Filter"]);
   if (opened) hints.push(["b", "Back"]);
+  if (game && coreMarksOn()) hints.push(["x", "Game options"]); // Core 2.3.0
   hints.push(["y", "Search"]);
   useHints(hints, Layer.view, active);
 

@@ -1,0 +1,43 @@
+/* Core 2.3.0: the pages' Options sheet (OptionsSheet.tsx), from boards T22Apps and T22Stremio at 1920x1080 (1rem = 16px):
+   a 680 px sheet at the right, its foot above the footer, the page dimmed behind it; 52 px rows with a 34 px icon square,
+   the label and a second line, the current value in a small pill or a chevron at the right; Core's ring and the short
+   white line on the focused row; Remove and Delete in red, last. Aster mode keeps Aster's own focus colours. */
+.core-sheet-layer { position: fixed; inset: 0; z-index: 905; pointer-events: auto; }
+.core-sheet-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
+.core-sheet {
+  position: absolute; right: 6.5rem; top: 8.75rem; bottom: calc(var(--ui-hintbar-height, 5rem) + .75rem); width: 42.5rem;
+  display: flex; flex-direction: column; box-sizing: border-box; padding: 1.25rem 1.5rem 1.125rem; border-radius: 1.5rem;
+  background: rgb(20 20 22 / .97); box-shadow: -1.25rem 0 3.75rem rgb(0 0 0 / .55), inset 0 0 0 1px rgb(244 244 241 / .06);
+  color: #f4f4f1;
+}
+.core-sheet-head { display: flex; align-items: baseline; gap: .875rem; flex: none; min-height: 2.375rem; }
+.core-sheet-head h2 { margin: 0; font-size: 1.5625rem; font-weight: 700; white-space: nowrap; }
+.core-sheet-context { min-width: 0; font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sheet-list { flex: 1 1 auto; min-height: 0; margin-top: .875rem; padding: .25rem .25rem .5rem; overflow: hidden auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: .875rem; }
+.core-sheet-section { display: flex; flex-direction: column; gap: .375rem; }
+.core-sheet-section-title { height: 1.25rem; font-size: .78125rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56); }
+.core-sheet-row {
+  position: relative; display: grid; grid-template-columns: 2.125rem minmax(0, 1fr) auto; align-items: center; gap: .875rem;
+  min-height: 3.25rem; padding: .375rem .875rem; border-radius: .875rem; box-sizing: border-box; cursor: pointer;
+}
+.core-sheet-row.is-focused { background: #1b1b1e; box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-sheet-row.is-focused::after {
+  content: ""; position: absolute; left: 50%; bottom: .3125rem; translate: -50% 0; width: 2.1875rem; height: 3px; border-radius: 999px;
+  background: var(--core-focus-line, #fff);
+}
+.core-aster-mode .core-sheet-row.is-focused::after { display: none; }
+.core-sheet-row.is-disabled { opacity: .4; cursor: default; }
+.core-sheet-icon { position: relative; display: grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: .625rem; background: rgb(244 244 241 / .07); }
+.core-sheet-icon svg { width: 1.25rem; height: 1.25rem; }
+.core-sheet-icon .core-hold-ring { inset: -.3rem; width: calc(100% + .6rem); height: calc(100% + .6rem); }
+.core-sheet-text { display: grid; min-width: 0; }
+.core-sheet-label { font-size: 1.03125rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sheet-sub { margin-top: .125rem; font-size: .84375rem; font-weight: 550; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sheet-row.is-danger :is(.core-sheet-label, .core-sheet-icon) { color: #FF5C77; }
+.core-sheet-end { display: flex; align-items: center; gap: .5rem; color: rgb(244 244 241 / .56); }
+.core-sheet-value {
+  display: inline-flex; align-items: center; height: 1.875rem; max-width: 14rem; padding: 0 .75rem; border-radius: .5625rem;
+  background: rgb(244 244 241 / .12); color: #f4f4f1; font-size: .875rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.core-sheet-note { flex: none; margin-top: .5rem; font-size: .875rem; font-weight: 600; line-height: 1.4; color: rgb(244 244 241 / .56); }

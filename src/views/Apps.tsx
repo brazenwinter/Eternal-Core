@@ -13,6 +13,8 @@ import { Layer, useInput } from "../input";
 import { spring, useRem } from "../motion";
 import { closeRunning, launch, removeAppFromAster, setFocus, setSelected, useStore } from "../store";
 import type { Game } from "../types";
+import { CoreApps } from "../eternal/apps/CoreApps"; // Core 2.3.0: Core's Apps page (Aster mode keeps this one)
+import { useCoreMarks } from "../eternal/shell/marks";
 
 type Tile = { kind: "add" } | { kind: "app"; app: Game };
 
@@ -66,6 +68,10 @@ function AddTile({ focused, onClick }: { focused: boolean; onClick: () => void }
  * games; time in them isn't playtime.
  */
 export function Apps({ active }: { active: boolean }) {
+  return useCoreMarks() ? <CoreApps active={active} /> : <AsterApps active={active} />;
+}
+
+function AsterApps({ active }: { active: boolean }) {
   const games = useStore((s) => s.games);
   const running = useStore((s) => s.running);
   const closingIds = useStore((s) => s.closing);

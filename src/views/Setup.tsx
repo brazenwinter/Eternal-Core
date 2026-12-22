@@ -30,6 +30,8 @@ import { GamingStartupProcesses } from "../components/GamingStartupProcesses";
 import { Glyph, SourceIcon } from "../components/Glyph";
 import { EXTERNAL_STORES, ExternalStoreLink, usesInstalledStoreLibrary } from "../components/ExternalStoreLink";
 import { useHints, type Hint } from "../components/Hints";
+import { coreMarksOn } from "../eternal/shell/marks"; // Core 2.3.0
+import { SkipButton } from "../eternal/setup/SkipButton"; // Core 2.3.0
 import { Img } from "../components/Img";
 import { PreferenceDropdown } from "../components/PreferenceDropdown";
 import { SetupAction } from "../components/SetupAction";
@@ -1047,7 +1049,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const hints: Hint[] = busy ? [] : id === "done" ? [["a", "Let's start"], ["b", "Back"]] : [["a", "Select"]];
   if (!busy && id === "language") hints.unshift(["menu", "Restore Aster backup", false, true]);
   if (!busy && step > 0 && id !== "done") hints.push(["b", "Back"]);
-  if (!busy && !pointerDelayOpen && canSkip) hints.push(["y", "Skip", true]);
+  if (!busy && !pointerDelayOpen && canSkip && !coreMarksOn()) hints.push(["y", "Skip", true]); // Core 2.3.0: a Skip button on screen instead
   useHints(id === "done" ? [] : hints, Layer.setup, interactive && !flow && !restoreBackup && !extra, previewLanguage);
   const chosenAccent = id === "appearance" ? appearanceAccent : settings?.aster?.accent ?? DEFAULT_ACCENT;
   const setupAccent = chosenAccent || visibleAccent;
@@ -1174,6 +1176,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
       {flow && flow !== "steam" && flow !== "xbox" && <ExternalStoreLink key={flow} provider={flow} initialStatus={externalStores[flow]} onboarding
         onStatus={(status) => setExternalStores((previous) => ({ ...previous, [flow]: status }))}
         onClose={() => setFlow(null)} />}
+      <AnimatePresence>{coreMarksOn() && !busy && !pointerDelayOpen && canSkip && <SkipButton key="core-skip" onSkip={next} />}</AnimatePresence>{/* Core 2.3.0 */}
     </motion.div>
   );
 }

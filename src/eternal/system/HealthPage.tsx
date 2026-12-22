@@ -8,6 +8,7 @@ import type { Hint } from "../../components/Hints";
 import type { PanelRow } from "../../components/PanelList";
 import { PanelRowAction } from "../../components/PanelList";
 import { SettingsPopup } from "../../components/SettingsPopup";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { Switch } from "../devices/Overlay";
 import { setEternal, useEternal } from "../settings";
 import { GROUPS, checkHealth, fixQuickOnes, problems, runFix, useHealth, type HealthRow } from "./health";
@@ -27,12 +28,17 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
   const wrong = problems(rows);
   const quick = wrong.filter((row) => row.fix?.quick);
   const focused = rows.find((row) => row.id === focus);
+  // Core 2.3.0 (the 22 Dec control rules): X opens Options (Check again, Keep it this way; were X and Y).
+  const [sheet, setSheet] = useState(false);
   useInput((action, repeat) => {
     if (repeat) return false;
-    if (action === "x") { setArmed(null); void checkHealth(); return; }
-    if (action === "y" && focused?.keep) { void focused.keep().then(checkHealth); return; }
+    if (action === "x") { setSheet(true); return; } // meaning: options
     return false;
-  }, Layer.modal + 1);
+  }, Layer.modal + 1, !sheet);
+  const sheetRows: SheetRow[] = [
+    { id: "check", label: t("Check again"), sub: t("Every check, now"), icon: SHEET_ICONS.refresh, run: () => { setArmed(null); void checkHealth(); } },
+    ...(focused?.keep ? [{ id: "keep", label: t("Keep it this way"), sub: focused.title, icon: SHEET_ICONS.check, run: () => { void focused.keep!().then(checkHealth); } }] : []),
+  ];
   const press = async (row: HealthRow) => {
     if (!row.fix || fixing) return;
     if (row.fix.confirm && armed !== row.id) { setArmed(row.id); return; }
@@ -61,14 +67,16 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
   list.push({ id: "core-health-notices", label: t("Tell me in Activities"), sectionTitle: t("Notices"),
     detail: t("Once a day per problem, never while a game or a stream is running."),
     value: <Switch on={notices} />, run: () => void setEternal({ healthNotices: !notices }) });
-  const hints: Hint[] = [["x", "Check again"]];
-  if (focused?.keep) hints.push(["y", "Keep it this way"]);
+  const hints: Hint[] = [["x", "Options"]];
   const at = checkedAt ? new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(checkedAt) : null;
   const summary = running && !rows.length ? t("Checking…")
     : !wrong.length ? t("All good") : wrong.length === 1 ? t("One thing needs a look") : t("{n} things need a look", { n: wrong.length });
   const state: HealthRow["state"] = !rows.length ? "unknown" : wrong.some((row) => row.state === "bad") ? "bad" : wrong.length ? "warn" : "ok";
   const intro = <span className="core-health-summary"><Dot state={state} /><span><strong>{summary}</strong>
     <small>{at ? t("{ok} of {n} OK · checked {time}, and again after every wake", { ok: rows.filter((row) => row.state === "ok").length, n: rows.length, time: at }) : t("Checking…")}</small></span></span>;
-  return <SettingsPopup label={t("Health")} heading={t("Health")} intro={intro} rows={list} extraHints={hints}
-    onFocusRow={(id) => setFocus(id.replace(/^core-health-/, ""))} onClose={onClose} className="core-health-page" />;
+  return <>
+    <SettingsPopup label={t("Health")} heading={t("Health")} intro={intro} rows={list} extraHints={hints} active={!sheet}
+      onFocusRow={(id) => setFocus(id.replace(/^core-health-/, ""))} onClose={onClose} className="core-health-page" />
+    <OptionsSheet open={sheet} title={t("Health")} context={focused?.title} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} priority={Layer.modal + 6} />
+  </>;
 }

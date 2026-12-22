@@ -118,8 +118,9 @@ export function SportsView({ active, channels, guide, guideLoading, guideUpdated
         return;
       }
       case "a": if (item) onWatch(item.channel); return item ? undefined : "edge";
-      case "y": if (pinnable(item)) { setPinFor(item!); return; } return "edge";
-      case "x": if (found && items.length) { setTyping(true); return; } return "edge";
+      // Core 2.3.0 (the 22 Dec control rules): Y searches (was X), X opens the Pin choices (was Y).
+      case "x": if (pinnable(item)) { setPinFor(item!); return; } return "edge"; // meaning: options
+      case "y": if (found && items.length) { setTyping(true); return; } return false; // meaning: search
       case "b": if (query) { setQuery(""); return; } return false;
       default: return false;
     }
@@ -127,8 +128,8 @@ export function SportsView({ active, channels, guide, guideLoading, guideUpdated
   const hints: Hint[] = [
     ...(item ? [["a", "Watch"] as Hint] : []),
     [["lb", "rb"], "Tabs"],
-    ...(found && items.length ? [["x", t("Search")] as Hint] : []),
-    ...(pinnable(item) ? [["y", t("Pin")] as Hint] : []),
+    ...(pinnable(item) ? [["x", t("Pin")] as Hint] : []),
+    ...(found && items.length ? [["y", t("Search")] as Hint] : []),
     ...(query ? [["b", t("Clear search")] as Hint] : []),
   ];
   useHints(hints, Layer.view + 2, active && !typing && !pinFor);

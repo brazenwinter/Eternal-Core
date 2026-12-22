@@ -14,7 +14,7 @@ import { Img } from "./Img";
 import "../game-media.css";
 import { CoreWarpLaunch } from "../eternal/motion/warp"; // Core
 
-export const HIDE_HOLD_MS = 2000;
+export const HIDE_HOLD_MS = 1000; // Core 2.3.0: the controls map's hold to confirm (1 s, with its ring); launch_curtain/hold.rs matches
 // Same critically damped curve as the native launch timer.
 export const HIDE_RETURN_MS = 320;
 export function hideResidual(ms: number) {

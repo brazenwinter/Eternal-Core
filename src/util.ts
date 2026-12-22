@@ -3,7 +3,7 @@ import { toSrc } from "./api";
 import { artEdge, thumbSrc } from "./artLoader";
 import { locale, t } from "./i18n";
 import type { Game, InstallProgress, Source } from "./types";
-import { steamPhaseLabel } from "./eternal/devices/steamPhase"; // Core 2.0.0: Steam rows in Core's words
+import { steamHoldLabel, steamPhaseLabel } from "./eternal/devices/steamPhase"; // Core 2.0.0: Steam rows in Core's words
 
 export const SOURCE_NAME: Record<Source, string> = {
   steam: "Steam",
@@ -100,7 +100,7 @@ export function installLabel(p: InstallProgress): string {
     case "pending":
       return p.id.startsWith("steam:") ? steamPhaseLabel(p.id) ?? t("Starting download") : t("Waiting to install…"); // Core 2.0.0
     case "paused":
-      return t(p.update ? "Update paused" : "Install paused");
+      return steamHoldLabel(p.id) ?? t(p.update ? "Update paused" : "Install paused"); // Core 2.3.0: why Steam holds it
     case "canceling":
       return t("Canceling…");
     case "done":

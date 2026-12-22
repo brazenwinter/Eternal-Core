@@ -1,0 +1,19 @@
+/* 2.2.0, board T21Home: a suspended game on Home. Never the live green. 2.3.0 (board T22GameView): the same pill on the
+   game page, in Core's crimson whatever the accent, matching the red line under the game on Home's rail (theme.css). */
+.core-home-suspended {
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  height: 2.125rem;
+  padding: 0 .875rem;
+  border-radius: 999px;
+  background: rgb(224 49 74 / .14);
+  color: #FF8A9C;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: none;
+  white-space: nowrap;
+}
+.core-home-suspended-moon { display: grid; }
+.core-home-suspended-moon > svg { width: 1.125rem; height: 1.125rem; }

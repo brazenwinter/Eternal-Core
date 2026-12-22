@@ -302,3 +302,6 @@
 .core-excl-price .core-store-off { height: 1.6875rem; padding: 0 .4375rem; font-size: .9375rem; }
 .core-excl-tile > .core-store-line { bottom: -.8125rem; }
 .core-excl-sub { margin-top: .5rem; font-size: .9375rem; font-weight: 600; color: var(--ui-ink-2); }
+/* Core 2.2.0: EA app and Battle.net without the IsThereAnyDeal key: the heading, then one calm line. */
+.core-excl-shelf.is-note .core-excl-note { margin: .5rem 0 1.25rem; font-size: 1.0625rem; color: var(--ui-ink-3, rgb(244 244 241 / .56)); }
+.core-buy-also.is-quiet { color: var(--ui-ink-3, rgb(244 244 241 / .56)); }

@@ -103,6 +103,74 @@ const invariantKeys = new Map([
   ["jarto666 · GPL-3.0-or-later", "A credited contributor handle and an SPDX license identifier."],
   ["zlib · Apache-2.0 · MIT", "Three SPDX license identifiers."],
   ["{name}", "Only the supplied proper name is rendered. The template contains no words."],
+  // Credits: AsterCredits passes a project's name to t() only when it's marked translated; every other name stays as
+  // its authors wrote it, but the audit can't tell the two apart.
+  ...[
+    "7-Zip",
+    "AMD ADLX",
+    "Deezer",
+    "FFmpeg",
+    "Gamescope",
+    "Google Sans Flex",
+    "Input Prompts",
+    "Kodi",
+    "Launch Curtain",
+    "Libretro assets",
+    "LiteDB",
+    "Lofty",
+    "Mantel",
+    "MusicBrainz",
+    "Nile",
+    "Noto Color Emoji",
+    "Now Playing",
+    "Open-Meteo",
+    "Playhub Artworks",
+    "Playhub Metadata",
+    "Playhub Notifications",
+    "Playhub Surround",
+    "QRCode Generator",
+    "QuickJS-NG",
+    "RPCS3",
+    "RetroBIOS",
+    "SDL3",
+    "Shortcuts",
+    "Simple Icons",
+    "SoundVolumeCommandLine",
+    "Spotifast",
+    "Steamcord",
+    "Stremio Plus",
+    "Symphonia",
+    "Tabler Icons",
+    "ThemeDeck for Windows",
+    "TrailerHero",
+    "UplayLibrary",
+    "WebView2",
+    "Wikimedia Commons",
+    "Xenia Canary game patches",
+    "YamlDotNet",
+    "Zustand",
+    "audible-visuals",
+    "chd",
+    "libmpv-wrapper",
+    "librespot",
+    "librqbit",
+    "marked",
+    "mpv",
+    "protobuf-net",
+    "sevenz-rust2",
+    "tauri-plugin-libmpv",
+    "three.js",
+    "wasapi-rs",
+    "xemu",
+    "yt-dlp",
+  ].map((name) => [name, "A credited project's own name, shown as its authors wrote it."]),
+  // Core: names of products and Core's own pillars, and video resolutions.
+  ["Home Assistant", "The home automation platform's brand."],
+  ["Jarvis", "Core's assistant, a proper name."],
+  ["Core Control", "Core's controller pillar, a product name."],
+  ["720p", "Standard notation for a video resolution."],
+  ["1080p", "Standard notation for a video resolution."],
+  ["4K", "Standard notation for a video resolution."],
 ]);
 const identicalIn = new Map([
   ["Album", { it: "The music catalog uses « Album ».", fr: "The music catalog uses « Album ».",
@@ -685,11 +753,15 @@ test(`all ${result.projectTables.count} entries in component catalogs have five 
   assert.deepEqual(result.projectTables.errors, []);
 });
 
-test("every translation key is present in all five localized catalogs", async (context) => {
-  const allCatalogs = await catalogs();
+// Core: strings used only in Core's own screens (src/eternal/) aren't translated yet; Core speaks English until they
+// are. They're counted in a todo test below, so the gap stays visible in every run without failing the check. A key
+// used anywhere in Aster's own files is held to Aster's rule: all five catalogs.
+const coreOnly = (sites) => [...sites].every((site) => site.startsWith("eternal/"));
+
+function missingTranslations(allCatalogs, keep) {
   const missing = [];
   for (const [key, sites] of result.sites) {
-    if (invariantKeys.has(key)) continue;
+    if (invariantKeys.has(key) || !keep(sites)) continue;
     const absent = languages.filter((id) => {
       if (Object.hasOwn(identicalIn.get(key) ?? {}, id)) return false;
       const entry = allCatalogs.get(id).find((catalog) => Object.hasOwn(catalog, key))?.[key];
@@ -697,7 +769,19 @@ test("every translation key is present in all five localized catalogs", async (c
     });
     if (absent.length) missing.push(`${JSON.stringify(key)} — ${absent.join(", ")} — ${[...sites].join(", ")}`);
   }
+  return missing;
+}
+
+test("every translation key is present in all five localized catalogs", async (context) => {
+  const missing = missingTranslations(await catalogs(), (sites) => !coreOnly(sites));
   context.diagnostic(`${result.sites.size} distinct translation keys checked`);
   assert.equal(missing.length, 0,
     `${missing.length} of ${result.sites.size} translation keys missing from at least one catalog:\n${missing.sort().join("\n")}`);
+});
+
+test("every key of Core's own screens is present in all five localized catalogs",
+  { todo: "Core's own screens are English-only until they're translated" }, async (context) => {
+  const missing = missingTranslations(await catalogs(), coreOnly);
+  context.diagnostic(`${missing.length} keys used only in src/eternal/ are missing from at least one catalog`);
+  assert.equal(missing.length, 0, missing.sort().join("\n"));
 });

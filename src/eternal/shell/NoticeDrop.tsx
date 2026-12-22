@@ -32,8 +32,8 @@ export function clockBlock(doc: Document = document): DOMRect | null {
 }
 
 /** Measures the clock and writes where anything under it goes, on the given document's root: `--core-drop-left`,
- *  `--core-drop-width` (the clock's own edges; never narrower than 20 rem, then it grows to the left from the clock's
- *  right edge), `--core-drop-top` (.75 rem under the clock), `--core-drop-center`, `--core-drop-bottom` (above the hints)
+ *  `--core-drop-width` (the clock's own edges; never narrower than 30 rem since 2.2.0, then it grows to the left from the
+ *  clock's right edge), `--core-drop-top` (.75 rem under the clock, or under its download bar), `--core-drop-center`, `--core-drop-bottom` (above the hints)
  *  and `--core-clock-bottom`. */
 export function placeUnderClock(doc: Document = document) {
   const view = doc.defaultView ?? window;
@@ -43,9 +43,12 @@ export function placeUnderClock(doc: Document = document) {
   const hints = [...doc.querySelectorAll<HTMLElement>(".hintbar")].map((line) => line.getBoundingClientRect())
     .filter((rect) => rect.height > 0 && rect.top > view.innerHeight / 2).sort((a, b) => a.top - b.top)[0];
   const right = clock ? clock.right : view.innerWidth - 4.5 * rem;
-  const width = Math.min(view.innerWidth - 16, Math.max(clock?.width ?? 0, 20 * rem));
+  // 2.2.0 (T21Activities): at least 30 rem (480 px at 1080p), its right edge on the clock's.
+  const width = Math.min(view.innerWidth - 16, Math.max(clock?.width ?? 0, 30 * rem));
   const left = Math.max(8, right - width);
-  const top = clock ? clock.bottom + .75 * rem : 7 * rem;
+  // 2.3.0 (T22Activities): one top, 20 px under the clock, whether or not a download's bar runs under it (the bar sits in
+  // that gap; with Activities open it moves inside the drop), so nothing jumps.
+  const top = clock ? clock.bottom + 1.25 * rem : 7 * rem;
   const center = clock ? clock.left + clock.width / 2 : left + width / 2;
   const bottom = hints ? view.innerHeight - hints.top + 1 * rem : 6.25 * rem;
   root.style.setProperty("--core-drop-left", `${left}px`);
@@ -93,7 +96,8 @@ export function NoticeDrop() {
   const shown = !!showing && !suppressed;
   const [doc, setDoc] = useState<Document>(document);
   useLayoutEffect(() => { const owner = card.current?.ownerDocument; if (owner && owner !== doc) setDoc(owner); });
-  // Centred on the time and date and kept on screen; measured again whenever the card or the window changes size.
+  // 2.3.0 (T22Activities): its right edge on the clock's, like the drop (no longer centred); kept on screen; measured again
+  // whenever the card or the window changes size.
   useLayoutEffect(() => {
     if (!shown) return;
     const view = doc.defaultView ?? window;
@@ -101,9 +105,9 @@ export function NoticeDrop() {
       placeUnderClock(doc);
       const node = card.current;
       if (!node) return;
-      const center = parseFloat(doc.documentElement.style.getPropertyValue("--core-drop-center")) || view.innerWidth - 200;
+      const right = view.innerWidth - (parseFloat(doc.documentElement.style.getPropertyValue("--core-drop-right")) || 72);
       const width = node.getBoundingClientRect().width;
-      node.style.left = `${Math.max(8, Math.min(center - width / 2, view.innerWidth - 8 - width))}px`;
+      node.style.left = `${Math.max(8, Math.min(right - width, view.innerWidth - 8 - width))}px`;
     };
     place();
     const watch = new ResizeObserver(place);

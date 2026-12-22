@@ -8,6 +8,7 @@ import { useRuntimeMode } from "../runtimeMode";
 import "./controller-hints.css";
 import { useStore } from "../store";
 import { CoreSlimHint, useCoreSlimFooter } from "../eternal/footer/SlimHint"; // Core 1.4.0: the slim footer
+import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.2.0: no View hint in Core
 const useViewForHints = () => useStore((state) => state.view);
 
 const navigationActions = ["left", "up", "down", "right"] as const;
@@ -229,6 +230,7 @@ export function HintBar({ shellShortcuts = false, navigationShortcut = false, co
 }) {
   const stacks = useHintStore((s) => s.stacks);
   const coreSlim = useCoreSlimFooter(); // Core 1.4.0
+  const coreMarks = useCoreMarks(); // Core 2.2.0
   const slot = useRef<HTMLDivElement>(null);
   // Between steps Setup releases its hints before the next page registers. Keep
   // the underlying screen out of the footer throughout that interval.
@@ -243,7 +245,7 @@ export function HintBar({ shellShortcuts = false, navigationShortcut = false, co
     // News and Discord have no search: no Y there.
     if (view !== "news" && view !== "discord" && !items.some(([button]) => button === "y")) items.push(["y", "Search"]);
   }
-  if (!inSetup && navigationShortcut && (top?.priority ?? 0) < Layer.update - 2 && !items.some(([button]) => button === "view")) {
+  if (!inSetup && navigationShortcut && !coreMarks && (top?.priority ?? 0) < Layer.update - 2 && !items.some(([button]) => button === "view")) {
     items.push(["view", "Navigation menu"]);
   }
   if (!inSetup && controlCenterShortcut) items.push(controlCenterHint);

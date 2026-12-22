@@ -5,9 +5,14 @@
 // details). Settings › Stremio › Preferred source still decides the Best match (streamInfo.ts bestMatch).
 // StreamingTab.tsx draws this in place of its rows while Core's look is on; its spatial focus moves between the
 // buttons here by their data-cinema-focus ids, which are the rows' own watch ids, so X still opens Full details.
+// Core 2.2.0 (the 2.1.0 tour, board T21Stremio): one screen. The picture is sized by the screen's height (46%) and
+// holds nothing; Play best match, its line and the other ways stand beside it. Play best match carries the autoplay
+// countdown (autoplay.ts): a ring that fills over four seconds and "Playing in 3"; any button stops it.
 import { useState } from "react";
 import { CinemaArt } from "../../components/CinemaArt";
+import { Glyph } from "../../components/Glyph";
 import { t } from "../../i18n";
+import type { Countdown } from "./autoplay";
 import type { StreamInfo } from "./streamInfo";
 import "./ways-hero.css";
 
@@ -29,7 +34,17 @@ function bestLine(info: StreamInfo, isBest: boolean) {
   return (info.height ?? 0) >= 2160 ? t("Best picture, starts fast") : t("Best picture here, starts fast");
 }
 
-export function WaysHero({ picture, ways, bestIndex, focused, onFocus }: {
+/** The ring on Play best match: empty at rest, filling while it counts down. */
+function Ring({ fill }: { fill: number }) {
+  const length = 94.25; // 2π × 15
+  return <svg className="core-ways-ring" viewBox="0 0 36 36" aria-hidden="true">
+    <circle cx="18" cy="18" r="15" fill="none" stroke="rgb(0 0 0 / .16)" strokeWidth="4" />
+    {fill > 0 && <circle className="core-ways-ring-fill" cx="18" cy="18" r="15" fill="none" strokeWidth="4" strokeLinecap="round"
+      strokeDasharray={length} strokeDashoffset={length * (1 - fill)} transform="rotate(-90 18 18)" />}
+  </svg>;
+}
+
+export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown }: {
   /** Candidate pictures for the still, best first (CinemaArt's sources). */
   picture: (pixels: number) => (string | null | undefined)[];
   /** Every source, in Ways to watch's order (Best match first). */
@@ -37,6 +52,8 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus }: {
   bestIndex: number;
   focused: string;
   onFocus: (id: string) => void;
+  /** Core 2.2.0: the autoplay countdown on Play best match, when he asked to watch. */
+  countdown?: Countdown;
 }) {
   const [all, setAll] = useState(false);
   const lead = ways.find((way) => way.index === bestIndex) ?? ways.find((way) => way.playable) ?? ways[0];
@@ -54,18 +71,25 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus }: {
   const moreId = `${lead.focusId}:more`;
   const press = (way: HeroWay) => { onFocus(way.focusId); way.play(); };
 
+  const isBest = lead.index === bestIndex;
+  const counting = isBest && countdown?.phase === "counting";
+  const stopped = isBest && countdown?.phase === "stopped";
   return <div className="core-ways-hero">
     <div className="core-ways-picture">
       <CinemaArt sources={picture} className="core-ways-still" />
-      <span className="core-ways-shade" aria-hidden="true" />
-      <div className="core-ways-lead">
-        <button type="button" className={`core-ways-play${focused === lead.focusId ? " is-focused" : ""}`} data-cinema-focus={lead.focusId}
-          disabled={!lead.playable} onFocus={() => onFocus(lead.focusId)} onClick={() => press(lead)}>
-          {PLAY}<span>{lead.index === bestIndex ? t("Play best match") : t("Play")}</span>
-          {focused === lead.focusId && <span className="core-ways-line" aria-hidden="true" />}
-        </button>
-        <span className="core-ways-plain">{bestLine(lead.info, lead.index === bestIndex)}</span>
-      </div>
+    </div>
+    <div className="core-ways-side">
+    <div className="core-ways-lead">
+      <button type="button" className={`core-ways-play${focused === lead.focusId ? " is-focused" : ""}`} data-cinema-focus={lead.focusId}
+        disabled={!lead.playable} onFocus={() => onFocus(lead.focusId)} onClick={() => press(lead)}>
+        {isBest && countdown && countdown.phase !== "off" ? <Ring fill={countdown.fill} /> : PLAY}
+        <span>{isBest ? t("Play best match") : t("Play")}</span>
+        {counting && <span className="core-ways-count">{countdown.seconds > 0 ? t("Playing in {n}", { n: countdown.seconds }) : t("Starting")}</span>}
+        {focused === lead.focusId && <span className="core-ways-line" aria-hidden="true" />}
+      </button>
+      <span className="core-ways-plain">{bestLine(lead.info, isBest)}<span className="core-ways-what"> · {wayLabel(lead.info)}</span></span>
+      {counting && <span className="core-ways-note">{t("Any button stops the countdown.")} <Glyph b="a" size={0.85} /> {t("plays it now.")}</span>}
+      {stopped && <span className="core-ways-note">{t("Stopped.")} <Glyph b="a" size={0.85} /> {t("plays it whenever you like.")}</span>}
     </div>
     {others.length > 0 && <div className="core-ways-others">
       <h3>{t("Other ways to watch")}</h3>
@@ -86,5 +110,6 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus }: {
         </button>}
       </div>
     </div>}
+    </div>
   </div>;
 }

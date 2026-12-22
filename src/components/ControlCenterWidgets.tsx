@@ -40,6 +40,9 @@ import { articleImage, defaultNewsFeeds, NEWS_CATEGORIES, preloadHeadlines, show
 import { NewsBoard } from "./NewsBoard";
 import { NoticeIcon, NotificationHistory } from "./NotificationHistory";
 import { NewsReader } from "./NewsReader";
+import { CoreQuickPage } from "../eternal/controlCenter/quickExtended"; // Core 2.3.0
+import { CoreDiscordCard } from "../eternal/controlCenter/discordPins"; // Core 2.3.0: pins of any kind
+import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0
 import { QuickSettingsPreview, QuickSettingsWidget, type QuickDevice, type QuickPage } from "./QuickSettingsControls";
 import { carouselMotion, decodePicture, pictureIsReady, pictureSources, useCarousel } from "./ControlCenterCarousel";
 import "./control-center-previews.css";
@@ -154,7 +157,8 @@ export function WidgetPageContent({ id, back, leave, device, quickPage, article,
     case "news": return <NewsWidget back={back} initialArticle={article} />;
     case "music": return <CorePlayerPage extended={extended} back={back} leave={leave as LeaveCenter} device={device} priority={CENTER_PRIORITY + 1}>{/* Core 2.1.0: Start = the Player, extended */}
       <ControlCenterMusic back={back} leave={leave} active priority={CENTER_PRIORITY + 1} /></CorePlayerPage>;
-    case "audio": return <QuickSettingsWidget back={back} device={device} initialPage={quickPage} priority={CENTER_PRIORITY + 1} />;
+    case "audio": return <CoreQuickPage extended={extended} back={back} device={device} priority={CENTER_PRIORITY + 1}>{/* Core 2.3.0: Start = every tile */}
+      <QuickSettingsWidget back={back} device={device} initialPage={quickPage} priority={CENTER_PRIORITY + 1} /></CoreQuickPage>;
     case "apps": return <AppsWidget back={back} leave={leave} />;
   }
 }
@@ -463,6 +467,7 @@ function useDiscordCard() {
 
 function DiscordPreview({ active, leave, expand }: { active: boolean; leave: LeaveCenter; expand: () => void }) {
   const { connected, state, call, conversations, pinned, liveAccount } = useDiscordCard();
+  const core = useCoreMarks(); // Core 2.3.0
   if (!connected || state?.requiresLogin) return <div className="cc-discord-preview is-signin">
     <div className="cc-widget-state">
       <p>{t(connected ? "Discord session expired" : "Discord isn’t connected")}</p>
@@ -476,6 +481,7 @@ function DiscordPreview({ active, leave, expand }: { active: boolean; leave: Lea
   if (!state && !call) return <div className="cc-discord-preview"><p className="cc-card-muted"><AsterLoader delay={200} label={t("Loading…")} /></p></div>;
   return <div className={"cc-discord-preview" + (call ? " is-call" : " is-idle")}>
     {call ? <DiscordCallPreview call={call} active={active} expand={expand} leave={leave} accountId={state?.accountId} />
+      : core ? <CoreDiscordCard key={liveAccount} state={state} conversations={conversations} active={active} leave={leave} priority={CENTER_PRIORITY + 1} />
       : <DiscordFaces key={liveAccount} liveAccount={liveAccount} active={active} state={state} pinned={pinned} conversations={conversations} leave={leave} />}
   </div>;
 }

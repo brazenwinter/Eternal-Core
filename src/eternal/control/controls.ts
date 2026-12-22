@@ -5,7 +5,6 @@
 import type { Kind } from "./api";
 import { pad as dualsense } from "./pads/dualsense";
 import { pad as xbox } from "./pads/xbox";
-import { pad as steam } from "./pads/steam";
 import { pad as steam2026 } from "./pads/steam2026";
 import { pad as pro3 } from "./pads/pro3";
 import { pad as arcade } from "./pads/arcade";
@@ -18,6 +17,9 @@ import type { Pad } from "./pads/types";
 export type { Part, Pad } from "./pads/types";
 
 // One file per controller (src/eternal/control/pads/), so a traced drawing of one pad drops in without touching the others.
+// 2.3.0: the original (2015) Steam Controller has no drawing of its own any more (he doesn't own one); one shows as a
+// generic pad under its own name.
+const steam: Pad = { ...generic, kind: "steam", label: "Steam Controller" };
 export const PADS: Record<Kind, Pad> = { dualsense, xbox, steam, steam2026, pro3, arcade, n64, gamecube, wiimote, generic };
 
 /** Core's own buttons: never remapped, Home and capture never reach a game (tour review, 20 Dec). */

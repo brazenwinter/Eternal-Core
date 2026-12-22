@@ -3,6 +3,8 @@
 // Owned DLC: one switch each, through Steam's own switch over Core's Steam connection, so Steam's window stays
 // hidden; if Steam doesn't take it, only Steam's small DLC dialog opens (src-tauri/src/eternal/steam_dlc.rs).
 // Not owned: listed with Steam's price in crimson, and A opens the same three-way Buy as the Store.
+// 2.2.0 (2.1.0 tour, Marvel Tōkon Ultimate Edition): content that comes with the player's edition reads "Included with
+// your edition" (no Buy), owned DLC with no store name stays ("Included content"), and upgrades already had are gone.
 import { useEffect, useState } from "react";
 import { PanelList, PanelRowAction, type PanelRow } from "../../components/PanelList";
 import { AsterLoader } from "../../components/AsterLoader";
@@ -12,7 +14,11 @@ import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { openBuy, useBuy } from "../storefront/data";
 
-type Dlc = { appid: number; name: string; price: string | null; art: string; owned: boolean; enabled: boolean };
+type Dlc = { appid: number; name: string; price: string | null; art: string; owned: boolean; enabled: boolean;
+  /** 2.2.0: comes with the edition the player owns. */ included?: boolean;
+  /** 2.2.0: Steam counts it as owned, so its switch works (an edition's pass may not be). */ switchable?: boolean };
+
+const dlcName = (dlc: Dlc) => dlc.name.trim() || t("Included content");
 type DlcList = { steam: "ok" | "off" | "unreachable"; canSwitch: boolean; dlc: Dlc[] };
 
 const toggle = (on: boolean) => <span aria-hidden="true" className={`switch${on ? " on" : ""}`}><span /></span>;
@@ -64,22 +70,25 @@ export function DlcPage({ game, onClose }: { game: Game; onClose: () => void }) 
     setBusy(null);
     if (state === "ok") {
       setList((current) => current && { ...current, dlc: current.dlc.map((entry) => entry.appid === dlc.appid ? { ...entry, enabled } : entry) });
-      say(enabled ? "on" : "off", dlc.name);
-    } else say(state === "dialog" ? "dialog" : "failed", dlc.name);
+      say(enabled ? "on" : "off", dlcName(dlc));
+    } else say(state === "dialog" ? "dialog" : "failed", dlcName(dlc));
   };
 
   const known = list?.steam === "ok";
   const owned = known ? list!.dlc.filter((dlc) => dlc.owned) : [];
   const others = list ? list.dlc.filter((dlc) => !known || !dlc.owned) : [];
-  const ownedRows: PanelRow[] = owned.map((dlc, index) => ({
-    id: `owned-${dlc.appid}`, label: dlc.name, sectionTitle: index === 0 ? t("Owned") : undefined,
-    leading: <img className="core-dlc-art" src={dlc.art} alt="" loading="lazy" />,
-    detail: busy === dlc.appid ? t("Asking Steam…") : dlc.enabled ? t("On: installed with the game") : t("Off: not on this PC"),
-    checked: dlc.enabled, value: toggle(dlc.enabled),
-    run: () => void flip(dlc),
-  }));
+  const ownedRows: PanelRow[] = owned.map((dlc, index) => {
+    const switchable = dlc.switchable !== false;
+    const state = busy === dlc.appid ? t("Asking Steam…") : dlc.enabled ? t("On: installed with the game") : t("Off: not on this PC");
+    return {
+      id: `owned-${dlc.appid}`, label: dlcName(dlc), sectionTitle: index === 0 ? t("Owned") : undefined,
+      leading: <img className="core-dlc-art" src={dlc.art} alt="" loading="lazy" />,
+      detail: !switchable ? t("Included with your edition") : dlc.included ? `${t("Included with your edition")} · ${state}` : state,
+      ...(switchable ? { checked: dlc.enabled, value: toggle(dlc.enabled), run: () => void flip(dlc) } : { readOnly: true }),
+    };
+  });
   const otherRows: PanelRow[] = others.map((dlc, index) => ({
-    id: `store-${dlc.appid}`, label: dlc.name, sectionTitle: index === 0 ? (known ? t("Not owned") : t("DLC")) : undefined,
+    id: `store-${dlc.appid}`, label: dlcName(dlc), sectionTitle: index === 0 ? (known ? t("Not owned") : t("DLC")) : undefined,
     leading: <img className="core-dlc-art" src={dlc.art} alt="" loading="lazy" />,
     detail: dlc.price ? t("Steam {price}", { price: dlc.price }) : t("Not for sale on its own"),
     value: <>{dlc.price && <span className="core-dlc-price">{dlc.price}</span>}<PanelRowAction label={t("Buy")} /></>,

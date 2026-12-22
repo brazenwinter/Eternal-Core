@@ -1,33 +1,6 @@
 /* Core 1.4.0, the game page (src/eternal/game). Sizes from boards T13Beat and T13Game (px at 1080p ÷ 16). */
 
-/* Details: HowLongToBeat's breakdown, under the credits. Charcoal, no border, like the rest of 1.4.0. */
-.core-beat-details {
-  margin-top: 1.6rem;
-  width: min(30rem, 100%);
-  padding: 1.25rem 1.6rem 1.1rem;
-  border-radius: 1.1rem;
-  background: var(--core-elev-2, #131315);
-  box-sizing: border-box;
-}
-.core-beat-details h2 {
-  margin: 0 0 .35rem;
-  font-size: .82rem;
-  font-weight: 650;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-  color: rgb(244 244 241 / .62);
-}
-.core-beat-details dl { margin: 0; }
-.core-beat-details dl > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  padding: .55rem 0;
-  border-bottom: 1px solid rgb(244 244 241 / .08);
-}
-.core-beat-details dt { font-size: 1.06rem; font-weight: 600; color: var(--ink-2); }
-.core-beat-details dd { margin: 0; font-size: 1.19rem; font-weight: 650; color: var(--ink); }
-.core-beat-details p { margin: .65rem 0 0; font-size: .84rem; font-weight: 600; color: var(--ink-3); }
+/* 2.2.0: HowLongToBeat's breakdown left the page; it is in Options only (options.tsx, CoreOptionsBeat). */
 
 /* The achievements bar's fill moves with its colour, not only its width. */
 .stat-achievements[data-core-tier] .stat-meter span { transition: width .5s var(--ui-ease-out), background .4s ease; }

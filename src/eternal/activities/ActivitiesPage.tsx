@@ -1,28 +1,31 @@
 // The Activities page (Core 2.0.0, Vonn's 1.4.0 tour, board T15Activities): hold R3 from any screen outside a game.
 // Renamed from notification history and rebuilt: Now (downloads and updates stay until they finish), Today and Earlier,
-// with All, Downloads, Updates and Notices on L1/R1, each with its count. A opens, Y updates (hold: all), X clears one
-// notice (hold: every notice in the filter), B goes back. It opens over whatever tab is showing, on the stars.
-import { motion } from "motion/react";
+// with All, Downloads, Updates and Notices on L1/R1, each with its count, L2/R2 the list's ends. B goes back. It opens over
+// whatever tab is showing, on the stars.
+// 2.3.0 (the controls map): A opens (on an update: updates), X opens the row's options (Clear, Clear all in this filter,
+// Update, Start now, Cancel), Start updates everything, a sideways flick of the right stick or a finger's swipe clears a
+// notice. Y is search and hold Y Jarvis, as everywhere (CoreControls); no hold X or hold Y any more.
+import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { useHints, type Hint } from "../../components/Hints";
 import { useScrollFocus } from "../../hooks";
 import { t } from "../../i18n";
-import { Layer, useInput } from "../../input";
+import { Layer, useInput, useRightStickFlick } from "../../input";
 import { useNotifications } from "../../notifications";
 import { sound } from "../../sound";
 import { gameById } from "../../store";
-import { usePressHold } from "../hold";
 import { CoreStarfield } from "../Starfield";
-import { FooterHoldRing } from "../shell/CoreActivities";
+import { hint } from "../controls/map";
+import { OptionsSheet } from "../controls/OptionsSheet";
+import { activitySheetRows, useNoticeLeave, useSwipe } from "./controls";
 import { coreNoticeAction } from "../storefront/afterBuy";
-import { EntryContent, filterOf, GROUP_LABEL, groupOf, markNoticesSeen, noticesSeenUntil, pressSteamRow, rowLabel, steamRowAction, updateNotice, useActivityModel, type Entry, type Filter } from "./model";
+import { EntryContent, filterOf, GROUP_LABEL, groupOf, markNoticesSeen, noticesSeenUntil, rowLabel, steamRowAction, updateNotice, useActivityModel, type Entry, type Filter } from "./model";
 import { closeActivitiesPage } from "./open";
 import "../shell/core-activities.css";
 import "./activities-page.css";
 
 const PRIORITY = Layer.page + 2;
-const HOLD_MS = 1200;
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" }, { id: "downloads", label: "Downloads" }, { id: "updates", label: "Updates" }, { id: "notices", label: "Notices" },
 ];
@@ -57,20 +60,19 @@ export function ActivitiesPage({ active }: { active: boolean }) {
     setFocused(undefined);
     previous.current = 0;
   };
-  const clearAllHere = () => model.clearAll(filter === "all" ? undefined : (entry) => filterOf(entry) === filter);
-  const hold = usePressHold({ action: "x", ms: HOLD_MS, onTap: () => model.clearEntry(selected), onDone: clearAllHere });
-  const holdY = usePressHold({ action: "y", ms: HOLD_MS, onTap: () => model.updateEntry(selected), onDone: () => { model.updateAll(); } });
-  useEffect(() => { if (!active || model.confirmation) { hold.cancel(); holdY.cancel(); } }, [active, model.confirmation]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reduced = useReducedMotion();
+  const inFilter = (entry: Extract<Entry, { kind: "notice" }>) => filter === "all" || filterOf(entry) === filter;
+  const clearAllHere = () => model.clearAll(filter === "all" ? undefined : inFilter);
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => { if (!active) setSheet(false); }, [active]);
+  const { clearNotice, leaveClass } = useNoticeLeave(model, reduced);
+  const swipe = useSwipe((entry, side) => { setFocused(entry.id); clearNotice(entry, side); });
+  const sheetRows = activitySheetRows(model, selected, clearAllHere, model.clearable.filter(inFilter).length);
 
-  useInput((action, repeat, phase, origin, key) => {
-    if (model.confirmation) return false;
-    if (action === "x") return hold.handle(repeat, phase, origin, key);
-    // 2.1.0: Y on a Steam download queued behind others starts it now (board T20Library).
-    if (action === "y" && selected?.kind === "activity" && steamRowAction(selected.row) === "start") {
-      if (!repeat) { sound.success(); pressSteamRow(selected.row); }
-      return "silent";
-    }
-    if (action === "y") return model.actionable.length || selected?.kind === "update" ? holdY.handle(repeat, phase, origin, key) : "silent";
+  useInput((action, repeat) => {
+    if (model.confirmation || sheet) return false;
+    if (action === "x") { if (!repeat) { if (sheetRows.length) { sound.open(); setSheet(true); } else sound.edge(); } return "silent"; }
+    if (action === "menu") { if (!repeat) model.updateAll(); return "silent"; }
     switch (action) {
       case "b": if (!repeat) { sound.back(); close(); } return "silent";
       case "lb": return stepFilter(-1);
@@ -83,24 +85,31 @@ export function ActivitiesPage({ active }: { active: boolean }) {
       }
       case "lt": if (shown.length) setFocused(shown[0].id); return;
       case "rt": if (shown.length) setFocused(shown[shown.length - 1].id); return;
-      case "a": return !repeat && selected ? model.activate(selected) : "silent";
+      case "a":
+        if (repeat || !selected) return "silent";
+        if (selected.kind === "update" && selected.game.actionable) { model.updateEntry(selected); return; }
+        return model.activate(selected);
+      case "y": case "search": case "l3": case "r3": case "home": return false; // the shell's (search, Jarvis, Orbit, Activities)
       default: return "silent";
     }
-  }, PRIORITY, active, (pressed) => hold.holdRepeat(pressed) || holdY.holdRepeat(pressed));
+  }, PRIORITY, active);
+  useRightStickFlick((side) => clearNotice(selected, side), PRIORITY, active && !model.confirmation && !sheet && selected?.kind === "notice");
 
   const hints: Hint[] = [];
   const steamPress = selected?.kind === "activity" ? steamRowAction(selected.row) : undefined;
   if (selected?.kind === "activity" && selected.row.resume) hints.push(["a", "Resume"]);
+  else if (selected?.kind === "update" && selected.game.actionable) hints.push(["a", "Update"]);
   else if (steamPress === "retry") hints.push(["a", "Retry"]);
+  else if (steamPress === "open") hints.push(["a", "Open Steam"]); // 2.2.0
+  else if (steamPress === "sign_in") hints.push(["a", "Sign in"]); // 2.3.0
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selected?.kind === "activity" || (selected?.kind === "update" && gameById(selected.game.id))
     || (selected?.kind === "notice" && model.opensNotice(selected.notice))) hints.push(["a", "Open"]);
-  if (steamPress === "start") hints.push(["y", "Start now"]);
-  else if (model.actionable.length) hints.push(["y", holdY.holding ? "Hold to update all" : "Update"]);
-  if (model.canCancel(selected)) hints.push(["x", "Cancel activity"]);
-  else if (selected?.kind === "notice" || model.clearable.length) hints.push(["x", hold.holding ? "Hold to clear all" : "Clear"]);
-  hints.push(["lb", "Filter"], ["b", "Back"]);
-  useHints(hints, PRIORITY, active && !model.confirmation);
+  if (sheetRows.length) hints.push(hint("options"));
+  if (selected?.kind === "notice" && !updateNotice(selected.notice)) hints.push(hint("clear"));
+  if (model.actionable.length) hints.push(["menu", "Update all"]);
+  hints.push(["lb", "Filter"], hint("back"));
+  useHints(hints, PRIORITY, active && !model.confirmation && !sheet);
 
   const pending = model.pending;
   return <motion.section className="core-activities-page" aria-label={t("Activities")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -125,16 +134,17 @@ export function ActivitiesPage({ active }: { active: boolean }) {
           return <div key={entry.id} className="core-ap-frame">
             {heading && <div className="core-ap-section" role="presentation"><b>{t(GROUP_LABEL[group])}</b><span>{NOTES[group] ? t(NOTES[group]) : groupCount}</span></div>}
             <button type="button" data-sk={entry.id}
-              className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${hold.holding && entry.kind === "notice" && !updateNotice(entry.notice) && (filter === "all" || filterOf(entry) === filter) ? " is-clearing" : ""}`}
-              aria-label={rowLabel(entry)} onFocus={() => setFocused(entry.id)} onClick={() => model.activate(entry)}>
+              className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${leaveClass(entry)}`}
+              data-notice={entry.kind === "notice" || undefined} aria-label={rowLabel(entry)} onFocus={() => setFocused(entry.id)}
+              onClick={() => { if (!swipe.swiped()) model.activate(entry); }} {...swipe.handlers(entry)}>
               <EntryContent entry={entry} seenUntil={seenUntil} />
             </button>
           </div>;
         })}
       </div>
     </div>
-    {active && <FooterHoldRing action="x" state={hold} />}
-    {active && <FooterHoldRing action="y" state={holdY} />}
+    <OptionsSheet open={active && sheet} title="Options" subject={selected ? rowLabel(selected) : undefined} rows={sheetRows}
+      priority={PRIORITY + 1} onClose={() => setSheet(false)} />
     {pending?.action?.kind === "cancel" && <ActionConfirmation key={pending.id} showCancel cancelLabel={t("No")}
       title={pending.action.confirmation?.title ?? t("Cancel this activity?")}
       description={pending.action.confirmation?.description ?? pending.title} confirmLabel={t("Yes")} priority={Layer.modal + 4}

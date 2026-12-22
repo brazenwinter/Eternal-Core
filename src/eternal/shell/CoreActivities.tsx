@@ -7,6 +7,10 @@
 // until they finish), Today and Earlier. A new notice drops from the same spot as 1.4.0's card and folds back up
 // (NoticeDrop.tsx); with Activities open it joins the top of the list, marked new. Hold R3 opens the full page
 // (../activities/ActivitiesPage.tsx). Aster's panel (components/Activities.tsx) comes back with Aster mode.
+// Core 2.3.0 (the controls map; board T22Activities): X opens the row's options (Clear, Clear all, then Update, Start now or
+// Cancel), a sideways flick of the right stick or a finger's swipe clears a notice, A on an update updates, Start updates
+// everything, Y is search and hold Y Jarvis; hold X, hold Y and View no longer do anything here. The drop, the notices and
+// the download hang from one right edge and one top under the clock; the download's bar runs along the drop's top.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -14,19 +18,23 @@ import { activityOriginVersion, subscribeActivityOrigins, takeActivityOrigin } f
 import { FlyingActivity, type Flight } from "../../components/Activities";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { useHints, type Hint } from "../../components/Hints";
-import { SetupScroll } from "../../components/SetupScroll";
 import { useScrollFocus } from "../../hooks";
 import { t } from "../../i18n";
-import { Layer, useInput } from "../../input";
+import { Layer, useInput, useRightStickFlick } from "../../input";
 import { useNotifications } from "../../notifications";
 import { sound } from "../../sound";
 import { gameById } from "../../store";
 import { useCoreActivitiesToggle } from "./CoreBrand";
-import { HoldRing, usePressHold, type HoldState } from "../hold";
+import { FooterHoldRing } from "../controls/ring";
+import { pressOrHold } from "../controls/hold";
+import { hint } from "../controls/map";
+import { OptionsSheet } from "../controls/OptionsSheet";
+import { activitySheetRows, useNoticeLeave, useSwipe } from "../activities/controls";
+import { runShell } from "../controls/shortcuts";
+import { clockBar } from "./clockProgressRules";
 import { coreNoticeAction } from "../storefront/afterBuy";
 import { EntryContent, GROUP_LABEL, groupOf, importantNotice, markNoticesSeen, noticesSeenUntil, rowLabel, Section, updateNotice, useActivityModel,
   type Entry } from "../activities/model";
-import { pressSteamRow, steamRowAction } from "../activities/model"; // 2.1.0: Start now on a queued Steam download
 import { useActivitiesPage } from "../activities/open";
 import { CanonCountdownRow } from "../motion/canon";
 import { useCoreShell } from "../controls/state";
@@ -35,10 +43,10 @@ import "./core-activities.css";
 
 const priority = Layer.modal + 3;
 const ease = [0.2, 0.8, 0.2, 1] as const;
-/** Holding X this long clears every notice; holding Y as long updates everything. */
-const CLEAR_ALL_MS = 1200;
-/** How long the footer says what a hold did ("All cleared", "Updating all"). */
+/** How long the footer says what Update all or Clear all did ("All cleared", "Updating all"). */
 const DONE_WORDS_MS = 1400;
+/** 2.2.0 (T21Activities): five rows show; the rest is "3 more", and hold R3 opens all of it. */
+const VISIBLE_ROWS = 5;
 const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing to report. Enjoy it while it lasts.", "Not a thing going on. I'll say when there is."];
 
 /** The time turns crimson for unseen notices and pulses for important ones (theme of the top bar's clock). */
@@ -51,31 +59,7 @@ function useClockState(state: "unseen" | "important" | null) {
   useEffect(() => () => document.documentElement.removeAttribute("data-core-clock"), []);
 }
 
-/** The ring that fills round a footer hint's button while it's held, drawn into the footer's own hint. */
-export function FooterHoldRing({ action, state }: { action: "x" | "y"; state: HoldState }) {
-  const [target, setTarget] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!state.holding) { setTarget(null); return; }
-    const hint = [...document.querySelectorAll<HTMLElement>(`.hintbar .hint[data-hint-action="${action}"]`)].at(-1);
-    const glyph = hint?.querySelector<HTMLElement>(".glyph") ?? hint?.firstElementChild as HTMLElement | null;
-    if (!hint || !glyph) return;
-    const host = document.createElement("span");
-    host.className = "core-hint-hold";
-    const place = () => {
-      const a = hint.getBoundingClientRect(), b = glyph.getBoundingClientRect();
-      const side = Math.max(b.width, b.height) * 1.5;
-      host.style.left = `${b.left - a.left + b.width / 2 - side / 2}px`;
-      host.style.top = `${b.top - a.top + b.height / 2 - side / 2}px`;
-      host.style.width = host.style.height = `${side}px`;
-    };
-    place();
-    hint.classList.add("core-hint-held");
-    hint.append(host);
-    setTarget(host);
-    return () => { host.remove(); hint.classList.remove("core-hint-held"); };
-  }, [action, state.holding]);
-  return target ? createPortal(<HoldRing state={state} />, target) : null;
-}
+export { FooterHoldRing }; // 2.3.0: moved to ../controls/ring.tsx, shared with useMeanings
 
 export function CoreActivities({ active: fallbackActive }: { active: boolean }) {
   // 2.0.0: Core's controls say when Activities can open (every screen outside a game); before they report, the top bar's own idea.
@@ -100,6 +84,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const lastPresses = useRef(presses);
   const lastR3 = useRef(r3);
   const waitingToOpen = useRef(0);
+  const windowStart = useRef(0); // 2.2.0: the first of the five rows showing
   const id = useId();
 
   const close = () => {
@@ -120,13 +105,12 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const selectedActivity = selected?.kind === "activity" ? selected.row : undefined;
   const confirmation = model.confirmation;
   const pending = model.pending;
-  const canCancel = model.canCancel(selected);
   const label = t("Activities");
   const shown = opened && active;
   useEffect(() => { useDropState.setState({ activitiesOpen: shown }); }, [shown]);
   useEffect(() => () => useDropState.setState({ activitiesOpen: false }), []);
 
-  const open = () => { sound.activitiesOpen(); setFocused(undefined); previousIndex.current = 0; setOpened(true); };
+  const open = () => { sound.activitiesOpen(); setFocused(undefined); previousIndex.current = 0; windowStart.current = 0; setOpened(true); };
   const toggle = () => {
     if (opened) close();
     else if (active) open();
@@ -200,7 +184,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   }, [opened, selected?.id, selectedIndex, confirmation]); // eslint-disable-line react-hooks/exhaustive-deps
   useScrollFocus(list, selected?.id, { enabled: opened });
 
-  // What a finished hold did stays in the footer for a moment.
+  // What Update all or Clear all did stays in the footer for a moment.
   const [done, setDone] = useState<"x" | "y" | null>(null);
   const doneTimer = useRef(0);
   const showDone = (button: "x" | "y") => {
@@ -209,41 +193,68 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
     doneTimer.current = window.setTimeout(() => setDone(null), DONE_WORDS_MS);
   };
   useEffect(() => () => window.clearTimeout(doneTimer.current), []);
-  const hold = usePressHold({ action: "x", ms: CLEAR_ALL_MS, onTap: () => model.clearEntry(selected), onDone: () => { if (model.clearAll()) showDone("x"); } });
-  const holdY = usePressHold({ action: "y", ms: CLEAR_ALL_MS, onTap: () => model.updateEntry(selected), onDone: () => { if (model.updateAll()) showDone("y"); } });
-  useEffect(() => { if (!opened || !active || confirmation) { hold.cancel(); holdY.cancel(); } }, [opened, active, confirmation]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useInput((action, repeat, phase, origin, key) => {
-    if (confirmation) return false;
-    if (action === "x") return hold.handle(repeat, phase, origin, key);
-    if (action === "y" && selected?.kind === "activity" && steamRowAction(selected.row) === "start") { if (!repeat) pressSteamRow(selected.row); return "silent"; } // 2.1.0: Start now
-    if (action === "y") return model.actionable.length || selected?.kind === "update" ? holdY.handle(repeat, phase, origin, key) : "silent";
-    if (!repeat && (action === "r3" || action === "b" || action === "view")) { close(); return "silent"; }
+  // 2.3.0 (the controls map, his 22 Dec "Use all your fixes but allow swipe to clear notifications"): X opens the focused row's
+  // options (Clear and Clear all first, then Update, Start now or Cancel); a sideways flick of the right stick, or a finger's
+  // swipe, clears a notice, which slides out that way; A on an update updates; Start updates everything; Y is search and
+  // hold Y Jarvis, as everywhere. No hold X or hold Y any more, and View closes nothing.
+  const [sheet, setSheet] = useState(false);
+  const { clearNotice, leaveClass } = useNoticeLeave(model, reduced);
+  const sheetRows = activitySheetRows(model, selected, () => { if (model.clearAll()) showDone("x"); }, model.clearable.length);
+
+  useInput((action, repeat, _phase, origin) => {
+    if (confirmation || sheet) return false;
+    if (action === "l3" || action === "home" || action === "view") return action === "view" ? "silent" : false;
+    if (action === "x") { if (!repeat) { if (sheetRows.length) { sound.open(); setSheet(true); } else sound.edge(); } return "silent"; }
+    if (action === "y" || action === "search") {
+      if (!repeat) pressOrHold(action, origin, {
+        tap: () => { close(); runShell("search"); },
+        hold: () => { close(); runShell("jarvis"); },
+      });
+      return "silent";
+    }
+    if (action === "menu") { if (!repeat && model.updateAll()) showDone("y"); return "silent"; }
+    if (!repeat && (action === "r3" || action === "b")) { close(); return "silent"; }
     if (action === "up" || action === "down") {
       const next = entries[selectedIndex + (action === "up" ? -1 : 1)];
       if (!next) return "edge";
       setFocused(next.id);
       return;
     }
-    if (action === "a" && !repeat && selected) return model.activate(selected);
+    if (action === "a" && !repeat && selected) {
+      if (selected.kind === "update" && selected.game.actionable) { model.updateEntry(selected); return; }
+      return model.activate(selected);
+    }
     return "silent";
-  }, priority, shown, (pressed) => hold.holdRepeat(pressed) || holdY.holdRepeat(pressed));
-  // One hint per button (T13Hold): a held button's words open out into what the hold does.
+  }, priority, shown);
+  useRightStickFlick((side) => clearNotice(selected, side), priority, shown && !confirmation && !sheet && selected?.kind === "notice");
+  // One hint per button, from the controls map (map.ts).
   const hints: Hint[] = [];
   if (selectedActivity?.resume) hints.push(["a", "Resume"]);
+  else if (selected?.kind === "update" && selected.game.actionable) hints.push(["a", "Update"]);
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selectedActivity || (selected?.kind === "update" && gameById(selected.game.id))
     || (selected?.kind === "notice" && model.opensNotice(selected.notice))) hints.push(["a", "Open"]);
-  if (selected?.kind === "activity" && steamRowAction(selected.row) === "start") hints.push(["y", "Start now"]); // 2.1.0
-  else if (model.actionable.length || done === "y") {
-    hints.push(["y", done === "y" ? "Updating all" : holdY.holding ? "Hold to update all" : "Update"]);
-  }
-  if (canCancel && !hold.holding && done !== "x") hints.push(["x", "Cancel activity"]);
-  else if (selected?.kind === "notice" || model.clearable.length || done === "x") {
-    hints.push(["x", done === "x" ? "All cleared" : hold.holding ? "Hold to clear all" : "Clear"]);
-  }
-  hints.push(["b", "Close"]);
-  useHints(hints, priority, shown && !confirmation);
+  if (sheetRows.length) hints.push(hint("options", done === "x" ? "All cleared" : undefined));
+  if (selected?.kind === "notice" && !updateNotice(selected.notice)) hints.push(hint("clear"));
+  if (model.actionable.length || done === "y") hints.push(["menu", done === "y" ? "Updating all" : "Update all"]);
+  hints.push(hint("back", "Close"));
+  useHints(hints, priority, shown && !confirmation && !sheet);
+
+  // 2.3.0: with Activities open, the download bar under the time moves inside the drop's top edge (T22Activities).
+  const bar = clockBar(model.rows);
+
+  // 2.2.0: the five rows showing follow the focus, as a list scrolls; no scroll bar.
+  let start = windowStart.current;
+  if (selectedIndex >= 0 && selectedIndex < start) start = selectedIndex;
+  if (selectedIndex >= start + VISIBLE_ROWS) start = selectedIndex - VISIBLE_ROWS + 1;
+  start = Math.max(0, Math.min(start, entries.length - VISIBLE_ROWS));
+  windowStart.current = start;
+  const showing = entries.slice(start, start + VISIBLE_ROWS);
+  const more = entries.length - start - showing.length;
+
+  // A finger's sideways swipe on a notice (touch screen, or two fingers on a trackpad) clears it, like the flick.
+  const swipe = useSwipe((entry, side) => { setFocused(entry.id); clearNotice(entry, side); });
 
   const host = document.querySelector(".app");
   return <>
@@ -253,29 +264,35 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
       initial={reduced ? { opacity: 0 } : { opacity: 1, clipPath: "inset(0 0 100% 0 round 1.375rem)" }}
       animate={reduced ? { opacity: 1, transition: { duration: .16 } } : { opacity: 1, clipPath: "inset(0 0 0% 0 round 1.375rem)", transition: { duration: .28, ease } }}
       exit={reduced ? { opacity: 0, transition: { duration: .12 } } : { clipPath: "inset(0 0 100% 0 round 1.375rem)", transition: { duration: .2, ease: "easeIn" } }}>
+      {bar && <span className="core-drop-progress" data-paused={bar.paused || undefined} role="progressbar" aria-label={bar.title}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(bar.fraction * 100)}><b style={{ width: `${bar.fraction * 100}%` }} /></span>}
       <motion.div className="core-drop-body" initial={reduced ? false : { opacity: 0, y: "-.875rem" }} animate={{ opacity: 1, y: 0 }}
         transition={{ duration: reduced ? 0 : .26, delay: reduced ? 0 : .08, ease }}>
         <CanonCountdownRow />
-        {entries.length ? <SetupScroll viewportRef={list} label={label} className="activity-list" frameClassName="is-panel-list">
-          {entries.map((entry, index) => {
+        {entries.length ? <div ref={list} role="list" aria-label={label} className="activity-list core-activity-list">
+          {showing.map((entry, index) => {
             const group = groupOf(entry);
-            const heading = index === 0 || groupOf(entries[index - 1]) !== group;
+            const heading = index === 0 || groupOf(showing[index - 1]) !== group;
             const fresh = entry.kind === "notice" && entry.notice.at > seenUntil;
             return <div key={entry.id} className="activity-row-frame">
               {heading && <Section aside={group === "now" && model.pinned.length ? t("Stay until they finish") : undefined}>{t(GROUP_LABEL[group])}</Section>}
-              <button type="button" data-id={entry.id}
-                className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${hold.holding && entry.kind === "notice" && !updateNotice(entry.notice) ? " is-clearing" : ""}`}
+              <button type="button" data-id={entry.id} data-notice={entry.kind === "notice" || undefined}
+                className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${leaveClass(entry)}`}
                 aria-label={rowLabel(entry)} aria-disabled={entry.kind === "update" && !entry.game.actionable || undefined}
-                onFocus={() => setFocused(entry.id)} onClick={() => model.activate(entry)}>
+                onFocus={() => setFocused(entry.id)} onClick={() => { if (!swipe.swiped()) model.activate(entry); }} {...swipe.handlers(entry)}>
                 <EntryContent entry={entry} seenUntil={seenUntil} twoLine />
               </button>
             </div>;
           })}
-        </SetupScroll> : <p className="core-drop-quiet">{t(quiet)}</p>}
+          {more > 0 && <div className="core-activity-more">
+            <span>{t("{n} more", { n: more })}</span>
+            <span className="core-activity-more-hold"><span className="core-activity-more-key">{t("Hold R3")}</span>{t("All of it")}</span>
+          </div>}
+        </div> : <p className="core-drop-quiet">{t(quiet)}</p>}
       </motion.div>
     </motion.section>}</AnimatePresence>
-    {shown && <FooterHoldRing action="x" state={hold} />}
-    {shown && <FooterHoldRing action="y" state={holdY} />}
+    <OptionsSheet open={shown && sheet} title="Options" subject={selected ? rowLabel(selected) : undefined} rows={sheetRows}
+      priority={priority + 1} onClose={() => setSheet(false)} />
     {host && flights.length > 0 && createPortal(flights.map((flight) => <FlyingActivity key={flight.key} flight={flight}
       onLand={() => setFlights((current) => current.filter((item) => item.key !== flight.key))} />), host)}
     <AnimatePresence>{opened && pending?.action?.kind === "cancel" && <ActionConfirmation key={pending.id} showCancel cancelLabel={t("No")}

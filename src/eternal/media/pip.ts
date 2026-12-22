@@ -24,6 +24,10 @@
 //        "big"   grow to about 85% of the screen with its controls, or shrink back (View + Menu does the same)
 //        "full"  back to full screen in Core at the same second
 //        "next"  the series' next episode, now (when hasNext)
+//
+// 2.2.0: the state carries `subtitles` and `audio` (what is set now), and two more commands move them on:
+//        "subtitles"  the next subtitle track (Off, then each one in turn)
+//        "audio"      the next audio track
 import { useEffect, useState } from "react";
 
 export type PipState = {
@@ -49,10 +53,15 @@ export type PipState = {
   /** 2.1.0: a series in Streaming has a next episode (the "next" command plays it now), and what it is. */
   hasNext?: boolean;
   upNext?: { title: string; detail?: string; art?: string }[];
+  /** 2.2.0: the subtitle showing ("English"; null: off; undefined: the video has none to switch) and the audio track. The
+   *  "subtitles" and "audio" commands move each to the next one. */
+  subtitles?: string | null;
+  audio?: string;
 };
 export type PipCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type PipSize = "small" | "medium" | "large";
-export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close" | "big" | "full" | "next";
+export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close" | "big" | "full" | "next"
+  | "subtitles" | "audio";
 
 const CORNER_NAMES: Record<PipCorner, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
 const SIZE_NAMES: Record<PipSize, string> = { small: "Small", medium: "Medium", large: "Large" };

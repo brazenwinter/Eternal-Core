@@ -35,13 +35,16 @@ export function XPanel({ title, meta, extended = true, hints, priority, classNam
 }
 
 /** A value button: what it is (small), what's set (big). */
-export function ValueTile({ id, label, value, icon, focused, disabled, onPress, title }: {
+export function ValueTile({ id, label, value, icon, focused, disabled, onPress, title, badge }: {
   id: string; label: string; value: string; icon?: ReactNode; focused: boolean; disabled?: boolean; onPress: () => void; title?: string;
+  /** 2.3.0: a small mark in the tile's corner (the X that opens a tile's options). */
+  badge?: ReactNode;
 }) {
   return <button type="button" tabIndex={-1} data-core-focus={id} disabled={disabled} title={title}
     className={`core-vt${focused ? " is-focused" : ""}${disabled ? " is-disabled" : ""}`} onClick={onPress}>
     <span className="core-vt-label">{icon}{t(label)}</span>
     <span className="core-vt-value">{value}</span>
+    {badge}
   </button>;
 }
 
@@ -155,6 +158,9 @@ export const ICONS = {
   next: solid(<><path d="M6 5v14l10-7z" fill="currentColor" /><rect x="16.5" y="5" width="2.5" height="14" rx="1" fill="currentColor" /></>),
   pip: line(<><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="7" height="6" rx="1" /></>),
   note: line(<><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></>),
+  // 2.2.0: Skip launchers (an arrow round past a box), Bluetooth.
+  skip: line(<><rect x="3" y="8" width="7" height="8" rx="1.5" /><path d="M6.5 8V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v12" /><path d="M15.5 15l3 3 3-3" /></>),
+  bluetooth: line(<path d="M7 7.5 17 16.5 12 21V3l5 4.5L7 16.5" />),
 };
 
 /** "12 min ago", "2 h ago", "yesterday", or the date. */

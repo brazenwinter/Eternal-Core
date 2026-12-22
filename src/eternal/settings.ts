@@ -162,6 +162,25 @@ export interface EternalSettings {
   quickResume?: boolean;
   /** Core 2.1.0: games never suspended (ids); Rust reads it before every suspend (src-tauri/src/eternal/resume.rs). */
   neverSuspend?: string[];
+  /** Core 2.2.0: Ways to watch counts four seconds down on its Best match, then plays it (streams/autoplay.ts). */
+  autoPlayBest?: boolean;
+  /** Core 2.2.0: which Home Assistant assistant answers when Y is held ("found": the one named Jarvis; "default": none
+   *  is, so the house's preferred one; "chosen": picked in Settings › Home Assistant), and the assistants Home Assistant
+   *  listed last, for that row's choices. Ids and names only. */
+  haJarvis?: { id: string; name: string; how: "found" | "default" | "chosen"; choices: { id: string; name: string }[] } | null;
+  /** Core 2.3.0: apps pinned in Apps' Pinned section (ids), in the order they were pinned. */
+  appPins?: string[];
+  /** Core 2.3.0: Settings › Controllers › Shortcuts. Combination (map.ts's comboKey, "view+x", "view+down@confirm", "r4") →
+   *  what it does (a ShortcutId) and whether it works over games. null: Core's seven defaults (src/eternal/controls/shortcuts.ts). */
+  shortcuts?: Record<string, { action: string; inGames: boolean }> | null;
+  /** Core 2.3.0: Jarvis says his answers out loud in home's own voice (Home Assistant's text-to-speech, jarvis/voice.ts). */
+  jarvisVoice?: boolean;
+  /** Core 2.3.0: music fades out while Warp launches a game (motion/warpMusic.tsx); Y keeps it for one launch. */
+  warpFadeMusic?: boolean;
+  /** Core 2.3.0: the Discord widget's pins in his order (controlCenter/discordPins.tsx): a friend or group chat (the
+   *  conversation's id), a server, a text or voice channel (with its server); each with the account it was pinned on.
+   *  Ids and names only. */
+  discordPins?: { kind: "friend" | "group" | "server" | "text" | "voice"; id: string; guild?: string; name: string; server?: string; avatar?: string; account?: string }[];
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -254,6 +273,13 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   controlMenus: true,
   quickResume: true,
   neverSuspend: [],
+  autoPlayBest: true,
+  haJarvis: null,
+  appPins: [],
+  shortcuts: null,
+  jarvisVoice: true,
+  warpFadeMusic: true,
+  discordPins: [],
 };
 
 export function eternalSettings(): Required<EternalSettings> {

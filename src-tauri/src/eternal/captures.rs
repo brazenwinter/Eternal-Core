@@ -66,13 +66,17 @@ fn files(folder: &Path, depth: usize, out: &mut Vec<(PathBuf, std::fs::Metadata)
     }
 }
 
-/// "Starfield 2026-12-20 21-12-03" → "Starfield"; "Super Mario World-201220-211203" → "Super Mario World".
+/// "Starfield 2026-12-20 21-12-03" → "Starfield"; "Super Mario World-201220-211203" → "Super Mario World";
+/// "Elden Ring 2026-12-17 20-01-55 (2)" → "Elden Ring" (Windows numbers a second file of the same name).
 pub(crate) fn game_from_name(stem: &str) -> Option<String> {
     let mut words: Vec<&str> = stem.split([' ', '_']).collect();
     let datelike = |word: &str| {
         let digits = word.chars().filter(char::is_ascii_digit).count();
         digits >= 4 && word.chars().all(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.' | '(' | ')'))
     };
+    let counter = |word: &str| word.strip_prefix('(').and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|number| !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit()));
+    while words.last().is_some_and(|word| counter(word)) { words.pop(); }
     while words.last().is_some_and(|word| datelike(word) || word.is_empty()) { words.pop(); }
     let mut name = words.join(" ");
     // RetroArch: "<content>-201220-211203".

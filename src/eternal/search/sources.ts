@@ -113,7 +113,7 @@ const SETTINGS: [label: string, category: SettingsCategory, row?: string, words?
   ["Background music", "audio", "interface-music"], ["Test speakers", "audio", "speakers", "surround"],
   ["Video", "video", undefined, "display resolution hdr refresh"], ["Gaming Mode", "gaming", undefined, "shell startup"],
   ["Windows Game Bar settings", "gaming", "windows-game-bar"], ["Accounts", "accounts", undefined, "sign in steam xbox epic"],
-  ["IsThereAnyDeal", "accounts", "core-itad", "prices key"], ["gg.deals", "accounts", "core-ggdeals", "prices key"],
+  ["gg.deals", "accounts", "core-ggdeals", "prices key"], // 2.3.0: no IsThereAnyDeal row unless a key is already stored
   ["Core updates", "system", "aster-update", "update version"], ["Windows Update", "system", "windows-update"],
   ["MCP", "mcp", undefined, "mcp server ai assistants token endpoint loopback"], // Core 1.4.0 (Eternal): Settings › MCP
   ["Enable MCP server", "mcp", "core-mcp-enabled", "mcp server ai"],

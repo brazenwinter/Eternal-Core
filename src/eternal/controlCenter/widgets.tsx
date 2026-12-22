@@ -18,6 +18,8 @@ import { ToolsPage, ToolsPreview } from "./tools";
 import { EntitiesPage, EntitiesPreview } from "./entities"; // Core 2.0.0: Home Assistant entities
 import { MediaPreview, openMedia } from "./media";
 import { ControlWidgetPreview } from "../control/ControlWidget"; // Core 2.0.0
+import { ControlExtended } from "../control/Extended"; // Core 2.3.0
+import { AchievementsExtended } from "../achievements/AchievementsExtended"; // Core 2.3.0
 import { openControlPage } from "../control/open";
 import { useEffect } from "react";
 import { useCoreMarks } from "../shell/marks";
@@ -33,12 +35,12 @@ export function CoreWidgetPreview({ id, active, priority, expand, leave, device 
   switch (id) {
     case "performance": return <PerformancePreview active={active} priority={priority} expand={expand} />;
     case "sound": return <SoundPreview device={device} active={active} priority={priority} expand={expand} />;
-    case "jarvis": return <JarvisPreview leave={leave} />;
+    case "jarvis": return <JarvisPreview leave={leave} active={active} priority={priority} />;
     case "tools": return <ToolsPreview leave={leave} />;
-    case "club": return <ClubWidget active={active} expand={() => leave(() => openClubTab(), false, true)} />;
+    case "club": return <ClubWidget card active={active} expand={() => leave(() => openClubTab(), false, true)} />;
     case "achievements": return <AchievementsWidget active={active} expand={() => leave(openAchievementsPage, false, true)} />;
     case "media": return <MediaPreview active={active} leave={leave} priority={priority} />;
-    case "control": return <ControlWidgetPreview active={active} priority={priority} />;
+    case "control": return <ControlWidgetPreview active={active} priority={priority} leave={leave} />;
     case "entities": return <EntitiesPreview active={active} priority={priority} expand={expand} />;
   }
 }
@@ -59,10 +61,11 @@ export function CoreWidgetPage({ id, back, leave, device, priority, extended }: 
   /** Core 2.0.0, Start's extended view: Media and Core Control grow their card instead of leaving for their page. */
   extended?: boolean;
 }) {
-  if (extended && (id === "media" || id === "control")) return <div className="core-cc-extended-preview">
+  // 2.3.0 (T22CoreControl): Core Control's extended view is its own view, not the card made bigger.
+  if (extended && id === "control") return <ControlExtended back={back} priority={priority} leave={leave} />;
+  if (extended && id === "media") return <div className="core-cc-extended-preview">
     <div className="cc-widget-heading"><h2>{t(CORE_WIDGET_TITLES[id])}</h2></div>
-    {id === "media" ? <MediaPreview active leave={leave} priority={priority} />
-      : <ControlWidgetPreview active priority={priority} />}
+    <MediaPreview active opens leave={leave} priority={priority} />
   </div>;
   switch (id) {
     case "performance": return <PerformancePage back={back} priority={priority} />;
@@ -70,7 +73,8 @@ export function CoreWidgetPage({ id, back, leave, device, priority, extended }: 
     case "jarvis": return <JarvisPage back={back} leave={leave} priority={priority} />;
     case "tools": return <ToolsPage back={back} leave={leave} priority={priority} />;
     case "club": return <WidgetSheet id={id} back={back} priority={priority}><ClubWidget active expand={() => leave(() => openClubTab(), false, true)} /></WidgetSheet>;
-    case "achievements": return <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false, true)} /></WidgetSheet>;
+    case "achievements": return extended ? <AchievementsExtended back={back} leave={leave} priority={priority} /> // 2.3.0: a real extended view
+      : <WidgetSheet id={id} back={back} priority={priority}><AchievementsWidget active expand={() => leave(openAchievementsPage, false, true)} /></WidgetSheet>;
     case "media": return <MediaOpener back={back} leave={leave} />;
     case "control": return <ControlOpener back={back} leave={leave} />;
     case "entities": return <EntitiesPage back={back} priority={priority} />;

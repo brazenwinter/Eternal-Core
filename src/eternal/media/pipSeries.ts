@@ -1,0 +1,97 @@
+// Core 2.2.0 (the 2.1.0 tour: "PiP closes when a Stremio episode ends"): picture in picture plays a series' next
+// episode by itself, from its own copy of the series (streams/pipNext.ts's PipSeries, taken when the video went into
+// picture in picture). Streaming's player is closed as soon as you leave its tab, so 2.1.0's way (Streaming starts the
+// next episode behind the game and picture in picture takes it over) only worked while Streaming stayed open.
+//
+// The order of sources is the next-episode chain's own (streams/nextUp.ts: the same add-on and release first, then the
+// next best), but only links picture in picture can open itself (a direct or debrid address); a torrent needs
+// Streaming's torrent engine, so for a show that only has torrents the 2.1.0 way is still tried while Streaming's
+// player is up. Each source gets the chain's 15 seconds to show a picture before the next is tried.
+import { api } from "../../api";
+import { getStreams, getSubtitles, safeMediaUrl, type Stream, type Subtitle, type Video } from "../../stremio";
+import { episodeCode, nextCandidates, START_GRACE_MS } from "../streams/nextUp";
+import type { PipSeries } from "../streams/pipNext";
+import { episodeAfter } from "./pipEpisodes";
+
+const FETCH_CAP_MS = 12_000;
+
+export type PipEpisodeSource = { url: string; subtitles: Subtitle[]; stream: Stream; video: Video };
+
+export class PipSeriesCopy {
+  private found: { id: string; result: Promise<{ streams: Stream[]; subtitles: Subtitle[] }> } | null = null;
+
+  constructor(private series: PipSeries) {}
+
+  get show() { return this.series.meta.name; }
+  get next(): Video | undefined { return this.series.next; }
+  get playing(): Video | undefined { return this.series.playing; }
+
+  /** For the Next card and the Player: "Pilot", "S1 · E2". */
+  upNext(): { title: string; code: string } | undefined {
+    const next = this.series.next;
+    return next ? { title: next.title || next.name || this.series.meta.name, code: episodeCode(next) } : undefined;
+  }
+
+  /** Where the episode in picture in picture got to, for Continue watching. */
+  record(position: number, duration: number) {
+    const video = this.series.playing;
+    if (!video || !(duration > 0) || !(position > 0)) return;
+    // Into the credits counts as watched, as Streaming's own player does.
+    try { this.series.record?.(video, duration - position <= 120 ? duration : position, duration); } catch { /* Streaming has gone */ }
+  }
+
+  /** The next episode's sources, looked up once (ahead, as the Next card comes up). */
+  prepare() {
+    const next = this.series.next;
+    if (!next || this.found?.id === next.id) return;
+    const { addons } = this.series;
+    const subtitles = getSubtitles(addons, "series", next.id).catch((): Subtitle[] => []);
+    const streams = new Promise<Stream[]>((resolve) => {
+      let latest: Stream[] = [];
+      const cap = window.setTimeout(() => resolve(latest), FETCH_CAP_MS);
+      void getStreams(addons, "series", next.id, (arrived) => { latest = arrived; })
+        .then((all) => { window.clearTimeout(cap); resolve(all.length ? all : latest); }, () => { window.clearTimeout(cap); resolve(latest); });
+    });
+    const result = Promise.all([streams, subtitles]).then(([found, subs]) => ({ streams: found, subtitles: subs }));
+    this.found = { id: next.id, result };
+    void result.then((value) => { if (!value.streams.length && this.found?.result === result) this.found = null; });
+  }
+
+  /** The sources picture in picture can open itself for the next episode, best first (at most four). */
+  async sources(): Promise<PipEpisodeSource[]> {
+    const next = this.series.next;
+    if (!next) return [];
+    this.prepare();
+    const { streams, subtitles } = await this.found!.result;
+    const own = (stream: Stream) => !!safeMediaUrl(stream.url) && this.series.playable(stream);
+    return nextCandidates(streams, this.series.lastPick, own, this.series.rank, this.series.locale)
+      .map((stream) => ({ url: safeMediaUrl(stream.url)!, stream, video: next,
+        subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...subtitles] }));
+  }
+
+  /** Whether the next episode has any source at all (a torrent-only one needs Streaming's player). */
+  async anySource(): Promise<boolean> {
+    if (!this.series.next) return false;
+    this.prepare();
+    return (await this.found!.result).streams.some(this.series.playable);
+  }
+
+  /** The next episode started another way (Streaming's player): the copy moves on with it. */
+  moveOn() {
+    const next = this.series.next;
+    if (!next) return;
+    this.series = { ...this.series, playing: next, next: episodeAfter(this.series.meta.videos, next.id) };
+    this.found = null;
+  }
+
+  /** The next episode started from `source`: it is now the one playing, and the one after it is next. */
+  advance(source: PipEpisodeSource) {
+    this.series = { ...this.series, playing: source.video, lastPick: source.stream,
+      next: episodeAfter(this.series.meta.videos, source.video.id) };
+    this.found = null;
+    api.log("info", `Core pip: now playing ${episodeCode(source.video) || "the next episode"} (${source.stream.provider ?? "add-on"})`);
+  }
+}
+
+/** How long a source may take to show its first picture. */
+export const PIP_START_GRACE_MS = START_GRACE_MS;

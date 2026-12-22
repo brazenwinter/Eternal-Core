@@ -617,6 +617,17 @@ Added in 2.1.0 (store and Stremio), each marked `Core 2.1.0`:
   left the import.
 - `src/views/CinemaLoadingScreen.tsx` (new hotspot): after its hooks, a stream in Core's look draws `<CoreStarting>`
   (src/eternal/streams/Starting.tsx) instead of Aster's opening layout; Aster mode keeps Aster's.
+
+Added in 2.2.0 (store, Stremio and the per-game Customization page, build/2.2-store), each marked `Core 2.2.0`:
+
+- `src/views/StreamingTab.tsx`: `selectEpisode(video, watch)` arms Ways to watch's countdown (`autoArm`) when he asked
+  to watch (an episode's row, Play, Next episode), `pickStream` and leaving the tab disarm it; `useBestMatchAutoplay(...)`
+  after `visibleStreams` (src/eternal/streams/autoplay.ts) and `countdown` passed to `<WaysHero>`; the "Ways to watch"
+  heading only in Aster mode; the next-episode host's `pick` skips a missing `video` (a movie's Best match) and gains
+  `stayOnSources`; `closeOnLeave` keeps the player while `usePipLandsHome(...)` (src/eternal/streams/pipHome.ts) says
+  picture in picture holds it (View + Menu in Streaming lands on Home).
+- `src/components/ArtPicker.tsx`: an optional `initialKind` prop, the tab it opens on when there's no draft (the per-game
+  Customization page's Background and Logo rows).
 Added in 2.1.0 (Quick Resume and enhanced sleep, src-tauri/src/eternal/resume.rs, src/eternal/resume/), each marked `Core 2.1.0`:
 
 - `src-tauri/src/launcher.rs`: `launch` calls `crate::eternal::resume::before_launch(...)` before the launch arguments
@@ -650,3 +661,148 @@ Added in 2.1.0 (Control Center: one page style, Player, Quick Resume, Now Playin
 - No change to `src/eternal/media/pipPlayer.ts` (build/2.1-media's): the Player card and its extended view keep the
   `data-core-pip-dock` attribute contract, on one slot at a time (the newest mounted, controlCenter/pipDock.ts), and
   2.1-media's `findDock()` looks for it in the Control Center's own window over a game.
+
+Added in 2.2.0 (Core's tests in every build check), each marked `Core`:
+
+- `src/i18n.ts`: `coreStrings` (src/locales/core.ts) in the `t()` and `tIn()` lookup chains, just before the main
+  catalogs: translations of the strings Core put into Aster's own files.
+- `src/translations.test.mjs`: invariant keys for the credited projects' names (upstream's own test fails on them) and
+  for Core's product names; the key check splits into Aster's keys (all five catalogs, as upstream) and keys used only
+  in `src/eternal/` (a todo test that counts them: Core's own screens are English-only until they're translated).
+- `src/inputFocus.test.mjs`: the input loop runs with Core's hooks (`coreHomePress`…`coreButton`) and real pad profiles.
+- `src/spotifyLibraryReading.test.mjs`: the Music widget's read-ahead rule as the code has it now (upstream's test fails).
+- `package.json`: `npm test` (node's test runner over `src/**/*.test.mjs` and `.test.ts`); build-check.yml runs it and
+  `cargo test`. A merge from upstream that adds a test file needs nothing more: the glob picks it up.
+Added in 2.2.0 (picture in picture, sleep and the interface soundtrack, build/2.2-media), each marked `Core 2.2.0`:
+
+- `src/components/InterfaceMusic.tsx`: `useVideoInPip()` (src/eternal/music/queueHold.ts) joins `play` and the `holds`
+  log list as `pip-video`, so the interface soundtrack stays quiet while a video is in picture in picture.
+- `src/views/StreamingTab.tsx`: `record` in the `useNextEpisodePlayback(...)` host (an episode played in picture in
+  picture counts for Continue watching; picture in picture keeps its own copy of the series, src/eternal/media/pipSeries.ts).
+- `src/eternal/media/pipPlayer.ts` (ours): `setPipStage` takes a third kind, "sleep"; `pip_dock` / `pip_place` carry
+  `warp` (Warp's middle holds the video, so Rust's keep-on-top never gives in during a launch). Since 2.2.0 pip.rs's
+  keep-on-top follows Windows' own reports (SetWinEventHook) rather than looking every 150 ms.
+Added in 2.2.0 (downloads with Steam in the background), each marked `Core 2.2.0`:
+
+- `src-tauri/src/launcher.rs`: first line of the Windows `open_uri` and of `open_uri_for_request`:
+  `crate::eternal::steam_silent::opened(uri)?`. A steam:// link Core opens for a press lets Steam's windows show for a
+  while; when Steam isn't running it starts Steam with `-silent` and the link (all but steam://open/…) and returns early.
+Added in 2.2.0 (shell, build/2.2-shell), each marked `Core 2.2.0`:
+
+- `src/App.tsx`: `coreOverCovered` (the Control Center, a game's menu, full-screen music or YouTube over everything) passed
+  to `<CoreViews covered=...>`, so Forge and Core Control own the controller over a game's page too
+  (src/eternal/shell/overPage.ts); a View tap opens Orbit only in Aster mode (`!coreMarksOn()`), L3 being Orbit in Core.
+- `src/views/Details.tsx`: the page's `useInput` and `useHints` run on `coreButtons` (`gamePageOwnsInput`), paused while
+  Forge or Core Control is open over it; the `TimeToBeatDetails` line under the description is gone (Options only).
+- `src/input.ts`: `chordLatch` beside `menuPairs` (once View + Menu fire picture in picture, no View or Menu tap counts
+  from any pad or source until all have let go for 250 ms); `setCoreSteamKeys` with `coreSteamPadPress` in `onKey` and a
+  `steamPad` check in `installMouseIdle`'s pointer handler (a Steam Controller's desktop-layout keys and trackpad keep
+  its prompts, src/eternal/devices/steamKeys.ts).
+- `src/components/Hints.tsx`: no "Navigation menu" View hint in Core (`!coreMarks`).
+- `src/components/SectionNavigation.tsx`: `coreMarks` moved up; the row's scroll goes through `glideScroll` and one
+  `.core-orbit-glide` pill glides between tabs (src/eternal/shell/orbitGlide.ts), Core only.
+- `src/views/Home.tsx`: `useSuspendedAt` in `Hero` (moon + "Suspended · 12 min ago" instead of Running),
+  `useSuspendedIds` for the rail (`running` false and `coreSuspended` for a suspended game), A resumes it and the hint
+  reads Resume (src/eternal/home/suspended.tsx).
+- `src/components/Cover.tsx`: `coreSuspended` prop draws `<CoverMoon />`.
+- `src/components/TopBar.tsx`: `<CoreClockProgress />` at the end of `ShellHeaderStatus` (the download bar under the
+  time and date, also on the Control Center's clock).
+Added in 2.2.0 (Control Center, build/2.2-cc), each marked `Core 2.2.0`:
+
+- `src/components/ControlCenterSession.tsx`: `chooseActiveSession` skips a suspended game (`isParked`, from
+  src/eternal/resume/parked.ts, a leaf with no imports), so the game slot, its title and Now Playing turn back into Quick
+  Resume after a suspend (one import, one line).
+- `src-tauri/Cargo.toml`: the `windows` crate's `Devices_Radios` feature (the Bluetooth tile, src-tauri/src/eternal/bluetooth.rs).
+- No new line in `src/components/QuickSettingsControls.tsx`: the Bluetooth tile comes in through Core's existing hooks there
+  (`coreAudioControls`, `coreAudioPins`, `coreAudioKind`/`CoreAudioTile` in src/eternal/controlCenter/audioMenu.tsx).
+Added in 2.2.0 (Jarvis at home, and a warning before a restart with a suspended game, build/2.2-jarvis), each marked `Core 2.2.0`:
+
+- `src/shellPower.ts`: `requestShellPowerAction(action, coreWarned = false)`: a restart or power off first goes through
+  `coreConfirmPower` (src/eternal/resume/powerGuard.tsx, loaded with a dynamic import), which asks while a game is
+  suspended and tells Rust the shutdown is Core's own; `coreWarned` skips the question when it was already asked.
+- `src/components/ShellPowerConfirmation.tsx` (new hotspot): `usePowerWarning(action)` gives the dialog Core's words
+  (the suspended game named, "Restart anyway" / "Go back") while a game is suspended, and passes `coreWarned` on.
+- `src/components/QuickMenu.tsx` (Core 2.3.0, one rule for every widget): `openExtended()` (Start's open, named so A can
+  use it); A on a card with nothing to press opens its extended view in Core mode (Aster mode keeps the widget's page);
+  Y in the extended view searches and hold Y talks to Jarvis (`searchFromCenter`); Weather and Notifications show
+  "A Expand" in Core mode.
+Added in 2.3.0 (the control rules, the shared map, shortcuts and Activities, build/2.3-controls), each marked `Core 2.3.0`:
+
+- `src/input.ts`: hold View → Settings is gone (`setCoreViewHold` replaced by `setCoreViewAlone`: View alone is L3 on a pad
+  with no stick click); `setCoreChord`, the View chord reader in the pad loop (a button that joins a held View, or a back
+  button read from SDL's paddles, never reaches a screen; `menuPairs` carry `with`, `chordHeld` keeps the buttons away until
+  they're let go); `useRightStickFlick` and `useRightStickScroll` beside `useRightStick` (`coreStick` in `pollFrame`);
+  `SDL_BUTTONS` has the four paddles at 19 to 22. Keep these when upstream changes the pad loop.
+- `src/components/SectionNavigation.tsx`: in Core, View no longer closes Orbit and its hint says B (two lines).
+- `src/views/Settings.tsx`: the categories step on `coreSettingsCategoryStep` (L1/R1 in Core, L2/R2 in Aster mode) and
+  `useCoreSettingsScroll` (the right stick scrolls the rows), from src/eternal/controls/settingsControls.ts.
+- `src/components/LaunchScene.tsx`: `HIDE_HOLD_MS` is 1000 (the map's hold with a ring); `src-tauri/src/launch_curtain/hold.rs`
+  `HOLD` matches, with its test's press shortened to fit.
+- `src-tauri/src/guide_gesture.rs`: Home's hold is 600 ms (was 650).
+- `src-tauri/src/guide.rs`: one call to `crate::eternal::shortcuts::pad` after picture in picture's, while a game is in front.
+- `src/App.tsx`: comments only (CoreControls no longer opens Settings on hold View).
+Added in 2.3.0 (Steam downloads and DLC, build/2.3-dl), each marked `Core 2.3.0`:
+
+- `src-tauri/src/steam_install.rs`: `live_transfer` asks `crate::eternal::steam_remote::live(appid)` first (Steam's Remote
+  Downloads figures for a download Core started that way), then Steam's Downloads page as before (one line).
+- `src/util.ts`: `steamHoldLabel(p.id)` for a paused Steam row in `installLabel` (why Steam holds it), beside
+  `steamPhaseLabel` (src/eternal/devices/steamPhase.ts).
+
+Added in 2.3.0 (shell, build/2.3-shell), each marked `Core 2.3.0`:
+
+- `src/components/FilterRibbon.tsx` (new hotspot): an optional `coreBar` prop; with it (and `placement="topbar"`)
+  `useCoreTabBar` (src/eternal/shell/libraryBar.tsx) draws one gliding pill, `reveal()` and the FLIP effect step aside,
+  the name sits in a `.core-bar-name` grid wrapper and the count isn't drawn. Without the prop nothing changes.
+- `src/views/Library.tsx`: `coreBar` and `useBarLead` (L1/R1 move the bar at once, the grid once the pill lands), the
+  ribbon's `value={barValue}`, `barLead.cancel()` in `onSelect`, and `<CoreLibraryCount>` under the bar when counts are on.
+- `src/views/Home.tsx`: A on a suspended game opens its page like any other (2.2.0's `resumeFromHome` is gone); hint "Open".
+- `src/components/Cover.tsx`: `coreSuspended` now adds `core-is-suspended` (a red line, eternal/theme.css) instead of
+  drawing a moon.
+- `src/views/Details.tsx`: `useCoreSuspendedPage` + `<SuspendedPageTag>` in the eyebrow and `coreSuspendedActions`
+  (Resume through Quick Resume) from src/eternal/game/suspendedPage.tsx; Close game's second press goes through
+  `closeWithQuickResume` and `useHoldToCloseFully` (src/eternal/resume/closeFully.tsx) closes fully on a held A, with
+  `data-core-close-hold`, the ring and `closeHints` on the button; X opens Options.
+- `src/components/GameQuickMenu.tsx`: the popover's motion is `coreSheetMotion(...)` (from the right) when it's Core's sheet.
+- `src/components/QuickMenu.tsx`: `useHoldToCloseFully` on the bottom row's Close game, its ring and hints.
+Added in 2.3.0 (Music, build/2.3-music), each marked `Core 2.3.0`:
+
+- `src-tauri/src/youtube_music.rs`: `youtube_music_open` takes `start` (an episode carries on where you stopped; sets
+  `player.seek` after `reserve`); `tick` pauses an upload and shows `ytm_native::ELSEWHERE_LINE` when YouTube Music says
+  the account plays on another device (`Audio::take_elsewhere`), and gives a song playing in the page 9 s instead of
+  2.8 s before calling it stalled; `load_order` doesn't skip on `ytm_native::ELSEWHERE`, it shows the same line.
+- `src/youtubeMusic.ts`: `youtubeMusicOpen` takes `start`.
+Added in 2.3.0 (Jarvis, picture in picture and Warp music, build/2.3-media), each marked `Core 2.3.0`:
+
+- `src/views/MpvPlayback.tsx` (new hotspot): `seeThrough` is `streamSeeThrough(started, videoOut, pipHeld)` with
+  `usePipHoldsStream` from src/eternal/streams/pipHome.ts (one import, two lines): while picture in picture holds
+  Streaming's player behind Home, the page isn't see-through, so Home shows whole.
+Added in 2.3.0 (Control Center widgets: Quick settings, Discord, Jarvis, Achievements, Core Control, build/2.3-cc2), each
+marked `Core 2.3.0`:
+
+- `src/components/QuickSettingsControls.tsx`: `coreQuickControls("display" | "system", quick)` spread into the display and
+  performance lists in Core mode (Refresh rate, Variable refresh, Auto HDR, Power plan, Game Mode, Network, Controllers;
+  src/eternal/controlCenter/quickExtras.tsx). One import.
+- `src/components/ControlCenterWidgets.tsx`: `case "audio"` wraps `QuickSettingsWidget` in `<CoreQuickPage>` (Start shows
+  every tile, src/eternal/controlCenter/quickExtended.tsx); `DiscordPreview` draws `<CoreDiscordCard>` in place of
+  `DiscordFaces` in Core mode (pins of any kind, src/eternal/controlCenter/discordPins.tsx). Three imports.
+- `src/views/DiscordTab.tsx`: `<CoreDiscordPinOptions>` beside the popups (X › Pin to Control Center on a conversation, a
+  server or a channel row) and `takeCoreDiscordPlace()` in `openRequestedConversation` (a pinned server or channel opens
+  on its channels or its chat). One import.
+- `src-tauri/Cargo.toml`: the `windows` crate's `Win32_Media_KernelStreaming` feature (the Bluetooth panel's connect and
+  disconnect of headphones, src-tauri/src/eternal/bluetooth_devices.rs).
+- No new line in Aster's Bluetooth code: the panel uses Aster's own scan, pair, forget and PIN commands
+  (`devices_bluetooth_*`) and adds two of Core's (`bluetooth_devices`, `bluetooth_audio_connect`).
+Added in 2.3.0 (pages and their controls, build/2.3-pages), each marked `Core 2.3.0`:
+
+- `src/views/Apps.tsx`: `Apps` returns Core's `CoreApps` in Core's look; Aster's page is kept as `AsterApps`.
+- `src/views/StreamingTab.tsx`: Start on a title opens `TitleOptions` (downloads first); X on an item opens an Options
+  sheet (`itemSheet`, `itemRows`); `folderPicker` gains a `"core"` mode; `directRequest(stream, shown)`.
+- `src/views/Browse.tsx`, `src/components/Search.tsx`, `src/views/Tonight.tsx`: in Core X opens a game's options and Start
+  does what X did (Aster mode unchanged).
+- `src/components/TabManager.tsx`, `src/components/CinemaSectionManager.tsx`: in Core, tap A toggles, hold A moves
+  (`holdToMove`), X opens `EditorSheet`.
+- `src/components/NowPlayingStage.tsx`: in Core L1/R1 change track and X opens `StageOptions` (layout, cover, effect, clock).
+- `src/views/DiscordTab.tsx`: in Core X opens the focused friend's or message's menu (was Start); "Enlarge image" is a row there.
+- `src/components/NewsReader.tsx`: in Core X opens `NewsOptions`, L2/R2 go to the article's top and end.
+- `src/views/Setup.tsx`: in Core a `SkipButton` on screen replaces the Skip hint (Y still skips).
+- `src-tauri/src/eternal/warp.rs` (Core's own) calls `app_close::grace`; no Aster Rust file changed.

@@ -1,7 +1,8 @@
-// Leverless arcade: the drawing from Core 2.0.0, in the 640 × 360 box. A traced outline (a top-down photo of the pad) replaces
-// `body` and the parts' places here, without touching any other pad.
+// Leverless arcade: traced from his photo since Core 2.3.0 (`art`, board T22CoreControl). `body` and `parts` stay as the old
+// 640 × 360 drawing: `parts` still says which controls sit on the back, and pads without a trace use them.
 import { dpad } from "./shared";
 import type { Pad } from "./types";
+import { pad8bitdoArcade } from "./art/8bitdo-arcade";
 
 export const pad: Pad = {
   kind: "arcade", label: "Leverless arcade", back: false, analog: false, socd: true, rumble: false, sticks: [],
@@ -13,4 +14,5 @@ export const pad: Pad = {
       .map(([id, x, y]) => ({ id: id as string, shape: "circle" as const, x: x as number, y: y as number, w: 22, label: (id as string).toUpperCase(), view: "front" as const })),
     { id: "view", shape: "pill", x: 270, y: 85, w: 16, h: 8, view: "front" }, { id: "menu", shape: "pill", x: 370, y: 85, w: 16, h: 8, view: "front" },
     { id: "home", shape: "circle", x: 320, y: 85, w: 10, label: "", view: "front" }],
+  art: { front: pad8bitdoArcade, map: { dpad: ["dir-up", "dir-down", "dir-left", "dir-right"], up: "dir-up", down: "dir-down", left: "dir-left", right: "dir-right", a: "btn-a", b: "btn-b", x: "btn-x", y: "btn-y", lb: "btn-lb", rb: "btn-rb", lt: "btn-lt", rt: "btn-rt", l3: "btn-lsb", r3: "btn-rsb", l4: "btn-p1", r4: "btn-p2", home: "btn-guide", view: "btn-view", menu: "btn-menu", capture: "btn-share" } },
 };

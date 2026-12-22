@@ -24,6 +24,3 @@
 .core-club-widget-bar { width: 13.75rem; max-width: 100%; height: 5px; border-radius: 999px; background: var(--ui-surface-3); overflow: hidden; }
 .core-club-widget-bar > span { display: block; height: 100%; background: var(--ui-ink-1); }
 .core-club-widget-foot { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
-.core-club-widget-dots { display: flex; gap: .5rem; align-items: center; }
-.core-club-widget-dots > span { width: .5rem; height: .5rem; border-radius: 999px; background: rgb(244 244 241 / .4); }
-.core-club-widget-dots > span.is-on { width: .5625rem; height: .5625rem; background: var(--ui-accent); }

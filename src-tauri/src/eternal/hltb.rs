@@ -30,6 +30,11 @@ pub struct HltbTimes {
     pub main: f64,
     pub extras: f64,
     pub completionist: f64,
+    /// Core 2.2.0: the average multiplayer hours players log (HowLongToBeat's `invested_mp`); 0 when it has none.
+    pub multiplayer: f64,
+    /// Core 2.2.0: HowLongToBeat lists no single-player for the game, only multiplayer or co-op (Counter-Strike 2), so
+    /// its story lengths, which are stray submissions, are left out.
+    pub multiplayer_only: bool,
     pub game_id: i64,
     pub name: String,
 }
@@ -190,15 +195,27 @@ pub(crate) fn pick_row<'a>(rows: &'a [Value], name: &str, app_id: Option<u32>) -
     (best.0 <= 2.max(want.chars().count() / 3)).then_some(best.1)
 }
 
+/// A 0/1 flag of HowLongToBeat's row (`comp_lvl_sp`, `comp_lvl_mp`, ...): None when the row doesn't carry it.
+fn flag(row: &Value, key: &str) -> Option<bool> {
+    let value = row.get(key)?;
+    value.as_u64().map(|n| n > 0).or_else(|| value.as_bool()).or_else(|| value.as_str().map(|text| text.trim() == "1"))
+}
+
 pub(crate) fn times_from_row(row: &Value) -> Option<HltbTimes> {
+    // Core 2.2.0: a game with no single-player at all (only multiplayer or co-op) shows no story lengths.
+    let multiplayer_only = flag(row, "comp_lvl_sp") == Some(false)
+        && (flag(row, "comp_lvl_mp") == Some(true) || flag(row, "comp_lvl_co") == Some(true));
+    let story = |key: &str| if multiplayer_only { 0.0 } else { hours(row.get(key)) };
     let times = HltbTimes {
-        main: hours(row.get("comp_main")),
-        extras: hours(row.get("comp_plus")),
-        completionist: hours(row.get("comp_100")),
+        main: story("comp_main"),
+        extras: story("comp_plus"),
+        completionist: story("comp_100"),
+        multiplayer: hours(row.get("invested_mp")),
+        multiplayer_only,
         game_id: row.get("game_id").and_then(Value::as_i64).unwrap_or(0),
         name: row.get("game_name").and_then(Value::as_str).unwrap_or_default().to_owned(),
     };
-    (times.main > 0.0 || times.extras > 0.0 || times.completionist > 0.0).then_some(times)
+    (times.main > 0.0 || times.extras > 0.0 || times.completionist > 0.0 || times.multiplayer > 0.0).then_some(times)
 }
 
 async fn polite(state: &mut State) {
@@ -390,5 +407,20 @@ mod tests {
         assert_eq!(pick_row(&rows, "Hades", Some(10)).and_then(|r| r["game_id"].as_i64()), Some(1));
         assert_eq!(pick_row(&rows, "Hades", None).and_then(|r| r["game_id"].as_i64()), Some(2));
         assert_eq!(times_from_row(&rows[1]).map(|t| t.main), Some(20.0));
+    }
+
+    #[test]
+    fn a_multiplayer_only_game_has_no_story_lengths() {
+        // Counter-Strike 2: no single-player, stray "main story" submissions, multiplayer hours.
+        let cs2 = json!({"game_id": 3, "game_name": "Counter-Strike 2", "comp_main": 36000, "comp_plus": 72000,
+            "comp_lvl_sp": 0, "comp_lvl_co": 0, "comp_lvl_mp": 1, "invested_mp": 1_800_000});
+        let times = times_from_row(&cs2).expect("multiplayer hours");
+        assert!(times.multiplayer_only);
+        assert_eq!((times.main, times.extras, times.completionist), (0.0, 0.0, 0.0));
+        assert_eq!(times.multiplayer, 500.0);
+        let none = json!({"game_id": 4, "game_name": "Quiet", "comp_main": 3600, "comp_lvl_sp": 0, "comp_lvl_mp": 1});
+        assert_eq!(times_from_row(&none), None);
+        let hades = json!({"game_id": 2, "game_name": "Hades", "comp_main": 72000, "comp_lvl_sp": 1, "comp_lvl_mp": 0});
+        assert!(!times_from_row(&hades).expect("story").multiplayer_only);
     }
 }

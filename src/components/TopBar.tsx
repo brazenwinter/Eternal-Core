@@ -21,6 +21,7 @@ import { SectionRibbonOutlet } from "./SectionRibbon";
 import { CoreActivities } from "../eternal/shell/CoreActivities";
 import { CoreBrandButton } from "../eternal/shell/CoreBrand";
 import { useCoreMarks } from "../eternal/shell/marks";
+import { CoreClockProgress } from "../eternal/shell/ClockProgress"; // Core 2.2.0: the download bar under the time
 
 export { timeText } from "../clock";
 
@@ -81,6 +82,7 @@ export function ShellHeaderStatus({ now, weather, power }: { now: Date; weather?
       {power?.hasBattery && <Battery power={power} />}
       <ClockStatus now={now} />
       {showWeather && <TopBarWeather weather={weather} />}
+      <CoreClockProgress />
     </div>
   );
 }

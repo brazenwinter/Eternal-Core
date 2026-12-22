@@ -147,9 +147,23 @@ export async function playEntry(entry: MusicEntry | MusicRef, list: (MusicEntry 
       await youtubeMusicOpen(songs[0].path, songs);
     } else return;
     rememberPlayed(refOf(full));
-  } catch {
-    toast(t("Could not open YouTube Music"), "warn");
+  } catch (error) {
+    openFailed(error);
   } finally { opening = false; }
+}
+
+/** Core 2.3.0: YouTube Music allows one stream per account; when it says another device is playing, Core says that
+ *  calmly (in a few words, not the same line each time) instead of "Could not open". */
+const ELSEWHERE_LINES = [
+  "YouTube Music is playing on another device. Press the song again to play it here.",
+  "Your account is busy on another device. Press the song again and it plays here instead.",
+  "Another device has YouTube Music just now. One more press brings it here.",
+];
+let elsewhereSaid = 0;
+export const isElsewhere = (error: unknown) => String(error ?? "").includes("youtube-music-elsewhere");
+export function openFailed(error: unknown) {
+  if (isElsewhere(error)) toast(t(ELSEWHERE_LINES[elsewhereSaid++ % ELSEWHERE_LINES.length]), "info");
+  else toast(t("Could not open YouTube Music"), "warn");
 }
 
 function asItem(ref: MusicRef): YouTubeMusicItem {

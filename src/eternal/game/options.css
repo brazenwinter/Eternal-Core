@@ -1,4 +1,8 @@
-/* Core 2.1.0 (Vonn's 2.0.0 tour, board T20Game: "it should lie perfectly above the game trailers and art"): Options is a
+/* Core 2.3.0 (2.2.0 tour, board T22GameView): the sheet sits to the right of all the page's text, from 2 rem past the text
+   column to the trailers' right edge, its foot 16 px above them (options.tsx / sheetBox.ts set --core-sheet-*). It slides in
+   from the right in 300 ms on Core's ease-out and out in 200 ms (GameQuickMenu.tsx); the page dims behind it. The full
+   time to beat runs across the top, the rows in two columns under it. Rules below that say "three columns" are 2.1.0's.
+   Core 2.1.0 (Vonn's 2.0.0 tour, board T20Game: "it should lie perfectly above the game trailers and art"): Options is a
    wide sheet sitting exactly above the trailers and art row, the row's left and right edges, its foot 16 px above it
    (options.tsx measures the row and sets --core-sheet-*), so it stays short: "Options" and the game's name on one line,
    the full time to beat at the left, the rows in three columns. The page dims behind it. Each row: a 40 px icon square,
@@ -9,10 +13,15 @@
   display: block; padding: 0;
   background: rgb(0 0 0 / .6); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
+/* The page dims as the sheet comes in (the sheet's own slide is in GameQuickMenu.tsx). */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.core-aster-mode) .game-menu-overlay[data-core-sheet] { animation: core-sheet-dim .3s cubic-bezier(.16, 1, .3, 1) both; }
+}
+@keyframes core-sheet-dim { from { background-color: rgb(0 0 0 / 0); } }
 .game-menu-overlay[data-core-sheet] .game-menu-popover {
   position: fixed; left: var(--core-sheet-left, var(--pad-x, 6.5rem)); right: var(--core-sheet-right, var(--pad-x, 6.5rem));
   bottom: var(--core-sheet-bottom, 5.5rem); width: auto; max-height: calc(100vh - var(--core-sheet-bottom, 5.5rem) - 9rem);
-  background: rgb(20 20 22 / .97); border-radius: 1.375rem; box-shadow: 0 -.625rem 3.125rem rgb(0 0 0 / .6);
+  background: rgb(20 20 22 / .97); border-radius: 1.5rem; box-shadow: -1.25rem 0 3.75rem rgb(0 0 0 / .55), inset 0 0 0 1px rgb(244 244 241 / .06);
 }
 .game-menu-overlay[data-core-sheet] .game-menu-cover-strip { min-height: 0; padding: 1.25rem 1.5rem 0; background: none; }
 .game-menu-overlay[data-core-sheet] .game-menu-popover-art { display: none; }
@@ -24,9 +33,9 @@
 }
 .game-menu-overlay[data-core-sheet] .game-menu-popover-heading p { flex: none; margin: 0; font-size: 1.5rem; font-weight: 700; color: #f4f4f1; }
 .game-menu-overlay[data-core-sheet] .game-menu-scroll { padding: 1rem 1.25rem 1.25rem; }
-.game-menu-overlay[data-core-sheet] .game-menu-layout { display: flex; gap: 1rem; align-items: flex-start; }
-.game-menu-overlay[data-core-sheet] .game-menu-layout > .core-options-beat { flex: none; width: 26.25rem; box-sizing: border-box; }
-.game-menu-overlay[data-core-sheet] .game-menu-items { flex: 1 1 auto; min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; gap: .5rem 1rem; }
+.game-menu-overlay[data-core-sheet] .game-menu-layout { display: flex; flex-direction: column; gap: 1rem; align-items: stretch; }
+.game-menu-overlay[data-core-sheet] .game-menu-layout > .core-options-beat { flex: none; width: auto; box-sizing: border-box; }
+.game-menu-overlay[data-core-sheet] .game-menu-items { flex: 1 1 auto; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; gap: .5rem 1rem; }
 .game-menu-overlay[data-core-sheet] .game-menu-items .setting,
 .game-menu-overlay[data-core-sheet] .game-menu-items .game-property-toggle {
   position: relative; display: grid; grid-template: none / 2.5rem minmax(0, 1fr) auto; align-items: center; justify-content: stretch;

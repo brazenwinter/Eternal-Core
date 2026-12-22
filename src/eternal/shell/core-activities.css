@@ -85,3 +85,80 @@
 /* A footer hint while its button is held (T13Hold): the ring fills round the button and the words read white. */
 .hint.core-hint-held { position: relative; color: var(--ui-ink-1, #f4f4f1); }
 .core-hint-hold { position: absolute; pointer-events: none; }
+
+/* 2.2.0 (2.1.0 tour, board T21Activities): the drop is at least 30 rem wide (placeUnderClock) with rows at the Activities
+   page's size: 80 px rows, 52 px icons, 19 px titles. Five rows show, then "3 more" and Hold R3; no scroll bar. */
+.core-activity-drop .core-activity-row { min-height: 5rem; padding: .5rem 1rem .5rem .875rem; gap: 1rem; border-radius: 1rem; background: rgb(14 14 16 / .72); }
+.core-activity-drop .core-activity-row .activity-art { width: 3.25rem; height: 3.25rem; border-radius: .8125rem; }
+.core-activity-drop .activity-row-information { gap: .1875rem; }
+.core-activity-drop .activity-title { font-size: 1.1875rem; }
+.core-activity-drop :is(.activity-row-detail, .activity-speed) { font-size: .96875rem; color: rgb(244 244 241 / .64); }
+.core-activity-drop .core-activity-when { font-size: .9375rem; }
+.core-activity-drop .core-activity-row .batch-dialog-bar { left: 5.125rem; right: 1rem; bottom: .5rem; }
+.core-activity-drop .core-activity-list { display: flex; flex-direction: column; min-height: 0; }
+.core-activity-drop .setup-scroll-track { display: none; }
+.core-activity-more {
+  display: flex; align-items: center; justify-content: space-between; height: 1.875rem; padding: 0 .5rem;
+  font-size: .9375rem; font-weight: 650; color: rgb(244 244 241 / .56);
+}
+.core-activity-more-hold { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.core-activity-more-key {
+  display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; padding: 0 .375rem; box-sizing: border-box;
+  border-radius: .375rem; border: 1px solid rgb(244 244 241 / .18); font-size: .75rem; font-weight: 700; color: #f4f4f1;
+}
+
+/* The download bar under the time and date: the clock's width, 4 px, 6 px under it, the accent; grey while paused. */
+.topbar-clock { position: relative; }
+.core-clock-progress {
+  position: absolute; left: 0; right: 0; top: calc(100% + .375rem); height: .25rem; border-radius: 999px;
+  background: rgb(244 244 241 / .18); pointer-events: none; z-index: 2;
+  animation: core-clock-progress-in .3s cubic-bezier(.16, 1, .3, 1);
+}
+.core-clock-progress > b {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+  background: var(--ui-accent, #E0314A); box-shadow: 0 0 .5rem color-mix(in srgb, var(--ui-accent, #E0314A) 55%, transparent);
+  transition: width .6s cubic-bezier(.16, 1, .3, 1), background-color .3s ease;
+}
+.core-clock-progress[data-paused] > b { background: rgb(244 244 241 / .45); box-shadow: none; }
+.core-clock-progress[data-ending] { animation: core-clock-progress-out .4s ease 1.6s forwards; }
+@keyframes core-clock-progress-in { from { opacity: 0; } }
+@keyframes core-clock-progress-out { to { opacity: 0; } }
+/* With Activities open: the name, percent and time left, right under the bar. */
+.core-clock-progress-label {
+  position: absolute; right: 0; top: calc(100% + .75rem); display: flex; align-items: center; gap: .625rem; height: 2.125rem;
+  padding: 0 .75rem; box-sizing: border-box; border-radius: .625rem; background: rgb(19 19 21 / .86);
+  box-shadow: inset 0 0 0 1px rgb(244 244 241 / .12); font-size: .9375rem; font-weight: 650; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: #f4f4f1;
+}
+.core-clock-progress-label > svg { width: 1.125rem; height: 1.125rem; color: color-mix(in srgb, var(--ui-accent, #E0314A) 55%, #fff); }
+.core-clock-progress-detail { color: rgb(244 244 241 / .62); }
+.core-aster-mode .core-clock-progress { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .core-clock-progress, .core-clock-progress > b { animation: none; transition: none; }
+  .core-clock-progress[data-ending] { animation: core-clock-progress-out .01s linear 2s forwards; }
+}
+
+/* 2.3.0 (Vonn's 2.2.0 tour, "the dropdown just doesn't feel properly aligned", board T22Activities): everything that comes down
+   from the clock hangs from one right edge (the clock's, 1848 at 1080p) and one top (20 px under the clock, 90 at 1080p),
+   whether or not something downloads (placeUnderClock). With Activities open the download bar runs along the drop's top
+   edge and the download is its first row; the floating label under the clock is gone. Inner edges: icons 24 px in, times
+   end 16 px in. A notice cleared with a flick or a swipe slides out the way it went. */
+.core-activity-drop .core-drop-body { padding: .75rem; }
+.core-activity-drop .core-activity-row { padding-inline: .75rem .25rem; }
+.core-activity-drop .core-activity-when { margin-inline-end: 0; }
+.core-drop-progress {
+  position: absolute; left: 1.375rem; right: 1.375rem; top: 0; height: .25rem; border-radius: 0 0 999px 999px;
+  background: rgb(244 244 241 / .14); z-index: 1; pointer-events: none;
+}
+.core-drop-progress > b {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit;
+  background: var(--ui-accent, #E0314A); transition: width .6s cubic-bezier(.16, 1, .3, 1);
+}
+.core-drop-progress[data-paused] > b { background: rgb(244 244 241 / .45); }
+@keyframes core-row-out-left { to { transform: translateX(-110%); opacity: 0; } }
+@keyframes core-row-out-right { to { transform: translateX(110%); opacity: 0; } }
+.core-activity-row.is-leaving-left { animation: core-row-out-left .2s cubic-bezier(.4, 0, 1, 1) forwards; }
+.core-activity-row.is-leaving-right { animation: core-row-out-right .2s cubic-bezier(.4, 0, 1, 1) forwards; }
+@media (prefers-reduced-motion: reduce) { .core-activity-row:is(.is-leaving-left, .is-leaving-right) { animation: none; opacity: 0; } }
+/* Notices: the same right edge, no longer centred on the clock (NoticeDrop.tsx sets left from it). */
+.core-notice-drop { justify-content: flex-end; }

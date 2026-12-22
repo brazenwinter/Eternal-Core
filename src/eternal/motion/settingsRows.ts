@@ -54,6 +54,10 @@ function lookRows(): Row[] {
   return [
     { kind: "toggle", id: "core-warp", label: t("Warp"), value: prefs.warp,
       detail: t("Core's launch and close screens. Closing a game skips its \u201cAre you sure?\u201d"), set: (warp) => void setEternal({ warp }) },
+    // Core 2.3.0 (T22PiP): the song takes the video's place in Warp's middle; Y keeps it playing for one launch.
+    ...(prefs.warp ? [{ kind: "toggle", id: "core-warp-music", label: t("Fade music while a game launches"), value: prefs.warpFadeMusic,
+      detail: t("The song shows in Warp's middle and fades out as the game starts. Y during a launch keeps it playing."),
+      set: (warpFadeMusic: boolean) => void setEternal({ warpFadeMusic }) } satisfies Row] : []),
     { kind: "group", label: t("Canon Events") },
     { kind: "toggle", id: "core-canon", label: t("Canon Events"), value: prefs.canonEvents,
       detail: t("Core takes on the season and the days you care about"), set: (canonEvents) => void setEternal({ canonEvents }) },

@@ -1,5 +1,6 @@
-# Windows build of Core: the app, its MSI and Core-Setup.exe, uploaded as a workflow artifact.
-# Runs on pushes and PRs to eternal, by hand, and from upstream-sync on each merge PR.
+# Windows build of Core: the app, its MSI and Core-Setup.exe, uploaded as a workflow artifact, and Core's own tests
+# (the front end's node tests and the Rust crate's cargo tests); a failing test fails the check.
+# Runs on pushes and PRs to eternal, by hand, from upstream-sync on each merge PR and from Release before publishing.
 # It never publishes a release or pushes a tag.
 name: Build
 
@@ -35,7 +36,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v5
         with:
@@ -103,6 +104,14 @@ jobs:
 
       - run: npm ci
 
+      # Every src/**/*.test.mjs (and .test.ts) file, with node's own test runner. A failure is held until the end
+      # (last step) so one run still builds and runs the Rust tests, and shows every failure at once.
+      - name: Front-end tests
+        id: frontend-tests
+        continue-on-error: true
+        timeout-minutes: 10
+        run: npm test
+
       - name: Build the app and its MSI
         run: npx tauri build --bundles msi
 
@@ -123,6 +132,30 @@ jobs:
           name: Core-${{ github.sha }}
           path: out/
           if-no-files-found: error
+
+      # The Rust crate's tests, after the build so the front end (dist) and bundled resources it embeds are in place.
+      # A debug test build: the release profile (LTO, panic = abort) can't be reused for tests anyway.
+      # rust-cache above keeps its target/debug too, so later runs only rebuild Core's own crate.
+      # Tests that need a real PC (a pad, a GPU, an account, a live service) are #[ignore]d in the code, with why.
+      - name: Rust tests
+        timeout-minutes: 40
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          # build_support.rs: embed the Common Controls manifest in the test executables too (Tauri links it into the
+          # app's exe only, and a test exe without it stops with STATUS_ENTRYPOINT_NOT_FOUND).
+          CORE_TEST_MANIFEST: "1"
+          # The runner's own TEMP is an 8.3 short path (C:\Users\RUNNER~1\...); fixtures made there don't compare
+          # equal to the long paths the code reads back, so the tests use the runner's long temp folder.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Fail the check if a front-end test failed
+        if: ${{ steps.frontend-tests.outcome == 'failure' }}
+        shell: bash
+        run: |
+          echo "::error::Front-end tests failed (see the Front-end tests step)"
+          exit 1
 
       - name: Report on the merge PR
         if: ${{ always() && inputs.pr != '' }}

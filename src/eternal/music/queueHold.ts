@@ -3,6 +3,7 @@
 // and a game's theme or the interface soundtrack used to jump into that gap. While a queue is going, the user's
 // music now counts as playing through the gap; it lets go only once the music has been stopped or paused for more
 // than a few seconds, or when the queue has nothing left. One hook in userMusicPlayback.ts (UPSTREAM.md).
+import { create } from "zustand";
 import { useMusic } from "../../music";
 import { userMusicPlaying, type UserMusicState } from "../../userMusicCore";
 import { youtubeMusicQueue } from "../../youtubeMusic";
@@ -25,12 +26,18 @@ export function setPodcastAudible(on: boolean) {
 }
 
 // 2.0.0 (media, T15Pip): a video in picture in picture counts too, so a game's theme stays paused while it plays.
+// 2.2.0 (the 2.1.0 tour: "background music plays with the video"): Core's interface soundtrack listens too
+// (useVideoInPip, one hook in components/InterfaceMusic.tsx).
 let video = false;
+const useVideoHold = create<{ on: boolean }>(() => ({ on: false }));
 export function setVideoAudible(on: boolean) {
   if (video === on) return;
   video = on;
+  useVideoHold.setState({ on });
   reapply?.();
 }
+/** 2.2.0: a video is in picture in picture (the interface soundtrack stays quiet meanwhile). */
+export const useVideoInPip = () => useVideoHold((state) => state.on);
 
 /** Wraps the tracker's listener: `apply` gets each state, with the last source kept on through a queue's gaps. */
 export function holdThroughQueueGaps(applyState: (state: UserMusicState) => void, current: () => UserMusicState) {

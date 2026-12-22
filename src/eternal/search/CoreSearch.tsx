@@ -21,12 +21,13 @@ import { JarvisCore } from "../jarvis/marks";
 import { recentlyPlayed, recentSearches, rememberSearch } from "../search";
 import { useReducedMotionSetting } from "../shell/marks";
 import { jarvisAnswer, type JarvisAnswer } from "./jarvis";
+import { takeSearchFirst } from "../controls/state"; // 2.3.0 (controls)
 import { GROUPS, localGames, music, settings, storeGames, watch, type Found, type GroupId } from "./sources";
 import { cancelListening, startListening, stopListening, useVoice } from "./voice";
 import "./core-search.css";
 
 type Zone = "keys" | "bar" | "chips" | "results";
-const HOLD_MS = 380;
+const HOLD_MS = 600; // Core 2.3.0: the controls map's one hold length (map.ts HOLD_MS)
 
 /** The answers that arrive later (the stores, Cinemeta, your music), kept with the words they answer. */
 function useLater(query: string, open: boolean, load: (query: string) => Promise<Found[]>, wait: number) {
@@ -107,7 +108,7 @@ export function CoreSearch() {
   useLayoutEffect(() => {
     if (!open) { cancelListening(); return; }
     if (useStore.getState().resumeSearch) { useStore.setState({ resumeSearch: false }); return; }
-    setQuery(""); setZone("keys"); setGroup("all"); setFocusKey(null); setPicked(null);
+    setQuery(""); setZone("keys"); setGroup(takeSearchFirst()); setFocusKey(null); setPicked(null); // 2.3.0: the screen's own results first
     // Y held from the screen behind: talk.
     holdFrom.current = performance.now();
   }, [open]);
@@ -279,12 +280,15 @@ export function CoreSearch() {
       if (focusKey === "top" && top) return pickTop(top);
       return item ? pick(item) : "silent";
     }
-    if (action === "menu") return item && "game" in item && isGame(item.game) ? openGameMenu(item.game) : "edge";
+    // Core 2.3.0 (the 22 Dec control rules): X is a game's Options (was Start).
+    if (action === "x") return item && "game" in item && isGame(item.game) ? openGameMenu(item.game) : "edge";
     return "silent";
   }, Layer.overlay, open && !picked && (zone !== "keys" || voice.listening));
   const onSourceFile = zone === "results" && !!focusKey?.startsWith("source:");
   const hints: Hint[] = voice.listening ? [["a", "Search"], ["b", "Cancel"]]
-    : [["a", zone === "bar" && barAt === 1 ? "Talk" : onSourceFile ? "Download" : "Open"], [["lb", "rb"], "Groups"], ["y", "Hold to talk"], ["b", "Close"]];
+    : [["a", zone === "bar" && barAt === 1 ? "Talk" : onSourceFile ? "Download" : "Open"],
+      ...(zone === "results" && (() => { const item = findItem(focusKey); return !!item && "game" in item && isGame(item.game); })() ? [["x", "Game options"] as Hint] : []),
+      [["lb", "rb"], "Groups"], ["y", "Hold to talk"], ["b", "Close"]];
   useHints(hints, Layer.overlay, open && !picked && (zone !== "keys" || voice.listening));
 
   const focused = (key: string) => zone === "results" && focusKey === key;

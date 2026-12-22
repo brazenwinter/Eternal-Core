@@ -33,6 +33,7 @@ import type { Headline } from "./controlCenterNews";
 import { QuickSettingsPrimer, type QuickPage } from "./QuickSettingsControls";
 import { CORE_WIDGETS, widgetSpan } from "../eternal/controlCenter/ids"; // Core: Core's own widgets
 import { PinnedPerformance, usePerformanceHints } from "../eternal/controlCenter/performance"; // Core
+import { meaningOf } from "../eternal/controls/map"; // Core 2.3.0: the controls map
 
 import { LOSSLESS_ICON, useLosslessQuickItem } from "../eternal/lossless/lossless"; // Core: Lossless Scaling
 import { DESKTOP_ICON, useDesktopQuickItem } from "../eternal/desktop"; // Core 2.0.0: Show desktop / Minimize in the action row
@@ -46,6 +47,7 @@ import { beginWarpClose } from "../eternal/motion/warp"; // Core 2.1.0: Close ga
 import { turnWidgetPage, useWidgetHasPages } from "../eternal/controlCenter/pager"; // Core 2.0.0: the right stick turns one widget's pages
 import { coreActivityTitle } from "../eternal/controlCenter/titles"; // Core 2.1.0: Quick Resume / Now Playing
 import { useCoreCloseGame } from "../eternal/controlCenter/closeGame"; // Core 2.1.0: Close game suspends when it can
+import { closeHints, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0: hold A on Close game closes fully
 
 interface Item {
   id: string;
@@ -428,6 +430,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       ? zone : "actions";
   const pagedWidget = (id: WidgetId | undefined) => id === "news" || id === "activity"; // Core
   const corePower = useCorePowerButton(!widget && at === "actions" && items[i]?.id === "shutdown" && centerPresent, CENTER_PRIORITY + 1, (run) => leave(run)); // Core
+  const coreCloseOn = !!coreClose && !closeYoutube && !widget && at === "actions" && items[i]?.id === "close" && centerPresent; // Core 2.3.0
+  const coreCloseHold = useHoldToCloseFully({ game: coreClose ? closeTarget : null, active: coreCloseOn, priority: CENTER_PRIORITY + 1,
+    onTap: () => { const item = items[i]; if (item) activate(item); }, where: "the Control Center",
+    before: (run) => { if (closeTarget) beginWarpClose(closeTarget.id); leave(run, false); } });
   const enteredHere = !!focusedWidget && entered === focusedWidget && at === "widgets" && !draftOrder && !widget; // Core
   useEffect(() => { // Core: moving to another card, a page, the reorder mode or an opened widget leaves the widget
     if (entered && (entered !== focusedWidget || at !== "widgets" || draftOrder || widget)) setEntered(null);
@@ -619,14 +625,17 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   });
   // Core 2.0.0: Start on a widget opens its extended view, hold Start its full page (src/eternal/controlCenter/extended.tsx).
   const closeExtended = () => setExtended((open) => open && !open.closing ? { ...open, closing: true } : open);
+  const openExtended = () => {
+    if (!focusedWidget || widget || draftOrder) return;
+    const card = activePage()?.querySelectorAll<HTMLElement>("[data-widget]")[wi];
+    setEntered(null);
+    setInside(null);
+    setExtended({ id: focusedWidget, from: card?.getBoundingClientRect() ?? null, closing: false });
+  };
   const startHold = useWidgetStartHold({
     open: () => {
       if (extended) { closeExtended(); return; }
-      if (!focusedWidget || widget || draftOrder) return;
-      const card = activePage()?.querySelectorAll<HTMLElement>("[data-widget]")[wi];
-      setEntered(null);
-      setInside(null);
-      setExtended({ id: focusedWidget, from: card?.getBoundingClientRect() ?? null, closing: false });
+      openExtended();
     },
     full: () => {
       const id = extended?.id ?? focusedWidget;
@@ -652,7 +661,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   useInput((a, repeat, _phase, origin) => {
     if (a === "home") return leave();
     if (widget) return "silent";
-    if (extended) return a === "b" && !repeat ? closeExtended() : "silent"; // Core 2.0.0: B closes the extended view
+    if (extended) { // Core 2.0.0: B closes the extended view; 2.3.0: Y searches and hold Y talks to Jarvis there too
+      if (meaningOf(a, "tap", "extended") === "search") { if (!repeat) searchFromCenter(leave, origin); return "silent"; }
+      return a === "b" && !repeat ? closeExtended() : "silent";
+    }
     if (a === "b" && !browsing && enteredHere) { // Core: B leaves the widget's buttons for its card
       setEntered(null);
       activePage()?.querySelectorAll<HTMLElement>("[data-widget]")[wi]?.focus({ preventScroll: true });
@@ -750,6 +762,9 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       }
       if (!draftOrder && a === "a") { // Core 2.0.0: Start is the hold layer's (extended view / full page)
         if (focusedWidget === "news") returnHeadline.current = currentHeadline(controls)?.dataset.headlineKey ?? null;
+        // Core 2.3.0 (T22Controls): a card with nothing to press (Media, Weather, Notifications) opens its extended view on A,
+        // so A never throws you out of the Control Center. News keeps Aster's reader.
+        if (coreMarksOn() && focusedWidget !== "news") return openExtended();
         return setWidget(focusedWidget);
       }
       return "silent";
@@ -787,9 +802,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   ] : at === "widgets" ? [
     ...pageHints, ...(focusedWidget === "audio" && enteredHere ? [pinnedHint] : []), ...(enteredHere ? [] : widgetsHint), ...coreHints,
     ...(enteredHere ? enteredHints : cardHasControls ? cardHints
-      : focusedWidget === "weather" || focusedWidget === "notifications" ? widgetControlHints.slice(1)
+      : (focusedWidget === "weather" || focusedWidget === "notifications") && !coreMarksOn() ? widgetControlHints.slice(1) // Core 2.3.0: A expands them
       : [["a", "Expand"], ["b", "Close"]] as Hint[]),
   ] : items[i]?.id === "shutdown" && corePower.on ? [...pageHints, ["a", "Sleep"], ["a", "Hold to power off"], ["b", "Close"]] // Core
+    : coreCloseOn ? [...pageHints, ...closeHints(armed ? "Confirm" : "Close game"), ["b", "Close"]] // Core 2.3.0
     : [...pageHints, ["a", armed ? "Confirm" : "Select"], ["b", "Close"]];
   const hintReserve: Hint[][] = [
     [...pageHints, ...(enabledWidgets.includes("audio") ? [pinnedHint] : []), ...widgetsHint, ...widgetControlHints],
@@ -911,6 +927,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                 <span className="cc-icon">{item.mode ? <ModeIcon mode={item.mode} /> : <Icon id={item.icon ?? item.id} />}</span>
                 <span className="cc-action-tooltip" aria-hidden="true">{item.id === "shutdown" && corePower.on ? corePower.tooltip : armed === item.id ? t("Press A again") : item.label}</span>
                 {item.id === "shutdown" && corePower.on && corePower.ring}
+                {item.id === "close" && coreCloseOn && coreCloseHold.ring()}
               </button>)}
             </div>}
             <HintBar singleLine reserve={widget ? undefined : hintReserve} />

@@ -7,7 +7,11 @@
 // - while a video plays in picture in picture, the card holds its controls once A opens it: A play/pause,
 //   the d-pad 10 seconds back or on, X the corner, Y the size, hold B to close it (pip.ts).
 // Core 2.1.0 (T20Widgets): page one is the Player's own face (player.tsx) for music and video alike: the content is the
-// focus, a playback bar with the name under it, A pauses and plays; a video docks into the card, in games too.
+// focus, a playback bar with the name under it; a video docks into the card, in games too.
+// Core 2.3.0 (his 2.2.0 tour, T22Player and T22Controls): the one rule for every widget. L2/R2 change the volume only once
+// A has entered the card; Speed dial is laid out as he asked, the cover on the left and the pins on the right, with the
+// bar and the name where page one has them; the page dots are the shared ones. Speed dial is music only, so a video keeps
+// one page and no dots.
 // Aster mode keeps Aster's card as it is. Core 2.0.0 calls the card the Player (titles.ts). Which source the
 // player's buttons drive (whatever is playing) is ControlCenterMusic.tsx's useWidgetSource, build/2.0-music's.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -18,7 +22,14 @@ import { AsterIcon } from "../../components/AsterIcon";
 import { sliderSound } from "../../sound";
 import { useCoreMarks } from "../shell/marks";
 import { useMusicPlayerVolume } from "../music/playerVolume";
-import { playSpeedDial, speedDialKind, useSpeedDialTiles, SPEED_DIAL_SIZE } from "../music/speedDial";
+import { playSpeedDial, speedDialKind, unpinFromSpeedDial, useSpeedDial, useSpeedDialTiles, SPEED_DIAL_SIZE } from "../music/speedDial";
+import { useHints } from "../../components/Hints";
+import { WidgetDots } from "./dots";
+import { WidgetOptionsSheet, useWidgetOptions } from "./options";
+import { usePlayerModel } from "./playerModel";
+import { ICONS, clockText } from "./xpanel";
+import { dialSlots } from "./cc23";
+import "./widgets23.css";
 import { usePipState } from "../media/pip";
 import { useWidgetPager } from "./pager";
 import { PlayerFace } from "./player";
@@ -42,9 +53,10 @@ function CoreMusicFaces({ active, priority }: { active: boolean; priority: numbe
   const pip = usePipState();
   const anchor = useRef<HTMLSpanElement>(null);
   const volume = useMusicPlayerVolume(active);
-  // L2/R2 on the focused card: the music's own volume.
+  // L2/R2 inside the card (after A): the music's own volume. On the card they do nothing (volume only inside).
   useInput((action) => {
     if (action !== "lt" && action !== "rt") return false;
+    if (!entered(anchor.current)) return false;
     if (volume.level == null) return "edge";
     const next = Math.max(0, Math.min(100, volume.level + (action === "lt" ? -STEP : STEP)));
     if (next === volume.level) return "edge";
@@ -89,24 +101,56 @@ function CoreMusicFaces({ active, priority }: { active: boolean; priority: numbe
 
   return <>
     <span ref={anchor} hidden />
-    {pip.active || page === 0 ? <PlayerFace active={active} priority={priority} /> : <SpeedDialFace />}
-    {!pip.active && <span className="core-music-pages" aria-hidden="true"><i className={page === 0 ? "is-on" : ""} /><i className={page === 1 ? "is-on" : ""} /></span>}
+    {pip.active || page === 0 ? <PlayerFace active={active} priority={priority} /> : <SpeedDialFace active={active} priority={priority} />}
+    {!pip.active && <WidgetDots count={2} index={page} />}
   </>;
 }
 
-function SpeedDialFace() {
+/** Speed dial (T22Player): the cover slid to the left, your six pins 3 × 2 on the right with their names on the art, the bar
+ *  and the name where page one has them. Inside (A), the D-pad moves over the pins and A plays one; X unpins it. */
+function SpeedDialFace({ active, priority }: { active: boolean; priority: number }) {
   const pins = useSpeedDialTiles(SPEED_DIAL_SIZE); // 2.0.0 (music slice): your pins, then YouTube Music's own Speed dial
-  const slots = Array.from({ length: SPEED_DIAL_SIZE }, (_, index) => pins[index]);
-  return <div className="core-speed-dial" aria-label={t("Speed dial")}>
-    <div className="core-speed-dial-head"><b>{t("Speed dial")}</b><span>{pins.length ? t("One press plays") : t("Pin anything in Music with X")}</span></div>
-    <div className="core-speed-dial-grid">
+  const player = usePlayerModel(true);
+  const [focusedPin, setFocusedPin] = useState<string | null>(null);
+  // X is a pin's options, so it answers once A has entered and a pin has the focus.
+  const options = useWidgetOptions("music", active && !!focusedPin, priority + 2);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const pinned = useSpeedDial();
+  const slots = dialSlots(pins, SPEED_DIAL_SIZE);
+  const playing = !!player.title;
+  const position = player.elapsed ?? 0, duration = player.duration ?? 0;
+  const progress = duration ? Math.max(0, Math.min(100, 100 * position / duration)) : 0;
+  const target = pins.find((pin) => pin.id === focusedPin) ?? null;
+  const mine = !!target && pinned.some((pin) => pin.id === target.id);
+  useHints([["a", "Enter"], ["r3", "Pages", true], ["menu", "Expand"]], priority + 2, active && !options.open && !focusedPin);
+  useHints([["a", "Play"], ["x", "Options"], ["b", "Back"]], priority + 2, active && !options.open && !!focusedPin);
+  return <div className="core-sd23" aria-label={t("Speed dial")} onFocus={(event) => setFocusedPin(event.target instanceof HTMLElement ? event.target.dataset.pin ?? null : null)}
+    onBlur={() => setFocusedPin(null)}>
+    <span ref={anchor} hidden />
+    <span className="core-sd23-label">{t("Speed dial")}</span>
+    {playing
+      ? <div className="core-sd23-cover is-in">{player.cover ? <img src={player.cover} alt="" draggable={false} /> : <span className="core-player-placeholder">{ICONS.note}</span>}</div>
+      : <div className="core-sd23-cover is-empty is-in"><span>{ICONS.note}<b>{t("Nothing playing")}</b><small>{t("A pin starts it")}</small></span></div>}
+    <div className="core-sd23-pins is-in">
       {slots.map((pin, index) => pin
-        ? <button key={pin.id} type="button" className="core-speed-dial-pin" data-cc-widget-control={`dial:${pin.id}`}
+        ? <button key={pin.id} type="button" tabIndex={-1} className="core-sd23-pin" data-cc-widget-control={`dial:${pin.id}`} data-pin={pin.id}
           aria-label={`${pin.title}, ${speedDialKind(pin)}`} onClick={() => void playSpeedDial(pin)}>
-          <span className="core-speed-dial-art">{pin.art ? <Img srcs={[pin.art]} /> : <AsterIcon name="music" />}</span>
-          <span className="core-speed-dial-copy"><strong>{pin.title}</strong><small>{speedDialKind(pin)}</small></span>
+          <span className="core-sd23-art">{pin.art ? <Img srcs={[pin.art]} /> : <AsterIcon name="music" />}</span>
+          <strong>{pin.title}</strong>
         </button>
-        : <span key={`empty-${index}`} className="core-speed-dial-pin is-empty" aria-hidden="true"><span className="core-speed-dial-art" /></span>)}
+        : <span key={`empty-${index}`} className="core-sd23-pin is-empty" aria-hidden="true" />)}
     </div>
+    {playing ? <>
+      <div className="core-p22-time"><span>{duration ? clockText(position) : ""}</span>
+        <span className={`core-bar${player.playing ? "" : " is-paused"}`}><i style={{ width: `${progress}%` }} /></span>
+        <span>{duration ? clockText(duration) : ""}</span></div>
+      <div className="core-p22-name"><strong>{[player.title, player.artist].filter(Boolean).join(" · ")}</strong></div>
+    </> : <div className="core-sd23-last">{pins.length ? t("One press plays") : t("Pin anything in Music with X")}</div>}
+    {options.open && <WidgetOptionsSheet title={t("Speed dial")} meta={target?.title} anchor={anchor} priority={priority + 5} onClose={options.close}
+      rows={[
+        ...(target ? [{ id: "play", title: t("Play"), icon: ICONS.play, sub: target.title, press: () => void playSpeedDial(target) }] : []),
+        ...(target && !mine ? [{ id: "theirs", title: t("From YouTube Music"), icon: ICONS.note, disabled: true, sub: t("Pin your own in Music with X"), press: () => {} }] : []),
+        ...(target && mine ? [{ id: "unpin", title: t("Unpin"), icon: ICONS.close, danger: true, sub: t("Takes it off Speed dial"), press: () => unpinFromSpeedDial(target.id) }] : []),
+      ]} />}
   </div>;
 }

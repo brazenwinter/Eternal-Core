@@ -31,7 +31,7 @@ import { SetupScroll } from "./SetupScroll";
 import "./game-quick-menu.css";
 import { useLosslessProperty } from "../eternal/lossless/lossless"; // Core: Lossless Scaling per game
 import { takeCoreMenuPage } from "../eternal/game/customize"; // Core 2.1.0
-import { coreArtworkDraft, coreLookRows, coreOptionOrder, CoreOptionChevron, CoreOptionsHead, CoreOptionSub, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, Uninstall; 2.0.0 the sheet
+import { coreArtworkDraft, coreLookRows, coreOptionOrder, CoreOptionChevron, CoreOptionsHead, CoreOptionSub, coreSheetMotion, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, Uninstall; 2.0.0 the sheet
 
 type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator" | "core-look"; // Core 2.0.0: core-look
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void };
@@ -518,8 +518,8 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     initial={false} animate={{ opacity: 1 }}
     exit={{ opacity: 0, transition: { duration: reduced ? 0 : .2, ease: "easeIn" } }}>
     <motion.section className={`game-menu-popover${appMenu ? " is-app-menu" : ""}`} role="dialog" aria-modal={present || undefined} aria-label={title}
-      initial={false} animate={{ y: 0, opacity: 1 }}
-      exit={{ y: reduced ? 0 : 13, opacity: 0, transition: { duration: reduced ? 0 : .25, ease: "easeIn" } }}>
+      {...(coreItems.sheet ? coreSheetMotion(!!reduced) : { initial: false, animate: { y: 0, opacity: 1 },
+        exit: { y: reduced ? 0 : 13, opacity: 0, transition: { duration: reduced ? 0 : .25, ease: "easeIn" } } })}>{/* Core 2.3.0: Options slides in from the right */}
       <header className="game-menu-cover-strip">
         <Img srcs={current.art.hero} className="game-menu-popover-art" hero
           fallback={<Img srcs={current.art.cover} className="game-menu-popover-art" />} />

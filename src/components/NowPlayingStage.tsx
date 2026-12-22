@@ -19,6 +19,8 @@ import { timeText } from "../clock";
 import { WeatherMark } from "./WeatherMark";
 import "./now-playing-stage.css";
 import { StageWave } from "../eternal/music/StageWave"; // Core
+import { coreMarksOn } from "../eternal/shell/marks"; // Core
+import { StageOptions } from "../eternal/music/StageOptions"; // Core
 
 type Props = {
   title?: string;
@@ -183,8 +185,20 @@ export function NowPlayingStage({
     effectTimer.current = window.setTimeout(() => setEffectLabel(""), EFFECT_NAME_IDLE);
   };
 
+  // Core 2.3.0 (the controls map, player scope): L1/R1 the track before or after, X Options (layout, cover, effect, clock).
+  const core = coreMarksOn();
+  const [sheet, setSheet] = useState(false);
+  const coreHandle = (action: Action, repeat: boolean) => {
+    switch (action) {
+      case "lb": case "rb": return repeat ? "silent" : action === "lb" ? onPrevious() : onNext();
+      case "lt": case "rt": case "y": return "silent";
+      case "x": if (!repeat) setSheet(true); return "silent";
+      default: return undefined;
+    }
+  };
   const handle = (action: Action, repeat = false) => {
     wakeHints();
+    if (core) { const done = coreHandle(action, repeat); if (done !== undefined) return done; }
     switch (action) {
       case "b": return onClose();
       case "a":
@@ -214,9 +228,9 @@ export function NowPlayingStage({
       default: return "silent";
     }
   };
-  useInput(handle, priority, active);
+  useInput(handle, priority, active && !sheet);
   // X and Y change what the page shows; over the lyrics X shows or hides the clock and Y does nothing.
-  const hints: Hint[] = [
+  const hints: Hint[] = core ? [[["lb", "rb"], "Previous / next"], ["a", "Select"], ["x", "Options"], ["b", "Back"]] : [
     [["lb", "rb"], "Change effect"], [["lt", "rt"], "Change track"], ["a", "Select"],
     ...(showLyrics ? [["x", "Clock"] as Hint] : [["x", "Layout"] as Hint, ["y", "Cover"] as Hint]),
     ["b", "Back"],
@@ -305,5 +319,9 @@ export function NowPlayingStage({
       {effectLabel && <motion.div className="np-effect-label" key="effect-name" role="status"
         initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>{effectLabel}</motion.div>}
     </AnimatePresence>
+    {core && <StageOptions open={sheet} effect={options.effect} layout={options.layout} cover={options.cover} lyrics={showLyrics}
+      onEffect={() => cycleEffect(1)} onClock={toggleLyricsStatus} onClose={() => setSheet(false)}
+      onLayout={() => setOptions((previous) => ({ ...previous, layout: nextOption(layoutOptions, previous.layout) }))}
+      onCover={() => setOptions((previous) => ({ ...previous, cover: nextOption(coverOptions, previous.cover) }))} />}
   </motion.section>;
 }

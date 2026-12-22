@@ -23,3 +23,6 @@ export const FACE = (a: string, b: string, x: string, y: string, tint = false): 
 ];
 export const DPAD_PART = (x: number, y: number): Part => ({ id: "dpad", shape: "dpad", x, y, w: 64, view: "front" });
 export const STICK = (id: "ls" | "rs", x: number, y: number, label?: string): Part => ({ id, shape: "stick", x, y, w: 30, label, view: "front" });
+
+/** 2.3.0, traced drawings: the D-pad and its four directions all light one traced D-pad. */
+export const DPAD_ON = (part: string) => ({ dpad: part, up: part, down: part, left: part, right: part });

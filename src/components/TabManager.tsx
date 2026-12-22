@@ -15,6 +15,9 @@ import { SettingsPopup } from "./SettingsPopup";
 import { TabIconPicker } from "./TabIconPicker";
 import { TextPrompt } from "./TextPrompt";
 import "./tab-manager.css";
+import { holdToMove } from "../eternal/ui/holdToMove"; // Core 2.3.0: hold A moves, X opens Options
+import { EditorSheet } from "../eternal/ui/editorSheets";
+import { coreMarksOn } from "../eternal/shell/marks";
 
 const RULES: [TabRuleKind, string, boolean?][] = [
   ["title", "Title contains", true], ["source", "Source", true], ["installed", "Installed"],
@@ -136,7 +139,13 @@ export function TabManager({ onClose }: { onClose: () => void }) {
     setDraft(null);
     setMoving(null);
   };
-  useInput((action, repeat) => {
+  const [coreSheet, setCoreSheet] = useState(false); // Core 2.3.0
+  const startMove = () => {
+    if (!current || available.length < 2) return;
+    setDraft(available.map(({ id }) => id));
+    setMoving(current.id);
+  };
+  useInput((action, repeat, _phase, origin) => {
     if (draft) {
       // Andrea, 10 Dec: X, which started the reorder, also confirms it.
       // Andrea, 14 Dec: «se premo A o B mentre sto spostando non succede un cazzo»: A fell into the
@@ -155,15 +164,18 @@ export function TabManager({ onClose }: { onClose: () => void }) {
       }
       return "silent";
     }
-    if (action === "x" && current && available.length > 1) {
-      setDraft(available.map(({ id }) => id));
-      setMoving(current.id);
-      return;
+    // Core 2.3.0: hold A picks the tab up, A still shows or hides it; X opens its Options (Move, Change icon, Edit).
+    const held = holdToMove(action, origin, { tap: () => { if (current && !current.required) toggle(current); }, hold: startMove });
+    if (held) return held;
+    if (coreMarksOn() && (action === "x" || action === "y" || action === "menu")) {
+      if (action === "x" && current) { setCoreSheet(true); return; }
+      return false;
     }
+    if (action === "x" && current && available.length > 1) { startMove(); return; }
     if (action === "y" && current) return setIconTarget(current.id);
     if (action === "menu" && current?.id.startsWith("custom:")) return setSelected(current.id);
     return false;
-  }, Layer.modal + 1, page === "overview" && live);
+  }, Layer.modal + 1, page === "overview" && live && !coreSheet);
   const overviewRows: PanelRow[] = shownItems.map((option) => ({
     id: option.id, label: tabName(option), leading: <HomeMediaIcon kind={option.icon} />,
     value: option.required ? undefined : <span className={`switch${option.visible ? " on" : ""}`} aria-hidden="true"><span /></span>,
@@ -172,7 +184,7 @@ export function TabManager({ onClose }: { onClose: () => void }) {
     hint: draft ? "Confirm" : option.visible ? "Hide section" : "Show section",
     run: () => draft ? confirm(true) : toggle(option),
   }));
-  const overviewHints: Hint[] = draft ? [["dpad", "Move"]] : [
+  const overviewHints: Hint[] = draft ? [["dpad", "Move"]] : coreMarksOn() ? [["a", "Show or hide · hold: move"], ["x", "Options"]] : [
     ...(available.length > 1 ? [["x", "Reorder sections"] as Hint] : []),
     ...(current ? [["y", "Change icon"] as Hint] : []),
     ...(current?.id.startsWith("custom:") ? [["menu", "Edit"] as Hint] : []),
@@ -180,7 +192,10 @@ export function TabManager({ onClose }: { onClose: () => void }) {
   const listRows = page === "rule" ? ruleRows! : page === "tab" ? rows : overviewRows;
 
   return <>
-    <SettingsPopup label={t("Manage tabs")} active={live}
+    {coreSheet && current && <EditorSheet name={tabName(current)} canMove={available.length > 1} onMove={startMove} onClose={() => setCoreSheet(false)}
+      extra={[{ id: "icon", label: "Change icon", icon: "image", run: () => setIconTarget(current.id) },
+        ...(current.id.startsWith("custom:") ? [{ id: "edit", label: "Edit", icon: "sliders" as const, chevron: true, run: () => setSelected(current.id) }] : [])]} />}
+    <SettingsPopup label={t("Manage tabs")} active={live && !coreSheet}
       heading={page === "rule" ? t("Add rule") : page === "tab" && item ? tabName(item) : t("Manage tabs")}
       listKey={page === "overview" ? "overview" : page === "tab" ? "tab:" + selected : "rule"}
       initialId={page === "overview" ? (moving ?? focus ?? undefined) : undefined}
