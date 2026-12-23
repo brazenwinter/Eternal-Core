@@ -921,7 +921,7 @@ async fn tuning_read() -> Result<Value, String> {
         .map_err(|_| "The mixer isn't available".to_owned())?;
     let controller = tauri::async_runtime::spawn_blocking(steam_controller::state)
         .await
-        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false });
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false, sdl: false });
     let mut out = Map::new();
     out.insert("videoMemory".into(), serde_json::to_value(video).unwrap_or(Value::Null));
     match mixer_result {
@@ -1807,11 +1807,12 @@ async fn restore_core(app: &AppHandle) -> Result<Value, String> {
 async fn controller_state() -> Result<Value, String> {
     let controller = tauri::async_runtime::spawn_blocking(steam_controller::state)
         .await
-        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false });
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false, sdl: false });
     let control = control_state().await;
     let mut out = Map::new();
     out.insert("present".into(), json!(controller.present));
     out.insert("steamRunning".into(), json!(controller.steam_running));
+    out.insert("sdl".into(), json!(controller.sdl)); // Core 2.4.0: Core's own reader has the pad open (Steam's keys are doubles)
     for key in ["driver", "showAll", "hidden", "game", "pads"] {
         if let Some(value) = control.get(key) {
             out.insert(key.into(), value.clone());
@@ -1825,7 +1826,7 @@ async fn controller_state() -> Result<Value, String> {
 async fn steam_start() -> Result<Value, String> {
     let before = tauri::async_runtime::spawn_blocking(steam_controller::state)
         .await
-        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false });
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false, sdl: false });
     if !before.present {
         return Err("No Steam Controller is connected — connect or pair it first, then try again".into());
     }
