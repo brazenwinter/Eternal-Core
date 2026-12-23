@@ -4,11 +4,14 @@
 .core-pad-art.has-callouts { padding-inline: 9.5rem; }
 .core-pad-art-stage { position: relative; }
 .core-pad-art-stage > svg.pad { display: block; width: 100%; height: 100%; overflow: visible; }
-.core-pad-art .pad .in .in-shape { transition: fill .12s ease, stroke .12s ease; }
-.core-pad-art .pad .in.lit .in-shape { fill: var(--ui-accent, #E0314A); stroke: #FF9AAA; stroke-width: 1.6px;
+.core-pad-art .pad .in .in-shape { transition: fill var(--core-dur-1) var(--core-ease-out), stroke var(--core-dur-1) var(--core-ease-out); }
+/* 2.5.0 (2.4.0 tour, "only the focused input is crimson"): the input you're on is the accent; one you're pressing shows a
+   white outline and sinks a little, on light and dark pads alike. */
+.core-pad-art .pad .in.lit:not(.is-focus) .in-shape { stroke: #fff; stroke-width: 2.4px; filter: drop-shadow(0 0 5px rgb(255 255 255 / .9)) brightness(.82); }
+.core-pad-art .pad .in.is-focus .in-shape { fill: var(--ui-accent, #E0314A); stroke: #FF9AAA; stroke-width: 1.6px;
   filter: drop-shadow(0 0 6px rgb(224 49 74 / .95)); }
-.core-pad-art .pad .in.lit text { fill: #fff; }
-.core-pad-art .pad .in.lit circle, .core-pad-art .pad .in.lit rect { stroke: #fff; }
+.core-pad-art .pad .in.is-focus text { fill: #fff; stroke: none; }
+.core-pad-art .pad .in.is-focus circle, .core-pad-art .pad .in.is-focus rect { stroke: #fff; }
 .core-pad-art-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .core-pad-art-lines polyline { fill: none; stroke: rgb(244 244 241 / .38); stroke-width: 1.5; }
 .core-pad-art-lines polyline.is-on { stroke: var(--ui-accent, #E0314A); stroke-width: 2; }
@@ -26,3 +29,7 @@
   background: rgb(244 244 241 / .10); font-size: .75rem; font-weight: 800; color: rgb(244 244 241 / .75); }
 .core-pad-back-chip.lit { background: var(--ui-accent, #E0314A); color: #fff; }
 @media (prefers-reduced-motion: reduce) { .core-pad-art .pad .in .in-shape { transition: none; } }
+/* 3.0.0 (Mark III plan, drawing faults: "a stray dashed outline by the A button"): a button on the back of a drawing that
+   shows only the front (the Wii Remote's B) is hidden until it's pressed or chosen, then shown where it sits. */
+.core-pad-art .pad .in.in-back:not(.lit):not(.is-focus) .in-shape { opacity: 0; }
+.core-pad-art .pad .in.in-back.lit .in-shape, .core-pad-art .pad .in.in-back.is-focus .in-shape { stroke-dasharray: none; opacity: 1; }

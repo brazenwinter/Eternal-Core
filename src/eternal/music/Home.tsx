@@ -1,22 +1,52 @@
-// Music › Home (Core 2.1.0, T20Music; YouTube Music's own layout, from Vonn's tablet photos): its mood chips, Speed dial
-// as square tiles beside Quick picks, then Listen again, Mixed for you and YouTube Music's other shelves, all read from
-// Core's signed-in YouTube Music page (ytm.ts). The player is the bar at the foot of the Music tab (PlayerBar.tsx).
-// Each part shows only when it has something in it; when YouTube Music can't be reached Home says so calmly and
-// keeps your pins and your own music.
-import { useEffect, useMemo, useState } from "react";
+// Music › Home (Core 2.4.0, board T23MusicHome; his yes to Q1: no mood chips, moods stay in Search › Explore). Rows only,
+// one under the other: Speed dial first (your pins, then YouTube Music's own), Quick picks (song cards three tall, paged
+// sideways), Listen again, Mixed for you and YouTube Music's other shelves. Focus moves row by row on a line a third of
+// the way down (focus/rows.ts); each row remembers where you were. Play from phone moved into Start's menu (and X's).
+// 2.3.0 had Speed dial beside Quick picks, which the D-pad could never reach from the side (cinemaFocus.ts:37).
+// A on a song plays it with the rest of its row after it; an album, artist or playlist opens its page; a mix plays.
+import { useEffect, useMemo } from "react";
 import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
-import { youtubeMusicBrowse, type YouTubeMusicItem } from "../../youtubeMusic";
-import { fromYouTube, playEntry, refOf, useMusicCatalog, type MusicEntry } from "./catalog";
-import { entryOf, isRound, playItem } from "./feed";
-import { CastIcon, SignInIcon } from "./icons";
-import { playSpeedDial, refOfPin, speedDialKind, useSpeedDialTiles, useSpeedDial } from "./speedDial";
+import { refOf, useMusicCatalog } from "./catalog";
+import { playItem } from "./feed";
+import { SignInIcon } from "./icons";
+import { fromDial, fromEntry, fromPin, hasPage } from "./itemsFrom";
+import type { MusicItem } from "./item";
+import { openMusicPage } from "./nav";
+import { player } from "./player";
+import { playSpeedDial, refOfPin, speedDialKind, useSpeedDial, useSpeedDialTiles } from "./speedDial";
 import { useMusicMemory, type MusicRef } from "./state";
-import { calmLine, DialTile, Empty, Pill, Section, Shelf, SongRow, Tile, useFocusProps } from "./ui";
-import { loadYouTubeHome, useYouTubeHome, type DialItem, type YtmChip, type YtmShelf } from "./ytm";
+import { homeRows, lines } from "./focus/rows";
+import { calmLine, DialTile, Empty, Row, Shelf, SongRow, Tile, useFocusProps } from "./ui";
+import { loadYouTubeHome, useYouTubeHome, type DialItem, type YtmShelf } from "./ytm";
 
-const pinFor = (item: DialItem): MusicRef | undefined => item.kind === "episode" || item.kind === "podcast" ? undefined
-  : { ...refOf(entryOf(item)), ...(item.kind === "station" ? { kind: "station" as const } : {}) };
+/** The pin a shelf item makes (kept as 2.3.0 made them, so a pin from before still shows as pinned). */
+export function pinOfShelfItem(item: DialItem): MusicRef | undefined {
+  if (item.kind === "episode" || item.kind === "podcast") return undefined;
+  const kind = item.kind === "track" ? "song" : item.kind;
+  return { key: `yt:${item.kind}:${item.id}`, kind, source: item.upload ? "up" : "yt", title: item.title, subtitle: item.subtitle ?? undefined, art: item.art ?? null, path: item.path };
+}
+
+/** A on an item of YouTube Music's shelves: a song plays with its row's other songs after it, a collection opens. */
+export function pressShelfItem(item: DialItem, shelf: DialItem[]) {
+  const music = fromDial(item);
+  if (hasPage(music)) { openMusicPage(music); return; }
+  if (item.kind === "track") {
+    const songs = shelf.filter((other) => other.kind === "track").map(fromDial);
+    void player.playQueue(songs, Math.max(0, songs.findIndex((song) => song.key === music.key)));
+    return;
+  }
+  void playItem(item, shelf);
+}
+
+/** Play from your phone: YouTube's TV page, where the phone's YouTube and YouTube Music apps can cast (Start's menu and X
+ *  on Home since 2.4.0; 2.3.0 had it at the end of the chip row, off screen). */
+export function playFromPhone() {
+  useStore.setState({ youtubeSiteOpen: true, youtubeSiteBackground: false, overlay: null, gameMenu: null });
+  toast(t("On your phone, tap Cast in YouTube or YouTube Music and pick this TV. First time: link it with the TV code in YouTube's settings here."), "info");
+}
+
+const isSongShelf = (shelf: YtmShelf) => shelf.layout === "list" && shelf.items.every((item) => item.kind === "track" || item.kind === "episode");
 
 export function MusicHome({ active, linked, signIn }: { active: boolean; linked: boolean; signIn: () => void }) {
   const home = useYouTubeHome();
@@ -24,19 +54,10 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
   const pinned = useSpeedDial().length;
   const recent = useMusicMemory((state) => state.recent);
   const local = useMusicCatalog((state) => state.local.songs);
-  const [catalog, setCatalog] = useState<YouTubeMusicItem[]>([]);
 
-  useEffect(() => { if (active && linked) void loadYouTubeHome(); }, [active, linked]);
-  // Aster's own reading of YouTube Music's home, only when the page's answer has nothing (a second way in).
-  const pageEmpty = !home.loading && home.at > 0 && !home.shelves.length;
-  useEffect(() => {
-    if (!active || !linked || !pageEmpty) return;
-    let live = true;
-    void youtubeMusicBrowse("home").then((items) => { if (live) setCatalog(items); }, () => {});
-    return () => { live = false; };
-  }, [active, linked, pageEmpty]);
+  // No chips any more: always everything (a mood chosen in 2.3.0 is dropped).
+  useEffect(() => { if (active && linked) void loadYouTubeHome(null); }, [active, linked]);
 
-  const filtered = !!home.params;
   const shelves = linked ? home.shelves : [];
   const used = new Set<YtmShelf>();
   const take = (test: (shelf: YtmShelf) => boolean) => { const found = shelves.find((shelf) => !used.has(shelf) && test(shelf)); if (found) used.add(found); return found; };
@@ -44,76 +65,68 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
   const quick = take((shelf) => /quick picks/i.test(shelf.title)) ?? take((shelf) => shelf.layout === "list");
   const again = take((shelf) => /listen again/i.test(shelf.title));
   const mixed = take((shelf) => /mixed for you|your mixes/i.test(shelf.title));
-  const rest = shelves.filter((shelf) => !used.has(shelf));
+  const rest = [...(mixed ? [mixed] : []), ...shelves.filter((shelf) => !used.has(shelf))].filter((shelf) => shelf.items.length);
 
-  // Quick picks: YouTube Music's own, with two of your own songs mixed in (or, without the page, Aster's reading).
+  // Quick picks: YouTube Music's own, with two of your own songs mixed in.
   const picks = useMemo(() => {
-    const fromPage = (quick?.items ?? []).filter((item) => item.kind === "track").slice(0, 6).map(entryOf);
-    const list: MusicEntry[] = fromPage.length ? fromPage
-      : (catalog.filter((item) => item.kind === "track" && /quick picks/i.test(item.section ?? "")).slice(0, 6).map((item) => fromYouTube(item)));
+    const list: MusicItem[] = (quick?.items ?? []).filter((item) => item.kind === "track").slice(0, 24).map(fromDial);
     const own = local.length ? [local[(new Date().getDate() * 7) % local.length], local[(new Date().getDate() * 13 + 5) % local.length]] : [];
-    for (const [index, entry] of own.entries()) if (entry && !list.some((pick) => pick.key === entry.key)) list.splice(1 + index * 2, 0, entry);
+    for (const [index, entry] of own.entries()) if (entry) { const item = fromEntry(entry); if (!list.some((pick) => pick.key === item.key)) list.splice(1 + index * 2, 0, item); }
     const seen = new Set<string>();
-    return list.filter((entry) => !seen.has(entry.key) && !!seen.add(entry.key)).slice(0, 6);
-  }, [quick, catalog, local]);
-  const againItems: (MusicRef | MusicEntry)[] = again?.items.length ? again.items.slice(0, 12).map(entryOf) : recent.slice(0, 8);
+    return list.filter((item) => !seen.has(item.key) && !!seen.add(item.key));
+  }, [quick, local]);
+  const againItems = again?.items.length ? again.items.slice(0, 16) : null;
+  const recentItems = useMemo(() => recent.slice(0, 10).map((ref) => ({ ref, item: fromEntry(ref) })), [recent]);
   const [calmTitle, calmBody] = useMemo(() => calmLine(), [home.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 2.3.0 (2.2.0 tour, "every button works or goes"): the chosen chip is the one YouTube Music marks as chosen (or the
-  // one asked for), a chip's page shows that it's loading or why it couldn't load, and the chosen chip again goes back
-  // to everything. Play from your phone sits at the end of the chip row (it was below fourteen shelves).
-  const chosen = (chip: YtmChip) => !!chip.params && (home.params ? chip.params === home.params : chip.selected);
-  return <div className="cm-home">
-    <div className="cm-moods" role="group" aria-label={t("Moods")}>
-      {linked && home.chips.map((chip) => <Pill key={chip.title} id={`mood:${chip.title}`} filter active={chosen(chip)}
-        onPress={() => void loadYouTubeHome(chip.params && !chosen(chip) ? chip.params : null)}>{chip.title}</Pill>)}
-      <CastPill />
-    </div>
-    {linked && filtered && home.loading && <p className="cm-muted cm-mood-line" role="status">{t("Changing the mood…")}</p>}
-    {linked && filtered && !home.loading && home.error && shelves.length > 0 && <p className="cm-muted cm-mood-line" role="status">{t("That mood didn't load. These are the shelves from before.")}</p>}
+  // The rows the focus test walks (focus.test.mjs) are the ones drawn here.
+  const rows = homeRows({ dial: speedDial.length, picks: picks.length, again: againItems?.length ?? recentItems.length,
+    shelves: rest.map((shelf, index) => ({ id: `feed:${index}`, count: shelf.items.length, songs: isSongShelf(shelf) })) });
 
-    {!linked && <SignInRow onPress={signIn} />}
+  return <div className="cm-home cm-home24">
+    {!linked && <Row id="signin"><SignInRow onPress={signIn} /></Row>}
     {linked && home.error && !shelves.length && <Empty title={t(calmTitle)}>{t(calmBody)}</Empty>}
     {linked && !home.error && home.loading && !shelves.length && !speedDial.length && <p className="cm-muted" role="status">{t("Getting your music…")}</p>}
 
-    {(!filtered && speedDial.length > 0) || picks.length > 0 ? <div className={`cm-home-top${!filtered && speedDial.length ? "" : " is-single"}`}>
-      {!filtered && speedDial.length > 0 && <Section title={t("Speed dial")} note={pinned ? undefined : t("Pin anything with X")} className="cm-dial">
-        <div className="cm-dial-grid">
-          {speedDial.map((pin) => <DialTile key={pin.id} id={`dial:${pin.id}`} title={pin.title} subtitle={pin.subtitle ?? speedDialKind(pin)} art={pin.art}
-            round={pin.kind === "artist"} onPress={() => void playSpeedDial(pin)} pin={refOfPin(pin)} />)}
-        </div>
-      </Section>}
-      {picks.length > 0 && <Section title={t(quick?.title || "Quick picks")} note={t("Start radio from a song")} className="cm-picks">
-        <div className="cm-list">
-          {picks.map((entry) => <SongRow key={entry.key} id={`pick:${entry.key}`} title={entry.title} subtitle={entry.subtitle}
-            art={entry.art} duration={entry.duration} onPress={() => void playEntry(entry, picks)} pin={refOf(entry)} />)}
-        </div>
-      </Section>}
-    </div> : null}
-
-    {againItems.length > 0 && <Shelf title={t(again?.title || "Listen again")} className="cm-big">
-      {againItems.map((ref) => <Tile key={ref.key} id={`again:${ref.key}`} title={ref.title} subtitle={ref.subtitle} art={ref.art}
-        round={ref.kind === "artist"} onPress={() => void playEntry(ref)} pin={refOf(ref)} />)}
+    {speedDial.length > 0 && <Shelf id={rows[0].id} title={t("Speed dial")} note={pinned ? undefined : t("Pin anything with X")} className="cm-dial24">
+      {speedDial.map((pin) => <DialTile key={pin.id} id={`dial:${pin.id}`} title={pin.title} subtitle={pin.subtitle ?? speedDialKind(pin)} art={pin.art}
+        round={pin.kind === "artist"} onPress={() => void playSpeedDial(pin)} pin={refOfPin(pin)} item={fromPin(pin)} />)}
     </Shelf>}
 
-    {mixed && <FeedShelf shelf={mixed} index={-1} />}
-    {rest.map((shelf, index) => <FeedShelf key={`${shelf.title}:${index}`} shelf={shelf} index={index} />)}
+    {picks.length > 0 && <section className="cm-section cm-picks24" aria-label={t(quick?.title || "Quick picks")} data-cm-section="">
+      <header className="cm-head"><h2>{t(quick?.title || "Quick picks")}</h2><span className="cm-note">{t("Start radio from a song")}</span></header>
+      <Row id={rows[1].id} layout={lines(3)} className="cm-cards">
+        {picks.map((item, index) => <SongRow key={item.key} id={`pick:${item.key}`} title={item.title} subtitle={item.artist ?? undefined}
+          art={item.art} duration={item.duration} item={item} onPress={() => void player.playQueue(picks, index)} />)}
+      </Row>
+    </section>}
+
+    {againItems ? <Shelf id={rows[2].id} title={t(again?.title || "Listen again")} className="cm-big">
+      {againItems.map((dial) => { const item = fromDial(dial); return <Tile key={item.key} id={`again:${item.key}`} title={item.title} subtitle={item.artist ?? undefined}
+        art={item.art} round={item.kind === "artist"} item={item} onPress={() => pressShelfItem(dial, againItems)} pin={pinOfShelfItem(dial)} />; })}
+    </Shelf> : recentItems.length > 0 && <Shelf id={rows[2].id} title={t("Listen again")} className="cm-big">
+      {recentItems.map(({ ref, item }) => <Tile key={item.key} id={`again:${item.key}`} title={item.title} subtitle={item.artist ?? undefined} art={item.art}
+        round={item.kind === "artist"} item={item} pin={refOf(ref)} onPress={() => { if (hasPage(item)) openMusicPage(item); else void player.playQueue([item], 0); }} />)}
+    </Shelf>}
+
+    {rest.map((shelf, index) => <FeedShelf key={`${shelf.title}:${index}`} shelf={shelf} index={index} rowId={`feed:${index}`} />)}
   </div>;
 }
 
-/** One of YouTube Music's shelves: songs as two columns of rows, everything else as a row of tiles. `prefix` keeps the
- *  focus keys of another page's shelves apart (Explore). */
-export function FeedShelf({ shelf, index, prefix = "feed", rows = 8 }: { shelf: YtmShelf; index: number; prefix?: string; rows?: number }) {
-  const songs = shelf.layout === "list" && shelf.items.every((item) => item.kind === "track" || item.kind === "episode");
-  if (songs) return <Section title={shelf.title} note={shelf.strapline ?? undefined}>
-    <div className="cm-list cm-two">
-      {shelf.items.slice(0, rows).map((item) => <SongRow key={item.kind + item.id} id={`${prefix}:${index}:${item.kind}:${item.id}`} title={item.title}
-        subtitle={item.subtitle ?? undefined} art={item.art} duration={item.seconds} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
-    </div>
-  </Section>;
-  return <Shelf title={shelf.title} note={shelf.strapline ?? undefined} className="cm-big">
-    {shelf.items.map((item) => <Tile key={item.kind + item.id} id={`${prefix}:${index}:${item.kind}:${item.id}`} title={item.title} subtitle={item.subtitle ?? undefined}
-      art={item.art} round={isRound(item)} onPress={() => void playItem(item, shelf.items)} pin={pinFor(item)} />)}
+/** One of YouTube Music's shelves: songs as cards three tall (like Quick picks), everything else as a row of tiles.
+ *  `prefix` keeps the focus keys of another page's shelves apart (Explore). */
+export function FeedShelf({ shelf, index, prefix = "feed", rowId }: { shelf: YtmShelf; index: number; prefix?: string; rowId?: string; rows?: number }) {
+  const id = rowId ?? `${prefix}:${index}`;
+  if (isSongShelf(shelf)) return <section className="cm-section cm-picks24" aria-label={shelf.title} data-cm-section="">
+    <header className="cm-head"><h2>{shelf.title}</h2>{shelf.strapline && <span className="cm-note">{shelf.strapline}</span>}</header>
+    <Row id={id} layout={lines(3)} className="cm-cards">
+      {shelf.items.map((dial) => { const item = fromDial(dial); return <SongRow key={dial.kind + dial.id} id={`${prefix}:${index}:${dial.kind}:${dial.id}`} title={item.title}
+        subtitle={item.artist ?? undefined} art={item.art} duration={item.duration} item={item} onPress={() => pressShelfItem(dial, shelf.items)} pin={pinOfShelfItem(dial)} />; })}
+    </Row>
+  </section>;
+  return <Shelf id={id} title={shelf.title} note={shelf.strapline ?? undefined} className="cm-big">
+    {shelf.items.map((dial) => { const item = fromDial(dial); return <Tile key={dial.kind + dial.id} id={`${prefix}:${index}:${dial.kind}:${dial.id}`} title={item.title}
+      subtitle={item.artist ?? undefined} art={item.art} round={item.kind === "artist"} item={item} onPress={() => pressShelfItem(dial, shelf.items)} pin={pinOfShelfItem(dial)} />; })}
   </Shelf>;
 }
 
@@ -124,14 +137,4 @@ function SignInRow({ onPress }: { onPress: () => void }) {
     <span><strong>{t("Add YouTube Music")}</strong><small>{t("Sign in once and your library, mixes and uploads join your own music here.")}</small></span>
     <span className="cm-focus-line" aria-hidden="true" />
   </button>;
-}
-
-/** Play from your phone: YouTube's TV page, where the phone's YouTube and YouTube Music apps can cast. 2.3.0: a pill at
- *  the end of the chip row, the first thing on Home (2.2.0 tour, "Play from phone moves up"). */
-function CastPill() {
-  const open = () => {
-    useStore.setState({ youtubeSiteOpen: true, youtubeSiteBackground: false, overlay: null, gameMenu: null });
-    toast(t("On your phone, tap Cast in YouTube or YouTube Music and pick this TV. First time: link it with the TV code in YouTube's settings here."), "info");
-  };
-  return <Pill id="cast" className="cm-cast-pill" onPress={open}><CastIcon size={20} />{t("Play from phone")}</Pill>;
 }

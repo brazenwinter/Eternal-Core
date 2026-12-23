@@ -14,7 +14,7 @@
 // Game ids are the library's own ids. A suspended game stays in Aster's running list (its processes are alive) but
 // store.ts's `gamesRunning` leaves it out (parked.ts), so Home, the update offer and the pad treat it as not playing.
 import { create } from "zustand";
-import { isTauri } from "../../api";
+import { api, isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
 import { notify } from "../../notifications";
 import { closeRunning, gameById, switchTo, useStore } from "../../store";
@@ -22,6 +22,9 @@ import { core } from "../coreApi";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { isTool } from "../utilities";
 import { setParked } from "./parked";
+import { size } from "../../util";
+import { beginQuietClose, closedLogLine, endQuietClose, LEAVE_MS } from "./quietClose";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export interface SuspendedGame {
   id: string;
@@ -199,9 +202,41 @@ export async function closeGame(id: string, options: { fully: boolean; quiet?: b
       notify(t("{game} can't be suspended, so it's closing fully. {reason}", { game, reason }), "info");
     }
   }
-  if (isSuspended(id)) await core("resume_release", { id }).catch(() => {});
+  if (isSuspended(id)) {
+    await closeSuspended(id);
+    return { suspended: false, reason };
+  }
   await closeRunning(id);
   return { suspended: false, reason };
+}
+
+/** Core 2.5.0 (2.4.0 tour: "no warp if closing suspended game, a different notification would work better"): a
+ *  suspended game closing fully. No Warp (nothing of it is on screen); its card dims and slides out first; then it is
+ *  let go (so it hears the request and can save) and closed; then one notice under the clock with its cover:
+ *  "<Game> closed · 4.7 GB freed", and the log line. */
+async function closeSuspended(id: string) {
+  const entry = useResume.getState().suspended.find((game) => game.id === id);
+  const name = gameById(id)?.name ?? entry?.title ?? t("The game");
+  const bytes = entry?.memoryBytes ?? 0;
+  beginQuietClose(id);
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced) await new Promise((done) => setTimeout(done, LEAVE_MS));
+  try {
+    await core("resume_release", { id }).catch(quiet("resume", "a suspended game wasn't let go"));
+    await closeRunning(id);
+  } finally {
+    // The close failed only when the game is still running and no longer closing (closeRunning said why).
+    const state = useStore.getState();
+    const failed = state.running.some((game) => game.id === id) && !state.closing.includes(id);
+    if (failed) endQuietClose(id);
+    else {
+      api.log("info", closedLogLine(name, bytes));
+      notify(bytes > 0 ? t("{game} closed · {size} freed", { game: name, size: size(bytes) }) : t("{game} closed", { game: name }),
+        "good", "system", false, { gameId: id });
+      // The Warp check reads the mark while the store's closing list holds the game: it goes once that is over.
+      setTimeout(() => endQuietClose(id), 25_000);
+    }
+  }
 }
 
 /** Ends a suspended game at once, frozen as it is (nothing saved): for one that won't close. */

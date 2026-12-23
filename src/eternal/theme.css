@@ -64,7 +64,7 @@
 .cover-frame::before {
   content: ""; position: absolute; z-index: 3; left: 50%; bottom: .55rem; translate: -50% 0;
   width: var(--core-focus-line-width); height: var(--core-focus-line-height); border-radius: 999px;
-  background: var(--core-focus-line); opacity: 0; transition: opacity var(--ui-dur-base, .2s) ease; pointer-events: none;
+  background: var(--core-focus-line); opacity: 0; transition: opacity var(--core-dur-2) var(--core-ease-out); pointer-events: none;
 }
 .cover.is-focused .cover-frame::before { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .cover-frame::before { transition: none; } }

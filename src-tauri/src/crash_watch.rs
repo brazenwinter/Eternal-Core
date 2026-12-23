@@ -103,9 +103,10 @@ mod native {
         use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND};
         use windows::core::Interface;
         let label = webview.label().to_owned();
+        let app = webview.app_handle().clone();
         let _ = webview.with_webview(move |view| unsafe {
             let Ok(core) = view.controller().CoreWebView2() else { return };
-            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |sender, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 let _ = args.ProcessFailedKind(&mut kind);
@@ -118,6 +119,10 @@ mod native {
                     detail = format!(" reason={} exit=0x{:08x}", reason.0, code as u32);
                 }
                 crate::log::warn(&format!("webview {label}: a WebView2 process failed, kind={}{detail}", kind.0));
+                // Core 3.0.0 (R2): the main page is reloaded or Core restarts, never left gray (eternal/gray_guard.rs).
+                if label == "main" && crate::eternal::gray_guard::page_failed(&app, kind.0) {
+                    if let Some(sender) = sender { let _ = sender.Reload(); }
+                }
                 Ok(())
             }));
             let mut token = Default::default();

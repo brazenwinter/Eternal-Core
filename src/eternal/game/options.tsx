@@ -20,7 +20,7 @@ import type { Game } from "../../types";
 import { useFaceLabels } from "../../components/Glyph";
 import { isEmulatedGame } from "../../views/libraryView";
 import { core } from "../coreApi";
-import { isRommServerGame } from "../romm/rommLibrary";
+import { isRommServerGame, rommVersionChoice } from "../romm/rommLibrary";
 import { formatHours, useHltb } from "../hltb";
 import { multiplayerHours, storyLengths } from "./beatRules"; // 2.2.0
 import { useFiveTiles } from "./GameTiles";
@@ -31,7 +31,11 @@ import { forgeOptionItems } from "../forge/tile";
 import { pickedRommArt, setPickedRommArt } from "./rommArt";
 import { size as sizeText } from "../../util";
 import { sheetBox } from "./sheetBox";
+import { useIsSuspended } from "../resume/api";
+import { openQuickResumePage } from "../resume/open";
+import { useWalkthroughRow } from "./leftOff"; // 3.0.0: Walkthrough left the page for this sheet
 import "./options.css";
+import { CURVE, SEC } from "../look/motion";
 
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void;
   /** 2.0.0 sheet: a second line under the label, and a chevron for a row that opens a page. */
@@ -43,6 +47,7 @@ const SETTINGS = <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy
 const DLC = <path d="M9 4h4a1 1 0 0 1 1 1v1.5a1.5 1.5 0 0 0 3 0V5a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v4h-1.5a1.5 1.5 0 0 0 0 3H20v4a1 1 0 0 1-1 1h-4v-1.5a1.5 1.5 0 0 0-3 0V17H8a1 1 0 0 1-1-1v-3.5H5.5a1.5 1.5 0 0 1 0-3H7V5a1 1 0 0 1 1-1z" />;
 const CHECK = <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></>;
 const TRASH = <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />;
+const MOON = <path d="M17 3.5A8.5 8.5 0 1 0 20.5 15 7 7 0 0 1 17 3.5z" />;
 const IMAGE = <><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.7" /><path d="m21 16-5-5-8.5 8.5" /></>;
 
 const GONE = ["{name} is in the Recycle Bin. Install brings it back from RomM.", "{name} is off this PC, in the Recycle Bin if you change your mind."];
@@ -55,6 +60,15 @@ async function uninstallRom(game: Game) {
   await core<number>("rom_to_recycle_bin", { paths });
   await removeCustomGameFromAster(game.id);
   toast(t(GONE[goneLine++ % GONE.length], { name: game.name }), "good");
+}
+
+const VERSIONS = <><rect x="4" y="7" width="13" height="13" rx="2" /><path d="M8 4h10a2 2 0 0 1 2 2v10" /></>;
+/** Core 2.4.0: Version on a RomM server game with more than one file (regions, revisions): the current one, A steps on. */
+function rommVersionItems(game: Game): Item[] {
+  const choice = rommVersionChoice(game);
+  if (!choice) return [];
+  return [{ id: "core-romm-version", label: t("Version"), icon: VERSIONS,
+    sub: t("{version} · {count} versions on your server", { version: choice.label, count: choice.count }), run: choice.next }];
 }
 
 /** Twice to confirm, as every Uninstall: the label says so, and the second press runs it. */
@@ -85,6 +99,8 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   // A RomM server title (not in the library yet) gets the sheet too: its Cancel left the page with the five tiles.
   const sheet = useFiveTiles(game) && (inLibrary || isRommServerGame(game));
   const running = useStore((state) => state.running.some((entry) => entry.id === game.id));
+  const suspended = useIsSuspended(game.id); // Core 2.4.0
+  const walkthrough = useWalkthroughRow(inLibrary ? game : null); // 3.0.0 (review L2)
   const none = { first: [], last: [], top: [], mods: [], end: [], sheet: false };
   if (game.kind === "app" || game.site || isSteamUtility(game)) return none;
   const rom = isEmulatedGame(game);
@@ -93,10 +109,16 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   // Core 2.0.0: Forge's Mods profile (and Play patched/original), src/eternal/forge/tile.tsx; in the sheet, `mods`.
   const forgeRows = inLibrary ? forgeOptionItems(game) : [];
   const first: Item[] = [
+    ...rommVersionItems(game), // Core 2.4.0: a RomM game's other regions and revisions (one tile per game)
     ...(inLibrary ? [{ id: "core-game-settings", label: t("Game settings"), icon: SETTINGS, sub: t("Performance, launch options, controls"), chevron: true,
       run: () => openCoreGamePage("settings", game) }] : []),
     ...(steam ? [{ id: "core-dlc", label: t("DLC"), icon: DLC, sub: t("Add-ons you own, and the rest"), chevron: true, run: () => openCoreGamePage("dlc", game) }] : []),
+    // 3.0.0 (2.5.0 tour, review L2, board Tour25GameView): Walkthrough, once he has watched one, beside DLC and Forge.
+    ...(walkthrough ? [{ ...walkthrough, run: () => { close(); walkthrough.run(); } }] : []),
     ...(sheet ? [] : forgeRows), // Aster mode: Forge's rows with Core's first ones
+    // Core 2.4.0: a suspended game's Options lead to every suspended game (Close all is there).
+    ...(suspended ? [{ id: "core-quick-resume", label: t("Quick Resume"), icon: MOON, sub: t("Every suspended game, and Close all"), chevron: true,
+      run: () => { close(); openQuickResumePage(); } }] : []),
   ];
   const last: Item[] = inLibrary ? [
     { id: "core-mark-complete", label: t("Mark as complete"), icon: CHECK, checked: !!completed, sub: t("Moves it to the Complete tab"), run: () => void toggleComplete(game) },
@@ -176,8 +198,9 @@ export function coreOptionOrder<I extends Item>(core: ReturnType<typeof useCoreO
   for (const id of coreIds) by.delete(id);
   const settings = core.first.filter((item) => item.id === "core-game-settings") as I[];
   const dlc = core.first.filter((item) => item.id === "core-dlc") as I[];
+  const walkthrough = core.first.filter((item) => item.id === "core-walkthrough") as I[]; // 3.0.0
   const rest = [...pick("favorite"), ...pick("home-pin"), ...pick("emulator"), ...pick("enhancements"), ...pick("properties")];
-  return [...core.top as I[], ...settings, ...look, ...dlc, ...core.mods as I[], ...rest, ...[...by.values()],
+  return [...core.top as I[], ...settings, ...look, ...dlc, ...core.mods as I[], ...walkthrough, ...rest, ...[...by.values()],
     ...core.last as I[], ...core.end as I[]];
 }
 
@@ -214,8 +237,8 @@ const mark = (hours: number, scale: number) => <span className="core-beat-mark" 
 export function coreSheetMotion(reduced: boolean) {
   return {
     initial: reduced ? false as const : { x: "100%", opacity: 0 },
-    animate: { x: 0, y: 0, opacity: 1, transition: { duration: reduced ? 0 : .3, ease: [.16, 1, .3, 1] as const } },
-    exit: { x: reduced ? 0 : "100%", opacity: 0, transition: { duration: reduced ? 0 : .2, ease: "easeIn" as const } },
+    animate: { x: 0, y: 0, opacity: 1, transition: { duration: reduced ? 0 : SEC.move, ease: CURVE.out } },
+    exit: { x: reduced ? 0 : "100%", opacity: 0, transition: { duration: reduced ? 0 : SEC.base, ease: CURVE.in } },
   };
 }
 

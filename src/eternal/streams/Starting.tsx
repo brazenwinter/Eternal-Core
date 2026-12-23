@@ -1,7 +1,9 @@
 // Core 2.1.0 (board T20Stremio, "Starting"): the calm screen while a stream opens. The title's art over its picture,
 // one thin accent line and STARTING; no peers, speed or share downloaded. After 10 seconds the line reads TAKING
-// LONGER THAN USUAL and X shows those figures. The popcorn sits small in the bottom-right corner. Drawn by Aster's
+// LONGER THAN USUAL and X shows those figures. Drawn by Aster's
 // CinemaLoadingScreen in place of its own layout while Core's marks are on (Aster mode keeps Aster's screen).
+// Core 3.0.0 (B7, his 2.5.0 tour: "Loading icon is tiny"): the popcorn is about 9rem tall and centred on the screen
+// (2.1.0 drew it 4rem tall in the bottom-right corner); the Details hint stays in the corner.
 import { useEffect, useState, type CSSProperties } from "react";
 import { Glyph } from "../../components/Glyph";
 import { locale, t } from "../../i18n";
@@ -56,8 +58,8 @@ export function CoreStarting({ title, image, artReady, logo, logoReady, onLogo, 
         <div><dt>{t("Downloaded")}</dt><dd>{percent.format(share)}</dd></div>
       </dl>}
     </div>
+    <span className="core-starting-popcorn" aria-hidden="true"><CinemaPopcorn appear={false} /></span>
     <div className="core-starting-corner" aria-hidden="true">
-      <span className="core-starting-popcorn"><CinemaPopcorn appear={false} /></span>
       {late && <span className="core-starting-hint"><Glyph b="x" size={0.8} />{details ? t("Hide details") : t("Details")}</span>}
     </div>
   </div>;

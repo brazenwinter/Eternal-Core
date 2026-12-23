@@ -1,0 +1,28 @@
+/* Core 2.5.0: the now-playing strip (board T24MusicBar): 660 × 64 at 1080p, 104 px from the left, 36 px from the bottom,
+   AMOLED smoked glass like Music's own bar; never a focus stop. */
+.core-strip {
+  position: fixed; z-index: 58; left: 6.5rem; bottom: 2.25rem; width: min(41.25rem, 40vw); height: 4rem; box-sizing: border-box;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .875rem; padding: 0 1.25rem 0 .625rem;
+  border-radius: 1rem; overflow: hidden; background: rgb(24 27 31 / .92); color: #f4f4f1;
+  box-shadow: 0 .625rem 2.5rem rgb(0 0 0 / .5), inset 0 0 0 1px rgb(244 244 241 / .08);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  pointer-events: none; opacity: 0; translate: 0 .5rem; transition: opacity var(--core-dur-3) var(--core-ease-out), translate var(--core-dur-3) var(--core-ease-out);
+}
+.core-strip.is-shown { opacity: .6; translate: 0 0; }
+.core-strip.is-shown.is-lit { opacity: 1; transition-duration: var(--core-dur-2); }
+.core-strip.is-still { transition: none; translate: 0 0; }
+.core-strip-line { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgb(244 244 241 / .12); }
+.core-strip-line > i { position: absolute; left: 0; top: 0; bottom: 0; background: #f4f4f1; }
+.core-strip-art { width: 2.875rem; height: 2.875rem; border-radius: .5625rem; overflow: hidden; display: grid; place-items: center;
+  background: linear-gradient(155deg, rgb(224 49 74 / .9), #3b0a14); font-size: 1.125rem; }
+.core-strip-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-strip-copy { display: grid; min-width: 0; }
+.core-strip-title, .core-strip-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-strip-title { font-size: 1.125rem; font-weight: 650; }
+.core-strip-artist { font-weight: 550; color: rgb(244 244 241 / .6); }
+.core-strip-sub { margin-top: .125rem; font-size: .875rem; color: rgb(244 244 241 / .55); }
+.core-strip-glyph { display: grid; place-items: center; color: rgb(244 244 241 / .8); }
+/* The room the strip takes is the page frame's (look/frame.css reads --core-np-strip-room, which NowPlayingStrip.tsx sets):
+   every page ends above the strip. Nothing pads .view here any more (3.0.0). */
+@media (prefers-reduced-motion: reduce) { .core-strip { transition: none; translate: 0 0; } }
+html.core-aster-mode .core-strip { display: none; }

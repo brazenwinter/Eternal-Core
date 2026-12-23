@@ -24,7 +24,7 @@ pub fn open(app: &AppHandle, page: &str) -> Result<(), String> {
         let _ = window.destroy();
     }
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .data_directory(crate::paths::get().main_webview().to_path_buf());
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::NEXUS));
     let handle = app.clone();
     let window = crate::login_window::configure(app, builder)
         .title("Nexus Mods · Core")

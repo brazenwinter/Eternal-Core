@@ -27,16 +27,23 @@ test("Options sits 2 rem right of the text, to the trailers' right edge, 16 px a
 test("Options slides in from the right in 300 ms on Core's curve, out in 200 ms, and X opens it on the game page", () => {
   const options = read("./eternal/game/options.tsx");
   assert.match(options, /initial: reduced \? false as const : \{ x: "100%", opacity: 0 \}/);
-  assert.match(options, /duration: reduced \? 0 : \.3, ease: \[\.16, 1, \.3, 1\]/);
-  assert.match(options, /duration: reduced \? 0 : \.2, ease: "easeIn"/);
+  // 3.0.0 (M3): on the motion tokens, move (320 ms) on the out curve in, base (200 ms) on the in curve out.
+  assert.match(options, /duration: reduced \? 0 : SEC\.move, ease: CURVE\.out/);
+  assert.match(options, /duration: reduced \? 0 : SEC\.base, ease: CURVE\.in/);
   assert.match(read("./components/GameQuickMenu.tsx"), /coreSheetMotion\(!!reduced\)/);
   assert.match(read("./eternal/game/options.css"), /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(read("./views/Details.tsx"), /case "x":\n\s+if \(coreFive && game\) return openGameMenu\(game\);/);
+  // 2.4.0 (build/2.4-blank): X is Options for the focused row (the trailers row), else the game's.
+  // 3.0.0 (review L2): the row of cards under the buttons is gone, so no "core" zone any more.
+  const details = read("./views/Details.tsx");
+  const x = details.slice(details.indexOf('case "x":'), details.indexOf('case "lt":'));
+  assert.doesNotMatch(x, /zone === "core"/);
+  assert.match(x, /zone === "shots" && game\)/);
+  assert.match(x, /if \(coreFive && game\) return openGameMenu\(game\);/);
 });
 
 test("hold A for one second on every Close closes fully; a tap keeps the Close's own press", () => {
   const helper = read("./eternal/resume/closeFully.tsx");
-  assert.match(helper, /export const CLOSE_FULLY_MS = 1000;/);
+  assert.match(helper, /export const CLOSE_FULLY_MS = CONFIRM_MS;/); // 2.4.0: the map's 1 s hold to confirm
   assert.match(helper, /closeGame\(id, \{ fully: true \}\)/);
   for (const file of ["./views/Details.tsx", "./components/QuickMenu.tsx", "./eternal/controlCenter/slotPanels.tsx"]) {
     assert.match(read(file), /useHoldToCloseFully\(/, file);

@@ -1,0 +1,62 @@
+/* Core 2.5.0, the Control Center (his 2.4.0 tour, signed off 22 Dec; board T24ControlCenter). Sizes from the board at
+   1920 × 1080 (1rem = 16px); his TV lays Core out at 1280 × 720 CSS px, where the extended card is 38.75rem tall.
+   1. Now Playing's extended view fits: a shorter top, shorter rows, a left column that scrolls to its focus.
+   2. Quick Resume's card: the art clipped to the card's own shape, a ring that shows over bright art, A lifts the card.
+   3. The Player's extended Up next: five rows, the first saying when it plays.
+   Aster mode (.core-aster-mode on the root) keeps Aster's own pages; these classes only exist on Core's. */
+
+/* ---- 1. Now Playing, extended: hero 11.5rem + 4 rows of 3.5rem fit the 29.25rem body at 720p with room to spare ---- */
+/* 3.0.0 (2.5.0 tour P1): the scroll box used to sit 4 px round its rows and cut off the ~22 px focus glow; it now has room for
+   the glow on every side (the same room taken back by the margin, so nothing moves). */
+.core-np-x > .core-xp-col.core-np-left { overflow: hidden auto; scrollbar-width: none; padding: 1.5rem; margin: -1.5rem; }
+/* 3.0.0 (2.5.0 tour P1): six parts, two to a tile; a short last row stretches (cc22.ts tileSpans), so no hole. */
+.core-np-x .core-vt-grid.is-six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.core-np-x > .core-xp-col.core-np-left::-webkit-scrollbar { display: none; }
+.core-hero.is-np25 { height: 11.5rem; }
+.core-hero.is-np25 .core-hero-copy.is-np { bottom: 2.875rem; }
+.core-hero.is-np25 .core-hero-name { font-size: 1.75rem; }
+.core-hero.is-np25 .core-hero-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-hero.is-np25 .core-hero-sub { margin-top: 0; }
+.core-hero.is-np25 .core-hero-foot { bottom: .875rem; }
+.core-np-panel .core-np-x .core-xr-grid.is-one .core-xr { min-height: 3.5rem; padding-block: .375rem; }
+
+/* ---- 2. Quick Resume's card (his 2.4.0 tour: "square box in round widget. No way to tell if it's focused") ----
+   The art layer is composited (its cross-fade), and Chromium can paint a composited child outside a parent's rounded
+   overflow clip, so the picture showed as a plain box poking past the card's corners. A clip-path masks every layer.
+   clip-path rounds with circles only: under the squircle a circle of ~0.55 × the radius meets the squircle's corner
+   (both are 0.16 × R in from the corner at 45°), so the art follows the card's own shape either way. */
+.core-slot { --core-slot-clip: calc(var(--cc-widget-radius, 1.5rem) - 1px); clip-path: inset(0 round var(--core-slot-clip)); }
+@supports (corner-shape: squircle) {
+  .core-slot { --core-slot-clip: calc(var(--cc-widget-radius, 2rem) * .55); }
+}
+/* Focused: Aster's ring drawn inside the art as well (accent, then a dark hairline), so it shows over bright pictures. */
+.core-slot.is-25::before {
+  content: ""; position: absolute; inset: 0; z-index: 3; border-radius: var(--core-slot-clip); pointer-events: none;
+  box-shadow: inset 0 0 0 var(--ui-focus-width, 2px) var(--ui-accent, #E0314A), inset 0 0 0 calc(var(--ui-focus-width, 2px) + 1px) rgb(0 0 0 / .55);
+  opacity: 0; transition: opacity var(--core-dur-1) var(--core-ease-out);
+}
+.core-slot.is-25.is-focused::before { opacity: 1; }
+.core-slot.is-25.is-entered::before {
+  box-shadow: inset 0 0 0 calc(var(--ui-focus-width, 2px) + 1px) var(--ui-accent, #E0314A), inset 0 0 0 calc(var(--ui-focus-width, 2px) + 2px) rgb(0 0 0 / .55),
+    inset 0 0 2rem color-mix(in oklab, var(--ui-accent, #E0314A) 30%, transparent);
+}
+.core-slot.is-25 .core-slot-art { transition: scale var(--core-dur-2) var(--core-ease-std); }
+.core-slot.is-25.is-entered .core-slot-art { scale: 1.03; }
+/* Entered with A: the card lifts like the other widgets (the surface a step up, the ring at full strength, a shadow under
+   it). `translate` composes with the inline transform the Control Center's motion sets while reordering. */
+:root:not(.core-aster-mode) .cc-widget.cc-widget-activity { transition-property: background-color, box-shadow, translate; }
+:root:not(.core-aster-mode) .cc-widget.cc-widget-activity.is-entered {
+  translate: 0 -.3125rem; background-color: var(--ui-surface-2);
+  box-shadow: var(--ui-focus-ring), 0 0 1.6rem color-mix(in oklab, var(--ui-accent, #E0314A) 50%, transparent), 0 1.125rem 2.25rem rgb(0 0 0 / .55);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.core-aster-mode) .cc-widget.cc-widget-activity.is-entered { translate: none; }
+  .core-slot.is-25 .core-slot-art, .core-slot.is-25::before { transition: none; }
+}
+:root[data-animations-off]:not(.core-aster-mode) .cc-widget.cc-widget-activity.is-entered { translate: none; }
+:root[data-animations-off] .core-slot.is-25 .core-slot-art { transition: none; }
+
+/* ---- 3. The Player's extended Up next: five rows you can press, the first one saying when it plays ---- */
+.core-xlist-row.core-up25 { border: 0; background: none; font: inherit; cursor: pointer; }
+.core-up25-lead { font-style: normal; font-size: .75rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--ui-accent, #E0314A) 70%, #f4f4f1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

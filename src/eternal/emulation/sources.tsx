@@ -20,6 +20,7 @@ import { toast, useStore } from "../../store";
 import { core, useCoreSecrets } from "../coreApi";
 import { missingLine, scanConsoleQuietly } from "../romm/rommLibrary";
 import { eternalSettings, setEternal } from "../settings";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type Source = { id: string; kind: "folder" | "web"; name: string; address: string };
 export type SourceEntry = { source: string; sourceName: string; kind: "folder" | "web"; name: string; path: string; size: number | null; console: string | null };
@@ -223,8 +224,8 @@ export function CoreSourceResults({ query, open, active, onUp, onKeys }: {
   }, Layer.overlay + 1, active && !picked);
   useHints([["a", "Download"], ["b", "Close"]], Layer.overlay + 1, active && !picked);
   if (!hits.length) return null;
-  return <section className="core-source-results" aria-label={t("From your sources")}>
-    <div className="core-source-results-head"><span>{t("From your sources")}</span>
+  return <section className="core-source-results" aria-label={t("Sources")}>
+    <div className="core-source-results-head"><span>{t("Sources")}</span>
       <small>{hits.length === 1 ? t("1 file") : t("{n} files", { n: hits.length })}</small></div>
     <div className="core-source-results-list" ref={list} role="listbox">
       {hits.map((hit, n) => <button type="button" key={hit.source + hit.path} role="option" aria-selected={active && n === i}
@@ -283,7 +284,7 @@ export function SourceDownloadCard({ entry, onClose }: { entry: SourceEntry; onC
       meter: n === 0 && at === 0 && percent != null ? percent : undefined })),
     ...(job && !["done", "error", "canceled"].includes(job.state) ? [
       { id: "background", label: t("Continue in background"), detail: t("Activities keeps its bar"), run: onClose },
-      { id: "cancel", label: t("Cancel"), run: () => void core("sources_cancel", { id }).catch(() => {}) },
+      { id: "cancel", label: t("Cancel"), run: () => void core("sources_cancel", { id }).catch(quiet("sources", "a download from My sources wasn't cancelled")) },
     ] : []), // Aster draws no Close control: B closes the finished download, as everywhere else
   ];
   return <SettingsPopup label={entry.name} heading={entry.name} rows={rows} listKey={id ? "job" : "start"}
@@ -303,7 +304,7 @@ export async function startSourceDownload(entry: SourceEntry, romm: boolean): Pr
   if (!tracked.has(answer.id)) tracked.set(answer.id, trackActivityTransfer({
     id: `core:sources:${answer.id}`, kind: "install", state: "queued", title: entry.name, icon: "install-start",
     secondary: t("Waiting to download…"), open: () => useStore.setState({ overlay: null }),
-    action: { kind: "cancel", run: () => void core("sources_cancel", { id: answer.id }).catch(() => {}) },
+    action: { kind: "cancel", run: () => void core("sources_cancel", { id: answer.id }).catch(quiet("sources", "a download from My sources wasn't cancelled")) },
   }));
   pollJobs();
   return answer.id;
@@ -340,7 +341,7 @@ async function settle(job: Job) {
   row?.update({ state: "processing", secondary: t("Adding to your library…") });
   const added = await scanConsoleQuietly(job.console).catch(() => 0);
   done();
-  void core("sources_clear_finished").catch(() => {});
+  void core("sources_clear_finished").catch(quiet("sources", "My sources' finished downloads weren't cleared"));
   log(`${job.id}: placed, ${added} added by the scan${job.romm ? `, RomM ${job.romm}` : ""}`);
   if (job.romm === "failed") toast(t("{name} is in your library, but RomM didn't take it", { name: job.name }), "warn");
   else toast(added ? t("{name} is ready to play", { name: job.name }) : t("{name} is in place. If it doesn't show, check Settings › Emulation", { name: job.name }), added ? "good" : "warn");

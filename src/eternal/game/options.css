@@ -15,7 +15,7 @@
 }
 /* The page dims as the sheet comes in (the sheet's own slide is in GameQuickMenu.tsx). */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not(.core-aster-mode) .game-menu-overlay[data-core-sheet] { animation: core-sheet-dim .3s cubic-bezier(.16, 1, .3, 1) both; }
+  :root:not(.core-aster-mode) .game-menu-overlay[data-core-sheet] { animation: core-sheet-dim var(--core-dur-3) var(--core-ease-out) both; }
 }
 @keyframes core-sheet-dim { from { background-color: rgb(0 0 0 / 0); } }
 .game-menu-overlay[data-core-sheet] .game-menu-popover {

@@ -42,26 +42,40 @@ import { t } from "../../i18n";
 import { gamesRunning, toast, useStore } from "../../store";
 import { controlCenterChild } from "../../controlCenterWindow";
 import { pipDockSlot } from "../controlCenter/pipDock"; // build/2.1-cc's registry: the Player card's slot in any window
+import { requestWidgetFocus } from "../controlCenter/focusRequest"; // 3.0.0 (Q1)
 import { core } from "../coreApi";
 import { setVideoAudible } from "../music/queueHold";
 import { reducedMotion } from "../motion/common";
 import { pipUpNext, waitForNextInPip } from "../streams/pipNext";
 import { setPipChordHandler } from "./inputHooks";
-import { eternalSettings } from "../settings";
+import { carriableSubtitle, carrySubtitles } from "./pipTracks"; // 2.5.0
+import { eternalSettings, setEternal } from "../settings";
+import { useCoreHold } from "../shell/hold";
+import { avoidBox, cornerFor, type Box, type Context } from "./pipPlace"; // Core 2.4.0
 import { PipSeriesCopy, PIP_START_GRACE_MS, type PipEpisodeSource } from "./pipSeries";
 import type { PipCorner, PipSize, PipState } from "./pip";
-import { BIG_IDLE_MS, BIG_ROW, bigMayFade, bigRowEnabled, pressActsWhileFaded, settleBigFocus, stepBigFocus, type BigButton, type BigRowState } from "./pipBigRow";
+import { BIG_IDLE_MS, BIG_ROW, bigMayFade, bigRowEnabled, pressActsWhileFaded, settleBigFocus, stepBigFocus, XBOX_BIG_LABELS, type BigButton, type BigPadLabels, type BigRowState } from "./pipBigRow";
 import { CONFIRM_MS } from "../controls/map";
+import { COUNTDOWN_SECONDS, PRESS_COUNTDOWN_SECONDS, nextUpPlan } from "../streams/nextUpRules"; // 2.4.0; 2.5.0 the pressed countdown
+import { autoplayFor } from "../streams/showPrefs"; // 2.4.0
 import "./media.css"; // 2.0.0: the Player card's slot (.core-pip-dock) lives in the main window
 
 export type { PipCorner, PipSize } from "./pip";
+import { reportProblem } from "../notices/problem";
 /** 2.2.0: subtitles that go along with the video (add-on subtitles Streaming had added), and the tracks chosen there. */
-export type PipSubtitle = { url: string; lang?: string; title?: string };
+export type PipSubtitle = { url: string; lang?: string; title?: string;
+  /** 3.0.0 (B7): the subtitle's own WebVTT text, when Streaming's web player made it in the page (a blob: address that
+   *  only lives there); the window turns it back into a track of its own. */
+  vtt?: string };
 export type PipWish = { sub?: { lang?: string; title?: string } | null; audio?: { lang?: string; title?: string } };
 export type PipSource =
   | { kind: "html"; url: string; at: number; title: string; subtitles?: PipSubtitle[]; wish?: PipWish }
-  | { kind: "mpv"; url: string; at: number; title: string; subtitles?: PipSubtitle[]; wish?: PipWish };
+  | { kind: "mpv"; url: string; at: number; title: string; subtitles?: PipSubtitle[]; wish?: PipWish }
+  /** 3.0.0 (L10): the window up at once with the picture's art while its address is still being looked up (fillPip). */
+  | { kind: "waiting"; at: number; title: string; art?: string | null; subtitles?: undefined; wish?: undefined };
 type Report = { position: number; duration: number; playing: boolean; ended?: boolean; volume?: number;
+  /** 2.4.0: where the file's marked credits begin, when it marks them. */
+  credits?: number;
   /** 2.2.0: the address the window plays now, and the values of its subtitle and audio buttons. */
   url?: string; tracks?: { subtitles?: string | null; audio?: string }; wish?: PipWish;
   /** 2.3.0: how many audio tracks it has (the big view's Audio button needs two). */
@@ -87,12 +101,58 @@ type Active = {
   own?: PipSeriesCopy;
 };
 let active: Active | null = null;
+/** 2.4.0: the corner before 2.4.0, from the page's own storage; only read as the starting point of both contexts. */
+const legacyCorner: unknown = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}").corner; } catch { return undefined; } })();
 let place: { corner: PipCorner; size: PipSize } = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return { corner: CORNERS.includes(saved.corner) ? saved.corner : "bottom-right", size: SIZES.includes(saved.size) ? saved.size : "medium" };
   } catch { return { corner: "bottom-right", size: "medium" }; }
 })();
+
+// ---- 2.4.0 (2.3.0 tour, PiP): a corner for Home and one in game, in the settings file; never over hints or a panel ----
+
+/** "game" while a game's window is in front of Core (shell/hold.ts), "home" otherwise. */
+const pipContext = (): Context => useCoreHold.getState().game ? "game" : "home";
+/** The corner this context keeps (eternal.pipCorners), read again whenever the context or the settings change. */
+function syncCorner(why: string) {
+  const context = pipContext();
+  const corner = cornerFor(context, eternalSettings().pipCorners, legacyCorner);
+  const changed = corner !== place.corner;
+  if (!changed) return;
+  place = { ...place, corner };
+  if (active) {
+    api.log("info", `Core pip: to the ${corner} corner (${why})`);
+    if (!big) void settle(GLIDE_MS);
+    publish();
+  }
+}
+let placeWatching = false;
+function watchPlace() {
+  if (placeWatching) return;
+  placeWatching = true;
+  syncCorner("start");
+  useCoreHold.subscribe((state, previous) => { if (!!state.game !== !!previous.game) syncCorner(state.game ? "a game is in front" : "Core is in front"); });
+  useStore.subscribe((state, previous) => {
+    if (state.settings?.aster?.eternal?.pipCorners !== previous.settings?.aster?.eternal?.pipCorners) syncCorner("its corner changed");
+  });
+  // Over Core's page it keeps clear of the hint bar and any open panel (an Options sheet, or anything marked
+  // data-core-pip-avoid), looked at a few times a second while it's open.
+  window.setInterval(() => {
+    if (!active || big || document.hidden || pipContext() !== "home") { if (stages.avoid) setPipStage("avoid", null); return; }
+    const visible = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
+    const obstacles: Box[] = [];
+    for (const element of document.querySelectorAll(".core-sheet, .core-options-sheet, [data-core-pip-avoid]")) {
+      const rect = visible(element);
+      if (rect) obstacles.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+    }
+    const bar = document.querySelector(".hintbar");
+    const barRect = bar ? visible(bar) : null;
+    const hint = barRect && getComputedStyle(bar!).visibility !== "hidden" ? { left: 0, top: barRect.top, width: window.innerWidth, height: barRect.height } : null;
+    const box = avoidBox(place.corner, place.size, active.aspect, { width: window.innerWidth, height: window.innerHeight }, obstacles, hint);
+    setPipStage("avoid", box, GLIDE_MS);
+  }, 400);
+}
 let busy = false;
 /** 2.1.0: the big view is up. */
 let big = false;
@@ -104,7 +164,7 @@ function publish() {
         // build/2.1-cc's Player card reads the detail line as `source`, and offers Next while a series has one.
         source: active.detail, ...upNextState(),
         // 2.2.0: what the Player's Subtitles and Audio buttons show (undefined: nothing to switch, null: subtitles off).
-        subtitles: active.report.tracks?.subtitles, audio: active.report.tracks?.audio }
+        subtitles: active.report.tracks?.subtitles, audio: active.report.tracks?.audio, overVideo: overVideo || undefined }
     : { active: false };
   window.dispatchEvent(new CustomEvent("core:pip-state", { detail }));
 }
@@ -132,7 +192,7 @@ export function cleanVideoTitle(raw: string, show?: string): string {
 }
 
 function detailFor(source: PipSource, fromStreaming: boolean): string | undefined {
-  const found = QUALITY.exec(source.url)?.[1] ?? QUALITY.exec(source.title)?.[1];
+  const found = QUALITY.exec("url" in source ? source.url : "")?.[1] ?? QUALITY.exec(source.title)?.[1];
   const quality = found ? (/^4k$/i.test(found) ? "4K" : found.toLowerCase()) : "";
   const parts = [fromStreaming ? "Stremio" : "", quality].filter(Boolean);
   return parts.length ? parts.join(" · ") : undefined;
@@ -156,31 +216,52 @@ async function playingMpv(): Promise<PipSource | null> {
 }
 
 type MpvTrackNode = { type?: string; lang?: string; title?: string; selected?: boolean; external?: boolean; "external-filename"?: string };
-const httpsOnly = (url: string | undefined) => { try { return !!url && new URL(url).protocol === "https:"; } catch { return false; } };
 
-/** 2.2.0: the add-on subtitles Streaming's player added, and the subtitle and audio track chosen there. */
+/** 2.2.0: the add-on subtitles Streaming's player added, and the subtitle and audio track chosen there. 2.5.0 (his 2.4.0
+ *  tour, "PIP subtitles don't work"): every one it had goes along, the local streaming server's plain address included
+ *  (pipTracks.ts carrySubtitles); 2.4.0 kept secure addresses only, so the first episode lost its add-on subtitles. */
 async function mpvTracks(): Promise<{ subtitles?: PipSubtitle[]; wish?: PipWish }> {
   try {
     const libmpv = await import("tauri-plugin-libmpv-api");
     const list = await libmpv.getProperty<unknown>("track-list", "node");
     if (!Array.isArray(list)) return {};
     const tracks = list as MpvTrackNode[];
-    const subtitles = tracks.filter((track) => track.type === "sub" && track.external && httpsOnly(track["external-filename"]))
-      .map((track) => ({ url: track["external-filename"]!, lang: track.lang, title: track.title }));
+    const carried = carrySubtitles(tracks);
     const sub = tracks.find((track) => track.type === "sub" && track.selected);
+    // 3.0.0 (B7, his 2.5.0 log had no such line): the hand-over is always logged, 0 of 0 included.
+    api.log("info", `[core:pip] subtitles carried ${carried.kept.length} of ${carried.total} from Streaming's mpv${carried.dropped.length ? ` (dropped: ${carried.dropped.join(", ")})` : ""}; `
+      + `${sub ? `showing ${sub.external ? "an add-on" : "a built-in"} track${sub.lang ? ` (${sub.lang})` : ""}` : "subtitles off there"}`);
     const audio = tracks.find((track) => track.type === "audio" && track.selected);
     const hasSubs = tracks.some((track) => track.type === "sub");
-    return { subtitles, wish: { sub: sub ? { lang: sub.lang, title: sub.title } : hasSubs ? null : undefined,
+    return { subtitles: carried.kept, wish: { sub: sub ? { lang: sub.lang, title: sub.title } : hasSubs ? null : undefined,
       audio: audio ? { lang: audio.lang, title: audio.title } : undefined } };
-  } catch { return {}; }
+  } catch (error) {
+    api.log("warn", `[core:pip] subtitles not carried: Streaming's mpv tracks couldn't be read (${String(error).slice(0, 120)})`);
+    return {};
+  }
 }
 
-/** 2.2.0: a web video's own subtitle tracks (<track> elements) and the one showing. */
-function htmlTracks(element: HTMLVideoElement): { subtitles?: PipSubtitle[]; wish?: PipWish } {
-  const subtitles = [...element.querySelectorAll("track")].filter((track) => httpsOnly(track.src) && /^(subtitles|captions)$/.test(track.kind || "subtitles"))
-    .map((track) => ({ url: track.src, lang: track.srclang || undefined, title: track.label || undefined }));
+/** 2.2.0: a web video's own subtitle tracks (<track> elements) and the one showing. 3.0.0 (B7): Streaming's web player
+ *  makes its add-on subtitle in the page as a blob: address and keeps the track "hidden" (its own captions layer draws
+ *  the lines), so 2.5.0 carried nothing and turned subtitles off in the window. Now the text itself goes along, and the
+ *  track marked as the external subtitle counts as the one chosen. */
+async function htmlTracks(element: HTMLVideoElement): Promise<{ subtitles?: PipSubtitle[]; wish?: PipWish }> {
+  const nodes = [...element.querySelectorAll("track")].filter((track) => /^(subtitles|captions)$/.test(track.kind || "subtitles"));
+  const subtitles: PipSubtitle[] = [];
+  for (const track of nodes) {
+    const base = { lang: track.srclang || undefined, title: track.label || undefined };
+    if (carriableSubtitle(track.src)) { subtitles.push({ url: track.src, ...base }); continue; }
+    if (!/^(blob|data):/i.test(track.src)) continue;
+    const vtt = await fetch(track.src).then((answer) => answer.ok ? answer.text() : "", () => "").catch(() => "");
+    if (vtt.trim()) subtitles.push({ url: `vtt:${subtitles.length}`, vtt, ...base });
+  }
   const showing = [...element.textTracks].find((track) => track.mode === "showing");
-  return { subtitles, wish: { sub: showing ? { lang: showing.language || undefined, title: showing.label || undefined } : subtitles.length ? null : undefined } };
+  const chosen = element.querySelector<HTMLTrackElement>("track[data-external-subtitle]");
+  const sub = showing ? { lang: showing.language || undefined, title: showing.label || undefined }
+    : chosen ? { lang: chosen.srclang || undefined, title: chosen.label || undefined } : subtitles.length ? null : undefined;
+  api.log("info", `[core:pip] subtitles carried ${subtitles.length} of ${nodes.length} from Streaming's web player`
+    + `${subtitles.some((entry) => entry.vtt) ? " (as text)" : ""}; ${sub ? `showing${sub.lang ? ` (${sub.lang})` : ""}` : "subtitles off there"}`);
+  return { subtitles, wish: { sub } };
 }
 
 async function pauseMusic(): Promise<(() => void) | undefined> {
@@ -208,16 +289,31 @@ const accent = () => getComputedStyle(document.documentElement).getPropertyValue
 export async function togglePip() {
   if (!isTauri || busy) return;
   if (active) return setBig(!big);
+  await openFromPlaying("chord");
+}
+
+/** 3.0.0 (B7, his 2.5.0 tour: "PIP opens home then core, it can just go straight to core"; Q1: "put in player widget").
+ *  Where the window first appears:
+ *  - "chord": View + Menu. From Streaming's player with no game running, Streaming's own listener (pipHome.ts) opens
+ *    Home and the Control Center on the Player card the moment the state says active, so the window waits for the
+ *    card's slot and is made right on it (no corner first, no wait-and-glide). Elsewhere: its corner, as before.
+ *  - "over-video": Core is opening over a playing full-screen video (the controls worker's "core:open-over-video"). The
+ *    window is made over the whole screen, where the video was, and glides into the Player card as the Control Center
+ *    comes in; it keeps playing with its sound and subtitles. `onCard` false: Core opened Orbit or Activities over it (L3,
+ *    R3), not the Control Center, so the video keeps playing in its corner instead and comes back when they close. */
+async function openFromPlaying(how: "chord" | "over-video", onCard = true): Promise<boolean> {
   busy = true;
+  const pressed = performance.now();
   try {
     const element = playingVideo();
     const raw: PipSource | null = element
-      ? { kind: "html", url: element.currentSrc, at: element.currentTime, title: element.dataset.corePipTitle || document.title || t("Video"), ...htmlTracks(element) }
+      ? { kind: "html", url: element.currentSrc, at: element.currentTime, title: element.dataset.corePipTitle || document.title || t("Video"), ...await htmlTracks(element) }
       : await playingMpv();
-    if (!raw) { toast(t("Nothing's playing to tuck into a corner.")); return; }
+    if (!raw) { if (how === "chord") toast(t("Nothing's playing to tuck into a corner.")); return false; }
     // A series playing in Streaming (its mpv, or its web player's own video) can carry on into the next episode.
     const next = pipUpNext();
-    const series = !!next && (raw.kind === "mpv" || !!element?.classList.contains("aster-native-video"));
+    const fromStreaming = raw.kind === "mpv" || !!element?.classList.contains("aster-native-video");
+    const series = !!next && fromStreaming;
     const source: PipSource = { ...raw, title: element?.dataset.corePipTitle || cleanVideoTitle(raw.title, series ? next?.show : undefined) };
     const origin: Origin = element ? { kind: "html", element } : { kind: "mpv" };
     if (element) element.pause();
@@ -230,26 +326,163 @@ export async function togglePip() {
     active.resumeMusic = await pauseMusic();
     stages = {};
     big = false;
+    watchPlace(); // 2.4.0
+    syncCorner("opening");
+    const store = useStore.getState();
+    const noGame = !gamesRunning(store).length;
+    // The Control Center is (about to be) open on the Player card: straight onto it.
+    const toCard = noGame && (how === "over-video" ? onCard : store.view === "streaming" && fromStreaming);
+    if (how === "over-video") {
+      overVideo = onCard ? "card" : "corner";
+      if (onCard) {
+        requestWidgetFocus("music");
+        if (useStore.getState().overlay !== "menu") useStore.setState({ overlay: "menu" });
+      }
+    }
+    // Nothing else places the window while it waits for the card (its corner, or a free place on Core's page).
+    holdPlace = toCard;
+    // The state first: Streaming's listener opens Home and the Control Center in this same step (pipHome.ts).
+    publish();
+    setVideoAudible(true);
+    duck();
+    const full = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    if (how === "over-video" && toCard && !reducedMotion()) await core("pip_dock", { label: "main", rect: rectOf(full), view: viewOf(), ms: 0, open: true });
+    const slot = toCard ? await waitForDockSlot(how === "over-video" ? 1200 : 900) : null;
+    holdPlace = false;
+    if (slot) {
+      stages.dock = { label: slot.label, box: slot.box, view: slot.view };
+      const glide = how === "over-video" && !reducedMotion() ? CARD_GLIDE_MS : 0;
+      await core("pip_dock", { label: slot.label, rect: rectOf(slot.box), view: slot.view, ms: glide, open: true });
+      api.log("info", `[core:pip] ${how === "over-video" ? "from full screen into" : "opened straight on"} the Player card `
+        + `${Math.round(performance.now() - pressed)} ms after the press${glide ? `, gliding ${glide} ms` : ""}`);
+    } else {
+      if (toCard) api.log("warn", "[core:pip] the Player card's slot didn't show in time; opening in its corner");
+      await core("pip_place", place);
+    }
+    // The game the player was in goes back in front; the video stays above it.
+    const running = gamesRunning(useStore.getState())[0];
+    if (running) void api.switchToGame(running.id).catch(() => {});
+    return true;
+  } catch (error) {
+    active = null;
+    overVideo = false;
+    holdPlace = false;
+    publish();
+    reportProblem({ area: "pip", what: t("Picture in picture didn't open"), why: t("The video's window didn't take its place in the corner"),
+      error: `(${how}) ${String(error)}` });
+    return false;
+  } finally { busy = false; }
+}
+
+/** 3.0.0 (Q1): Core was opened over this video while it played full screen: "card" when that was the Control Center (the
+ *  video is on its Player card), "corner" when it was Orbit or Activities (the video plays in its corner meanwhile). */
+let overVideo: "card" | "corner" | false = false;
+/** 3.0.0 (Q1): while the window grows back to full screen, nothing moves it elsewhere. */
+let holdPlace = false;
+/** How long the video takes to glide from full screen into the Player card (the motion token --core-dur-4 is 600 ms; the
+ *  Control Center's own slide-in is shorter, so the glide lands just after the card settles). */
+const CARD_GLIDE_MS = 420;
+const GROW_MS = 320;
+const rectOf = (box: PipBox) => ({ x: box.left, y: box.top, width: box.width, height: box.height });
+const viewOf = (win: Window = window) => ({ width: win.innerWidth, height: win.innerHeight });
+
+/** The Player card's slot once it's on screen and has stopped moving (two looks a frame apart agree), up to `ms`. */
+async function waitForDockSlot(ms: number): Promise<{ box: PipBox; label: Label; view: { width: number; height: number } } | null> {
+  const until = performance.now() + ms;
+  let last: PipBox | null = null;
+  while (performance.now() < until) {
+    await new Promise((resolve) => window.setTimeout(resolve, 34));
+    const found = findDock();
+    const rect = found?.slot.getBoundingClientRect();
+    if (!found || !rect || rect.width < 40 || rect.height < 24) { last = null; continue; }
+    const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    if (last && near(last, box)) return { box, label: found.label, view: viewOf(found.win) };
+    last = box;
+  }
+  return null;
+}
+
+/** 3.0.0 (Q1): the controls worker fires these around Core's screens opening and closing over a playing video. */
+function watchOverVideo() {
+  window.addEventListener("core:open-over-video", (event) => {
+    if (busy) return;
+    // overVideo.ts names what opened: "Home" for the Control Center, "L3 → Orbit", "R3 → Activities" and so on.
+    const what = String((event as CustomEvent<{ what?: string } | undefined>).detail?.what ?? "Home");
+    const onCard = what === "Home";
+    if (active) {
+      // Already in picture in picture (in its corner): it goes onto the card like any open of the Control Center.
+      api.log("info", "[core:pip] Core opened over the video in picture in picture; it sits on the Player card");
+      return;
+    }
+    api.log("info", `[core:pip] Core opened over a playing video (${what}): ${onCard ? "into the Player card" : "into its corner while that's open"}`);
+    void openFromPlaying("over-video", onCard);
+  });
+  window.addEventListener("core:close-over-video", () => {
+    if (!overVideo || !active) return;
+    api.log("info", "[core:pip] Core closed over the video: back to full screen");
+    void backToFullScreen();
+  });
+  // B on the Control Center (the way the board closes Core): the video grows back, even if the close event is late.
+  useStore.subscribe((state, previous) => {
+    if (overVideo !== "card" || !active || busy) return;
+    if (previous.overlay === "menu" && state.overlay === null && !gamesRunning(state).length) {
+      api.log("info", "[core:pip] the Control Center closed over the video: back to full screen");
+      void backToFullScreen();
+    }
+  });
+}
+
+/** 2.5.0: when the big view last opened; an overlay change this soon after is ignored. */
+let bigAt = -Infinity;
+const BIG_KEEP_MS = 600;
+
+/** 2.5.0 (2.4.0 tour, Music › Podcasts: "watch should just open it in PIP"): a video Core found itself (not one already
+ *  playing on a page) opens straight into the corner, with the music paused, as an episode picture in picture started
+ *  itself ("own": the big view stands in for full screen). `from` names where it came from, for the log. */
+export async function openInPip(source: PipSource, from: string, detail?: string): Promise<boolean> {
+  if (!isTauri || busy) return false;
+  if (active) await closePip();
+  busy = true;
+  try {
+    active = { source, origin: { kind: "own" }, report: { position: source.at, duration: 0, playing: true }, series: false, detail };
+    resetNext();
+    active.resumeMusic = await pauseMusic();
+    stages = {};
+    big = false;
+    watchPlace();
+    syncCorner("opening");
     await core("pip_place", place);
     setVideoAudible(true);
     duck();
     publish();
-    // The game the player was in goes back in front; the video stays above it.
-    const running = gamesRunning(useStore.getState())[0];
-    if (running) void api.switchToGame(running.id).catch(() => {});
+    api.log("info", `[core] pip: opened from ${from}`);
+    return true;
   } catch (error) {
     active = null;
-    toast(t("Picture in picture didn't open."), "warn");
-    console.warn("[core] pip", error);
+    reportProblem({ area: "pip", what: t("Picture in picture didn't open"), why: t("The video's window didn't take its place in the corner"),
+      action: { label: t("Try again"), run: () => openInPip(source, from, detail) }, error });
+    return false;
   } finally { busy = false; }
+}
+
+/** 3.0.0 (L10): the video for a window opened "waiting" (openInPip with its art): it takes the window's place there, from
+ *  `source.at`. "gone": the window was closed (or another video took it) before the address came, so nothing is opened. */
+export function fillPip(source: Exclude<PipSource, { kind: "waiting" }>): "filled" | "gone" {
+  if (!active || active.source.kind !== "waiting" || active.source.title !== source.title) return "gone";
+  active.source = source;
+  active.report = { ...active.report, position: source.at, duration: 0, playing: true };
+  void emitToPip("core-pip-command", { cmd: "swap", source }).catch(() => {});
+  publish();
+  return "filled";
 }
 
 /** 2.1.0 (T20Pip): grow to about 85% of the screen with its controls, or shrink back where it belongs. */
 export async function setBig(on: boolean) {
   if (!active || big === on) return;
   big = on;
+  if (on) bigAt = performance.now();
   const ms = reducedMotion() ? 0 : 280;
-  void emitToPip("core-pip-command", { cmd: "big", on, accent: accent(), corner: place.corner }).catch(() => {});
+  void emitToPip("core-pip-command", { cmd: "big", on, accent: accent(), corner: place.corner, pad: padLabels }).catch(() => {});
   // 2.3.0: the row's focus starts on Pause; the controls fade after 10 s.
   bigHolding = false; bWoke = false;
   if (on) { bigFocus = "play"; sendFocus(); wakeBig(); } else { window.clearTimeout(idleTimer); bigFaded = false; }
@@ -264,6 +497,15 @@ export async function setBig(on: boolean) {
   publish();
 }
 export const pipBig = () => big;
+
+/** Core 3.0.0 (2.5.0 tour P1): the big view's hint line names the buttons of the pad in his hands. PipBigInput.tsx (in the
+ *  main window, which hears the pad) hands them over; the window gets them with "big", and again if he picks up another pad. */
+let padLabels: BigPadLabels = XBOX_BIG_LABELS;
+export function setPipPadLabels(labels: BigPadLabels) {
+  if (labels.a === padLabels.a && labels.b === padLabels.b && labels.lb === padLabels.lb && labels.rb === padLabels.rb) return;
+  padLabels = labels;
+  if (active && big) void emitToPip("core-pip-command", { cmd: "pad", pad: labels }).catch(() => {});
+}
 
 /** The last word from the window before it goes: where the video got to. */
 async function finalReport(): Promise<Report | null> {
@@ -281,6 +523,7 @@ async function finalReport(): Promise<Report | null> {
 
 function ended() {
   active = null;
+  overVideo = false;
   stages = {};
   big = false;
   pictureWait?.done(false);
@@ -296,9 +539,22 @@ export async function backToFullScreen() {
   if (active.origin.kind === "own") { api.log("info", "Core pip: this episode plays only here; the big view instead of full screen"); return void setBig(true); }
   busy = true;
   const was = active;
+  const wasOverVideo = overVideo;
   try {
+    // 3.0.0 (Q1): A on the Player card puts the video back full screen; the Control Center opened over it closes with it,
+    // or it would sit unseen under the full-screen player, holding the buttons.
+    if (wasOverVideo && useStore.getState().overlay === "menu") useStore.setState({ overlay: null });
+    // 3.0.0 (Q1): over Core with no game in front, the window grows back over the whole screen before the full-screen
+    // player takes over again (A on the Player card, or closing Core when it was opened over the video).
+    if (!reducedMotion() && pipContext() === "home" && !document.hidden) {
+      holdPlace = true;
+      await core("pip_dock", { label: "main", rect: rectOf({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }), view: viewOf(), ms: GROW_MS }).catch(() => {});
+      await new Promise((resolve) => window.setTimeout(resolve, GROW_MS + 20));
+      api.log("info", `[core:pip] grew back to full screen (${was.origin.kind})`);
+    }
     const report = (await finalReport()) ?? was.report;
     ended();
+    holdPlace = false;
     await core("pip_close", { front: true });
     if (was.origin.kind === "html") {
       const element = was.origin.element;
@@ -308,7 +564,7 @@ export async function backToFullScreen() {
       await mpv.command("seek", [report.position, "absolute"]).catch(() => {});
       if (!report.ended) await mpv.setProperty("pause", false).catch(() => {});
     }
-  } finally { busy = false; publish(); }
+  } finally { busy = false; holdPlace = false; publish(); }
 }
 
 /** Hold B on the Player card (or in the big view): the video stops where it got to and the music carries on. */
@@ -329,7 +585,13 @@ export async function closePip() {
 
 async function move(change: Partial<typeof place>) {
   place = { ...place, ...change };
-  try { localStorage.setItem(KEY, JSON.stringify(place)); } catch { /* kept for this session */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ size: place.size })); } catch { /* kept for this session */ }
+  // 2.4.0: the corner goes to the settings file, kept for the context it was chosen in.
+  if (change.corner) {
+    const context = pipContext();
+    void setEternal({ pipCorners: { ...(eternalSettings().pipCorners ?? {}), [context]: change.corner } });
+    api.log("info", `Core pip: ${change.corner} kept for ${context === "game" ? "games" : "Home"}`);
+  }
   if (!big) await settle(GLIDE_MS);
   publish();
 }
@@ -341,20 +603,20 @@ type Label = "main" | "control-center";
 type Stage = { label: Label; box: PipBox; view: { width: number; height: number } };
 /** The places that take it from its corner for a while; Warp wins over the Player card, the big view over both, and
  *  2.2.0's sleep (the middle under the keyhole) over all of them. */
-let stages: { warp?: Stage; dock?: Stage; sleep?: Stage } = {};
+let stages: { warp?: Stage; dock?: Stage; sleep?: Stage; avoid?: Stage } = {};
 
 /** Moves the window to where it belongs now, over `ms` (none with Reduce Motion). */
 async function settle(ms: number) {
-  if (!active) return;
+  if (!active || holdPlace) return;
   const glide = reducedMotion() ? 0 : ms;
   if (big) { await core("pip_big", { on: true, aspect: active.aspect, ms: glide }).catch(() => {}); return; }
-  const target = stages.sleep ?? stages.warp ?? stages.dock;
+  const target = stages.sleep ?? stages.warp ?? stages.dock ?? stages.avoid; // 2.4.0: avoid, the free place over Core's page
   // 2.2.0: Rust hears with each move whether Warp's middle holds the video (a launch is on: it never gives up the top).
   const warp = !!stages.warp && !stages.sleep;
   if (target) {
     const { label, box, view } = target;
     await core("pip_dock", { label, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, view, ms: glide, warp })
-      .catch((error) => dockFailed(`${warp ? "Warp's middle" : "the Player card"} (${label}): ${String(error)}`));
+      .catch((error) => dockFailed(`${warp ? "Warp's middle" : target === stages.avoid ? "a free place on Core's page" : "the Player card"} (${label}): ${String(error)}`));
   } else await core("pip_place", { ...place, aspect: active.aspect, glide, warp }).catch(() => {});
 }
 
@@ -371,7 +633,7 @@ const near = (a: PipBox, b: PipBox) => Math.abs(a.left - b.left) < 2 && Math.abs
 
 /** Warp's middle (warpPip.tsx) or the Player card's slot, as a box on a page (the main window unless `label` says), or
  *  null to give it back. */
-export function setPipStage(kind: "warp" | "dock" | "sleep", box: PipBox | null, ms = GLIDE_MS, label: Label = "main",
+export function setPipStage(kind: "warp" | "dock" | "sleep" | "avoid", box: PipBox | null, ms = GLIDE_MS, label: Label = "main",
   view = { width: window.innerWidth, height: window.innerHeight }) {
   const before = stages[kind];
   if (!box) { if (!before) return; delete stages[kind]; }
@@ -500,8 +762,12 @@ function watchDock() {
   };
   useStore.subscribe((state, previous) => {
     if (state.overlay === previous.overlay) return;
-    // The Control Center opened: the big view makes way for it.
-    if (state.overlay === "menu" && big) void setBig(false);
+    // The Control Center opened: the big view makes way for it. 2.5.0 (his 2.4.0 tour, "85% view opens big, then goes back
+    // small"): not in its first 600 ms, so a stray Start from the View + Menu chord can't undo the big view.
+    if (state.overlay === "menu" && big) {
+      if (performance.now() - bigAt < BIG_KEEP_MS) api.log("info", "Core pip: big view kept (overlay change ignored)");
+      else void setBig(false);
+    }
     follow();
     window.setTimeout(follow, 400);
     window.setTimeout(follow, 1200);
@@ -510,12 +776,13 @@ function watchDock() {
 
 // ---- The next episode, inside picture in picture (2.1.0) ----------------------------------------------------------------
 
-/** The card's countdown, and how near the end it comes up (as Streaming's own card). */
-const COUNTDOWN_S = 10;
-const LEAD_S = 30;
+/** The card's countdown, and how near the end it comes up (as Streaming's own card). 2.4.0: the next episode plays at the
+ *  file's real end, early only at marked credits (streams/nextUpRules.ts), as Streaming's card does. */
+const COUNTDOWN_S = COUNTDOWN_SECONDS;
 /** How long the next episode may take to start before picture in picture gives up on it. */
 const NEXT_WAIT_MS = 120_000;
-type NextCard = { phase: "idle" | "count" | "starting"; left: number; at: number; dismissed: boolean; timer?: number };
+/** 2.5.0: `pressed`, a press of Next started this countdown (5 s, on the wall clock); `tick` runs it. */
+type NextCard = { phase: "idle" | "count" | "starting"; left: number; at: number; dismissed: boolean; timer?: number; pressed?: boolean; tick?: number };
 let nextCard: NextCard = { phase: "idle", left: COUNTDOWN_S, at: 0, dismissed: false };
 
 /** What comes next: picture in picture's own copy of the series (2.2.0), or Streaming's word while its player is up. */
@@ -525,21 +792,77 @@ function currentUp(): Up | undefined {
   const own = active.own;
   if (own) {
     const mine = own.upNext();
-    return mine ? { show: own.show, ...mine, auto: eternalSettings().autoPlayNext, prepare: () => own.prepare() } : undefined;
+    return mine ? { show: own.show, ...mine, auto: autoplayFor(own.showId), prepare: () => own.prepare() } : undefined; // 2.4.0: the show's own Autoplay
   }
   const up = pipUpNext();
   return up ? { show: up.show, title: up.title, code: up.code, auto: up.auto, prepare: up.prepare } : undefined;
 }
 
-/** For the Player card: whether a next episode can follow, and what it is. */
-function upNextState(): { hasNext: boolean; upNext?: { title: string; detail?: string }[] } {
+/** For the Player card: whether a next episode can follow, and what follows. 2.5.0 (his 2.4.0 tour, "should show more than
+ *  just 1 up next"): the next five episodes from picture in picture's own copy of the series (code, title, picture),
+ *  else the one Streaming knows; `nextIn` while a countdown runs, so the Player's B cancels it first. */
+let upNextSaid = "";
+function upNextState(): { hasNext: boolean; upNext?: { id?: string; title: string; detail?: string; art?: string }[]; nextIn?: number } {
   const up = currentUp();
-  return up ? { hasNext: true, upNext: [{ title: up.title, detail: up.code || undefined }] } : { hasNext: false };
+  if (!up) return { hasNext: false };
+  type Row = { id?: string; title: string; art?: string };
+  const list: Row[] = active?.own?.upcoming(5).map((episode) => ({ id: episode.id, title: episode.code ? `${episode.code} · ${episode.title}` : episode.title,
+    art: episode.art })) ?? [{ title: up.code ? `${up.code} · ${up.title}` : up.title }];
+  const said = `${list.length}|${list[0]?.id ?? list[0]?.title}`;
+  if (said !== upNextSaid) { upNextSaid = said; api.log("info", `Core pip: up next list n=${list.length}`); }
+  return { hasNext: true, upNext: list, ...(nextCard.phase === "count" && nextCard.pressed ? { nextIn: Math.ceil(nextCard.left) } : {}) };
 }
 
 function resetNext() {
   if (nextCard.timer) window.clearTimeout(nextCard.timer);
+  if (nextCard.tick) window.clearInterval(nextCard.tick);
   nextCard = { phase: "idle", left: COUNTDOWN_S, at: 0, dismissed: false };
+}
+
+/** 2.5.0 (his 2.4.0 tour: "Next episode shortcut should play a 5 second countdown and not say it is finding the next
+ *  episode"): a press of Next counts down 5 s on the Next card ("S22 · E6 · Playing in 5 s") while the sources are looked
+ *  up, then plays it. Next again (A) plays it now; B cancels. */
+function startPressCountdown(where: string) {
+  const up = currentUp();
+  if (!active?.series || !up || nextCard.phase === "starting") return;
+  if (nextCard.phase === "count") { void playNextInPip(); return; }
+  resetNext();
+  const started = performance.now();
+  nextCard = { phase: "count", left: PRESS_COUNTDOWN_SECONDS, at: started, dismissed: false, pressed: true };
+  api.log("info", `Core pip: next by press, ${PRESS_COUNTDOWN_SECONDS} s countdown (${where})`);
+  const own = active.own;
+  if (own) {
+    void own.sources().then((list) => api.log("info", `Core pip: sources ready in ${Math.round(performance.now() - started)} ms (${list.length} to try)`),
+      () => api.log("warn", `Core pip: sources didn't come back after ${Math.round(performance.now() - started)} ms`));
+  } else up.prepare();
+  let shown = PRESS_COUNTDOWN_SECONDS;
+  nextCard.tick = window.setInterval(() => {
+    if (!active || nextCard.phase !== "count" || !nextCard.pressed) { window.clearInterval(nextCard.tick); return; }
+    nextCard.left = Math.max(0, PRESS_COUNTDOWN_SECONDS - (performance.now() - started) / 1000);
+    if (nextCard.left <= 0) { window.clearInterval(nextCard.tick); void playNextInPip(); return; }
+    const whole = Math.ceil(nextCard.left);
+    if (whole !== shown) { shown = whole; showNext(); publish(); }
+  }, 200);
+  showNext();
+  publish();
+}
+
+/** B while a pressed countdown runs: no next episode after all. Answers whether there was one to cancel. */
+function cancelPressCountdown(): boolean {
+  if (nextCard.phase !== "count" || !nextCard.pressed) return false;
+  api.log("info", "Core pip: next countdown cancelled");
+  resetNext();
+  showNext();
+  publish();
+  return true;
+}
+
+/** 2.5.0: View + R2 (Next track) while picture in picture holds a show starts the same countdown. Answers whether picture
+ *  in picture took the press (the shortcut then leaves the music alone). */
+export function pipTakesNextTrack(): boolean {
+  if (!active?.series || !currentUp()) return false;
+  startPressCountdown("Next track");
+  return true;
 }
 
 function showNext(failed = false) {
@@ -548,31 +871,38 @@ function showNext(failed = false) {
   // 2.3.0: in the big view the card brings the controls back and puts the focus on Next, so A plays it.
   if (big && shown && nextCard.phase === "count" && bigFocus !== "next") { bigFocus = settleBigFocus("next", rowState()); wakeBig(); }
   void emitToPip("core-pip-command", { cmd: "next", show: shown, title: up?.title ?? "", code: up?.code ?? "",
-    left: Math.max(0, Math.ceil(nextCard.left)), starting: nextCard.phase === "starting", failed, accent: accent() }).catch(() => {});
+    left: Math.max(0, Math.ceil(nextCard.left)), starting: nextCard.phase === "starting", failed, accent: accent(),
+    total: nextCard.pressed ? PRESS_COUNTDOWN_SECONDS : COUNTDOWN_S, pressed: !!nextCard.pressed }).catch(() => {});
 }
 
 /** Each report from the window: near the end of a series' episode the Next card comes up and counts down. Returns
  *  whether the next episode is on its way (the window then stays open at the end). */
 function followNext(report: Report) {
   if (!active?.series) return false;
+  // 2.5.0: a countdown he started with Next runs on its own clock; the episode's end doesn't touch it.
+  if (nextCard.pressed && nextCard.phase !== "idle") return true;
   const up = currentUp();
   if (!up?.auto || nextCard.dismissed) return false;
   if (nextCard.phase === "starting") return true;
-  const nearEnd = report.duration > LEAD_S * 4 && report.position >= report.duration - LEAD_S;
+  const plan = nextUpPlan({ elapsed: report.position, duration: report.duration, ended: !!report.ended, credits: report.credits });
   const now = performance.now();
   if (nextCard.phase === "idle") {
-    if (!nearEnd && !report.ended) return false;
-    nextCard = { ...nextCard, phase: "count", left: COUNTDOWN_S, at: now };
+    if (!plan.shown) return false;
+    nextCard = { ...nextCard, phase: "count", left: plan.left, at: now };
     up.prepare();
     showNext();
+    if (plan.play) void playNextInPip();
     return true;
   }
   // Seeking back out of the last stretch puts the card away.
-  if (!nearEnd && !report.ended) { resetNext(); showNext(); return false; }
-  if (report.playing || report.ended) nextCard.left -= (now - nextCard.at) / 1000;
+  if (!plan.shown) { resetNext(); showNext(); return false; }
+  // The player's own clock: a pause holds it.
+  nextCard.left = plan.left;
   nextCard.at = now;
-  if (nextCard.left <= 0) void playNextInPip();
-  else showNext();
+  if (plan.play) {
+    api.log("info", `[core:stremio] pip next episode: ${plan.early && !report.ended ? "credits" : "end of file"} at ${Math.round(report.position)} of ${Math.round(report.duration)} s`);
+    void playNextInPip();
+  } else showNext();
   return true;
 }
 
@@ -580,6 +910,7 @@ function followNext(report: Report) {
 async function playNextInPip() {
   const was = active;
   if (!was || nextCard.phase === "starting" || !currentUp()) return;
+  if (nextCard.tick) window.clearInterval(nextCard.tick);
   nextCard.phase = "starting";
   showNext();
   api.log("info", "Core pip: the next episode, in picture in picture");
@@ -597,9 +928,12 @@ async function playOwnNext(was: Active, own: PipSeriesCopy) {
   for (const [index, source] of sources.entries()) {
     api.log("info", `Core pip: next episode, source ${index + 1} of ${sources.length} (${source.stream.provider ?? "add-on"})`);
     const name = up ? (up.code ? `${own.show || up.title} · ${up.code.replace(" · ", " ")}` : up.title) : t("Next episode");
-    const next: PipSource = { kind: "mpv", url: source.url, at: 0, title: name,
-      subtitles: source.subtitles.filter((sub) => !!sub.url).map((sub) => ({ url: sub.url, lang: sub.lang })),
-      wish: was.report.wish ?? was.source.wish };
+    // 3.0.0 (B7): the next episode gets its own add-on subtitles, logged, and keeps the language he was watching with.
+    const subtitles = source.subtitles.filter((sub) => !!sub.url).map((sub) => ({ url: sub.url, lang: sub.lang }));
+    const wish = was.report.wish ?? was.source.wish;
+    api.log("info", `[core:pip] next episode subtitles: ${subtitles.length} of ${source.subtitles.length} from its add-ons`
+      + `${wish?.sub?.lang ? `, ${wish.sub.lang} wanted` : wish?.sub === null ? ", off" : ""}`);
+    const next: PipSource = { kind: "mpv", url: source.url, at: 0, title: name, subtitles, wish };
     was.source = next;
     was.origin = { kind: "own" };
     was.report = { position: 0, duration: 0, playing: true, volume: was.report.volume, wish: next.wish };
@@ -679,7 +1013,7 @@ async function takeOver(url: string, show: string, code: string, title: string, 
     ?? videos.find((video) => video.classList.contains("aster-native-video") && !video.paused) ?? null;
   let at = 0;
   let tracks: { subtitles?: PipSubtitle[]; wish?: PipWish } = {};
-  if (element) { at = element.currentTime; element.pause(); tracks = htmlTracks(element); }
+  if (element) { at = element.currentTime; element.pause(); tracks = await htmlTracks(element); }
   else {
     const mpv = await import("../../cinemaMpv").catch(() => null);
     at = Number(await mpv?.getText("time-pos").catch(() => null)) || 0;
@@ -718,7 +1052,7 @@ function volume(level: number) {
   void emitToPip("core-pip-command", { cmd: "volume", level: next }).catch(() => {});
 }
 
-function command(cmd: string, level?: number) {
+function command(cmd: string, level?: number, id?: string) {
   switch (cmd) {
     case "volume": if (typeof level === "number") volume(level); return;
     case "report": return publish();
@@ -730,8 +1064,18 @@ function command(cmd: string, level?: number) {
     case "close": return void closePip();
     case "full": return void backToFullScreen();
     case "big": return void setBig(!big);
-    // build/2.1-cc's Player extended view: Next plays the next episode of the series now.
-    case "next": if (active?.series && currentUp()) void playNextInPip(); return;
+    // build/2.1-cc's Player extended view. 2.5.0: Next starts the 5-second countdown; Next again (A) plays it now.
+    case "next": if (active?.series && currentUp()) startPressCountdown("Player"); return;
+    case "next-cancel": cancelPressCountdown(); return;
+    // 2.5.0: A on an Up next row: that episode, through the same countdown.
+    case "next-to": {
+      if (!id || !active?.own || nextCard.phase === "starting") return;
+      if (!active.own.chooseNext(id)) return;
+      resetNext();
+      publish();
+      startPressCountdown("Up next row");
+      return;
+    }
     // 2.2.0: the Player's Subtitles and Audio buttons move each to the next track.
     case "subtitles": return void emitToPip("core-pip-command", { cmd: "sub-next" }).catch(() => {});
     case "audio": return void emitToPip("core-pip-command", { cmd: "audio-next" }).catch(() => {});
@@ -798,7 +1142,7 @@ function pressBig(button: BigButton) {
     case "forward": return command("forward-10");
     case "subtitles": return command("subtitles");
     case "audio": return command("audio");
-    case "next": if (active?.series && currentUp()) void playNextInPip(); return;
+    case "next": if (active?.series && currentUp()) startPressCountdown("big view"); return; // 2.5.0: the countdown; again plays now
     case "corner":
       void move({ corner: CORNERS[(CORNERS.indexOf(place.corner) + 1) % CORNERS.length] });
       return void emitToPip("core-pip-command", { cmd: "corner", corner: place.corner }).catch(() => {});
@@ -838,6 +1182,7 @@ export function pipBigButton(button: string) {
     case "b":
       ring(false);
       if (bWoke) { bWoke = false; return; }
+      if (cancelPressCountdown()) return; // 2.5.0: B cancels a pressed countdown before it shrinks the video
       return void setBig(false);
     case "hold-b": ring(false); bWoke = false; return void closePip(); // meaning: closeThis
   }
@@ -847,11 +1192,12 @@ export function pipBigButton(button: string) {
 export function watchPip() {
   setPipChordHandler(() => void togglePip());
   window.addEventListener("core:pip-command", (event) => {
-    const detail = (event as CustomEvent<{ cmd?: string; level?: number }>).detail;
-    if (typeof detail?.cmd === "string") command(detail.cmd, detail.level);
+    const detail = (event as CustomEvent<{ cmd?: string; level?: number; id?: string }>).detail;
+    if (typeof detail?.cmd === "string") command(detail.cmd, detail.level, typeof detail.id === "string" ? detail.id : undefined);
   });
   if (!isTauri) return;
   watchDock();
+  watchOverVideo(); // 3.0.0 (Q1)
   // A game that starts while the video plays (behind Warp) gets its sound lowered too.
   useStore.subscribe((state, previous) => { if (active && state.running !== previous.running) duck(); });
   void import("@tauri-apps/api/event").then(({ listen }) => {
@@ -863,7 +1209,7 @@ export function watchPip() {
     void listen("core-pip-ready", () => {
       if (!active) return;
       void emitToPip("core-pip-source", active.source).catch(() => {});
-      if (big) void emitToPip("core-pip-command", { cmd: "big", on: true, accent: accent(), corner: place.corner }).catch(() => {});
+      if (big) void emitToPip("core-pip-command", { cmd: "big", on: true, accent: accent(), corner: place.corner, pad: padLabels }).catch(() => {});
     }, { target: "main" });
     // Its page found the picture's shape: the window takes it.
     void listen<{ aspect?: number; crop?: string }>("core-pip-shape", ({ payload }) => {

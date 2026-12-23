@@ -3,8 +3,9 @@
 import { useEffect } from "react";
 import { tabOrder } from "../../components/TopBar";
 import { requestControlCenterWindowClose } from "../../controlCenterWindow";
-import { isGame, openGameDetails, useStore } from "../../store";
-import { mostPlayedGenre, tonightPicks, type TonightReason } from "../../tonight";
+import { openGameDetails, useStore } from "../../store";
+import { mostPlayedGenre, type TonightReason } from "../../tonight";
+import { pickPool, todayPicks } from "./picks";
 import type { Game } from "../../types";
 import type { JarvisSituation } from "./lines";
 import { gameFacts, jarvisSpeak } from "./speak";
@@ -16,14 +17,21 @@ import { t } from "../../i18n";
 export const situationOf = (reason: TonightReason): JarvisSituation => reason;
 
 let opening = false;
-/** The line about the first of Aster's picks, for a widget shown before the Jarvis tab has spoken. */
-function openingLine(games: Game[]): string | null {
-  const now = Math.floor(Date.now() / 1000);
-  const pool = games.filter((game) => !game.hidden && isGame(game));
-  const genre = mostPlayedGenre(pool, now);
-  const top = tonightPicks(pool, now, Math.floor(Date.now() / 86_400_000) % 5, 1, new Set(), genre)[0];
+/** Core 2.4.0: the game the opening line is about, so the widget can offer "Play Hades II" under it (board T23Jarvis). */
+let openingPick: { line: string; id: string } | null = null;
+/** The line about the first of Aster's picks, for a widget shown before the Jarvis tab has spoken. Core 2.4.0: tools
+ *  (Lossless Scaling, Steam, launchers) are never picked, as in the tab, Surprise me, Something short and Finish one. */
+function openingLine(games: Game[]): { line: string; id: string } | null {
+  // Core 2.5.0: the same row as the Jarvis page (picks.ts), turned at his own midnight, so the two never disagree.
+  const top = todayPicks(games, 1)[0];
   if (!top) return null;
-  return jarvisSpeak(situationOf(top.reason), gameFacts(top.game, { genre: top.genre ?? genre?.label }));
+  const genre = mostPlayedGenre(pickPool(games), Math.floor(Date.now() / 1000));
+  return { line: jarvisSpeak(situationOf(top.reason), gameFacts(top.game, { genre: top.genre ?? genre?.label })), id: top.game.id };
+}
+
+/** The game the current line is about, when it's the opening pick's line (null once he's said something else). */
+export function jarvisLineGameId(line: string | null): string | null {
+  return line && openingPick?.line === line ? openingPick.id : null;
 }
 
 /** The current Jarvis line: what the Jarvis tab's bubble says (or said last); before the tab has spoken,
@@ -36,7 +44,8 @@ export function useJarvisLine(): string | null {
     const first = openingLine(games);
     if (!first) return;
     opening = true;
-    publishJarvisLine(first);
+    openingPick = first;
+    publishJarvisLine(first.line);
   }, [line, games]);
   return line;
 }

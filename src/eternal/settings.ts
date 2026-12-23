@@ -181,6 +181,75 @@ export interface EternalSettings {
    *  conversation's id), a server, a text or voice channel (with its server); each with the account it was pinned on.
    *  Ids and names only. */
   discordPins?: { kind: "friend" | "group" | "server" | "text" | "voice"; id: string; guild?: string; name: string; server?: string; avatar?: string; account?: string }[];
+  // Core 2.4.0: choices that lived only in the main window's page storage, which a Steam sign-out used to wipe
+  // (system/pageChoices.ts; the old page-storage value is copied in once).
+  /** First-run Setup is finished (store.ts setupDone(), setup/setupMark.ts). */
+  setupDone?: boolean;
+  /** Core Control: which traced body each pad is drawn with, by controller key (his red Wii Remote or the LEGO one). */
+  padArt?: Record<string, string>;
+  /** Activities: when each store update was first seen (update id → ms), and the time up to which notices are seen. */
+  activityUpdatesSeen?: Record<string, number>;
+  activityNoticesSeen?: number;
+  /** Search: the last few searches that led somewhere. */
+  recentSearches?: string[];
+  /** Core 2.4.0: the version (RomM file id) a RomM game's tile shows, by game (romm/versions.ts groupKey), where he chose one. */
+  rommVersions?: Record<string, number>;
+  /** Core 2.4.0: a show's or film's own choices from X's Options in Streaming (streams/showPrefs.ts), by its Stremio id:
+   *  autoplay of the next episode (unset: Settings' own), and a preferred add-on by name (unset: Preferred source's order). */
+  streamShows?: Record<string, { autoplay?: boolean; source?: string }>;
+
+  // Core 2.4.0 (build/2.4-blank, "Pages you left blank").
+  /** Home: the Continue watching row from Stremio under the shelf. */
+  homeContinue?: boolean;
+  /** Boot: a short sound in time with the keyhole's beam. Off by default. */
+  bootSound?: boolean;
+  /** Picture in picture's corner, kept apart for Home (Core in front) and over a game. Null: Core's choice. */
+  pipCorners?: { home?: "top-left" | "top-right" | "bottom-left" | "bottom-right"; game?: "top-left" | "top-right" | "bottom-left" | "bottom-right" } | null;
+  /** Core 2.4.0: the Music tab's source (music/source.ts), moved out of the window's own storage, which a sign-out could
+   *  clear (2.3.0 tour). null: not chosen yet (YouTube Music when it's signed in, else files). */
+  musicSource?: "local" | "youtubeMusic" | null;
+  /** Core 2.5.0: Settings › Audio › "Use the controller's mic when plugged in" (a USB DualSense's mic becomes the default
+   *  recording device while it's in; system/mic.ts, src-tauri/src/eternal/mic.rs). */
+  controllerMic?: boolean;
+  /** Core 2.5.0: how many rounds of new shortcut defaults (controls/map.ts SHORTCUT_DEFAULT_ROUNDS) his saved table has had
+   *  added, so one he takes off stays off. */
+  shortcutDefaults?: number;
+  /** Core 2.5.0, Core Control: the last few bindings chosen, newest first, for the picker's Recent group (with the game they
+   *  were chosen for, when there was one). */
+  controlRecent?: { value: string; game?: string | null }[];
+  /** Core 3.0.0: which controller a shared id is, as he answered "Which controller is this?" (and 8BitDo pads found by name,
+   *  by their ids), keyed as src-tauri/src/eternal/pads.rs `learned_key`. Rust reads it too. */
+  padIdentities?: Record<string, string>;
+  /** Core 3.0.0: his controller pictures (from the pack he picked) instead of the drawings. */
+  padPictures?: boolean;
+  /** Core 3.0.0: what each DualSense back button copies, as he set it on the controller (`pl`, `pr`, `k3`, `k4`). */
+  padBackLabels?: Record<string, string>;
+  /** Core 3.0.0: a Wii Remote in his hand gives a small buzz in Core's menus. */
+  wiimoteBuzz?: boolean;
+  /** Core 2.5.0: the Jarvis widget's Home page, at most six of the entities he labels "Core" in Home Assistant (ids), in his
+   *  order. Empty: the first six he labelled (jarvis/hubRules.ts widgetTiles). */
+  jarvisHomeTiles?: string[];
+  /** Core 2.5.0 (voice item 8): he pressed Not now on the one-time "Let Jarvis hear you" card, so it doesn't show again
+   *  (controls/VoicePanel.tsx). Settings › Audio › Core's own listening still offers the download. */
+  voiceCardLater?: boolean;
+  /** Core 3.0.0 (Tour25Apps, X › Move to section): apps he moved to another section by hand (app id → section). Unset: the
+   *  section Core picks from the app's name (apps/appsRules.ts sectionOf). */
+  appSections?: Record<string, string>;
+  /** Core 3.0.0: keep the last 30 seconds ready while a PC game plays, for Home + left stick up (ingame/clip.rs). Off by
+   *  default: it records all the time, so it has its own switch (Settings › Controllers › Capture). */
+  clipLast30?: boolean;
+  /** Core 3.0.0 (emulation item 6): the games whose hardcore achievements switch is on (game ids). Every other game plays
+   *  without hardcore, so loading a state and rewinding work (src-tauri/src/eternal/emu_launch.rs). */
+  hardcoreGames?: string[];
+  /** Core 3.0.0 (emulation item 9): Settings › Emulation › Console startup screens: PS2's BIOS screen, and GameCube's when
+   *  his own IPL.bin is in Dolphin's folder. Off: games start straight away. */
+  consoleIntros?: boolean;
+  /** Core 3.0.0 (emulation item 17): Settings › Emulation › Wii Remote in Wii games: a remote that's on through the DolphinBar
+   *  plays as a real Wii Remote (with its Nunchuk). Off: a controller always plays as the Wii Remote. */
+  wiiRealRemote?: boolean;
+  /** Core 3.0.0 (M3Jarvis): games whose held Select goes to the game (their Core Control page says so); Jarvis is Home + Select
+   *  there. Read by Rust (control/mod.rs) for the game in front. */
+  selectForGame?: string[];
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -280,6 +349,32 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   jarvisVoice: true,
   warpFadeMusic: true,
   discordPins: [],
+  setupDone: false,
+  padArt: {},
+  activityUpdatesSeen: {},
+  activityNoticesSeen: 0,
+  recentSearches: [],
+  rommVersions: {},
+  streamShows: {},
+  homeContinue: true,
+  bootSound: false,
+  pipCorners: null,
+  musicSource: null,
+  controllerMic: true,
+  shortcutDefaults: 0,
+  controlRecent: [],
+  padIdentities: {},
+  padPictures: true,
+  padBackLabels: {},
+  wiimoteBuzz: true,
+  jarvisHomeTiles: [],
+  voiceCardLater: false,
+  appSections: {},
+  clipLast30: false,
+  hardcoreGames: [],
+  consoleIntros: true,
+  wiiRealRemote: true,
+  selectForGame: [],
 };
 
 export function eternalSettings(): Required<EternalSettings> {

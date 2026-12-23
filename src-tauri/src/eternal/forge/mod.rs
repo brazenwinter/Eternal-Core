@@ -262,12 +262,23 @@ pub async fn forge_legacy() -> LegacyState {
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct LegacyResult { pub games: usize, pub mods: usize, pub unmatched: Vec<String> }
+pub struct LegacyResult { pub games: usize, pub mods: usize, pub unmatched: Vec<String>, pub leftovers: Vec<legacy::Leftover> }
 
-/// After the on-screen yes: reads Forge Legacy's list of placed mods (only that) and brings it over.
+/// After the on-screen yes, or "Bring over Forge Legacy's mods again" in Settings: reads Forge Legacy's list of placed
+/// mods (only that) and brings it over. Core 3.0.0: the games it couldn't match come back with their mod counts, for
+/// the "pick the game" sheet.
 #[tauri::command]
 pub async fn forge_legacy_import(library: Vec<legacy::LibraryGame>) -> Result<LegacyResult, String> {
-    blocking(move || legacy::import(&library).map(|(games, mods, unmatched)| LegacyResult { games, mods, unmatched })).await
+    blocking(move || legacy::import(&library).map(|done| LegacyResult {
+        games: done.games, mods: done.mods, unmatched: done.leftovers.iter().map(|left| left.domain.clone()).collect(), leftovers: done.leftovers,
+    })).await
+}
+
+/// Core 3.0.0 (R3): the game he picked for one of Forge Legacy's games Core couldn't match. Returns the mods taken.
+#[tauri::command]
+pub async fn forge_legacy_assign(domain: String, game: legacy::LibraryGame) -> Result<usize, String> {
+    if domain.is_empty() || domain.len() > 120 { return Err("That game isn't in Forge Legacy's list".into()); }
+    blocking(move || legacy::assign(&domain, &game)).await
 }
 
 #[tauri::command]

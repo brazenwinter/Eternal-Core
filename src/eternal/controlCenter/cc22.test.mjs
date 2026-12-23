@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { overlayRowIds, pipMini, placeBeside, tileRows } from "./cc22.ts";
+import { overlayRowIds, pipMini, placeBeside, tileRows, tileSpans } from "./cc22.ts";
 
 test("Bluetooth goes right after Sound, once", () => {
   const pins = ["core-sound", "core-mic", "brightness", "speakers", "system", "power"];
@@ -58,4 +58,15 @@ test("Now Playing skips a suspended game", () => {
   assert.equal(context.choose(running, games), null);
   parked.clear();
   assert.equal(context.choose(running, games).game.id, "b");
+});
+
+test("Now Playing's extended tiles leave no hole: a short last row stretches (3.0.0)", () => {
+  assert.deepEqual(tileSpans(9), [2, 2, 2, 2, 2, 2, 2, 2, 2]);
+  assert.deepEqual(tileSpans(8), [2, 2, 2, 2, 2, 2, 3, 3]);
+  assert.deepEqual(tileSpans(7), [2, 2, 2, 2, 2, 2, 6]);
+  for (let n = 1; n <= 9; n++) {
+    const spans = tileSpans(n);
+    const lastRow = spans.slice(Math.floor((n - 1) / 3) * 3);
+    assert.equal(lastRow.reduce((sum, span) => sum + span, 0), 6, `${n} tiles fill the last row`);
+  }
 });

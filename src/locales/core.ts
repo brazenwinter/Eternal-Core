@@ -60,6 +60,13 @@ const entries: [string, ...(string | Plural)[]][] = [
   ["Nothing complete yet. Finish one, or mark it complete on its page.", "Ancora niente di completato. Finiscine uno, o segnalo come completato nella sua pagina.",
     "Rien de terminé pour l’instant. Finissez-en un, ou marquez-le comme terminé sur sa page.", "Noch nichts abgeschlossen. Schließ eins ab oder markier es auf seiner Seite als abgeschlossen.",
     "Aún no hay nada completado. Termina uno o márcalo como completado en su página.", "Пока ничего не пройдено. Пройдите игру или отметьте её пройденной на её странице."],
+  // Core 3.0.0: the Emulation tab's empty Installed tab (eternal/library.ts coreEmptyLine).
+  ["No games on this PC yet. Pick one in All games to download it from RomM, or add your ROM folders in Settings › Emulation.",
+    "Ancora nessun gioco su questo PC. Scegline uno in Tutti i giochi per scaricarlo da RomM, o aggiungi le tue cartelle di ROM in Impostazioni › Emulazione.",
+    "Aucun jeu sur ce PC pour l’instant. Choisissez-en un dans Tous les jeux pour le télécharger depuis RomM, ou ajoutez vos dossiers de ROM dans Paramètres › Émulation.",
+    "Noch keine Spiele auf diesem PC. Wähl eins unter Alle Spiele, um es von RomM zu laden, oder füg deine ROM-Ordner unter Einstellungen › Emulation hinzu.",
+    "Aún no hay juegos en este PC. Elige uno en Todos los juegos para descargarlo de RomM, o añade tus carpetas de ROM en Ajustes › Emulación.",
+    "На этом ПК пока нет игр. Выберите игру во «Всех играх», чтобы скачать её из RomM, или добавьте папки с ROM в Настройки › Эмуляция."],
   // Discord: quick replies, sent as the user's own words.
   ["Join voice?", "Entri in vocale?", "On passe en vocal ?", "Kommst du in den Voice-Chat?", "¿Te unes a la llamada?", "Зайдёшь в голосовой?"],
   ["Playing now", "Sto giocando adesso", "Je joue, là", "Spiele gerade", "Jugando ahora", "Сейчас играю"],

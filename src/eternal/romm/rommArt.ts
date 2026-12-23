@@ -31,7 +31,8 @@ export function artKey(name: string) {
 const cacheKey = (console: string, title: string) => `${console}|${artKey(title)}`;
 
 // 2.0.0: the catalog id each title matched, and its background and logo.
-const EXTRA_KEY = "core.romm.art.extra.v1";
+// v2 (2.4.0, his yes to Q5): asked once more so every title takes the catalog's covers in rating-free order (below).
+const EXTRA_KEY = "core.romm.art.extra.v2";
 type Extra = { id: number; hero?: string[]; logo?: string[] };
 function loadExtra(): Record<string, Extra> {
   try { return JSON.parse(localStorage.getItem(EXTRA_KEY) ?? "{}") as Record<string, Extra>; } catch { return {}; }
@@ -67,7 +68,9 @@ async function fetchExtras() {
       const answer = byId.get(`${key.split("|")[0]}#${entry.id}`);
       entry.hero = answer?.backgrounds ?? [];
       entry.logo = answer?.logos ?? [];
-      if (answer?.covers.length && !saved[key]?.length) saved[key] = answer.covers;
+      // 2.4.0: the catalog's covers in Rust's order (his box art region, then World, then Japan's small CERO corner,
+      // Europe's big PEGI or USK square last) replace the search's own order, which often put a German scan first.
+      if (answer?.covers.length) saved[key] = answer.covers;
     }
     saveExtra();
     save();

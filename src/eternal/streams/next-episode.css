@@ -15,7 +15,7 @@
   backdrop-filter: blur(18px);
   box-shadow: 0 1.2rem 3rem rgb(0 0 0 / .45);
   color: #f4f4f1;
-  animation: core-next-episode-in .32s cubic-bezier(.2, .8, .2, 1) both;
+  animation: core-next-episode-in var(--core-dur-3) var(--core-ease-std) both;
 }
 .core-next-episode.is-still { animation: none; }
 @keyframes core-next-episode-in {

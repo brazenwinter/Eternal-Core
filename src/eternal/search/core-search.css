@@ -98,3 +98,37 @@
 .core-s-listening-hint { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 650; color: rgb(244 244 241 / .6); }
 .core-s-listening-error { font-size: 1rem; font-weight: 600; line-height: 1.45; color: rgb(244 244 241 / .85); }
 @media (prefers-reduced-motion: reduce) { .core-s-wave i, .core-s-mic.is-live { animation: none; } .core-s-wave i { transform: scaleY(.6); } }
+
+/* 2.5.0 (Vonn's 2.4.0 tour: "search bar should always match Jarvis color"): the search field is Jarvis's, so it's always
+   in his cyan: a thin cyan edge at rest, the full ring when focused, a cyan mic and voice bars, and his answer card edged
+   in cyan. Results keep Core's crimson focus. */
+.core-search { --core-s-cyan: var(--core-jarvis-cyan, #3FD0E0); }
+.core-s-bar .core-s-field .setup-input-field { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--core-s-cyan) 55%, transparent); }
+.core-s-bar .core-s-field.is-focused .setup-input-field { box-shadow: 0 0 0 3px var(--core-s-cyan), 0 0 1.375rem color-mix(in srgb, var(--core-s-cyan) 35%, transparent); }
+.core-s-bar .core-s-field input { caret-color: var(--core-s-cyan); }
+.core-s-mic { color: var(--core-s-cyan); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--core-s-cyan) 55%, transparent); }
+.core-s-mic.is-focused { box-shadow: 0 0 0 3px var(--core-s-cyan), 0 0 1.375rem color-mix(in srgb, var(--core-s-cyan) 35%, transparent); }
+.core-s-mic.is-live { background: var(--core-s-cyan); color: #00161a; animation-name: core-s-ring-cyan; }
+@keyframes core-s-ring-cyan { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 55%, transparent); } 100% { box-shadow: 0 0 0 .875rem transparent; } }
+.core-s-wave i { background: var(--core-s-cyan); }
+.core-s-listening { box-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / .6), inset 0 0 0 1.5px color-mix(in srgb, var(--core-s-cyan) 45%, transparent); }
+.core-s-jarvis { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--core-s-cyan) 45%, transparent); }
+.core-s-jarvis.is-focused { box-shadow: 0 0 0 3px var(--core-s-cyan), 0 0 1.375rem color-mix(in srgb, var(--core-s-cyan) 35%, transparent); }
+@media (prefers-reduced-motion: reduce) { .core-s-mic.is-live { animation: none; } }
+
+/* 3.0.0 (2.5.0 tour, review L5 "search bar is two different colors", board Tour25Small (a)): one cyan field. The text box
+   inside is Aster's prompt input, which drew its own grey 1 px border, smaller corners and the crimson ring while typing
+   (styles.css .prompt-input, setup-extras.css .setup-input.is-focused); here it draws nothing of its own, and only the
+   outer field shows focus, in cyan. */
+.core-search .core-s-bar .core-s-field input.prompt-input,
+.core-search .core-s-bar .core-s-field input.prompt-input:focus,
+.core-search .core-s-bar .core-s-field input.prompt-input.is-focused {
+  border: 0; outline: none; box-shadow: none !important; border-radius: inherit; background: transparent; height: 100%; box-sizing: border-box;
+}
+/* While typing, focus is in the text box (zone "keys"), so the outer field carries the cyan ring then too. */
+.core-search.is-typing .core-s-bar .core-s-field .setup-input-field { box-shadow: 0 0 0 3px var(--core-s-cyan), 0 0 1.375rem color-mix(in srgb, var(--core-s-cyan) 35%, transparent); }
+/* Board Tour25Small (a): the field and the mic beside it are black, so the cyan ring is the only colour. */
+.core-search .core-s-bar .core-s-field .setup-input-field, .core-search .core-s-bar .core-s-mic:not(.is-live) { background: #000; }
+/* 3.0.0 (B6): a game he owns in the Store results says Owned where the price would be, in a quiet outlined chip. */
+.core-sr-value.is-owned { padding: .15rem .55rem; border-radius: .45rem; color: rgb(244 244 241 / .86); font-weight: 650;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .22); }

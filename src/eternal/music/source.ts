@@ -1,29 +1,52 @@
 // Which source the Music tab shows (Core 1.3.0): music on this PC or YouTube Music. YouTube Music is always a
-// source, signed in or not (signed out, it shows a sign-in prompt); Spotify stays hidden (SPOTIFY_HIDDEN).
+// source, signed in or not (signed out, it shows a sign-in prompt). Spotify's hidden code went in 2.4.0.
 import { create } from "zustand";
 import { toast, useStore } from "../../store";
 import type { PodcastShow } from "./state";
 import { useEffect, useMemo, useState } from "react";
-import { openLocalMusicStage, openYouTubeMusicStage, seekMusic, selectQueuedTrack, setMusicVolume, skipTrack, toggleTrack, upcomingTrackIndices, useMusic } from "../../music";
-import { nextMusicRepeat, type MusicQueueSnapshot } from "../../musicPlayer";
-import { onUserMusicStarted } from "../../userMusicPlayback";
-import { youtubeMusicPlayer, youtubeMusicQueue, type YouTubeMusicPlayer } from "../../youtubeMusic";
+import { openMusicPlayer } from "./nav";
 import { t } from "../../i18n";
 import { core } from "../coreApi";
 import { jumpPodcast, setPodcastVolume, togglePodcast, usePodcastPlayer } from "./podcastPlayer";
+import type { ActiveMusicSource } from "./activeSource";
+import { videoIdOf, type MusicItem } from "./item";
+import { playerActions, usePlayerState } from "./playerEngine";
+import { setEternal } from "../settings";
+import { useServiceLinks } from "../../serviceLinks";
 
 export type CoreMusicSource = "local" | "youtubeMusic";
-const KEY = "core.musicSource";
-
-function stored(): CoreMusicSource {
-  try { return localStorage.getItem(KEY) === "youtubeMusic" ? "youtubeMusic" : "local"; } catch { return "local"; }
+// 2.4.0: the choice lives in Core's settings file (eternal.musicSource). The window's own storage (2.3.0's key) is only
+// read once, to carry an older choice over; a sign-out that clears that storage no longer loses it.
+const OLD_KEY = "core.musicSource";
+function oldChoice(): CoreMusicSource | null {
+  try { const value = localStorage.getItem(OLD_KEY); return value === "youtubeMusic" || value === "local" ? value : null; } catch { return null; }
 }
+/** The source from settings; not chosen yet: YouTube Music when it's signed in, else files. */
+export function musicSourceFrom(saved: CoreMusicSource | null | undefined, linked: boolean): CoreMusicSource {
+  return saved ?? (linked ? "youtubeMusic" : "local");
+}
+const current = () => musicSourceFrom(useStore.getState().settings?.aster?.eternal?.musicSource ?? oldChoice(), !!useServiceLinks.getState().youtubeMusic);
 
 /** `signIn`: bumped to ask the Music tab to open YouTube Music's sign-in at once (from the Music widget).
  *  `show`: a podcast page to open (from Speed dial). */
 export const useCoreMusic = create<{ source: CoreMusicSource; signIn: number; show?: { at: number; show: PodcastShow };
   /** 2.1.0: a Music tab to open (the full player of a podcast opens Podcasts). */
-  tab?: "home" | "search" | "library" | "podcasts" }>(() => ({ source: stored(), signIn: 0 }));
+  tab?: "home" | "search" | "library" | "podcasts" }>(() => ({ source: current(), signIn: 0 }));
+
+// Follows the settings file (and the sign-in, while nothing is chosen); carries a 2.3.0 choice over once settings load.
+let carried = false;
+const follow = () => {
+  const settings = useStore.getState().settings;
+  if (settings && !carried) {
+    carried = true;
+    const old = oldChoice();
+    if (old && !settings.aster?.eternal?.musicSource) void setEternal({ musicSource: old });
+  }
+  const source = current();
+  if (useCoreMusic.getState().source !== source) useCoreMusic.setState({ source });
+};
+useStore.subscribe(follow);
+useServiceLinks.subscribe(follow);
 
 /** Opens a podcast's page in the Music tab (a YouTube Music show's feed is "ytm:" + its id). */
 export function openPodcastShow(show: PodcastShow) {
@@ -33,7 +56,7 @@ export function openPodcastShow(show: PodcastShow) {
 
 export function chooseMusicSource(source: CoreMusicSource) {
   useCoreMusic.setState({ source });
-  try { localStorage.setItem(KEY, source); } catch { /* the session keeps it */ }
+  void setEternal({ musicSource: source });
 }
 
 /** Opens the Music tab on YouTube Music, optionally straight into its sign-in. */
@@ -43,45 +66,10 @@ export function openYouTubeMusicSource(signIn = false) {
   useStore.setState({ view: "music", detailsId: null });
 }
 
-// ---- What's playing, for the Control Center's Music widget (Core 2.0.0, review "Music") ----
-// The widget used to keep its own idea of the source (aster.controlCenter.musicSource) and drive whichever player
-// that was, even when another one was playing, so its buttons did nothing. Now it follows whatever started last:
-// YouTube Music, your files, or a podcast. Choosing a source on the widget still shows that one until something
-// else starts. build/2.0-cc owns the card's layout and pages; this is only the source.
-
-
-export type ActiveMusicSource = "local" | "youtubeMusic" | "podcast";
-
-const useActive = create<{ source?: ActiveMusicSource; checked: boolean }>(() => ({ checked: false }));
-const follow = (source: ActiveMusicSource) => { if (useActive.getState().source !== source) useActive.setState({ source }); };
-
-let listening = false;
-function listen() {
-  if (listening) return;
-  listening = true;
-  onUserMusicStarted((source) => { if (source === "local" || source === "youtubeMusic") follow(source); });
-  useMusic.subscribe((state, previous) => { if (state.playing && !previous.playing && state.index >= 0) follow("local"); });
-  usePodcastPlayer.subscribe((state, previous) => { if (state.playing && !previous.playing) follow("podcast"); });
-}
-
-/** Which source the Music widget shows: the one that started last (playing or paused), or the one chosen on the
- *  widget since. Undefined until anything has played this session, so the widget falls back to its own choice. */
-export function useActiveMusicSource(): ActiveMusicSource | undefined {
-  const source = useActive((state) => state.source);
-  useEffect(() => {
-    listen();
-    if (useActive.getState().checked) return;
-    useActive.setState({ checked: true });
-    // After a reload, YouTube Music may still be holding a song in Core's player.
-    if (usePodcastPlayer.getState().episode) { follow("podcast"); return; }
-    if (useMusic.getState().index >= 0) { follow("local"); return; }
-    void youtubeMusicPlayer().then((player) => { if (player?.title && !useActive.getState().source) follow("youtubeMusic"); }, () => undefined);
-  }, []);
-  return source;
-}
-
-/** The widget's own pick (a source button): shown until something else starts. */
-export function chooseWidgetSource(source: ActiveMusicSource) { useActive.setState({ source }); }
+// ---- What's playing, for the Control Center's Music widget, the bar and Warp ----
+// Core 2.4.0: one player behind all of them (player.ts / playerEngine.ts). These names stay for the widget and Warp;
+// they read the same events-driven state, so the 1.5 s poll of 2.1.0 to 2.3.0 is gone and presses show at once.
+export { chooseWidgetSource, useActiveMusicSource, type ActiveMusicSource } from "./activeSource";
 
 /** A podcast as the widget's source: what plays and where it is. */
 export function usePodcastWidget() {
@@ -96,13 +84,6 @@ export function podcastControl(change: { action?: string; volume?: number }) {
   else if (change.action === "next") jumpPodcast(30);
   else if (change.action === "previous") jumpPodcast(-10);
 }
-
-// ---- The Player's data, for the Music tab's player bar and the Control Center's Player card and extended view ----
-// Core 2.1.0 (T20Music, "Player · Start"). build/2.1-cc draws the card and its extended view; these hooks are the
-// whole contract: what plays (`usePlayerNow`), its controls (`playerControl`), Up next (`usePlayerUpNext`,
-// `playUpNext`), the song's thumbs, Save and lyrics (`useSongExtras`, `useLyrics`), and the full player
-// (`openFullPlayer`). They follow the source that started last (useActiveMusicSource), else whatever has a song.
-// YouTube Music is read once for every component that asks (one poll, about every 1.5 s, only while one is shown).
 
 export type PlayerRepeat = "off" | "all" | "one";
 export type PlayerNow = {
@@ -127,117 +108,61 @@ export type PlayerNow = {
   canRepeat: boolean;
   /** A short line for a few seconds after the player skipped a song that wouldn't play. */
   notice?: string | null;
+  /** 2.4.0: the song is on its way after a press. */
+  loading?: boolean;
+  isUpload?: boolean;
 };
 export type UpNextItem = { id: string; uri: string; title: string; artist?: string | null; art?: string | null;
   /** Where it is: "local" items are positions in your file queue, "youtubeMusic" items YouTube Music queue entries. */
-  source: "local" | "youtubeMusic" };
+  source: "local" | "youtubeMusic";
+  /** 2.4.0: its place in Up next. */
+  index?: number };
 
-type YtmRead = { player: YouTubeMusicPlayer | null; queue: MusicQueueSnapshot | null; at: number };
-const useYtmRead = create<YtmRead>(() => ({ player: null, queue: null, at: 0 }));
-let readers = 0;
-let readTimer: ReturnType<typeof setInterval> | undefined;
-let reading = false;
-async function readYtm() {
-  if (reading || document.hidden) return;
-  reading = true;
-  try {
-    const [player, queue] = await Promise.all([youtubeMusicPlayer().catch(() => null), youtubeMusicQueue().catch(() => null)]);
-    useYtmRead.setState({ player: player?.title?.trim() ? player : null, queue, at: Date.now() });
-  } finally { reading = false; }
-}
-function useYtmPoll(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    readers++;
-    if (readers === 1) { void readYtm(); readTimer = setInterval(() => void readYtm(), 1500); }
-    return () => { readers--; if (!readers && readTimer) { clearInterval(readTimer); readTimer = undefined; } };
-  }, [active]);
-  return useYtmRead();
-}
-const videoOf = (uri?: string | null) => /[?&]v=([0-9A-Za-z_-]{11})/.exec(uri ?? "")?.[1] ?? null;
+const sourceOf = (item: MusicItem): ActiveMusicSource => item.source === "file" ? "local" : item.source === "podcast" ? "podcast" : "youtubeMusic";
 
 /** What plays now (or is paused), or null when nothing has a song. `active`: whether the caller is on screen. */
 export function usePlayerNow(active = true): PlayerNow | null {
-  const chosen = useActiveMusicSource();
-  const ytm = useYtmPoll(active);
-  const local = useMusic((state) => state.queue[state.index]);
-  const { playing, elapsed, duration, shuffle, repeat, volume } = useMusic();
-  const podcast = usePodcastPlayer();
-  const source: ActiveMusicSource | undefined = chosen === "podcast" && podcast.episode ? "podcast"
-    : chosen === "local" && local ? "local"
-    : chosen === "youtubeMusic" && ytm.player ? "youtubeMusic"
-    : ytm.player?.playing ? "youtubeMusic" : podcast.playing ? "podcast" : local ? "local" : ytm.player ? "youtubeMusic" : podcast.episode ? "podcast" : undefined;
-  if (source === "local" && local) return { source, title: local.title, artist: local.artist, album: local.album, art: local.cover ?? null, playing, elapsed, duration,
-    shuffle, repeat, volume: Math.round(volume), videoId: null, podcast: false, canShuffle: true, canRepeat: true };
-  if (source === "podcast" && podcast.episode) return { source, title: podcast.episode.title, artist: podcast.episode.show, art: podcast.episode.art ?? null,
-    playing: podcast.playing, elapsed: podcast.position, duration: podcast.duration, shuffle: false, repeat: "off", volume: Math.round(podcast.volume * 100),
-    videoId: null, podcast: true, canShuffle: false, canRepeat: false };
-  if (source === "youtubeMusic" && ytm.player) {
-    const player = ytm.player;
-    return { source, title: player.title, artist: player.artist, album: player.album ?? null, art: player.cover ?? null, playing: player.playing,
-      elapsed: player.elapsed, duration: player.duration, shuffle: player.shuffle, repeat: player.repeat, volume: Math.round(player.volume),
-      videoId: videoOf(ytm.queue?.current?.uri), podcast: false, canShuffle: player.canShuffle, canRepeat: player.canRepeat, notice: player.notice ?? null };
-  }
-  return null;
+  const view = usePlayerState(active);
+  const now = view.current;
+  if (!now) return null;
+  return { source: sourceOf(now), title: now.title, artist: now.artist ?? null, album: now.album ?? null, art: now.art ?? null,
+    playing: now.state !== "paused", elapsed: now.position, duration: now.duration, shuffle: view.shuffle, repeat: view.repeat, volume: view.volume,
+    videoId: videoIdOf(now), podcast: view.episode, canShuffle: view.canShuffle, canRepeat: view.canRepeat, notice: now.notice ?? null,
+    loading: now.state === "loading", isUpload: now.isUpload };
 }
 
 /** The Player's buttons, on whatever plays now. `seek` is in seconds; `volume` 0 to 100. */
 export async function playerControl(now: Pick<PlayerNow, "source" | "shuffle" | "repeat"> | null,
   action: "toggle" | "next" | "previous" | "shuffle" | "repeat" | "seek" | "volume", value?: number) {
   if (!now) return;
-  if (now.source === "podcast") {
-    if (action === "toggle") togglePodcast();
-    else if (action === "next") jumpPodcast(30);
-    else if (action === "previous") jumpPodcast(-10);
-    else if (action === "seek" && typeof value === "number") jumpPodcast(value - usePodcastPlayer.getState().position);
-    else if (action === "volume" && typeof value === "number") setPodcastVolume(value / 100);
-    return;
-  }
-  if (now.source === "local") {
-    if (action === "toggle") toggleTrack();
-    else if (action === "next" || action === "previous") skipTrack(action === "next" ? 1 : -1);
-    else if (action === "shuffle") useMusic.setState({ shuffle: !now.shuffle });
-    else if (action === "repeat") useMusic.setState({ repeat: nextMusicRepeat(now.repeat) });
-    else if (action === "seek" && typeof value === "number") seekMusic(value);
-    else if (action === "volume" && typeof value === "number") setMusicVolume(value);
-    return;
-  }
-  const change = action === "toggle" || action === "next" || action === "previous" ? { action }
-    : action === "shuffle" ? { shuffle: !now.shuffle } : action === "repeat" ? { repeat: nextMusicRepeat(now.repeat) }
-    : action === "seek" && typeof value === "number" ? { position: value } : action === "volume" && typeof value === "number" ? { volume: value } : null;
-  if (!change) return;
-  const player = await youtubeMusicPlayer(change).catch(() => null);
-  if (player) useYtmRead.setState({ player: player.title?.trim() ? player : null });
-  void readYtm();
+  if (action === "toggle") playerActions.toggle();
+  else if (action === "next") playerActions.next();
+  else if (action === "previous") playerActions.previous();
+  else if (action === "shuffle") playerActions.setShuffle(!now.shuffle);
+  else if (action === "repeat") playerActions.setRepeat();
+  else if (action === "seek" && typeof value === "number") playerActions.seek(value);
+  else if (action === "volume" && typeof value === "number") playerActions.setVolume(value);
 }
 
 /** Up next: the songs after the one playing (40 at most). */
 export function usePlayerUpNext(active = true): UpNextItem[] {
-  const now = usePlayerNow(active);
-  const ytm = useYtmRead((state) => state.queue);
-  const { queue, index, shuffle } = useMusic();
-  return useMemo(() => {
-    if (now?.source === "youtubeMusic") return (ytm?.next ?? []).slice(0, 40).map((entry) => ({ id: entry.id, uri: entry.uri, title: entry.title,
-      artist: entry.artist ?? null, art: entry.art ?? null, source: "youtubeMusic" as const }));
-    if (now?.source === "local") return upcomingTrackIndices(queue.length, index, shuffle).slice(0, 40).map((position) => ({ id: String(position),
-      uri: queue[position].path, title: queue[position].title, artist: queue[position].artist ?? null, art: queue[position].cover ?? null, source: "local" as const }));
-    return [];
-  }, [now?.source, ytm, queue, index, shuffle]);
+  const view = usePlayerState(active);
+  const source = view.current ? sourceOf(view.current) : undefined;
+  return useMemo(() => source === "local" || source === "youtubeMusic" ? view.queue.slice(0, 40).map((item, index) => ({
+    id: source === "local" ? String(index) : `${index}:${item.key}`, uri: item.path ?? "", title: item.title, artist: item.artist ?? null, art: item.art ?? null,
+    source, index })) : [], [source, view.queue]);
 }
 
 /** Plays an Up next item now. */
 export async function playUpNext(item: UpNextItem) {
-  if (item.source === "local") { selectQueuedTrack(Number(item.id)); return; }
-  await youtubeMusicQueue({ action: "jump", id: item.id, uri: item.uri }).catch(() => undefined);
-  void readYtm();
+  if (typeof item.index === "number") playerActions.jumpTo(item.index);
 }
 
 /** The full-screen player for what plays (a podcast opens the Music tab's Podcasts). */
+/** The Player's "Full player": Music's own full player (2.4.0), whatever plays; Aster's stage stays under its X. */
 export function openFullPlayer(now: Pick<PlayerNow, "source"> | null) {
   if (!now) return;
-  if (now.source === "local") openLocalMusicStage();
-  else if (now.source === "youtubeMusic") openYouTubeMusicStage();
-  else { useCoreMusic.setState({ tab: "podcasts" }); useStore.setState({ view: "music", detailsId: null }); }
+  openMusicPlayer();
 }
 
 export type SongExtras = { state: "idle" | "loading" | "ready" | "error"; liked: boolean; disliked: boolean; saved: boolean | null; canSave: boolean; lyrics: string | null };

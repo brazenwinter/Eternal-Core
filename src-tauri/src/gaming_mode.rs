@@ -262,6 +262,10 @@ pub fn start(app: &AppHandle, requested: bool) -> Result<(), String> {
     let handoff = false;
     apply(app, enabled && !handoff);
     if handoff { second_launch(app, true); }
+    // Core 3.0.0 (R2): a Gaming Mode start on a session with no desktop and no launcher takes it over, so the desktop
+    // comes back if this Core stops (eternal/gray_guard.rs).
+    #[cfg(windows)]
+    if !handoff { crate::eternal::gray_guard::take_over_empty_session(enabled); }
     if fullscreen.is_ok() { crate::startup_trace::mark("gaming-mode-applied"); }
     crate::startup_trace::mark("window-shown");
     let _ = app.emit_to("main", "aster:startup-visible", ());

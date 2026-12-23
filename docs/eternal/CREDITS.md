@@ -20,6 +20,11 @@ game on, the stub record (`StateFlags` 1026) and quiet Steam restart as the last
 From `Scarlett/Services/Downloads/SteamRemoteClient.cs`, `SteamRemoteData.cs`, `SteamInstaller.cs` and
 `Scarlett/Services/Library/SteamWebToken.cs`, `SteamCommunity.cs`.
 
+Core 2.4.0 adds, from the same files: Scarlett's passes in Scarlett's order (the sign-in cookie's own token, the games
+page's `webapi_token`, the store's `pointssummary/ajaxgetasyncconfig`, the chat page last), the account the Steam app on
+this PC is signed in to (`loginusers.vdf`, as `SteamCommunity.LocalUserId`), and the Downloads check's read of this PC
+in Steam's list (after `SteamRemoteProbe.cs`) in src-tauri/src/eternal/steam_check.rs.
+
 ```
 MIT License
 

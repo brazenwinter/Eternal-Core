@@ -95,7 +95,7 @@ pub(crate) async fn open_artwork_account(app: AppHandle, caller: Webview, reques
     let popup = app.clone();
     let mut builder = WebviewBuilder::new(PANEL, WebviewUrl::External(Url::parse(provider.start()).unwrap()))
         .auto_resize().disable_drag_drop_handler().devtools(false).incognito(true)
-        .data_directory(crate::paths::get().main_webview().to_path_buf())
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::ARTWORK))
         .initialization_script(crate::login_window::scrollbar_script(&app))
         .initialization_script("window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing){e.preventDefault();location.assign('https://aster.invalid/close-artwork-account')}},true)")
         .on_navigation(move |url| {

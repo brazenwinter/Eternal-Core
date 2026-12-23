@@ -1,0 +1,184 @@
+/* Core 3.0.0: the stick shortcuts' dial over the game (boards ScStick and ScLeft, 1080p pixels). The window is 600 x 276
+   board pixels (the 560 x 236 panel and room round it), so one board pixel is 100vw / 600 whatever the screen.
+   Only transform and opacity move; the motion tokens' names, with their values as fallbacks. */
+html.core-ingame-window, html.core-ingame-window body { background: transparent !important; overflow: hidden; margin: 0; }
+
+.core-dial-stage {
+  --u: calc(100vw / 600);
+  --kind: #4C9BFF;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: #f4f4f1;
+  font-family: inherit;
+}
+
+.core-dial-panel {
+  position: absolute;
+  left: calc(20 * var(--u));
+  top: calc(20 * var(--u));
+  width: calc(560 * var(--u));
+  height: calc(236 * var(--u));
+  border-radius: calc(34 * var(--u));
+  background: rgb(12 13 16 / .94);
+  box-shadow: 0 0 0 calc(1.5 * var(--u)) rgb(244 244 241 / .16);
+  opacity: 0;
+  transform: translateY(calc(16 * var(--u))) scale(.97);
+  transform-origin: 100% 100%;
+  transition: opacity var(--core-dur-2, 200ms) var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)),
+    transform var(--core-dur-2, 200ms) var(--core-ease-in, cubic-bezier(.4, 0, 1, 1));
+}
+.core-dial-panel.is-on {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)),
+    transform var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1));
+}
+
+.core-dial-face {
+  position: absolute;
+  left: calc(26 * var(--u));
+  top: calc(26 * var(--u));
+  width: calc(184 * var(--u));
+  height: calc(184 * var(--u));
+  border-radius: 50%;
+  background: #1b1e23;
+}
+
+.core-dial-cell {
+  position: absolute;
+  width: calc(54 * var(--u));
+  height: calc(54 * var(--u));
+  color: rgb(244 244 241 / .72);
+}
+.core-dial-cell.is-up { left: calc(65 * var(--u)); top: calc(4 * var(--u)); }
+.core-dial-cell.is-right { left: calc(126 * var(--u)); top: calc(65 * var(--u)); }
+.core-dial-cell.is-down { left: calc(65 * var(--u)); top: calc(126 * var(--u)); }
+.core-dial-cell.is-left { left: calc(4 * var(--u)); top: calc(65 * var(--u)); }
+.core-dial-cell.is-on { color: #fff; }
+
+.core-dial-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(.72);
+  transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)),
+    transform var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1));
+}
+.core-dial-disc.is-blue { background: var(--kind); box-shadow: 0 0 calc(22 * var(--u)) rgb(76 155 255 / .55); }
+.core-dial-disc.is-grey { background: #3a3d44; }
+.core-dial-disc.is-shown { opacity: 1; transform: none; }
+
+.core-dial-icon {
+  position: absolute;
+  left: calc(12 * var(--u));
+  top: calc(12 * var(--u));
+  width: calc(30 * var(--u));
+  height: calc(30 * var(--u));
+  transition: opacity var(--core-dur-1, 120ms) linear;
+}
+.core-dial-cell.is-dim .core-dial-icon { opacity: .34; }
+
+.core-dial-knob {
+  position: absolute;
+  left: calc(71 * var(--u));
+  top: calc(71 * var(--u));
+  width: calc(42 * var(--u));
+  height: calc(42 * var(--u));
+  border-radius: 50%;
+  background: #e9e9ec;
+  box-shadow: 0 calc(3 * var(--u)) calc(10 * var(--u)) rgb(0 0 0 / .5);
+  transition: transform 70ms linear;
+}
+
+/* The load ring: 0.6 s, two halves that each turn half a circle (transform only). */
+.core-dial-ring {
+  position: absolute;
+  left: calc(-6 * var(--u));
+  top: calc(-6 * var(--u));
+  width: calc(196 * var(--u));
+  height: calc(196 * var(--u));
+}
+.core-dial-ring-window { position: absolute; inset: 0; }
+.core-dial-ring-window.is-right { clip-path: inset(0 0 0 50%); }
+.core-dial-ring-window.is-left { clip-path: inset(0 50% 0 0); }
+.core-dial-ring-window i {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: calc(6 * var(--u)) solid var(--kind);
+  transform: rotate(0deg);
+  animation: core-dial-half 300ms linear forwards;
+}
+.core-dial-ring-window.is-right i { clip-path: inset(0 50% 0 0); animation-delay: var(--ring-delay, 0ms); }
+.core-dial-ring-window.is-left i { clip-path: inset(0 0 0 50%); animation-delay: calc(var(--ring-delay, 0ms) + 300ms); }
+@keyframes core-dial-half { from { transform: rotate(0deg); } to { transform: rotate(180deg); } }
+
+.core-dial-text {
+  position: absolute;
+  left: calc(240 * var(--u));
+  top: calc(74 * var(--u));
+  right: calc(24 * var(--u));
+  animation: core-dial-text-in var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both;
+}
+.core-dial-title {
+  display: block;
+  font-size: calc(32 * var(--u));
+  line-height: 1.25;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.core-dial-text.has-check .core-dial-title { padding-left: calc(44 * var(--u)); }
+.core-dial-check {
+  position: absolute;
+  left: 0;
+  top: calc(4 * var(--u));
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  color: #4fd58b;
+}
+.core-dial-sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: calc(10 * var(--u));
+  font-size: calc(22 * var(--u));
+  line-height: 1.25;
+  font-weight: 600;
+  color: rgb(244 244 241 / .72);
+}
+@keyframes core-dial-text-in { from { opacity: 0; transform: translateY(calc(6 * var(--u))); } to { opacity: 1; transform: none; } }
+
+/* Fast-forward's small sign, while it's on and the dial is away. */
+.core-dial-sign {
+  position: absolute;
+  right: calc(20 * var(--u));
+  bottom: calc(20 * var(--u));
+  height: calc(54 * var(--u));
+  padding: 0 calc(22 * var(--u)) 0 calc(16 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  border-radius: calc(27 * var(--u));
+  background: rgb(12 13 16 / .94);
+  box-shadow: 0 0 0 calc(1.5 * var(--u)) rgb(244 244 241 / .16);
+  font-size: calc(20 * var(--u));
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(calc(8 * var(--u)));
+  transition: opacity var(--core-dur-2, 200ms) var(--core-ease-std, cubic-bezier(.2, .8, .2, 1)),
+    transform var(--core-dur-2, 200ms) var(--core-ease-std, cubic-bezier(.2, .8, .2, 1));
+}
+.core-dial-sign.is-on { opacity: 1; transform: none; }
+.core-dial-sign-icon { width: calc(26 * var(--u)); height: calc(26 * var(--u)); color: var(--kind); }
+
+@media (prefers-reduced-motion: reduce) {
+  .core-dial-panel, .core-dial-panel.is-on, .core-dial-disc, .core-dial-icon, .core-dial-knob, .core-dial-sign { transition: none; }
+  .core-dial-text { animation: none; }
+  .core-dial-ring-window i { animation: none; transform: rotate(180deg); }
+}

@@ -13,6 +13,7 @@ import { matches } from "../../util";
 import type { SourceEntry } from "../emulation/sources";
 import { useRommLibrary } from "../romm/rommLibrary";
 import { coreSearchMatch } from "../search";
+import { storeSearchList } from "./storeOwned"; // 3.0.0 (B6)
 import type { SettingsCategory as AsterCategory } from "../../settingsRoute";
 /** Settings › Controllers and Settings › MCP are Core's own categories (Settings.tsx lists them; the route type predates them). */
 export type SettingsCategory = AsterCategory | "controllers" | "mcp";
@@ -22,11 +23,11 @@ export const GROUPS: { id: GroupId | "all"; label: string }[] = [
   { id: "all", label: "All" }, { id: "games", label: "Games" }, { id: "apps", label: "Apps" }, { id: "store", label: "Store" },
   { id: "music", label: "Music" }, { id: "watch", label: "Watch" }, { id: "settings", label: "Settings" },
   // Files on the places he added in Settings › Emulation › My sources; the chip shows only when he has some.
-  { id: "sources", label: "From your sources" }, { id: "jarvis", label: "Jarvis" },
+  { id: "sources", label: "Sources" }, { id: "jarvis", label: "Jarvis" },
 ];
 
 export type Found =
-  | { group: "games" | "apps" | "store"; key: string; game: Game; detail: string }
+  | { group: "games" | "apps" | "store"; key: string; game: Game; detail: string; owned?: boolean }
   | { group: "music"; key: string; track: Track; title: string; detail: string; art?: string | null }
   | { group: "watch"; key: string; meta: Meta; detail: string }
   | { group: "settings"; key: string; label: string; detail: string; category: SettingsCategory; row?: string }
@@ -63,12 +64,11 @@ export function localGames(query: string): { games: Found[]; apps: Found[] } {
   return { games, apps };
 }
 
-/** The stores (Steam, Xbox), for what isn't already in the library. */
+/** The stores (Steam, Xbox). Core 3.0.0 (B6): games he owns stay in, as the library's copy marked Owned (storeOwned.ts). */
 export async function storeGames(query: string): Promise<Found[]> {
-  const owned = new Set(useStore.getState().games.map((game) => game.id));
   const found = await searchStores(query.trim()).catch(() => [] as Game[]);
-  return found.filter((game) => !owned.has(game.id)).slice(0, 24).map((game) => ({ group: "store", key: `store:${game.id}`, game,
-    detail: [game.source === "xbox" ? "Xbox" : "Steam", game.discount ? `−${game.discount}%` : ""].filter(Boolean).join(" · ") }));
+  return storeSearchList(query, useStore.getState().games, found).map((hit): Found => ({ group: "store",
+    key: `store:${hit.game.id}`, game: hit.game, owned: hit.owned, detail: hit.owned ? hit.detail.replace("In your library", t("In your library")) : hit.detail }));
 }
 
 let tracks: { key: string; list: Promise<Track[]> } | null = null;
@@ -113,7 +113,7 @@ const SETTINGS: [label: string, category: SettingsCategory, row?: string, words?
   ["Background music", "audio", "interface-music"], ["Test speakers", "audio", "speakers", "surround"],
   ["Video", "video", undefined, "display resolution hdr refresh"], ["Gaming Mode", "gaming", undefined, "shell startup"],
   ["Windows Game Bar settings", "gaming", "windows-game-bar"], ["Accounts", "accounts", undefined, "sign in steam xbox epic"],
-  ["gg.deals", "accounts", "core-ggdeals", "prices key"], // 2.3.0: no IsThereAnyDeal row unless a key is already stored
+  // 2.4.0: no gg.deals row either unless a key is already stored (his Q4), so neither is searchable
   ["Core updates", "system", "aster-update", "update version"], ["Windows Update", "system", "windows-update"],
   ["MCP", "mcp", undefined, "mcp server ai assistants token endpoint loopback"], // Core 1.4.0 (Eternal): Settings › MCP
   ["Enable MCP server", "mcp", "core-mcp-enabled", "mcp server ai"],

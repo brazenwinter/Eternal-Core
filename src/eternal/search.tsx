@@ -10,18 +10,17 @@ import { Layer, useInput } from "../input";
 import { isGame } from "../store";
 import type { Game } from "../types";
 import { hltbCached, hltbFor } from "./hltb";
+import { asStrings, readChoice, writeChoice } from "./system/pageChoices"; // Core 2.4.0
+import { isTool } from "./utilities";
 
-const RECENT_KEY = "core.search.recent.v1";
 const RECENT_MAX = 6;
 const PLAYED_MAX = 12;
 /** "Short" means a main story under this many hours (the same as typing "under 10 hours"). */
 const SHORT_HOURS = 10;
 
+// Core 2.4.0: kept in the settings file (system/pageChoices.ts; page storage under the old key is a cache).
 export function recentSearches(): string[] {
-  try {
-    const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-    return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string").slice(0, RECENT_MAX) : [];
-  } catch { return []; }
+  return (readChoice("recentSearches", asStrings) ?? []).slice(0, RECENT_MAX);
 }
 
 /** Remembers a search that led somewhere (a result opened, or the results row reached). */
@@ -29,12 +28,14 @@ export function rememberSearch(query: string) {
   const text = query.trim().replace(/\s+/g, " ");
   if (text.length < 2) return;
   const next = [text, ...recentSearches().filter((entry) => entry.toLowerCase() !== text.toLowerCase())].slice(0, RECENT_MAX);
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* storage full or unavailable */ }
+  writeChoice("recentSearches", next);
 }
 
-/** What the search shows before anything is typed: the games played most recently. */
+/** What the search shows before anything is typed: the games played most recently. 2.5.0 (2.4.0 tour, "Lossless scaling
+ *  always first in recently played"): tools are never games here (Lossless Scaling starts with Windows and Steam calls it
+ *  an application; isTool is Quick Resume's own check). */
 export function recentlyPlayed(games: Game[]): Game[] {
-  return games.filter((game) => !game.hidden && isGame(game) && !!game.lastPlayed && game.lastPlayed > 0)
+  return games.filter((game) => !game.hidden && isGame(game) && !isTool(game) && !!game.lastPlayed && game.lastPlayed > 0)
     .sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)).slice(0, PLAYED_MAX);
 }
 

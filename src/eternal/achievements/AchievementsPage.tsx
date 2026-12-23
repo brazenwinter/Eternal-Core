@@ -18,6 +18,7 @@ import { useStore } from "../../store";
 import { STONES, TIERS, TierEmblem, TierRow, type Tier } from "./rarity";
 import { useMeanings } from "../controls/useMeanings";
 import "./achievements.css";
+import { SEC } from "../look/motion";
 
 const PRIORITY = Layer.page;
 
@@ -148,7 +149,7 @@ export function AchievementsPage({ active }: { active: boolean }) {
   const year = new Date().getFullYear();
   const empty = !summary.recent.length && !summary.closest.length && !summary.mastered.length;
   return <motion.section className="core-ach-page" aria-label={t("Achievements")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    transition={{ duration: .2 }}>
+    transition={{ duration: SEC.base }}>
     <CoreStarfield />
     <div className="core-ach-main">
       <div className="core-ach-head">

@@ -43,6 +43,8 @@ if (new URLSearchParams(location.search).get("overlay") === "external-keyboard")
 } else if (new URLSearchParams(location.search).get("overlay") === "core-perf") { // Core: the performance overlay over games
   document.documentElement.classList.add("core-perf-overlay-window");
   void import("./eternal/perf/Overlay").then(({ PerfOverlay }) => root.render(<PerfOverlay />));
+} else if (new URLSearchParams(location.search).get("overlay") === "core-ingame") { // Core 3.0.0: the stick shortcuts' dial
+  void import("./eternal/ingame/Dial").then(({ IngameDial }) => root.render(<IngameDial />));
 } else if (new URLSearchParams(location.search).get("overlay")?.startsWith("core-")) {
   // Core 1.4.0: the capture overlay and picture in picture (src/eternal/media/overlays.tsx).
   const name = new URLSearchParams(location.search).get("overlay");

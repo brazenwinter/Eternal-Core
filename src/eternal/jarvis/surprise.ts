@@ -2,7 +2,7 @@
 // other quick picks the Control Center's Jarvis widget offers (Something short, Finish one). 2.2.0: never the same game
 // twice in a row, the last five sit out where there are enough games, and Jarvis says when nothing is left.
 import { isGame } from "../../store";
-import { tonightPicks, type TonightReason } from "../../tonight";
+import { tonightPicks, type TonightPick, type TonightReason } from "../../tonight";
 import type { Game } from "../../types";
 import { hltbCached } from "../hltb";
 import { isTool } from "../utilities";
@@ -80,4 +80,21 @@ export function finishPick(games: Game[]): { game: Game; reason: TonightReason }
     if (found) return { game: found.game, reason };
   }
   return null;
+}
+
+/** Core 2.5.0, the hub's Play filter "Something short": every installed game Something short could pick, shortest first
+ *  among the least recently played, with its hours. */
+export function shortPicks(games: Game[], count: number): (TonightPick & { hours: number })[] {
+  return installedGames(games).map((game) => {
+    const times = hltbCached(game);
+    return { game, hours: times ? times.main || times.extras || 0 : 0 };
+  }).filter(({ game, hours }) => hours > 0 && hours < SHORT_HOURS && (game.achievements?.percent ?? 0) < 100)
+    .sort((a, b) => a.hours - b.hours || (a.game.lastPlayed ?? 0) - (b.game.lastPlayed ?? 0))
+    .slice(0, count).map(({ game, hours }) => ({ game, hours, reason: "backlog" as const }));
+}
+
+/** Core 2.5.0, the hub's Play filter "Finish one": Aster's picks closest to done, in Finish one's order. */
+export function finishPicks(games: Game[], count: number): TonightPick[] {
+  const picks = tonightPicks(games.filter((game) => !game.hidden && isGame(game) && !isTool(game)), now(), 0, 24);
+  return FINISH.flatMap((reason) => picks.filter((pick) => pick.reason === reason)).slice(0, count);
 }

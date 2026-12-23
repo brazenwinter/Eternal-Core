@@ -652,6 +652,9 @@ namespace Aster.Setup {
             "--remove " + (removal.KeepData ? "1" : "0") + " " + Program.Encode(removal.Local) + " " + Program.Encode(removal.Roaming) :
             "--apply-accepted " + Program.Encode(folder) + " " + (desktop ? "1" : "0") + " " + (start ? "1" : "0") + " " + (launch ? "1" : "0")) + where + " " + request;
           shown = new EventWaitHandle(false, EventResetMode.ManualReset, HandOffPrefix + request);
+          // Core 3.0.0: the removal may close Steam to put its Home buttons back; it runs as administrator, so this window
+          // (which doesn't) starts Steam again afterwards, never the elevated copy.
+          bool steamWasRunning = removal != null && Removal.SteamRunning();
           var proc = Process.Start(new ProcessStartInfo(Program.Assembly.Location, arguments) {
               Verb = "runas", UseShellExecute = true
             });
@@ -678,6 +681,7 @@ namespace Aster.Setup {
                 return;
               }
               if (ExitCode == Program.LaunchAfterExit) { ExitCode = 0; Launcher.Start(Executable, false); }
+              if (steamWasRunning && !Removal.SteamRunning()) Removal.StartSteamQuietly();
               eye.Stop();
               faded = true;
               Window.Close();
@@ -1535,6 +1539,9 @@ namespace Aster.Setup {
       string installed = Registration.InstallLocation();
       step("StepClosing");
       CloseAster(installed);
+      // Core 3.0.0: Steam's and Game Bar's own Home buttons, which Core turned off for its Home shortcuts, go back as they
+      // were before Core's program goes (it closes Steam the way Steam closes itself and starts it again in the background).
+      RestoreHomeKeys(installed);
       if (cancel()) return 1602;
       // Core 2.0.0: Core's entries in HidHide go before Core's program does (HidHide checks the program exists).
       Drivers.ForgetCore(installed, Local);
@@ -1589,6 +1596,37 @@ namespace Aster.Setup {
       Thread.Sleep(800);
     }
 
+    internal static bool SteamRunning() {
+      try { var found = Process.GetProcessesByName("steam"); foreach (var p in found) p.Dispose(); return found.Length > 0; }
+      catch (Exception) { return false; }
+    }
+
+    // Steam started again in the background (-silent), as the signed-in user: only from a setup that isn't elevated.
+    internal static void StartSteamQuietly() {
+      try {
+        string exe = null;
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")) {
+          if (key != null) exe = key.GetValue("SteamExe") as string;
+        }
+        if (String.IsNullOrEmpty(exe)) return;
+        exe = Path.GetFullPath(exe.Replace('/', '\\'));
+        if (!File.Exists(exe)) return;
+        using (Process.Start(new ProcessStartInfo(exe, "-silent") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) })) { }
+      } catch (Exception) { }
+    }
+
+    // Core 3.0.0: the installed Core, started with --restore-home-keys, puts back what home-keys.json says it owes.
+    private static void RestoreHomeKeys(string installed) {
+      if (installed == null) return;
+      string exe = Path.Combine(installed, "aster.exe");
+      if (!File.Exists(exe)) return;
+      try {
+        using (var process = Process.Start(new ProcessStartInfo(exe, "--restore-home-keys") { UseShellExecute = false, CreateNoWindow = true })) {
+          if (process != null && !process.WaitForExit(90000)) { try { process.Kill(); } catch (Exception) { } }
+        }
+      } catch (Exception) { }
+    }
+
     // «Start with Windows» points at a program that is gone.
     private static void ForgetStartWithWindows(string installed) {
       // Aster as this account's Windows shell (Gaming Mode as a console): without Aster the next sign-in would
@@ -1630,7 +1668,21 @@ namespace Aster.Setup {
     private sealed class Installer {
       internal string Name, Url, Sha256, File;
       internal Func<bool> Present;
+      /// <summary>Core 2.4.0: the part of a NuGet package (a zip) that is the installer to run, an MSI.</summary>
+      internal string PackagePart;
     }
+
+    // Core 2.4.0: Microsoft's GameInput, which Core's controller reader (SDL 3.4) uses for Xbox pads so their Share button
+    // reaches Core. Current Windows 11 has it; older builds get Microsoft's own redistributable from its NuGet package
+    // (Microsoft.GameInput, the MSI inside it, signed by Microsoft). Keep in step with "gameinput" in external-binaries.json.
+    private static readonly Installer GameInput = new Installer {
+      Name = "GameInput 4.1.327",
+      Url = "https://api.nuget.org/v3-flatcontainer/microsoft.gameinput/4.1.327/microsoft.gameinput.4.1.327.nupkg",
+      Sha256 = "356bce505e679284497f78b72c675ae69b766562651fc6b35e05dcc454eccc95",
+      File = "microsoft.gameinput.4.1.327.nupkg",
+      PackagePart = "/redist/GameInputRedist.msi",
+      Present = delegate { return ServiceExists("GameInputSvc"); }
+    };
 
     private static readonly Installer HidHide = new Installer {
       Name = "HidHide 1.5.230",
@@ -1669,22 +1721,42 @@ namespace Aster.Setup {
       uint result = 0;
       var wanted = new System.Collections.Generic.List<Installer> { HidHide };
       if (!(PreferVibeshine && VibeshinePresent())) wanted.Add(ViGEmBus);
+      wanted.Add(GameInput); // Core 2.4.0
       foreach (var driver in wanted) {
         if (driver.Present()) continue;
         if (step != null) step("StepDrivers");
         try {
           string file = Download(driver);
           if (file == null) continue;
-          var start = new ProcessStartInfo(file, "/exenoui /qn /norestart") { UseShellExecute = false, CreateNoWindow = true };
+          string package = null;
+          if (driver.PackagePart != null) { package = file; file = Unpack(package, driver.PackagePart); if (file == null) continue; }
+          var start = driver.PackagePart != null
+            ? new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), "/i \"" + file + "\" /qn /norestart") { UseShellExecute = false, CreateNoWindow = true }
+            : new ProcessStartInfo(file, "/exenoui /qn /norestart") { UseShellExecute = false, CreateNoWindow = true };
           using (var process = Process.Start(start)) {
             if (!process.WaitForExit(10 * 60 * 1000)) continue;
             // 3010 and 1641: installed, and Windows wants a restart to finish.
             if (process.ExitCode == 3010 || process.ExitCode == 1641) result = 3010;
           }
           try { System.IO.File.Delete(file); } catch (Exception) { }
+          if (package != null) try { System.IO.File.Delete(package); } catch (Exception) { }
         } catch (Exception) { }
       }
       return result;
+    }
+
+    // Core 2.4.0: the MSI out of a downloaded (and already checked) NuGet package, which is an Open Packaging zip.
+    private static string Unpack(string package, string part) {
+      try {
+        using (var zip = System.IO.Packaging.Package.Open(package, FileMode.Open, FileAccess.Read)) {
+          var uri = System.IO.Packaging.PackUriHelper.CreatePartUri(new Uri(part, UriKind.Relative));
+          if (!zip.PartExists(uri)) return null;
+          string target = Path.Combine(Path.GetDirectoryName(package), Path.GetFileName(part));
+          using (var source = zip.GetPart(uri).GetStream(FileMode.Open, FileAccess.Read))
+          using (var output = System.IO.File.Create(target)) source.CopyTo(output);
+          return target;
+        }
+      } catch (Exception) { return null; }
     }
 
     // The maker's signed installer, only if its bytes match the pinned SHA-256.

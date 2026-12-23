@@ -1,30 +1,20 @@
-//! Steam Controller: Windows only sees it as a game controller through Steam Input, so while Steam
-//! is closed the pad does nothing in Core. Core looks for Valve's controller on USB or its dongle and,
-//! when Steam isn't running, the frontend offers a one-line prompt to start Steam (in the background).
-
-/// Valve's Steam Controller product ids. The 2015 controller: wired, wireless dongle, Bluetooth.
-/// The 2026 controller, from SDL's list (src/joystick/usb_ids.h, "Triton"): wired 0x1302,
-/// Bluetooth 0x1303, and its dongles 0x1304 and 0x1305. Steam Input's virtual pad (0x11ff) and
-/// Valve's headsets and base stations are left out.
-#[cfg(any(windows, test))]
-const CONTROLLER_PRODUCTS: [u32; 7] = [0x1102, 0x1142, 0x1106, 0x1302, 0x1303, 0x1304, 0x1305];
-#[cfg(any(windows, test))]
-const VALVE: u32 = 0x28de;
+//! Steam Controller. Core 2.4.0: Core reads it itself through SDL 3.4's own drivers (guide.rs), with Steam open or closed,
+//! so it no longer depends on Steam Input or starts Steam for it. What stays here: whether one is plugged in or paired (a
+//! Raw Input scan by Valve's ids), whether SDL has it open, and its name and connection for the controller list.
+//! Which ids are a Steam Controller comes from the one shared list (eternal::pads, src/eternal/pads/kinds.json).
 
 #[cfg(any(windows, test))]
 fn is_steam_controller(vendor: u32, product: u32) -> bool {
-    vendor == VALVE && CONTROLLER_PRODUCTS.contains(&product)
+    u16::try_from(vendor).ok().zip(u16::try_from(product).ok()).is_some_and(|(v, p)| crate::eternal::pads::is_steam_controller(v, p))
 }
 
 /// Core 1.4.0, for the controller list (devices.rs): a Valve controller by its HID ids.
 #[cfg(any(windows, test))]
-pub(crate) fn is_valve_controller(vendor: u16, product: u16) -> bool { is_steam_controller(u32::from(vendor), u32::from(product)) }
+pub(crate) fn is_valve_controller(vendor: u16, product: u16) -> bool { crate::eternal::pads::is_steam_controller(vendor, product) }
 
-/// Its name in the list: the 2026 controller ("Triton") or the original.
+/// Its name in the list: Valve calls both generations "Steam Controller" (Core 2.4.0: the board's name too).
 #[cfg(any(windows, test))]
-pub(crate) fn name(product: u16) -> &'static str {
-    if matches!(product, 0x1302..=0x1305) { "Steam Controller (2026)" } else { "Steam Controller" }
-}
+pub(crate) fn name(_product: u16) -> &'static str { "Steam Controller" }
 
 /// How it's connected, as the list says it: its wireless puck or dongle, Bluetooth, or a cable.
 #[cfg(any(windows, test))]
@@ -58,15 +48,28 @@ pub fn present() -> bool { false }
 /// Steam's state for the prompt: a controller is there, and whether Steam runs.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ControllerState { pub present: bool, pub steam_running: bool }
+pub struct ControllerState {
+    pub present: bool,
+    pub steam_running: bool,
+    /// Core 2.4.0: Core's own reader (SDL) has it open, so Steam's Desktop layout keys for it are doubles.
+    pub sdl: bool,
+}
+
+/// Core 2.4.0: a pad SDL has open is a Steam Controller (its GUID holds the USB ids: vendor at bytes 4-5, product 8-9).
+pub fn sdl_has_one() -> bool {
+    crate::guide::connected_pads().iter().filter_map(|pad| pad.guid).any(|guid| {
+        crate::eternal::pads::is_steam_controller(u16::from_le_bytes([guid[4], guid[5]]), u16::from_le_bytes([guid[8], guid[9]]))
+    })
+}
 
 pub fn state() -> ControllerState {
-    let present = present();
+    let sdl = sdl_has_one();
+    let present = sdl || present();
     let steam_running = present && {
         let mut sys = sysinfo::System::new();
         crate::steam_install::steam_running(&mut sys)
     };
-    ControllerState { present, steam_running }
+    ControllerState { present, steam_running, sdl }
 }
 
 /// Starts Steam in the background (`-silent`), as Aster does before launching a game.
@@ -79,6 +82,9 @@ pub fn start_steam() -> Result<(), String> {
 mod tests {
     #[test]
     fn only_the_controller_counts() {
+        assert!(super::is_steam_controller(0x28de, 0x1304));
+        assert!(super::is_steam_controller(0x28de, 0x1305));
+        assert_eq!(super::name(0x1304), "Steam Controller");
         assert!(super::is_steam_controller(0x28de, 0x1142));
         assert!(super::is_steam_controller(0x28de, 0x1302));
         assert!(!super::is_steam_controller(0x28de, 0x11ff));

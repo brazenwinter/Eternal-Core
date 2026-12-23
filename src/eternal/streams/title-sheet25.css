@@ -1,0 +1,9 @@
+/* Core 2.5.0 (his 2.4.0 tour, "options menu when clicking on just episode is half empty"): the episode's Options sheet opens
+   with the episode itself, its picture, its title and a two-line summary, above the rows. */
+.core-ep-lead { flex: none; display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: .875rem; }
+.core-ep-lead-art { display: block; width: 9.5rem; aspect-ratio: 16 / 9; border-radius: .75rem; overflow: hidden; background: #1b1b1e; }
+.core-ep-lead-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.core-ep-lead-copy { display: grid; gap: .3rem; min-width: 0; }
+.core-ep-lead-copy strong { font-size: 1.125rem; font-weight: 700; color: #f4f4f1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-ep-lead-copy small { font-size: .9rem; font-weight: 550; line-height: 1.35; color: rgb(244 244 241 / .66);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

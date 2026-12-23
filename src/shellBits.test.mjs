@@ -42,12 +42,17 @@ test("the bar: one download's percent, several as all of it together, grey when 
   assert.equal(clockBar([row("A", "paused", 1, 4, 0)]).paused, true);
   const mixed = clockBar([row("A", "running", 1, 2, 1), { kind: "stremio", title: "Film", state: "running", progress: { done: 1, total: 4, unit: "percent" } }]);
   assert.equal(mixed.fraction, (.5 + .25) / 2);
+  // 2.5.0 (T24Activities): every byte down, not installed yet: the bar breathes.
+  assert.equal(clockBar([row("Among Us", "running", 693574192, 693574192, 0)]).installing, true);
+  assert.equal(clockBar([row("Among Us", "running", 1, 2, 1)]).installing, false);
+  assert.equal(clockBar([row("A", "running", 2, 2, 0), row("B", "running", 1, 2, 1)]).installing, false);
 });
 
 test("Activities shows five rows, then the count of the rest, with no scroll bar", () => {
   const drop = readFileSync(new URL("./eternal/shell/CoreActivities.tsx", import.meta.url), "utf8");
   assert.match(drop, /const VISIBLE_ROWS = 5;/);
   assert.doesNotMatch(drop, /SetupScroll/);
-  const place = readFileSync(new URL("./eternal/shell/NoticeDrop.tsx", import.meta.url), "utf8");
-  assert.match(place, /30 \* rem/);
+  // 2.5.0 (T24Activities): the box is notice-narrow, 29.375 rem (470 px at 1080p), the clock as its header.
+  const place = readFileSync(new URL("./eternal/shell/dropRules.ts", import.meta.url), "utf8");
+  assert.match(place, /widthRem: 29\.375/);
 });

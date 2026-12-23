@@ -1,0 +1,52 @@
+// Core 3.0.0 (B7, Q1): picture in picture opens straight on the Control Center's Player card, carries Streaming's
+// subtitles (logged every time), keeps the black bars while subtitles show, and Core opened over a full-screen video
+// moves the video into the Player card and back.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+test("B7: from Streaming the state goes out first and the window is made on the card's slot, not in its corner", () => {
+  const player = read("./pipPlayer.ts");
+  const open = player.slice(player.indexOf("async function openFromPlaying"), player.indexOf("/** 3.0.0 (Q1): Core was opened over this video"));
+  assert.ok(open.indexOf("publish();") < open.indexOf("waitForDockSlot("), "the Control Center opens before the window is placed");
+  assert.match(open, /core\("pip_dock", \{ label: slot\.label, rect: rectOf\(slot\.box\), view: slot\.view, ms: glide, open: true \}\)/);
+  assert.match(open, /holdPlace = toCard;/, "nothing places it in a corner while it waits for the card");
+  assert.ok(open.includes("[core:pip] the Player card's slot didn't show in time; opening in its corner"));
+  const rust = read("../../../src-tauri/src/eternal/pip.rs");
+  assert.match(rust, /if open && !\(is_open\(\) && app\.get_webview_window\(LABEL\)\.is_some\(\)\) \{/);
+});
+
+test("B7: subtitles are carried from both of Streaming's players and every hand-over is logged", () => {
+  const player = read("./pipPlayer.ts");
+  assert.ok(player.includes("[core:pip] subtitles carried ${carried.kept.length} of ${carried.total} from Streaming's mpv"));
+  assert.ok(player.includes("[core:pip] subtitles carried ${subtitles.length} of ${nodes.length} from Streaming's web player"));
+  assert.match(player, /track\[data-external-subtitle\]/, "the web player's hidden external track counts as chosen");
+  assert.match(player, /url: `vtt:\$\{subtitles\.length\}`, vtt/, "a blob: subtitle goes along as its text");
+  assert.ok(player.includes("[core:pip] next episode subtitles:"));
+  const window = read("./PipWindow.tsx");
+  assert.match(window, /src=\{vttUrls\[index\] \?\? sub\.url\}/);
+  assert.match(window, /const keep = !sameCrop\(wanted, NO_CROP, 0\) && await subsShowing\(\);/, "bars stay while subtitles show");
+  assert.match(window, /if \(payload\.cmd === "sub-next"\) await reapplyBars\.current\?\.\(\)/);
+});
+
+test("B7: the loading popcorn is about 9rem and centred", () => {
+  const css = read("../streams/starting.css");
+  assert.match(css, /\.core-starting-popcorn \{ position: absolute; left: 50%; top: 50%;[^}]*height: 9rem; transform: translate\(-50%, -50%\)/);
+  assert.match(css, /--cinema-popcorn-size: 9rem/);
+});
+
+test("Q1: Core opened over a video moves it into the Player card, A makes it full screen, closing Core grows it back", () => {
+  const player = read("./pipPlayer.ts");
+  assert.match(player, /window\.addEventListener\("core:open-over-video"/);
+  assert.match(player, /window\.addEventListener\("core:close-over-video"/);
+  assert.match(player, /if \(how === "over-video" && toCard && !reducedMotion\(\)\) await core\("pip_dock", \{ label: "main", rect: rectOf\(full\)/, "it starts full screen");
+  assert.match(player, /const onCard = what === "Home";/, "Orbit and Activities (L3, R3) keep the video in its corner instead");
+  assert.match(player, /if \(wasOverVideo && useStore\.getState\(\)\.overlay === "menu"\) useStore\.setState\(\{ overlay: null \}\);/, "A on the card closes the Control Center too");
+  assert.match(player, /previous\.overlay === "menu" && state\.overlay === null/, "B on the Control Center grows it back");
+  assert.match(player, /ms: GROW_MS \}\)/);
+  const card = read("../controlCenter/player.tsx");
+  assert.match(card, /if \(overVideo && action === "a" && !inside\(\)\) \{ if \(!repeat\) \{ aTaken\.current = true; sendPipCommand\("full"\); \} return true; \}/);
+  assert.match(card, /\[\["a", "Full screen"\], \["b", "Back to the video"\]/);
+});

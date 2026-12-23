@@ -5,8 +5,11 @@ import type { Pad } from "./types";
 import { pad8bitdoArcade } from "./art/8bitdo-arcade";
 
 export const pad: Pad = {
-  kind: "arcade", label: "Leverless arcade", back: false, analog: false, socd: true, rumble: false, sticks: [],
-  names: [...dpad, ["x", "X"], ["y", "Y"], ["rb", "RB"], ["lb", "LB"], ["a", "A"], ["b", "B"], ["rt", "RT"], ["lt", "LT"], ["view", "View"], ["menu", "Menu"], ["home", "Home"], ["l3", "L3"], ["r3", "R3"]],
+  // Core 3.0.0: his is the 8BitDo Arcade, Xbox model: the names printed on it (LSB, RSB, Share, the Xbox button). P1 and P2
+  // copy another button inside the controller, so they aren't buttons of their own here (the page says so).
+  kind: "arcade", label: "8BitDo Arcade", back: false, analog: false, socd: true, rumble: false, sticks: [],
+  names: [...dpad, ["x", "X"], ["y", "Y"], ["rb", "RB"], ["lb", "LB"], ["a", "A"], ["b", "B"], ["rt", "RT"], ["lt", "LT"], ["l3", "LSB"], ["r3", "RSB"],
+    ["view", "View"], ["menu", "Menu"], ["capture", "Share"], ["home", "Xbox"]],
   body: { front: "M40 60 L600 60 Q620 60 620 80 L620 290 Q620 310 600 310 L40 310 Q20 310 20 290 L20 80 Q20 60 40 60Z" },
   parts: [{ id: "left", shape: "circle", x: 110, y: 170, w: 22, label: "←", view: "front" }, { id: "down", shape: "circle", x: 160, y: 160, w: 22, label: "↓", view: "front" },
     { id: "right", shape: "circle", x: 205, y: 175, w: 22, label: "→", view: "front" }, { id: "up", shape: "circle", x: 230, y: 255, w: 26, label: "↑", view: "front" },

@@ -20,6 +20,7 @@ import { CanonOrbCap } from "../motion/canon";
 import { animationsHeld } from "./hold";
 import { useReducedMotionSetting } from "./marks";
 import { moonTarget } from "./moon";
+import { landOnSuspendedGame } from "../resume/wakeLanding"; // Core 2.4.0
 
 /** Presses of the logo, handed to the panel (which decides whether it can open). */
 export const useCoreActivitiesToggle = create(() => ({ presses: 0 }));
@@ -115,6 +116,11 @@ function useWake(): number {
 function CoreWake({ wakes }: { wakes: number }) {
   const reduced = useReducedMotionSetting();
   const [shown, setShown] = useState(0);
+  // Core 2.4.0: waking with a game in Quick Resume lands on that game (resume/wakeLanding.ts), Reduce Motion or not.
+  useEffect(() => {
+    if (!wakes) return;
+    landOnSuspendedGame();
+  }, [wakes]);
   useEffect(() => {
     if (!wakes || reduced) return;
     setShown(wakes);

@@ -80,6 +80,13 @@ windows-capture = "=2.0.1"
 wasapi = "=0.27.0"
 # Core 2.0.0, Core Control: virtual Xbox pads through ViGEmBus when Vibeshine's driver isn't installed (eternal/control/vpad.rs).
 vigem-client = { version = "=0.1.4", features = ["unstable_xtarget_notification"] }
+# Core 2.5.0: Core's own ears (eternal/voice_model.rs): sherpa-onnx (k2-fsa, Apache-2.0) runs NVIDIA's Parakeet on ONNX
+# Runtime (MIT). Shared build: its DLLs ship in the install folder's voice\ and are delay-loaded (build_support.rs);
+# the libraries come from src-tauri/resources/voice (.cargo/config.toml, pinned in external-binaries.json).
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+# The model download is a .tar.bz2: unpacked on his PC after its SHA-256 matches the pin.
+bzip2 = "0.6"
+tar = "0.4"
 # COM interfaces for the control center: Core Audio volume and WMI brightness.
 windows = { version = "0.62", features = [
   "Win32_Foundation",

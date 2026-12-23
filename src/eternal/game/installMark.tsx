@@ -9,7 +9,7 @@ import type { Game, InstallProgress } from "../../types";
 import { DOWNLOAD } from "../../components/Glyph";
 import { size as sizeText } from "../../util";
 import { DownloadMark } from "./DownloadRing";
-import { steamPhase, steamPhaseMark } from "../devices/steamPhase";
+import { allDown, steamPhase, steamPhaseMark } from "../devices/steamPhase";
 import "./install.css";
 
 /** A download's percent, or null while it hasn't a figure yet (queued, starting, waiting on Steam). */
@@ -26,6 +26,8 @@ function markOf(install: InstallProgress): { percent: number | null; label?: str
   if (install.state === "paused") return { percent, label: t("Paused") };
   if (install.state !== "pending" && install.state !== "client") return { percent };
   const label = install.id.startsWith("steam:") ? steamPhaseMark(install.id) : undefined;
+  // 2.5.0: every byte down, Steam not installing yet: a full ring that says so, never "Starting".
+  if (install.id.startsWith("steam:") && allDown(install)) return { percent: 100, label: label ?? t("Downloaded") };
   return steamPhase(install.id)?.phase === "queued" ? { percent: 0, label } : { percent: null, label: label ?? t("Starting") };
 }
 

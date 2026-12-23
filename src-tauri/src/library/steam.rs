@@ -142,10 +142,18 @@ impl Manifest {
             return Some("pending");
         }
         if self.started() || self.flags & UPDATE_RUNNING != 0 {
+            // Core 2.5.0 (Aragami, 22 Dec: Steam showed Play, the row said "Installing" for ever, also after a
+            // restart): a record that says fully installed with no update required has nothing left to transfer,
+            // whatever its leftover "update started" bit says.
+            if self.installed() {
+                return None;
+            }
+            // Core 2.5.0: every byte down but no staging or committing bit is not "installing": Steam hasn't started.
+            // "pending" with the full bar, so the row says "Downloaded, waiting for Steam" (src/util.ts).
             if (self.to_stage > 0 && self.staged >= self.to_stage)
                 || (self.to_download > 0 && self.downloaded.is_some_and(|bytes| bytes >= self.to_download))
             {
-                return Some("installing");
+                return Some("pending");
             }
             if self.to_download > 0 && self.downloaded.is_some_and(|bytes| bytes > 0) {
                 return Some("downloading");
@@ -665,6 +673,24 @@ mod tests {
         assert_eq!(manifest(6 | 1_048_576 | 2_097_152).transfer_phase(), Some("downloading"));
         assert_eq!(manifest(6 | 2_097_152).transfer_phase(), Some("installing"));
         assert_eq!(manifest(6 | 2048 | 2_097_152).transfer_phase(), None);
+    }
+
+    /// Core 2.5.0: Aragami (Steam showed Play, Core said "Installing" for ever) and Among Us (every byte down, never
+    /// installed): "installing" only with Steam's own staging or committing bit.
+    #[test]
+    fn installing_only_when_steam_says_so() {
+        let full = |flags: u32| Manifest { flags, to_download: 100, downloaded: Some(100), ..Manifest::default() };
+        // Installed, no update required, a leftover "update started" bit: done.
+        assert_eq!(full(4 | 1024).transfer_phase(), None);
+        assert!(full(4 | 1024).installed());
+        // Every byte down, Steam not installing: waiting, not installing.
+        assert_eq!(full(2 | 1024).transfer_phase(), Some("pending"));
+        assert_eq!(full(6 | 1024).transfer_phase(), Some("pending"));
+        // Steam's own bits say it installs.
+        assert_eq!(full(2 | 1024 | 2_097_152).transfer_phase(), Some("installing"));
+        assert_eq!(full(2 | 1024 | 4_194_304).transfer_phase(), Some("installing"));
+        // Part way down is still downloading.
+        assert_eq!(Manifest { downloaded: Some(40), ..full(2 | 1024) }.transfer_phase(), Some("downloading"));
     }
 
     fn app_manifest(id: u32, flags: u32, title: &str) -> String {

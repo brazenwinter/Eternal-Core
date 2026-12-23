@@ -1,12 +1,13 @@
-/* Core 1.4.0, the Emulation tab's moving tab (board T14Emulation): the tab lifts with the crimson ring and the
-   short white line, arrows either side nudge, and the games wait behind, dimmed, until it's let go. */
-html[data-core-tab-moving] .library .library-viewport { opacity: .3; transition: opacity .2s ease; }
+/* Core 1.4.0, the Emulation tab's moving tab (board T14Emulation): the tab lifts with the ring and the
+   short white line, arrows either side nudge, and the games wait behind, dimmed, until it's let go.
+   3.0.0 (2.5.0 tour P1): the ring is the user's accent, as on the Library, Apps and Club, not a fixed crimson. */
+html[data-core-tab-moving] .library .library-viewport { opacity: .3; transition: opacity var(--core-dur-2) var(--core-ease-out); }
 html[data-core-tab-moving] .section-ribbon-outlet .filter[data-core-tab-lifted] {
   position: relative;
   translate: 0 -4px;
   border-radius: 13px;
   background: rgb(244 244 241 / .12);
-  box-shadow: 0 0 0 3px #E0314A, 0 10px 26px rgb(0 0 0 / .7), 0 0 22px rgb(224 49 74 / .35);
+  box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 10px 26px rgb(0 0 0 / .7), 0 0 22px var(--ui-accent-glow, rgb(224 49 74 / .35));
   overflow: visible;
 }
 html[data-core-tab-moving] .section-ribbon-outlet .filter[data-core-tab-lifted]::after {
@@ -36,7 +37,8 @@ html[data-core-tab-moving] .section-ribbon-outlet .filter[data-core-tab-lifted]:
   min-height: 3.375rem; padding: 0 .875rem; border: 0; border-radius: .75rem; background: var(--core-elev-2);
   color: var(--core-ink); text-align: left; font: inherit; cursor: pointer;
 }
-.core-source-hit.is-focused { box-shadow: var(--core-ring); }
+/* 3.0.0 (2.5.0 tour P1): the accent, not --core-ring's fixed crimson. */
+.core-source-hit.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 22px var(--ui-accent-glow, rgb(224 49 74 / .35)); }
 .core-source-hit.is-focused::after {
   content: ""; position: absolute; left: .875rem; bottom: .25rem; width: 1.5rem; height: .1875rem; border-radius: 2px; background: var(--core-ink);
 }

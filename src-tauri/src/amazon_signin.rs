@@ -63,7 +63,7 @@ pub(super) async fn login(app: &AppHandle, http: &reqwest::Client, epoch: u64) -
     let scale=main.scale_factor().map_err(|_|super::UNAVAILABLE)?;
     let (tx,mut rx)=tokio::sync::mpsc::channel(1);
     let builder=WebviewBuilder::new(PANEL,WebviewUrl::External(url)).incognito(true).auto_resize()
-        .data_directory(crate::paths::get().main_webview().to_path_buf())
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::AMAZON))
         .disable_drag_drop_handler().devtools(false)
         .initialization_script(crate::login_window::scrollbar_script(app))
         .on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny)

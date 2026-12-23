@@ -9,6 +9,7 @@ import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { eternalSettings } from "../settings";
 import { matchGame } from "./match";
+import { reportProblem } from "../notices/problem";
 
 export const CLUB_SITE = "https://www.playretrogamesclub.com";
 
@@ -290,7 +291,8 @@ export function showInLibrary(match: LibraryMatch | null) {
 
 export function openLink(url: Maybe<string>) {
   if (!url?.startsWith("https://")) return;
-  void api.openUrl(url).catch(() => toast(t("Couldn't open the page"), "warn"));
+  void api.openUrl(url).catch((error) => reportProblem({ area: "club", what: t("The club's page didn't open"), why: t("Windows didn't hand the link to a browser"),
+    action: { label: t("Try again"), run: () => openLink(url) }, error }));
 }
 
 export const discordLink = () => useClub.getState().site?.home.links.discord ?? useClub.getState().feed?.links.discord ?? null;

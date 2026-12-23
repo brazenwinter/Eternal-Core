@@ -687,7 +687,13 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) {
 /// `user-copies/user-<day>.json`, the newest 7 days kept. Copies only, never moves: the live file stays put.
 fn keep_user_copies(dir: &Path, path: &Path) {
     if !path.is_file() { return; }
-    let _ = fs::copy(path, path.with_extension("json.prev"));
+    // Core 2.4.0: a file that looks reset never replaces a good copy (eternal/settings_recovery.rs).
+    let prev = path.with_extension("json.prev");
+    if crate::eternal::settings_recovery::file_worse_than(path, &prev) {
+        crate::log::warn("[core:settings] not copying user.json over user.json.prev: it looks reset next to it");
+        return;
+    }
+    let _ = fs::copy(path, &prev);
     let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0);
     let copies = dir.join("user-copies");
     let today = copies.join(format!("user-{day}.json"));

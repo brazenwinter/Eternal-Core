@@ -11,6 +11,16 @@
 // Cancel), a sideways flick of the right stick or a finger's swipe clears a notice, A on an update updates, Start updates
 // everything, Y is search and hold Y Jarvis; hold X, hold Y and View no longer do anything here. The drop, the notices and
 // the download hang from one right edge and one top under the clock; the download's bar runs along the drop's top.
+// Core 2.4.0 (2.3.0 tour, T23Activities): the clock opens up. R3 slides the bar's time and date down into the drop as its
+// header (../activities/ClockHeader.tsx: big time, weekday and date, weather, the Christmas line) while the bar's clock
+// fades, so it's never shown twice; the drop is centred on where the clock was, kept inside the bar. Rows show real times
+// under Today, Yesterday and the day; only the focused row's title scrolls; the footer is one line, "32 more · Hold R3 for all".
+// Core 2.5.0 (2.4.0 tour: "it feels like it is going on top of [the time and date] … it is also too big now"; his correction
+// 22 Dec; board T24Activities): the clock keeps its exact size and place and becomes the box's header. On R3 the box's
+// edge appears round the clock and draws down from it (the bar's clock hides under an exact copy, so it never moves);
+// the box is notice-narrow (470 px at 1080p) with its right edge on the notices' (the clock's plus 22 px); one small
+// line under the clock; five rows, then "N more · Hold R3 for all". Reduced motion: it appears and goes, no unroll.
+// Opening is one of the logo's big moments (moon.ts).
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -33,13 +43,15 @@ import { activitySheetRows, useNoticeLeave, useSwipe } from "../activities/contr
 import { runShell } from "../controls/shortcuts";
 import { clockBar } from "./clockProgressRules";
 import { coreNoticeAction } from "../storefront/afterBuy";
-import { EntryContent, GROUP_LABEL, groupOf, importantNotice, markNoticesSeen, noticesSeenUntil, rowLabel, Section, updateNotice, useActivityModel,
+import { EntryContent, importantNotice, markNoticesSeen, noticesSeenUntil, rowLabel, updateNotice, useActivityModel,
   type Entry } from "../activities/model";
 import { useActivitiesPage } from "../activities/open";
-import { CanonCountdownRow } from "../motion/canon";
+import { DropClockHead } from "../activities/ClockHeader";
 import { useCoreShell } from "../controls/state";
 import { placeUnderClock, useDropState } from "./NoticeDrop";
+import { coreMoment } from "./moon";
 import "./core-activities.css";
+import { SEC, fillStyle } from "../look/motion";
 
 const priority = Layer.modal + 3;
 const ease = [0.2, 0.8, 0.2, 1] as const;
@@ -47,6 +59,8 @@ const ease = [0.2, 0.8, 0.2, 1] as const;
 const DONE_WORDS_MS = 1400;
 /** 2.2.0 (T21Activities): five rows show; the rest is "3 more", and hold R3 opens all of it. */
 const VISIBLE_ROWS = 5;
+/** 2.5.0: how far into the roll-up (0.3 s) the box has rolled back up to the clock, and the bar's clock shows again. */
+const CLOCK_BACK_MS = 190;
 const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing to report. Enjoy it while it lasts.", "Not a thing going on. I'll say when there is."];
 
 /** The time turns crimson for unseen notices and pulses for important ones (theme of the top bar's clock). */
@@ -109,8 +123,32 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const shown = opened && active;
   useEffect(() => { useDropState.setState({ activitiesOpen: shown }); }, [shown]);
   useEffect(() => () => useDropState.setState({ activitiesOpen: false }), []);
+  // 2.5.0: the box is drawn until its roll-up ends; the bar's clock hides under the box's copy of it while the box holds
+  // it (core-activities.css), and comes back as the box rolls up to the clock, so the time never moves or doubles.
+  const [drawn, setDrawn] = useState(false);
+  const [closing, setClosing] = useState(false);
+  useLayoutEffect(() => {
+    if (shown) { setDrawn(true); setClosing(false); }
+    else if (drawn) { if (reduced) setDrawn(false); else setClosing(true); }
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (drawn && !closing) { root.setAttribute("data-core-clock-open", ""); return; }
+    if (!drawn) { root.removeAttribute("data-core-clock-open"); return; }
+    const timer = window.setTimeout(() => root.removeAttribute("data-core-clock-open"), CLOCK_BACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [drawn, closing]);
+  useEffect(() => () => document.documentElement.removeAttribute("data-core-clock-open"), []);
 
-  const open = () => { sound.activitiesOpen(); setFocused(undefined); previousIndex.current = 0; windowStart.current = 0; setOpened(true); };
+  const open = () => {
+    placeUnderClock();
+    sound.activitiesOpen(); setFocused(undefined); previousIndex.current = 0; windowStart.current = 0; setOpened(true);
+    // The logo's moment; its sparks mark the box's corner under the clock.
+    const root = getComputedStyle(document.documentElement);
+    const x = parseFloat(root.getPropertyValue("--core-drop-left")) + parseFloat(root.getPropertyValue("--core-drop-width"));
+    const y = parseFloat(root.getPropertyValue("--core-drop-top"));
+    coreMoment("activities", Number.isFinite(x) && Number.isFinite(y) ? { x: x - 24, y } : null);
+  };
   const toggle = () => {
     if (opened) close();
     else if (active) open();
@@ -259,38 +297,36 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const host = document.querySelector(".app");
   return <>
     <AnimatePresence>{shown && <motion.div className="section-navigation-scrim activity-scrim core-drop-scrim" aria-hidden="true"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? .16 : .26, ease }} />}</AnimatePresence>
-    <AnimatePresence>{shown && <motion.section id={id} ref={panel} className="core-drop core-activity-drop" role="dialog" aria-label={label}
-      initial={reduced ? { opacity: 0 } : { opacity: 1, clipPath: "inset(0 0 100% 0 round 1.375rem)" }}
-      animate={reduced ? { opacity: 1, transition: { duration: .16 } } : { opacity: 1, clipPath: "inset(0 0 0% 0 round 1.375rem)", transition: { duration: .28, ease } }}
-      exit={reduced ? { opacity: 0, transition: { duration: .12 } } : { clipPath: "inset(0 0 100% 0 round 1.375rem)", transition: { duration: .2, ease: "easeIn" } }}>
-      {bar && <span className="core-drop-progress" data-paused={bar.paused || undefined} role="progressbar" aria-label={bar.title}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(bar.fraction * 100)}><b style={{ width: `${bar.fraction * 100}%` }} /></span>}
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base, ease }} />}</AnimatePresence>
+    {drawn && <section id={id} ref={panel} className={`core-drop core-activity-drop${closing ? " is-closing" : reduced ? "" : " is-opening"}`}
+      role="dialog" aria-label={label} aria-hidden={closing || undefined}
+      onAnimationEnd={(event) => { if (event.target === event.currentTarget && closing) { setDrawn(false); setClosing(false); } }}>
+      <DropClockHead />
+      <span className={`core-drop-progress${bar ? "" : " is-rule"}`} data-paused={bar?.paused || undefined} data-installing={bar?.installing || undefined}
+        role={bar ? "progressbar" : "presentation"} aria-label={bar?.title}
+        aria-valuemin={bar ? 0 : undefined} aria-valuemax={bar ? 100 : undefined} aria-valuenow={bar ? Math.round(bar.fraction * 100) : undefined}>
+        {bar && <b style={fillStyle(bar.fraction)} />}
+      </span>
       <motion.div className="core-drop-body" initial={reduced ? false : { opacity: 0, y: "-.875rem" }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: reduced ? 0 : .26, delay: reduced ? 0 : .08, ease }}>
-        <CanonCountdownRow />
+        transition={{ duration: reduced ? 0 : SEC.base, delay: reduced ? 0 : .1, ease }}>
         {entries.length ? <div ref={list} role="list" aria-label={label} className="activity-list core-activity-list">
-          {showing.map((entry, index) => {
-            const group = groupOf(entry);
-            const heading = index === 0 || groupOf(showing[index - 1]) !== group;
+          {showing.map((entry) => {
             const fresh = entry.kind === "notice" && entry.notice.at > seenUntil;
             return <div key={entry.id} className="activity-row-frame">
-              {heading && <Section aside={group === "now" && model.pinned.length ? t("Stay until they finish") : undefined}>{t(GROUP_LABEL[group])}</Section>}
               <button type="button" data-id={entry.id} data-notice={entry.kind === "notice" || undefined}
                 className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${leaveClass(entry)}`}
                 aria-label={rowLabel(entry)} aria-disabled={entry.kind === "update" && !entry.game.actionable || undefined}
                 onFocus={() => setFocused(entry.id)} onClick={() => { if (!swipe.swiped()) model.activate(entry); }} {...swipe.handlers(entry)}>
-                <EntryContent entry={entry} seenUntil={seenUntil} twoLine />
+                <EntryContent entry={entry} seenUntil={seenUntil} twoLine focused={selected?.id === entry.id} />
               </button>
             </div>;
           })}
-          {more > 0 && <div className="core-activity-more">
-            <span>{t("{n} more", { n: more })}</span>
-            <span className="core-activity-more-hold"><span className="core-activity-more-key">{t("Hold R3")}</span>{t("All of it")}</span>
+          {more > 0 && <div className="core-activity-more is-one-line">
+            {t("{n} more", { n: more })} · {t("Hold")} <span className="core-activity-more-key">R3</span> {t("for all")}
           </div>}
         </div> : <p className="core-drop-quiet">{t(quiet)}</p>}
       </motion.div>
-    </motion.section>}</AnimatePresence>
+    </section>}
     <OptionsSheet open={shown && sheet} title="Options" subject={selected ? rowLabel(selected) : undefined} rows={sheetRows}
       priority={priority + 1} onClose={() => setSheet(false)} />
     {host && flights.length > 0 && createPortal(flights.map((flight) => <FlyingActivity key={flight.key} flight={flight}

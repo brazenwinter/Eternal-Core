@@ -36,16 +36,16 @@
 @keyframes cj-flick { 0% { translate: 0 0; scale: 1; } 25% { translate: 0 -7%; scale: 1.1; } 50% { translate: 0 1.5%; scale: .98; } 75%, 100% { translate: 0 0; scale: 1; } }
 @keyframes cj-pop { 0% { opacity: 0; scale: .6; } 30% { opacity: .9; scale: 1; } 100% { opacity: 0; scale: 1.5; } }
 @keyframes cj-bright { 0%, 100% { opacity: .14; } 25% { opacity: .6; } }
-.core-jarvis-core[data-moment="pleased"] .cj-body { animation: cj-flick .9s ease-out 1 both; }
-.core-jarvis-core[data-moment="pleased"] .cj-pop { animation: cj-pop .9s ease-out 1 both; }
-.core-jarvis-core[data-moment="pleased"] .cj-glow { animation: cj-bright .9s ease-out 1 both; }
+.core-jarvis-core[data-moment="pleased"] .cj-body { animation: cj-flick .9s var(--core-ease-out) 1 both; }
+.core-jarvis-core[data-moment="pleased"] .cj-pop { animation: cj-pop .9s var(--core-ease-out) 1 both; }
+.core-jarvis-core[data-moment="pleased"] .cj-glow { animation: cj-bright .9s var(--core-ease-out) 1 both; }
 
 /* Wink: he squints shut for a blink with a small tilt, and a star glints beside him. */
 .cj-spark { fill: #fff; opacity: 0; filter: drop-shadow(0 0 4px #3FD0E0); }
 @keyframes cj-wink { 0%, 20% { scale: 1 1; rotate: 0deg; } 35% { scale: 1 .12; rotate: -6deg; } 52% { scale: 1 1; rotate: -3deg; } 80%, 100% { scale: 1 1; rotate: 0deg; } }
 @keyframes cj-glint { 0%, 30% { opacity: 0; scale: 0; rotate: 0deg; } 50% { opacity: 1; scale: 1; rotate: 45deg; } 85%, 100% { opacity: 0; scale: 0; rotate: 90deg; } }
-.core-jarvis-core[data-moment="wink"] .cj-body { animation: cj-wink 1.2s ease-in-out 1 both; }
-.core-jarvis-core[data-moment="wink"] .cj-spark { animation: cj-glint 1.2s ease-out 1 both; }
+.core-jarvis-core[data-moment="wink"] .cj-body { animation: cj-wink 1.2s var(--core-ease-std) 1 both; }
+.core-jarvis-core[data-moment="wink"] .cj-spark { animation: cj-glint 1.2s var(--core-ease-out) 1 both; }
 
 :root.core-anim-hold .core-jarvis-core * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { .core-jarvis-core * { animation: none !important; } }

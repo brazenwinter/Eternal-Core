@@ -6,8 +6,9 @@ import { api, isTauri, type ConnectedController } from "../../api";
 import { useControllerBatteries, type ControllerBatteryItem } from "../../controllerBatteryState";
 import { t } from "../../i18n";
 import { eternalSettings, setEternal } from "../settings";
+import { asStringRecord, readChoice, useChoice, writeChoice } from "../system/pageChoices"; // Core 2.4.0
 import { chooseProfile, controlProfile, controlProfiles, type LivePad, type Profile } from "./api";
-import { bindingLabel, defaultBinding } from "./bindings";
+import { bindingLabel, isRemap } from "./bindings";
 import { isCoreOwned, nameOf, type Pad } from "./controls";
 
 export type Battery = { percent: number | null; charging: boolean; text: string | null };
@@ -86,12 +87,23 @@ export async function pickProfile(pad: LivePad, game: string | null, id: string)
   return all.find((item) => item.id === id) ?? controlProfile(null, pad.kind);
 }
 
-/** The buttons a profile sends somewhere else, with their new job. */
+/** The controls a profile really sends somewhere else, with their new job. Core 2.5.0 (2.4.0 tour: an "RT RT" callout on a
+ *  trigger nobody had changed): bindings are compared in one spelling, so a binding that only looks different (or a tuning
+ *  change) is no callout; a stick that now works as the mouse, a D-pad or the other stick is. Only controls this pad has. */
 export function changesOf(def: Pad, profile: Profile | null): { id: string; key: string; text: string }[] {
   if (!profile) return [];
-  return Object.entries(profile.bindings)
-    .filter(([control, binding]) => !isCoreOwned(control) && binding !== defaultBinding(control))
+  const has = (control: string) => def.names.some(([id]) => id === control);
+  const out = Object.entries(profile.bindings)
+    .filter(([control, binding]) => has(control) && !isCoreOwned(control) && isRemap(control, binding))
     .map(([control, binding]) => ({ id: control, key: nameOf(def, control), text: bindingLabel(binding) }));
+  for (const stick of ["ls", "rs"] as const) {
+    const tune = profile.sticks[stick];
+    if (!tune || !has(stick)) continue;
+    const text = tune.mode === "mouse" ? t("The mouse") : tune.mode === "dpad" ? t("A D-pad") : tune.mode === "none" ? t("Nothing")
+      : tune.to && tune.to !== stick ? nameOf(def, tune.to) : null;
+    if (text) out.push({ id: stick, key: nameOf(def, stick), text });
+  }
+  return out;
 }
 
 /** Moves a pad one place later in the player order (the last goes back to first), as Settings › Controllers does. */
@@ -113,19 +125,16 @@ export function makeFirstPlayer(pads: readonly LivePad[], key: string) {
 }
 
 // Which traced body a Wii Remote is drawn with (his red one with the Nunchuk, or the LEGO one): Windows can't tell the
-// two apart, so the choice is his, per pad, kept on this PC.
-const VARIANT_KEY = "core.control.padArt";
-function readVariants(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(VARIANT_KEY) ?? "{}") ?? {}; } catch { return {}; }
-}
+// two apart, so the choice is his, per pad. Core 2.4.0: kept in the settings file (system/pageChoices.ts).
 export function usePadVariant(key: string | undefined): [string | null, (variant: string | null) => void] {
-  const [all, setAll] = useState(readVariants);
+  const all = useChoice("padArt", asStringRecord) ?? {};
   const set = (variant: string | null) => {
     if (!key) return;
-    const next = { ...readVariants() };
+    const next = { ...(readChoice("padArt", asStringRecord) ?? {}) };
     if (variant) next[key] = variant; else delete next[key];
-    try { localStorage.setItem(VARIANT_KEY, JSON.stringify(next)); } catch { /* private storage off: this session only */ }
-    setAll(next);
+    writeChoice("padArt", next);
   };
-  return [key ? all[key] ?? null : null, set];
+  // Core 3.0.0: his only remote is the LEGO one (Mark III plan: a standard remote keeps a plain drawing), so a remote on the
+  // DolphinBar is the LEGO one until he says otherwise.
+  return [key ? all[key] ?? (key.startsWith("wiimote:") ? "lego" : null) : null, set];
 }

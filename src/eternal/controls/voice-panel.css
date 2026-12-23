@@ -35,3 +35,38 @@
 .core-voice-hints { margin-top: .875rem; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-size: .90625rem; font-weight: 650; color: rgb(244 244 241 / .56); }
 .core-voice-hints > span { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
 .core-voice-key { display: inline-flex; align-items: center; gap: .25rem; }
+/* 2.5.0 (2.4.0 tour, "search bar should always match Jarvis color"): Y's search and hold Y's panel wear the same cyan edge. */
+.core-voice { box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .55), inset 0 0 0 1.5px color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 45%, transparent); }
+
+/* Core 2.5.0 (board VoicePanel): the honest listening sign. Sizes are the board's px at 1080p (1rem = 16px). */
+/* The mic it uses, in the head's right corner ("DualSense mic"). */
+.core-voice-mic > svg, .core-voice-pill.is-muted > svg { width: 1.125rem; height: 1.125rem; flex: none; }
+.core-voice-mic { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; }
+/* Muted: the warning red, whatever the accent. */
+.core-voice-pill.is-muted { background: rgb(224 49 74 / .22); color: #FF8A9C; }
+/* The live level, under the words: 5 px bars, 10 px apart, that move only with his voice. */
+.core-voice-bars { display: flex; align-items: center; gap: .3125rem; height: 1.875rem; margin-top: .125rem; overflow: hidden; }
+.core-voice-bars > i { flex: none; width: .3125rem; height: 100%; border-radius: .1875rem; background: var(--core-jarvis-cyan, #3FD0E0);
+  transform: scaleY(var(--core-fill, .15)); transition: transform 70ms linear; }
+/* Muted or hearing nothing: his mark greys and rests. */
+.core-jarvis-core.is-dim { filter: grayscale(1) brightness(.62); opacity: .9; }
+.core-voice.is-still .core-voice-bars > i { transition: none; }
+.core-voice.is-still .core-jarvis-core * { animation: none !important; }
+
+/* "Once, the first time": the card for Core's own ears (760 × 330 at 1080p, its own darker face). */
+.core-voice.is-card { width: min(47.5rem, calc(100vw - 8rem)); padding: 1.25rem 1.875rem 1.5rem; border-radius: 1.625rem; background: #131315;
+  box-shadow: 0 1.5rem 3.75rem rgb(0 0 0 / .55), inset 0 0 0 1px rgb(244 244 241 / .12); }
+.core-voice-card-top { display: flex; align-items: center; gap: 1.125rem; }
+.core-voice-card-title { font-size: 1.75rem; line-height: 1.25; font-weight: 700; }
+.core-voice-card-sub { margin-top: .25rem; font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-voice-card-size { margin-top: 1.25rem; font-size: 1.1875rem; font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-voice-card-buttons { margin-top: 1.25rem; display: flex; gap: 1rem; }
+.core-voice-card-button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .625rem; height: 4rem;
+  border-radius: 1rem; background: rgb(244 244 241 / .12); color: #f4f4f1; font-size: 1.3125rem; font-weight: 600; }
+.core-voice-card-button > svg { width: 1.5rem; height: 1.5rem; }
+/* The focused choice is the white one, with Core's short line under it. */
+.core-voice-card-button.is-focused { position: relative; background: #f4f4f1; color: #0b0b0c; }
+.core-voice-card-button.is-focused::after { content: ""; position: absolute; left: 50%; bottom: -.625rem; width: 1.5rem; height: .1875rem;
+  margin-left: -.75rem; border-radius: .125rem; background: var(--accent, #E0314A); }
+.core-voice-card .core-voice-hints { margin-top: 1.5rem; }
+@media (prefers-reduced-motion: reduce) { .core-voice-bars > i { transition: none; } }

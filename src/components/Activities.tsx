@@ -47,14 +47,15 @@ export const ActivityArt = memo(function ActivityArt({ item }: { item: ActivityR
   </span>;
 });
 
-export const ActivityTitle = memo(function ActivityTitle({ title }: { title: string }) {
+// Core 2.4.0: `still` keeps a title at its start with an ellipsis (only the focused row scrolls in Core's Activities).
+export const ActivityTitle = memo(function ActivityTitle({ title, still }: { title: string; still?: boolean }) {
   const clip = useRef<HTMLSpanElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
   useLayoutEffect(() => {
     const viewport = clip.current;
     const text = line.current;
-    if (!viewport || !text || reduced) return;
+    if (!viewport || !text || reduced || still) return;
     let animation: Animation | undefined;
     let edgeAnimation: Animation | undefined;
     const position = () => {
@@ -98,8 +99,8 @@ export const ActivityTitle = memo(function ActivityTitle({ title }: { title: str
     resize.observe(viewport);
     resize.observe(text);
     return () => { resize.disconnect(); animation?.cancel(); edgeAnimation?.cancel(); viewport.removeAttribute("data-overflow"); };
-  }, [title, reduced]);
-  return <span ref={clip} className="activity-title" title={title}><span ref={line}>{title}</span></span>;
+  }, [title, reduced, still]);
+  return <span ref={clip} className="activity-title" title={title} data-still={still || undefined}><span ref={line}>{title}</span></span>;
 });
 
 export type Flight = { key: number; item: ActivityRow; from: ActivityOrigin; to: { x: number; y: number } };

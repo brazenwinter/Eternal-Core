@@ -14,7 +14,16 @@ import { core } from "../coreApi";
 import { eternalSettings } from "../settings";
 
 export type WiimoteStatus = "off" | "searching" | "connected" | "dolphin";
-export const useWiimote = create<{ status: WiimoteStatus; pressed: Action[] }>(() => ({ status: "off", pressed: [] }));
+/** Core 2.4.0: one remote on the DolphinBar that answers: its slot (1 to 4), battery (0 to 100) and Nunchuk. */
+export type WiimoteRemote = { slot: number; battery: number | null; nunchuk: boolean };
+type WiimoteState = { status: WiimoteStatus; remotes: WiimoteRemote[] };
+export const useWiimote = create<{ status: WiimoteStatus; remotes: WiimoteRemote[]; pressed: Action[] }>(() => ({ status: "off", remotes: [], pressed: [] }));
+
+function applyState(next: WiimoteState) {
+  const now = useWiimote.getState();
+  if (now.status === next.status && JSON.stringify(now.remotes) === JSON.stringify(next.remotes)) return;
+  useWiimote.setState({ status: next.status, remotes: next.remotes ?? [] });
+}
 
 const REPEATS = new Set<Action>(["up", "down", "left", "right"]);
 const timers = new Map<Action, number>();
@@ -98,13 +107,15 @@ function follow() {
 
 async function pollStatus() {
   if (document.hidden) return;
-  try { useWiimote.setState({ status: await core<WiimoteStatus>("wiimote_status") }); } catch { /* not in the app */ }
+  try { applyState(await core<WiimoteState>("wiimote_status")); } catch { /* not in the app */ }
 }
 
 export function watchWiimote() {
   if (!isTauri) return;
   void import("@tauri-apps/api/event").then(({ listen }) => listen<{ action: Action; pressed: boolean }>("core-wiimote",
     ({ payload }) => press(payload.action, payload.pressed)));
+  // Core 2.4.0: a remote turned on or off on the bar shows at once (Rust drops a silent one within 5 s).
+  void import("@tauri-apps/api/event").then(({ listen }) => listen<WiimoteState>("core-wiimote-remotes", ({ payload }) => applyState(payload)));
   follow();
   useStore.subscribe(follow);
   window.setInterval(() => void pollStatus(), 4000);

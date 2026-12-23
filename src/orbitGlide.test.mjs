@@ -19,9 +19,13 @@ test("the Library's names and Orbit's share the curve", () => {
   const shell = readFileSync(new URL("./eternal/shell/shell.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const library = readFileSync(new URL("./eternal/shell/libraryBar.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const orbit = readFileSync(new URL("./eternal/shell/orbit.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  // 2.3.0: both fold a grid column on the same 300 ms ease-out; the Library's old max-width fold is gone.
-  assert.match(library, /grid-template-columns \.3s cubic-bezier\(\.16, 1, \.3, 1\)/);
-  assert.match(orbit, /grid-template-columns \.3s cubic-bezier\(\.16, 1, \.3, 1\)/);
+  // 3.0.0 (M3): neither animates grid columns any more (the tabs slide by FLIP in orbitGlide.ts); both names fade on the
+  // same token, and the name you leave fades as it goes on both bars. The Library's old max-width fold stays gone.
+  for (const css of [library, orbit]) {
+    assert.doesNotMatch(css, /transition:[^;]*grid-template-columns/);
+    assert.match(css, /transition: opacity var\(--core-dur-2\) var\(--core-ease-out\)/);
+    assert.match(css, /\[data-core-leaving\]/);
+  }
   assert.doesNotMatch(shell, /max-width \.3s cubic-bezier/);
   assert.doesNotMatch(shell, /section-navigation > \.tab > \.btn-label \{ display: none; \}/);
 });

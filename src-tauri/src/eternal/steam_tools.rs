@@ -62,6 +62,15 @@ pub fn set_remote_control(enabled: bool) -> Result<(), String> {
 /// Closes Steam the way Steam closes itself (`-shutdown`), runs `while_closed`, and starts it again
 /// in the background. Only ever called from Vonn's own press.
 pub fn restart(while_closed: impl FnOnce()) -> Result<(), String> {
+    let client = close()?;
+    while_closed();
+    std::process::Command::new(&client).arg("-silent").spawn().map(|_| ()).map_err(|error| format!("Couldn't start Steam: {error}"))
+}
+
+/// Closes Steam the way Steam closes itself (`-shutdown`) and waits for it; Steam's own program path back. Core 3.0.0:
+/// the uninstall runs as administrator and must not start Steam again itself (Steam would then run as administrator);
+/// Setup's own window, which isn't, starts it.
+pub fn close() -> Result<PathBuf, String> {
     let client = crate::library::steam::steam_client().ok_or("Steam isn't installed")?;
     if steam_running() {
         std::process::Command::new(&client).arg("-shutdown").spawn().map_err(|error| format!("Couldn't close Steam: {error}"))?;
@@ -73,8 +82,7 @@ pub fn restart(while_closed: impl FnOnce()) -> Result<(), String> {
         // Steam writes its config files as it goes; give it a moment after the process ends.
         std::thread::sleep(Duration::from_secs(2));
     }
-    while_closed();
-    std::process::Command::new(&client).arg("-silent").spawn().map(|_| ()).map_err(|error| format!("Couldn't start Steam: {error}"))
+    Ok(client)
 }
 
 /// The ids in Steam's controller blacklist.

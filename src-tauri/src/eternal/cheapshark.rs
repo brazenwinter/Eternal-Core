@@ -128,6 +128,29 @@ pub fn kept(appid: u32) -> Option<Prices> {
     CACHE.lock().ok()?.get(&appid).and_then(|(_, found)| found.clone())
 }
 
+/// Core 3.0.0 (L9): CheapShark's best-rated deals on Steam itself (storeID 1), as Steam app ids, best first. Kept 30 min.
+/// The deal carousel turns them into Steam's own entries (prices in his currency), so nothing is bought through here.
+pub async fn top_steam_deals() -> Result<Vec<u32>, String> {
+    static TOP: LazyLock<Mutex<Option<(Instant, Vec<u32>)>>> = LazyLock::new(|| Mutex::new(None));
+    if let Some((at, kept)) = TOP.lock().ok().and_then(|top| top.clone()) {
+        if at.elapsed() < Duration::from_secs(30 * 60) { return Ok(kept); }
+    }
+    let list = get(&format!("{API}/deals"), &[("storeID", "1"), ("sortBy", "Deal Rating"), ("onSale", "1"), ("pageSize", "20")]).await?;
+    let ids = top_deal_ids(&list);
+    if let Ok(mut top) = TOP.lock() { *top = Some((Instant::now(), ids.clone())); }
+    Ok(ids)
+}
+
+/// The Steam app ids in a CheapShark deals answer, in its order, each once.
+fn top_deal_ids(list: &Value) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    list.as_array().into_iter().flatten()
+        .filter(|deal| number(deal.get("savings")).unwrap_or(0.0) >= 1.0)
+        .filter_map(|deal| text(deal.get("steamAppID"))?.parse::<u32>().ok().filter(|id| *id > 0))
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -146,5 +169,16 @@ mod tests {
         assert_eq!(prices.stores[0].cut, 75);
         assert_eq!(prices.stores[0].url.as_deref(), Some("https://www.cheapshark.com/redirect?dealID=c%2Bd%3D"));
         assert_eq!(prices.lowest.as_deref(), Some("$0.99"));
+    }
+
+    #[test]
+    fn top_deals_are_steam_ids_in_order_once() {
+        let list = serde_json::json!([
+            {"title": "A", "steamAppID": "620", "savings": "75.0"},
+            {"title": "B", "steamAppID": null, "savings": "60"},
+            {"title": "C", "steamAppID": "400", "savings": "0.000000"},
+            {"title": "D", "steamAppID": "620", "savings": "50"},
+            {"title": "E", "steamAppID": 70, "savings": 40}]);
+        assert_eq!(super::top_deal_ids(&list), vec![620, 70]);
     }
 }

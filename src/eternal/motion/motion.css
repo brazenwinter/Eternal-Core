@@ -26,7 +26,7 @@
   inset: 0;
   overflow: hidden;
   background-color: #000;
-  transition: background-color .6s ease;
+  transition: background-color .6s var(--core-ease-out);
 }
 .core-boot-mark {
   position: absolute;
@@ -36,14 +36,14 @@
   height: var(--core-mark-box);
   margin: calc(var(--core-mark-box) / -2) 0 0 calc(var(--core-mark-box) / -2);
   transform-origin: 50% 50%;
-  transition: transform .82s cubic-bezier(.6, 0, .2, 1), opacity .5s ease;
+  transition: transform .82s var(--core-ease-std), opacity .5s var(--core-ease-out);
 }
 .core-boot-orb { display: block; width: 100%; height: 100%; }
-.core-boot[data-stage="key"] .core-boot-mark { animation: core-boot-key .55s cubic-bezier(.2, .7, .2, 1) both; }
+.core-boot[data-stage="key"] .core-boot-mark { animation: core-boot-key .55s var(--core-ease-std) both; }
 @keyframes core-boot-key { from { opacity: 0; scale: .92; } to { opacity: 1; scale: 1; } }
 /* Waking: Home shows through as the orb flies home. At start the welcome screen does that fade itself. */
 .core-boot[data-wake][data-stage="fly"] { background-color: rgb(0 0 0 / 0); }
-.core-boot[data-wake][data-stage="fly"] .core-warpfield { opacity: 0; transition: opacity .5s ease; }
+.core-boot[data-wake][data-stage="fly"] .core-warpfield { opacity: 0; transition: opacity .5s var(--core-ease-out); }
 
 /* ---- Sleep (sleep.tsx): 6.5 s, black from 5.8 s on ------------------------------------------------------------ */
 .core-sleep {
@@ -63,18 +63,18 @@
   height: var(--core-mark-box);
   margin: calc(var(--core-mark-box) / -2) 0 0 calc(var(--core-mark-box) / -2);
   transform-origin: 50% 50%;
-  animation: core-sleep-fly 6.5s cubic-bezier(.5, 0, .2, 1) both, core-sleep-mark 6.5s ease-in-out both;
+  animation: core-sleep-fly 6.5s var(--core-ease-std) both, core-sleep-mark 6.5s var(--core-ease-std) both;
 }
-.core-sleep-mark:not([data-measured]) { animation: core-sleep-mark-only 6.5s ease-in-out both; }
+.core-sleep-mark:not([data-measured]) { animation: core-sleep-mark-only 6.5s var(--core-ease-std) both; }
 @keyframes core-sleep-fly { 0%, 6.2% { transform: var(--core-sleep-from); } 21.5%, 100% { transform: none; } }
 @keyframes core-sleep-mark { 0%, 61.5% { opacity: 1; } 76.9%, 100% { opacity: 0; } }
 @keyframes core-sleep-mark-only { 0% { opacity: 0; } 15% { opacity: 1; } 61.5% { opacity: 1; } 76.9%, 100% { opacity: 0; } }
 .core-sleep-orb, .core-sleep-light { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.core-sleep-trail { transform: scaleY(0); opacity: 0; animation: core-sleep-trail 6.5s cubic-bezier(.5, 0, .3, 1) both; }
+.core-sleep-trail { transform: scaleY(0); opacity: 0; animation: core-sleep-trail 6.5s var(--core-ease-std) both; }
 @keyframes core-sleep-trail { 0%, 41.5% { transform: scaleY(0); opacity: 0; } 42.3% { opacity: 1; } 52.3% { transform: scaleY(1); opacity: 1; } 58.5%, 100% { transform: scaleY(1); opacity: 0; } }
-.core-sleep-bead { opacity: 0; animation: core-sleep-bead 6.5s cubic-bezier(.5, 0, .3, 1) both; }
+.core-sleep-bead { opacity: 0; animation: core-sleep-bead 6.5s var(--core-ease-std) both; }
 @keyframes core-sleep-bead { 0%, 41.5% { opacity: 0; transform: translateY(0); } 43% { opacity: 1; } 51.5% { opacity: 1; } 52.3% { transform: translateY(var(--core-sleep-run)); } 54.6%, 100% { opacity: 0; transform: translateY(var(--core-sleep-run)); } }
-.core-sleep-glow { opacity: 0; animation: core-sleep-glow 6.5s cubic-bezier(.3, 0, .2, 1) both; }
+.core-sleep-glow { opacity: 0; animation: core-sleep-glow 6.5s var(--core-ease-std) both; }
 @keyframes core-sleep-glow { 0%, 50.8% { opacity: 0; transform: scale(.4); } 54.6% { opacity: 1; transform: scale(1); } 64.6%, 100% { opacity: 0; transform: scale(1.5); } }
 .core-sleep-words { position: absolute; left: 0; right: 0; top: calc(50% + var(--core-mark-box) * .44); display: grid; justify-items: center; gap: .9rem; }
 .core-sleep-tbc {
@@ -85,7 +85,7 @@
   text-transform: uppercase;
   color: #f4f4f1;
   opacity: 0;
-  animation: core-sleep-tbc 6.5s ease-out both;
+  animation: core-sleep-tbc 6.5s var(--core-ease-out) both;
 }
 @keyframes core-sleep-tbc { 0%, 67.7% { opacity: 0; } 76.9%, 83% { opacity: .9; } 89.2%, 100% { opacity: 0; } }
 .core-sleep-line {
@@ -94,7 +94,7 @@
   border-radius: 999px;
   background: #E0314A;
   transform: scaleX(0);
-  animation: core-sleep-line 6.5s cubic-bezier(.3, .7, .3, 1) both;
+  animation: core-sleep-line 6.5s var(--core-ease-out) both;
 }
 @keyframes core-sleep-line { 0%, 70.8% { transform: scaleX(0); opacity: 1; } 80%, 83% { transform: scaleX(1); opacity: 1; } 89.2%, 100% { transform: scaleX(1); opacity: 0; } }
 .core-sleep[data-reduced], .core-sleep[data-reduced] * { animation: none !important; }
@@ -108,9 +108,9 @@
 
 /* ---- Warp: launch (warp.tsx, inside Aster's .launch) --------------------------------------------------------- */
 .core-warp-launch { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
-.core-warp-black { position: absolute; inset: 0; background: #000; opacity: 0; animation: core-warp-dim 1.6s ease-in-out both; }
+.core-warp-black { position: absolute; inset: 0; background: #000; opacity: 0; animation: core-warp-dim 1.6s var(--core-ease-std) both; }
 @keyframes core-warp-dim { 0%, 50% { opacity: 0; } 100% { opacity: 1; } }
-.core-warp-launch .core-warp-stars { opacity: 0; animation: core-warp-in .6s ease-out 1.1s both; }
+.core-warp-launch .core-warp-stars { opacity: 0; animation: core-warp-in .6s var(--core-ease-out) 1.1s both; }
 .core-warp-line {
   position: absolute;
   left: calc(var(--launch-logo-x, 50) * 1%);
@@ -126,23 +126,27 @@
   left: 0;
   top: -.03rem;
   height: .19rem;
-  width: 0;
+  width: 100%;
   border-radius: 999px;
   background: #E0314A;
   box-shadow: 0 0 .6rem rgb(224 49 74 / .6);
   overflow: hidden;
-  transition: width .6s cubic-bezier(.3, .6, .4, 1);
+  /* 3.0.0 (M3): the fill scales on the compositor; it never animates width. */
+  transform-origin: left center;
+  transform: scaleX(var(--core-fill, 0));
+  transition: transform .6s var(--core-ease-out);
 }
 .core-warp-line > b::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 34%;
   background: linear-gradient(90deg, rgb(255 154 170 / 0), rgb(255 190 200 / .9), rgb(255 154 170 / 0));
   animation: core-warp-sweep 1.3s linear infinite;
 }
-@keyframes core-warp-sweep { from { left: -34%; } to { left: 100%; } }
+@keyframes core-warp-sweep { from { transform: translateX(-100%); } to { transform: translateX(294%); } }
 .core-warp-step {
   position: absolute;
   left: calc(var(--launch-logo-x, 50) * 1%);
@@ -158,9 +162,9 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: core-warp-in .3s ease-out both;
+  animation: core-warp-in var(--core-dur-3) var(--core-ease-out) both;
 }
-.core-warp-launch-ui .core-warp-line, .core-warp-launch-ui .core-warp-step { opacity: 0; animation: core-warp-in .35s ease-out 1.65s both; }
+.core-warp-launch-ui .core-warp-line, .core-warp-launch-ui .core-warp-step { opacity: 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) 1.65s both; }
 .core-warp-launch-ui .core-warp-step { animation-delay: 1.7s; }
 /* 2.0.0: the line, its words and the launcher's ask sit above the logo (z 3 over its 2), just under its real box. */
 .core-warp-launch-ui { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
@@ -172,7 +176,7 @@
   position: fixed; left: 50%; bottom: 3.5rem; translate: -50% 0; z-index: 3;
   display: inline-flex; align-items: center; gap: .5rem; padding: .45rem .9rem; border-radius: 999px;
   background: rgb(244 244 241 / .08); color: rgb(244 244 241 / .82); font-size: .9375rem; font-weight: 600; white-space: nowrap;
-  animation: core-warp-in .4s ease-out both;
+  animation: core-warp-in var(--core-dur-3) var(--core-ease-out) both;
 }
 @keyframes core-warp-in { from { opacity: 0; } to { opacity: 1; } }
 .launch.core-warp:not(.phase-error):not(.phase-timeout) .launch-sub { display: none; }
@@ -180,16 +184,16 @@
 .launch.core-warp-handoff .launch-center {
   opacity: 0;
   scale: 1.06;
-  transition: opacity .75s cubic-bezier(.5, 0, .9, .6) .05s, scale .75s cubic-bezier(.5, 0, .9, .6);
+  transition: opacity .75s var(--core-ease-in) .05s, scale .75s var(--core-ease-in);
 }
-.core-warp-launch-ui[data-handoff] :is(.core-warp-line, .core-warp-step, .core-warp-ask) { opacity: 0; transition: opacity .3s ease; animation: none; }
+.core-warp-launch-ui[data-handoff] :is(.core-warp-line, .core-warp-step, .core-warp-ask) { opacity: 0; transition: opacity var(--core-dur-3) var(--core-ease-out); animation: none; }
 
 /* ---- Warp: close (warp.tsx, over everything) ----------------------------------------------------------------- */
-.core-warp-close { position: fixed; inset: 0; z-index: 2147482400; pointer-events: none; transition: opacity .6s ease .08s; }
+.core-warp-close { position: fixed; inset: 0; z-index: 2147482400; pointer-events: none; transition: opacity .6s var(--core-ease-out) .08s; }
 /* 2.0.0: solid black from the very first frame (Core comes in front only after it has painted), so nothing of Home
    or the game shows between them; the stars streak out over it. */
 .core-warp-close-black { position: absolute; inset: 0; background: #000; }
-.core-warp-close .core-warp-stars { opacity: 0; animation: core-warp-in .25s ease-out .1s both; }
+.core-warp-close .core-warp-stars { opacity: 0; animation: core-warp-in var(--core-dur-2) var(--core-ease-out) .1s both; }
 .core-warp-close-logo {
   position: absolute;
   left: 50%;
@@ -204,22 +208,22 @@
   font-size: 2.6rem;
   font-weight: 300;
   letter-spacing: .3em;
-  animation: core-warp-logo .55s cubic-bezier(.2, .6, .3, 1) .45s both;
-  transition: transform .65s cubic-bezier(.5, 0, .3, 1), opacity .65s ease;
+  animation: core-warp-logo var(--core-dur-3) var(--core-ease-out) .15s both; /* 3.0.0: lands by .47 s (Warp's floor is .6 s now) */
+  transition: transform .65s var(--core-ease-std), opacity .65s var(--core-ease-out);
 }
 .core-warp-close-logo img { display: block; max-width: 34rem; max-height: 9.5rem; object-fit: contain; }
 @keyframes core-warp-logo { from { opacity: 0; scale: 1.06; } to { opacity: 1; scale: 1; } }
-.core-warp-close .core-warp-line { left: 50%; top: calc(44% + 6.5rem); translate: -50% 0; opacity: 0; animation: core-warp-in .3s ease-out .7s both; }
-.core-warp-close .core-warp-step { left: 50%; top: calc(44% + 7.9rem); translate: -50% 0; opacity: 0; animation: core-warp-in .3s ease-out .75s both; }
-.core-warp-line.is-closing > b { width: 100%; animation: core-warp-empty 3.4s ease-out .9s both; transition: none; }
-@keyframes core-warp-empty { from { width: 100%; } to { width: 16%; } }
+.core-warp-close .core-warp-line { left: 50%; top: calc(44% + 6.5rem); translate: -50% 0; opacity: 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .3s both; }
+.core-warp-close .core-warp-step { left: 50%; top: calc(44% + 7.9rem); translate: -50% 0; opacity: 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .35s both; }
+.core-warp-line.is-closing > b { transform: scaleX(1); animation: core-warp-empty 3.4s var(--core-ease-out) .5s both; transition: none; }
+@keyframes core-warp-empty { from { transform: scaleX(1); } to { transform: scaleX(.16); } }
 .core-warp-close[data-stage="return"] { opacity: 0; }
-.core-warp-close[data-stage="return"] .core-warp-line > b { width: 0; animation: none; transition: width .4s ease; }
+.core-warp-close[data-stage="return"] .core-warp-line > b { transform: scaleX(0); animation: none; transition: transform var(--core-dur-3) var(--core-ease-out); }
 .core-warp-close[data-reduced] *, .core-warp-launch[data-reduced] *, .core-warp-launch-ui[data-reduced] * { animation-duration: .01s !important; animation-delay: 0s !important; }
 @media (prefers-reduced-motion: reduce) {
-  .core-warp-black, .core-warp-launch *, .core-warp-launch-ui *, .core-warp-close * { animation-duration: .2s !important; animation-delay: 0s !important; }
+  .core-warp-black, .core-warp-launch *, .core-warp-launch-ui *, .core-warp-close * { animation-duration: var(--core-dur-2) !important; animation-delay: 0s !important; }
   .core-warp-line > b::after { animation: none; display: none; }
-  .launch.core-warp-handoff .launch-center { transition: opacity .3s ease; scale: 1; }
+  .launch.core-warp-handoff .launch-center { transition: opacity var(--core-dur-3) var(--core-ease-out); scale: 1; }
 }
 
 /* ---- Switcher: flick up to close (switcher.tsx, in Aster's window switcher) ---------------------------------- */
@@ -236,7 +240,7 @@
   color: #FFB3BF;
 }
 .core-flick-chip.is-stays { background: rgb(244 244 241 / .1); color: rgb(244 244 241 / .72); }
-.core-flick-chip.is-stays[data-nudge] { animation: core-flick-nudge .45s cubic-bezier(.3, .7, .3, 1); }
+.core-flick-chip.is-stays[data-nudge] { animation: core-flick-nudge var(--core-dur-3) var(--core-ease-out); }
 @keyframes core-flick-nudge { 0%, 100% { translate: 0 0; } 35% { translate: 0 -.5rem; } }
 .core-flick-ask {
   display: grid;
@@ -246,7 +250,7 @@
   border-radius: .75rem;
   background: rgb(10 10 12 / .86);
   border: 1px solid rgb(224 49 74 / .55);
-  animation: core-flick-ask .25s cubic-bezier(.2, .7, .3, 1) both;
+  animation: core-flick-ask var(--core-dur-2) var(--core-ease-std) both;
 }
 .core-flick-ask-line { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; font-size: 1.06rem; font-weight: 650; line-height: 1.4; }
 .core-flick-ask-cancel { display: flex; align-items: center; gap: .5rem; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .72); }
@@ -254,8 +258,8 @@
 @media (prefers-reduced-motion: reduce) { .core-flick-ask, .core-flick-chip.is-stays[data-nudge] { animation: none; } }
 
 /* ---- Screensaver (saver.tsx) --------------------------------------------------------------------------------- */
-.core-saver { position: fixed; inset: 0; z-index: 2147481000; overflow: hidden; background: #000; cursor: none; animation: core-warp-in .8s ease both; }
-.core-saver::after { content: ""; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 6s ease; z-index: 20; }
+.core-saver { position: fixed; inset: 0; z-index: 2147481000; overflow: hidden; background: #000; cursor: none; animation: core-warp-in .8s var(--core-ease-out) both; }
+.core-saver::after { content: ""; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 6s var(--core-ease-out); z-index: 20; }
 .core-saver[data-dim]::after { opacity: .55; }
 .core-saver-clock { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
 .core-saver-date {
@@ -269,13 +273,13 @@
   font-weight: 600;
   letter-spacing: .02em;
   color: rgb(244 244 241 / .8);
-  animation: core-saver-date 6.3s ease-in-out both;
+  animation: core-saver-date 6.3s var(--core-ease-std) both;
 }
 @keyframes core-saver-date { 0%, 27% { opacity: 0; } 40%, 92% { opacity: 1; } 100% { opacity: 0; } }
-.core-saver-orb { position: absolute; left: 0; top: 0; z-index: 4; width: 18vmin; height: 18vmin; will-change: transform; transform-origin: 50% 50%; transition: opacity .9s ease; }
+.core-saver-orb { position: absolute; left: 0; top: 0; z-index: 4; width: 18vmin; height: 18vmin; will-change: transform; transform-origin: 50% 50%; transition: opacity .9s var(--core-ease-out); }
 .core-saver[data-clock] .core-saver-orb { opacity: .22; }
 .core-saver-mark { display: block; width: 100%; height: 100%; }
-.core-saver-corner { position: absolute; z-index: 5; width: 1.4rem; height: 1.4rem; box-sizing: border-box; border: 0 solid rgb(244 244 241 / .14); transition: border-color .4s ease, filter .4s ease; }
+.core-saver-corner { position: absolute; z-index: 5; width: 1.4rem; height: 1.4rem; box-sizing: border-box; border: 0 solid rgb(244 244 241 / .14); transition: border-color var(--core-dur-3) var(--core-ease-out), filter var(--core-dur-3) var(--core-ease-out); }
 .core-saver-corner.is-tl { left: 1.2rem; top: 1.2rem; border-left-width: 3px; border-top-width: 3px; border-top-left-radius: .4rem; }
 .core-saver-corner.is-tr { right: 1.2rem; top: 1.2rem; border-right-width: 3px; border-top-width: 3px; border-top-right-radius: .4rem; }
 .core-saver-corner.is-br { right: 1.2rem; bottom: 1.2rem; border-right-width: 3px; border-bottom-width: 3px; border-bottom-right-radius: .4rem; }
@@ -294,7 +298,7 @@
   padding: .7rem 1.1rem;
   border-radius: .9rem;
   background: rgb(19 19 21 / .78);
-  transition: opacity .6s ease;
+  transition: opacity .6s var(--core-ease-out);
 }
 .core-saver[data-clock] .core-saver-np { opacity: 0; }
 .core-saver-np-text { min-width: 0; }
@@ -304,7 +308,7 @@
 .core-saver-finale { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .core-saver-runs { position: absolute; inset: 0; width: 100%; height: 100%; }
 .core-saver-runs line { stroke: #E0314A; stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-dasharray: 1 1; stroke-dashoffset: 0; opacity: 0;
-  animation: core-saver-run 1.4s cubic-bezier(.5, 0, .3, 1) .15s both; }
+  animation: core-saver-run 1.4s var(--core-ease-std) .15s both; }
 @keyframes core-saver-run { 0% { opacity: 0; stroke-dashoffset: 0; } 12% { opacity: .9; stroke-dashoffset: 0; } 95% { opacity: .6; stroke-dashoffset: -1; } 100% { opacity: 0; stroke-dashoffset: -1; } }
 .core-saver-beam {
   position: absolute;
@@ -318,19 +322,19 @@
   transform-origin: 50% 100%;
   transform: scaleY(0);
   opacity: 0;
-  animation: core-saver-beam 1.6s cubic-bezier(.2, .8, .3, 1) 2.8s both;
+  animation: core-saver-beam 1.6s var(--core-ease-std) 2.8s both;
 }
 @keyframes core-saver-beam { 0% { transform: scaleY(0) scaleX(.6); opacity: 0; } 8% { opacity: 1; } 28% { transform: scaleY(1) scaleX(1); opacity: 1; } 56% { transform: scaleY(1) scaleX(1.3); opacity: 1; } 100% { transform: scaleY(1) scaleX(.2); opacity: 0; } }
 .core-saver-flash { position: absolute; inset: 0; opacity: 0; background: radial-gradient(circle at 50% 50%, rgb(255 255 255 / .55), rgb(224 49 74 / .18) 40%, transparent 70%);
-  animation: core-saver-flash .75s ease-out 3.7s both; }
+  animation: core-saver-flash .75s var(--core-ease-out) 3.7s both; }
 @keyframes core-saver-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
 .core-saver-spark { position: absolute; left: 50%; top: 50%; margin: -.15rem 0 0 -.15rem; border-radius: 50%; opacity: 0;
   background: radial-gradient(circle, #fff, #FF5C77 55%, rgb(224 49 74 / 0) 75%); box-shadow: 0 0 .5rem .12rem rgb(255 92 119 / .7);
-  animation: core-saver-spark 2.1s cubic-bezier(.15, .75, .3, 1) 3.7s both; }
+  animation: core-saver-spark 2.1s var(--core-ease-std) 3.7s both; }
 .core-saver-spark.is-white { background: #fff; box-shadow: 0 0 .55rem .12rem rgb(255 255 255 / .8); }
 @keyframes core-saver-spark { 0% { opacity: 1; transform: translate(0, 0) scale(1.4); } 70% { opacity: .7; transform: translate(var(--x), var(--y)) scale(.7); } 100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.4); } }
 .core-saver-ring { position: absolute; left: 50%; top: 50%; width: 7.5rem; height: 7.5rem; margin: -3.75rem 0 0 -3.75rem; border-radius: 50%;
-  border: 2px solid #fff; box-sizing: border-box; opacity: 0; animation: core-saver-ring 1.1s ease-out 3.7s both; }
+  border: 2px solid #fff; box-sizing: border-box; opacity: 0; animation: core-saver-ring 1.1s var(--core-ease-out) 3.7s both; }
 @keyframes core-saver-ring { 0% { opacity: .95; transform: scale(.8); border-color: #fff; } 100% { opacity: 0; transform: scale(3.2); border-color: #E0314A; } }
 @media (prefers-reduced-motion: reduce) { .core-saver, .core-saver-date { animation: none; } .core-saver-finale { display: none; } }
 
@@ -340,7 +344,7 @@
 .core-canon-snow.is-near { animation: core-canon-fall 26s linear infinite; }
 .core-canon-snow.is-far { animation: core-canon-fall 40s linear infinite, core-canon-sway 9s ease-in-out infinite alternate; }
 @keyframes core-canon-fall { from { transform: translateY(0); } to { transform: translateY(33.75rem); } }
-@keyframes core-canon-sway { from { margin-left: -.875rem; } to { margin-left: .875rem; } }
+@keyframes core-canon-sway { from { translate: -.875rem 0; } to { translate: .875rem 0; } }
 :root.core-anim-hold .core-canon-sky[data-quiet] * { animation-play-state: paused !important; }
 .aster-light .core-canon-sky { display: none; }
 
@@ -361,6 +365,9 @@
   pointer-events: none;
 }
 .core-canon-strip.is-snow { top: calc(var(--core-canon-top, 4.5rem) + .25rem); height: 1.5rem; }
+/* 3.0.0 (review L6): the garland strings along the bar, level with the clock and left of it (canon.tsx, garlandRules.ts),
+   under the bar's own layer so a drop, notice or the volume pill never passes over or under it mid-animation. */
+.core-canon-strip.is-garland { top: var(--core-canon-top, 1.5rem); height: 1rem; }
 .core-canon-flakefall { animation: core-canon-flakefall 6s ease-in infinite; }
 .core-canon-flakefall.f1 { animation-delay: -1.5s; } .core-canon-flakefall.f2 { animation-delay: -3s; } .core-canon-flakefall.f3 { animation-delay: -4.5s; }
 @keyframes core-canon-flakefall { 0% { translate: 0 -10px; opacity: 0; } 15% { opacity: .8; } 100% { translate: 0 18px; opacity: 0; } }
@@ -411,13 +418,13 @@
   bottom: 0;
   padding: 1.6rem 4.5rem 1.4rem var(--pad-x, 6.5rem);
   background: linear-gradient(transparent, rgb(0 0 0 / .92) 18%, #000);
-  animation: core-canon-rise .4s cubic-bezier(.2, .7, .3, 1) both;
+  animation: core-canon-rise var(--core-dur-3) var(--core-ease-std) both;
 }
 @keyframes core-canon-rise { from { opacity: 0; translate: 0 3rem; } to { opacity: 1; translate: 0 0; } }
-.core-canon-picks[data-reduced] { animation: core-warp-in .2s ease both; }
+.core-canon-picks[data-reduced] { animation: core-warp-in var(--core-dur-2) var(--core-ease-out) both; }
 /* 2.0.0: closing is the rise played backwards (not a cut); with Reduce Motion a fade. */
-.core-canon-picks.is-closing { animation: core-canon-sink .32s cubic-bezier(.4, 0, .9, .6) both; pointer-events: none; }
-.core-canon-picks.is-closing[data-reduced] { animation: core-canon-fade-out .2s ease both; }
+.core-canon-picks.is-closing { animation: core-canon-sink var(--core-dur-3) var(--core-ease-in) both; pointer-events: none; }
+.core-canon-picks.is-closing[data-reduced] { animation: core-canon-fade-out var(--core-dur-2) var(--core-ease-out) both; }
 @keyframes core-canon-sink { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 0 3rem; } }
 @keyframes core-canon-fade-out { from { opacity: 1; } to { opacity: 0; } }
 .core-canon-picks-head { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; }

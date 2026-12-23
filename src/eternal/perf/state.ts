@@ -11,6 +11,7 @@ import { useLossless } from "../lossless/state";
 import type { AsterSettings } from "../../types";
 import { eternalSettings } from "../settings";
 import { chooseOverlay, overlayChoice, overlayShown, type OverlayChoice } from "./overlayRules";
+import { reportProblem, settingNotSaved } from "../notices/problem";
 
 /** 2.0.0 (T15Perf, as Core Legacy's overlay): four levels. "compact" is FPS, CPU and GPU (its 1.4.0 id is kept,
  *  so saved choices and Game settings still read). */
@@ -97,7 +98,7 @@ export function setOverlayLook(kind: keyof typeof LISTS, value: string) {
   const game = gameInFront();
   const own = kind === "level" && game ? saved.games?.[game] : undefined;
   const change = own && own !== "off" && game ? { games: { ...saved.games, [game]: value as OverlayLevel } } : { [kind]: value };
-  void patchAster({ corePerfOverlay: { ...saved, ...change } }).catch(() => toast(t("Could not save settings"), "warn"));
+  void patchAster({ corePerfOverlay: { ...saved, ...change } }).catch((error) => settingNotSaved(t("the overlay"), () => setOverlayLook(kind, value), error, "perf"));
 }
 
 /** Core 2.3.0: what the overlay shows right now, as the overlay window reads it ("off" while it's hidden). Every tile and
@@ -114,7 +115,16 @@ export function chooseOverlayLevel(choice: OverlayChoice) {
   const { overlay, pinned } = chooseOverlay(state.settings?.aster?.corePerfOverlay, game, choice);
   api.log("info", `[core:overlay] chosen ${choice}${game && overlay.games?.[game] !== undefined ? " (the game in front follows)" : ""}`);
   void patchAster({ corePerfOverlay: overlay as NonNullable<AsterSettings["corePerfOverlay"]>, corePerformancePinned: pinned })
-    .catch(() => toast(t("Could not save settings"), "warn"));
+    .catch((error) => settingNotSaved(t("the overlay"), () => chooseOverlayLevel(choice), error, "perf"));
+}
+
+/** Core 2.5.0: the level the overlay comes back at (A on the FPS tile while it's Off): the game in front's own level when
+ *  it has one, otherwise the widget's, otherwise the default. */
+export function lastOverlayLevel(): OverlayLevel {
+  const saved = useStore.getState().settings?.aster?.corePerfOverlay;
+  const game = gameInFront();
+  const own = game ? saved?.games?.[game] : undefined;
+  return known(LEVELS, own && own !== "off" ? own : saved?.level, DEFAULT_LOOK.level);
 }
 
 /** One game's own overlay choice; undefined when it follows the widget. */
@@ -164,7 +174,8 @@ export async function setUpFps() {
     useFpsStatus.setState({ status });
     toast(status.ready ? t("Frame rates are on") : t("Approved, but Windows didn't start the frame-rate reader. Core's log has the reason."), status.ready ? "good" : "warn");
   } catch (error) {
-    toast(t("Frame rates: {error}", { error: error instanceof Error ? error.message : String(error) }), "warn");
+    reportProblem({ area: "perf", what: t("Frame rates aren't on"), why: t("Windows didn't finish setting up the frame-rate reader"),
+      action: { label: t("Try again"), run: () => setUpFps() }, error });
   } finally { useFpsStatus.setState({ setting: false }); }
 }
 

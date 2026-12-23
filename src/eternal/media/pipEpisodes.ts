@@ -30,3 +30,21 @@ export function episodeAfter<T extends EpisodeLike>(videos: readonly T[] | undef
   const day = typeof next.released === "string" ? Date.parse(next.released) : NaN;
   return Number.isFinite(day) && day > now ? undefined : next;
 }
+
+/** 2.5.0 (his 2.4.0 tour, the Player's Up next): `next` and the episodes after it, at most `count`, by the same rules. */
+export function episodesFrom<T extends EpisodeLike>(videos: readonly T[] | undefined, next: T | undefined, count: number, now = Date.now()): T[] {
+  const list: T[] = [];
+  for (let at = next; at && list.length < count; at = episodeAfter(videos, at.id, now)) {
+    if (list.some((video) => video.id === at!.id)) break;
+    list.push(at);
+  }
+  return list;
+}
+
+/** 2.5.0: whether `id` comes after `playing` in the same run of episodes (an Up next row he may jump to). */
+export function reachable<T extends EpisodeLike>(videos: readonly T[] | undefined, playing: string, id: string, now = Date.now()): T | undefined {
+  for (let at = episodeAfter(videos, playing, now), steps = 0; at && steps < 500; at = episodeAfter(videos, at.id, now), steps++) {
+    if (at.id === id) return at;
+  }
+  return undefined;
+}

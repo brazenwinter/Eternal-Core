@@ -83,6 +83,7 @@ import { Setup } from "./views/Setup";
 import { Steam } from "./views/Steam";
 import { CoreViews } from "./eternal/CoreViews"; // Core: Core's own tabs and pages
 import { CoreControls } from "./eternal/controls/CoreControls"; // Core 2.0.0: L3, R3, Y, hold Y, L2/R2, Home twice; 2.3.0: shortcuts
+import { runShell } from "./eternal/controls/shortcuts"; // Core 3.0.0: a tap of Select opens Jarvis's page
 import { coreSaverChosen } from "./eternal/motion/saver"; // Core
 import { coreMarksOn } from "./eternal/shell/marks"; // Core 2.2.0: View tap
 
@@ -147,7 +148,10 @@ function useWarmTabs(ready: boolean) {
           // the app, a tab that was not prepared opens as fast as one that was (News 117 ms, Music 118 ms),
           // while every hidden tab held its pictures and data in memory, and pictures elsewhere stopped loading.
           if (MOUNT_AHEAD) startTransition(() => setWarm((previous) => new Set(previous).add(id)));
-          timer = window.setTimeout(() => { startupMark(`tab-prepared ${id}`, started, "ok"); step(); }, WARM_GAP_MS);
+          // Core 3.0.0 (M4): marked when the code is in, before the quiet gap; 2.5.0 marked after it, so every line read
+          // about 350 ms (the gap itself) and measured nothing.
+          startupMark(`tab-prepared ${id}`, started, "ok");
+          timer = window.setTimeout(step, WARM_GAP_MS);
         });
       }, { timeout: 4000 });
     };
@@ -1370,9 +1374,16 @@ export function App() {
   shellGuideActive.current = shellGuide;
   const controlCenterShortcut = loaded && !setup && !welcomeVisible && !introPlaying && !updateShown && overlay !== "menu" &&
     !shellGuide && !controlCenterGuidePending && !emulationLoading && !textEntry;
-  // Core 2.0.0: the shell's own buttons (L3, R3, hold View, hold Y, L2/R2) work on every screen outside a game (src/eternal/controls).
-  const coreShellAvailable = loaded && !setup && !launching && !updateShown && !welcomeVisible && !introPlaying && !incomingCall && !emulationLoading
-    && !textEntry && !shellGuide && overlay !== "menu" && !dashboard;
+  // Core 2.0.0: the shell's own buttons (L3, R3, L2/R2) work on every screen outside a game (src/eternal/controls).
+  // Core 2.5.0 (his rule, 22 Dec: "Orbit and activities should be openable from ALL pages"): also over the Control Center, the
+  // window manager, a first-visit guide and a call. L3 and R3 reach the shell before any screen (eternal/controls/shellButtons.ts);
+  // only his exceptions keep them: typing, the button tester, and boot, setup and the launch animation. Core 3.0.0 (Q1): a
+  // full-screen video no longer keeps them; it moves into the Player widget while Core is over it (controls/overVideo.ts).
+  const coreBooting = !loaded || !!setup || !!launching || updateShown || welcomeVisible || introPlaying || emulationLoading;
+  const coreShellAvailable = !coreBooting && !textEntry;
+  /** Core 2.5.0: Orbit can open from any screen the shell can; Core 3.0.0 (Q1): over Aster's cinema player too, the video
+   *  moving into the Player widget while Orbit is up. */
+  const orbitAvailable = coreShellAvailable;
   const guideInputAvailable = loaded && !setup && !welcomeVisible && !introPlaying && !updateShown && !shellGuide && !emulationLoading && !textEntryBlocksHome();
   const mainSurface = useRef<HTMLDivElement>(null);
   const bootSurfaceReady = welcomePhase === "finished" && !startupError && !updateShown && !launching && !ambient &&
@@ -1385,7 +1396,10 @@ export function App() {
   }, [guideInputAvailable]);
 
   const openNavigation = () => {
-    if (!navigationAvailable || navigationOpen || navigationClosing) return;
+    if (!orbitAvailable || navigationOpen) return; // Core 2.5.0: Orbit from every screen (was navigationAvailable)
+    // Core 3.0.0 (quality bar, "New input always interrupts a move at once"; G-motion.md): L3 while Orbit closes turns the
+    // close round from where it is (AnimatePresence brings the same child back) instead of being ignored for up to 0.47 s.
+    if (navigationClosing) { selectedSection.current = null; setNavigationClosing(false); }
     navigationOnScreen.current = true;
     sound.navigationOpen();
     setNavigationOpen(true);
@@ -1396,7 +1410,7 @@ export function App() {
     setNavigationOpen(false);
   };
   const selectSection = (section: typeof view) => {
-    if (!navigationAvailable || navigationClosing || selectedSection.current !== null) return;
+    if (!orbitAvailable || navigationClosing || selectedSection.current !== null) return; // Core 2.5.0: Orbit opens from every screen
     selectedSection.current = section;
     closeNavigation();
     if (section === view && viewActive && !dashboard) return;
@@ -1416,7 +1430,7 @@ export function App() {
   // Core 2.0.0: hold L3 goes Home from any screen, Orbit open or not; Settings for a shortcut (src/eternal/controls; 2.3.0: no hold View).
   const coreGoTo = (section: "home" | "settings") => {
     if (navigationOpen) return selectSection(section);
-    if (!navigationAvailable || navigationClosing) return;
+    if (!navigationAvailable) return; // Core 3.0.0: hold L3 goes Home while Orbit is still closing too (it used to be dropped)
     closeMusicStage();
     useStore.setState({
       ...(section === "settings" ? {} : { view: section }),
@@ -1454,6 +1468,8 @@ export function App() {
     // Not over a text keyboard: the navigation took the pad and the keyboard stayed behind on the next screen.
     if (document.querySelector(".aster-inline-keyboard, .aster-text-prompt")) return "silent";
     if (!repeat && !coreMarksOn()) openNavigation(); // Core 2.2.0: a View tap does nothing in Core (L3 is Orbit; 2.3.0: View is the shortcut key)
+    // Core 3.0.0 (his words: "select will be Jarvis button"): a tap of Select on Core's screens opens Jarvis's page.
+    else if (!repeat) runShell("jarvisPage");
     return "silent";
   }, Layer.update - 2, navigationAvailable && !shellGuide, undefined, undefined, true);
 
@@ -1506,9 +1522,9 @@ export function App() {
       <div className="aster-scene" data-dashboard-preview={sceneFrame !== null || undefined} inert={pageSuspended}
         aria-hidden={pageSuspended || undefined} style={{ transform: sceneTransform, opacity: sceneFrame?.visible === false ? 0 : undefined }}>
       <Background mode={bgMode} ambient={ambient} hideArtwork={!ambient && bgMode === "dim" &&
-        (view === "library" || view === "emulation" || view === "gamepass" || view === "steam" || view === "xboxstore" || view === "club" || !!custom)} />{/* Core: the Club on OLED black with the stars (1.4.0) */}
+        (view === "library" || view === "emulation" || view === "gamepass" || view === "steam" || view === "xboxstore" || view === "club" || view === "store" || !!custom)} />{/* Core: the Club and the Store on OLED black with the stars (1.4.0, 2.5.0) */}
       <TopBar weather={weather} navigationAvailable={navigationAvailable && !shellGuide} controlCenterShortcut={controlCenterShortcut}
-        navigationOpen={navigationAvailable && navigationOpen} navigationClosing={navigationClosing} selection={selectedSection.current} openNavigation={openNavigation}
+        navigationOpen={orbitAvailable && navigationOpen} navigationClosing={navigationClosing} selection={selectedSection.current} openNavigation={openNavigation}
         closeNavigation={closeNavigation} selectSection={selectSection} navigationExit={navigationExit} />
       <RetainedTab selected={view === "home"}>
         <HomeTab active={viewActive && view === "home"} />
@@ -1552,7 +1568,8 @@ export function App() {
       </OnDemandView>
       <OnDemandView keepAlive selected={view === "discord"}>{(selected) => <DiscordTab active={viewActive && selected} />}</OnDemandView>
       <CoreViews view={view} active={viewActive} covered={coreOverCovered} Host={OnDemandView} />
-      <CoreControls available={coreShellAvailable} view={view} shellShortcuts={shellShortcuts} navigationOpen={navigationOpen}
+      <CoreControls available={coreShellAvailable} booting={coreBooting} fullScreenVideo={cinemaPlayerOpen} dashboard={dashboard}
+        orbitAvailable={orbitAvailable} view={view} shellShortcuts={shellShortcuts} navigationOpen={navigationOpen}
         navigationClosing={navigationClosing} openNavigation={openNavigation} closeNavigation={closeNavigation} goTo={coreGoTo} />{/* Core 2.0.0: one controller scheme */}{/* Core: Core's own tabs and pages (src/eternal/CoreViews.tsx) */}
       <AnimatePresence>{!setup && detailsId && <Page key="details-page" />}</AnimatePresence>
       </div>

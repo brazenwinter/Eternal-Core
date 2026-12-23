@@ -7,6 +7,9 @@
 // video comes back to full screen (its player plays again), Core goes back to Streaming; when it's closed in its
 // corner, the player closes as leaving the tab would have done.
 //
+// Core 2.5.0 (2.4.0 tour): it lands on Home with the Control Center already open on the Player card, in one update, so Home
+// is never drawn alone and the video docks on the card at once.
+//
 // Core 2.3.0 (2.2.0 tour: "a mix of Home and still the content that cannot be exited until PiP is closed"): while the
 // player is held this way it stops owning the screen. mpv's see-through (`aster-mpv-active`, MpvPlayback.tsx asks
 // `usePipHoldsStream`) is dropped and the portalled player is hidden (`html.core-pip-holds-stream`, streams.css), so Home
@@ -16,6 +19,7 @@ import { create } from "zustand";
 import { api } from "../../api";
 import { gamesRunning, useStore } from "../../store";
 import { PIP_STATE_EVENT, type PipState } from "../media/pip";
+import { requestWidgetFocus } from "../controlCenter/focusRequest";
 import "./streams.css";
 
 /** Whether picture in picture holds Streaming's (paused) player while Core shows another page. */
@@ -62,7 +66,18 @@ export function usePipLandsHome(playerOpen: boolean, closeAway: () => void) {
         if (store.view === "streaming" && open.current && !gamesRunning(store).length) {
           held.current = true;
           hold(true);
-          useStore.setState({ view: "home", overlay: null });
+          // 2.5.0 (his 2.4.0 tour, "PIP opens home then core, it can just go straight to core"): Home and the Control
+          // Center in one step, the Player card focused so the video docks on it at once; B from there gives Home.
+          // 3.0.0 (Q1): Orbit or Activities opened over the playing video (L3, R3): Home under them, the video in its
+          // corner, and no Control Center on top of what he asked for.
+          if (state.overVideo === "corner") {
+            useStore.setState({ view: "home" });
+            try { api.log("info", "[core:pip] Home under Orbit or Activities, the video in its corner"); } catch { /* outside the app */ }
+          } else {
+            requestWidgetFocus("music");
+            useStore.setState({ view: "home", overlay: "menu" });
+            try { api.log("info", "[core:pip] Home and the Control Center together, the video on the Player card"); } catch { /* outside the app */ }
+          }
         }
       } else if (!now && was && held.current) {
         held.current = false;

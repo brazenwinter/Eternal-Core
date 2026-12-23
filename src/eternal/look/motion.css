@@ -1,0 +1,62 @@
+/* Core 3.0.0, one motion system (review item M3). The only durations and curves Core's own CSS uses.
+   Built on Aster's tokens (src/design/tokens.css): its out, standard and in curves, and four of its speeds.
+
+   --core-dur-1  120ms  fast: press, colour, the focus ring fading in
+   --core-dur-2  200ms  base: fades, exits, a tab crossfade, a sheet closing
+   --core-dur-3  320ms  move: anything that travels (sheets opening, the drop, focus glide, tab folds, tile to page)
+   --core-dur-4  600ms  slow: notices settling, logo moments
+   Page entry keeps Aster's own 360ms (--ui-dur-screen).
+
+   --core-ease-out  entries and focus (settles)
+   --core-ease-std  moves between two places, and reversals
+   --core-ease-in   exits
+
+   Rules: animate transform and opacity only (bars use scaleX, never width); nothing blurred moves.
+   Distances that travel are written calc(<distance> * var(--core-travel)), so Reduce Motion keeps the fade
+   and drops the travel, the way Aster's own pages do (styles.css: transform none, short fades). */
+:root {
+  --core-dur-1: 120ms;
+  --core-dur-2: 200ms;
+  --core-dur-3: 320ms;
+  --core-dur-4: 600ms;
+  --core-ease-out: var(--ui-ease-out, cubic-bezier(.16, 1, .3, 1));
+  --core-ease-std: var(--ui-ease-standard, cubic-bezier(.2, .8, .2, 1));
+  --core-ease-in: var(--ui-ease-in, cubic-bezier(.4, 0, 1, 1));
+  /* 1 while things travel; 0 under Reduce Motion (multiply slide distances by it). */
+  --core-travel: 1;
+}
+
+/* Windows' "Animation effects" off reaches the page as prefers-reduced-motion, as Aster reads it
+   (shell/marks.ts). Travel goes, the fades keep their speed (a fade that shows something, like a glyph, must
+   stay readable); nothing is cut to zero, so transitionend still fires. Pages that drop a whole move under
+   Reduce Motion keep doing it in their own @media blocks, as before. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --core-travel: 0; }
+}
+
+/* Shared one-shot moves, so pages don't each draw their own. */
+@keyframes core-tab-in-right { from { opacity: 0; transform: translate3d(calc(1.5rem * var(--core-travel)), 0, 0); } }
+@keyframes core-tab-in-left { from { opacity: 0; transform: translate3d(calc(-1.5rem * var(--core-travel)), 0, 0); } }
+@keyframes core-tab-in { from { opacity: 0; } }
+@keyframes core-fade-in { from { opacity: 0; } }
+@keyframes core-fade-out { to { opacity: 0; } }
+/* A page dot that becomes the current one grows into its pill on the compositor (its width changes at once in layout). */
+@keyframes core-dot-on { from { transform: scaleX(.36); } }
+
+/* A tab's body inside a page (Jarvis hub, Forge, Core Control): never a cut. A 200ms crossfade that slides 1.5rem toward
+   the shoulder button that was pressed. The page puts data-core-tab-dir="next" | "prev" on itself (useTabDirection in
+   motion.ts) and data-core-tab-swap on the box whose children change with the tab; each child that mounts (or comes
+   back from hidden) plays it once. Fill "backwards" only, so nothing keeps a transform afterwards (a kept transform
+   would become the containing block for fixed layers inside). */
+[data-core-tab-dir] [data-core-tab-swap] > * { animation: core-tab-in var(--core-dur-2) var(--core-ease-out) backwards; }
+[data-core-tab-dir="next"] [data-core-tab-swap] > * { animation-name: core-tab-in-right; }
+[data-core-tab-dir="prev"] [data-core-tab-swap] > * { animation-name: core-tab-in-left; }
+/* While a game or video holds the animations (shell/hold.ts), nothing replays. */
+:root.core-anim-hold [data-core-tab-swap] > * { animation: none; }
+
+/* Core Control (CSS only; its page is the controls worker's): no cut when the tester opens or closes, when the drawing
+   swaps for another pad, or when the empty state comes in. Its values change in place, so only what mounts moves. */
+.core-ctl-page > :is(.core-ctl-tester, .core-ctl-top, .core-ctl-empty), .core-ctl-stage > * {
+  animation: core-tab-in var(--core-dur-2) var(--core-ease-out) backwards;
+}
+:root.core-anim-hold :is(.core-ctl-page > :is(.core-ctl-tester, .core-ctl-top, .core-ctl-empty), .core-ctl-stage > *) { animation: none; }

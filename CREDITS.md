@@ -58,6 +58,8 @@ Distributed with Aster unmodified, except Cemu, under their own licenses. Versio
 | [libmpv-wrapper](https://github.com/nini22P/libmpv-wrapper) 0.1.1 | nini22P | see project | Video player |
 | [7-Zip](https://www.7-zip.org/) 26.06 | Igor Pavlov | LGPL-2.1 with the unRAR restriction | RAR texture packs |
 | [Cemu](https://github.com/cemu-project/Cemu) 2.6, Aster build with a TV-frame marker | Team Cemu and contributors | MPL-2.0 | Wii U emulation |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 (sherpa-onnx-c-api.dll) | k2-fsa (Next-gen Kaldi) | Apache-2.0 | Core's own listening (Core 2.5.0) |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2, as built by sherpa-onnx | Microsoft | MIT | Core's own listening (Core 2.5.0) |
 
 Team Cemu does not publish or support Aster's Cemu build. The patch is included with it.
 
@@ -68,6 +70,7 @@ Downloaded from their official sources when a feature needs them, and checked ag
 - [SoundVolumeCommandLine](https://www.nirsoft.net/utils/sound_volume_command_line.html) by Nir Sofer (NirSoft freeware), for spatial audio settings.
 - [Xenia Canary game-patches](https://github.com/xenia-canary/game-patches), for Xbox 360 games.
 - The empty Xbox hard disk image from the [xemu project](https://github.com/xemu-project/xemu-dashboard).
+- Core 2.5.0: [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (int8 ONNX export by the sherpa-onnx project), by NVIDIA, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), for Core's own listening; downloaded only when you press Download in Core. NVIDIA does not endorse Core. Details: docs/eternal/LICENSES-VOICE.md.
 
 ## Integrations
 

@@ -1,0 +1,126 @@
+//! Core 2.4.0: every sign-in and store window keeps its own browser storage.
+//!
+//! Until 2.3.0 Steam's sign-in, the Steam store window, Epic, Amazon, GOG, the artwork accounts, Microsoft (Xbox)
+//! and Forge's Nexus Mods window all ran in the main window's WebView2 profile. Signing out of Steam cleared that
+//! whole profile (WebView2's ClearBrowsingDataAll covers every site in it), which took Core's own page storage
+//! with it: "Setup is finished", the music source, Activities' seen marks. After the next restart Core opened
+//! first-run Setup (22 Dec tour, "My core reset itself").
+//!
+//! Now each service has a profile of its own under `WebView\`, and signing out clears only that one. The main
+//! profile is left to Core's own page and the overlay windows that draw it (notices, PiP, the keyboard...), which
+//! must share its storage. A source test (src/eternal/system/webProfiles.test.mjs) fails if a sign-in or store
+//! window goes back to the main profile, or if anything clears it.
+
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+
+/// Steam's web sign-in, its hidden reads (library, achievements, the download pass) and the Steam store window:
+/// one profile, because the store window and the reads use the sign-in's session.
+pub const STEAM: &str = "core-steam-web";
+/// Epic's sign-in and its provider pop-ups (WebView2 hosts a pop-up only in its opener's profile).
+pub const EPIC: &str = "core-epic-web";
+pub const AMAZON: &str = "core-amazon-web";
+pub const GOG: &str = "core-gog-web";
+/// Microsoft's sign-in for Xbox.
+pub const XBOX: &str = "core-xbox-web";
+/// The artwork accounts panel (SteamGridDB and the like).
+pub const ARTWORK: &str = "core-artwork-web";
+/// Forge's Nexus Mods window.
+pub const NEXUS: &str = "core-nexus-web";
+
+/// The folder of a service's own profile.
+pub fn profile(name: &str) -> PathBuf {
+    debug_assert!(name != crate::paths::MAIN_WEBVIEW, "a sign-in never uses the main window's profile");
+    crate::paths::get().webview(name)
+}
+
+/// The log line for a sign-out. Never more than the service's name: no account, no address.
+pub fn sign_out_line(service: &str) -> String {
+    format!("[core:account] signed out of {service}; cleared its own storage only")
+}
+
+/// Clears a service's own profile after its sign-out (cookies, cache, site storage), never the main window's.
+/// Any window still open on that profile is closed first, so nothing writes the session back.
+pub async fn clear_after_sign_out(app: &AppHandle, service: &str, name: &str, open_labels: &[&str]) {
+    for label in open_labels {
+        if let Some(window) = app.get_webview_window(label) { let _ = window.destroy(); }
+    }
+    let label = format!("core-signout-{name}");
+    if let Some(stale) = app.get_webview_window(&label) { let _ = stale.destroy(); }
+    let Ok(blank) = Url::parse("about:blank") else { return };
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+        .data_directory(profile(name)).visible(false).focused(false).skip_taskbar(true);
+    if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
+        builder = builder.additional_browser_args(args);
+    }
+    match builder.build() {
+        Ok(window) => {
+            let cleared = tauri::async_runtime::spawn_blocking(move || {
+                let result = window.clear_all_browsing_data();
+                let _ = window.close();
+                result.is_ok()
+            }).await.unwrap_or(false);
+            if cleared {
+                crate::log::info(&sign_out_line(service));
+            } else {
+                crate::log::warn(&format!("[core:account] signed out of {service}; its own storage couldn't be cleared (Core's own was left alone)"));
+            }
+        }
+        Err(_) => crate::log::warn(&format!("[core:account] signed out of {service}; its storage window didn't open (Core's own was left alone)")),
+    }
+}
+
+/// The service and profile behind a store's sign-out in Settings › Accounts (external_stores.rs).
+pub fn store_profile(provider: &str) -> Option<(&'static str, &'static str)> {
+    match provider {
+        "epic" => Some(("Epic Games", EPIC)),
+        "gog" => Some(("GOG", GOG)),
+        "amazon" => Some(("Amazon Games", AMAZON)),
+        _ => None,
+    }
+}
+
+/// After a store's sign-out: clear that store's own profile (its sign-in pages run InPrivate, so this is mostly
+/// belt and braces) and log it. Stores without a sign-in window of Core's have nothing to clear.
+pub async fn after_store_sign_out(app: &AppHandle, provider: &str) {
+    if let Some((service, name)) = store_profile(provider) {
+        clear_after_sign_out(app, service, name, &[]).await;
+    }
+}
+
+/// Once, at the first start with Steam's own profile (before_load): if he was signed in to Steam in Core, that session
+/// stayed in the main profile, so Steam's pages ask for one more sign-in. Activities says so, once.
+pub fn note_steam_moved(data: &std::path::Path) {
+    let steam = profile(STEAM);
+    if steam.exists() { return; }
+    let signed_in = std::fs::read(data.join("user.json")).ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|user| user.pointer("/accounts/steamSignedIn").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false);
+    // Made now, so the note comes once even if he never opens Steam's pages.
+    if std::fs::create_dir_all(&steam).is_err() { return; }
+    if signed_in {
+        crate::log::info("[core:account] Steam's sign-in has its own storage now; asking for one more sign-in");
+        super::backup::note("Steam's sign-in has storage of its own now, so signing out never touches Core's again. Sign in to Steam once more in Settings › Accounts.".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_service_has_a_profile_of_its_own() {
+        let names = [STEAM, EPIC, AMAZON, GOG, XBOX, ARTWORK, NEXUS];
+        for (i, a) in names.iter().enumerate() {
+            assert_ne!(*a, crate::paths::MAIN_WEBVIEW);
+            assert!(!crate::paths::ROAMING_WEBVIEWS.contains(a));
+            for b in &names[i + 1..] { assert_ne!(a, b); }
+        }
+    }
+
+    #[test]
+    fn the_sign_out_line_names_only_the_service() {
+        assert_eq!(sign_out_line("Steam"), "[core:account] signed out of Steam; cleared its own storage only");
+    }
+}

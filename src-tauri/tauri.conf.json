@@ -81,7 +81,13 @@
                                      "resources/CHD-NOTICES.txt": "CHD-NOTICES.txt",
                                      "resources/News-LICENSE.txt":  "News-LICENSE.txt",
                                      "resources/PlayHub-LICENSE.txt":  "PlayHub-LICENSE.txt",
-                                     "../src/assets/shortcuts/NOTICE.txt":  "Shortcuts-NOTICE.txt"
+                                     "../src/assets/shortcuts/NOTICE.txt":  "Shortcuts-NOTICE.txt",
+                                     "resources/voice/onnxruntime.dll":  "voice/onnxruntime.dll",
+                                     "resources/voice/onnxruntime_providers_shared.dll":  "voice/onnxruntime_providers_shared.dll",
+                                     "resources/voice/sherpa-onnx-c-api.dll":  "voice/sherpa-onnx-c-api.dll",
+                                     "resources/sherpa-onnx-LICENSE.txt":  "sherpa-onnx-LICENSE.txt",
+                                     "resources/ONNXRuntime-LICENSE.txt":  "ONNXRuntime-LICENSE.txt",
+                                     "resources/Parakeet-NOTICE.txt":  "Parakeet-NOTICE.txt"
                                  },
                    "windows":  {
                                    "webviewInstallMode":  {

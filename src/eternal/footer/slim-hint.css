@@ -4,9 +4,9 @@
   height: 2.75rem; padding: 0 1.125rem; border-radius: 999px; background: rgb(19 19 21 / .9);
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: rgb(244 244 241 / .85);
   font-size: .9375rem; font-weight: 650; white-space: nowrap; pointer-events: none;
-  opacity: 0; translate: 0 .375rem; transition: opacity .45s ease, translate .45s ease;
+  opacity: 0; translate: 0 .375rem; transition: opacity var(--core-dur-3) var(--core-ease-out), translate var(--core-dur-3) var(--core-ease-out);
 }
-.core-slim-hint.is-shown { opacity: 1; translate: 0 0; pointer-events: auto; transition-duration: .2s; }
+.core-slim-hint.is-shown { opacity: 1; translate: 0 0; pointer-events: auto; transition-duration: var(--core-dur-2); }
 .core-slim-hint.is-still { transition: none; translate: 0 0; }
 .core-slim-hint .hintbar { position: static; display: flex; align-items: center; gap: 1rem; width: auto; height: auto; padding: 0; margin: 0;
   background: none; scale: none; transform: none; font: inherit; color: inherit; }

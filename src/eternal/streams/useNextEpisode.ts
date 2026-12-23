@@ -24,6 +24,8 @@ import { bingeGroupOf, episodeCode, isReleased, nextCandidates, NEXT_TRIES, STAR
 import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext, type PipSeries } from "./pipNext";
 import { episodeOrder } from "../media/pipEpisodes";
 import { useSourceRanker } from "./sourcePrefs";
+import { useShowPrefs } from "./showPrefs";
+import { showAutoplay } from "./showRules";
 
 type Addon = { url: string; manifest: Manifest };
 type Back = "detail" | "sources";
@@ -66,8 +68,11 @@ const NOTES = [
 export function useNextEpisodePlayback(host: NextHost) {
   const hostRef = useRef(host);
   hostRef.current = host;
-  const auto = useEternal("autoPlayNext");
-  const ranker = useSourceRanker();
+  // 2.4.0: the show's own Autoplay and preferred add-on (X's Options on the show) win over Settings'.
+  const global = useEternal("autoPlayNext");
+  const own = useShowPrefs(host.meta?.id);
+  const auto = showAutoplay(own, global);
+  const ranker = useSourceRanker(host.meta?.id);
   const rankerRef = useRef(ranker);
   rankerRef.current = ranker;
   const lastPick = useRef<Stream | undefined>(undefined);

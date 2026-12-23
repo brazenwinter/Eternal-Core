@@ -1,0 +1,10 @@
+Core's own listening (Core 2.5.0) uses NVIDIA's speech model parakeet-tdt-0.6b-v3, in the int8 ONNX export made by
+the sherpa-onnx project (sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
+
+The model is not part of Core's installer. Core downloads it once, only when you press Download in Core, from the
+sherpa-onnx project's GitHub release, and checks it against a pinned SHA-256 before using it.
+
+Attribution: the weights are NVIDIA's parakeet-tdt-0.6b-v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3),
+trained by NVIDIA and licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/). The ONNX export is by the sherpa-onnx project (Apache-2.0).
+Core uses the model unchanged (its int8 graphs and token list). NVIDIA and the sherpa-onnx project do not endorse Core.

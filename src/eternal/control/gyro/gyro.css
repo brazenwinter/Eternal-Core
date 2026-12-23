@@ -1,0 +1,63 @@
+/* Core 3.0.0: Core Control's gyro, trackpads, sets, presses and layouts on its page (MotionBand, Sheets, Layouts, SetRow).
+   Black page, thin outlines, the accent for focus; cards only for sheets (the page frame's rule). Motion: transform and opacity
+   only, with the shared tokens and their fallbacks. */
+.core-m3-live .core-m3-ok { color: #7ee2a8; }
+.core-m3-padlive { display: flex; gap: 1rem; align-items: center; }
+.core-m3-padlive-rows { display: grid; gap: .5rem; flex: 1; min-width: 0; }
+.core-m3-pad { position: relative; flex: none; width: 4.5rem; height: 4.5rem; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .18); overflow: hidden; }
+.core-m3-pad.is-wide { width: 7rem; height: 3.5rem; border-radius: .75rem; }
+.core-m3-pad > i { position: absolute; left: calc(50% - .45rem); top: calc(50% - .45rem); width: .9rem; height: .9rem; border-radius: 50%;
+  background: var(--accent, #E0314A); box-shadow: 0 0 .75rem var(--accent, #E0314A); transition: transform var(--core-dur-1, 120ms) linear; }
+.core-m3-holdbar { position: relative; display: block; height: .5rem; border-radius: 999px; background: #252528; overflow: hidden; }
+.core-m3-holdbar > i { position: absolute; inset: 0; transform-origin: left; background: var(--accent, #E0314A); }
+.core-m3-holdbar > b { position: absolute; top: -.25rem; bottom: -.25rem; width: 2px; background: #ff6b81; }
+
+.core-m3-sheet { justify-items: end; padding-right: 3rem; background: linear-gradient(90deg, transparent 30%, rgb(0 0 0 / .66)); }
+.core-m3-card { width: 30rem; box-sizing: border-box; padding: 1.5rem 1.75rem; border-radius: 1.25rem; background: #0b0b0d;
+  box-shadow: 0 0 0 1.5px rgb(244 244 241 / .14), 0 24px 60px rgb(0 0 0 / .55); display: grid; gap: .75rem; }
+.core-m3-card h2 { margin: 0; font-size: 1.6rem; font-weight: 700; }
+.core-m3-card.is-list { max-height: min(40rem, 80vh); overflow-y: auto; gap: .35rem; }
+.core-m3-foot { margin: .5rem 0 0; color: rgb(244 244 241 / .5); font-size: .85rem; font-weight: 600; line-height: 1.45; }
+.core-m3-ring { justify-self: center; width: 7.5rem; height: 7.5rem; }
+.core-m3-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.core-m3-ring circle { fill: none; stroke: #252528; stroke-width: 8; }
+.core-m3-ring circle.is-fill { stroke: var(--accent, #E0314A); stroke-dasharray: 326.7; stroke-linecap: round; transition: stroke-dashoffset var(--core-dur-2, 200ms) linear; }
+.core-m3-ring.is-done circle.is-fill { stroke: #7ee2a8; }
+.core-m3-ring.is-moved circle.is-fill, .core-m3-ring.is-noGyro circle.is-fill { stroke: #F5C451; }
+.core-m3-ring.is-waiting { animation: core-m3-breathe 1.6s ease-in-out infinite; }
+.core-m3-turn { display: flex; justify-content: space-between; align-items: baseline; padding: .75rem 1rem; border-radius: .75rem; box-shadow: inset 0 0 0 1.5px var(--accent, #E0314A); }
+.core-m3-turn b { font-size: 1.5rem; }
+.core-m3-icon { width: 1.4rem; height: 1.4rem; vertical-align: -.3rem; margin-right: .6rem; }
+.core-m3-pick-name { display: inline-flex; align-items: center; }
+.core-m3-pick.is-add { color: rgb(244 244 241 / .62); }
+.core-ctl-opt.is-danger { color: #ff6b81; }
+
+.core-m3-sets { display: flex; align-items: center; gap: .5rem; margin: .25rem 0 0; }
+.core-m3-sets .core-ctl-m { margin-right: .25rem; }
+.core-m3-sets .core-m3-icon { width: 1.1rem; height: 1.1rem; margin-right: .4rem; }
+
+.core-m3-layouts { background: #000; place-items: stretch; }
+.core-m3-layouts-frame { display: grid; grid-template-rows: auto 1fr; gap: 1.25rem; padding: 3rem 4rem 0; min-height: 0; }
+.core-m3-layouts-top { display: flex; align-items: center; gap: 1rem; }
+.core-m3-layouts-top h1 { margin: 0; font-size: 2rem; }
+.core-m3-tabs { display: flex; gap: .5rem; margin-left: 1rem; }
+.core-m3-layouts-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 2rem; min-height: 0; }
+.core-m3-layouts-list { display: grid; align-content: start; gap: .35rem; overflow-y: auto; padding-bottom: 4rem;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 4rem), transparent); }
+.core-m3-entry { min-height: 3.5rem; }
+.core-m3-entry > span { display: grid; gap: .15rem; min-width: 0; }
+.core-m3-entry b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-m3-entry em { font-style: normal; font-weight: 700; font-size: .9rem; color: rgb(244 244 241 / .62); }
+.core-m3-entry em.is-fits { color: #7ee2a8; }
+.core-m3-entry em.is-some { color: #F5C451; }
+.core-m3-entry em.is-steam { color: rgb(244 244 241 / .5); }
+.core-m3-layouts-detail { display: grid; align-content: start; gap: .75rem; padding: 1.25rem 1.5rem; border-radius: 1rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-m3-layouts-detail h2 { margin: 0; font-size: 1.5rem; }
+.core-m3-detail-rows { display: grid; gap: .45rem; }
+.core-ctl-row.is-amber, .core-ctl-q.is-amber { color: #F5C451; }
+
+@keyframes core-m3-breathe { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .core-m3-ring.is-waiting { animation: none; }
+  .core-m3-pad > i, .core-m3-ring circle.is-fill { transition: none; }
+}

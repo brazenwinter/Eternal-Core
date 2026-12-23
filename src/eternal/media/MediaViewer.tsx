@@ -12,6 +12,7 @@ import { clipTime } from "./capture";
 import type { Capture } from "./captures";
 import { localVideo } from "./CaptureToast";
 import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
+import { SEC } from "../look/motion";
 
 const PRIORITY = Layer.overlay + 2;
 
@@ -44,7 +45,7 @@ export function MediaViewer({ list, index, onIndex, onShare, onClose, active }: 
   useHints(hints, PRIORITY, active && !!item && !sheet);
   if (!item) return null;
   return <motion.div className="core-media-viewer" role="dialog" aria-label={item.game ?? t("Capture")}
-    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
+    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base }}>
     {item.kind === "screenshot"
       ? <img key={item.path} src={thumbSrc(item.path, 3840)} alt="" />
       : <video key={item.path} ref={video} src={localVideo(item.path).replace(/#t=.*$/, "")} autoPlay playsInline

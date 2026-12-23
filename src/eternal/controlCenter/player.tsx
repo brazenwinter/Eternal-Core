@@ -22,6 +22,8 @@ import { shortDeviceName } from "./audioNames";
 import { usePlayerModel } from "./playerModel";
 import { ICONS, ValueTile, XPanel, clockText, useFocusGrid, useKeepInView, type PanelHint } from "./xpanel";
 import { pipMini } from "./cc22";
+import { playsIn, upNextRows } from "./cc25";
+import "./widgets25.css";
 import "./widgets22.css";
 
 /** What 2.1.0's picture-in-picture player may add to its state (build/2.1-media); every field is optional. */
@@ -32,7 +34,9 @@ type PipMore = PipState & {
   detail?: string; subtitle?: string;
   subtitles?: string | null; audio?: string | null;
   hasNext?: boolean;
-  upNext?: { title: string; detail?: string; art?: string }[];
+  upNext?: { id?: string; title: string; detail?: string; art?: string }[];
+  /** 2.5.0: seconds left on a countdown a press of Next started (B cancels it first). */
+  nextIn?: number;
 };
 const CORNER_NAMES = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" } as const;
 const SIZE_NAMES = { small: "Small", medium: "Medium", large: "Large" } as const;
@@ -44,9 +48,10 @@ type PipNextInfo = { show: string; title: string; code: string; auto: boolean };
 const nextModules = import.meta.glob("../streams/pipNext.ts", { eager: true }) as Record<string, { pipUpNext?: () => PipNextInfo | undefined }>;
 const pipUpNext = () => nextModules["../streams/pipNext.ts"]?.pipUpNext?.();
 
-/** Commands the card sends beyond 2.0.0's list (next episode, subtitles, audio track); a player without them ignores them. */
-function sendMore(cmd: "next" | "subtitles" | "audio") {
-  window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd } }));
+/** Commands the card sends beyond 2.0.0's list (next episode, subtitles, audio track); a player without them ignores them.
+ *  2.5.0: "next-to" (an Up next row, by its episode id) and "next-cancel" (B while the 5-second countdown runs). */
+function sendMore(cmd: "next" | "subtitles" | "audio" | "next-to" | "next-cancel", id?: string) {
+  window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd, id } }));
 }
 
 /** The attribute pipPlayer.ts looks for, on the slot the video should sit on now (pipDock.ts). */
@@ -131,8 +136,14 @@ export function PlayerFace({ active, priority }: { active: boolean; priority: nu
     mark(back ? "prev" : "next", which);
   };
   // meaning: closeThis (hold B, ring) on the video. Everything else is the Control Center's rule (QuickMenu.tsx).
+  // 3.0.0 (Q1, "put in player widget", board Tour25VideoPlayer): Core opened over a full-screen video put it on this card;
+  // A (before entering the card) makes it full screen again. B is the Control Center's own: closing Core grows it back.
+  const overVideo = video && !!pip.overVideo;
+  const aTaken = useRef(false);
   useInput((action, repeat, phase, origin, key) => {
     if (passing.current || options.open) return false;
+    if (action === "a" && phase === "release" && aTaken.current) { aTaken.current = false; return true; } // its letting go too
+    if (overVideo && action === "a" && !inside()) { if (!repeat) { aTaken.current = true; sendPipCommand("full"); } return true; }
     if (video && action === "b") return hold.handle(repeat, phase, origin, key);
     return false;
   }, priority + 2, active && video, hold.holdRepeat);
@@ -150,6 +161,7 @@ export function PlayerFace({ active, priority }: { active: boolean; priority: nu
   const skipHint = seekable ? "10 s" : "Skip";
   const closeHint: Hint[] = video ? [["b", "Hold: close the video"]] : [];
   useHints(!video && !hasMusic ? [["a", "Expand"], ["x", "Options"]]
+    : overVideo && !entered ? [["a", "Full screen"], ["b", "Back to the video"], ["x", "Options"], ...closeHint]
     : entered ? [["a", "Select"], ["dpadx", skipHint], ...(video ? [] : [[["lt", "rt"], "Volume", true] as Hint]), ["x", "Options"], ["b", "Back"], ...closeHint]
     : [["a", "Enter"], ["r3", "Pages", true], ["x", "Options"], ["menu", "Expand"], ...closeHint], priority + 2, active && !options.open);
   const dock = useDock(video);
@@ -249,10 +261,18 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
   const following = pipUpNext();
   // Next episode: the player's own word, else Streaming's next episode while a series plays (build/2.1-media's pipNext.ts).
   const canNext = !!pip.hasNext || !!following;
-  const upNext = pip.upNext ?? (following ? [{ title: `${following.code} · ${following.title}`, detail: following.show }] : []);
+  // 2.5.0 (his 2.4.0 tour, "should show more than just 1 up next"; board T24ControlCenter): the next five, the first saying
+  // when it plays; A on a row jumps to that episode through the same 5-second countdown as Next.
+  const known: NonNullable<PipMore["upNext"]> = pip.upNext ?? (following ? [{ title: `${following.code} · ${following.title}`, detail: following.show }] : []);
+  const upNext = upNextRows(known
+    .map((item, index) => ({ ...item, id: item.id ?? `row${index}`, episode: item.id })), pip.nextIn != null ? `${pip.nextIn} s` : playsIn(pip.position, pip.duration));
   const tiles = ["corner", "size", "subtitles", "audio", "volume", "autoplay"];
-  const grid = [["seek"], ["back10", "play", "fwd10", "next"], tiles.slice(0, 3), tiles.slice(3)];
+  const grid = [["seek"], ["back10", "play", "fwd10", "next"], tiles.slice(0, 3), tiles.slice(3), ...upNext.map((item) => [`up:${item.id}`])];
   const press = (id: string) => {
+    if (id.startsWith("up:")) {
+      const item = upNext.find((row) => `up:${row.id}` === id);
+      return item?.episode ? sendMore("next-to", item.episode) : canNext ? sendMore("next") : undefined;
+    }
     switch (id) {
       case "back10": return sendPipCommand("back-10");
       case "fwd10": return sendPipCommand("forward-10");
@@ -267,7 +287,8 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
     }
   };
   const { focus } = useFocusGrid({ grid, priority, start: "play", press, other: (action, repeat, at) => {
-    if (action === "b") { if (!repeat) back(); return; }
+    // 2.5.0: B cancels a countdown Next started, before it steps back.
+    if (action === "b") { if (!repeat) { if (pip.nextIn != null) sendMore("next-cancel"); else back(); } return; }
     if (action === "home") return false;
     if (action === "lt" || action === "rt") { sendPipVolume(Math.max(0, Math.min(100, volume + (action === "lt" ? -STEP : STEP)))); return "silent"; }
     if (at === "seek" && (action === "left" || action === "right")) { sendPipCommand(action === "left" ? "back-10" : "forward-10"); return "silent"; }
@@ -275,8 +296,10 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
     return "grid";
   } });
   const dock = useDock(true);
+  const sideList = useKeepInView(focus);
   const progress = pip.duration ? Math.max(0, Math.min(100, 100 * (pip.position ?? 0) / pip.duration)) : 0;
-  const hints: PanelHint[] = [["a", "Press"], ["dpadx", focus === "seek" ? "10 s" : "Move"], ["lt", "Volume"], ["b", "Back"]];
+  const hints: PanelHint[] = pip.nextIn != null ? [["a", focus === "next" ? "Play it now" : "Press"], ["b", "Cancel the next episode"]]
+    : [["a", "Press"], ["dpadx", focus === "seek" ? "10 s" : "Move"], ["lt", "Volume"], ["b", "Back"]];
   return <XPanel title={t("Player")} meta={pip.detail ? `${pip.detail} · ${t("picture in picture")}` : t("Picture in picture")} extended={extended} priority={priority} hints={hints}>
     <div className="core-px" style={{ "--core-pip-aspect": String(pip.aspect ?? 4 / 3) } as React.CSSProperties}>
       <div className="core-px-art">
@@ -308,11 +331,15 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
       </div>
       <div className="core-px-side">
         <span className="core-xp-section">{t("Up next")}</span>
-        <div className="core-xp-scroll">
-          {upNext.length ? upNext.slice(0, 6).map((item, index) => <div key={item.title + index} className={`core-xlist-row${index === 0 ? " is-current" : ""}`}>
+        <div className="core-xp-scroll" ref={sideList}>
+          {upNext.length ? upNext.map((item) => <button key={item.id} type="button" tabIndex={-1} data-core-focus={`up:${item.id}`}
+            className={`core-xlist-row core-up25${focus === `up:${item.id}` ? " is-focused" : ""}`} onClick={() => press(`up:${item.id}`)}>
+            {/* 3.0.0 (2.5.0 tour P1): no grey "current" fill on the first row; it's the next episode, not what's playing, and
+                its "NEXT · plays in …" lead already says so. */}
             <span className="core-xlist-art">{item.art && <img src={item.art} alt="" />}</span>
-            <span className="core-xlist-copy"><strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}</span><span />
-          </div>) : <p className="core-xp-note">{canNext ? t("The next episode is ready.") : t("Nothing lined up after this one.")}</p>}
+            <span className="core-xlist-copy">{item.lead && <em className="core-up25-lead">{t(item.lead)}</em>}<strong>{item.title}</strong>
+              {item.detail && <small>{item.detail}</small>}</span><span />
+          </button>) : <p className="core-xp-note">{canNext ? t("The next episode is ready.") : t("Nothing lined up after this one.")}</p>}
         </div>
         {autoplay && <span className="core-xp-note">{t("Autoplay picks your best source")}</span>}
       </div>
@@ -326,7 +353,9 @@ function MusicExtended({ back, leave, device, priority, extended }: { back: () =
   const output = outputs.find((entry) => entry.id === device.audio?.currentOutput);
   const sources = player.sources;
   const tiles = ["shuffle", "repeat", "volume", "speaker", "source", "library"];
-  const grid = [...(player.seek ? [["seek"]] : []), ["prev", "play", "next"], tiles.slice(0, 3), tiles.slice(3), ...player.queue.map((item) => [`queue:${item.id}`])];
+  // 2.5.0 (his 2.4.0 tour): the next five songs, the first saying when it plays.
+  const queue = upNextRows(player.queue, playsIn(player.elapsed, player.duration));
+  const grid = [...(player.seek ? [["seek"]] : []), ["prev", "play", "next"], tiles.slice(0, 3), tiles.slice(3), ...queue.map((item) => [`queue:${item.id}`])];
   const volume = player.volume ?? 0;
   const setVolume = (level: number) => { if (player.volume != null) player.setVolume(Math.max(0, Math.min(100, level))); };
   const openMusic = () => leave(() => { if (player.openFull) player.openFull(); else useStore.setState({ view: "music", detailsId: null, overlay: null }); }, false, true);
@@ -399,10 +428,11 @@ function MusicExtended({ back, leave, device, priority, extended }: { back: () =
       <div className="core-px-side">
         <span className="core-xp-section">{t("Up next")}</span>
         <div className="core-xp-scroll" ref={list}>
-          {player.queue.length ? player.queue.map((item) => <button key={item.id} type="button" tabIndex={-1} data-core-focus={`queue:${item.id}`}
-            className={`core-xlist-row${focus === `queue:${item.id}` ? " is-focused" : ""}`} onClick={() => press(`queue:${item.id}`)}>
+          {queue.length ? queue.map((item) => <button key={item.id} type="button" tabIndex={-1} data-core-focus={`queue:${item.id}`}
+            className={`core-xlist-row core-up25${focus === `queue:${item.id}` ? " is-focused" : ""}`} onClick={() => press(`queue:${item.id}`)}>
             <span className="core-xlist-art is-square">{item.cover && <img src={item.cover} alt="" />}</span>
-            <span className="core-xlist-copy"><strong>{item.title}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span><span />
+            <span className="core-xlist-copy">{item.lead && <em className="core-up25-lead">{t(item.lead)}</em>}<strong>{item.title}</strong>
+              {item.subtitle && <small>{item.subtitle}</small>}</span><span />
           </button>) : <p className="core-xp-note">{t("Nothing lined up after this one.")}</p>}
         </div>
       </div>

@@ -60,3 +60,14 @@ test("the original Steam Controller has no drawing of its own", () => {
   assert.throws(() => read("steam.ts"));
   assert.match(readFileSync(new URL("./controls.ts", import.meta.url), "utf8"), /const steam: Pad = \{ \.\.\.generic/);
 });
+
+test("2.5.0: no drawing bakes a lit ring into a stick, and the Xbox pad's letters and D-pad are its own colours", () => {
+  const all = arts();
+  for (const [name, { markup }] of all) {
+    assert.ok(!/#c8394a|#e0314a/i.test(markup), `${name}: crimson comes only from art.css (focus), never from the trace`);
+  }
+  const xbox = [...all.values()].find((entry) => entry.file === "xbox-series.ts").markup;
+  const letter = (l) => xbox.match(new RegExp(`fill="(#[0-9a-f]{6})"[^>]*>${l}</text>`, "i"))?.[1]?.toLowerCase();
+  assert.deepEqual(["A", "B", "X", "Y"].map(letter), ["#2f9e44", "#d4313f", "#1f6fd1", "#d9a400"]);
+  assert.ok(!/#e1d4b6|#aea183|#b9a77e/i.test(xbox), "the D-pad is neutral grey, not mustard");
+});

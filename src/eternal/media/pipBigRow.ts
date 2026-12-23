@@ -48,3 +48,22 @@ export function bigMayFade(state: { playing: boolean; nextShowing: boolean; hold
 export function pressActsWhileFaded(button: string): boolean {
   return button === "hold-b" || button === "b-down" || button === "b-cancel";
 }
+
+/** Core 3.0.0 (2.5.0 tour P1, PIP left blank): the names of the four buttons the big view's hint line speaks of, as the
+ *  controller in his hands prints them (Core's main window sends them: ✕ ○ L1 R1 on a DualSense, A B LB RB on an Xbox pad). */
+export type BigPadLabels = { a: string; b: string; lb: string; rb: string };
+export const XBOX_BIG_LABELS: BigPadLabels = { a: "A", b: "B", lb: "LB", rb: "RB" };
+
+/** The hint line over the big view, built from the pad's own button names instead of a fixed Xbox line. `say` translates
+ *  one phrase (with {button} filled in where it has one). */
+export function bigHintLine(labels: BigPadLabels, say: (phrase: string, vars?: Record<string, string>) => string = (phrase, vars) =>
+  phrase.replace(/\{(\w+)\}/g, (_, key: string) => vars?.[key] ?? "")): string {
+  return [
+    `◀ ▶ ${say("choose")}`,
+    say("{button} press", { button: labels.a }),
+    say("{buttons} 10 s", { buttons: `${labels.lb} ${labels.rb}` }),
+    `▲ ▼ ${say("volume")}`,
+    say("{button} to its corner", { button: labels.b }),
+    say("hold {button} close", { button: labels.b }),
+  ].join(" · ");
+}

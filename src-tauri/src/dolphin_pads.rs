@@ -28,8 +28,8 @@ C-Stick/Modifier = `Ctrl`
 C-Stick/Calibration = 100.00 141.42 100.00 141.42 100.00 141.42 100.00 141.42
 Triggers/L = `Trigger L`
 Triggers/R = `Trigger R`
-Triggers/L-Analog = `Thumb L`
-Triggers/R-Analog = `Thumb R`
+Triggers/L-Analog = `Trigger L`
+Triggers/R-Analog = `Trigger R`
 D-Pad/Up = `Pad N`
 D-Pad/Down = `Pad S`
 D-Pad/Left = `Pad W`
@@ -38,6 +38,26 @@ Triforce/Test = `1`
 Triforce/Service = `2`
 Triforce/Coin = `3`
 Rumble/Motor = Motor";
+
+/// Core 3.0.0 (Vonn's emulation review, item 5): the analog halves of L and R were on the stick presses, so a trigger was
+/// only ever a full click and a half press (Super Mario Sunshine's spray while walking) never reached the game. Both
+/// halves now read the trigger: the analog value follows the pull, and the click fires past Dolphin's threshold (90%).
+/// The mapping Aster wrote before still counts as Aster's own, so it's brought up to date rather than left as the
+/// player's.
+fn previous_mapping() -> String {
+    MAPPING.replace("Triggers/L-Analog = `Trigger L`", "Triggers/L-Analog = `Thumb L`")
+        .replace("Triggers/R-Analog = `Trigger R`", "Triggers/R-Analog = `Thumb R`")
+}
+
+fn same_lines(body: &[&str], mapping: &str) -> bool {
+    let mut actual: Vec<_> = body.iter().copied().map(str::trim).filter(|line| {
+        !line.is_empty() && !line.split_once('=').is_some_and(|(key, _)| key.trim() == "Device")
+    }).collect();
+    let mut expected: Vec<_> = mapping.lines().collect();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    actual == expected
+}
 
 fn fallback_device(port: usize) -> String { format!("SDL/0/XInput Controller #{port}") }
 
@@ -55,17 +75,9 @@ fn device(body: &[&str]) -> Option<String> {
 fn eligible(body: &[&str], device: Option<&str>) -> bool {
     device.is_none_or(|value| value.is_empty() || value.contains("Keyboard"))
         || (device.is_some_and(|value| value.starts_with("SDL/"))
-            && {
-                // Dolphin serializes settings in its own order after saving a profile.
-                // All pairs must still match Aster's mapping, including duplicate count.
-                let mut actual: Vec<_> = body.iter().copied().map(str::trim).filter(|line| {
-                    !line.is_empty() && !line.split_once('=').is_some_and(|(key, _)| key.trim() == "Device")
-                }).collect();
-                let mut expected: Vec<_> = MAPPING.lines().collect();
-                actual.sort_unstable();
-                expected.sort_unstable();
-                actual == expected
-            })
+            // Dolphin serializes settings in its own order after saving a profile.
+            // All pairs must still match Aster's mapping (or the one before 3.0.0), including duplicate count.
+            && (same_lines(body, MAPPING) || same_lines(body, &previous_mapping())))
 }
 
 fn names_to_devices<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -164,6 +176,18 @@ pub(crate) fn prepare(config: &Path) -> Result<(String, Vec<usize>), String> {
         matches!(crate::emulators::emulator_ini::optional_windows_value(&main, "Core", &format!("SIDevice{port}")), Some(None | Some("0" | "6")))
     });
     let (updated, enabled) = pads(current, &devices, automatic_ports);
+    // Core 3.0.0: Aster's profile from before the trigger fix is written again with the new mapping (a profile the
+    // player changed is left alone).
+    if let Ok(text) = fs::read_to_string(&profile) {
+        let text = text.replace("\r\n", "\n");
+        let body: Vec<&str> = text.lines().skip_while(|line| line.trim() != "[Profile]").skip(1).collect();
+        if same_lines(&body, &previous_mapping()) {
+            if let Some(device) = device(&body) {
+                fs::write(&profile, section("Profile", &device)).map_err(|error| error.to_string())?;
+                crate::log::info("[core:dolphin] GameCube profile: L and R analog now follow the triggers (half press)");
+            }
+        }
+    }
     if !profile.exists() {
         fs::create_dir_all(&profiles).map_err(|error| error.to_string())?;
         let default = fallback_device(1);
@@ -297,7 +321,9 @@ fn wii_overridden(root: &Path, rom: &Path) -> Result<bool, &'static str> {
     Ok(false)
 }
 
-pub(crate) fn prepare_wii(binary: &Path, rom: &Path) -> Result<bool, &'static str> {
+/// `real`: Core 3.0.0, how many remotes (from Remote 1) play as real Wii Remotes at this launch (Dolphin's option for this
+/// launch, src-tauri/src/eternal/emu_launch.rs). Those are left as they are here, and the pads take the remotes after them.
+pub(crate) fn prepare_wii(binary: &Path, rom: &Path, real: usize) -> Result<bool, &'static str> {
     // Every connected pad, in connection order, one Remote each: player 1 is the first pad, and so on.
     let names: Vec<String> = crate::guide::connected_pads().into_iter().filter_map(|pad| pad.sdl_name)
         .filter(|name| !name.is_empty() && !name.contains([':', '`', '#', ';', '\r', '\n'])).collect();
@@ -319,7 +345,8 @@ pub(crate) fn prepare_wii(binary: &Path, rom: &Path) -> Result<bool, &'static st
     let Some(text) = read_firmware_config(&path, WII_ERROR)? else { return Ok(false); };
     let mut next = text.clone();
     for (index, remote) in ["Wiimote1", "Wiimote2", "Wiimote3", "Wiimote4"].into_iter().enumerate() {
-        if let Some(updated) = wii_remote_settings(&next, remote, devices.get(index).map(String::as_str)) { next = updated; }
+        if index < real { continue; }
+        if let Some(updated) = wii_remote_settings(&next, remote, devices.get(index - real).map(String::as_str)) { next = updated; }
     }
     if next == text { return Ok(false); }
     store_firmware_config(&path, Some(&text), &next, WII_ERROR)
@@ -385,6 +412,28 @@ mod tests {
         assert!(updated.contains("[GCPad3]\nDevice = SDL/0/PS5 Controller\n"));
         assert!(!updated.contains("[GCPad2]"));
     }
+    #[test]
+    fn triggers_have_a_half_press_and_the_old_mapping_is_brought_up_to_date() {
+        // Core 3.0.0: both halves of each trigger read the trigger itself (analog pull, click past the threshold).
+        assert!(MAPPING.contains("Triggers/L = `Trigger L`") && MAPPING.contains("Triggers/L-Analog = `Trigger L`"));
+        assert!(MAPPING.contains("Triggers/R = `Trigger R`") && MAPPING.contains("Triggers/R-Analog = `Trigger R`"));
+        assert!(!MAPPING.contains("Analog = `Thumb"));
+        // Aster's mapping from before is still Aster's, so the port is rewritten with the new one.
+        let old = format!("[GCPad1]\nDevice = SDL/0/PS5 Controller\n{}\n", previous_mapping());
+        let devices = names_to_devices(["PS5 Controller"]);
+        let (updated, ports) = pads(&old, &devices, [true; 4]);
+        assert_eq!(ports, [0]);
+        let updated = updated.unwrap();
+        assert!(updated.contains("Triggers/R-Analog = `Trigger R`"));
+        assert!(!updated.contains("Thumb R`\nD-Pad"));
+        assert_eq!(pads(&updated, &devices, [true; 4]), (None, vec![0]));
+        // A trigger the player mapped himself stays his.
+        let mine = old.replace("Triggers/L = `Trigger L`", "Triggers/L = `Shoulder L`");
+        let (kept, ports) = pads(&mine, &devices, [true; 4]);
+        assert_eq!(kept, None);
+        assert!(ports.is_empty());
+    }
+
     #[test]
     fn migrates_a_reserialized_original_mapping_and_preserves_a_manual_binding() {
         let config = MAPPING.replace("Main Stick/Dead Zone = 5.\n", "")

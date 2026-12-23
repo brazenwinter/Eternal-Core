@@ -234,6 +234,22 @@ pub(crate) async fn resolve_youtube_audio(
         .ok_or_else(|| UNAVAILABLE.into())
 }
 
+/// Core 2.5.0 (Podcasts: Watch in picture in picture): one video's picture and sound together (a muxed https
+/// format), no account, the same lookup the backup player uses, for picture in picture's own player.
+pub(crate) async fn resolve_youtube_video(app: &AppHandle, id: &str) -> Result<YouTubeAudio, String> {
+    if !video_id(id) {
+        return Err(UNAVAILABLE.into());
+    }
+    let arguments = ["--no-playlist", "-f", "b[vcodec!=none][acodec!=none][protocol=https][height<=1080]/b[vcodec!=none][acodec!=none][protocol=https]",
+        "--print", "%(.{id,title,duration,url,http_headers})j"];
+    let output = command_output(app, &arguments, &format!("https://www.youtube.com/watch?v={id}"), UNAVAILABLE).await?;
+    output
+        .lines()
+        .find_map(|row| serde_json::from_str::<YouTubeAudio>(row).ok())
+        .filter(|row| row.id == id && youtube_media_url(&row.url).is_some())
+        .ok_or_else(|| UNAVAILABLE.into())
+}
+
 /// Core 2.0.0 (review "Music", Awesome Mix's client order): one song's audio through one yt-dlp player client
 /// (`visionos` first, then the others), no account. The engine probes the answer before playing it.
 pub(crate) async fn resolve_with_client(app: &AppHandle, id: &str, client: Option<&str>) -> Result<YouTubeAudio, String> {

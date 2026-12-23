@@ -37,7 +37,7 @@
 .core-np-ovl-row.is-focused { background: #26272c; box-shadow: var(--ui-focus); }
 .core-np-ovl-row::after {
   content: ""; position: absolute; left: 50%; bottom: .375rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
-  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity .15s ease;
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity var(--core-dur-1) var(--core-ease-out);
 }
 .core-np-ovl-row.is-focused::after { opacity: 1; }
 .core-np-ovl-copy { display: grid; gap: .1rem; min-width: 0; }
@@ -56,24 +56,26 @@
 .core-np-dots.is-page2 { position: absolute; left: 1.5rem; bottom: 1rem; height: .75rem; align-items: center; }
 
 /* The live preview: the overlay itself, at its real size, where it will sit (over the Control Center while it's up). */
-.core-ovl-preview { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; animation: core-ovl-preview-in .2s ease-out both; }
+.core-ovl-preview { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; animation: core-ovl-preview-in var(--core-dur-2) var(--core-ease-out) both; }
 .core-ovl-preview .core-ovl { font-size: 1rem; }
 .core-ovl-preview.is-still { animation: none; }
 @keyframes core-ovl-preview-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---- 3. The Player card (T21Player): the biggest picture the cell allows; three bare icons only when focused ---- */
 .core-p22 { position: absolute; inset: 0; color: #f4f4f1; pointer-events: none; }
-.core-p22-pip { position: absolute; right: 1.25rem; top: .875rem; display: grid; color: rgb(244 244 241 / .85); transition: transform .2s ease; }
+.core-p22-pip { position: absolute; right: 1.25rem; top: .875rem; display: grid; color: rgb(244 244 241 / .85); transition: transform var(--core-dur-2) var(--core-ease-out); }
 .core-p22-pip.is-changing { transform: scale(1.12); }
 .core-p22-pip svg { display: block; width: 2.25rem; height: 1.6875rem; }
-.core-p22-pip .is-mini { fill: var(--ui-accent, #E0314A); transition: x .22s ease, y .22s ease, width .22s ease, height .22s ease; }
+/* The small window jumps to its corner while the whole mark pulses (is-changing); 3.0.0 animates no geometry. */
+.core-p22-pip .is-mini { fill: var(--ui-accent, #E0314A); }
 /* The picture: 15.25rem tall at rest (244 px at 1080p), 12.125rem when the icons come in (194 px), always centred. */
 .core-p22-stage { position: absolute; left: 1.375rem; right: 1.375rem; top: 3.5rem; height: 15.25rem; display: flex; justify-content: center; align-items: flex-start; }
 .core-p22-media {
   position: relative; height: 15.25rem; max-width: 100%; aspect-ratio: var(--core-pip-aspect, 1.7778); border-radius: .875rem; overflow: hidden;
-  background: #0b0b0c; box-shadow: 0 .875rem 1.875rem rgb(0 0 0 / .5); transition: height .24s cubic-bezier(.2,.8,.25,1);
+  background: #0b0b0c; box-shadow: 0 .875rem 1.875rem rgb(0 0 0 / .5); transform-origin: 50% 0; transition: transform var(--core-dur-2) var(--core-ease-std);
 }
-.core-p22.is-focused .core-p22-media { height: 12.125rem; }
+/* 3.0.0 (M3): 12.125rem when focused by scaling from the top (15.25 x .795), never by animating height. */
+.core-p22.is-focused .core-p22-media { transform: scale(.795); }
 .core-p22-media.is-video { background: transparent; box-shadow: none; }
 .core-p22-media.is-art { aspect-ratio: 1; }
 .core-p22-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -86,15 +88,15 @@
   display: grid; place-items: center; border-radius: 50%; color: #fff;
   background: rgb(26 26 30 / .40); -webkit-backdrop-filter: blur(12px) saturate(1.3); backdrop-filter: blur(12px) saturate(1.3);
   box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .30), inset 0 2px 0 rgb(255 255 255 / .18), 0 10px 26px rgb(0 0 0 / .35);
-  animation: core-p22-glyph .9s ease-out both;
+  animation: core-p22-glyph .9s var(--core-ease-out) both;
 }
 .core-p22-glyph .core-xi { width: 46%; height: 46%; }
 @keyframes core-p22-glyph { 0% { opacity: 0; scale: .86; } 14% { opacity: 1; scale: 1; } 62% { opacity: 1; } 100% { opacity: 0; scale: 1.04; } }
 /* The three bare icons, under the picture, only while the card is focused. */
 .core-p22-tri { position: absolute; left: 0; right: 0; top: 16.125rem; height: 2.75rem; display: flex; justify-content: center; align-items: center; gap: 3.625rem;
-  opacity: 0; transition: opacity .2s ease; }
+  opacity: 0; transition: opacity var(--core-dur-2) var(--core-ease-out); }
 .core-p22.is-focused .core-p22-tri { opacity: 1; }
-.core-p22-tri > span { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; color: #f4f4f1; transition: color .15s ease; }
+.core-p22-tri > span { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; color: #f4f4f1; transition: color var(--core-dur-1) var(--core-ease-out); }
 .core-p22-tri > span.is-lit { color: var(--ui-accent, #E0314A); }
 .core-p22-tri .core-xi { width: 2.125rem; height: 2.125rem; }
 .core-p22-time { position: absolute; left: 1.375rem; right: 1.375rem; top: 19.375rem; height: 1rem; display: flex; align-items: center; gap: .75rem;
@@ -112,7 +114,7 @@
 /* Reduce Motion (Windows' animation setting, as Aster reads it): no glides or growing here; the glass mark only fades. */
 @media (prefers-reduced-motion: reduce) {
   .core-p22-media, .core-p22-tri, .core-p22-tri > span, .core-p22-pip, .core-p22-pip .is-mini, .core-np-ovl-row::after { transition: none; }
-  .core-p22-glyph { animation-duration: .6s; animation-name: core-p22-glyph-still; }
+  .core-p22-glyph { animation-duration: var(--core-dur-4); animation-name: core-p22-glyph-still; }
   .core-ovl-preview { animation: none; }
 }
 @keyframes core-p22-glyph-still { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }

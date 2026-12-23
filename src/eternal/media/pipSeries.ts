@@ -11,7 +11,7 @@ import { api } from "../../api";
 import { getStreams, getSubtitles, safeMediaUrl, type Stream, type Subtitle, type Video } from "../../stremio";
 import { episodeCode, nextCandidates, START_GRACE_MS } from "../streams/nextUp";
 import type { PipSeries } from "../streams/pipNext";
-import { episodeAfter } from "./pipEpisodes";
+import { episodeAfter, episodesFrom, reachable } from "./pipEpisodes";
 
 const FETCH_CAP_MS = 12_000;
 
@@ -23,6 +23,8 @@ export class PipSeriesCopy {
   constructor(private series: PipSeries) {}
 
   get show() { return this.series.meta.name; }
+  /** 2.4.0: the show's Stremio id, for its own Autoplay choice. */
+  get showId() { return this.series.meta.id; }
   get next(): Video | undefined { return this.series.next; }
   get playing(): Video | undefined { return this.series.playing; }
 
@@ -30,6 +32,25 @@ export class PipSeriesCopy {
   upNext(): { title: string; code: string } | undefined {
     const next = this.series.next;
     return next ? { title: next.title || next.name || this.series.meta.name, code: episodeCode(next) } : undefined;
+  }
+
+  /** 2.5.0 (his 2.4.0 tour, the Player's Up next): the next `count` episodes, with their code, title and picture. */
+  upcoming(count: number): { id: string; title: string; code: string; art?: string }[] {
+    return episodesFrom(this.series.meta.videos, this.series.next, count).map((video) => ({ id: video.id,
+      title: video.title || video.name || this.series.meta.name, code: episodeCode(video), art: video.thumbnail || undefined }));
+  }
+
+  /** 2.5.0: A on an Up next row: that episode becomes the next one (only one that comes after the one playing). */
+  chooseNext(id: string): boolean {
+    const playing = this.series.playing;
+    const video = playing ? reachable(this.series.meta.videos, playing.id, id) : undefined;
+    if (!video) return false;
+    if (video.id !== this.series.next?.id) {
+      this.series = { ...this.series, next: video };
+      this.found = null;
+      api.log("info", `Core pip: next episode chosen from Up next (${episodeCode(video) || video.id})`);
+    }
+    return true;
   }
 
   /** Where the episode in picture in picture got to, for Continue watching. */

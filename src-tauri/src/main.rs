@@ -10,6 +10,8 @@ fn main() {
         #[cfg(windows)]
         Some("--setup-pad") => aster_lib::run_setup_pad(),
         Some("--restore-shell-on-exit") => aster_lib::restore_shell_on_parent_exit(),
+        // Core 3.0.0: started by Core's uninstall: Steam's and Game Bar's own Home buttons back as they were.
+        Some("--restore-home-keys") => aster_lib::restore_home_keys(),
         #[cfg(windows)]
         Some("--recover-desktop-on-exit") => aster_lib::recover_desktop_on_exit(),
         // Waits for the Aster that started it to end, then gives Windows its own pointers back.

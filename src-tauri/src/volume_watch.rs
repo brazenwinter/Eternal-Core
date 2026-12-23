@@ -21,13 +21,27 @@ fn own_recent(now: Instant, own: Option<Instant>) -> bool {
     own.is_some_and(|at| now.saturating_duration_since(at) < OWN_WINDOW)
 }
 
+/// Core 2.5.0: why the pill shows, or None. Pad nudges and Core's own keys always; a change made elsewhere only while
+/// Core is the shell with Explorer away, or one of Core's windows is in front.
+fn pill_source(points: i32, keys: bool, changed: bool, alone: bool, core_front: bool) -> Option<&'static str> {
+    if points != 0 { Some("pad") }
+    else if keys { Some("key") }
+    else if changed && (alone || core_front) { Some("change") }
+    else { None }
+}
+
+/// How long the level has to rest before a burst of changes is logged, once.
+const BURST_QUIET: Duration = Duration::from_millis(900);
+
 /// The level after one press of a volume key: two points, as Windows does.
 fn stepped(level: u8, up: bool) -> u8 {
     if up { level.saturating_add(2).min(100) } else { level.saturating_sub(2) }
 }
 
 /// Home + LT / RT on the pad (Andrea, 15 Dec): `points` up or down, one for each press or repeat.
-/// It works in both modes; the notice is shown only while Explorer is away.
+/// It works in both modes. Core 2.5.0 (2.4.0 tour, "Volume shortcut not showing overlay"): the level is shown for every
+/// nudge in either mode too (the audio API never brings up Windows' own flyout), and for a change made elsewhere while
+/// one of Core's windows is in front; with Explorer's desktop in front its own flyout stays the only one.
 #[cfg(windows)]
 pub fn nudge(points: i32) { live::nudge(points); }
 
@@ -75,7 +89,20 @@ mod live {
         }
     }
 
-    use super::{own_recent, stepped, OWN};
+    use super::{own_recent, pill_source, stepped, BURST_QUIET, OWN};
+
+    /// One of Core's own windows is in front (the main window, the Control Center over a game, a sign-in page).
+    fn core_in_front() -> bool {
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        unsafe {
+            let window = GetForegroundWindow();
+            if window.is_null() { return false; }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, &mut pid);
+            pid != 0 && pid == GetCurrentProcessId()
+        }
+    }
 
     const MUTE: i32 = 0x5A01;
     const DOWN: i32 = 0x5A02;
@@ -142,7 +169,15 @@ mod live {
         let mut current: Option<Output> = None;
         let mut resolved = Instant::now();
         let mut last: Option<Level> = None;
+        // 2.5.0: the last change shown, logged once the level rests ("[core:volume] 54 (pad) → pill").
+        let mut burst: Option<(Instant, Level, &'static str)> = None;
         loop {
+            if let Some((at, level, source)) = burst {
+                if at.elapsed() >= BURST_QUIET {
+                    crate::log::info(&format!("[core:volume] {}{} ({source}) → pill", level.level, if level.muted { " muted" } else { "" }));
+                    burst = None;
+                }
+            }
             // Andrea, 15 Dec: with Explorer's desktop open Windows answers the keys and shows the level itself,
             // whichever mode Aster is in. Aster's keys and notice exist only while Explorer is away.
             let away = crate::shell_mode::is_shell() && !crate::shell_mode::desktop_open();
@@ -154,14 +189,21 @@ mod live {
                     else { "volume: Explorer is open, the keys and the notice are its own" });
             }
             // With Explorer open the thread only waits for the pad's points; otherwise it also reads the level.
-            unsafe { MsgWaitForMultipleObjects(0, null(), 0, if alone { 250 } else { 1000 }, QS_ALLINPUT) };
+            // 2.5.0: also while one of Core's windows is in front, so a change made elsewhere shows under the clock.
+            let front = !alone && core_in_front();
+            unsafe { MsgWaitForMultipleObjects(0, null(), 0, if alone || front || burst.is_some() { 250 } else { 1000 }, QS_ALLINPUT) };
             let mut pressed = Vec::new();
             let mut points = 0i32;
             while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
                 if message.message == WM_HOTKEY { pressed.push(message.wParam as i32); }
                 if message.message == NUDGE { points = points.saturating_add(message.wParam as isize as i32); }
             }
-            if !alone && points == 0 { continue; }
+            let front = !alone && core_in_front();
+            if !alone && points == 0 && !front {
+                // Not read while nobody shows it: the next read must not count what happened meanwhile as a change.
+                last = None;
+                continue;
+            }
             // The default output can change at any moment: followed every two seconds, and at once after an error.
             if current.is_none() || resolved.elapsed() >= Duration::from_secs(2) {
                 resolved = Instant::now();
@@ -177,7 +219,11 @@ mod live {
             let changed = last.is_some_and(|before| before != now) && !own_recent(Instant::now(), own);
             last = Some(now);
             // A key at the end of the scale changes nothing and still shows where the level is.
-            if alone && !crate::shell_mode::desktop_open() && (changed || !pressed.is_empty() || points != 0) { let _ = app.emit_to("main", "aster-volume", now); }
+            // 2.4.0 showed it only with Core as the shell and Explorer away, so a desktop-mode start showed nothing at all.
+            if let Some(source) = pill_source(points, !pressed.is_empty(), changed, alone, front) {
+                let _ = app.emit_to("main", "aster-volume", now);
+                burst = Some((Instant::now(), now, source));
+            }
         }
     }
 }
@@ -185,6 +231,19 @@ mod live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pill_shows_for_every_nudge_and_key_in_either_mode() {
+        // Desktop mode (not alone), Explorer in front: a pad nudge still shows; a change made elsewhere is Windows' to show.
+        assert_eq!(pill_source(-2, false, true, false, false), Some("pad"));
+        assert_eq!(pill_source(0, false, true, false, false), None);
+        // Core in front in desktop mode: a change made elsewhere shows under the clock.
+        assert_eq!(pill_source(0, false, true, false, true), Some("change"));
+        // Shell mode, Explorer away: Core's own keys and any change.
+        assert_eq!(pill_source(0, true, false, true, false), Some("key"));
+        assert_eq!(pill_source(0, false, true, true, false), Some("change"));
+        assert_eq!(pill_source(0, false, false, true, true), None);
+    }
 
     #[test]
     fn a_key_moves_two_points_and_stays_in_the_scale() {

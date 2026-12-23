@@ -13,6 +13,7 @@ import { t } from "../../i18n";
 import { Layer } from "../../input";
 import { core } from "../coreApi";
 import { suspendedGames, useResume, watchResume, type SuspendedGame } from "./api";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 type PowerKind = "restart" | "shutdown";
 type Ask = { action: PowerKind; games: SuspendedGame[]; resolve: (go: boolean) => void };
@@ -44,7 +45,7 @@ export function usePowerWarning(action: string) {
 /** Lets the suspended games go (each one waits for its window to answer), six seconds at most in all. */
 async function releaseSuspended(games: SuspendedGame[]) {
   if (!games.length) return;
-  const all = Promise.all(games.map((game) => core("resume_release", { id: game.id }).catch(() => {})));
+  const all = Promise.all(games.map((game) => core("resume_release", { id: game.id }).catch(quiet("resume", "a suspended game wasn't let go before power off"))));
   await Promise.race([all, new Promise((done) => window.setTimeout(done, 6000))]);
 }
 
@@ -63,7 +64,7 @@ export async function coreConfirmPower(action: string, warned = false): Promise<
     });
     if (!go) return false;
   }
-  await core("power_guard_allow").catch(() => {});
+  await core("power_guard_allow").catch(quiet("resume", "the power guard didn't let the power change through"));
   await releaseSuspended(suspendedGames());
   return true;
 }

@@ -36,8 +36,10 @@ function useMinute(on: boolean) {
   }, [on]);
 }
 
-/** Home's card: the moon and "Suspended · 12 min ago", in place of Running. */
-export function HomeSuspendedTag({ at }: { at: number }) {
+/** Home's card: the moon and "Suspended · 12 min ago", in place of Running. 2.5.0 (2.4.0 tour, "Suspended text is cut
+ *  off at bottom, copy same style as running"): `plain` draws it as Home's Running is drawn, rose text with the moon at the
+ *  line's own size, no pill; the pill stays on the game page (game/suspendedPage.tsx). */
+export function HomeSuspendedTag({ at, plain = false }: { at: number; plain?: boolean }) {
   useMinute(true);
-  return <span className="core-home-suspended"><span className="core-home-suspended-moon">{MOON}</span>{t("Suspended · {when}", { when: agoText(at) })}</span>;
+  return <span className={`core-home-suspended${plain ? " is-plain" : ""}`}><span className="core-home-suspended-moon">{MOON}</span>{t("Suspended · {when}", { when: agoText(at) })}</span>;
 }

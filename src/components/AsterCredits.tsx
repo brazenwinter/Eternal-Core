@@ -65,6 +65,7 @@ const groups: readonly { title: string; items: readonly Credit[] }[] = [
     { projects: [project("Deezer", "https://www.deezer.com/"), project("MusicBrainz", "https://musicbrainz.org/"), project("Wikimedia Commons", "https://commons.wikimedia.org/")] },
   ] },
   { title: "Bundled software", items: [
+    { projects: [project("sherpa-onnx", "https://github.com/k2-fsa/sherpa-onnx"), project("ONNX Runtime", "https://github.com/microsoft/onnxruntime"), project("Parakeet", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")], by: "k2-fsa · Microsoft · NVIDIA (CC BY 4.0)" }, // Core 2.5.0: Core's own ears
     { projects: [project("FFmpeg", "https://ffmpeg.org/"), project("yt-dlp", "https://github.com/yt-dlp/yt-dlp"), project("QuickJS-NG", "https://github.com/quickjs-ng/quickjs")] },
     { projects: [project("mpv", "https://mpv.io/"), project("libmpv-wrapper", "https://github.com/nini22P/libmpv-wrapper"), project("7-Zip", "https://www.7-zip.org/")],
       by: "mpv · nini22P · Igor Pavlov" },

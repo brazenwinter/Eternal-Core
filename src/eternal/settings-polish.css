@@ -1,0 +1,16 @@
+/* Core 2.4.0: Settings in Core's look (settingsPolish.tsx), at 1920x1080 (1rem = 16px). */
+.aster-settings .settings-cat .core-settings-cat-line { display: block; max-width: 14rem; margin-top: .1875rem; overflow: hidden; text-overflow: ellipsis;
+  font-size: .8125rem; font-weight: 600; letter-spacing: 0; color: rgb(244 244 241 / .5); }
+.aster-settings .settings-cat.is-focused .core-settings-cat-line { color: rgb(244 244 241 / .72); }
+.aster-settings .core-settings-group { flex: none; margin: 1rem 0 .375rem calc(var(--settings-category-halo, 1.4rem) + .25rem); font-size: .75rem; font-weight: 750;
+  letter-spacing: .1em; text-transform: uppercase; color: rgb(244 244 241 / .42); }
+.aster-settings .core-settings-group:first-child { margin-top: .25rem; }
+.core-settings-go svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .55; vertical-align: middle; }
+
+/* 2.5.0 (Vonn's 2.4.0 tour, photo 9487): a category box shows focus with the red ring alone. Core's short white line is
+   drawn at a fixed spot near a box's foot (theme.css) and crossed the boxes' second line ("Stores, folders and tabs").
+   Settings' other two-line rows keep it: their padding puts it under the text. */
+.raised-key-scope .settings-cat.raised-key.is-focused:not(:disabled) {
+  background-image: var(--raised-key-face, none) !important; background-size: auto !important; background-position: 0 0 !important;
+}
+.aster-settings .settings-cat.is-focused:not(.raised-key) { background-image: none !important; }

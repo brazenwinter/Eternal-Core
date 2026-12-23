@@ -51,6 +51,7 @@ import { CorePlayerPage, CoreSlotPreview, CoreWidgetPage, CoreWidgetPreview } fr
 import { foldNotices } from "../eternal/controlCenter/notices"; // Core: repeats folded
 import { CoreMusicCard } from "../eternal/controlCenter/musicCard"; // Core
 import { CoreGameSessionPage } from "../eternal/controlCenter/nowPlaying"; // Core
+import { weatherHour } from "../eternal/controlCenter/cc24"; // Core 2.4.0: weather hours in the clock's format
 import { withCoreTitles } from "../eternal/controlCenter/titles"; // Core 2.0.0
 import "./discord-call-preview.css";
 
@@ -203,6 +204,7 @@ function WeatherPreview() {
   const place = useStore((s) => s.settings?.aster?.weatherPlace);
   const query = place ? weatherCoordinates(place) : city;
   const imperial = useStore((s) => !!s.settings?.aster?.weatherImperial);
+  const timeFormat = useStore((s) => s.settings?.aster?.timeFormat); // Core 2.4.0: the hours follow the clock setting
   const [failed, setFailed] = useState(false);
   const code = language();
   const forecast = useCachedForecast(weatherCacheKey(query, code, imperial));
@@ -251,7 +253,7 @@ function WeatherPreview() {
           const temperature = hourly.temperature_2m[hour];
           if (!Number.isFinite(temperature) || !Number.isFinite(condition)) return null;
           return <div key={time} role="group" aria-label={t(weatherLabel(condition))}>
-            <time dateTime={time}>{time.slice(11, 16)}</time><WeatherMark code={condition} isDay={hourly.is_day?.[hour] === 0 ? false : undefined} />
+            <time dateTime={time}>{weatherHour(time, timeFormat, locale())}</time><WeatherMark code={condition} isDay={hourly.is_day?.[hour] === 0 ? false : undefined} />
             <b>{temp(temperature)}</b>
           </div>;
         })}

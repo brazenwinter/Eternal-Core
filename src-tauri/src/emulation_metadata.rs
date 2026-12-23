@@ -48,14 +48,16 @@ pub(crate) fn region_order(rom_region: &str) -> Option<&'static [&'static str]> 
     let has = |codes: &[&str]| rom_region.split(',').map(|part| part.trim().to_ascii_lowercase())
         .any(|part| codes.contains(&part.as_str()));
     if has(&["usa", "u", "us", "ue", "uj", "canada", "ntsc-u", "ntsc-uc", "ntsc"]) {
-        Some(&["North America", "United States", "Canada", "World"])
+        // Core 2.4.0 (his yes to Q5, 22 Dec): rating-free first. Japanese boxes carry CERO's mark small in a corner, so they
+        // come before Europe's scans with the big PEGI or USK square (eternal/boxart.rs).
+        Some(&["North America", "United States", "Canada", "World", "Japan", "Asia"])
     } else if has(&["europe", "e", "eu", "eur", "pal", "uk", "united kingdom", "italy", "germany", "france", "spain",
         "netherlands", "sweden", "australia", "scandinavia", "g", "f", "s", "i", "a"]) {
         Some(&["Europe", "United Kingdom", "Italy", "Germany", "France", "Spain", "The Netherlands", "Australia", "Oceania", "World"])
     } else if has(&["japan", "j", "jp", "jpn", "jap", "ju", "je", "ntsc-j"]) {
         Some(&["Japan", "Asia", "World"])
     } else if has(&["world", "w"]) {
-        Some(&["World", "North America", "Europe"])
+        Some(&["World", "North America", "Japan", "Europe"]) // Core 2.4.0: rating marks small before big
     } else { None }
 }
 
@@ -1300,7 +1302,9 @@ mod tests {
         assert_eq!(boxes("J"), ["jp.jpg", "world.jpg", "na.jpg", "plain.jpg", "eu.jpg"]);
         assert_eq!(boxes("Japan, USA"), boxes("USA"));
         assert_eq!(boxes("Japan, Europe"), boxes("Europe"));
-        assert_eq!(boxes("USA, Europe"), ["na.jpg", "world.jpg", "plain.jpg", "jp.jpg", "eu.jpg"]);
+        // Core 2.4.0: rating-free boxes first, so a US dump takes the Japanese box (small CERO mark) before Europe's.
+        assert_eq!(boxes("USA, Europe"), ["na.jpg", "world.jpg", "jp.jpg", "plain.jpg", "eu.jpg"]);
+        assert_eq!(boxes("World"), ["world.jpg", "na.jpg", "jp.jpg", "eu.jpg", "plain.jpg"]);
         // A region the catalog has no boxes by leaves the catalog's order.
         assert_eq!(boxes("Korea"), ["na.jpg", "plain.jpg", "jp.jpg", "eu.jpg", "world.jpg"]);
     }

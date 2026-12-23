@@ -9,24 +9,73 @@ Upstream publishes each release as one squashed commit, so we **merge, never reb
 |---|---|---|
 | `main` | Exact mirror of upstream `main` | Never commit here. Only the sync workflow moves it. |
 | `eternal` | Our product (default branch) | All Eternal work lands here. |
-| `upstream/<tag>` | An upstream release, untouched | Made by the sync workflow as the head of a merge PR. |
+| `upstream/<tag>` | An upstream release, untouched | Made by the sync workflow as the head of a "Sort first" draft PR. |
 
 Upstream tags are fetched into `refs/upstream-tags/*` and never become tags in this repo.
 
 ## The routine
 
+Vonn's rule (22 Dec 2026), in his words: "Each change to aster should always be considered and put into 3 categories
+1. Bring to core as is 2. Merge with our current implementation for the best of both 3. Leave out of core, but
+consider for the future if necessary"
+
 1. **Sync** (`.github/workflows/upstream-sync.yml`, every 6 hours or run by hand):
-   fast-forwards `main` to upstream `main`. If upstream has a release tag that `eternal` doesn't
-   contain yet, it pushes `upstream/<tag>` and opens a PR **"Merge Aster <tag>"** into `eternal`,
-   listing any conflicting files.
-2. **Build** (`.github/workflows/build-check.yml`): on a clean merge it builds the merged result
-   on Windows, including the MSI and `Core-Setup.exe`, uploads them as the run's
-   artifact and comments the result on the PR. The same build runs on every push to `eternal`.
-3. **Review the PR.** Clean: press **Create a merge commit** (never squash or rebase).
-   Conflicts: resolve locally (below), push `eternal`, and the PR closes itself as merged.
-4. **UI Tour on the TV** with the merged build, then review every page as usual.
-5. **Release**: Claude publishes it, before the tour (VERSIONING.md). Never push tags by hand. An upstream merge is a
+   fast-forwards `main` to upstream `main`. If upstream has a release tag that `eternal` doesn't contain yet and it
+   holds real code, it pushes `upstream/<tag>` and opens a **draft** PR **"Sort first: Aster <tag>"** into `eternal`,
+   with every changed file listed and any conflicting files. A draft can't be merged. The workflow never merges anything.
+   - A release with **no real code** (only README, docs, markdown or images against the Aster commit already in Core)
+     is skipped, written in the run's summary, and **not** marked done: every run looks again.
+   - When code arrives later, under the same tag (Aster moved it) or on Aster's `main` after the tag with no new tag,
+     the run opens the draft then (head = that commit), or moves the open PR's head and updates its body.
+   - An open PR for the release that isn't a draft is turned back into a draft while its sorting isn't complete
+     (GraphQL's `convertPullRequestToDraft`; if the token can't, the PR body and the run's summary carry a warning).
+   - Run by hand on any branch other than `eternal`, or with `dry_run`, it changes nothing and writes what it would do.
+2. **Sort** the release (below): `docs/eternal/aster-sorting/<tag>.md` on `eternal`, every change in the release notes
+   and every changed file in one of the three categories, signed off by Vonn. Category 3 goes on
+   [LATER-FROM-ASTER.md](LATER-FROM-ASTER.md).
+3. **Build** (`.github/workflows/build-check.yml`): builds the merged result on Windows, including the MSI and
+   `Core-Setup.exe`, uploads them as the run's artifact and comments the result on the PR. Its **Aster sorting** job
+   (the merge gate) fails while the sorting file is missing, incomplete, pending or unsigned. The same build runs on
+   every push to `eternal`, and the release workflow runs the gate again before publishing.
+4. **Review the PR** once the sorting is signed off: a person marks it ready. Clean: press **Create a merge commit**
+   (never squash or rebase). Conflicts: resolve locally (below), push `eternal`, and the PR closes itself as merged.
+   Never merge an unsorted or code-less release PR.
+5. **UI Tour on the TV** with the merged build, then review every page as usual.
+6. **Release**: Claude publishes it, before the tour (VERSIONING.md). Never push tags by hand. An upstream merge is a
    minor version (VERSIONING.md); record the Aster version in the table below and in the notes.
+
+## Sorting every Aster release
+
+Each Aster release gets `docs/eternal/aster-sorting/<version>.md` (Aster's tag name, such as `1.1.0`). It holds:
+
+- `- Version: <version>`, `- Base: <tag> (<commit>)` (the Aster release already in Core when it was sorted) and
+  `- Signed off: <who>, <when>` (for example `Vonn, 22 Dec 2026 2:44 PM ET`). No sign-off, no merge.
+- `## Release notes`: a table `| Change | Group | Category | Reason |`, one row for every change in Aster's notes.
+- `## Files`: a table `| File | Category | Note |` covering **every file Aster changed** between the Base and the release,
+  since the notes can miss things. A row may be a folder (`src/emulation/`) or a pattern (`src/locales/**/*.json`).
+  While Aster's code isn't out the section says `Pending: <why>`, and a pending list is **not mergeable**.
+- Category is `1`, `2` or `3`, in Vonn's words above. Category 3 changes also go on [LATER-FROM-ASTER.md](LATER-FROM-ASTER.md)
+  with why and when to look again.
+
+`docs/eternal/aster-sorting/1.0.0.md` is the baseline: the release Core forked from (18 Dec 2026), nothing to sort.
+
+The checker, `src/eternal/tools/asterSorting.mjs` (node only, tests beside it):
+
+```
+node src/eternal/tools/asterSorting.mjs gate [REV ...]         # what CI runs: every Aster release in the build sorted?
+node src/eternal/tools/asterSorting.mjs check 1.1.0 [--head REV] # one sorting file against Aster's changes
+node src/eternal/tools/asterSorting.mjs files <base> <head>      # the "## Files" rows to fill in
+node src/eternal/tools/asterSorting.mjs code <base> <head>       # only the real code among them
+```
+
+They need Aster's tags in `refs/upstream-tags/` (`git fetch --no-tags https://github.com/LoZazaMastro/Aster.git
+'+refs/tags/*:refs/upstream-tags/*'`). The gate passes a build that holds no Aster commit past the baseline, so feature
+branches aren't affected. Past it, the newest Aster release in the build must have a complete, signed-off file whose list
+names every file changed since its Base (up to the newest Aster commit in the build, so code that came after a tag counts
+too), and each older release with real code must have a complete, signed-off file of its own.
+
+To make the gate binding on merges as well as on releases, the **Aster sorting** check can be made a required status
+check for `eternal` in the repo's branch protection (a repo setting, Vonn's call).
 
 ## Aster version each Core build is based on
 
@@ -124,9 +173,10 @@ Added in 1.2.0 for the shell (Core marks, the living orb, Orbit, Activities), ea
 
 Added in 1.2.0 (Jarvis tab, Library, Search, tiles), each marked `Core:`:
 
-- `src/App.tsx`: the For You tab's lazy import points at `src/eternal/jarvis/JarvisTab.tsx`, Core's copy of
-  `src/views/Tonight.tsx`. **When upstream changes Tonight.tsx (or tonight.css), port the change to
-  JarvisTab.tsx by hand**; the recommendation logic itself (`src/tonight.ts`) is still Aster's and merges as usual.
+- `src/App.tsx`: the For You tab's lazy import points at `src/eternal/jarvis/JarvisTab.tsx`, since 2.5.0 the Jarvis hub;
+  its Play section, `src/eternal/jarvis/Play.tsx`, is Core's copy of `src/views/Tonight.tsx`. **When upstream changes
+  Tonight.tsx (or tonight.css), port the change to Play.tsx by hand**; the recommendation logic itself (`src/tonight.ts`)
+  is still Aster's and merges as usual.
 - `src/components/Cover.tsx`: `data-core-family` on the tile and the `core-family-edge` span (family highlight).
 - `src/views/Library.tsx`: `coreLibraryCollections(...)` (Steam, Installed, Favorites, Other stores), the
   store filter's state, LT/RT, its hint and `<CoreStoreFilter>` in the head.
@@ -165,7 +215,8 @@ Added in 1.2.0 for devices (controllers, Steam, Lossless Scaling), each a line o
 - `src/padProfiles.ts`: `setCoreNintendoLabels` in `padButtonLabel`. `src/padLight.ts`: `setCorePadLight` in `push`.
 - `src/store.ts`: `steamHandoff(error)` in three catch blocks (Steam's Downloads page; also in FOR-ASTER.md).
 - `src/components/GameQuickMenu.tsx`: `useLosslessProperty` and `...coreLossless` in Properties.
-- `src/components/QuickMenu.tsx`: `"core-lossless"` in `ICONS`, `useLosslessQuickItem` and `...coreLossless` in the items.
+- `src/components/QuickMenu.tsx`: `"core-lossless"` in `ICONS`, `useLosslessQuickItem` and `...coreLossless` in the items
+  (all three gone again in 2.5.0: the Lossless Scaling button left the bottom row).
 - `src/components/ControlCenterSession.tsx`: `<ScalingBadge>` beside the running game's name.
 
 Added in 1.2.0 (Stremio and RomM), each marked `Core:`:
@@ -446,6 +497,67 @@ Added in 2.0.0 for Core Control (src/eternal/control, src-tauri/src/eternal/cont
 - `src-tauri/setup/Setup.cs`: `Drivers` (HidHide and ViGEmBus, pinned SHA-256) after a successful install and in
   `ApplyUpdate`; `Drivers.ForgetCore` in `Removal.Run` before the package is removed; the `StepDrivers` text.
 - `src-tauri/Cargo.toml`: `vigem-client` (Windows).
+
+Added in 2.4.0 for the settings reset (src-tauri/src/eternal/web_profiles.rs, settings_recovery.rs; src/eternal/setup/,
+src/eternal/system/), each marked `Core 2.4.0`:
+
+- Every sign-in and store window names its own profile, `crate::eternal::web_profiles::profile(...)`, in place of
+  `paths::get().main_webview()`: `steam_account_web.rs`, `accounts.rs` (Xbox), `epic_signin.rs` (both windows),
+  `amazon_signin.rs`, `artwork_account.rs`, `external_stores.rs` (GOG). A source test fails if one goes back to the
+  main profile (src/eternal/system/webProfiles.test.mjs).
+- `src-tauri/src/steam_account_flow.rs`: `steam_sign_out` calls `web_profiles::clear_after_sign_out` instead of clearing
+  the main profile (also listed in FOR-ASTER.md).
+- `src-tauri/src/external_stores.rs`: `external_store_disconnect` calls `web_profiles::after_store_sign_out` after a sign-out.
+- `src-tauri/src/lib.rs`: `save_settings` refuses while `eternal::settings_recovery::held()`; the Xbox branch of
+  `disconnect_account` clears Xbox's own profile.
+- `src-tauri/src/store.rs`: `keep_user_copies` skips a copy that `settings_recovery::file_worse_than` the one it replaces.
+- `src/store.ts`: `setupDone()` asks `decideSetup` (the settings file first), `closeSetup()` writes the mark through
+  `writeSetupMark`, and the start waits on `settingsHeld()` before opening Setup.
+- `src-tauri/src/emulation_metadata.rs`: `region_order` puts Japan (and Asia) after World and before Europe for USA,
+  and Japan before Europe for World (box art without big rating marks first).
+Added in 2.4.0 for the pages slice (build/2.4-pages), each a line or two marked `Core 2.4.0`:
+
+- `src/components/Activities.tsx`: `ActivityTitle` takes `still` (no scroll, `data-still`); Core's rows pass
+  `still={!focused}` so only the focused row's title scrolls. `src/components/activities.css`: one rule for
+  `.activity-title[data-still] > span`.
+- `src/views/Library.tsx`: Core's bar (`coreBar`) gives each console tab a square badge and a short name
+  (src/eternal/emulation/consoleShort.ts); a console row takes the shape of its first game's art and mixed shapes use
+  the justified row; each Cover's aspect comes from `tileAspect(...)`; `useCleanArtVersion()` re-renders when art lands.
+- `src/emulationCovers.ts`: `consoleAspect` no longer forces portrait; new `tileAspect(aspects, game)` forwards to
+  Core's `coreTileAspect` (src/eternal/game/boxArt.tsx).
+- `src/components/Cover.tsx`: `FittedCoverArt`'s onLoad notes an emulation picture's ratio (`coreNoteArtRatio`).
+- `src/views/Home.tsx`: `consoleAspect` calls became `tileAspect` (two lines and the import).
+- `src/views/MpvPlayback.tsx`: also observes mpv's `chapter-list` and passes `credits={creditsStart(...)}` to
+  `NextEpisodeCard`.
+- `src/views/StreamingTab.tsx`: X on a show or film tile, or on its page, opens Core's `TitleSheet`
+  (src/eternal/streams/TitleSheet.tsx); `torrentRequest`/`directRequest` take a `title`; `markWatched` and
+  `titleSheetHost` beside them; `useWaysToWatch(..., current?.meta.id)` for the show's preferred source.
+
+Added in 2.5.0 for the store slice (build/2.5-store), each a line or two marked `Core 2.5.0`. The one Store is Core's own
+route (`view: "store"`, src/eternal/storefront/StoreTab.tsx, storeRoute.ts); these are the only Aster lines it needs:
+
+- `src/aster.ts`: `tabOptions` returns `coreStoreTabs(tabs, asterMode)` (src/eternal/tabs.ts), which puts one Store tab
+  in place of Steam, Xbox Store and Game Pass (Aster mode keeps Aster's three).
+- `src/views/Details.tsx`: `actionsFor` returns `coreStoreActions(game)` when `isSteamStoreGame(game)`; the store
+  hero-stats row draws `<CoreStoreStats>` (prices in the stat row) for Steam store games; the two Xbox Buy runs call
+  `buyOnXbox(...)`; `squareCover` leaves out `view === "store"`; the old `StorePriceCard` line is gone.
+- `src/App.tsx`: the Background's `hideArtwork` also for `view === "store"` (render line only).
+- After an Aster merge, `src/eternal/storefront/storeRoute.test.mjs` must still pass: a Steam store game shows Buy, the
+  Store tab replaces the three, and Buy never opens Big Picture.
+
+Added in 3.0.0 (gray-screen hardening, notices, build/3.0-sys), each marked `Core 3.0.0`:
+
+- `src-tauri/src/crash_watch.rs`: the main page's ProcessFailed handler calls `eternal::gray_guard::page_failed` and
+  reloads the page when it says so (the decision and the exit with 76 are Core's own, `eternal/gray_guard.rs`).
+- `src-tauri/src/gaming_mode.rs`: `start()` ends with `gray_guard::take_over_empty_session(enabled)` (no handoff).
+- `src-tauri/src/shell_mode/live.rs`: new `take_over_empty_session()` (arms the recovery helper for an empty session,
+  never stops an Explorer); re-exported in `shell_mode.rs`.
+- `src-tauri/src/shell_mode/guard.rs` (+ guard_tests.rs): `Child::Restart` (exit 75) with `restart_asked` and the
+  `restarted` flag; `Limits::desktop_retry_late` (30 s) keeps asking for the desktop after the three quick tries.
+- `src-tauri/src/shell_mode/supervisor.rs`: `Started::exit_code()`; `state()` reads 75 as `Child::Restart`.
+- `src-tauri/src/shell_mode.rs`: `supervise` keeps the last `Child` (not a bool) and marks `aster-exit-restart` (75)
+  and `aster-exit-page-lost` (76).
+- `src/notifications.ts`: `logShownNotice(entry)` in `notify` (every warning notice reaches aster.log).
 
 ## Known limits
 
@@ -806,3 +918,248 @@ Added in 2.3.0 (pages and their controls, build/2.3-pages), each marked `Core 2.
 - `src/components/NewsReader.tsx`: in Core X opens `NewsOptions`, L2/R2 go to the article's top and end.
 - `src/views/Setup.tsx`: in Core a `SkipButton` on screen replaces the Skip hint (Y still skips).
 - `src-tauri/src/eternal/warp.rs` (Core's own) calls `app_close::grace`; no Aster Rust file changed.
+
+## Controls, 2.4.0
+- `src/input.ts`: `corePadState` (a button's real state for holds), `onHoldOwnerLost` and the `dispatching` layer in `dispatch`,
+  Start sent on press (`START_CHORD_GRACE_MS`, `pair.sent`), the Steam Controller's "..." as R3 (`coreQuickAccess`), the
+  right stick's tilt handed to scroll targets unchanged (`STICK_SCROLL_REST`), `coreHeldMs` no longer -1 for a press whose
+  repeats stopped.
+- `src-tauri/src/guide.rs`: `valve_pad`; MISC1 on a Valve pad is never capture.
+- `src/components/QuickMenu.tsx`: `useCoreRestartButton` (Restart is a 1 s hold in Core) beside `useCorePowerButton`.
+Added in 2.4.0 (controllers, build/2.4-pads), each marked `Core 2.4.0`:
+
+- `src-tauri/resources/SDL3.dll` and `SDL3-LICENSE.txt`: libsdl-org's SDL 3.4.16 release build (was upstream's 3.2.26),
+  pinned in `src-tauri/external-binaries.json` (`sdl3`) and checked against the release zip by build-check.yml. Upstream
+  merges that touch the DLL must keep ours. `src-tauri/src/setup_pad.rs`: the DLL's SHA-256 it checks.
+- `src-tauri/src/guide.rs`: `SDL_JOYSTICK_HIDAPI_STEAM` and `SDL_JOYSTICK_GAMEINPUT` hints and an SDL version line; Steam's
+  stand-in pad left closed beside a real Steam Controller; a `[core:pads]` line on every open and close (`LivePad.gone_line`);
+  a GameInput pad's XInput slot; a Steam Controller's MISC1 sent as bit 26 and kept out of `capture::pad`.
+- `src-tauri/src/guide_pad_state.rs`: a real Steam Controller's model `core-steam-controller`, `steam_controller()`, and
+  `xbox()` false for it; the 2015 controller's test expectation follows.
+- `src-tauri/src/devices.rs`: Wii Remotes left out of the list (Core's reader lists one row per remote); the Valve
+  controller listed when SDL has it open too; its name in the plain HID list.
+- `src-tauri/src/pad_battery.rs`: two comments.
+- `tsconfig.json`: `allowImportingTsExtensions` (a node-testable module can import another by its `.ts` name).
+- `src-tauri/setup/Setup.cs`: `Drivers` also adds Microsoft's GameInput (pinned NuGet package, its MSI) when Windows lacks it.
+Added in 2.4.0 (the Control Center's widgets, build/2.4-cc), each marked `Core 2.4.0`:
+
+- `src/components/QuickMenu.tsx`: no hint line on the widget grid in Core (`coreGrid`, `useCoreMarks`; Aster mode and a
+  widget's own page keep it); the game slot's title is `<SlotTitle>` (Quick Resume / Recently played / Now Playing, by the
+  page shown); `ExtendedWidget` gets the widget's `id` (picture in picture waits in the free corner). Two imports.
+- `src/components/ControlCenterWidgets.tsx`: the weather card's hours through `weatherHour` (the clock's format). One import.
+Added in 2.4.0 (the pages left blank, build/2.4-blank), each marked `Core 2.4.0`:
+
+- `src/views/Home.tsx`: `useQuickResumeFirst(...)` puts suspended games at its head,
+  `<CoreShelfLabel>` sits after the shelf's glow (Quick Resume / Recently played, src/eternal/home/shelfLabel.tsx), and
+  Down at the shelf tries `coreContinueDown()` after Holiday picks (src/eternal/home/continueWatching.tsx). Two imports.
+- `src/views/Details.tsx` (zone "core"): `useLeftOffCards` and `<LeftOffRow>` under the buttons (src/eternal/game/leftOff.tsx);
+  movePage steps into the row and back; left/right/A on it; X is the focused row's Options (`openCardOptions`,
+  `openShotOptions`), else the game's; in Core Y no longer sets the trailer (Y is search), the trailers row's X does.
+- `src/views/Settings.tsx`: `shownCategories` goes through `coreCategoryOrder` (named groups), the nav draws
+  `<CoreCategoryHeading>` and `<CoreCategoryLine>`, the title holds `<CoreSettingsSearch>`, and a plain row with no value
+  ends in `coreRowEnd(...)` (src/eternal/settingsPolish.tsx). One import, `Fragment` from react.
+- `src/components/AsterIntro.tsx`: `introDuration` adds `coreBootExtra()` (the boot may wait for the HDR switch).
+
+Added in 2.4.0 (Music engine, build/2.4-musicplay), each marked `Core 2.4.0`:
+
+- `src-tauri/src/youtube_music.rs`: `YouTubeMusicItem` takes optional `seconds` and `upload`; the queue cap is 20,000
+  songs (was 2,500). The `Player` gains `press` (the "press to sound" line, `sounded`), `events`/`publish` (the
+  `core:music` event the screens follow, replacing their poll), `go` (instant Next/Previous/jump: the new song shows at
+  once, the old one stops, a lined-up song starts with no lookup), `next_order`/`advance` (in place of `next`),
+  `refresh_ahead` (the next four readied, from `after_start`); `snapshot` answers while a song is on its way (`loading`,
+  `id`, `videoId`, `upload`); `youtube_music_queue` takes `move`, `next` and `add`; `load_order` keeps the player's own
+  queue, shows a skipped-to song at once, and gives an address refused at its first byte one fresh lookup.
+- `src-tauri/src/youtube_music_order.rs`: `Entry` gains `seconds` and `upload`; `Order` gains `insert`, `move_entry`,
+  `signature`.
+- `src/components/ControlCenterMusic.tsx`: YouTube Music follows `followYtmPlayer` (src/eternal/music/playerEngine.ts)
+  instead of its 1.8 s poll. One import, three lines.
+- `src/eternal/music/Library.tsx` is now `LibraryScreen.tsx` (Core's own file): `library.ts` (the screens' data contract)
+  and `Library.tsx` are the same file on Windows.
+
+Added in 2.4.0 (YouTube Music's own player in Core's page, build/2.4-musicpage), each marked `Core 2.4.0`:
+
+- `src-tauri/src/youtube_music.rs`: `youtube_music_open`, `youtube_music_player` and `youtube_music_queue` first ask
+  `crate::eternal::ytm_player` (`open`, `change`, `queue`) and only go on to this player while it is the backup in use;
+  `publish` stays quiet unless the backup is in use; `pause_if_open` also pauses the page's player and its old body is
+  `pause_backup`. The page-played upload path is gone from the `Player` (`in_page`, `take_elsewhere`, the page seek, the
+  `ELSEWHERE` arms, `core_app`); `sounded`'s line says "backup player".
+- `src-tauri/src/provider_visuals.rs`: `Provider::YoutubeMusic` targets the page's WebView2 browser process
+  (`ytm_player::audio_process`) with its own `YOUTUBE` monitor (`Provider::monitor`); the backup player still meters itself.
+- `src/eternal/controlCenter/audioMenu.tsx` (Core's own): the player row reads its label from `useMusicPlayerVolume`
+  ("YouTube Music" while YouTube Music plays).
+
+Added in 2.4.x (Steam Controller double press, fix/2.4-doublepress), each marked `Core 2.4.x`:
+
+- `src-tauri/src/guide.rs`: a `steam_echo::Tracker` beside `last_navigation_pads`, and one `steam_echo::sample(...)` call
+  before `navigation_pads.clear()` with every open Steam Controller's buttons and axes (src-tauri/src/eternal/steam_echo.rs,
+  the filter that drops Steam's Desktop layout keys and clicks while Core reads the controller itself). The pads SDL lists
+  carry their driver byte, and `pads::second_paths_to_skip` (was `stand_ins_to_skip`) also leaves closed a Steam Controller
+  listed again through another SDL driver.
+- `src/input.ts`: `CoreSteamKeys.drop` now answers `"act" | "drop" | "wait"`, gets the action and an `act` callback, and is
+  asked for repeats too; the rest of `onKey` moved into `actOnKey(e, action, typing)` so a held-back key can act later;
+  `keyUp` from the keyup listener.
+
+Added in 2.5.0 (installs, suspended labels, Quick Resume close, download logs; build/2.5-installs), each marked `Core 2.5.0`:
+
+- `src-tauri/src/library/steam.rs`: `Manifest::transfer_phase`'s "update started" guess returns `None` for a record that
+  says fully installed (bit 4, no bit 2), and "pending" (not "installing") when every byte is down without Steam's own
+  staging or committing bit. One test, `installing_only_when_steam_says_so`.
+- `src-tauri/src/steam_install.rs`: `follow` ends with "done" when Core's remote watcher saw Steam finish
+  (`eternal::steam_remote::done`), and `pub(crate) fn following(appid)` above `detach`.
+- `src-tauri/src/log.rs`: `write` passes every line through `eternal::steam_remote::hide_steam_ids` (no Steam account
+  number in aster.log).
+- `src/util.ts`: `steamPhaseLabel(p.id, p)` and `steamHoldLabel(p.id, p)` get the row's bytes.
+- `src/components/Cover.tsx`: `coreSuspendBadge` and `<SuspendedBadge />` (eternal/game/suspendedBadge.tsx) before the
+  Playing badge.
+- `src/views/Library.tsx`: `useSuspendedIds()` and `coreSuspended` on each tile (Library and Emulation).
+Added in 2.5.0 (controls: L3 and R3 from every screen, Steam Controller margins, the picture in picture chord), each
+marked `Core`:
+
+- `src/input.ts`: `setCoreShellButtons` (L3 and R3 go to src/eternal/controls/shellButtons.ts in `dispatch`, after Home
+  and the wake, before every screen); `coreLiftNext`/`coreLiftCancel` and `Entry.lift` (Orbit or the Activities drop
+  opened over a higher screen is routed above it: `rankOf` in `topPriority`, `orderedEntries` and `onHoldOwnerLost`;
+  `liftOnRegister`/`liftOnUnregister` in `useInput`'s effect); `coreTypingNow`; the triggers' margin in
+  `setNativeNavigation` (`coreTrigger`, count at 0.5, let go below a third); `START_CHORD_GRACE_MS` 40 → 150 ms and one log
+  line per View+Menu chord (`coreChordLog`).
+- `src/App.tsx`: `coreBooting`, `orbitAvailable` (Orbit opens over the news reader, a call, the Control Center and the
+  window manager too; `openNavigation`, `selectSection` and TopBar's `navigationOpen` read it instead of
+  `navigationAvailable`), `coreShellAvailable` no longer off over the Control Center, the window manager, a call or a
+  first-visit guide; `<CoreControls />` gets `booting`, `fullScreenVideo`, `dashboard` and `orbitAvailable`.
+- `src-tauri/src/guide.rs`: `own_pads` (Core Control's own virtual pads, `eternal::control::own_pads()`) left out of Home,
+  the page's navigation pads and the over-game shortcuts; `shortcuts::trigger_bits` takes the pad's SDL id (its margin).
+- `src-tauri/src/eternal/control/mod.rs` (Core's own): `OWN` / `own_pads()`, filled in `pad_list` from `runtime.ours`.
+Added in 2.5.0 (shell and Activities, build/2.5-shell), each marked `Core 2.5.0` or `2.5.0`:
+
+- `src-tauri/src/volume_watch.rs`: the level is emitted for every pad nudge and Core's own keys in either mode, and for a
+  change made elsewhere while Core is the shell with Explorer away or one of Core's windows is in front (`pill_source`,
+  `core_in_front`); outside those the thread reads nothing and forgets the last level. One `[core:volume] N (source) → pill`
+  line per burst. A test for `pill_source`.
+- `src/views/Settings.tsx`: the title no longer holds `<CoreSettingsSearch>` (removed from src/eternal/settingsPolish.tsx);
+  one import shorter.
+- `src/components/NoticeToast.tsx` is no longer drawn by Core's drop (src/eternal/shell/NoticeDrop.tsx draws its own card);
+  Aster's banners still show in Aster mode, untouched.
+Added in 2.5.0 (Control Center, FPS overlay, picture in picture and Stremio, build/2.5-cc), each marked `Core 2.5.0`:
+
+- `src/components/QuickMenu.tsx`: the Lossless Scaling quick item is gone (import, `ICONS` entry, the hook and its spread);
+  `useSlotEntered()` (src/eternal/controlCenter/slotTitle.tsx) adds `is-entered` to the activity card while Quick Resume
+  or Now Playing is entered with A; one `useLayoutEffect` takes `takeWidgetFocus()` (src/eternal/controlCenter/
+  focusRequest.ts) as the Control Center opens and lands on that widget through `restoreWidget` (PiP from Stremio asks
+  for the Player card).
+- `src/views/StreamingTab.tsx`: the sources' `AsterSearching` has no caption in Core's look (`core ? undefined : ...`).
+Added in 2.5.0 (the game pages, build/2.5-pages), each marked `Core 2.5.0`:
+
+- `src/views/Home.tsx`: the Suspended tag is `<HomeSuspendedTag plain />` (rose text like Running); Down at the shelf is
+  `coreHomeDown() || "edge"` (Continue watching, then Holiday picks; src/eternal/home/continueWatching.tsx), replacing the
+  2.4.0 `corePicksDown() || coreContinueDown()` pair. One import changed.
+- `src/heroHandoff.ts`: both directions line the store line up on the first tag Home and the page both show
+  (`handoffPair`, src/eternal/home/handoffRules.ts); a store name Home hides fades at the start going back, and comes in
+  after the glide going to the page. One import.
+- `src/views/Details.tsx`: `useLeftOffPicture(...)` beside the media list; Quick Resume's picture is the trailers row's
+  first item (`coreLeftOff`, `coreLead` offsets the trailers' indexes for their titles and screenshots), drawn with
+  `is-core-leftoff` and `<LeftOffTileText>` (src/eternal/game/leftOff.tsx). The import line for leftOff.tsx changed.
+- `src-tauri/src/eternal/capture.rs` and `resume.rs` are Core's own: `resume_picture` (a window capture just before Quick
+  Resume freezes a game) and `platform::freeze`'s `picture` callback.
+Added in 2.5.0 (Music, build/2.5-music), each marked `Core 2.5.0`:
+
+- `src/components/MusicStageHost.tsx`: on YouTube Music, a press re-reads the player 450 ms later (`usePlayback`'s own
+  `refreshKey`), so the visualiser's buttons show what happened.
+- `src-tauri/src/youtube_audio.rs`: `resolve_youtube_video` (one video's picture and sound, no account), for picture in
+  picture's "Watch" of a video podcast episode.
+Added in 2.5.0 (shortcut corrections and Select for Jarvis, build/2.5-controls2), each marked `Core 2.5.0`:
+
+- `src/input.ts`: `setCoreViewAlone`'s handler also gets `"talk"` (View held alone `CORE_VIEW_TALK_MS`, 1 s, on the main page,
+  asked once per press; true marks the pair held and talking) and `"joined"` with the button (Start joining a talking View,
+  before picture in picture); `menuPairs` entries gain `talkAsked` and `talking`.
+- `src-tauri/src/guide.rs`: three calls in the controller loop: `shortcuts::front_game` after `gameplay` is known;
+  `shortcuts::create_combination` (each PlayStation pad's Create and other buttons) right after `capture::pad`;
+  `shortcuts::mic_button` (a real DualSense's MISC1) and `shortcuts::mic_lights` sent through `SDL_SendGamepadEffect`.
+- `src-tauri/src/eternal/capture.rs` is Core's own: `skip_press` (a press another button joined takes no picture or clip).
+
+Added in 2.5.0 (voice, build/2.5-voice-ears), each marked `Core 2.5.0`:
+
+- `src/components/AsterCredits.tsx`: one line in "Bundled software" (sherpa-onnx, ONNX Runtime, the downloaded Parakeet
+  model with its CC BY 4.0 note).
+- `src-tauri/tauri.conf.json`: six resource lines (the listening engine's three DLLs to `voice\`, their two licences and
+  the model's notice).
+- `src-tauri/Cargo.toml`: `sherpa-onnx` (shared), `bzip2`, `tar` in the Windows dependencies.
+- `.cargo/config.toml` (new, Core's own): `SHERPA_ONNX_LIB_DIR` for the sherpa-onnx build.
+- `src/translations.test.mjs`: three proper names for the credits line (ONNX Runtime, Parakeet, sherpa-onnx).
+
+Added in 3.0.0 (Home is the shortcut key, build/3.0-controls), each marked `Core 3.0.0`:
+
+- `src-tauri/src/guide.rs`: Aster's `GuideGesture` is replaced by Core's Home reader (src-tauri/src/eternal/home_keys.rs
+  `HomeReader`, `StickReader`, `SelectGate`); one block before the Core Control block builds a frame from the pads Core
+  doesn't own and masks a chord's buttons, Home's sticks and a held Select out of Core Control's samples and NavigationPad.
+  The old Home + LT/RT volume block and the View + Menu picture in picture are gone (`shortcuts::home_chord` runs the
+  table; `pip::pad` takes Home + Start). When merging Aster's guide.rs, keep Aster's loop and port its Home changes into
+  home_keys.rs instead of bringing `GuideGesture` back.
+- `src-tauri/src/lib.rs`: `pub fn restore_home_keys()`; `src-tauri/src/main.rs`: `--restore-home-keys` runs it and exits.
+- `src-tauri/setup/Setup.cs`: `RestoreHomeKeys(installed)` after `CloseAster` in `Removal.Run` (runs aster.exe with
+  `--restore-home-keys`, waits up to 90 s) so Steam's and Game Bar's switches go back on uninstall.
+- `src/App.tsx`: a View tap in Core runs `runShell("jarvisPage")`; `openNavigation` reverses a closing Orbit instead of
+  ignoring L3; `coreGoTo` isn't blocked while Orbit closes; `orbitAvailable` no longer drops out under full-screen video.
+- `src/input.ts`: `CORE_VIEW_TALK_MS` 600 (was 1000); View + Menu no longer calls `corePipChord` (Ctrl + Shift + P still
+  does); a WebView pad's buttons pressed while its Home (button 16) is down go to `chordHeld` and reach no screen.
+
+Added in 3.0.0 (motion, build/3.0-motion; review items M3 and M4), each marked `Core 3.0.0`:
+
+- `src/components/SectionNavigation.tsx`: Orbit's tabs arrive one after another within .12 s in Core's look (transition
+  line only; Aster mode keeps Aster's .35 s stagger). The pill's glide is Core's own (`src/eternal/shell/orbitGlide.ts`).
+- `src/controlCenterTrace.ts`: one `traceMove("controlCenter", …)` line when the Control Center opens (the `[motion]` probe,
+  `src/eternal/look/motionTrace.ts`), and its import.
+- `src/views/Details.tsx`: the "commands not shown after 2 s" probe skips a page that has already closed and reads the
+  frame rate from the frames' own times (`draw_fps`, `longest_gap_ms` in place of `frames_in_500ms`).
+- `src/App.tsx`: `tab-prepared` is marked when the tab's code is in, before the quiet gap (it measured the gap before).
+- Core's own: `src/eternal/look/motion.css` + `motion.ts` (the tokens), `motionLine.ts` + `motionTrace.ts` (the probe),
+  `src-tauri/src/eternal/tour_report.rs` (the tour report's Motion check), `src/eternal/ui/OptionsSheet.tsx` (the one sheet;
+  `src/eternal/controls/OptionsSheet.tsx` is an adapter over it).
+Added in 3.0.0 (game slice, build/3.0-game), each marked `Core 3.0.0`:
+
+- `src/views/Details.tsx`: the 2.4.0 "core" zone is gone (`useLeftOffCards`, `<LeftOffRow>`, `openCardOptions` and their
+  left/right/A/X cases); `<LeftOffSheet />` sits where the row was; `movePage` asks `downIntoLastRow(...)`
+  (src/eternal/game/pageRules.ts) so Down always reaches the trailers row; ShotPicture sets `data-loading` while its picture
+  loads. The leftOff.tsx import line changed and one import was added.
+- `src/views/Home.tsx`: Down at the shelf is `corePicksDown() || coreContinueDown() || "edge"` again (2.4.0's), with its two
+  imports, in place of 2.5.0's `coreHomeDown()`.
+- `src/store.ts`: `installProgress` ends by calling `coreFollowInstall` (rescans at 3, 10 and 30 s while a finished install
+  still reads as not installed, src/eternal/game/installCheck.ts); `coreInstalledCopy` and `coreFollowInstall` are new
+  functions under it. One import.
+Added in 3.0.0 (pages, build/3.0-pages), each marked `Core 3.0.0`:
+
+- `src/views/DiscordTab.tsx`: in Core's look, L1/R1 stop at the first and last section instead of wrapping round (one line
+  in the shoulder branch of the input handler).
+- `src/locales/core.ts` (Core's own catalog for strings in Aster's files): the Emulation tab's empty Installed line, which
+  Aster's `src/views/Library.tsx` shows through `coreEmptyLine`.
+
+Added in 3.0.0 (in-game stick shortcuts, build/3.0-ingame), each marked `Core 3.0.0`:
+
+- `src/main.tsx`: the `overlay=core-ingame` window renders `src/eternal/ingame/Dial.tsx` (the stick shortcuts' dial over
+  games), one branch before the generic `core-…` overlays.
+
+Added in 3.0.0 (the small emulation fixes, build/3.0-emu), each marked `Core 3.0.0`:
+
+- `src-tauri/src/emulators.rs` (`game_for_launch`): hardcore comes from the game's switch (`eternal::emu_launch::hardcore_wanted`)
+  and still never with a cheat it forbids; for a managed Dolphin, a Wii launch asks `emu_launch::prepare_wii` for this
+  launch's real-remote options and passes how many remotes are real to `dolphin_pads::prepare_wii`; a GameCube launch adds
+  `Dolphin.Core.SkipIPL=False` when `emu_launch::gc_ipl` finds his IPL.bin; a managed PCSX2 gets `-slowboot` from
+  `emu_launch::ps2_intro_arg` (after `pcsx2_video::prepare`).
+- `src-tauri/src/dolphin_pads.rs`: the GameCube profile's `Triggers/L-Analog` and `R-Analog` read the triggers (were the
+  stick presses); `eligible` also accepts the mapping from before (`previous_mapping`), and Aster's old profile file is
+  written again. `prepare_wii` takes `real` and leaves Remote 1 to `real` alone. Aster's own fix is FOR-ASTER.md 40.
+- `src-tauri/src/emulator_retro_login.rs`: a `Value::Hardcore` row for every emulator (RetroArch, DuckStation, PCSX2,
+  Flycast, Dolphin, PPSSPP); `apply` (sign-in) writes hardcore off; `apply_for_game` writes it per game.
+
+Added in 3.0.0 (every controller, build/3.0-pads), each marked `Core 3.0.0`:
+
+- `src-tauri/src/guide.rs`: one line in `pad_haptic`, `crate::eternal::wiimote_ext::menu_tick()` before the haptic is stored,
+  so the Wii Remote gives its small buzz when Core's menus move (Core's own `wiimote_ext.rs` decides whether and when).
+- `src-tauri/src/pad_battery.rs`: `preferred_power` drops Windows.Gaming.Input's reading when it says exactly 10% while the
+  Bluetooth battery level says more than 20% (`false_ten`, with a test in the existing block). An Xbox pad over Bluetooth
+  read 10% for hours (FOR-ASTER.md 41).
+
+Added in 3.0.0 (gyro, trackpads and Jarvis over a game, build/3.0-gyro), each marked `Core 3.0.0`:
+
+- `src-tauri/src/guide.rs`: `motion_reader` (src-tauri/src/eternal/control/motion.rs `Reader::new(library)`) made beside SDL's
+  symbols and moved into the controller thread; `motion_reader.forget(handle)` where a pad is closed; the Core Control sample
+  gets `motion: motion_reader.read(pad.handle, control_engine)` (gyro sensor on only while the engine reads live); the Select
+  gate is skipped when `eternal::control::select_for_game()` says the game in front keeps a held Select (its page said so).

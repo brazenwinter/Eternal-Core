@@ -1,6 +1,7 @@
 // One music library for the Music tab (Core 1.4.0, T13MusicLibrary): music on this PC, your YouTube Music
-// uploads and your YouTube Music library, merged, each item with its source (PC, UP, YT). Read once per visit
-// and kept; a source that isn't set up (no music folder, YouTube Music signed out) is simply absent.
+// uploads and your YouTube Music library, merged, each item with its source (PC, UP, YT). Since 2.4.0 YouTube Music's
+// lists come from the library store on this PC (libraryStore.ts, every page); this file keeps the files' side and the
+// older entry shape for the screens that use it.
 import { create } from "zustand";
 import { musicLibrary, musicPlaylists, type Track } from "../../asterApi";
 import { musicFolders } from "../../homeMedia";
@@ -8,9 +9,12 @@ import { groupAlbums, groupArtists, sortTracksByTitle, albumArtistOf } from "../
 import { startTrack } from "../../music";
 import { useStore, toast } from "../../store";
 import { t } from "../../i18n";
-import { youtubeLibraryPaths, youtubeMusicBrowse, youtubeMusicOpen, type YouTubeMusicItem } from "../../youtubeMusic";
+import type { YouTubeMusicItem } from "../../youtubeMusic";
+import type { MusicItem } from "./item";
+import { loadLibrary, useLibraryStore, type YtmListId } from "./libraryStore";
+import { playerActions } from "./playerEngine";
+import { itemKey } from "./item";
 import { rememberPlayed, type MusicKind, type MusicRef, type MusicSource } from "./state";
-import { youTubeStation } from "./ytm";
 
 export type MusicEntry = MusicRef & {
   duration?: number;
@@ -22,7 +26,6 @@ export type MusicEntry = MusicRef & {
   yt?: YouTubeMusicItem;
 };
 
-const UPLOADS = { song: "/library/uploaded_songs", album: "/library/uploaded_albums" } as const;
 const kindOf = (item: YouTubeMusicItem): MusicKind => item.kind === "track" ? "song" : item.kind;
 
 export function fromYouTube(item: YouTubeMusicItem, source: MusicSource = "yt"): MusicEntry {
@@ -72,10 +75,10 @@ export const useMusicCatalog = create<Library>(() => ({
 
 let loads = 0;
 let loadingFor: string | undefined;
-/** Reads the library (again when the folders or the YouTube Music sign-in changed, or when `force`). */
-export async function loadMusicCatalog(youtubeLinked: boolean, force = false) {
+/** Core 2.4.0: your files only (Aster's scan of your music folders); YouTube Music's lists come from the library store. */
+export async function loadMusicFiles(force = false) {
   const folders = musicFolders(useStore.getState().settings?.aster).map((folder) => folder.path.trim()).filter(Boolean);
-  const signature = JSON.stringify([folders, youtubeLinked]);
+  const signature = JSON.stringify(folders);
   const current = useMusicCatalog.getState();
   if (!force && (loadingFor === signature || (current.state === "ready" && current.loadedFor === signature))) return;
   loadingFor = signature;
@@ -93,24 +96,44 @@ export async function loadMusicCatalog(youtubeLinked: boolean, force = false) {
       subtitle: `${t("Playlist")} · ${items.length} ${t(items.length === 1 ? "song" : "songs")}`, art: items.find((item) => item.cover)?.cover,
       tracks: items, start: 0, paths: items.map((item) => item.path) };
   }).filter((entry) => entry.tracks!.length);
-  const youtube = { ...EMPTY_YT };
-  if (youtubeLinked) {
-    const read = (path: string | undefined, source: MusicSource = "yt") => path
-      ? youtubeMusicBrowse("library", undefined, path).then((items) => items.map((item) => fromYouTube(item, source)), () => [] as MusicEntry[])
-      : Promise.resolve([] as MusicEntry[]);
-    const [song, album, artist, playlist, upSong, upAlbum] = await Promise.all([
-      read(youtubeLibraryPaths.track), read(youtubeLibraryPaths.album), read(youtubeLibraryPaths.artist), read(youtubeLibraryPaths.playlist),
-      read(UPLOADS.song, "up"), read(UPLOADS.album, "up"),
-    ]);
-    Object.assign(youtube, {
-      song: song.filter((entry) => entry.kind === "song"), album: album.filter((entry) => entry.kind === "album"),
-      artist: artist.filter((entry) => entry.kind === "artist"), playlist: playlist.filter((entry) => entry.kind === "playlist"),
-      upSong: upSong.filter((entry) => entry.kind === "song"), upAlbum: upAlbum.filter((entry) => entry.kind !== "song" && entry.kind !== "artist"),
-    });
-  }
   if (token !== loads) return; // a newer read is on its way
   loadingFor = undefined;
-  useMusicCatalog.setState({ state: "ready", local: { ...local, playlists: localPlaylists }, youtube, tracks, loadedFor: signature });
+  useMusicCatalog.setState({ state: "ready", local: { ...local, playlists: localPlaylists }, tracks, loadedFor: signature });
+}
+
+// YouTube Music's lists, from the library store (every page; 2.3.0 read only the first 25 of each), as entries for the
+// screens that still use this shape.
+const ENTRY_LISTS: [keyof Library["youtube"], YtmListId][] = [["song", "songs"], ["album", "albums"], ["artist", "artists"], ["playlist", "playlists"],
+  ["upSong", "uploads"], ["upAlbum", "uploadAlbums"]];
+const entryOfItem = (item: MusicItem): MusicEntry => {
+  const source: MusicSource = item.isUpload ? "up" : "yt";
+  const kind = item.kind === "episode" ? "song" : item.kind === "podcast" ? "playlist" : item.kind;
+  const yt: YouTubeMusicItem = { id: item.id, title: item.title, subtitle: item.artist ?? null, art: item.art ?? null, path: item.path ?? "",
+    kind: kind === "song" ? "track" : kind === "station" ? "playlist" : kind };
+  return { key: `${source}:${yt.kind}:${item.id}`, kind, source, title: item.title, subtitle: item.artist ?? undefined, art: item.art ?? null,
+    path: item.path, duration: item.duration, album: item.album ?? undefined, yt };
+};
+let following = false;
+function followStore() {
+  if (following) return;
+  following = true;
+  let last: unknown;
+  const copy = () => {
+    const lists = useLibraryStore.getState().lists;
+    if (lists === last) return;
+    last = lists;
+    const youtube = { ...EMPTY_YT };
+    for (const [key, id] of ENTRY_LISTS) youtube[key] = (lists[id]?.items ?? []).map(entryOfItem);
+    useMusicCatalog.setState({ youtube });
+  };
+  copy();
+  useLibraryStore.subscribe(copy);
+}
+
+/** Reads the library: your files, and YouTube Music's lists through the library store (again when `force`). */
+export async function loadMusicCatalog(youtubeLinked: boolean, force = false) {
+  followStore();
+  await Promise.all([loadMusicFiles(force), loadLibrary(youtubeLinked, force)]);
 }
 
 /** What Speed dial and Recently played keep of an entry (no track objects). */
@@ -131,20 +154,17 @@ export async function playEntry(entry: MusicEntry | MusicRef, list: (MusicEntry 
       if (!tracks.length) { toast(t("Those files aren't in the library any more"), "warn"); return; }
       startTrack(tracks, Math.min(full.start ?? 0, tracks.length - 1));
     } else if (entry.kind === "station" && entry.path && /[?&]list=RD/.test(entry.path)) {
-      // Core 2.0.0: a mix or radio plays as YouTube Music's Up next from its list.
-      const url = new URL(entry.path, "https://music.youtube.com");
-      const station = await youTubeStation(url.searchParams.get("list")!, url.searchParams.get("v"));
-      if (!station.tracks.length) { toast(t("Nothing to play there yet"), "info"); return; }
-      await youtubeMusicOpen(station.tracks[0].path, station.tracks);
+      // Core 2.0.0: a mix or radio plays as YouTube Music's Up next from its list (2.4.0: through the one player).
+      await playerActions.playQueue([itemOfEntry(entry)], 0);
     } else if (entry.kind === "song" && entry.path) {
-      const queue = list.filter((item) => item.source !== "pc" && item.kind === "song" && item.path)
-        .map((item) => (item as MusicEntry).yt ?? asItem(item));
-      await youtubeMusicOpen(entry.path, queue.length ? queue : [full.yt ?? asItem(entry)]);
+      // 2.4.0: through the one player (the title shows at once; the list's other songs follow as Up next).
+      const songs = list.filter((item) => item.source !== "pc" && item.kind === "song" && item.path).map(itemOfEntry);
+      const chosen = itemOfEntry(entry);
+      const at = songs.findIndex((item) => item.id === chosen.id);
+      await playerActions.playQueue(at >= 0 ? songs : [chosen], Math.max(0, at));
     } else if (entry.path) {
-      const items = await youtubeMusicBrowse("library", undefined, entry.path);
-      const songs = items.filter((item) => item.kind === "track");
-      if (!songs.length) { toast(t("Nothing to play there yet"), "info"); return; }
-      await youtubeMusicOpen(songs[0].path, songs);
+      // 2.4.0: an album, artist or playlist plays every one of its songs (its page read whole, not the first 25).
+      await playerActions.playQueue([itemOfEntry(entry)], 0);
     } else return;
     rememberPlayed(refOf(full));
   } catch (error) {
@@ -166,10 +186,19 @@ export function openFailed(error: unknown) {
   else toast(t("Could not open YouTube Music"), "warn");
 }
 
-function asItem(ref: MusicRef): YouTubeMusicItem {
-  const id = ref.key.split(":").slice(2).join(":") || ref.path || ref.title;
-  return { id, title: ref.title, subtitle: ref.subtitle ?? null, art: ref.art ?? null, kind: ref.kind === "song" ? "track" : ref.kind === "station" ? "playlist" : ref.kind, path: ref.path ?? "" };
+/** An entry as the one player's item (2.4.0). */
+function itemOfEntry(ref: MusicEntry | MusicRef): MusicItem {
+  const full = ref as MusicEntry;
+  const path = ref.path ?? "";
+  const video = /[?&]v=([0-9A-Za-z_-]{11})/.exec(path)?.[1];
+  const list = /[?&]list=([0-9A-Za-z_-]+)/.exec(path)?.[1];
+  const browse = path.startsWith("/browse/") ? path.slice(8) : path.startsWith("/channel/") ? path.slice(9) : null;
+  const kind = ref.kind === "song" ? "song" : ref.kind;
+  const id = kind === "song" ? video ?? full.yt?.id ?? ref.key : browse ?? (list ? (kind === "playlist" ? "VL" + list : list) : full.yt?.id ?? ref.key);
+  return { key: itemKey("ytm", kind, id), kind, source: "ytm", id, title: ref.title, artist: ref.subtitle ?? null, art: ref.art ?? null,
+    duration: full.duration, isUpload: ref.source === "up", path: path || undefined, browseId: kind === "song" ? null : id };
 }
+
 
 /** The library's tracks for these file paths, in their order (Speed dial keeps them with a pin). */
 export function tracksFor(paths: string[]) {

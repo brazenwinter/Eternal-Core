@@ -1,7 +1,8 @@
 // Core 2.3.0 (2.2.0 tour: "Animation still not the same as Orbit", board T22Library): the Library's and Emulation's tab bar
 // moves exactly as Orbit does (SectionNavigation.tsx, orbit.css, orbitGlide.ts):
-// - only the tab you're on shows its name; it unfolds at its true width while the last one folds (a grid column 0fr to
-//   1fr, 300 ms on Core's ease-out), so the neighbours shift by real width, never a scale squash (no FLIP here);
+// - only the tab you're on shows its name, at its true width; since 3.0.0 (M3) the name opens at once in layout and fades
+//   in while the neighbours slide by that real width on the compositor (a translate FLIP in orbitGlide.ts, never a scale
+//   squash of the names), and the name you leave fades out as it goes;
 // - one borderless smoked-glass pill with the short crimson bar glides from tab to tab, and the row scrolls with it,
 //   keeping the tab you're on centred;
 // - no ring, halo or per-tab colour, and the counts leave the bar for the grid's heading ("Steam · 1,690 games");
@@ -28,7 +29,7 @@ export function useCoreTabBar(track: RefObject<HTMLElement | null>, value: strin
     const first = !glide.dataset.placed;
     glide.dataset.placed = "";
     setReady(true);
-    let stop = glidePill(glide, tab, reduced, first);
+    let stop = glidePill(glide, tab, reduced, first, "tab"); // 3.0.0 (M4): a [motion] kind=tab line
     const centre = (instant: boolean) => {
       const left = centredScroll(tab.offsetLeft, tab.offsetWidth, row.clientWidth, row.scrollWidth);
       glideScroll(row, left, instant);

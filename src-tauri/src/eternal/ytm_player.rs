@@ -1,0 +1,1270 @@
+//! Core 2.4.0 (the owner's choice, 22 Dec: "Yes, I have Premium"): YouTube Music's own player, inside Core's
+//! signed-in YouTube Music page (ytm_page.rs), is the one player for every YouTube Music song, upload and podcast
+//! episode. Its own queue is Up next, so Core, the phone and the web share history and likes.
+//!
+//! - **Commands.** youtube_music.rs's `youtube_music_open`, `youtube_music_player` and `youtube_music_queue` (what
+//!   every screen calls, Aster's included) come here first ([`open`], [`change`], [`queue`]). Each is sent into the
+//!   page (ytm_player.js) as YouTube Music's own actions; the answer shows the change at once and the page's own event
+//!   confirms it.
+//! - **Events.** The page posts every change of its player and its queue through WebView2's message channel
+//!   ([`hook`]); Core sends them on as `core:music`, the event every screen already follows. No poll: the page ticks
+//!   the time once a second while a song plays.
+//! - **Backup.** When the page fails to start a song twice in a row, or the page itself won't start, ordinary songs
+//!   go to the older account-free player (youtube_music.rs's own player with yt-dlp, no account); it is logged
+//!   ("[core:music] page player failed: …; using the backup player for ordinary songs") and the self-check shows it
+//!   in amber. The page is tried again two minutes later, and at once for an upload. Uploads have no backup.
+//! - **Awake.** While the page holds a song it is told it is on show (WebView2's own visibility switch) with a normal
+//!   memory target, so WebView2 never slows or suspends it behind a game; the page reports if it ever was held back.
+//!
+//! - **Reads (2.5.0).** The 2.4.0 tour showed the page's messages never reaching Core (not one in a whole run), so
+//!   Core no longer waits for them: it reads the page's state through eval (the path the library already proves,
+//!   ytm_page.rs `evaluate`) twice a second while a song starts, once a second while one plays, and every 5 s while
+//!   one is paused; each control is confirmed by a read 300 ms later. A start counts when the page plays the song or
+//!   YouTube Music's other version of it. Messages, where they do arrive, are a speed-up. Both ends log their
+//!   failures: whether the listener attached, the first message of each page load, ignored messages, and one line of
+//!   the page's own state (with its last lines) at every give-up.
+//!
+//! The sign-in stays in the page: nothing here reads, copies, logs or passes on a cookie or token, and yt-dlp never
+//! gets an account. What comes back from the page is what Core shows and plain words for the log.
+
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// The page side (installed by the page's init script on every load, ytm_page.rs).
+pub(crate) const PLAYER: &str = include_str!("ytm_player.js");
+const EVENT: &str = "core:music";
+/// After the page failed, ordinary songs stay on the backup this long before the page is tried again.
+const PAGE_AGAIN_AFTER: Duration = Duration::from_secs(120);
+const START_LIMIT: Duration = Duration::from_secs(12);
+/// An upload may start through its own address, a reload of the page.
+const UPLOAD_START_LIMIT: Duration = Duration::from_secs(20);
+
+// ---- The rules (pure, tested) ----
+
+/// Who plays YouTube Music now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Mode {
+    #[default]
+    Page,
+    /// The page failed (`reason`) at `since`; ordinary songs play on the backup player.
+    Backup { since: Instant, reason: String },
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Route { Page, Backup }
+
+/// Where a press plays: the page, except an ordinary song within two minutes of the page failing. An upload always
+/// tries the page (it has no backup), and so does every song while the backup's own addresses are being refused
+/// (2.5.0: the 2.4.0 tour's backup was refused at every first byte).
+pub(crate) fn route(upload: bool, mode: &Mode, at: Instant, backup_refused: bool) -> Route {
+    match mode {
+        Mode::Backup { since, .. } if !upload && !backup_refused && at.saturating_duration_since(*since) < PAGE_AGAIN_AFTER => Route::Backup,
+        _ => Route::Page,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum AfterFailure { TryAgain, Backup, NoBackup }
+
+/// After `failures` failed starts in a row: once is tried again; twice, an ordinary song goes to the backup player and
+/// an upload stops there (it has no backup).
+pub(crate) fn after_failure(failures: u32, upload: bool) -> AfterFailure {
+    if failures < 2 { AfterFailure::TryAgain } else if upload { AfterFailure::NoBackup } else { AfterFailure::Backup }
+}
+
+/// The log line for one press (from the press to the page reporting playback).
+pub(crate) fn press_line(ms: u128, what: &str, id: &str, how: &str) -> String {
+    format!("[core:music] press to sound: {ms} ms, page player ({what} {id}{})", if how.is_empty() { String::new() } else { format!(", {how}") })
+}
+
+/// How a start was heard (2.5.0): Core read it from the page, or the page's own message reached Core.
+pub(crate) const BY_READ: &str = "read from the page";
+pub(crate) const BY_MESSAGE: &str = "through its own message";
+
+/// The parts of a press line's "how", joined.
+pub(crate) fn joined(parts: &[&str]) -> String {
+    parts.iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(", ")
+}
+
+/// How often Core reads the page (2.5.0): twice a second while a song starts, once a second while one plays, every
+/// 5 s while one is loaded but paused, and not at all when the page holds nothing.
+pub(crate) fn read_pace(starting: bool, playing: bool, loaded: bool) -> Option<Duration> {
+    if starting { Some(Duration::from_millis(500)) }
+    else if playing { Some(Duration::from_secs(1)) }
+    else if loaded { Some(Duration::from_secs(5)) }
+    else { None }
+}
+
+/// Whether a read shows the asked song under way after all (2.5.0): the page plays it, its other version, or a new
+/// song since the press (YouTube Music may hand back another id for the same song).
+pub(crate) fn read_shows_start(read: &Value, asked: &str) -> bool {
+    let id = read["id"].as_str().unwrap_or_default();
+    if read["code"].as_i64() != Some(1) || id.is_empty() { return false; }
+    id == asked || read["twin"].as_bool() == Some(true) || read["from"].as_str().is_some_and(|from| from != id) || read["from"].is_null()
+}
+
+fn player_state(code: i64) -> &'static str {
+    match code { -2 => "no player", -1 => "not started", 0 => "ended", 1 => "playing", 2 => "paused", 3 => "buffering", 5 => "cued", _ => "unknown" }
+}
+
+/// One line of the page's own state when a try gives up (2.5.0), from a read (None: the page didn't answer one).
+pub(crate) fn give_up_line(read: Option<&Value>, asked: &str) -> String {
+    let yes = |value: &Value| if value.as_bool() == Some(true) { "yes" } else { "no" };
+    let Some(read) = read else { return "[core:music] page at give-up: the page didn't answer a read".into() };
+    if read["missing"].as_bool() == Some(true) { return "[core:music] page at give-up: driver no (Core's driver isn't in the page)".into(); }
+    if let Some(error) = read["error"].as_str() { return format!("[core:music] page at give-up: the read failed ({})", error.chars().take(80).collect::<String>()); }
+    let code = read["code"].as_i64().unwrap_or(-2);
+    let id = read["id"].as_str().unwrap_or_default();
+    let asked_line = if id == asked { "yes".to_owned() }
+        else if id.is_empty() { "no (nothing loaded)".to_owned() }
+        else if read["twin"].as_bool() == Some(true) { format!("no (counterpart {id})") }
+        else { format!("no (playing {id})") };
+    format!("[core:music] page at give-up: driver {}, player {}, video {}, state {}({code}), playing id is the one asked: {asked_line}, hidden: {}, posts {} sent / {} failed{}, ticks {}, reloads {}",
+        yes(&read["installed"]), yes(&read["player"]), yes(&read["video"]), player_state(code), yes(&read["hidden"]),
+        read["sent"].as_u64().unwrap_or(0), read["failedPosts"].as_u64().unwrap_or(0),
+        read["postError"].as_str().filter(|error| !error.is_empty()).map(|error| format!(" ({})", error.chars().take(60).collect::<String>())).unwrap_or_default(),
+        yes(&read["ticks"]), read["reloads"].as_u64().unwrap_or(0))
+}
+
+/// Why the page's messages don't reach Core, from reads before and after a ping (2.5.0, the self-check).
+pub(crate) fn messages_verdict(before: Option<&Value>, after: Option<&Value>, listening: u8) -> String {
+    let Some(after) = after else { return "the page didn't answer a read either".into() };
+    let failed = |read: Option<&Value>| read.and_then(|read| read["failedPosts"].as_u64()).unwrap_or(0);
+    let sent = |read: Option<&Value>| read.and_then(|read| read["sent"].as_u64()).unwrap_or(0);
+    if failed(Some(after)) > failed(before) {
+        let error = after["postError"].as_str().unwrap_or_default();
+        return format!("the page can't send{}; Core follows it by reading the page", if error.is_empty() { String::new() } else { format!(" ({error})") });
+    }
+    let listener = match listening { 1 => "attached", 2 => "couldn't attach", _ => "not known" };
+    if sent(Some(after)) > sent(before) {
+        return format!("the page sends, but Core doesn't hear it (listener {listener}); Core follows it by reading the page");
+    }
+    format!("the page sent nothing (listener {listener}); Core follows it by reading the page")
+}
+
+/// A kind of failure logged at most once a minute, with how many were left out (2.5.0: the 2.4.0 tour's log had the
+/// backup's refusals two or three times a second).
+#[derive(Default)]
+pub(crate) struct Quiet { logged: Option<Instant>, left_out: u32, last: Option<Instant> }
+
+impl Quiet {
+    /// One at `at`: Some(left out since the last line) when it's to be logged now.
+    pub(crate) fn note(&mut self, at: Instant) -> Option<u32> {
+        self.last = Some(at);
+        if self.logged.is_some_and(|logged| at.saturating_duration_since(logged) < Duration::from_secs(60)) {
+            self.left_out += 1;
+            return None;
+        }
+        self.logged = Some(at);
+        Some(std::mem::take(&mut self.left_out))
+    }
+    /// Whether one came within `within` of `at`.
+    pub(crate) fn lately(&self, at: Instant, within: Duration) -> bool { self.last.is_some_and(|last| at.saturating_duration_since(last) < within) }
+}
+
+static REFUSALS: LazyLock<Mutex<Quiet>> = LazyLock::new(Default::default);
+
+/// The backup player's address was refused (ytm_native.rs): logged once a minute at most.
+pub(crate) fn backup_refused(line: &str) {
+    let left_out = REFUSALS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).note(Instant::now());
+    if let Some(left_out) = left_out {
+        crate::log::warn(&format!("{line}{}", if left_out > 0 { format!(" ({left_out} more refusals in the last minute)") } else { String::new() }));
+    }
+}
+
+/// Whether the backup's addresses were refused in the last 10 minutes: songs then never go to it.
+pub(crate) fn backup_refused_lately() -> bool {
+    REFUSALS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).lately(Instant::now(), Duration::from_secs(600))
+}
+
+/// The log line when the page player gives way to the backup.
+pub(crate) fn backup_line(reason: &str) -> String {
+    format!("[core:music] page player failed: {reason}; using the backup player for ordinary songs")
+}
+
+fn way_name(way: &str) -> &'static str {
+    match way {
+        "here" => "already in YouTube Music's player",
+        "queue" => "through YouTube Music's own queue",
+        "address" => "through the song's own page",
+        _ => "",
+    }
+}
+
+fn good_video(id: &str) -> bool { id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') }
+
+/// The song id in a YouTube Music path (/watch?v=…).
+pub(crate) fn video_in(path: &str) -> Option<String> {
+    let query = path.strip_prefix("/watch?")?;
+    let mut ids = query.split('&').filter_map(|pair| pair.strip_prefix("v="));
+    let id = ids.next()?;
+    (ids.next().is_none() && good_video(id)).then(|| id.to_owned())
+}
+
+/// Core's list (youtube_music.rs's YouTubeMusicItem, as JSON) as the page's: id, title, artist, art, length, upload.
+/// The chosen song is always in it.
+pub(crate) fn songs_from(list: &Value, chosen: &str) -> (Vec<Value>, usize) {
+    let mut songs: Vec<Value> = list.as_array().into_iter().flatten().filter_map(|item| {
+        let path = item["path"].as_str().unwrap_or_default();
+        let id = video_in(path).or_else(|| item["id"].as_str().filter(|id| good_video(id)).map(str::to_owned))?;
+        if !matches!(item["kind"].as_str(), None | Some("track" | "song" | "episode")) { return None; }
+        Some(json!({ "id": id, "title": item["title"].as_str().unwrap_or_default().chars().take(240).collect::<String>(),
+            "artist": item["subtitle"].as_str().or(item["artist"].as_str()), "art": item["art"].as_str().filter(|art| art.starts_with("https://")),
+            "seconds": item["seconds"].as_f64(), "upload": item["upload"].as_bool().unwrap_or(false) || crate::eternal::ytm_prefetch::is_upload(&id) }))
+    }).take(20_000).collect();
+    let index = match songs.iter().position(|song| song["id"].as_str() == Some(chosen)) {
+        Some(index) => index,
+        None => {
+            songs = vec![json!({ "id": chosen, "title": "", "upload": crate::eternal::ytm_prefetch::is_upload(chosen) })];
+            0
+        }
+    };
+    (songs, index)
+}
+
+fn entry_of(song: &Value) -> Value {
+    let id = song["id"].as_str().unwrap_or_default();
+    json!({ "id": format!("{id}#0"), "uri": format!("/watch?v={id}"), "title": song["title"], "artist": song["artist"], "art": song["art"],
+        "canRemove": true, "seconds": song["seconds"], "upload": song["upload"] })
+}
+
+/// What plays after a change, shown before the page confirms it (the page's event follows). Pure.
+pub(crate) fn optimistic_now(now: &Value, queue: &Value, change: &Value) -> Value {
+    if now.is_null() { return Value::Null; }
+    let mut now = now.clone();
+    if let Some(volume) = change["volume"].as_f64().filter(|value| value.is_finite()) { now["volume"] = json!(volume.clamp(0., 1.)); }
+    if let Some(on) = change["shuffle"].as_bool() { now["shuffle"] = json!(on); }
+    if let Some(mode) = change["repeat"].as_str().filter(|mode| matches!(*mode, "off" | "all" | "one")) { now["repeat"] = json!(mode); }
+    if let Some(at) = change["position"].as_f64().filter(|value| value.is_finite() && *value >= 0.) { now["elapsed"] = json!(at); }
+    match change["action"].as_str() {
+        Some("play") => { now["playing"] = json!(true); now["elsewhere"] = json!(false); now["notice"] = Value::Null; }
+        Some("pause") => now["playing"] = json!(false),
+        Some("toggle") => {
+            let playing = now["playing"].as_bool() == Some(true) && now["elsewhere"].as_bool() != Some(true);
+            now["playing"] = json!(!playing);
+            if !playing { now["elsewhere"] = json!(false); now["notice"] = Value::Null; }
+        }
+        Some("next") if now["repeat"].as_str() != Some("one") => {
+            if let Some(next) = queue["next"].as_array().and_then(|next| next.first()) {
+                let video = next["uri"].as_str().and_then(|uri| uri.strip_prefix("/watch?v=")).unwrap_or_default();
+                for (to, from) in [("title", "title"), ("artist", "artist"), ("album", "album"), ("cover", "art"), ("upload", "upload")] { now[to] = next[from].clone(); }
+                now["id"] = next["id"].clone();
+                now["videoId"] = json!(video);
+                now["elapsed"] = json!(0.);
+                now["duration"] = json!(next["seconds"].as_f64().unwrap_or(0.));
+                now["loading"] = json!(true);
+                now["playing"] = json!(true);
+            }
+        }
+        _ => {}
+    }
+    now
+}
+
+/// Up next after a change, shown before the page confirms it (the same steps as queueOps.ts). Pure.
+pub(crate) fn optimistic_queue(queue: &Value, change: &Value) -> Value {
+    if queue.is_null() { return Value::Null; }
+    let mut queue = queue.clone();
+    let mut next: Vec<Value> = queue["next"].as_array().cloned().unwrap_or_default();
+    let action = change["action"].as_str().unwrap_or_default();
+    if matches!(action, "next" | "add") {
+        let entry = change["entry"].clone();
+        let video = change["uri"].as_str().and_then(video_in).unwrap_or_default();
+        let shown = json!({ "id": format!("{video}#new"), "uri": format!("/watch?v={video}"), "title": entry["title"], "artist": entry["artist"],
+            "art": entry["art"], "canRemove": true, "seconds": entry["seconds"], "upload": entry["upload"] });
+        if action == "next" { next.insert(0, shown); } else { next.push(shown); }
+    } else if let Some(at) = next.iter().position(|entry| entry["id"] == change["id"]) {
+        match action {
+            "remove" => { next.remove(at); }
+            "jump" => { queue["current"] = next[at].clone(); next.drain(..=at); }
+            "move" => {
+                let moved = next.remove(at);
+                let to = change["to"].as_u64().unwrap_or(0).min(next.len() as u64) as usize;
+                next.insert(to, moved);
+            }
+            _ => {}
+        }
+    }
+    queue["next"] = Value::Array(next);
+    queue
+}
+
+// ---- State ----
+
+struct Press { at: Instant, from: Option<String>, target: Option<String>, what: &'static str, by_start: bool,
+    /// The page's messages heard before the press, and whether "followed by reading" was logged for it (2.5.0).
+    messages: u64, followed: bool }
+
+impl Press {
+    fn new(from: Option<String>, target: Option<String>, what: &'static str, by_start: bool) -> Self {
+        Press { at: Instant::now(), from, target, what, by_start, messages: MESSAGES.load(Ordering::Acquire), followed: false }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    mode: Mode,
+    failures: u32,
+    /// What the page said last (Null: nothing), and Up next.
+    now: Value,
+    queue: Value,
+    press: Option<Press>,
+    playing: bool,
+    checking: bool,
+    hidden: bool,
+    /// A line of Core's own for the player card (the page failed on an upload), and until when.
+    notice: Option<(String, Instant)>,
+    gaps: VecDeque<u64>,
+    said: HashMap<&'static str, Instant>,
+    /// Up next as Core last read it (the page sends the queue on a read only when it differs).
+    qsig: String,
+    /// When Core last sent what plays to the screens, and the time it said (reads send only changes).
+    sent: Option<(Instant, f64)>,
+}
+
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+/// Each press's number: a newer press supersedes an older one still waiting.
+static TOKEN: AtomicU64 = AtomicU64::new(0);
+/// The backup player is the one in use (its own events go to the screens then, the page's don't).
+static BACKUP: AtomicBool = AtomicBool::new(false);
+/// WebView2's browser process for the page (the visualiser reads its sound).
+static BROWSER: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Clone, Default)]
+struct Signal { started: Option<u64>, failed: Option<(u64, String)>, gaps: u64, playing: Option<String>, pong: u64 }
+
+/// 2.5.0: the page's messages heard since Core started, page loads (WebView2's own load events), the load whose
+/// first message was logged, whether the listener attached (0 not yet, 1 yes, 2 no), the self-check's pings, how
+/// many starts are waiting (they read the page themselves), and whether the reader runs.
+static MESSAGES: AtomicU64 = AtomicU64::new(0);
+static LOADS: AtomicU64 = AtomicU64::new(0);
+static HEARD_LOAD: AtomicU64 = AtomicU64::new(u64::MAX);
+static LISTENING: AtomicU8 = AtomicU8::new(0);
+static PINGS: AtomicU64 = AtomicU64::new(0);
+static STARTING: AtomicU32 = AtomicU32::new(0);
+static READER: AtomicBool = AtomicBool::new(false);
+static SIGNAL: LazyLock<tokio::sync::watch::Sender<Signal>> = LazyLock::new(|| tokio::sync::watch::channel(Signal::default()).0);
+
+fn lock() -> std::sync::MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
+
+/// Whether the backup player is in use (youtube_music.rs sends its events only then).
+pub(crate) fn backup_in_use() -> bool { BACKUP.load(Ordering::Acquire) }
+
+/// The backup player's state for the self-check: in use, why, and since how long.
+pub(crate) fn backup_state() -> (bool, Option<(String, Duration)>) {
+    let mode = lock().mode.clone();
+    (backup_in_use(), match mode { Mode::Backup { since, reason } => Some((reason, since.elapsed())), Mode::Page => None })
+}
+
+/// The page's browser process while it plays (the visualiser's source), else None.
+pub(crate) fn audio_process() -> Option<u32> {
+    let pid = BROWSER.load(Ordering::Acquire);
+    (pid != 0 && !backup_in_use() && !lock().now.is_null()).then_some(pid)
+}
+
+/// The gaps between songs measured lately (ms), newest last.
+pub(crate) fn gaps() -> Vec<u64> { lock().gaps.iter().copied().collect() }
+
+/// A kind of log line at most once in `seconds`.
+fn once_in(state: &mut State, kind: &'static str, seconds: u64) -> bool {
+    let due = state.said.get(kind).is_none_or(|at| at.elapsed() >= Duration::from_secs(seconds));
+    if due { state.said.insert(kind, Instant::now()); }
+    due
+}
+
+/// Sends what plays (and Up next when given) to every screen: the page's word, with Core's own notice where one stands.
+fn emit(app: &AppHandle, state: &State, queue: Option<&Value>) {
+    if state.checking || backup_in_use() { return; }
+    let mut now = state.now.clone();
+    if let (false, Some((line, until))) = (now.is_null(), &state.notice) {
+        if *until > Instant::now() && now["notice"].is_null() { now["notice"] = json!(line); }
+    }
+    let mut payload = serde_json::Map::new();
+    payload.insert("now".into(), now);
+    if let Some(queue) = queue { payload.insert("queue".into(), if state.now.is_null() { Value::Null } else { queue.clone() }); }
+    let _ = app.emit(EVENT, Value::Object(payload));
+}
+
+/// The page told to stay on show (WebView2's visibility switch) with a normal memory target while it holds a song,
+/// and to rest when it holds none.
+fn awake(app: &AppHandle, on: bool) {
+    crate::eternal::ytm_page::awake(app, on);
+    #[cfg(windows)]
+    if on {
+        if let Some(window) = app.get_webview_window(crate::eternal::ytm_page::LABEL) {
+            let _ = window.with_webview(|view| unsafe {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+                use windows::core::Interface;
+                if let Ok(core) = view.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
+                    let _ = core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+                }
+            });
+        }
+    }
+}
+
+/// Runs one of the page player's actions (fire and forget: the page's events answer). False when there's no page.
+fn run(app: &AppHandle, name: &str, args: Value) -> bool {
+    let Some(window) = app.get_webview_window(crate::eternal::ytm_page::LABEL) else { return false };
+    let Ok(name) = serde_json::to_string(name) else { return false };
+    window.eval(format!("(() => {{ if (!window.__coreYtmPlayer) {{ {PLAYER}; }} return window.__coreYtmPlayer?.run({name}, {args}); }})()")).is_ok()
+}
+
+// ---- The page's events ----
+
+/// Listens to the page's messages (once per page window; ytm_page.rs calls this when it makes the window).
+/// 2.5.0: every step's failure is logged ("page messages: listening" or why not), where 2.4.0 dropped both results.
+pub(crate) fn hook(app: &AppHandle, window: &tauri::WebviewWindow) {
+    ensure_reader(app);
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let asked = window.with_webview(move |view| unsafe {
+            use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
+            use windows::core::PWSTR;
+            let core = match view.controller().CoreWebView2() {
+                Ok(core) => core,
+                Err(error) => {
+                    LISTENING.store(2, Ordering::Release);
+                    crate::log::warn(&format!("[core:music] page messages: couldn't listen (no WebView2 page, {:#010x})", error.code().0 as u32));
+                    return;
+                }
+            };
+            let mut pid = 0u32;
+            if core.BrowserProcessId(&mut pid).is_ok() { BROWSER.store(pid, Ordering::Release); }
+            let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut source = PWSTR::null();
+                if args.Source(&mut source).is_err() { ignored("an unreadable source"); return Ok(()); }
+                let source = take_pwstr(source);
+                let url = reqwest::Url::parse(&source);
+                if !url.as_ref().is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("music.youtube.com")) {
+                    // The host only: never the page's whole address.
+                    ignored(url.ok().as_ref().and_then(|url| url.host_str()).unwrap_or("an unreadable address"));
+                    return Ok(());
+                }
+                let mut raw = PWSTR::null();
+                if args.WebMessageAsJson(&mut raw).is_err() { ignored("music.youtube.com, unreadable"); return Ok(()); }
+                let raw = take_pwstr(raw);
+                if raw.len() > 512 * 1024 { ignored("music.youtube.com, too long"); return Ok(()); }
+                if let Ok(message) = serde_json::from_str::<Value>(&raw) {
+                    if message["coreYtm"].as_i64() == Some(1) { on_page(&app, message); }
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            match core.add_WebMessageReceived(&handler, &mut token) {
+                Ok(()) => {
+                    LISTENING.store(1, Ordering::Release);
+                    crate::log::info("[core:music] page messages: listening");
+                }
+                Err(error) => {
+                    LISTENING.store(2, Ordering::Release);
+                    crate::log::warn(&format!("[core:music] page messages: couldn't listen ({:#010x})", error.code().0 as u32));
+                }
+            }
+        });
+        if let Err(error) = asked {
+            LISTENING.store(2, Ordering::Release);
+            crate::log::warn(&format!("[core:music] page messages: couldn't listen ({error})"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, window);
+}
+
+/// A message the Source check (or its reading) turned away: logged once a minute, by host only.
+#[cfg(windows)]
+fn ignored(from: &str) {
+    if once_in(&mut lock(), "ignored", 60) {
+        crate::log::warn(&format!("[core:music] page messages: one ignored (from {})", from.chars().take(80).collect::<String>()));
+    }
+}
+
+/// WebView2's own load events for the page (ytm_page.rs): a load that brings no message in 10 s is logged.
+pub(crate) fn page_load(_app: &AppHandle, finished: bool) {
+    if !finished { LOADS.fetch_add(1, Ordering::AcqRel); return; }
+    let load = LOADS.load(Ordering::Acquire);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if LOADS.load(Ordering::Acquire) == load && HEARD_LOAD.load(Ordering::Acquire) != load {
+            crate::log::warn(&format!("[core:music] page messages: none 10 s after the page loaded (listener {}); Core reads the page instead",
+                match LISTENING.load(Ordering::Acquire) { 1 => "attached", 2 => "not attached", _ => "not known" }));
+        }
+    });
+}
+
+fn clip(value: &Value, size: usize) -> String { value.as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(size).collect() }
+
+/// One message from the page. Runs on WebView2's thread: quick, and never waits on the page.
+fn on_page(app: &AppHandle, message: Value) {
+    let kind = message["kind"].as_str().unwrap_or_default();
+    MESSAGES.fetch_add(1, Ordering::AcqRel);
+    let load = LOADS.load(Ordering::Acquire);
+    if HEARD_LOAD.swap(load, Ordering::AcqRel) != load {
+        crate::log::info(&format!("[core:music] page messages: first one this load ({})", kind.chars().take(20).collect::<String>()));
+    }
+    let mut state = lock();
+    match kind {
+        "state" => {
+            let now = message["now"].clone();
+            let queue = message.get("queue").cloned();
+            take_state(app, state, now, queue, BY_MESSAGE);
+        }
+        "started" => {
+            let token = message["token"].as_u64().unwrap_or(0);
+            let id = clip(&message["id"], 11);
+            let asked = Some(clip(&message["asked"], 11)).filter(|asked| !asked.is_empty()).unwrap_or_else(|| id.clone());
+            resolve_start(&mut state, &asked, &id, message["way"].as_str().unwrap_or_default(), BY_MESSAGE);
+            drop(state);
+            SIGNAL.send_modify(|signal| { if signal.started.is_none_or(|started| token > started) { signal.started = Some(token); } });
+        }
+        "pong" => {
+            let n = message["n"].as_u64().unwrap_or(0);
+            drop(state);
+            SIGNAL.send_modify(|signal| { signal.pong = signal.pong.max(n); });
+        }
+        "failed" => {
+            let token = message["token"].as_u64().unwrap_or(0);
+            let reason = clip(&message["reason"], 160);
+            drop(state);
+            SIGNAL.send_modify(|signal| { signal.failed = Some((token, reason)); });
+        }
+        "gap" => {
+            let ms = message["ms"].as_u64().unwrap_or(0);
+            crate::log::info(&format!("[core:music] gap between songs: {ms} ms ({} to {})", clip(&message["from"], 11), clip(&message["to"], 11)));
+            state.gaps.push_back(ms);
+            while state.gaps.len() > 20 { state.gaps.pop_front(); }
+            drop(state);
+            SIGNAL.send_modify(|signal| { signal.gaps += 1; });
+        }
+        "ad" => {
+            if message["on"].as_bool() == Some(true) {
+                crate::log::warn(&format!("[core:music] an ad is playing in YouTube Music's page ({}); with Premium there should be none", clip(&message["id"], 11)));
+            } else {
+                crate::log::info("[core:music] the ad in YouTube Music's page ended");
+            }
+        }
+        "elsewhere" => crate::log::info(if message["on"].as_bool() == Some(true) {
+            "[core:music] YouTube Music paused: the account is playing on another device (Resume here takes it back)"
+        } else { "[core:music] YouTube Music plays here again" }),
+        "visibility" => {
+            state.hidden = message["hidden"].as_bool() == Some(true);
+            if state.hidden && state.playing {
+                crate::log::warn("[core:music] the page says it's hidden while a song plays; WebView2 may slow it (Core keeps it on show while it plays)");
+            }
+        }
+        "throttled" if once_in(&mut state, "throttled", 30) => crate::log::warn(&format!(
+            "[core:music] the page's timers were held back {} ms (page hidden: {}); WebView2 slowed it", message["ms"].as_u64().unwrap_or(0),
+            if message["hidden"].as_bool() == Some(true) { "yes" } else { "no" })),
+        "paused" if once_in(&mut state, "paused", 30) => crate::log::warn(&format!(
+            "[core:music] the page paused by itself; Core didn't ask (page hidden: {}, {})", if message["hidden"].as_bool() == Some(true) { "yes" } else { "no" },
+            clip(&message["visibility"], 20))),
+        "frozen" => crate::log::warn("[core:music] WebView2 froze YouTube Music's page; its song stopped for that reason"),
+        "resumed" => crate::log::warn("[core:music] WebView2 let YouTube Music's page go again after freezing it; its song had stopped for that reason"),
+        "error" => crate::log::warn(&format!("[core:music] YouTube Music's player reported error {} ({})", message["code"].as_i64().unwrap_or(0), clip(&message["id"], 11))),
+        "log" => crate::log::info(&format!("[core:music] page: {}", clip(&message["text"], 300))),
+        "hello" => crate::log::info(&format!("[core:music] YouTube Music's page player is ready (signed in: {}{})",
+            if message["signedIn"].as_bool() == Some(true) { "yes" } else { "no" },
+            if message["carrying"].as_bool() == Some(true) { "; carrying on with the song it was starting" } else { "" })),
+        _ => {}
+    }
+}
+
+/// What plays (and Up next when given), from a message or a read: a waiting Next/Previous/Up next press is resolved,
+/// Core's other players stop when the page starts, a hiccup's backup gives way, and the screens are told.
+fn take_state(app: &AppHandle, mut state: std::sync::MutexGuard<'static, State>, now: Value, queue: Option<Value>, how: &'static str) {
+    // A press (Next, Previous, a song in Up next) is heard once a new song plays (its other version counts).
+    let id = now["videoId"].as_str().map(str::to_owned);
+    let heard = now["playing"].as_bool() == Some(true) && now["loading"].as_bool() != Some(true);
+    if heard && how == BY_READ && id != state.press.as_ref().and_then(|press| press.from.clone()) { followed(&mut state); }
+    let resolved = state.press.as_ref().filter(|press| !press.by_start).and_then(|press| {
+        if heard && id.is_some() && id != press.from {
+            Some(Ok(press_line(press.at.elapsed().as_millis(), press.what, id.as_deref().unwrap_or_default(), how)))
+        } else if press.at.elapsed() > Duration::from_secs(60) {
+            Some(Err(format!("[core:music] press to sound: no new song 60 s after the press ({})", press.what)))
+        } else { None }
+    });
+    if let Some(line) = resolved {
+        match line { Ok(line) => crate::log::info(&line), Err(line) => crate::log::warn(&line) }
+        state.press = None;
+    }
+    // The page started playing: Core's other players stop, as when the backup starts.
+    if heard && !state.playing && !state.checking {
+        let host = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _switch = crate::music_exclusive::SWITCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            crate::music_exclusive::youtube_started(&host);
+        });
+    }
+    // 2.5.0: a good play clears Core's own notice ("didn't start").
+    if heard { state.notice = None; }
+    let changed = how == BY_MESSAGE || queue.is_some() || worth_sending(&state.now, &now, state.sent.map(|(at, elapsed)| (at.elapsed().as_secs_f64(), elapsed)));
+    state.playing = heard;
+    if now.is_null() != state.now.is_null() && !state.checking { awake(app, !now.is_null()); }
+    state.now = now;
+    if let Some(queue) = &queue { state.queue = queue.clone(); }
+    if !state.checking && heard {
+        if backup_in_use() {
+            // The page plays again (a song it was asked for, or the phone handed it back): the backup steps aside.
+            crate::log::info("[core:music] the page player plays again; the backup player steps aside");
+            BACKUP.store(false, Ordering::Release);
+            let host = app.clone();
+            tauri::async_runtime::spawn(async move { crate::youtube_music::pause_backup(&host); });
+        } else if matches!(state.mode, Mode::Backup { .. }) {
+            // 2.5.0: a hiccup chose the backup; the page plays, so ordinary songs go straight back to it.
+            crate::log::info("[core:music] the page plays again; ordinary songs go back to it");
+        }
+        state.mode = Mode::Page;
+    }
+    if changed {
+        state.sent = Some((Instant::now(), state.now["elapsed"].as_f64().unwrap_or(0.)));
+        emit(app, &state, queue.as_ref());
+    }
+    drop(state);
+    SIGNAL.send_modify(|signal| { signal.playing = if heard { id } else { None }; });
+}
+
+/// Whether a read's state is worth sending to the screens (they move the time on by themselves): anything but the
+/// time changed, or the time is more than 1.5 s off where the screens put it. `sent`: seconds since the last send,
+/// and the time it said. Pure.
+pub(crate) fn worth_sending(old: &Value, new: &Value, sent: Option<(f64, f64)>) -> bool {
+    let without_time = |value: &Value| { let mut value = value.clone(); if value.is_object() { value["elapsed"] = Value::Null; } value };
+    if without_time(old) != without_time(new) { return true; }
+    let Some((since, elapsed)) = sent else { return true };
+    let expected = if new["playing"].as_bool() == Some(true) && new["loading"].as_bool() != Some(true) { elapsed + since } else { elapsed };
+    (new["elapsed"].as_f64().unwrap_or(0.) - expected).abs() > 1.5
+}
+
+/// Once per press: the page plays, Core found it by reading, and no message of the page's came since the press.
+fn followed(state: &mut State) {
+    let messages = MESSAGES.load(Ordering::Acquire);
+    if let Some(press) = state.press.as_mut().filter(|press| !press.followed && press.messages == messages) {
+        press.followed = true;
+        crate::log::info("[core:music] the page plays but its messages don't reach Core; following it by reading the page");
+    }
+}
+
+/// The page started the song Core asked for (`id`: what it plays, maybe the song's other version).
+fn resolve_start(state: &mut State, asked: &str, id: &str, way: &str, how: &'static str) {
+    if how == BY_READ { followed(state); }
+    let other = if id != asked && !id.is_empty() { format!("as {asked}'s other version") } else { String::new() };
+    let line = state.press.as_ref().filter(|press| press.by_start && press.target.as_deref() == Some(asked))
+        .map(|press| press_line(press.at.elapsed().as_millis(), press.what, id, &joined(&[way_name(way), other.as_str(), how])));
+    if let Some(line) = line {
+        crate::log::info(&line);
+        state.press = None;
+    }
+}
+
+// ---- Reading the page (2.5.0) ----
+
+/// One read of the page (None: no page, or it didn't answer in 3 s). `ring`: with the page's last 30 lines.
+async fn read_page(app: &AppHandle, ring: bool) -> Option<Value> {
+    let window = app.get_webview_window(crate::eternal::ytm_page::LABEL)?;
+    let args = json!({ "qsig": lock().qsig.clone(), "ring": ring });
+    let expression = format!("(() => {{ try {{ return window.__coreYtmPlayer?.peek?.({args}) ?? {{ missing: true }}; }} \
+        catch (error) {{ return {{ error: String(error?.name ?? error).slice(0, 80) }}; }} }})()");
+    tauri::async_runtime::spawn_blocking(move || crate::eternal::ytm_page::evaluate(&window, &expression)).await.ok().flatten()
+}
+
+/// What a read found, taken as the page's messages would be: a start or a failure Core waits for, what plays and Up
+/// next. A page without Core's driver gets it back.
+fn apply_read(app: &AppHandle, read: &Value) {
+    if read["missing"].as_bool() == Some(true) || read["error"].is_string() {
+        if once_in(&mut lock(), "missing", 60) {
+            crate::log::warn(&format!("[core:music] page read: {}", match read["error"].as_str() {
+                Some(error) => format!("the read failed ({})", error.chars().take(80).collect::<String>()),
+                None => "Core's driver isn't in YouTube Music's page; putting it back".into(),
+            }));
+        }
+        if read["missing"].as_bool() == Some(true) { run(app, "publish", json!({})); }
+        return;
+    }
+    if let Some(token) = read["started"]["token"].as_u64().filter(|token| *token > 0) {
+        if SIGNAL.borrow().started.is_none_or(|started| token > started) {
+            let id = clip(&read["started"]["id"], 11);
+            let asked = Some(clip(&read["started"]["asked"], 11)).filter(|asked| !asked.is_empty()).unwrap_or_else(|| id.clone());
+            resolve_start(&mut lock(), &asked, &id, read["started"]["way"].as_str().unwrap_or_default(), BY_READ);
+            SIGNAL.send_modify(|signal| { signal.started = Some(token); });
+        }
+    }
+    if let Some(token) = read["failed"]["token"].as_u64().filter(|token| *token > 0) {
+        if SIGNAL.borrow().failed.as_ref().is_none_or(|(failed, _)| token > *failed) {
+            let reason = clip(&read["failed"]["reason"], 160);
+            SIGNAL.send_modify(|signal| { signal.failed = Some((token, reason)); });
+        }
+    }
+    let queue = read.get("queue").cloned();
+    let mut state = lock();
+    // A song that really didn't start was stopped in the page: Core keeps showing it, paused, with its notice, until the
+    // notice runs out (a read would otherwise blank the player under the line saying why).
+    if read["now"].is_null() && state.notice.as_ref().is_some_and(|(_, until)| *until > Instant::now()) && !state.now.is_null() { return; }
+    if queue.is_some() { if let Some(qsig) = read["qsig"].as_str() { state.qsig = qsig.chars().take(20_000).collect(); } }
+    take_state(app, state, read["now"].clone(), queue, BY_READ);
+}
+
+/// The reader: one task, reading at [`read_pace`]; starts read for themselves while they wait.
+fn ensure_reader(app: &AppHandle) {
+    if READER.swap(true, Ordering::AcqRel) { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let pace = {
+                let state = lock();
+                read_pace(state.press.is_some(), state.playing, !state.now.is_null() || backup_in_use())
+            };
+            tokio::time::sleep(pace.unwrap_or(Duration::from_secs(1))).await;
+            if pace.is_none() || STARTING.load(Ordering::Acquire) > 0 { continue; }
+            if let Some(read) = read_page(&app, false).await { apply_read(&app, &read); }
+        }
+    });
+}
+
+/// A control's answer checked by a read 300 ms later.
+fn confirm_soon(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Some(read) = read_page(&app, false).await { apply_read(&app, &read); }
+    });
+}
+
+/// Counts a start that reads the page while it waits (the reader stays out meanwhile).
+struct Starting;
+impl Starting { fn new() -> Self { STARTING.fetch_add(1, Ordering::AcqRel); Starting } }
+impl Drop for Starting { fn drop(&mut self) { STARTING.fetch_sub(1, Ordering::AcqRel); } }
+
+// ---- Commands (from youtube_music.rs) ----
+
+enum Attempt { Superseded, Failed(String) }
+
+/// Plays `path`'s song with the rest of `list` as Up next. None: the backup player takes it (youtube_music.rs goes on).
+pub(crate) async fn open(app: &AppHandle, list: Value, path: &str, start: Option<f64>) -> Option<Result<(), &'static str>> {
+    ensure_reader(app);
+    let chosen = video_in(path)?;
+    let (songs, index) = songs_from(&list, &chosen);
+    let upload = songs[index]["upload"].as_bool() == Some(true);
+    let mode = lock().mode.clone();
+    if route(upload, &mode, Instant::now(), backup_refused_lately()) == Route::Backup {
+        BACKUP.store(true, Ordering::Release);
+        return None;
+    }
+    let token = TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
+    {
+        let mut state = lock();
+        let from = state.now["videoId"].as_str().map(str::to_owned);
+        state.press = Some(Press::new(from, Some(chosen.clone()), if upload { "upload" } else { "song" }, true));
+        state.notice = None;
+        // The chosen song shows at once (the page's own event follows).
+        let song = &songs[index];
+        let volume = state.now["volume"].as_f64().unwrap_or(1.);
+        let (shuffle, repeat) = (state.now["shuffle"].as_bool().unwrap_or(false), state.now["repeat"].as_str().unwrap_or("off").to_owned());
+        state.now = json!({ "id": format!("{chosen}#0"), "videoId": chosen, "title": song["title"], "artist": song["artist"], "album": null, "cover": song["art"],
+            "duration": song["seconds"].as_f64().unwrap_or(0.), "elapsed": 0., "volume": volume, "playing": true, "loading": true, "shuffle": shuffle,
+            "repeat": repeat, "canShuffle": true, "canRepeat": true, "notice": null, "upload": upload, "elsewhere": false, "ad": false, "engine": "page" });
+        state.queue = json!({ "current": entry_of(song), "next": songs[index + 1..].iter().take(200).map(entry_of).collect::<Vec<_>>(),
+            "total": songs.len() - index - 1 });
+        // The backup goes quiet; its events stop with it.
+        let was_backup = BACKUP.swap(false, Ordering::AcqRel);
+        if was_backup { crate::youtube_music::pause_backup(app); }
+        let queue = state.queue.clone();
+        emit(app, &state, Some(&queue));
+    }
+    SIGNAL.send_modify(|_| {}); // an older press still waiting gives way
+    let mut tries = 0u32;
+    loop {
+        tries += 1;
+        match attempt(app, &songs, index, start, token, upload, tries).await {
+            Ok(()) => {
+                let mut state = lock();
+                if state.failures > 0 || mode != Mode::Page { crate::log::info("[core:music] the page player starts songs again"); }
+                state.failures = 0;
+                state.mode = Mode::Page;
+                return Some(Ok(()));
+            }
+            Err(Attempt::Superseded) => return Some(Ok(())),
+            Err(Attempt::Failed(reason)) => {
+                let mut state = lock();
+                state.failures += 1;
+                crate::log::warn(&format!("[core:music] the page player didn't start {chosen} (try {}): {reason}", state.failures));
+                // 2.5.0: the backup only when a read showed the page isn't playing (the try's last read did), and never
+                // while the backup's own addresses are being refused.
+                let backup_refused = backup_refused_lately();
+                match after_failure(state.failures, upload) {
+                    AfterFailure::TryAgain => continue,
+                    AfterFailure::Backup if !backup_refused => {
+                        crate::log::warn(&backup_line(&reason));
+                        state.failures = 0;
+                        state.mode = Mode::Backup { since: Instant::now(), reason };
+                        state.press = None;
+                        drop(state);
+                        run(app, "control", json!({ "action": "stop" }));
+                        BACKUP.store(true, Ordering::Release);
+                        return None;
+                    }
+                    AfterFailure::Backup | AfterFailure::NoBackup => {
+                        crate::log::warn(&format!("[core:music] page player failed: {reason}; {}", if upload { "uploads have no backup player" }
+                            else { "the backup player's addresses are being refused too, so nothing plays it" }));
+                        state.failures = 0;
+                        state.press = None;
+                        // 2.5.0: a real failure stops the page, so nothing plays under a line saying it didn't.
+                        run(app, "control", json!({ "action": "stop" }));
+                        state.notice = Some((notice_line(upload, NOTICES.fetch_add(1, Ordering::AcqRel)).into(), Instant::now() + Duration::from_secs(20)));
+                        if !state.now.is_null() { state.now["playing"] = json!(false); state.now["loading"] = json!(false); }
+                        state.playing = false;
+                        emit(app, &state, None);
+                        return Some(Err("youtube-music-content"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One try at starting the song in the page: the page up and signed in, the song asked for, then its own word that
+/// it plays (or failed), within 12 s (20 s for an upload).
+/// Core's own line on the player card when a song really didn't start (it stops in the page; never the same words
+/// twice running).
+pub(crate) fn notice_line(upload: bool, turn: u32) -> &'static str {
+    const UPLOAD: [&str; 2] = ["Your upload didn't start in YouTube Music's player. Try it again in a moment.",
+        "That upload wouldn't start just now. Another go in a moment should do it."];
+    const SONG: [&str; 2] = ["That song didn't start in YouTube Music's player. Try it again in a moment.",
+        "YouTube Music wouldn't start that one just now. Another go in a moment should do it."];
+    let lines = if upload { UPLOAD } else { SONG };
+    lines[turn as usize % lines.len()]
+}
+static NOTICES: AtomicU32 = AtomicU32::new(0);
+
+/// One try at starting the song in the page: the page up and signed in, the song asked for, then the page read twice
+/// a second (and its own word, where it arrives) until it plays or fails, within 12 s (20 s for an upload).
+async fn attempt(app: &AppHandle, songs: &[Value], index: usize, start: Option<f64>, token: u64, upload: bool, tries: u32) -> Result<(), Attempt> {
+    let ready = crate::eternal::ytm_page::call(app, "ready", json!({}), Duration::from_secs(30)).await
+        .map_err(|error| Attempt::Failed(format!("the page didn't start ({})", error.chars().take(80).collect::<String>())))?;
+    if TOKEN.load(Ordering::Acquire) != token { return Err(Attempt::Superseded); }
+    if ready["signedIn"].as_bool() == Some(false) { return Err(Attempt::Failed("YouTube Music says you're signed out".into())); }
+    if tries == 1 {
+        let read = read_page(app, false).await;
+        crate::log::info(&format!("[core:music] press: {} {} (upload: {}), page up {} min, driver installed: {}",
+            if upload { "upload" } else { "song" }, songs[index]["id"].as_str().unwrap_or_default(), if upload { "yes" } else { "no" },
+            crate::eternal::ytm_page::age().map_or_else(|| "?".to_owned(), |age| (age.as_secs() / 60).to_string()),
+            match read.as_ref().map(|read| read["installed"].as_bool()) { Some(Some(true)) => "yes", Some(_) => "no", None => "not read" }));
+    }
+    awake(app, true);
+    crate::eternal::ytm_page::quiet_catalog(app);
+    play_in_page(app, songs, index, start.unwrap_or(0.), token, false, if upload { UPLOAD_START_LIMIT } else { START_LIMIT }, tries > 1).await
+}
+
+/// Asks the page to play, then reads it twice a second (its own message, where one arrives, answers sooner) until it
+/// plays, fails or `limit` runs out. At the end one more read decides: the page playing the song (or its other
+/// version, or a new song since the press) is a start; otherwise the page's own state goes to the log.
+async fn play_in_page(app: &AppHandle, songs: &[Value], index: usize, start: f64, token: u64, paused: bool, limit: Duration, retry: bool) -> Result<(), Attempt> {
+    let _starting = Starting::new();
+    let mut signal = SIGNAL.subscribe();
+    let asked = songs[index]["id"].as_str().unwrap_or_default().to_owned();
+    if !run(app, "playList", json!({ "list": songs, "index": index, "start": start.max(0.), "token": token, "paused": paused, "retry": retry })) {
+        return Err(Attempt::Failed("the page couldn't be asked".into()));
+    }
+    let until = Instant::now() + limit;
+    loop {
+        if TOKEN.load(Ordering::Acquire) != token { return Err(Attempt::Superseded); }
+        {
+            let now = signal.borrow_and_update();
+            if now.started == Some(token) { return Ok(()); }
+            if let Some((_, reason)) = now.failed.as_ref().filter(|(failed, _)| *failed == token) { return Err(Attempt::Failed(reason.clone())); }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() { break; }
+        if tokio::time::timeout(left.min(Duration::from_millis(500)), signal.changed()).await.is_ok() { continue; }
+        if let Some(read) = read_page(app, false).await { apply_read(app, &read); }
+    }
+    // The last read decides.
+    let read = read_page(app, true).await;
+    if TOKEN.load(Ordering::Acquire) != token { return Err(Attempt::Superseded); }
+    if let Some(read) = &read {
+        apply_read(app, read);
+        if signal.borrow().started == Some(token) { return Ok(()); }
+        if !paused && read_shows_start(read, &asked) {
+            let id = read["id"].as_str().unwrap_or_default().to_owned();
+            {
+                let mut state = lock();
+                followed(&mut state);
+                resolve_start(&mut state, &asked, &id, read["way"].as_str().unwrap_or_default(), BY_READ);
+            }
+            crate::log::info(&format!("[core:music] the page plays {id} (asked {asked}); Core follows it"));
+            run(app, "publish", json!({}));
+            return Ok(());
+        }
+    }
+    crate::log::warn(&give_up_line(read.as_ref(), &asked));
+    for line in read.as_ref().and_then(|read| read["ring"].as_array()).into_iter().flatten().filter_map(Value::as_str).take(30) {
+        crate::log::info(&format!("[core:music] page (read): {}", line.chars().filter(|c| !c.is_control()).take(220).collect::<String>()));
+    }
+    Err(Attempt::Failed(format!("it didn't start in {} s", limit.as_secs())))
+}
+
+/// The player's buttons. None: the backup player is in use (youtube_music.rs answers).
+pub(crate) async fn change(app: &AppHandle, change: Option<Value>) -> Option<Result<Option<Value>, &'static str>> {
+    if backup_in_use() { return None; }
+    let Some(change) = change else {
+        let now = lock().now.clone();
+        return Some(Ok((!now.is_null()).then_some(now)));
+    };
+    let mut state = lock();
+    if state.now.is_null() { return Some(Ok(None)); }
+    if let Some(volume) = change["volume"].as_f64().filter(|value| value.is_finite()) {
+        run(app, "control", json!({ "action": "volume", "value": (volume.clamp(0., 1.) * 100.).round() }));
+    }
+    if let Some(on) = change["shuffle"].as_bool() { run(app, "control", json!({ "action": "shuffle", "value": on })); }
+    if let Some(mode) = change["repeat"].as_str() {
+        if !matches!(mode, "off" | "all" | "one") { return Some(Err("youtube-music-content")); }
+        run(app, "control", json!({ "action": "repeat", "value": mode }));
+    }
+    if let Some(at) = change["position"].as_f64() {
+        if !at.is_finite() || at < 0. { return Some(Err("youtube-music-content")); }
+        run(app, "control", json!({ "action": "seek", "value": at }));
+    }
+    if let Some(action) = change["action"].as_str() {
+        if !matches!(action, "play" | "pause" | "toggle" | "next" | "previous") { return Some(Err("youtube-music-content")); }
+        let from = state.now["videoId"].as_str().map(str::to_owned);
+        // Previous more than 3 s into a song starts it again: no new song to time.
+        let restart = action == "previous" && state.now["elapsed"].as_f64().unwrap_or(0.) > 3.;
+        if action == "next" || (action == "previous" && !restart) {
+            let target = if action == "next" && state.now["repeat"].as_str() != Some("one") {
+                state.queue["next"][0]["uri"].as_str().and_then(video_in)
+            } else { None };
+            state.press = Some(Press::new(from, target, if action == "next" { "Next" } else { "Previous" }, false));
+        }
+        if !run(app, "control", json!({ "action": action })) { return Some(Err("youtube-music-content")); }
+    }
+    let now = optimistic_now(&state.now, &state.queue, &change);
+    state.now = now.clone();
+    // 2.5.0: a confirmed control clears Core's own notice; a read 300 ms later checks the answer.
+    if change["action"].is_string() { state.notice = None; }
+    emit(app, &state, None);
+    drop(state);
+    confirm_soon(app);
+    Some(Ok(Some(now)))
+}
+
+/// Up next's changes (Play next, Add to queue, Remove, Move, play one now). None: the backup player is in use.
+pub(crate) async fn queue(app: &AppHandle, change: Option<Value>) -> Option<Result<Option<Value>, &'static str>> {
+    if backup_in_use() { return None; }
+    let mut state = lock();
+    let Some(change) = change else {
+        return Some(Ok((!state.now.is_null() && !state.queue.is_null()).then(|| state.queue.clone())));
+    };
+    let action = change["action"].as_str().unwrap_or_default();
+    match action {
+        "next" | "add" => {
+            let Some(video) = change["uri"].as_str().and_then(video_in) else { return Some(Err("youtube-music-content")) };
+            if state.now.is_null() { return Some(Err("youtube-music-content")); }
+            run(app, "queue", json!({ "action": action, "video": video, "upload": change["entry"]["upload"].as_bool().unwrap_or(false) }));
+        }
+        "remove" | "move" | "jump" => {
+            let id = change["id"].as_str().unwrap_or_default();
+            if action == "jump" {
+                let from = state.now["videoId"].as_str().map(str::to_owned);
+                let target = id.split('#').next().filter(|id| good_video(id)).map(str::to_owned);
+                state.press = Some(Press::new(from, target, "Up next", false));
+            }
+            run(app, "queue", json!({ "action": action, "id": id, "to": change["to"].as_u64() }));
+        }
+        _ => return Some(Err("youtube-music-content")),
+    }
+    let queue = optimistic_queue(&state.queue, &change);
+    state.queue = queue.clone();
+    emit(app, &state, Some(&queue));
+    drop(state);
+    confirm_soon(app);
+    Some(Ok((!queue.is_null()).then_some(queue)))
+}
+
+/// Pauses the page's song (another of Core's players started, or Core is closing).
+pub(crate) fn pause(app: &AppHandle) {
+    let playing = lock().playing;
+    if playing { run(app, "control", json!({ "action": "pause" })); }
+}
+
+/// Ready on highlight: the page and its player up, so the press only starts the song (one look; nothing is asked of
+/// YouTube beyond loading the page once).
+pub(crate) async fn warm(app: &AppHandle) -> bool {
+    if app.get_webview_window(crate::eternal::ytm_page::LABEL).is_some() { return true; }
+    crate::eternal::ytm_page::call(app, "ready", json!({}), Duration::from_secs(30)).await.is_ok()
+}
+
+// ---- The self-check (music_check.rs) ----
+
+/// What played before the check, put back (paused) after it.
+pub(crate) struct Saved { songs: Vec<Value>, start: f64 }
+
+/// Starts a check: the screens keep showing what they showed, and the page plays silently.
+pub(crate) fn check_begin(app: &AppHandle) -> Option<Saved> {
+    let saved = {
+        let mut state = lock();
+        state.checking = true;
+        let current = state.now["videoId"].as_str().filter(|id| good_video(id)).map(str::to_owned);
+        let saved = current.map(|id| {
+            let mut songs = vec![json!({ "id": id, "title": state.now["title"], "artist": state.now["artist"], "art": state.now["cover"], "upload": state.now["upload"] })];
+            songs.extend(state.queue["next"].as_array().into_iter().flatten().filter_map(|entry| {
+                let id = entry["uri"].as_str().and_then(video_in)?;
+                Some(json!({ "id": id, "title": entry["title"], "artist": entry["artist"], "art": entry["art"], "upload": entry["upload"] }))
+            }));
+            Saved { songs, start: state.now["elapsed"].as_f64().unwrap_or(0.) }
+        });
+        saved
+    };
+    awake(app, true);
+    run(app, "control", json!({ "action": "silent", "value": true }));
+    saved
+}
+
+/// Plays `songs[index]` silently; ms from asking to the page reporting playback.
+pub(crate) async fn check_play(app: &AppHandle, songs: &[Value], index: usize) -> Result<u128, String> {
+    let began = Instant::now();
+    crate::eternal::ytm_page::call(app, "ready", json!({}), Duration::from_secs(30)).await.map_err(|error| format!("the page didn't start ({error})"))?;
+    run(app, "control", json!({ "action": "silent", "value": true }));
+    let token = TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
+    match play_in_page(app, songs, index, 0., token, false, UPLOAD_START_LIMIT, false).await {
+        Ok(()) => Ok(began.elapsed().as_millis()),
+        Err(Attempt::Failed(reason)) => Err(reason),
+        Err(Attempt::Superseded) => Err("another song was asked for meanwhile".into()),
+    }
+}
+
+/// Presses Next; ms until another song plays.
+pub(crate) async fn check_next(app: &AppHandle) -> Result<u128, String> {
+    let mut signal = SIGNAL.subscribe();
+    let from = signal.borrow().playing.clone();
+    let began = Instant::now();
+    if !run(app, "control", json!({ "action": "next" })) { return Err("the page couldn't be asked".into()); }
+    let played = tokio::time::timeout(Duration::from_secs(12), signal.wait_for(|signal| signal.playing.is_some() && signal.playing != from)).await
+        .is_ok_and(|answer| answer.is_ok());
+    if played { Ok(began.elapsed().as_millis()) } else { Err("no other song played within 12 s".into()) }
+}
+
+/// Lets the song playing run into the next from 4 s before its end; the gap between them (ms).
+pub(crate) async fn check_gap(app: &AppHandle) -> Result<u64, String> {
+    let duration = lock().now["duration"].as_f64().unwrap_or(0.);
+    if duration < 10. { return Err("the song's length isn't known yet".into()); }
+    let mut signal = SIGNAL.subscribe();
+    let before = signal.borrow().gaps;
+    // A seek is not a press: the song running out into the next is measured as it would be in use.
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    run(app, "control", json!({ "action": "seek", "value": duration - 4. }));
+    let followed = tokio::time::timeout(Duration::from_secs(15), signal.wait_for(|signal| signal.gaps > before)).await
+        .is_ok_and(|answer| answer.is_ok());
+    if !followed { return Err("the next song didn't follow within 15 s".into()); }
+    let gap = lock().gaps.back().copied();
+    gap.ok_or_else(|| "no gap was measured".into())
+}
+
+/// How far the song moved in `seconds` while Core's page stays hidden, and whether the page said it was hidden.
+pub(crate) async fn check_hidden(seconds: u64) -> (f64, bool) {
+    let first = lock().now["elapsed"].as_f64().unwrap_or(0.);
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    let state = lock();
+    (state.now["elapsed"].as_f64().unwrap_or(0.) - first, state.hidden)
+}
+
+/// 2.5.0, the self-check's "Page driver installed": a read of the page. Ok: a plain detail; Err: why not.
+pub(crate) async fn check_driver(app: &AppHandle) -> Result<String, String> {
+    let Some(read) = read_page(app, false).await else { return Err("the page didn't answer a read".into()) };
+    if read["missing"].as_bool() == Some(true) { return Err("Core's driver isn't in the page".into()); }
+    if let Some(error) = read["error"].as_str() { return Err(format!("the read failed ({error})")); }
+    if read["installed"].as_bool() != Some(true) {
+        return Err(format!("still waiting for YouTube Music's app in the page ({} tries)", read["tries"].as_u64().unwrap_or(0)));
+    }
+    Ok(format!("YouTube Music's player {}", if read["player"].as_bool() == Some(true) { "found" } else { "not loaded yet (it appears once something plays)" }))
+}
+
+/// 2.5.0, the self-check's "Page messages reach Core": the page posts a ping and Core waits 2 s for it. Err names
+/// which half is broken (from reads before and after).
+pub(crate) async fn check_messages(app: &AppHandle) -> Result<u128, String> {
+    let before = read_page(app, false).await;
+    let n = PINGS.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut signal = SIGNAL.subscribe();
+    let began = Instant::now();
+    if !run(app, "ping", json!({ "n": n })) { return Err("the page couldn't be asked".into()); }
+    let heard = tokio::time::timeout(Duration::from_secs(2), signal.wait_for(|signal| signal.pong >= n)).await.is_ok_and(|answer| answer.is_ok());
+    if heard { return Ok(began.elapsed().as_millis()); }
+    let after = read_page(app, false).await;
+    Err(messages_verdict(before.as_ref(), after.as_ref(), LISTENING.load(Ordering::Acquire)))
+}
+
+/// Ends a check: the page's volume back, what played before put back (paused) or nothing loaded, the screens told.
+pub(crate) async fn check_end(app: &AppHandle, saved: Option<Saved>) {
+    run(app, "control", json!({ "action": "stop" }));
+    // Put back while still silent (the page starts a song before it can pause it), then the volume as it was.
+    let restored = match saved {
+        Some(saved) => {
+            let token = TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
+            play_in_page(app, &saved.songs, 0, saved.start, token, true, START_LIMIT, false).await.is_ok()
+        }
+        None => false,
+    };
+    run(app, "control", json!({ "action": "silent", "value": false }));
+    let mut state = lock();
+    state.checking = false;
+    if !restored { state.now = Value::Null; state.queue = Value::Null; state.playing = false; }
+    let queue = state.queue.clone();
+    emit(app, &state, Some(&queue));
+    drop(state);
+    if restored { run(app, "publish", json!({})); } else { awake(app, false); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_plays_unless_it_just_failed_and_uploads_always_try_it() {
+        let now = Instant::now();
+        assert_eq!(route(false, &Mode::Page, now, false), Route::Page);
+        assert_eq!(route(true, &Mode::Page, now, false), Route::Page);
+        let failed = Mode::Backup { since: now, reason: "x".into() };
+        assert_eq!(route(false, &failed, now + Duration::from_secs(30), false), Route::Backup);
+        assert_eq!(route(true, &failed, now + Duration::from_secs(30), false), Route::Page);
+        assert_eq!(route(false, &failed, now + PAGE_AGAIN_AFTER, false), Route::Page);
+        // 2.5.0: a backup that is being refused never takes a song.
+        assert_eq!(route(false, &failed, now + Duration::from_secs(30), true), Route::Page);
+    }
+
+    #[test]
+    fn the_page_is_read_twice_a_second_while_starting_and_once_a_second_while_playing() {
+        assert_eq!(read_pace(true, false, true), Some(Duration::from_millis(500)));
+        assert_eq!(read_pace(false, true, true), Some(Duration::from_secs(1)));
+        assert_eq!(read_pace(false, false, true), Some(Duration::from_secs(5)));
+        assert_eq!(read_pace(false, false, false), None);
+    }
+
+    #[test]
+    fn a_read_decides_whether_the_song_started_its_other_version_counts() {
+        let asked = "aaaaaaaaaaa";
+        assert!(read_shows_start(&json!({ "code": 1, "id": asked, "from": "rrrrrrrrrrr" }), asked));
+        assert!(read_shows_start(&json!({ "code": 1, "id": "bbbbbbbbbbb", "twin": true, "from": "rrrrrrrrrrr" }), asked));
+        assert!(read_shows_start(&json!({ "code": 1, "id": "bbbbbbbbbbb", "from": "rrrrrrrrrrr" }), asked));
+        // Still the song from before the press, or not playing: no start.
+        assert!(!read_shows_start(&json!({ "code": 1, "id": "rrrrrrrrrrr", "from": "rrrrrrrrrrr" }), asked));
+        assert!(!read_shows_start(&json!({ "code": 3, "id": asked, "from": "rrrrrrrrrrr" }), asked));
+        assert!(!read_shows_start(&json!({ "code": -1, "id": null }), asked));
+        assert_eq!(press_line(800, "song", "bbbbbbbbbbb", &joined(&[way_name("queue"), "as aaaaaaaaaaa's other version", BY_READ])),
+            "[core:music] press to sound: 800 ms, page player (song bbbbbbbbbbb, through YouTube Music's own queue, as aaaaaaaaaaa's other version, read from the page)");
+    }
+
+    #[test]
+    fn the_page_explains_itself_at_each_give_up() {
+        let read = json!({ "installed": true, "player": true, "video": true, "code": 1, "id": "bbbbbbbbbbb", "twin": true, "hidden": false,
+            "sent": 41, "failedPosts": 0, "postError": "", "ticks": true, "reloads": 1 });
+        assert_eq!(give_up_line(Some(&read), "aaaaaaaaaaa"), "[core:music] page at give-up: driver yes, player yes, video yes, state playing(1), \
+            playing id is the one asked: no (counterpart bbbbbbbbbbb), hidden: no, posts 41 sent / 0 failed, ticks yes, reloads 1");
+        let silent = json!({ "installed": true, "player": false, "video": false, "code": -2, "id": null, "hidden": true, "sent": 0, "failedPosts": 12,
+            "postError": "no chrome.webview", "ticks": true, "reloads": 0 });
+        assert!(give_up_line(Some(&silent), "aaaaaaaaaaa").contains("state no player(-2), playing id is the one asked: no (nothing loaded), hidden: yes, posts 0 sent / 12 failed (no chrome.webview)"));
+        assert_eq!(give_up_line(None, "x"), "[core:music] page at give-up: the page didn't answer a read");
+        assert!(give_up_line(Some(&json!({ "missing": true })), "x").contains("driver no"));
+    }
+
+    #[test]
+    fn the_self_check_names_the_broken_half() {
+        let before = json!({ "sent": 5, "failedPosts": 0 });
+        assert!(messages_verdict(Some(&before), Some(&json!({ "sent": 5, "failedPosts": 1, "postError": "no chrome.webview" })), 1)
+            .starts_with("the page can't send (no chrome.webview)"));
+        assert!(messages_verdict(Some(&before), Some(&json!({ "sent": 6, "failedPosts": 0 })), 2).contains("Core doesn't hear it (listener couldn't attach)"));
+        assert_eq!(messages_verdict(Some(&before), None, 1), "the page didn't answer a read either");
+    }
+
+    #[test]
+    fn refusals_are_logged_once_a_minute_with_a_count() {
+        let mut quiet = Quiet::default();
+        let at = Instant::now();
+        assert_eq!(quiet.note(at), Some(0));
+        assert_eq!(quiet.note(at + Duration::from_secs(1)), None);
+        assert_eq!(quiet.note(at + Duration::from_secs(2)), None);
+        assert_eq!(quiet.note(at + Duration::from_secs(61)), Some(2));
+        assert!(quiet.lately(at + Duration::from_secs(70), Duration::from_secs(600)));
+        assert!(!quiet.lately(at + Duration::from_secs(700), Duration::from_secs(600)));
+        assert!(!Quiet::default().lately(at, Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn reads_reach_the_screens_only_when_something_changed() {
+        let now = json!({ "videoId": "aaaaaaaaaaa", "playing": true, "loading": false, "elapsed": 10. });
+        let later = json!({ "videoId": "aaaaaaaaaaa", "playing": true, "loading": false, "elapsed": 11. });
+        assert!(!worth_sending(&now, &later, Some((1.0, 10.))));
+        assert!(worth_sending(&now, &json!({ "videoId": "aaaaaaaaaaa", "playing": true, "loading": false, "elapsed": 40. }), Some((1.0, 10.))));
+        assert!(worth_sending(&now, &json!({ "videoId": "aaaaaaaaaaa", "playing": false, "loading": false, "elapsed": 11. }), Some((1.0, 10.))));
+        assert!(worth_sending(&now, &later, None));
+        assert_ne!(notice_line(true, 0), notice_line(true, 1));
+        assert!(notice_line(false, 0).contains("song"));
+    }
+
+    #[test]
+    fn two_failed_starts_switch_ordinary_songs_to_the_backup_and_uploads_have_none() {
+        assert_eq!(after_failure(1, false), AfterFailure::TryAgain);
+        assert_eq!(after_failure(1, true), AfterFailure::TryAgain);
+        assert_eq!(after_failure(2, false), AfterFailure::Backup);
+        assert_eq!(after_failure(2, true), AfterFailure::NoBackup);
+        assert_eq!(backup_line("it didn't start in 12 s"),
+            "[core:music] page player failed: it didn't start in 12 s; using the backup player for ordinary songs");
+    }
+
+    #[test]
+    fn the_timing_line_runs_from_the_press_to_the_page_playing() {
+        assert_eq!(press_line(420, "song", "abcdefghijk", way_name("queue")),
+            "[core:music] press to sound: 420 ms, page player (song abcdefghijk, through YouTube Music's own queue)");
+        assert_eq!(press_line(95, "Next", "abcdefghijk", ""), "[core:music] press to sound: 95 ms, page player (Next abcdefghijk)");
+    }
+
+    #[test]
+    fn lists_become_the_pages_songs_with_the_chosen_one_in_them() {
+        assert_eq!(video_in("/watch?v=abcdefghijk").as_deref(), Some("abcdefghijk"));
+        assert_eq!(video_in("/watch?v=abc"), None);
+        assert_eq!(video_in("/browse/MPREb_x"), None);
+        let list = json!([
+            { "kind": "track", "path": "/watch?v=aaaaaaaaaaa", "id": "aaaaaaaaaaa", "title": "A", "subtitle": "Someone" },
+            { "kind": "album", "path": "/browse/MPREb_x", "id": "MPREb_x", "title": "An album" },
+            { "kind": "track", "path": "/watch?v=bbbbbbbbbbb", "id": "bbbbbbbbbbb", "title": "B", "upload": true },
+        ]);
+        let (songs, index) = songs_from(&list, "bbbbbbbbbbb");
+        assert_eq!(songs.len(), 2);
+        assert_eq!(index, 1);
+        assert_eq!(songs[0]["artist"], "Someone");
+        assert_eq!(songs[1]["upload"], true);
+        let (alone, index) = songs_from(&Value::Null, "ccccccccccc");
+        assert_eq!((alone.len(), index), (1, 0));
+    }
+
+    #[test]
+    fn buttons_show_at_once() {
+        let now = json!({ "videoId": "aaaaaaaaaaa", "title": "A", "playing": true, "volume": 0.5, "repeat": "off", "elapsed": 30. });
+        let queue = json!({ "current": { "id": "aaaaaaaaaaa#0" }, "next": [{ "id": "bbbbbbbbbbb#0", "uri": "/watch?v=bbbbbbbbbbb", "title": "B", "art": "https://x", "seconds": 200. }] });
+        assert_eq!(optimistic_now(&now, &queue, &json!({ "action": "toggle" }))["playing"], false);
+        assert_eq!(optimistic_now(&now, &queue, &json!({ "volume": 0.8 }))["volume"], 0.8);
+        let next = optimistic_now(&now, &queue, &json!({ "action": "next" }));
+        assert_eq!((next["title"].as_str(), next["videoId"].as_str(), next["loading"].as_bool(), next["elapsed"].as_f64()), (Some("B"), Some("bbbbbbbbbbb"), Some(true), Some(0.)));
+        let mut one = now.clone();
+        one["repeat"] = json!("one");
+        assert_eq!(optimistic_now(&one, &queue, &json!({ "action": "next" }))["title"], "A");
+        let away = json!({ "videoId": "aaaaaaaaaaa", "playing": false, "elsewhere": true, "notice": "elsewhere" });
+        let back = optimistic_now(&away, &queue, &json!({ "action": "toggle" }));
+        assert_eq!((back["playing"].as_bool(), back["elsewhere"].as_bool(), back["notice"].is_null()), (Some(true), Some(false), true));
+    }
+
+    #[test]
+    fn up_next_changes_show_at_once() {
+        let queue = json!({ "current": { "id": "a#0" }, "next": [{ "id": "b#0" }, { "id": "c#0" }, { "id": "d#0" }] });
+        let ids = |queue: &Value| queue["next"].as_array().unwrap().iter().map(|entry| entry["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(&optimistic_queue(&queue, &json!({ "action": "remove", "id": "c#0" }))), ["b#0", "d#0"]);
+        assert_eq!(ids(&optimistic_queue(&queue, &json!({ "action": "move", "id": "b#0", "to": 2 }))), ["c#0", "d#0", "b#0"]);
+        let jumped = optimistic_queue(&queue, &json!({ "action": "jump", "id": "c#0" }));
+        assert_eq!((jumped["current"]["id"].as_str(), ids(&jumped)), (Some("c#0"), vec!["d#0".to_owned()]));
+        let added = optimistic_queue(&queue, &json!({ "action": "next", "uri": "/watch?v=eeeeeeeeeee", "entry": { "title": "E" } }));
+        assert_eq!(ids(&added)[0], "eeeeeeeeeee#new");
+        assert!(optimistic_queue(&Value::Null, &json!({ "action": "remove", "id": "b#0" })).is_null());
+    }
+}

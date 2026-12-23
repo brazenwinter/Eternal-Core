@@ -26,6 +26,7 @@ import { VolumeSlider } from "./VolumeSlider";
 import "./control-center-music.css";
 import { SPOTIFY_HIDDEN } from "../eternal/services"; // Core
 import { youtubeMusicPlayer, youtubeMusicQueue, type YouTubeMusicPlayer } from "../youtubeMusic"; // Core
+import { followYtmPlayer } from "../eternal/music/playerEngine"; // Core 2.4.0
 import { chooseWidgetSource, openYouTubeMusicSource, podcastControl, useActiveMusicSource, usePodcastWidget } from "../eternal/music/source"; // Core
 
 // The widget plays local music and Spotify.
@@ -112,9 +113,11 @@ function useMusicSources(source: Source, present: boolean) {
       if (live && versions.current[source] === before) setSpotify({ playback, options });
     };
     void refresh();
-    const timer = window.setInterval(refresh, source === "youtubeMusic" ? 1800 : 1500); // Core: YouTube Music's own pace (nowPlaying.ts)
+    // Core 2.4.0: YouTube Music follows the player's own events (music/playerEngine.ts), no poll.
+    const timer = source === "youtubeMusic" ? undefined : window.setInterval(refresh, 1500);
+    const follow = source === "youtubeMusic" ? followYtmPlayer((now) => { if (live && !busy.current.youtubeMusic) setYoutube(youtubeState(now as YouTubeMusicPlayer | null)); }) : () => undefined;
     const stop = onSpotifyMediaChanged(() => void refresh());
-    return () => { live = false; window.clearInterval(timer); stop(); };
+    return () => { live = false; window.clearInterval(timer); stop(); follow(); };
   }, [present, source]);
 
   const send = async (provider: Remote, change: PlayerChange) => {

@@ -36,7 +36,7 @@ const CHECK_KEEP_SECS: i64 = 7 * 24 * 3600;
 const SHOWN: usize = 12;
 const LOOKED_AT: usize = 30;
 
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
+pub(crate) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
     .timeout(Duration::from_secs(15)).user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Core").build().unwrap_or_default());
 
 #[derive(Clone, Serialize, Debug, PartialEq)]
@@ -184,7 +184,7 @@ async fn check(title: &str, itad_id: Option<&str>) -> Option<Verdict> {
 }
 
 /// Keeps the games Steam doesn't sell, in order, up to SHOWN (four checks at a time).
-async fn only_exclusives(items: Vec<(Item, Option<String>)>) -> Vec<Item> {
+pub(crate) async fn only_exclusives(items: Vec<(Item, Option<String>)>) -> Vec<Item> {
     let verdicts: Vec<(Item, Option<Verdict>)> = stream::iter(items.into_iter().take(LOOKED_AT))
         .map(|(item, itad)| async move { let verdict = check(&item.title, itad.as_deref()).await; (item, verdict) })
         .buffered(4).collect().await;
@@ -202,7 +202,7 @@ pub async fn not_on_steam(titles: Vec<String>) -> Vec<bool> {
 
 // ---- Epic ---------------------------------------------------------------------------------------
 
-fn country_code(country: &str) -> String {
+pub(crate) fn country_code(country: &str) -> String {
     let code: String = country.chars().filter(char::is_ascii_alphabetic).take(2).collect::<String>().to_uppercase();
     if code.len() == 2 { code } else { "US".into() }
 }
@@ -266,7 +266,7 @@ fn free_items(answer: &Value) -> Vec<Item> {
     now_free.into_iter().chain(next).take(6).collect()
 }
 
-async fn epic_free(country: &str) -> Result<Vec<Item>, String> {
+pub(crate) async fn epic_free(country: &str) -> Result<Vec<Item>, String> {
     let country = country_code(country);
     let answer: Value = CLIENT.get("https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions")
         .query(&[("locale", "en-US"), ("country", country.as_str()), ("allowCountries", country.as_str())])
@@ -274,8 +274,8 @@ async fn epic_free(country: &str) -> Result<Vec<Item>, String> {
     Ok(free_items(&answer))
 }
 
-const EPIC_LIST: &str = "query searchStoreQuery($keywords: String, $country: String!, $locale: String, $sortBy: String, $sortDir: String, $count: Int) {
-  Catalog { searchStore(keywords: $keywords, country: $country, locale: $locale, category: \"games/edition/base\", count: $count, sortBy: $sortBy, sortDir: $sortDir) {
+const EPIC_LIST: &str = "query searchStoreQuery($keywords: String, $country: String!, $locale: String, $sortBy: String, $sortDir: String, $count: Int, $onSale: Boolean) {
+  Catalog { searchStore(keywords: $keywords, country: $country, locale: $locale, category: \"games/edition/base\", count: $count, sortBy: $sortBy, sortDir: $sortDir, onSale: $onSale) {
     elements { id title releaseDate productSlug keyImages { type url } seller { name }
       catalogNs { mappings(pageType: \"productHome\") { pageSlug pageType } }
       price(country: $country) { totalPrice { discountPrice originalPrice discount fmtPrice(locale: $locale) { originalPrice discountPrice } } } }
@@ -285,7 +285,7 @@ const EPIC_LIST: &str = "query searchStoreQuery($keywords: String, $country: Str
 /// Well-known Epic titles, each checked against Steam like the rest (one that reaches Steam drops out by itself).
 const EPIC_KNOWN: &[&str] = &["Alan Wake 2", "Fortnite", "Unreal Tournament", "Fall Guys", "Rocket League"];
 
-fn epic_items(answer: &Value) -> Vec<Item> {
+pub(crate) fn epic_items(answer: &Value) -> Vec<Item> {
     answer.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array).into_iter().flatten().filter_map(|element| {
         let title = element.get("title").and_then(Value::as_str)?.trim().to_string();
         let total = element.pointer("/price/totalPrice");
@@ -306,12 +306,34 @@ fn epic_items(answer: &Value) -> Vec<Item> {
     }).collect()
 }
 
-async fn epic_query(variables: Value) -> Option<Value> {
-    CLIENT.post("https://store.epicgames.com/graphql").header("Content-Type", "application/json")
-        .json(&json!({ "query": EPIC_LIST, "variables": variables })).send().await.ok()?.error_for_status().ok()?.json().await.ok()
+/// Core 2.5.0: Epic's GraphQL turned the bare POST away on every visit (his 2.4.0 log: "epic didn't load"). Asked now
+/// as Epic's own store page asks (its origin and referrer, a browser's accept headers), and Epic's answer is logged
+/// (the HTTP status only), so the log says whether Epic is refusing or unreachable.
+pub(crate) async fn epic_query(variables: Value) -> Option<Value> {
+    let sent = CLIENT.post("https://store.epicgames.com/graphql")
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Origin", "https://store.epicgames.com")
+        .header("Referer", "https://store.epicgames.com/en-US/browse")
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
+        .json(&json!({ "query": EPIC_LIST, "variables": variables })).send().await;
+    let answer = match sent {
+        Ok(answer) => answer,
+        Err(error) => { crate::log::info(&format!("[core] store: epic unreachable ({})", if error.is_timeout() { "timed out" } else { "no connection" })); return None; }
+    };
+    let status = answer.status();
+    if !status.is_success() { crate::log::info(&format!("[core] store: epic answered {}", status.as_u16())); return None; }
+    let body: Option<Value> = answer.json().await.ok();
+    if body.as_ref().and_then(|body| body.pointer("/data/Catalog/searchStore/elements")).is_none() {
+        crate::log::info(&format!("[core] store: epic answered {} without a list{}", status.as_u16(),
+            if body.as_ref().and_then(|body| body.get("errors")).is_some() { " (it named errors)" } else { "" }));
+        return None;
+    }
+    body
 }
 
-async fn epic_exclusives(country: &str) -> Result<Vec<Item>, String> {
+pub(crate) async fn epic_exclusives(country: &str) -> Result<Vec<Item>, String> {
     let country = country_code(country);
     let mut found: Vec<Item> = Vec::new();
     // The well-known titles first: each search's best hit, when its name matches.
@@ -340,7 +362,7 @@ async fn epic_exclusives(country: &str) -> Result<Vec<Item>, String> {
 
 // ---- GOG ----------------------------------------------------------------------------------------
 
-fn gog_items(answer: &Value) -> Vec<Item> {
+pub(crate) fn gog_items(answer: &Value) -> Vec<Item> {
     answer.get("products").and_then(Value::as_array).into_iter().flatten().filter_map(|product| {
         let title = product.get("title").and_then(Value::as_str)?.trim().to_string();
         let id = product.get("id").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))?;
@@ -357,7 +379,7 @@ fn gog_items(answer: &Value) -> Vec<Item> {
     }).collect()
 }
 
-async fn gog_bestsellers(country: &str) -> Result<Vec<Item>, String> {
+pub(crate) async fn gog_bestsellers(country: &str) -> Result<Vec<Item>, String> {
     let answer: Value = CLIENT.get("https://catalog.gog.com/v1/catalog").query(&[("limit", "48"), ("order", "desc:bestselling"),
         ("productType", "in:game"), ("locale", "en-US"), ("countryCode", &country_code(country))])
         .send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
@@ -401,13 +423,13 @@ pub async fn sections(country: &str) -> Vec<Section> {
         itad_shop(&["Blizzard", "Battle.net"], "Battle.net", &country),
     );
     let mut out = vec![match free {
-        Ok(items) => Section { id: "free", items, failed: false },
-        Err(error) => { crate::log::info(&format!("[core] exclusives: Epic's free games didn't load ({error})")); Section { id: "free", items: Vec::new(), failed: true } }
+        Ok(items) => { keep_good(&cache, "free", &items); Section { id: "free", items, failed: false } }
+        Err(error) => { crate::log::info(&format!("[core] exclusives: Epic's free games didn't load ({error})")); last_good(&cache, "free") }
     }];
     for (id, found) in [("epic", epic), ("ea", ea), ("battlenet", battlenet), ("gog", gog)] {
         out.push(match found {
-            Ok(items) => Section { id, items: only_exclusives(items).await, failed: false },
-            Err(error) => { crate::log::info(&format!("[core] exclusives: {id} didn't load ({error})")); Section { id, items: Vec::new(), failed: true } }
+            Ok(items) => { let items = only_exclusives(items).await; keep_good(&cache, id, &items); Section { id, items, failed: false } }
+            Err(error) => { crate::log::info(&format!("[core] exclusives: {id} didn't load ({error})")); last_good(&cache, id) }
         });
     }
     // Core 2.2.0: one line per read, so an empty section can be told from a failed one in Core's log.
@@ -419,6 +441,22 @@ pub async fn sections(country: &str) -> Vec<Section> {
         if let Ok(mut lists) = LISTS.lock() { lists.insert(cache, (Instant::now(), out.clone())); }
     }
     out
+}
+
+/// Core 2.5.0 (Epic failed on every visit, so nothing was ever kept and every store was read again each time): each
+/// section keeps its last good list. A section that fails now shows that list (still marked failed, so it's asked
+/// again next visit) instead of going empty.
+static GOOD: LazyLock<Mutex<HashMap<String, Vec<Item>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn keep_good(cache: &str, id: &str, items: &[Item]) {
+    if items.is_empty() { return; }
+    if let Ok(mut good) = GOOD.lock() { good.insert(format!("{cache}:{id}"), items.to_vec()); }
+}
+
+fn last_good(cache: &str, id: &'static str) -> Section {
+    let items = GOOD.lock().ok().and_then(|good| good.get(&format!("{cache}:{id}")).cloned()).unwrap_or_default();
+    if !items.is_empty() { crate::log::info(&format!("[core] exclusives: {id} shows its last good list ({} games)", items.len())); }
+    Section { id, items, failed: true }
 }
 
 /// The stores' own sites (and IsThereAnyDeal's deal links, which go on to them).

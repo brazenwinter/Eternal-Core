@@ -2,7 +2,7 @@
 // Settings › Home Assistant. The pages they open are in SystemFlows.tsx.
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
-import { eternalSettings, setEternal, type EternalSettings } from "../settings";
+import { eternalSettings, setEternal, useEternal, type EternalSettings } from "../settings";
 import { useCoreSecrets } from "../coreApi";
 import { backUpNow, sizeText, useBackups } from "./backup";
 import { problems, useHealth } from "./health";
@@ -16,7 +16,7 @@ type SystemRow =
     choices?: { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void } }
   | { kind: "group"; label: string };
 
-export const SYSTEM_FLOWS = ["core:sys:health", "core:sys:restore", "core:sys:backup-folder", "core:ha-url", "core:ha-token", "core:ha-entity"] as const;
+export const SYSTEM_FLOWS = ["core:sys:health", "core:sys:restore", "core:sys:backup-folder", "core:ha-url", "core:ha-token", "core:ha-entity", "core:ha-jarvis-tiles"] as const;
 
 // ——— Live values (each subscribes itself, so the row stays current while Settings shows it) ———
 
@@ -50,6 +50,11 @@ function HaStatusValue() {
   const on = status?.listening || !!test;
   return <><span className={`core-ha-live${on ? "" : " is-off"}`} aria-hidden="true" />
     {test ? t("Connected · {ms} ms", { ms: test.ms }) : status?.error ?? (on ? t("Connected") : t("Test"))}</>;
+}
+
+function JarvisTilesValue() {
+  const chosen = useEternal("jarvisHomeTiles");
+  return <>{chosen.length ? t("{n} of 6", { n: chosen.length }) : t("The first six")}</>;
 }
 
 function HaEntityValue({ entity }: { entity: string }) {
@@ -154,7 +159,7 @@ function controlledRows(setFlow: (flow: string) => void): SystemRow[] {
 }
 
 /** Core 2.2.0: which of Home Assistant's assistants answers when Y is held (the one named Jarvis, found by itself). */
-function jarvisRows(): SystemRow[] {
+function jarvisRows(setFlow: (flow: string) => void): SystemRow[] {
   const saved = eternalSettings().haJarvis;
   const choices = saved?.choices ?? [];
   const detail = !saved || (!saved.id && !choices.length) ? t("Core hasn't seen Home Assistant's list of assistants yet. Until it does, Home Assistant's own assistant answers.")
@@ -174,6 +179,10 @@ function jarvisRows(): SystemRow[] {
     { kind: "toggle", id: "core-ha-jarvis-voice", label: t("Jarvis speaks"),
       detail: t("Home's answers are said out loud in your home's own voice, from Home Assistant's text-to-speech. Without a voice set up there, they stay as text."),
       value: eternalSettings().jarvisVoice, set: (value) => void setEternal({ jarvisVoice: value }) },
+    // Core 2.5.0: the Jarvis widget's Home page (board T24Jarvis), from what he labels "Core" in Home Assistant.
+    { kind: "button", id: "core-ha-jarvis-tiles", label: t("Home tiles on the Jarvis widget"), value: <JarvisTilesValue />,
+      detail: t("Up to six of what you label Core in Home Assistant. Locks, the garage and the alarm only show their state; A asks your phone."),
+      run: () => setFlow("core:ha-jarvis-tiles") },
   ];
 }
 
@@ -192,7 +201,7 @@ export function homeAssistantRows(setFlow: (flow: string) => void): SystemRow[] 
       run: () => setFlow("core:ha-token") },
   ];
   if (!configured) return rows;
-  rows.push(...jarvisRows());
+  rows.push(...jarvisRows(setFlow));
   const share = (key: ShareKey, value: boolean) => void setEternal({ haShare: { ...eternalSettings().haShare, [key]: value } });
   const allow = (key: AllowKey, value: boolean) => void setEternal({ haAllow: { ...eternalSettings().haAllow, [key]: value } });
   rows.push({ kind: "group", label: t("What Core shares") },

@@ -15,6 +15,7 @@ import { toast, useStore } from "../../store";
 import { setEternal } from "../settings";
 import { arrangedAddons, isIptvFirstAddon, loadStreamAddons, useStreamAddons } from "./sourcePrefs";
 import "./next-episode.css";
+import { DUR, EASE } from "../look/motion";
 
 const EMPTY: string[] = [];
 
@@ -45,7 +46,7 @@ export function PreferredSourcesManager({ onClose }: { onClose: () => void }) {
     for (const [target, top] of rowBoxes()) {
       const shift = (before.get(target) ?? top) - top;
       const row = document.querySelector<HTMLElement>(`.settings-popup [data-guide-target='${CSS.escape(target)}']`);
-      if (shift && row) row.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" });
+      if (shift && row) row.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], { duration: DUR.base, easing: EASE.std });
     }
   }, [draft]);
   const pick = (name: string) => { setDraft(ordered.slice()); setMoving(name); };

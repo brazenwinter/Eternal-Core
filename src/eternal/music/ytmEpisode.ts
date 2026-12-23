@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import { youtubeMusicOpen, youtubeMusicPlayer, youtubeMusicQueue } from "../../youtubeMusic";
 import { openFailed } from "./catalog";
+import { core } from "../coreApi";
 import { resumeFrom } from "./resume";
 import { markPlayed, saveProgress, useMusicMemory } from "./state";
 
@@ -27,6 +28,78 @@ export function watchYouTubeEpisode(episode: EpisodeLike) {
   void youtubeMusicPlayer().then((player) => player?.playing ? youtubeMusicPlayer({ action: "pause" }) : null).catch(() => undefined);
   useStore.setState({ youtubeSiteOpen: true, youtubeSiteBackground: false, youtubeSiteVideo: episode.id, overlay: null, gameMenu: null });
   toast(t("Opening the video of “{title}”", { title: episode.title }), "info");
+}
+
+/** 2.5.0 (2.4.0 tour, "watch should just open it in PIP"): a video podcast's episode straight into picture in picture,
+ *  from where you stopped, with the music paused. Core's PiP player has no YouTube sign-in or YouTube reader of its own,
+ *  so the video is looked up with no account (as the backup player does, Rust `ytm_watch_stream`). If that fails, the
+ *  episode opens in Core's YouTube page as before, with one calm line.
+ *  3.0.0 (L10, 2.5.0 tour: "PIP works, just very slow to open"): the corner window shows at once with the episode's art
+ *  while the address is looked up (or taken from the look-up made ahead, see prefetchEpisodeVideo), then the video takes
+ *  its place in the same window. Each step's time goes to the log under [core:music]. */
+export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string | null) {
+  const show = episode.show ?? showTitle ?? null;
+  const title = show ? `${show} · ${episode.title}` : episode.title;
+  const pressed = performance.now();
+  const since = () => Math.round(performance.now() - pressed);
+  const kept = episodeVideos.get(episode.id);
+  const ready = !!kept && kept.at > Date.now() - EPISODE_VIDEO_KEEP_MS && kept.found !== undefined;
+  try {
+    const { fillPip, openInPip } = await import("../media/pipPlayer");
+    const guess = resumeFrom(useMusicMemory.getState().progress[`ytm:${episode.id}`], episode.start, episode.seconds);
+    const lookup = episodeVideo(episode.id);
+    const opened = await openInPip({ kind: "waiting", at: guess || 0, title, art: episode.art ?? null }, "Podcasts (video episode)", "YouTube Music");
+    if (opened) musicLog(`pip: window up ${since()} ms after the press, ${ready ? "the address already found ahead" : "looking up the address"}`);
+    const found = await lookup;
+    if (found) {
+      const start = resumeFrom(useMusicMemory.getState().progress[`ytm:${episode.id}`], episode.start, episode.seconds ?? found.duration ?? undefined);
+      const source = { kind: "mpv" as const, url: found.url, at: start || 0, title };
+      if (opened) {
+        const how = fillPip(source);
+        if (how === "filled") { musicLog(`pip: the video took the window's place ${since()} ms after the press`); return; }
+        if (how === "gone") { musicLog("pip: the window was closed before the video was found; nothing more to do"); return; }
+      } else if (await openInPip(source, "Podcasts (video episode)", "YouTube Music")) return;
+    } else if (opened) {
+      const { closePip } = await import("../media/pipPlayer");
+      await closePip();
+    }
+  } catch (error) { console.warn("[core:music] watch in picture in picture", error); }
+  musicLog(`pip: no video address for the episode after ${since()} ms; opening Core's YouTube page instead`);
+  toast(t("That video wouldn't open in the corner just now. Here it is full screen instead."), "info");
+  watchYouTubeEpisode(episode);
+}
+
+// ---- 3.0.0 (L10): video addresses looked up ahead and kept a few minutes ----
+type EpisodeVideo = { url: string; duration?: number | null };
+const EPISODE_VIDEO_KEEP_MS = 5 * 60_000;
+const episodeVideos = new Map<string, { at: number; ask: Promise<EpisodeVideo | null>; found?: EpisodeVideo | null }>();
+const musicLog = (line: string) => { void import("../../api").then(({ api }) => api.log("info", `[core:music] ${line}`)).catch(() => {}); };
+
+/** The episode's video address: the one found in the last five minutes, the look-up already running, or a new one. */
+export function episodeVideo(id: string): Promise<EpisodeVideo | null> {
+  const kept = episodeVideos.get(id);
+  if (kept && kept.at > Date.now() - EPISODE_VIDEO_KEEP_MS && kept.found !== null) return kept.ask;
+  const started = performance.now();
+  const entry: { at: number; ask: Promise<EpisodeVideo | null>; found?: EpisodeVideo | null } = { at: Date.now(), ask: Promise.resolve(null) };
+  entry.ask = core<EpisodeVideo>("ytm_watch_stream", { id }).then((found) => {
+    entry.found = found?.url ? found : null;
+    musicLog(`pip: a video address for an episode ${entry.found ? "found" : "not found"} in ${Math.round(performance.now() - started)} ms`);
+    return entry.found;
+  }, (error) => {
+    entry.found = null;
+    musicLog(`pip: the episode's video address wasn't found (${String(error).slice(0, 120)})`);
+    return null;
+  });
+  episodeVideos.set(id, entry);
+  for (const [key, value] of episodeVideos) if (value.at < Date.now() - EPISODE_VIDEO_KEEP_MS) episodeVideos.delete(key);
+  return entry.ask;
+}
+
+/** Looks the address up ahead (a video episode that has had focus a moment, or the one after the episode just opened),
+ *  so Watch in picture in picture has it at once. A failed look-up isn't kept, so the press asks again. */
+export function prefetchEpisodeVideo(id: string) {
+  if (!id) return;
+  void episodeVideo(id);
 }
 
 // ---- Core's own place in the episode playing ----

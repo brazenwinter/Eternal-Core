@@ -32,6 +32,47 @@ pub fn aster_shell_boot_progress(webview: Webview, milestone: String) {
     let _ = (webview, milestone);
 }
 
+/// Core 2.5.1: whether the parent's image is this same Core. An in-place update (Setup.cs `MoveAsideFilesInUse`) renames
+/// the running sign-in launcher's file to `<exe>.<8 hex>.aster-old` before it installs the new `<exe>`, so the launcher
+/// that restarts Core after the update reports that name. Until 2.5.1 only the exact path counted: the new Core never
+/// opened the launcher's P/W/U pipe, the launcher saw no start at all, ended a working Core at 30 s and opened the
+/// desktop (his 2.5.0 update, 23 Dec: "aster-recovery-close-requested" then "desktop-after-startup-stall").
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn same_install(own: &str, parent: &str) -> bool {
+    if parent.eq_ignore_ascii_case(own) { return true; }
+    let (own, parent) = (own.to_ascii_lowercase(), parent.to_ascii_lowercase());
+    let Some(rest) = parent.strip_prefix(&own).and_then(|rest| rest.strip_prefix('.')) else { return false };
+    let Some(tag) = rest.strip_suffix(".aster-old") else { return false };
+    tag.len() == 8 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::same_install;
+
+    #[test]
+    fn a_launcher_renamed_aside_by_an_update_is_still_this_core() {
+        let own = r"C:\Program Files\Core\Core.exe";
+        assert!(same_install(own, own));
+        assert!(same_install(own, r"c:\program files\core\core.exe"));
+        assert!(same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.aster-old"));
+        assert!(same_install(own, r"C:\PROGRAM FILES\CORE\CORE.EXE.ABCDEF12.ASTER-OLD"));
+    }
+
+    #[test]
+    fn anything_else_is_not() {
+        let own = r"C:\Program Files\Core\Core.exe";
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4g.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.aster-old.exe"));
+        assert!(!same_install(own, r"C:\Other\Core.exe.1a2b3c4d.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core2.exe"));
+        assert!(!same_install(own, r"C:\Windows\explorer.exe"));
+    }
+}
+
 #[cfg(windows)]
 pub(crate) use native::{attach_window, begin, pending, progress, same_executable_parent};
 
@@ -158,9 +199,7 @@ mod native {
         {
             return false;
         }
-        OsString::from_wide(&image[..size as usize])
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&own.to_string_lossy())
+        super::same_install(&own.to_string_lossy(), &OsString::from_wide(&image[..size as usize]).to_string_lossy())
     }
 
     fn inherited_writer() -> Option<File> {

@@ -17,3 +17,10 @@
 }
 .core-home-suspended-moon { display: grid; }
 .core-home-suspended-moon > svg { width: 1.125rem; height: 1.125rem; }
+
+/* 2.5.0 (2.4.0 tour): on Home it reads like Running: the eyebrow's own size, weight and case, rose instead of green, the
+   moon at 1em. No pill, so 2.4.0's one-line cap on the eyebrow (continue.css) can't cut its foot off. */
+.core-home-suspended.is-plain { height: auto; padding: 0; margin-left: .8rem; gap: .5rem; border-radius: 0; background: none;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; line-height: inherit; }
+.core-home-suspended.is-plain .core-home-suspended-moon > svg { width: 1em; height: 1em; }
+.hero-eyebrow > .core-home-suspended.is-plain:first-child { margin-left: 0; }

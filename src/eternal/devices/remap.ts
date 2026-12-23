@@ -6,6 +6,7 @@ import { setCoreRemap, type Action } from "../../input";
 import type { NativePad } from "../../padProfiles";
 import { useStore } from "../../store";
 import { eternalSettings, setEternal } from "../settings";
+import { identify } from "../pads/identify.ts";
 
 /** The physical buttons that can be remapped (standard mapping index) and what they do by default. */
 export const REMAPPABLE: readonly (readonly [number, Action])[] = [
@@ -19,12 +20,12 @@ export const REMAP_ACTIONS: readonly (readonly [Action | "none", string])[] = [
   ["l3", "Left stick press"], ["r3", "Right stick press"], ["none", "Nothing"],
 ];
 
-const STEAM_VALVE = 0x28de;
 const hex = (value: number) => value.toString(16).padStart(4, "0");
 
 /** The key a controller's map is saved under: its model, or "steam-input" for what Steam presents. */
 export function remapKey(vendorId: number | null | undefined, productId: number | null | undefined, name?: string | null): string | null {
-  if (vendorId === STEAM_VALVE) return "steam-input";
+  // Core 2.4.0: only Steam's stand-in pad is "steam-input"; a real Steam Controller, read by Core itself, has its own map.
+  if (identify(vendorId, productId, name).kind === "steam-virtual") return "steam-input";
   if (vendorId && productId) return `${hex(vendorId)}:${hex(productId)}`;
   return name ? `name:${name.trim().toLowerCase()}` : null;
 }

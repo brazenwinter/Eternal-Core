@@ -1,0 +1,10 @@
+/* Core 2.4.0: the Downloads check's marks (board T23Downloads): a tick on a soft green, a cross in Core's crimson, a dot
+   for a step that is simply where it stands or wasn't asked. */
+.core-dl-lead { display: inline-flex; align-items: center; gap: .75rem; flex: none; }
+.core-dl-mark { display: inline-grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; flex: none; }
+.core-dl-mark svg { display: block; width: 1.25rem; height: 1.25rem; }
+.core-dl-mark.is-ok { background: rgb(110 231 183 / .16); color: #6EE7B7; }
+.core-dl-mark.is-bad { background: color-mix(in srgb, var(--accent, #E0314A) 20%, transparent); color: #FF8A9C; }
+.core-dl-mark.is-plain { background: rgb(244 244 241 / .08); color: rgb(244 244 241 / .56); }
+.core-dl-number { width: 1.4rem; font-size: .95rem; font-weight: 700; color: rgb(244 244 241 / .45); font-variant-numeric: tabular-nums; }
+.core-dl-note { margin: 1rem 0 0; font-size: .95rem; color: rgb(244 244 241 / .56); }

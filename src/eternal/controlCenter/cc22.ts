@@ -29,3 +29,11 @@ export function tileRows(ids: readonly string[], approval: boolean): string[][] 
   const rows = Array.from({ length: Math.ceil(ids.length / 3) }, (_, row) => ids.slice(row * 3, row * 3 + 3));
   return approval ? [...rows, ["fps-setup"]] : rows;
 }
+
+/** Core 3.0.0 (2.5.0 tour P1, the Control Center left blank): Now Playing's extended tiles sit on a six-part grid, two parts
+ *  each, and a short last row stretches across (two tiles take three parts each, one takes all six). With dead tiles hidden
+ *  (perfTiles.tsx's shownTiles) 7 or 8 tiles no longer leave a hole at the bottom right. */
+export function tileSpans(count: number, cols = 3): number[] {
+  const rest = count % cols;
+  return Array.from({ length: Math.max(0, count) }, (_, index) => rest > 0 && index >= count - rest ? (2 * cols) / rest : 2);
+}

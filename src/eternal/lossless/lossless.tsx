@@ -14,6 +14,7 @@ import { eternalSettings, setEternal, useEternal } from "../settings";
 import { isTool } from "../utilities";
 import { refreshLossless, useLossless, watchLosslessState } from "./state";
 import "./lossless.css";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 /** Seconds Core waits once the game is in front before pressing the key (the game settles its window first). */
 const AUTO_DELAY_MS = 4000;
@@ -43,7 +44,7 @@ let known = new Set<string>();
 function watchLaunches() {
   const running = useStore.getState().running.filter((entry) => entry.detected);
   const now = new Set(running.map((entry) => entry.id));
-  for (const id of known) if (!now.has(id)) void core("lossless_forget", { game: id }).then(refreshLossless).catch(() => {});
+  for (const id of known) if (!now.has(id)) void core("lossless_forget", { game: id }).then(refreshLossless).catch(quiet("perf", "Lossless Scaling's profile for a removed game wasn't cleared"));
   known = now;
   const wanted = eternalSettings().losslessGames;
   for (const entry of running) {
@@ -80,15 +81,8 @@ export function useLosslessProperty(game: Game, eligible: boolean) {
   }];
 }
 
-/** The Control Center's Lossless Scaling button, while a game runs and Lossless Scaling is installed. */
-export function useLosslessQuickItem(game: Game | null | undefined) {
-  const installed = useLossless((s) => s.installed);
-  const scalingGame = useLossless((s) => s.scalingGame);
-  if (!game || !installed || isTool(game)) return [];
-  const scaling = scalingGame === game.id;
-  return [{ id: "core-lossless", icon: "core-lossless", label: scaling ? t("Stop scaling") : t("Scale with Lossless Scaling"),
-    run: () => toggleLossless(game.id) }];
-}
+// 2.5.0 (his 2.4.0 tour): the Control Center's Lossless Scaling button is gone, a third copy of frame generation; the
+// Now Playing tile (perfTiles.tsx) and the game's page keep it.
 
 export const LOSSLESS_ICON = <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 12h6" />;
 

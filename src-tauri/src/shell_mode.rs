@@ -474,23 +474,29 @@ mod native {
         loop {
             let mut state = match child.as_ref() {
                 Some(child) => child.state(),
-                None => last_exit.map_or(Child::None, |clean| Child::Exited { clean }),
+                None => last_exit.unwrap_or(Child::None),
             };
             let signals = child.as_ref().map(Started::signals).unwrap_or_default();
             if signals.window && !observed.window { trace.mark("aster-window-seen"); }
             if signals.ui && !observed.ui { trace.mark("aster-ui-usable"); }
             observed = signals;
-            if let Child::Exited { clean } = state {
-                if child.take().is_some() {
+            if matches!(state, Child::Exited { .. } | Child::Restart) {
+                if let Some(ended) = child.take() {
                     crate::native_cursor::restore_system_pointer();
-                    trace.mark(if clean { "aster-exit-clean" } else { "aster-exit-error" });
+                    // Core 3.0.0 (R2): the update's restart (75) and a lost page (76) have their own marks.
+                    trace.mark(match (state, ended.exit_code()) {
+                        (Child::Restart, _) => "aster-exit-restart",
+                        (_, Some(code)) if code == crate::eternal::gray_guard::PAGE_LOST_EXIT as u32 => "aster-exit-page-lost",
+                        (Child::Exited { clean: true }, _) => "aster-exit-clean",
+                        _ => "aster-exit-error",
+                    });
                     if handoff.as_deref().is_some_and(Path::is_file) && matches!(registered_value(), Ok(None)) {
                         // Explorer is already starting, or must be started by this launcher.
                         // Finish the handoff instead of restarting Aster over the pending desktop.
                         state = Child::Exited { clean: true };
                         await_existing_explorer = Some(Instant::now() + Duration::from_secs(30));
                     }
-                    last_exit = Some(matches!(state, Child::Exited { clean: true }));
+                    last_exit = Some(state);
                 }
             }
             let mut desktop = desktop_open();
@@ -551,7 +557,7 @@ mod native {
                                 await_existing_explorer = None;
                                 trace.mark("aster-started");
                             }
-                            Err(_) => { last_exit = Some(false); trace.mark("aster-start-failed"); }
+                            Err(_) => { last_exit = Some(Child::Exited { clean: false }); trace.mark("aster-start-failed"); }
                         }
                     }
                     Do::AskDesktop if !desktop && child.is_some() => {
@@ -627,7 +633,7 @@ pub(crate) use live::retire_game_desktop;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
-pub use live::{hand_over_desktop, recover_desktop_on_exit, release_desktop_recovery, take_over_desktop, uses_live_shell};
+pub use live::{hand_over_desktop, recover_desktop_on_exit, release_desktop_recovery, take_over_desktop, take_over_empty_session, uses_live_shell};
 
 /// Whether Windows started this Aster through the sign-in launcher.
 pub fn launched_as_shell() -> bool {

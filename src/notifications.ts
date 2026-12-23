@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { t } from "./i18n";
 import type { ControllerBattery, PadProfile } from "./padProfiles";
 import { coreKeptNotice } from "./eternal/shell/notices"; // Core: Core's driver and Steam client notices reach Activities
+import { logShownNotice } from "./eternal/notices/log"; // Core 3.0.0: warning notices reach aster.log
 
 export type NotificationCategory = "system" | "installs" | "achievements" | "discord" | "stremio";
 export type NoticeTheme = "glass" | "xbox" | "playstation" | "gog" | "epic" | "android16";
@@ -304,6 +305,7 @@ export function notify(content: string | NoticeMessage, tone: NotificationTone =
   const id = padId === undefined ? `${at.toString(36)}-${++sequence}` : `controller-${padId}`;
   const entry: Notice = { id, text: cleaned, message, tone, category, at, media };
   if (category === "discord") entry.discordAccount = discordNoticeAccount;
+  if (!preview) logShownNotice(entry); // Core 3.0.0 (M6): what he saw is in the log
   // A controller coming on is a passing sign, not something to find later in the history.
   const preference = current.preferences[category];
   const required = !preview && requiredNotice(entry);

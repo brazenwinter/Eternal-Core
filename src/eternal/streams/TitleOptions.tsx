@@ -9,14 +9,15 @@ import { useMemo, useState } from "react";
 import type { CinemaDownload, CinemaDownloadRequest } from "../../cinemaState";
 import { language, t } from "../../i18n";
 import { toast } from "../../store";
-import { getStreams, getSubtitles, type Manifest, type Stream, type Subtitle, type Video } from "../../stremio";
+import { type Manifest, type Stream, type Subtitle, type Video } from "../../stremio";
 import { mediaLanguageTag } from "../../views/cinemaStreamDetails";
-import { coreSubtitleAdd, directLink } from "../directDownload";
+import { directLink } from "../directDownload";
+import { queueBest, queueStream, type QueueContext } from "./queueBest";
 import { setEternal, useEternal } from "../settings";
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { directOrder, downloadPick, nextChoice, notDirect, seasonEpisodes, subtitleChoices, type WayFacts } from "./downloadRules";
 import { useSourceRanker } from "./sourcePrefs";
-import { bestMatch, streamInfo, type StreamInfo } from "./streamInfo";
+import { type StreamInfo } from "./streamInfo";
 import { qualityWord } from "./WaysHero";
 
 type Addon = { url: string; manifest: Manifest };
@@ -25,6 +26,8 @@ export type TitleOptionsHost = {
   /** The title's name, and the episode on the page (a series). */
   name: string;
   type: string;
+  /** 2.4.0: the title's Stremio id (its own preferred add-on, and a film's streams). */
+  id: string;
   episode?: Video;
   /** The episodes of the season on the page, in order. */
   season?: Video[];
@@ -53,17 +56,10 @@ const label = (tag: string) => {
 };
 const episodeCode = (video?: Video) => video && video.season !== undefined ? `S${video.season} E${video.episode ?? video.number ?? "?"}` : "";
 
-/** The best subtitle file for a language among a stream's own and the title's. */
-function subtitleFor(stream: Stream | undefined, shared: Subtitle[], tag: string): Subtitle | undefined {
-  if (tag === "off") return undefined;
-  const all = [...(Array.isArray(stream?.subtitles) ? stream.subtitles : []), ...shared];
-  return all.find((sub) => typeof sub?.url === "string" && /^https?:/i.test(sub.url) && mediaLanguageTag(sub.lang ?? "", language()) === tag);
-}
-
 export function TitleOptions({ open, host, onClose }: { open: boolean; host: TitleOptionsHost; onClose: () => void }) {
   const [view, setView] = useState<"main" | "versions">("main");
   const autoplay = useEternal("autoPlayBest");
-  const ranker = useSourceRanker();
+  const ranker = useSourceRanker(host.id);
   const facts = useMemo<WayFacts[]>(() => host.streams.map((stream, index) => ({
     direct: !!directLink(stream), height: host.infos[index]?.height, sizeBytes: host.infos[index]?.sizeBytes, rank: ranker(stream.provider),
   })), [host.streams, host.infos, ranker]);
@@ -86,15 +82,9 @@ export function TitleOptions({ open, host, onClose }: { open: boolean; host: Tit
     if (!host.folder) { toast(t("Pick a download folder first."), "info", "stremio"); host.pickFolder(); return; }
     run();
   };
-  /** Queues one stream of one video, with its subtitles beside it when asked. */
-  const queue = async (stream: Stream, video: Video | undefined, shared: Subtitle[]) => {
-    const request = host.request(stream, video);
-    if (!request) throw new Error("not-direct");
-    const job = await host.add(request);
-    const sub = subtitleFor(stream, shared, subsShown);
-    if (sub && job?.id) await coreSubtitleAdd(sub.url, job.id, subsShown).catch(() => toast(t("The subtitles couldn't be saved."), "warn", "stremio"));
-    return job;
-  };
+  // 2.4.0: one queue for Start's Options here and X's Options on a whole show (queueBest.ts).
+  const context: QueueContext = { addons: host.addons, type: host.type, id: host.id, ranker, request: host.request, add: host.add, subtitles: subsShown };
+  const queue = (stream: Stream, video: Video | undefined, shared: Subtitle[]) => queueStream(context, stream, video, shared);
   const downloadIndex = (index: number) => withFolder(() => {
     const stream = host.streams[index];
     if (!stream) return;
@@ -103,25 +93,7 @@ export function TitleOptions({ open, host, onClose }: { open: boolean; host: Tit
   // A season: each episode's ways are looked up from the add-ons, the best direct link of each is queued.
   const downloadSeason = (scope: "rest" | "all") => withFolder(() => {
     const list = seasonEpisodes(host.season ?? [], host.episode?.id, scope);
-    if (!list.length) return;
-    toast(t("Looking up {n} episodes. Downloads join Activities as they're found.", { n: list.length }), "info", "stremio");
-    void (async () => {
-      let queued = 0, missing = 0;
-      for (const video of list) {
-        try {
-          const [streams, shared] = await Promise.all([getStreams(host.addons, host.type, video.id), getSubtitles(host.addons, host.type, video.id).catch(() => [])]);
-          const infos = streams.map((stream) => streamInfo(stream, language()));
-          const ways = streams.map((stream, index) => ({ direct: !!directLink(stream), height: infos[index].height, sizeBytes: infos[index].sizeBytes, rank: ranker(stream.provider) }));
-          const best = bestMatch(infos, ways.map((way) => way.direct), ways.map((way) => way.rank ?? 0));
-          const index = downloadPick(ways, best);
-          if (index < 0) { missing += 1; continue; }
-          await queue(streams[index], video, shared);
-          queued += 1;
-        } catch { missing += 1; }
-      }
-      toast(missing ? t("Queued {queued} of {total}. {missing} had no direct link.", { queued, total: list.length, missing })
-        : t("Queued all {total}.", { total: list.length }), missing ? "info" : "good", "stremio");
-    })();
+    if (list.length) void queueBest(context, list);
   });
 
   const pickedInfo = pick >= 0 ? host.infos[pick] : undefined;
@@ -157,9 +129,9 @@ export function TitleOptions({ open, host, onClose }: { open: boolean; host: Tit
     return { id: `v${index}`, label: [qualityWord(info), info.picture[0]].filter(Boolean).join(" · "), sub: [info.provider, info.size].filter(Boolean).join(" · "),
       icon: SHEET_ICONS.download, run: () => { downloadIndex(index); close(); } };
   });
-  const context = series ? `${host.name} · ${episodeCode(host.episode)}` : host.name;
+  const heading = series ? `${host.name} · ${episodeCode(host.episode)}` : host.name;
   return <>
-    <OptionsSheet open={open && view === "main"} context={context} onClose={close}
+    <OptionsSheet open={open && view === "main"} context={heading} onClose={close}
       sections={[{ title: t("Download"), rows: downloads }, { title: t("Also"), rows: more }]}
       note={t("Direct links only: files your add-ons link to. Torrent-only ways aren't offered.")} />
     <OptionsSheet open={open && view === "versions"} title={t("Pick a version")}

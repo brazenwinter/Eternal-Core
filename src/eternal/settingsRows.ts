@@ -1,9 +1,7 @@
 // Core's changes to Aster's Settings rows, applied in one place (views/Settings.tsx calls coreSettingsRows
 // on the rows of the open section). Adds OLED black, the starfield and Home info to Appearance and a YouTube Music sign-in to
 // Accounts, and hides Spotify everywhere (Vonn: YouTube Music is the music service).
-import { errorText, t } from "../i18n";
-import { api } from "../api";
-import { toast } from "../store";
+import { t } from "../i18n";
 import { useServiceLinks } from "../serviceLinks";
 import { eternalSettings, setEternal, type EternalSettings } from "./settings";
 import { useCoreSecrets } from "./coreApi";
@@ -22,11 +20,16 @@ import { sourceRows } from "./emulation/sources";
 import { backupRows, healthRows, homeAssistantRows } from "./system/rows"; // Core 1.4.0
 import { captureRows } from "./media/settingsRows"; // Core 1.4.0
 import { mcpRows } from "./mcp/rows"; // Core 1.4.0 (Eternal): Settings › MCP
+import { ingameRows } from "./ingame/settingsRows"; // Core 3.0.0
 import { providerRows } from "./livetv/providers"; // Core 2.0.0: Live TV providers
 import { preferredSourceLabel } from "./streams/PreferredSources"; // Core 2.0.0: Stremio's preferred source
 import { customizingGame, openGameCustomizationPage } from "./game/customize"; // Core 2.1.0: Customization for one game
 import { hdrRows } from "./game/hdr"; // Core 2.1.0: Keep HDR on
 import { quickResumeRows } from "./resume/settingsRows"; // Core 2.1.0: Quick Resume
+import { micRows } from "./system/micRows"; // Core 2.5.0: the controller's mic
+import { runThroughRows } from "./controls/runThroughRow"; // Core 3.0.0: M5
+import { forgeLegacyRows } from "./forge/legacyImport"; // Core 3.0.0 (R3): bring Forge Legacy's mods over again
+import { emuFixRows } from "./emulation/emuFixes"; // Core 3.0.0: the small emulation fixes
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -54,6 +57,7 @@ const HOME_INFO: [keyof EternalSettings, string][] = [
   ["homeUserScore", "User score"],
   ["homeGenres", "Genres"],
   ["homeStore", "Store icon and name"],
+  ["homeContinue", "Continue watching row"], // Core 2.4.0
 ];
 
 const DENSITIES = [["sparse", "Sparse"], ["medium", "Medium"], ["rich", "Rich"]] as const;
@@ -158,11 +162,11 @@ export function coreCategoryRoute<T extends string>(category: T): T {
 
 /** 2.0.0: Customization, in Core: Aster's Artwork rows, then Game themes, then the launch (Warp, the launch sound's
  *  volume lives with the themes, closing launchers) and box art for emulated games. Each row leaves its old home. */
-function artworkAndThemes<R extends AnyRow>(artwork: R[], themes: R[]): R[] {
+function artworkAndThemes<R extends AnyRow>(artwork: R[], themes: R[], setFlow?: (flow: string) => void): R[] {
   const group = (label: string) => ({ kind: "group", label } as unknown as R);
   const warp = withMotionRows("appearance", [] as R[]).filter((row) => row.id === "core-warp");
   const launchers = withMotionRows("gaming", [] as R[]).filter((row) => row.id === "core-close-launchers");
-  const boxArt = (gameEmulationRows() as unknown as R[]).filter((row) => row.id?.startsWith("core-boxart"));
+  const boxArt = (gameEmulationRows(setFlow) as unknown as R[]).filter((row) => row.id?.startsWith("core-boxart")); // 2.5.0: setFlow for the key
   return [
     ...artwork,
     ...(themes.length ? [group(t("Game themes")), ...themes] : []),
@@ -200,6 +204,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   // The Steam Controller switch moved from General to Controllers in 1.2.0.
   if (category === "controllers" || category === "gaming") out = [...out, ...(coreDeviceRows(category, setFlow) as unknown as R[])];
   if (category === "controllers") out = [...out, ...(captureRows(setFlow) as unknown as R[])]; // Core 1.4.0: capture
+  if (category === "controllers") out = [...out, ...(ingameRows() as unknown as R[])]; // Core 3.0.0: the last 30 seconds, under Capture
   // Core 1.3.0: System keeps only system settings. Its controller rows (the list, pairing, DualSense haptics,
   // the controller as a mouse) live in Controllers, which already lists and pairs controllers; the Radeon
   // driver comes here from Video.
@@ -215,6 +220,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     const at = asterBackup > 0 && out[asterBackup - 1].kind === "group" ? asterBackup - 1 : asterBackup;
     if (at >= 0) out = [...out.slice(0, at), ...(backupRows(setFlow) as unknown as R[]), ...out.slice(at)];
     else out = [...out, ...(backupRows(setFlow) as unknown as R[])];
+    out = [...out, ...(runThroughRows() as unknown as R[])]; // Core 3.0.0 (M5): the controller run-through
   }
   // Core 1.4.0: Gaming Mode split up. Start-up and the idle pointer go to System, the Home button to Controllers,
   // Steam to Library, the streaming services to Streaming's own home.
@@ -232,10 +238,10 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     value: libraryTabsLabel(eternalSettings() as never) || undefined, run: () => setFlow("core:library-tabs") }] satisfies CoreRow[] as unknown as R[])];
 
   out = withMotionRows(category, out, setFlow); // 1.4.0: screensaver, Warp, Canon Events, LG TV, sleep, launchers (motion/settingsRows.ts)
-  if (category === "emulation") out = [...out, ...(gameEmulationRows() as unknown as R[])]; // 1.4.0: box art, save before closing
+  if (category === "emulation") out = [...out, ...(gameEmulationRows(setFlow) as unknown as R[])]; // 1.4.0: box art, save before closing
   // 2.0.0: Customization gathers its rows from Game themes, General (Warp), Gaming Mode (launchers) and Emulation (box art).
   if (coreMarksOn()) {
-    if (category === "artwork" && all) out = artworkAndThemes(out, all.gameThemes ?? []);
+    if (category === "artwork" && all) out = artworkAndThemes(out, all.gameThemes ?? [], setFlow);
     if (category === "artwork") out = [...(gameCustomizationRows() as unknown as R[]), ...out]; // 2.1.0: opened from a game's Options
     if (category === "appearance") out = out.filter((row) => row.id !== "core-warp");
     if (category === "emulation") {
@@ -244,6 +250,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     }
   }
   if (category === "library") out = [...out, ...(gameLibraryRows() as unknown as R[])]; // 1.4.0: skip launchers
+  if (category === "library") out = [...out, ...(forgeLegacyRows() as unknown as R[])]; // 3.0.0: Forge Legacy's mods again (forge/legacyImport.ts)
   if (category === "emulation") {
     // Core 1.4.0: every emulator found on this PC after the set-up ones, then the shortcuts, RomM and My sources.
     const lastProfile = [...out].reverse().find((row) => row.id?.startsWith("emulator-profile-"))?.id ?? "emulation-library-setup";
@@ -253,24 +260,22 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     // graphics) and its Widescreen Patches download stay here.
     out = out.filter((row) => row.id !== "emulation-textures-manage" && row.id !== "emulation-textures-download");
   }
+  if (category === "emulation") out = [...out, ...(emuFixRows() as unknown as R[])]; // Core 3.0.0: startup screens, Wii Remote in Wii games
   if (category === "cinema") insert("shoulder-seek", stremioNextRows(setFlow)); // Core 2.0.0: next episode, preferred source
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
   if (category === "video" && coreMarksOn()) out = [...out, ...(hdrRows() as unknown as R[])]; // 2.1.0: Keep HDR on
+  if (category === "audio") insert("system-microphone-volume", micRows()); // 2.5.0: the controller's mic
   if (category === "accounts") {
     const itad = useCoreSecrets.getState().set.includes("itad-key");
     const ggdeals = useCoreSecrets.getState().set.includes("ggdeals-key"); // Core 1.3.0: key-site prices
-    // Core 1.4.0: two actions on each, as SteamGridDB has: type the key, or open the site in Core's browser to get one.
-    const keyChoices = (flow: string, site: string, url: string): CoreChoices => ({ selected: "", options: [
-      { id: "enter", label: t("Enter key") }, { id: "open", label: t("Open {site}", { site }) }],
-      choose: (value) => value === "open" ? void api.openUrl(url).catch((error) => toast(errorText(error), "warn")) : setFlow(flow) });
     // Core 2.3.0: IsThereAnyDeal's sign-ups are paused until 2027, so Core no longer asks for its key; CheapShark gives the
     // prices. A key already stored keeps working, and its row stays so it can be changed or removed.
-    out = [...out, ...([{ kind: "group", label: t("Prices") }, ...(itad ? [{ kind: "button" as const, id: "core-itad", label: "IsThereAnyDeal",
+    // Core 2.4.0 (2.3.0 tour, his Q4; his 21 Dec call, no contact with gg.deals): no gg.deals key is asked for either; Buy's
+    // Compare key sites opens gg.deals' page. A key already stored keeps its row, so it can be changed or removed.
+    if (itad || ggdeals) out = [...out, ...([{ kind: "group", label: t("Prices") }, ...(itad ? [{ kind: "button" as const, id: "core-itad", label: "IsThereAnyDeal",
       value: t("Connected"), run: () => setFlow("core:itad-key") }] : []),
-    { kind: "button", id: "core-ggdeals", label: "gg.deals",
-      detail: ggdeals ? undefined : t("The lowest key-site price, on Buy's Compare key sites. A free key from gg.deals' API page."),
-      value: ggdeals ? t("Connected") : undefined, run: () => setFlow("core:ggdeals-key"),
-      choices: keyChoices("core:ggdeals-key", "gg.deals", "https://gg.deals/api/") }] satisfies CoreRow[] as unknown as R[])];
+    ...(ggdeals ? [{ kind: "button" as const, id: "core-ggdeals", label: "gg.deals", value: t("Connected"), run: () => setFlow("core:ggdeals-key") }] : []),
+    ] satisfies CoreRow[] as unknown as R[])];
     const clubName = eternalSettings().clubName.trim();
     out = [...out, ...([{ kind: "group", label: t("Retro Games Club") }, { kind: "button", id: "core-club-name", label: t("Your club name"),
       detail: clubName ? undefined : t("As the club's leaderboard shows it, to mark your rank and crowns. No sign-in."),

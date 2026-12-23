@@ -11,7 +11,7 @@
 // signed-out fallback that quietly answered with empty lists, and a failed request is an error Core logs and shows.
 (() => {
   if (location.origin !== "https://music.youtube.com") return null;
-  if (window.__coreYtm?.v === 5) return true;
+  if (window.__coreYtm?.v === 7) return true;
 
   const ID = /^[0-9A-Za-z_-]{11}$/;
   const text = (value) => value?.runs?.map((run) => run.text ?? "").join("") ?? value?.simpleText ?? "";
@@ -80,28 +80,6 @@
       else collect(value, name, found, depth + 1);
     }
     return found;
-  }
-
-  // ---- The player answer (the signed-in fast path) ----
-  async function player({ id }) {
-    if (!ID.test(id ?? "")) return { status: "ERROR", reason: "bad id", formats: [] };
-    const answer = await api("/player", { videoId: id, racyCheckOk: true, contentCheckOk: true });
-    const playability = answer?.playabilityStatus ?? {};
-    const formats = [...(answer?.streamingData?.adaptiveFormats ?? []), ...(answer?.streamingData?.formats ?? [])]
-      .filter((format) => typeof format?.url === "string" && format.url.startsWith("https://") && /^audio\//.test(format.mimeType ?? "")
-        && !format.drmFamilies && !format.drmTrackType && !format.signatureCipher && !format.cipher)
-      .map((format) => ({ url: format.url, mime: String(format.mimeType).split(";")[0], bitrate: Number(format.averageBitrate ?? format.bitrate ?? 0),
-        ms: Number(format.approxDurationMs ?? 0) }))
-      .slice(0, 12);
-    const details = answer?.videoDetails ?? {};
-    return {
-      status: String(playability.status ?? ""),
-      reason: clip(playability.reason ?? text(playability.errorScreen?.playerErrorMessageRenderer?.reason), 240),
-      title: clip(details.title), author: clip(details.author), seconds: Number(details.lengthSeconds ?? 0),
-      expires: Number(answer?.streamingData?.expiresInSeconds ?? 0), formats,
-      // 2.1.0: YouTube Music's own word that this is one of your uploads (they play in this page).
-      upload: details.musicVideoType === UPLOAD,
-    };
   }
 
   // ---- Up next (radio continuation) ----
@@ -461,128 +439,170 @@
     return { signedIn: true, title: clip(text(header?.title), 80), shelves: rows.map(shelfOut).filter(Boolean).slice(0, 16), moods: moods.slice(0, 8) };
   }
 
-  // ---- Uploads play in this page ----
-  // The page's own player plays the upload (it resolves it with its own sign-in); Core drives it and reads where it
-  // is. While nothing is wanted, anything the page starts by itself is paused and silent.
-  // 2.1.0: what Core wants played survives the page's own reload (see pageLoad), in the page's session storage.
-  // 2.3.0 (2.2.0 tour, "uploads don't play"): the song always starts through YouTube Music's own queue (its own
-  // navigation, as a click on the song does), never by loading it straight into the raw player behind YouTube Music's
-  // back; the player's own <video> is watched (not whatever video comes first in the page); and pageState says which
-  // way the song was started and whether YouTube Music paused it because the account is playing on another device.
-  const kept = (() => { try { return JSON.parse(sessionStorage.getItem("__coreWant") ?? "null"); } catch { return null; } })();
-  const state = { want: ID.test(kept?.id ?? "") ? kept.id : null, start: Number(kept?.start) || 0, volume: kept?.volume, ended: false, error: null,
-    seeked: false, way: typeof kept?.way === "string" ? kept.way : null, held: false, token: Number(kept?.token) || 0 };
-  const keep = () => { try { sessionStorage.setItem("__coreWant", JSON.stringify(state.want ? { id: state.want, start: state.start, volume: state.volume, way: state.way, token: state.token } : null)); } catch { /* this load keeps it */ } };
-  const movie = () => document.querySelector("#movie_player");
-  const video = () => document.querySelector("#movie_player video") ?? document.querySelector("video.html5-main-video");
-  const shown = (element) => !!element && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
-  /** YouTube Music's own word that the account is playing somewhere else (its dialog or its toast), read from what
-   *  the page shows; only yes or no leaves the page. */
-  const ELSEWHERE = /another (location|device)|being used (in|on) another|playing (on|in) another|somewhere else|elsewhere/i;
-  function elsewhere() {
-    const places = document.querySelectorAll("tp-yt-paper-dialog, tp-yt-paper-toast, yt-notification-action-renderer, ytmusic-message-renderer, [role=dialog], [role=alert]");
-    for (const place of places) if (shown(place) && ELSEWHERE.test(place.textContent ?? "")) return true;
-    return false;
+  // ---- 2.4.0: the library, album, artist and playlist pages and search, as Core's one item shape ----
+  // (src/eternal/music/ytmItem.ts RawItem: kind song/album/artist/playlist/station/episode/podcast, id, title, artist,
+  // album, art, seconds, upload, browseId, albumId, artistId). Every page of a list is read, 25 rows at a time
+  // (2.3.0 read only the first page of each list, so 1,000+ uploads showed as 25).
+  const PRIVATE_RELEASE = /^FEmusic_library_privately_owned_release_detail/;
+  const PRIVATE_ARTIST = /^FEmusic_library_privately_owned_artist_detail/;
+  const LIBRARY = {
+    uploads: "FEmusic_library_privately_owned_tracks", uploadAlbums: "FEmusic_library_privately_owned_releases",
+    uploadArtists: "FEmusic_library_privately_owned_artists", songs: "FEmusic_liked_videos", albums: "FEmusic_liked_albums",
+    artists: "FEmusic_library_corpus_track_artists", playlists: "FEmusic_liked_playlists",
+  };
+  /** Where a link in a row goes: an album or an artist (YouTube Music's own or your uploads'). */
+  function linkOf(run) {
+    const browse = run?.navigationEndpoint?.browseEndpoint;
+    const id = String(browse?.browseId ?? "");
+    if (!id) return null;
+    const type = pageType(browse);
+    if (type === "MUSIC_PAGE_TYPE_ALBUM" || id.startsWith("MPRE") || PRIVATE_RELEASE.test(id)) return { kind: "album", id };
+    if (type === "MUSIC_PAGE_TYPE_ARTIST" || type === "MUSIC_PAGE_TYPE_USER_CHANNEL" || type === "MUSIC_PAGE_TYPE_LIBRARY_ARTIST"
+      || id.startsWith("UC") || PRIVATE_ARTIST.test(id)) return { kind: "artist", id: id.startsWith("MPLA") ? id.slice(4) : id };
+    return null;
   }
-  /** "Video paused. Continue watching?": YouTube Music's are-you-still-there dialog. */
-  const stillThere = () => shown(document.querySelector("ytmusic-you-there-renderer"));
-  function guard() {
-    const element = video();
-    if (!element || element.__coreGuard) return;
-    element.__coreGuard = true;
-    element.addEventListener("play", () => {
-      const playing = movie()?.getVideoData?.()?.video_id;
-      if (!state.want || (playing && playing !== state.want)) { element.muted = true; element.pause(); }
-    });
-    element.addEventListener("ended", () => { if (state.want && movie()?.getVideoData?.()?.video_id === state.want) { state.ended = true; element.pause(); } });
-    element.addEventListener("error", () => { if (state.want) state.error = "media"; });
-  }
-  /** YouTube Music's own navigation to a song: its queue takes it, as when the song is clicked. */
-  function navigate(id, playlistId) {
-    const watchEndpoint = { videoId: id, watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: UPLOAD } } };
-    if (typeof playlistId === "string" && /^[0-9A-Za-z_-]{2,150}$/.test(playlistId)) watchEndpoint.playlistId = playlistId;
-    const root = app();
-    if (!root) return false;
-    try { root.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint: { watchEndpoint } } })); return true; }
-    catch { return false; }
-  }
-  /** Plays an upload in this page. Answers which way it was started: "here" (the player already has it, it only
-   *  plays on), "queue" (YouTube Music's own navigation) or "address" (the song's own /watch page, when the page has
-   *  no app to navigate with). If the queue hasn't taken it 4 s later, the page goes to the song's own address too. */
-  function pageLoad({ id, start, volume, playlistId, token }) {
-    if (!ID.test(id ?? "")) return { ok: false, way: null };
-    state.token = Number(token) || 0;
-    state.want = id; state.start = Math.max(0, Number(start) || 0); state.volume = Math.min(1, Math.max(0, Number(volume) || 0));
-    state.ended = false; state.error = null; state.seeked = state.start < 1; state.held = false;
-    const player = movie();
-    if (player?.getVideoData?.()?.video_id === id) {
-      state.way = "here"; keep();
-      guard();
-      state.seeked = true;
-      player.seekTo?.(state.start, true);
-      player.setVolume?.(Math.round(state.volume * 100));
-      const element = video();
-      if (element) element.muted = false;
-      player.unMute?.();
-      player.playVideo?.();
-      return { ok: true, way: state.way };
+  /** A card (two-row tile) as an item. */
+  function card(renderer, upload) {
+    const id = String(renderer?.navigationEndpoint?.browseEndpoint?.browseId ?? "");
+    if (PRIVATE_RELEASE.test(id) || PRIVATE_ARTIST.test(id)) {
+      const title = clip(text(renderer.title));
+      if (!title) return null;
+      return { kind: PRIVATE_RELEASE.test(id) ? "album" : "artist", id, browseId: id, title, subtitle: clip(text(renderer.subtitle)) || null,
+        art: art(thumbs(renderer)), upload: true };
     }
-    if (navigate(id, playlistId)) {
-      state.way = "queue"; keep();
-      setTimeout(() => {
-        if (state.want !== id || movie()?.getVideoData?.()?.video_id === id) return;
-        state.way = "address"; keep();
-        location.assign("https://music.youtube.com/watch?v=" + id);
-      }, 4000);
-      return { ok: true, way: "queue" };
-    }
-    state.way = "address"; keep();
-    location.assign("https://music.youtube.com/watch?v=" + id);
-    return { ok: true, way: "address" };
+    const item = tile(renderer);
+    if (!item) return null;
+    if (item.kind === "track") return { kind: "song", id: item.id, title: item.title, artist: item.subtitle, art: item.art, upload: !!(upload || item.upload) || undefined };
+    if (item.kind === "episode") return { kind: "episode", id: item.id, title: item.title, artist: item.subtitle, art: item.art };
+    const browseId = item.kind === "playlist" ? "VL" + item.id : item.kind === "station" ? null : item.id;
+    return { kind: item.kind, id: item.id, title: item.title, subtitle: item.subtitle, art: item.art, browseId, path: item.path, upload: upload || undefined };
   }
-  function pageState() {
-    guard();
-    const player = movie();
-    const element = video();
-    const data = player?.getVideoData?.() ?? {};
-    const ours = !!state.want && data.video_id === state.want;
-    // Started through the queue or the address: the volume and the start point once the song is ours.
-    if (ours && !state.seeked && Number(player?.getPlayerState?.()) === 1) {
-      state.seeked = true;
-      if (state.start >= 1) player.seekTo?.(state.start, true);
-      if (typeof state.volume === "number") player.setVolume?.(Math.round(state.volume * 100));
-      if (element) element.muted = false;
-      player.unMute?.();
+  /** A list row (songs, uploads, artists in a list) as an item. */
+  function row(renderer, upload) {
+    if (!renderer) return null;
+    const columns = (renderer.flexColumns ?? []).map((column) => column?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const title = clip(text(columns[0]));
+    if (!title) return null;
+    const play = renderer.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
+    const titleLink = columns[0]?.runs?.[0]?.navigationEndpoint;
+    const video = renderer.playlistItemData?.videoId ?? play?.watchEndpoint?.videoId ?? titleLink?.watchEndpoint?.videoId;
+    const type = videoType(play) || videoType(titleLink);
+    if (ID.test(video ?? "")) {
+      const artists = [], named = new Set();
+      let album = null, albumId = null, artistId = null;
+      for (const run of columns.slice(1).flatMap((column) => column?.runs ?? [])) {
+        const link = linkOf(run);
+        if (link?.kind === "album" && !albumId) { album = clip(run.text); albumId = link.id; }
+        else if (link?.kind === "artist") { if (!named.has(run.text)) { named.add(run.text); artists.push(clip(run.text)); } artistId ??= link.id; }
+      }
+      // Rows without links: the second column is the artist (before any " • "), the third the album.
+      const artist = artists.join(", ") || clip(text(columns[1]).split(" • ")[0]) || null;
+      if (!album && columns[2] && !/^\d/.test(text(columns[2]))) album = clip(text(columns[2])) || null;
+      const length = seconds(text(renderer.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text)) || undefined;
+      if (type === "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return { kind: "episode", id: video, title, artist, art: art(thumbs(renderer)), seconds: length };
+      return { kind: "song", id: video, title, artist, album, albumId, artistId, art: art(thumbs(renderer)), seconds: length,
+        upload: !!(upload || type === UPLOAD) || undefined };
     }
-    const away = ours && elsewhere();
-    // YouTube Music's "still there?" pause, on a song Core wants playing: play on (Core is the one listening).
-    if (ours && !state.held && !away && element?.paused && stillThere()) player?.playVideo?.();
-    return { want: state.want, id: data.video_id ?? null, state: Number(player?.getPlayerState?.() ?? -2), time: Number(player?.getCurrentTime?.() ?? element?.currentTime ?? 0),
-      duration: Number(player?.getDuration?.() ?? element?.duration ?? 0) || 0, ended: state.ended, error: state.error,
-      paused: element ? element.paused : true, title: clip(data.title), author: clip(data.author), way: state.way,
-      elsewhere: away && (!element || element.paused), player: !!player, element: !!element };
+    return card({ title: columns[0], subtitle: columns[1], navigationEndpoint: renderer.navigationEndpoint ?? titleLink,
+      thumbnailRenderer: renderer.thumbnail, thumbnailOverlay: renderer.overlay }, upload);
   }
-  function pageControl({ action, value, token }) {
-    // A stop from an upload that no longer owns the page (one that replaced it plays on) changes nothing.
-    if (action === "stop" && token != null && Number(token) !== state.token) return false;
-    const player = movie();
-    const element = video();
-    if (action === "stop") { state.want = null; state.ended = false; state.way = null; keep(); }
-    if (action === "play") state.held = false;
-    if (action === "pause") state.held = true;
-    if (!player) return false;
-    if (action === "play") { if (element) element.muted = false; player.playVideo?.(); }
-    else if (action === "pause") player.pauseVideo?.();
-    else if (action === "seek") player.seekTo?.(Math.max(0, Number(value) || 0), true);
-    else if (action === "volume") player.setVolume?.(Math.round(Math.min(1, Math.max(0, Number(value) || 0)) * 100));
-    else if (action === "stop") { player.pauseVideo?.(); if (element) element.muted = true; }
-    return true;
+  const itemOf = (entry, upload) => entry?.musicResponsiveListItemRenderer ? row(entry.musicResponsiveListItemRenderer, upload)
+    : entry?.musicTwoRowItemRenderer ? card(entry.musicTwoRowItemRenderer, upload) : null;
+  /** The continuation token in a list (the older field, or the newer last entry). */
+  const tokenIn = (entries) => (Array.isArray(entries) ? entries : []).map((entry) => entry?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token).find(Boolean) ?? null;
+  const nextToken = (body) => body?.continuations?.[0]?.nextContinuationData?.continuation ?? tokenIn(body?.contents ?? body?.items);
+  /** The list in an answer (a first page: its biggest list shelf or grid; a continuation: what it added), and the
+   *  token for the page after it (null at the end). */
+  function listBody(answer) {
+    const more = answer?.continuationContents;
+    const continued = more?.musicShelfContinuation ?? more?.musicPlaylistShelfContinuation ?? more?.gridContinuation;
+    if (continued) return { entries: continued.contents ?? continued.items ?? [], token: nextToken(continued) };
+    const appended = (answer?.onResponseReceivedActions ?? []).flatMap((action) => action?.appendContinuationItemsAction?.continuationItems ?? []);
+    if (appended.length) return { entries: appended, token: tokenIn(appended) };
+    const bodies = [...collect(answer, "musicShelfRenderer"), ...collect(answer, "musicPlaylistShelfRenderer"), ...collect(answer, "gridRenderer")]
+      .map((body) => ({ entries: body.contents ?? body.items ?? [], token: nextToken(body) }));
+    return bodies.sort((a, b) => b.entries.length - a.entries.length)[0] ?? { entries: [], token: null };
+  }
+  /** The page after `token`: asked the way YouTube Music asks now, then the older way (token in the address). */
+  async function after(token) {
+    let first = null;
+    try {
+      const body = listBody(await api("/browse", { continuation: token }));
+      if (body.entries.length || body.token) return body;
+    } catch (error) { first = error; }
+    try {
+      return listBody(await api("/browse?ctoken=" + encodeURIComponent(token) + "&continuation=" + encodeURIComponent(token) + "&type=next", {}));
+    } catch (error) { throw first ?? error; }
+  }
+  const items = (entries, upload) => entries.map((entry) => itemOf(entry, upload)).filter(Boolean);
+  /** One page of one Library list (`list`: uploads, songs, albums, artists, playlists, uploadAlbums, uploadArtists);
+   *  `continuation` from the page before. Core's library store asks page after page until `next` is null. */
+  async function libraryPage({ list, continuation }) {
+    const browseId = LIBRARY[list];
+    if (!browseId) return null;
+    if (!signedIn()) return { signedIn: false, items: [], next: null };
+    const upload = list.startsWith("upload");
+    const body = continuation ? await after(String(continuation).slice(0, 2000)) : listBody(await api("/browse", { browseId }));
+    return { signedIn: true, items: items(body.entries, upload), next: body.token ? clip(body.token, 2000) : null };
+  }
+  /** An album's, artist's or playlist's page: its header, every track (up to 40 pages) and an artist's shelves. */
+  async function collection({ browseId }) {
+    const id = String(browseId ?? "");
+    if (!/^[0-9A-Za-z_-]{2,200}$/.test(id)) return null;
+    const upload = PRIVATE_RELEASE.test(id) || PRIVATE_ARTIST.test(id);
+    const kind = id.startsWith("MPRE") || PRIVATE_RELEASE.test(id) || /^(VL)?OLAK5uy/.test(id) ? "album"
+      : id.startsWith("UC") || PRIVATE_ARTIST.test(id) ? "artist" : "playlist";
+    const answer = await api("/browse", { browseId: kind === "playlist" && !id.startsWith("VL") ? "VL" + id : id });
+    const header = collect(answer, "musicResponsiveHeaderRenderer")[0] ?? collect(answer, "musicDetailHeaderRenderer")[0]
+      ?? collect(answer, "musicImmersiveHeaderRenderer")[0] ?? collect(answer, "musicVisualHeaderRenderer")[0] ?? collect(answer, "musicHeaderRenderer")[0];
+    const subtitle = clip(text(header?.subtitle), 120) || null;
+    const second = clip(text(header?.secondSubtitle), 120) || null;
+    const strap = header?.straplineTextOne?.runs ?? header?.subtitle?.runs ?? [];
+    const by = strap.filter((run) => linkOf(run)?.kind === "artist");
+    const artist = clip(by.map((run) => run.text).join(", ") || text(header?.straplineTextOne)) || null;
+    const description = clip(text(collect(answer, "musicDescriptionShelfRenderer")[0]?.description) || text(header?.description), 1600) || null;
+    const body = listBody(answer);
+    const tracks = items(body.entries, upload).filter((item) => item.kind === "song" || item.kind === "episode");
+    let token = body.token;
+    for (let page = 0; token && page < 40; page++) {
+      try { const next = await after(token); tracks.push(...items(next.entries, upload).filter((item) => item.kind === "song" || item.kind === "episode")); token = next.token; }
+      catch { break; }
+    }
+    const shelves = collect(answer, "musicCarouselShelfRenderer").map((carousel) => {
+      const title = clip(text(carousel.header?.musicCarouselShelfBasicHeaderRenderer?.title), 80);
+      const list = items(carousel.contents ?? [], upload);
+      return title && list.length ? { title, layout: list.every((item) => item.kind === "song") ? "list" : "tiles", items: list.slice(0, 40) } : null;
+    }).filter(Boolean);
+    const total = Number((/([\d,.]+)\s/.exec(second ?? "")?.[1] ?? "").replace(/[,.]/g, "")) || undefined;
+    return { kind, upload, subtitle, description, year: /\b(19|20)\d{2}\b/.exec(subtitle ?? "")?.[0] ?? null, total: total && total >= tracks.length ? total : tracks.length,
+      header: { kind, id, browseId: id, title: clip(text(header?.title)) || "", artist, art: art(thumbs(header)), upload: upload || undefined },
+      tracks: tracks.slice(0, 1000), shelves: shelves.slice(0, 12) };
+  }
+  /** Search: the top result and everything YouTube Music lists (songs, albums, artists, playlists, podcasts). */
+  async function search({ query }) {
+    const words = clip(query, 160);
+    if (!words) return { top: null, items: [] };
+    const answer = await api("/search", { query: words });
+    const top = collect(answer, "musicCardShelfRenderer")[0];
+    const topItem = top ? card({ title: top.title, subtitle: top.subtitle, navigationEndpoint: top.title?.runs?.[0]?.navigationEndpoint ?? top.onTap,
+      thumbnail: top.thumbnail, thumbnailOverlay: top.thumbnailOverlay }) : null;
+    const found = [], seen = new Set();
+    for (const body of [top, ...collect(answer, "musicShelfRenderer")]) {
+      for (const item of items(body?.contents ?? [])) {
+        const key = item.kind + ":" + item.id;
+        if (!seen.has(key)) { seen.add(key); found.push(item); }
+      }
+    }
+    return { top: topItem, items: found.slice(0, 120) };
   }
 
-  const calls = { player, next, speedDial, home, explore, podcasts, show, info, lyrics, rate, save, pageLoad, pageState, pageControl,
+  // 2.4.0: playing moved to YouTube Music's own player (ytm_player.js); the page's /player answer and the 2.3.0 upload
+  // driver (pageLoad, pageState, pageControl) are gone.
+  const calls = { next, speedDial, home, explore, podcasts, show, info, lyrics, rate, save,
+    libraryPage, collection, search,
     ready: () => ({ ready: !!app() && !!window.ytcfg, signedIn: signedIn() }) };
   window.__coreYtm = {
-    v: 5,
+    v: 7,
     jobs: {},
     call(name, args) { const run = calls[name]; if (!run) throw new Error("unknown"); return run(args ?? {}); },
     start(job, name, args) {

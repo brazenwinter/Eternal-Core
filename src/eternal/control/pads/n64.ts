@@ -5,8 +5,11 @@ import type { Pad } from "./types";
 import { pad8bitdo64 } from "./art/8bitdo-64";
 
 export const pad: Pad = {
-  kind: "n64", label: "8BitDo N64", back: true, analog: false, rumble: true, sticks: ["ls", "rs"],
-  names: [["ls", "Stick"], ["rs", "C buttons"], ...dpad, ["a", "A"], ["b", "B"], ["lt", "Z"], ["lb", "L"], ["rb", "R"], ["menu", "Start"], ["home", "Home"]],
+  // Core 3.0.0: its own names (a Z behind each shoulder, the stick press, star, − and the 8BitDo mark), the C buttons read as
+  // the right stick, and no promise of rumble on a PC (8BitDo lists it only for the Switch and the Analogue 3D).
+  kind: "n64", label: "8BitDo N64", back: true, analog: false, rumble: false, sticks: ["ls", "rs"],
+  names: [["ls", "Stick"], ["rs", "C buttons"], ...dpad, ["a", "A"], ["b", "B"], ["lt", "Left Z"], ["rt", "Right Z"], ["lb", "L"], ["rb", "R"], ["l3", "Stick press"],
+    ["menu", "Start"], ["view", "−"], ["capture", "Star"], ["home", "8BitDo"]],
   body: { front: "M90 90 Q320 60 550 90 Q610 110 600 190 Q590 240 540 240 L420 240 Q380 330 320 330 Q260 330 220 240 L100 240 Q50 240 40 190 Q30 110 90 90Z",
     back: "M90 90 Q320 60 550 90 Q610 110 600 190 Q590 240 540 240 L420 240 Q380 330 320 330 Q260 330 220 240 L100 240 Q50 240 40 190 Q30 110 90 90Z" },
   parts: [...TOP("L", "R"), DPAD_PART(130, 160), STICK("ls", 320, 250),

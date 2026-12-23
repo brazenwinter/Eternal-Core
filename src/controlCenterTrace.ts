@@ -1,4 +1,5 @@
 import { api, isTauri } from "./api";
+import { traceMove } from "./eternal/look/motionTrace"; // Core 3.0.0 (M4): the [motion] line for the opening
 
 /** Request 145: Andrea sees the Control Center open and close in jerks on his TV with the pad, while the
  *  same animation is smooth in an isolated copy. Each opening and closing writes one line to the log with
@@ -21,6 +22,7 @@ export function traceControlCenterFrames(view: Window, phase: "open" | "close", 
   const request = phase === "open" ? requested : undefined;
   const preparation = phase === "open" ? steps.join(",") : "";
   if (phase === "open") { requested = undefined; steps.length = 0; }
+  if (phase === "open") traceMove("controlCenter", { view, pressedAgoMs: request ? Date.now() - request.at : undefined }); // Core 3.0.0
   const started = Date.now();
   const gaps: number[] = [];
   let last = 0;

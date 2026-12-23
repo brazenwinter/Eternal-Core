@@ -3,13 +3,18 @@
 // now, B keeps watching (the card stays away for this episode, and the player's own A still offers Next episode at the
 // end). The countdown holds while the episode is paused. Both of Aster's players draw it (CinemaPlayer.tsx and
 // MpvPlayback.tsx, one line each); StreamingTab decides which source plays (nextUp.ts).
+// 2.4.0 (2.3.0 tour, "Autoplay playing a tiny bit too soon"): 2.3.0 counted 10 s down from 30 s before the end, so the
+// last ~20 s were lost. The countdown now ends at the file's real end ("Plays when this one ends"), early only when the
+// file marks its credits (`credits`, from mpv's chapters), 10 s after they begin; on the player's own clock
+// (nextUpRules.ts), so a pause holds it.
 import { useEffect, useRef, useState } from "react";
+import { api } from "../../api";
 import { Glyph } from "../../components/Glyph";
 import { useHints, type Hint } from "../../components/Hints";
 import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { useReducedMotionSetting } from "../shell/marks";
-import { CARD_LEAD_SECONDS, COUNTDOWN_SECONDS } from "./nextUp";
+import { COUNTDOWN_SECONDS, nextUpPlan } from "./nextUpRules";
 import "./next-episode.css";
 
 export type UpNext = {
@@ -26,42 +31,37 @@ export type UpNext = {
 /** Above the player and its options panel. */
 const cardPriority = Layer.page + 3;
 
-export function NextEpisodeCard({ upNext, elapsed, duration, ended, playing, blocked }: {
+export function NextEpisodeCard({ upNext, elapsed, duration, ended, playing, blocked, credits }: {
   upNext: UpNext | undefined; elapsed: number; duration: number; ended: boolean; playing: boolean; blocked?: boolean;
+  /** 2.4.0: where the file's marked credits begin (seconds), when it marks them. */
+  credits?: number;
 }) {
   const [dismissed, setDismissed] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [left, setLeft] = useState(COUNTDOWN_SECONDS);
   const reduced = useReducedMotionSetting();
-  const near = duration > CARD_LEAD_SECONDS * 4 && elapsed >= duration - CARD_LEAD_SECONDS;
-  const shown = !!upNext?.auto && !dismissed && (ended || near);
+  const plan = nextUpPlan({ elapsed, duration, ended, credits });
+  const shown = !!upNext?.auto && !dismissed && plan.shown;
   const prepared = useRef(false);
   const upNextRef = useRef(upNext);
   upNextRef.current = upNext;
 
-  // Seeking back out of the last stretch puts the card away and starts its count again next time.
-  useEffect(() => { if (!shown && !starting) setLeft(COUNTDOWN_SECONDS); }, [shown, starting]);
   useEffect(() => {
     if (!shown || prepared.current) return;
     prepared.current = true;
     upNextRef.current?.prepare();
   }, [shown]);
   const counting = shown && !starting && !blocked && (playing || ended);
-  useEffect(() => {
-    if (!counting) return;
-    const timer = window.setInterval(() => setLeft((value) => Math.max(0, value - 1)), 1000);
-    return () => window.clearInterval(timer);
-  }, [counting]);
-  const start = () => {
+  const start = (why: string) => {
     if (starting) return;
     setStarting(true);
+    void api.log("info", `[core:stremio] next episode: ${why} at ${Math.round(elapsed)} of ${Math.round(duration)} s${credits !== undefined ? `, credits at ${Math.round(credits)} s` : ""}`);
     upNextRef.current?.play();
   };
-  useEffect(() => { if (shown && left === 0 && !starting) start(); }, [shown, left, starting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (shown && plan.play && !starting && !blocked) start(plan.early && !ended ? "credits" : "end of file"); }, [shown, plan.play, starting, blocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useInput((action, repeat) => {
     if (repeat) return "silent";
-    if (action === "a") return start();
+    if (action === "a") return start("A");
     if (action === "b" && !starting) { setDismissed(true); return; }
     return false;
   }, cardPriority, shown && !blocked);
@@ -69,13 +69,14 @@ export function NextEpisodeCard({ upNext, elapsed, duration, ended, playing, blo
   useHints(hints, cardPriority, shown && !blocked);
 
   if (!shown || !upNext) return null;
-  const progress = (COUNTDOWN_SECONDS - left) / COUNTDOWN_SECONDS;
+  const left = Math.ceil(plan.left);
+  const line = starting ? t("Finding a way to watch it…") : !counting && !plan.play ? t("Waiting while paused")
+    : plan.early || left <= COUNTDOWN_SECONDS ? t("Playing in {n} s", { n: left }) : t("Plays when this one ends");
   return <aside className={`core-next-episode${reduced ? " is-still" : ""}`} role="status" aria-live="polite">
     <span className="core-next-episode-label">{t("Next episode")}</span>
     <strong className="core-next-episode-title">{upNext.code ? <span>{upNext.code}</span> : null}{upNext.title}</strong>
-    <span className="core-next-episode-line">{starting ? t("Finding a way to watch it…")
-      : counting || left === 0 ? t("Playing in {n} s", { n: left }) : t("Waiting while paused")}</span>
-    <span className="core-next-episode-bar" aria-hidden="true"><span style={{ transform: `scaleX(${starting ? 1 : progress})` }} /></span>
+    <span className="core-next-episode-line">{line}</span>
+    <span className="core-next-episode-bar" aria-hidden="true"><span style={{ transform: `scaleX(${starting ? 1 : plan.fill})` }} /></span>
     {!starting && <span className="core-next-episode-actions">
       <span className="core-next-episode-action is-primary"><Glyph b="a" />{t("Play now")}</span>
       <span className="core-next-episode-action"><Glyph b="b" />{t("Keep watching")}</span>

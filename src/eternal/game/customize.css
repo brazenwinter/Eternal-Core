@@ -56,3 +56,49 @@
 .core-cz-preview-chip { position: absolute; left: .75rem; top: .75rem; display: inline-flex; align-items: center; height: 1.75rem; padding: 0 .625rem; border-radius: .5rem;
   background: rgb(0 0 0 / .6); font-size: .8125rem; font-weight: 600; }
 .core-cz-preview.is-off .core-cz-preview-art, .core-cz-preview.is-off .core-cz-preview-logo, .core-cz-preview.is-off .core-cz-preview-line { opacity: .15; }
+/* 2.4.0 (2.3.0 tour, "Pages you left blank"): one live preview across the top: the tile, the Home hero, the launch curtain
+   (16:9) and the theme music, the frame the focused tile changes lit in the accent. Replaces 2.3.0's curtain-only preview. */
+.core-cz-strip { position: relative; display: grid; grid-template-columns: 8rem minmax(0, 21.25rem) minmax(0, 21.25rem) minmax(0, 1fr); gap: 1.25rem;
+  align-items: end; max-width: 106.75rem; margin: 0 0 2.25rem; }
+.core-cz-frame { margin: 0; min-width: 0; }
+.core-cz-frame figcaption { margin-top: .5rem; font-size: .75rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: rgb(244 244 241 / .5); }
+.core-cz-frame.is-lit figcaption { color: color-mix(in srgb, var(--accent, #E0314A) 45%, #fff); }
+.core-cz-frame-box { position: relative; display: block; height: 12rem; border-radius: .875rem; overflow: hidden; background: #0b0b0c;
+  box-shadow: inset 0 0 0 1px rgb(244 244 241 / .08); transition: box-shadow var(--core-dur-2) var(--core-ease-out); }
+.core-cz-frame.is-lit .core-cz-frame-box { box-shadow: 0 0 0 2px var(--accent, #E0314A), 0 0 1.25rem var(--ui-accent-glow, transparent); }
+.core-cz-frame.is-hero .core-cz-frame-box, .core-cz-frame.is-curtain .core-cz-frame-box { aspect-ratio: 16 / 9; height: auto; }
+.core-cz-frame.is-tile .core-cz-frame-box { width: 8rem; }
+.core-cz-frame-img, .core-cz-frame-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-cz-frame-img.is-dim img { opacity: .55; }
+.core-cz-frame-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(0 0 0 / .7) 0%, transparent 60%); }
+.core-cz-frame-logo { position: absolute; left: 6%; top: 18%; width: 46%; height: 34%; }
+.core-cz-frame-logo img { width: 100%; height: 100%; object-fit: contain; object-position: left center; }
+.core-cz-frame-logo.is-curtain { left: 20%; width: 60%; top: 22%; }
+.core-cz-frame-logo.is-curtain img { object-position: center; }
+.core-cz-frame-name { position: absolute; left: 6%; top: 30%; right: 30%; font-size: 1.25rem; line-height: 1.15; }
+.core-cz-frame-line { position: absolute; left: 50%; top: 74%; width: 7.5rem; height: 2px; translate: -50% 0; border-radius: 999px; background: rgb(255 255 255 / .14); }
+.core-cz-frame-line b { display: block; width: 46%; height: 3px; border-radius: 999px; background: var(--accent, #E0314A); }
+.core-cz-frame-chip { position: absolute; left: .625rem; top: .625rem; padding: .25rem .5rem; border-radius: .5rem; background: rgb(0 0 0 / .6); font-size: .75rem; font-weight: 650; }
+.core-cz-frame.is-off .core-cz-frame-img, .core-cz-frame.is-off .core-cz-frame-logo, .core-cz-frame.is-off .core-cz-frame-line { opacity: .15; }
+.core-cz-frame-music { display: grid; align-content: center; gap: .375rem; padding: 0 1.25rem; background: #131315; }
+.core-cz-frame-music b { font-size: 1.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-cz-frame-music > span:not(.core-cz-eq) { font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-cz-frame-hint { font-size: .8125rem !important; }
+.core-cz-eq { display: flex; align-items: end; gap: 3px; height: 1.25rem; }
+.core-cz-eq i { width: 4px; height: 100%; transform: scaleY(.35); transform-origin: 50% 100%; border-radius: 2px; background: color-mix(in srgb, var(--accent, #E0314A) 60%, #fff); }
+.core-cz-frame.is-playing .core-cz-eq i { animation: core-cz-eq .9s ease-in-out infinite alternate; }
+.core-cz-frame.is-playing .core-cz-eq i:nth-child(2) { animation-delay: -.3s; }
+.core-cz-frame.is-playing .core-cz-eq i:nth-child(3) { animation-delay: -.6s; }
+@keyframes core-cz-eq { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .core-cz-frame.is-playing .core-cz-eq i { animation: none; transform: scaleY(.8); } }
+.core-cz-undo { position: absolute; right: 0; top: -1.75rem; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .55); }
+
+/* 2.5.0 (Vonn's 2.4.0 tour, "examples are one order then settings are different"): one order everywhere, Artwork, Launch
+   curtain, Theme music, and each column carries its own preview at its top: the tile and Home over Artwork, the curtain
+   over Launch curtain, the music over Theme music. Every frame is 12 rem tall so the three columns' tops line up. */
+.core-cz-col > .core-cz-strip { display: flex; align-items: flex-end; gap: 1rem; max-width: none; margin: 0 0 1.25rem; }
+.core-cz-col > .core-cz-strip .core-cz-frame-box { height: 12rem; }
+.core-cz-col > .core-cz-strip :is(.core-cz-frame.is-hero, .core-cz-frame.is-curtain) .core-cz-frame-box { height: 12rem; width: auto; aspect-ratio: 16 / 9; }
+.core-cz-col > .core-cz-strip .core-cz-frame.is-music { flex: 1; }
+.core-cz-col > .core-cz-strip .core-cz-frame.is-tile { flex: none; }
+.core-cz-intro .core-cz-undo { position: static; margin-left: 1rem; }

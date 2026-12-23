@@ -901,7 +901,9 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     }
     if (!login && !menu && (action === shoulder[0] || action === shoulder[1])) {
       const at = SECTIONS.findIndex((entry) => entry.id === section);
-      changeSection(SECTIONS[(at + (action === shoulder[0] ? -1 : 1) + SECTIONS.length) % SECTIONS.length].id);
+      const next = at + (action === shoulder[0] ? -1 : 1);
+      if (coreMarksOn() && (next < 0 || next >= SECTIONS.length)) return "edge"; // Core 3.0.0: L1/R1 stop at the ends, as on every other page
+      changeSection(SECTIONS[(next + SECTIONS.length) % SECTIONS.length].id);
       return;
     }
     if ((action === "menu" && !coreMarksOn() || action === "x" && coreMarksOn()) && !menu) { // Core 2.3.0: X is the focused item's Options

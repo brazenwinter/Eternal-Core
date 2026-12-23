@@ -76,6 +76,9 @@ pub fn ready() -> bool { FILE.get().is_some() }
 
 pub fn write(level: &str, msg: &str) {
     let Some(path) = FILE.get() else { return };
+    // Core 2.5.0: a Steam account number never reaches the log (eternal/steam_remote.rs).
+    let scrubbed = crate::eternal::steam_remote::hide_steam_ids(msg);
+    let msg: &str = &scrubbed;
     let _guard = LOCK.lock();
     let ts = crate::model::now();
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {

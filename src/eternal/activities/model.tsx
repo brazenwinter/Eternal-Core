@@ -2,7 +2,7 @@
 // (hold R3, ActivitiesPage.tsx), Core 2.0.0 (board T15Activities): downloads and updates sit in Now until they finish,
 // notices fall into Today and Earlier, newest first. Moved here from CoreActivities.tsx (1.3.0 to 1.4.0), unchanged in
 // what each row does: A opens the game or app, Y updates, X clears a notice (or cancels a download), hold X clears all.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useActivityRows, type ActivityRow } from "../../activityRows";
 import { openAsterUpdates } from "../../asterUpdate";
 import { ActivityArt, ActivityTitle, LAUNCHER_HINT } from "../../components/Activities";
@@ -10,6 +10,7 @@ import { AsterIcon } from "../../components/AsterIcon";
 import { AsterProgress } from "../../components/AsterProgress";
 import { SourceIcon } from "../../components/Glyph";
 import { NoticeIcon } from "../../components/NotificationHistory";
+import { Img } from "../../components/Img";
 import { errorText, language, t } from "../../i18n";
 import { clearNotificationHistory, noticeCategoryText, noticeText, removeNotification, useNotifications, type Notice } from "../../notifications";
 import { sound } from "../../sound";
@@ -19,8 +20,13 @@ import { SOURCE_NAME, speedText, timeLeft } from "../../util";
 import { coreSteamRowPress } from "../devices/steamInstall";
 import { steamPhase, steamRowPress } from "../devices/steamPhase";
 import { agoText, collapseNotices, coreKeptNotice } from "../shell/notices";
+import { downloadLines, installPhase } from "./downloadRules";
+import { updateArtSources } from "./updateArt"; // 3.0.0 (review L6)
+import { dayKey, dayLabel, rowWhen, type ClockFormat } from "./timeRules";
 import { runCoreNotice } from "../storefront/afterBuy";
+import { runProblemAction } from "../notices/problem"; // Core 3.0.0: A on a problem notice runs its fix
 import { openHealthPage } from "../system/health";
+import { asNumber, asNumberRecord, readChoice, writeChoice } from "../system/pageChoices"; // Core 2.4.0
 
 export const NOTICE_LIMIT = 40;
 /** Notices that stand for an update (Core's own, the Steam client, the Radeon driver): holding X keeps them. */
@@ -38,13 +44,13 @@ export type Group = "now" | "today" | "earlier";
 export type Filter = "all" | "downloads" | "updates" | "notices";
 
 // When each update was first seen: the list orders updates and notices by time, and Aster keeps none for updates.
-const SEEN_KEY = "core.activityUpdatesSeen";
-const SEEN_NOTICES_KEY = "core.activityNoticesSeen";
+// Core 2.4.0: both marks live in the settings file (system/pageChoices.ts), so a wiped page storage doesn't make
+// everything look new.
 function readSeen(): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {}; } catch { return {}; }
+  return readChoice("activityUpdatesSeen", asNumberRecord) ?? {};
 }
-let updatesSeen = readSeen();
 function updateSeenAt(updates: StoreUpdate[]) {
+  const updatesSeen = readSeen();
   const now = Date.now();
   let changed = false;
   const next: Record<string, number> = {};
@@ -53,17 +59,18 @@ function updateSeenAt(updates: StoreUpdate[]) {
     if (!updatesSeen[update.id]) changed = true;
   }
   if (changed || Object.keys(updatesSeen).length !== updates.length) {
-    updatesSeen = next;
-    try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)); } catch { /* the session keeps them */ }
+    writeChoice("activityUpdatesSeen", next);
+    return next;
   }
   return updatesSeen;
 }
 /** Notices up to this time have been seen (the first time, everything already there counts). */
 export function noticesSeenUntil() {
-  return Number(localStorage.getItem(SEEN_NOTICES_KEY)) || (useNotifications.getState().history[0]?.at ?? 0);
+  return readChoice("activityNoticesSeen", asNumber) || (useNotifications.getState().history[0]?.at ?? 0);
 }
 export function markNoticesSeen(at: number) {
-  try { localStorage.setItem(SEEN_NOTICES_KEY, String(at)); } catch { /* the session keeps it */ }
+  if (readChoice("activityNoticesSeen", asNumber) === at) return;
+  writeChoice("activityNoticesSeen", at);
 }
 
 /** Important enough for the clock to pulse: a failed install or download, and Core's own update. */
@@ -74,6 +81,26 @@ const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); retur
 export function groupOf(entry: Entry): Group {
   if (entry.kind === "activity" || entry.kind === "update") return "now";
   return entry.at >= startOfToday() ? "today" : "earlier";
+}
+/** 2.4.0 (T23Activities): the heading a row sits under: Now, Today, Yesterday, then the day ("Sun, Dec 20"). */
+export function headingOf(entry: Entry, now = Date.now()): string {
+  return entry.kind === "activity" || entry.kind === "update" ? "now" : dayKey(entry.at, now);
+}
+export function headingText(key: string, now = Date.now()): string {
+  return key === "now" ? t("Now") : key === "today" || key === "yesterday" ? t(dayLabel(key, now)) : dayLabel(key, now, language());
+}
+
+/** His clock (Settings › General › Time format), and a minute tick so "1 min ago" stays true. */
+export function useRowClock(): { format: ClockFormat; now: number } {
+  const format = useStore((state) => state.settings?.aster?.timeFormat);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
+  return { format, now };
+}
+/** "3:00 AM", or for the focused row of today "3:00 AM · 1 min ago". */
+function RowWhen({ at, focused }: { at: number; focused?: boolean }) {
+  const { format, now } = useRowClock();
+  return <span className="core-activity-when">{rowWhen(at, now, { format, focused, ago: (when) => agoText(when, now), locale: language() })}</span>;
 }
 export function filterOf(entry: Entry): Exclude<Filter, "all"> {
   if (entry.kind === "activity") return "downloads";
@@ -92,7 +119,7 @@ function transferLine(row: ActivityRow, update: boolean): string | undefined {
 
 /** The Steam row Core started that waits on a press of its own (Start now, Retry, 2.2.0: Open Steam, 2.3.0: Sign in), or
  *  undefined. */
-export function steamRowAction(row: ActivityRow | undefined): "start" | "retry" | "open" | "sign_in" | undefined {
+export function steamRowAction(row: ActivityRow | undefined): ReturnType<typeof steamRowPress> {
   return row?.kind === "install" && row.gameId ? steamRowPress(row.gameId) : undefined;
 }
 
@@ -103,42 +130,49 @@ export function pressSteamRow(row: ActivityRow): boolean {
   return coreSteamRowPress(game ?? { id: row.gameId, name: row.title });
 }
 
-export function PinnedRow({ row }: { row: ActivityRow }) {
+export function PinnedRow({ row, focused }: { row: ActivityRow; focused?: boolean }) {
   const update = useStore((state) => !!(row.gameId && state.installs[row.gameId]?.update));
   const line = transferLine(row, update);
   const coreSteam = row.kind === "install" && !!row.gameId && !!steamPhase(row.gameId);
+  // 2.5.0 (T24Activities): every byte down, not installed yet: the bar breathes and the line says what it waits for.
+  const phase = installPhase(row);
+  const phaseLine = phase ? phase.waiting ?? t("Installing") : null;
   return <>
     <ActivityArt item={row} />
     <span className="activity-row-information">
-      <span className="activity-row-heading"><ActivityTitle title={row.title} />
+      <span className="activity-row-heading"><ActivityTitle title={row.title} still={!focused} />
         <span className="activity-speed core-activity-pinned">
           {row.progress ? `${Math.round(100 * row.progress.done / Math.max(1, row.progress.total))}%`
             : row.speed ? speedText(row.speed) : row.state === "queued" && !coreSteam ? t("Next") : null}
         </span>
       </span>
       {row.download ? <span className="activity-row-heading activity-row-detail">
-        <ActivityTitle title={row.download.title} />
+        <ActivityTitle title={row.download.title} still={!focused} />
         {!!row.download.speed && <span className="activity-speed">{speedText(row.download.speed)}</span>}
-      </span> : <span className="activity-row-detail">{line ?? <>{row.secondary ?? t(stateLabels[row.state])}{row.speed ? ` · ${speedText(row.speed)}` : ""}</>}</span>}
+      </span> : <span className="activity-row-detail">{phaseLine ?? line ?? <>{row.secondary ?? t(stateLabels[row.state])}{row.speed ? ` · ${speedText(row.speed)}` : ""}</>}</span>}
       {row.state === "queued" && !row.progress
         ? <span className="activity-no-progress" aria-hidden="true" />
-        : <AsterProgress label={row.title} value={row.progress?.done} total={row.progress?.total} />}
+        : <span className="core-activity-bar" data-installing={phase ? "" : undefined}>
+          <AsterProgress label={row.title} value={row.progress?.done} total={row.progress?.total} />
+        </span>}
     </span>
   </>;
 }
 
-export function UpdateRow({ game, twoLine }: { game: StoreUpdate; twoLine?: boolean }) {
+export function UpdateRow({ game, twoLine, focused }: { game: StoreUpdate; twoLine?: boolean; focused?: boolean }) {
   const storeIcon = <SourceIcon source={game.source} />;
   const when = game.scheduledAt ? ` · ${t("Steam scheduled it for {date}", { date: new Intl.DateTimeFormat(language(),
     { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(game.scheduledAt * 1000) })}` : "";
   const hint = !game.actionable && LAUNCHER_HINT[game.source] ? ` · ${t(LAUNCHER_HINT[game.source]!)}` : "";
+  // 3.0.0 (review L6): real art through Core's loader (local covers too), the store's icon as the fallback; never a blank square.
+  const art = updateArtSources(game, gameById(game.id));
   return <>
-    <span className="activity-art" aria-hidden="true">{game.coverUrl
-      ? <img className="activity-art-image" src={game.coverUrl} alt="" /> : storeIcon}
+    <span className="activity-art" aria-hidden="true">{art.length
+      ? <Img className="activity-art-image" srcs={art} fallback={storeIcon} edge={160} cacheLocalCover decodeBeforeReveal /> : storeIcon}
     </span>
-    <span className="activity-row-information">
+    <span className="activity-row-information core-update-info">
       {!twoLine && <span className="core-activity-kind">{t("Update ready")} · {SOURCE_NAME[game.source]}</span>}
-      <ActivityTitle title={game.title} />
+      <ActivityTitle title={game.title} still={!focused} />
       {twoLine ? <span className="activity-row-detail">{t("Update ready")} · {SOURCE_NAME[game.source]}{when + hint}</span>
         : (when || hint) && <span className="activity-row-detail">{(when + hint).replace(/^ · /, "")}</span>}
     </span>
@@ -146,26 +180,36 @@ export function UpdateRow({ game, twoLine }: { game: StoreUpdate; twoLine?: bool
   </>;
 }
 
-export function NoticeRow({ notice, count, fresh, twoLine }: { notice: Notice; count: number; fresh: boolean; twoLine?: boolean }) {
-  const detail = notice.media?.detail && notice.media.detail !== noticeText(notice) ? notice.media.detail : noticeCategoryText(notice);
+export function NoticeRow({ notice, count, fresh, twoLine, focused, now }: { notice: Notice; count: number; fresh: boolean; twoLine?: boolean; focused?: boolean;
+  /** 2.5.0: the notice dropping under the clock says "Now" instead of its time (NoticeDrop.tsx). */
+  now?: boolean }) {
+  // 2.4.0 (T23Activities): a download notice names the game, with its cover, over one plain line.
+  const download = downloadLines(notice, (id) => gameById(id)?.name);
+  const game = download && notice.media?.gameId ? gameById(notice.media.gameId) : undefined;
+  const title = download?.title ?? noticeText(notice);
+  const detail = download?.detail ?? (notice.media?.detail && notice.media.detail !== noticeText(notice) ? notice.media.detail : noticeCategoryText(notice));
+  const art = game ? [...(game.art.squareCover ?? []), ...game.art.cover] : [];
+  const icon = art.length
+    ? <span className="activity-art" aria-hidden="true"><Img className="activity-art-image" srcs={art} fallback={<NoticeIcon notice={notice} />} edge={160} cacheLocalCover decodeBeforeReveal /></span>
+    : <span className="activity-art core-activity-notice-art" aria-hidden="true"><NoticeIcon notice={notice} /></span>;
   // 2.1.0, the drop-down under the clock (T20Activities): the title over one line of detail, the time at the right; the
   // row's own tint and crimson edge say it's new.
   if (twoLine) return <>
-    <span className="activity-art core-activity-notice-art" aria-hidden="true"><NoticeIcon notice={notice} /></span>
+    {icon}
     <span className="activity-row-information">
-      <ActivityTitle title={noticeText(notice)} />
+      <ActivityTitle title={title} still={!focused} />
       <span className="activity-row-detail">{detail}{count > 1 ? ` · ${t("{n} times", { n: count })}` : ""}</span>
     </span>
-    <span className="core-activity-when">{agoText(notice.at)}</span>
+    {now ? <span className="core-activity-when">{t("Now")}</span> : <RowWhen at={notice.at} focused={focused} />}
   </>;
   return <>
-    <span className="activity-art core-activity-notice-art" aria-hidden="true"><NoticeIcon notice={notice} /></span>
+    {icon}
     <span className="activity-row-information">
       <span className="core-activity-kind">{fresh && <span className="core-activity-new" role="img" aria-label={t("New")} />}{noticeCategoryText(notice)}</span>
-      <ActivityTitle title={noticeText(notice)} />
+      <ActivityTitle title={title} still={!focused} />
       <span className="activity-row-detail">{detail !== noticeCategoryText(notice) ? `${detail} · ` : ""}{count > 1 ? t("{n} times", { n: count }) : ""}</span>
     </span>
-    <span className="core-activity-when">{agoText(notice.at)}</span>
+    <RowWhen at={notice.at} focused={focused} />
   </>;
 }
 
@@ -177,8 +221,11 @@ export function Section({ children, aside }: { children: ReactNode; aside?: Reac
 export const GROUP_LABEL: Record<Group, string> = { now: "Now", today: "Today", earlier: "Earlier" };
 
 export function rowLabel(entry: Entry) {
-  return entry.kind === "activity" ? entry.row.title : entry.kind === "update"
-    ? entry.game.actionable ? t("Update {name}", { name: entry.game.title }) : entry.game.title : noticeText(entry.notice);
+  if (entry.kind === "notice") {
+    const download = downloadLines(entry.notice, (id) => gameById(id)?.name);
+    return download ? `${download.title}, ${download.detail}` : noticeText(entry.notice);
+  }
+  return entry.kind === "activity" ? entry.row.title : entry.game.actionable ? t("Update {name}", { name: entry.game.title }) : entry.game.title;
 }
 
 /** Everything in Activities, in order (Now, then Today, then Earlier), and what each button does on a row. */
@@ -220,7 +267,7 @@ export function useActivityModel(active: boolean, close: () => void) {
       return;
     }
     if (entry.kind === "notice") {
-      if (runCoreNotice(entry.notice)) return "silent" as const;
+      if (runCoreNotice(entry.notice) || runProblemAction(entry.notice)) return "silent" as const;
       if (entry.notice.media?.open === "aster-update") { close(); openAsterUpdates(); return; }
       if (entry.notice.media?.open === "core-health") { close(); openHealthPage(); return; }
       const game = entry.notice.media?.gameId ? gameById(entry.notice.media.gameId) : undefined;
@@ -233,8 +280,9 @@ export function useActivityModel(active: boolean, close: () => void) {
     if (entry.row.resume) { entry.row.resume(); return "silent" as const; }
     // 2.1.0: A on a Steam row Steam didn't answer tries again (Start now is Y). 2.2.0: A on "Steam needs you" opens Steam.
     // 2.3.0: A on a held row tries again; A on "Sign in to Steam in Settings" goes there.
+    // 2.4.0: A closes the game in the way of the quiet restart (his press), or checks why after 20 s without change.
     const steamPress = steamRowAction(entry.row);
-    if ((steamPress === "retry" || steamPress === "open" || steamPress === "sign_in") && pressSteamRow(entry.row)) {
+    if ((steamPress === "retry" || steamPress === "open" || steamPress === "sign_in" || steamPress === "clear" || steamPress === "check") && pressSteamRow(entry.row)) {
       if (steamPress === "sign_in") close();
       return "silent" as const;
     }
@@ -273,7 +321,8 @@ export function useActivityModel(active: boolean, close: () => void) {
 }
 
 /** The row's button content, whatever its kind. */
-export function EntryContent({ entry, seenUntil, twoLine }: { entry: Entry; seenUntil: number; twoLine?: boolean }) {
-  return entry.kind === "activity" ? <PinnedRow row={entry.row} /> : entry.kind === "update" ? <UpdateRow game={entry.game} twoLine={twoLine} />
-    : <NoticeRow notice={entry.notice} count={entry.count} fresh={entry.notice.at > seenUntil} twoLine={twoLine} />;
+/** 2.4.0: only the focused row's title scrolls (after a pause); the others end in an ellipsis. */
+export function EntryContent({ entry, seenUntil, twoLine, focused }: { entry: Entry; seenUntil: number; twoLine?: boolean; focused?: boolean }) {
+  return entry.kind === "activity" ? <PinnedRow row={entry.row} focused={focused} /> : entry.kind === "update" ? <UpdateRow game={entry.game} twoLine={twoLine} focused={focused} />
+    : <NoticeRow notice={entry.notice} count={entry.count} fresh={entry.notice.at > seenUntil} twoLine={twoLine} focused={focused} />;
 }

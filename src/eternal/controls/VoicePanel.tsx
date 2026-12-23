@@ -9,34 +9,91 @@
 // home answered ("Home is answering") or Core did ("Answering here", with the plain reason under the answer); home's
 // answers are spoken in home's own voice (../jarvis/voice.ts) and the panel stays while he speaks; dictation failures
 // show Windows' own reason; hold Y on an answer asks again.
+// Core 2.5.0 (the voice review, his "Add all eight", 22 Dec; board VoicePanel): the panel follows the ears part's phase
+// (`useVoice.phase`): "One moment, sir." with the thinking arc until the mic is truly open, then a soft tick and
+// "Listening" with live level bars from his voice and the mic's name. When it hears nothing it says why ("I hear silence
+// from this mic." with the ears part's plain detail), with A for another mic and X for Settings › Audio. Holding Y while
+// muted says so and never opens the mic. Words Core can do itself ("open Persona three", "pause", "next song", "volume
+// thirty") are done on the PC (../voice/commands.ts): opening a game waits 2 s (B cancels, A opens now) and closing one
+// always waits for A. Every line Core says is spoken in home's voice when home can be reached. The first hold of Y while
+// Core's own ears could be downloaded shows the one-time card (Download / Not now). The rules are ../voice/panelRules.ts.
+// Nothing here logs or keeps his words; commands done on the PC aren't added to Talk's memory.
 import { AnimatePresence, motion } from "motion/react";
 import { create } from "zustand";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { api, isTauri } from "../../api";
 import { Glyph } from "../../components/Glyph";
 import { t } from "../../i18n";
-import { coreHeldMs, Layer, useInput } from "../../input";
-import { openGameDetails, useStore } from "../../store";
+import { coreHeldMs, corePadState, Layer, useInput, type Action } from "../../input";
+import { openAsterSettings, type SettingsCategory } from "../../settingsRoute";
+import { cue } from "../../sound";
+import { gameById, gamesRunning, isGame, launch, launchFromDetails, openGameDetails, useStore } from "../../store";
 import type { Game } from "../../types";
+import { core } from "../coreApi";
 import { JarvisCore } from "../jarvis/marks";
 import { askJarvis, homeAnswers, rememberExchange } from "../jarvis/home";
 import { fallbackLine, freshLine, securityAsk, STILL_THINKING_LINES, STILL_THINKING_MS, type Answer } from "../jarvis/homeRules";
-import { speakHome, stopSpeaking, useJarvisSpeaking } from "../jarvis/voice";
-import { pressOrHold } from "./hold";
+import { speakHome, speakLine, stopSpeaking, useJarvisSpeaking } from "../jarvis/voice";
+import { player } from "../music/player";
+import { playerHasSomething } from "../music/playerEngine";
+import { closeGame, resumeGame, suspendedGames } from "../resume/api";
 import { jarvisAnswer } from "../search/jarvis";
 import { localGames } from "../search/sources";
 import { cancelListening, startListening, stopListening, useVoice } from "../search/voice";
+import { eternalSettings, setEternal } from "../settings";
 import { useReducedMotionSetting } from "../shell/marks";
+import { toggleMicMute, useMic } from "../system/mic";
+import { MicOffIcon } from "../system/micBadge";
+import { COMMAND_LABELS, matchCommand, OPEN_AFTER_MS, volumeAfter, type Command, type Library } from "../voice/commands";
+import { chooseMicDevice, downloadVoiceModel, micDevices, refreshVoiceModel, useVoiceModel } from "../voice/model";
+import { cardSizeLine, endChoice, levelBars, listeningHead, listeningLine, mutedHint, otherMic, otherMicLabel, shortMicName, shownPhase,
+  startChoice, type VoicePhase, type VoiceReason } from "../voice/panelRules";
+import { pressOrHold } from "./hold";
+import { meaningOf } from "./map";
+import { shortcutTable } from "./shortcuts";
 import "./voice-panel.css";
+import { CURVE, SEC, fillStyle } from "../look/motion";
 
-type Phase = "idle" | "listening" | "thinking" | "answer";
-/** from: who answered (home, Core itself, or a guard line); note: the plain line under an answer Core gave instead of home. */
-type Talk = { phase: Phase; words: string; answer: string; game?: Game; guard?: boolean; from?: Answer["from"] | "none"; note?: string | null };
-const useTalk = create<Talk>(() => ({ phase: "idle", words: "", answer: "" }));
+type Phase = "idle" | "listening" | "thinking" | "answer" | "command" | "muted" | "trouble" | "firstTime";
+/** Who holds the press: Y (default), View (Select-for-Jarvis, the controls part), or A after "Unmute and talk". */
+type Source = "y" | "view" | "a";
+type Pending = { kind: "open" | "resume"; id: string; name: string; app: boolean } | { kind: "close"; id: string; name: string };
+/** from: who answered (home, Core itself, a guard line, or "pc" for something Core did on the PC); note: the plain line under it. */
+type Talk = {
+  phase: Phase; words: string; answer: string; game?: Game; guard?: boolean; from?: Answer["from"] | "none" | "pc"; note?: string | null;
+  source: Source;
+  /** An older build without the ears part's phase: Windows said it listens. */
+  started: boolean;
+  pending?: Pending;
+  /** When it heard nothing: the mic it tried, and another one to use. */
+  mic?: string | null;
+  other?: { id: string; label: string } | null;
+  /** The one-time card: 0 Download, 1 Not now. */
+  focus?: 0 | 1;
+};
+// Core 3.0.0: exported for Jarvis over a game (control/gyro/jarvisHud.ts), which mirrors it in a small window over the game.
+export const useTalk = create<Talk>(() => ({ phase: "idle", words: "", answer: "", source: "y", started: false }));
+
+/** The ears part's new fields on useVoice (search/voice.ts); a build without them reads them as missing. */
+type VoiceExtras = { phase?: VoicePhase; level?: number; mic?: string | null; engine?: "core" | "windows" | null; reason?: VoiceReason; detail?: string | null };
+const extras = (state: object) => state as VoiceExtras;
 
 const ANSWER_MS = 9000;
 const NOTHING_MS = 3200;
+/** After the button is let go, the panel waits this long for the ears to finish, then stops by itself (never stuck). */
+const STOP_WATCHDOG_MS = 12_000;
+/** "Unmute and talk" with a tap of A: Core listens this long (a second A finishes sooner). */
+const A_WINDOW_MS = 6000;
 let hideTimer = 0;
 let releaseWatch = 0;
+let watchdog = 0;
+let pendingTimer = 0;
+let listenRun = 0;
+let answeredRun = 0;
+let unwatchVoice: (() => void) | undefined;
+let stopAsked = false;
+
+const log = (line: string, level: "info" | "warn" = "info") => { try { api.log(level, line); } catch { /* outside the app */ } };
 
 function hideLater(ms: number) {
   window.clearTimeout(hideTimer);
@@ -45,6 +102,36 @@ function hideLater(ms: number) {
 
 /** How long an answer stays: longer ones from home stay longer (9 to 20 seconds). */
 const shownFor = (text: string) => Math.min(20_000, Math.max(ANSWER_MS, 4000 + text.length * 55));
+
+/** Says one of Core's own lines in home's voice (text only when home can't be reached), then lets the panel go a little later. */
+function say(text: string, after = 2500) {
+  const run = listenRun;
+  void speakLine(text).then((said) => {
+    const phase = useTalk.getState().phase;
+    if (said && run === listenRun && phase !== "idle" && phase !== "listening" && phase !== "command") hideLater(after);
+  });
+}
+
+/** A soft tick when the mic is truly open: short and quiet, and only when Core's interface sounds are on. */
+const tick = cue((context, output) => {
+  const at = context.currentTime;
+  const tone = context.createOscillator();
+  const gain = context.createGain();
+  tone.type = "sine";
+  tone.frequency.setValueAtTime(1567.98, at);
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(0.03, at + 0.004);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.07);
+  tone.connect(gain).connect(output);
+  tone.start(at);
+  tone.stop(at + 0.08);
+  tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+});
+
+/** Whether a button is down now: the press Core tracks, or the pad's own last report. */
+function buttonDown(button: Action): boolean {
+  return coreHeldMs(button) > 0 || corePadState(button) === "down";
+}
 
 const THINKING = ["One moment, sir.", "Asking the house.", "Thinking it over.", "Let me check, sir."];
 let thinkingAt = 0;
@@ -63,16 +150,32 @@ function localReply(words: string): { text: string; game?: Game } {
   return { text, game };
 }
 
+/** What a voice can open: his games and apps (hidden ones left out), Quick Resume's suspended games and the running ones. */
+function voiceLibrary(): Library {
+  const state = useStore.getState();
+  return {
+    games: state.games.filter((game) => !game.hidden).map((game) => ({ id: game.id, name: game.name, installed: game.installed,
+      lastPlayed: game.lastPlayed ?? null, app: !isGame(game) })),
+    suspended: suspendedGames().map((game) => ({ id: game.id, title: game.title })),
+    running: gamesRunning(state).map((entry) => entry.id),
+  };
+}
+
 function answer(words: string) {
   const run = ++asked;
   stopSpeaking();
   window.clearTimeout(stillTimer);
+  // 2.5.0: what Core can do itself is done on the PC first (never sent home, never kept in Talk).
+  const command = matchCommand(words, voiceLibrary());
+  if (command) log(`[core:voice] command: ${COMMAND_LABELS[command.kind]} (matched on the PC)`);
+  if (command && command.kind !== "refused") { runCommand(command, words); return; }
   const local = localReply(words);
   const guard = securityAsk(words);
   if (!guard && !homeAnswers()) {
     useTalk.setState({ phase: "answer", words, answer: local.text, game: local.game, guard: false, from: "tv", note: null });
     rememberExchange(words, { text: local.text, from: "tv", why: "off" });
     hideLater(ANSWER_MS);
+    say(local.text, 4000);
     return;
   }
   window.clearTimeout(hideTimer);
@@ -97,75 +200,417 @@ function answer(words: string) {
       guard: reply.from === "guard", from: reply.from, note: note ? t(note) : null });
     rememberExchange(words, { ...reply, text });
     hideLater(reply.from === "home" ? shownFor(reply.text) : ANSWER_MS);
-    if (reply.from !== "home") return;
-    // Home's answer in home's voice: the panel stays while he speaks, then a few seconds more.
-    void speakHome(reply.text).then((said) => {
+    // Home's answer in home's voice, and since 2.5.0 Core's own answers too (the guard line, the TV's reply): the panel
+    // stays while he speaks, then a few seconds more.
+    void speakHome(text).then((said) => {
       if (said && run === asked && useTalk.getState().phase === "answer") hideLater(4000);
     });
   });
 }
 
-/** Starts listening; letting go of Y asks. 2.3.0: `held` says when the press is over for a press Core reads elsewhere
- *  (View + Y, the Wii Remote's 2, a shortcut over a game); by default Y on the pad. */
-export function startTalking(held: () => boolean = () => coreHeldMs("y") > 0) {
+// ——— Commands done on the PC (voice item 6) ———
+
+/** A short line from Core after something it did on the PC: on screen, spoken, then gone. */
+function done(words: string, line: string, note: string | null = t("Done on this PC")) {
+  useTalk.setState({ phase: "answer", words, answer: line, game: undefined, guard: false, from: "pc", note, pending: undefined });
+  hideLater(4500);
+  say(line);
+}
+
+function runCommand(command: Command, words: string) {
+  window.clearTimeout(pendingTimer);
+  switch (command.kind) {
+    case "openGame": case "resumeGame": {
+      const game = gameById(command.id);
+      if (command.kind === "openGame" && game && isGame(game) && !game.installed) {
+        // Never starts a download by voice: its page, where he chooses.
+        const line = t("{name} isn't installed, sir. A opens its page.", { name: game.name });
+        useTalk.setState({ phase: "answer", words, answer: line, game, guard: false, from: "pc", note: null, pending: undefined });
+        hideLater(ANSWER_MS);
+        say(line, 4000);
+        return;
+      }
+      const line = command.kind === "resumeGame" ? t("Back to {name}.", { name: command.name }) : t("Opening {name}.", { name: command.name });
+      useTalk.setState({ phase: "command", words, answer: line, game: undefined, guard: false, from: "pc", note: t("Done on this PC"),
+        pending: { kind: command.kind === "resumeGame" ? "resume" : "open", id: command.id, name: command.name, app: command.kind === "openGame" && command.app } });
+      window.clearTimeout(hideTimer);
+      void speakLine(line);
+      // Two seconds to cancel (B), then it opens; A opens now.
+      pendingTimer = window.setTimeout(runPending, OPEN_AFTER_MS);
+      return;
+    }
+    case "closeGame": {
+      if (!command.id) {
+        done(words, command.name ? t("{name} isn't running, sir.", { name: command.name }) : t("Nothing's running, sir."), null);
+        return;
+      }
+      // Never closed by voice alone: A confirms.
+      const line = t("Close {name}?", { name: command.name ?? t("the game") });
+      useTalk.setState({ phase: "command", words, answer: line, game: undefined, guard: false, from: "pc",
+        note: t("A closes it. B keeps it going."), pending: { kind: "close", id: command.id, name: command.name ?? "" } });
+      hideLater(20_000);
+      void speakLine(line);
+      return;
+    }
+    case "music": {
+      if (!playerHasSomething()) { done(words, t("Nothing's playing, sir."), null); return; }
+      if (command.action === "play") player.play();
+      else if (command.action === "pause") player.pause();
+      else if (command.action === "next") player.next();
+      else player.previous();
+      done(words, command.action === "play" ? t("Playing.") : command.action === "pause" ? t("Paused.")
+        : command.action === "next" ? t("Next song.") : t("Previous song."));
+      return;
+    }
+    case "volume": {
+      void (async () => {
+        const now = command.level === null ? await api.quickStatus().then((quick) => quick.volume ?? 50, () => 50) : 0;
+        const level = volumeAfter(command, now);
+        try {
+          await api.setVolume(level);
+          done(words, t("Volume {n}.", { n: level }));
+        } catch {
+          done(words, t("The volume wouldn't change, sir."), null);
+        }
+      })();
+      return;
+    }
+    case "mic": {
+      const muted = useMic.getState().muted;
+      if (command.mute === muted) { done(words, muted ? t("You're already muted, sir.") : t("Your mic is already on, sir."), null); return; }
+      void toggleMicMute().then((status) => {
+        if (!status) { done(words, t("The mic wouldn't change, sir."), null); return; }
+        done(words, status.muted ? t("Muted, sir.") : t("You're unmuted."), status.muted ? t(mutedHint(shortcutTable())) : null);
+      });
+      return;
+    }
+    case "screenshot": {
+      // The panel goes first, so it isn't in the picture.
+      close();
+      if (!isTauri) return;
+      void core("capture_now", { kind: "shot", delayMs: 450 }).then(() => void speakLine(t("Got it.")), () => undefined);
+      return;
+    }
+    case "search": {
+      close();
+      useStore.setState({ overlay: "search", resumeSearch: false });
+      const query = command.words;
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent("core-search-words", { detail: query })), 60);
+      return;
+    }
+    case "settings": {
+      close();
+      openAsterSettings(command.page ? command.page as SettingsCategory : undefined);
+      return;
+    }
+    case "refused": return; // askJarvis says the guard line
+  }
+}
+// ——— end of commands
+
+/** The game Core was asked to open, resume or close: opens now (A or the two seconds), or closes on A. */
+function runPending() {
+  window.clearTimeout(pendingTimer);
+  const pending = useTalk.getState().pending;
+  if (!pending) return;
+  // "Opening Persona 3 Reload." may still be playing: it finishes over the launch.
+  close(pending.kind !== "close");
+  if (pending.kind === "close") {
+    void closeGame(pending.id, { fully: true }).catch(() => undefined);
+    return;
+  }
+  if (pending.kind === "resume") { void resumeGame(pending.id); return; }
+  const game = gameById(pending.id);
+  if (!game) return;
+  if (pending.app || !isGame(game)) { void launch(game); return; }
+  openGameDetails(game);
+  void launchFromDetails(game);
+}
+
+// ——— Holding Y ———
+
+/** Muted: the panel says so, and the mic is never opened. */
+function showMuted() {
+  window.clearTimeout(hideTimer);
+  const line = t("You're muted, sir.");
+  useTalk.setState({ phase: "muted", words: "", answer: line, note: t(mutedHint(shortcutTable())), game: undefined, from: "none", pending: undefined });
+  hideLater(12_000);
+  log("[core:voice] hold Y while muted: said so, the mic stayed shut");
+  say(line, 3000);
+}
+
+/** The one-time card: Core's own ears, a download he starts. */
+function showFirstTime() {
+  window.clearTimeout(hideTimer);
+  useTalk.setState({ phase: "firstTime", words: "", answer: "", note: null, focus: 0, pending: undefined });
+  log("[core:voice] first-time card shown");
+}
+
+/**
+ * Starts listening; letting go asks. `button`: the button whose release ends it, "y" by default, "view" for Select-for-Jarvis
+ * (the controls part). A function still works for a press Core reads elsewhere (a shortcut over a game, the Wii Remote's 2).
+ */
+export function startTalking(button: "y" | "view" | (() => boolean) = "y") {
   if (useVoice.getState().listening) return;
   window.clearTimeout(hideTimer);
-  useTalk.setState({ phase: "listening", words: "", answer: "", game: undefined });
-  void startListening(answer).then(() => {
-    const { error, listening } = useVoice.getState();
-    // Windows' own reason (Online speech recognition off, the microphone blocked, no speech language), said plainly.
-    if (error && !listening) {
-      useTalk.setState({ phase: "answer", words: "", answer: t("I can't hear you just now, sir."), game: undefined, from: "none",
-        note: error.replace(/^Error:\s*/, "").slice(0, 200) });
-      hideLater(NOTHING_MS * 3);
+  window.clearTimeout(pendingTimer);
+  const source: Source = typeof button === "string" ? button : "y";
+  const held = typeof button === "function" ? button : () => buttonDown(button);
+  const choice = startChoice({ muted: useMic.getState().muted, model: useVoiceModel.getState().model, cardLater: eternalSettings().voiceCardLater });
+  if (choice === "muted") { showMuted(); return; }
+  if (choice === "firstTime") { showFirstTime(); return; }
+  listen(source, held);
+}
+
+/** Listens while `held()` says so: preparing, then (the mic truly open) a tick and "Listening"; then the words or the reason. */
+function listen(source: Source, held: () => boolean) {
+  const run = ++listenRun;
+  answeredRun = 0;
+  stopAsked = false;
+  stopSpeaking();
+  useTalk.setState({ phase: "listening", words: "", answer: "", game: undefined, from: undefined, note: null, source, started: false,
+    pending: undefined, other: null, mic: null });
+  window.clearTimeout(watchdog);
+  unwatchVoice?.();
+  let ticked = false;
+  unwatchVoice = useVoice.subscribe((state, previous) => {
+    if (run !== listenRun) return;
+    if (extras(state).phase === "listening" && extras(previous).phase !== "listening" && !ticked) { ticked = true; tick(); }
+    if (previous.listening && !state.listening) { unwatchVoice?.(); unwatchVoice = undefined; window.setTimeout(() => finished(run), 0); }
+  });
+  const listenWith = startListening as (done: (text: string) => void, source?: "y" | "view" | "search") => Promise<void>;
+  void listenWith((text) => { answeredRun = run; answer(text); }, source === "view" ? "view" : "y").then(() => {
+    if (run !== listenRun) return;
+    const state = useVoice.getState();
+    // An older build: Windows is listening once voice_start answered.
+    if (state.listening && extras(state).phase === undefined) {
+      useTalk.setState({ started: true });
+      if (!ticked) { ticked = true; tick(); }
     }
+    if (!state.listening && useTalk.getState().phase === "listening") window.setTimeout(() => finished(run), 0);
   });
   window.clearInterval(releaseWatch);
   releaseWatch = window.setInterval(() => {
+    if (run !== listenRun) { window.clearInterval(releaseWatch); return; }
     if (held()) return;
     window.clearInterval(releaseWatch);
-    if (!useVoice.getState().listening) return;
-    stopListening();
-    // No words by the time recognition finishes: say so, briefly.
-    window.setTimeout(() => {
-      const talk = useTalk.getState();
-      if (talk.phase === "listening" && !useVoice.getState().listening) {
-        useTalk.setState({ phase: "answer", answer: t("I didn't catch that, sir."), game: undefined, from: "none", note: null });
-        hideLater(NOTHING_MS);
-      }
-    }, 1800);
+    // Always stop, whatever state the ears are in (the ears part finishes as soon as the mic is ready, with what it heard).
+    if (useVoice.getState().listening) stopListening();
+    window.clearTimeout(watchdog);
+    watchdog = window.setTimeout(() => {
+      if (run !== listenRun || useTalk.getState().phase !== "listening") return;
+      log(`[core:voice] no finish ${STOP_WATCHDOG_MS / 1000} s after the button was let go: stopped`, "warn");
+      cancelListening();
+      finished(run, true);
+    }, STOP_WATCHDOG_MS);
   }, 40);
 }
 
-function close() {
+/** Listening ended without words reaching answer(): say why, plainly. */
+function finished(run: number, stuck = false) {
+  window.clearTimeout(watchdog);
+  window.clearInterval(releaseWatch);
+  if (run !== listenRun || answeredRun === run || useTalk.getState().phase !== "listening") return;
+  const state = useVoice.getState();
+  const more = extras(state);
+  const choice = endChoice({ words: "", reason: stuck ? null : more.reason, detail: more.detail, error: state.error });
+  if (choice.show === "ask") return;
+  if (choice.show === "closed") { close(); return; }
+  if (choice.show === "muted") { showMuted(); return; }
+  const mic = more.mic ?? useMic.getState().device;
+  if (choice.show === "trouble") {
+    log(`[core:voice] heard nothing: ${choice.reason}`);
+    useTalk.setState({ phase: "trouble", answer: t(choice.line), note: choice.detail, mic, other: null, game: undefined, from: "none" });
+    hideLater(15_000);
+    say(t(choice.line), 4000);
+    // One way out: another mic, the DualSense first.
+    void micDevices().then((devices) => {
+      if (run !== listenRun || useTalk.getState().phase !== "trouble") return;
+      const other = otherMic(devices);
+      useTalk.setState({ other: other ? { id: other.id, label: t(otherMicLabel(other)) } : null });
+    });
+    return;
+  }
+  useTalk.setState({ phase: "answer", answer: t(choice.line), game: undefined, from: "none", note: choice.detail });
+  hideLater(choice.detail ? NOTHING_MS * 3 : NOTHING_MS);
+  say(t(choice.line));
+}
+
+/** After "Unmute and talk" or "Use the DualSense": Core listens while A stays down, or (a tap) for a few seconds, A ending it sooner. */
+function talkWithA() {
+  const since = performance.now();
+  let mode: "deciding" | "hold" | "window" = "deciding";
+  listen("a", () => {
+    if (stopAsked) return false;
+    const elapsed = performance.now() - since;
+    const down = buttonDown("a");
+    if (mode === "deciding") {
+      if (elapsed < 400) return true;
+      mode = down ? "hold" : "window";
+    }
+    return mode === "hold" ? down : elapsed < A_WINDOW_MS;
+  });
+}
+
+function unmuteAndTalk() {
+  void toggleMicMute().then((status) => {
+    if (!status || status.muted) { done("", t("The mic wouldn't unmute, sir."), null); return; }
+    log("[core:voice] unmuted from the panel, listening");
+    talkWithA();
+  });
+}
+
+function switchMicAndTalk(id: string) {
+  void chooseMicDevice(id).then((ok) => {
+    if (!ok) { done("", t("That mic wouldn't switch, sir."), null); return; }
+    log("[core:voice] switched to another mic from the panel, listening");
+    // Windows takes a moment to make it the default.
+    window.setTimeout(talkWithA, 250);
+  });
+}
+
+/** 2.5.0: Select for Jarvis let go because another button joined (selectTalk.ts): close the panel, nothing is asked. */
+export function cancelTalking() {
+  close();
+}
+
+function close(keepVoice = false) {
   asked++;
-  stopSpeaking();
+  listenRun++;
+  if (!keepVoice) stopSpeaking();
   window.clearTimeout(stillTimer);
   window.clearTimeout(hideTimer);
+  window.clearTimeout(pendingTimer);
+  window.clearTimeout(watchdog);
   window.clearInterval(releaseWatch);
+  unwatchVoice?.();
+  unwatchVoice = undefined;
   cancelListening();
-  useTalk.setState({ phase: "idle" });
+  useTalk.setState({ phase: "idle", pending: undefined });
+}
+
+function chooseCard(download: boolean) {
+  if (download) {
+    void downloadVoiceModel("card").then((started) => {
+      done("", started ? t("Downloading now. Until it's done, I listen the usual way.") : t("The download didn't start, sir. Settings › Audio can try again."), null);
+    });
+    return;
+  }
+  void setEternal({ voiceCardLater: true });
+  log("[core:voice] first-time card: not now");
+  close();
+}
+
+// ——— The panel ———
+
+function MicIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4" />
+  </svg>;
+}
+
+function MicPill({ name }: { name: string | null | undefined }) {
+  if (!name) return null;
+  return <span className="core-voice-pill core-voice-mic"><MicIcon />{shortMicName(name)}</span>;
+}
+
+/** The live level: bars that move only with his voice (the ears part's `level`, about 15 times a second). */
+function LevelBars() {
+  const level = useVoice((state) => extras(state).level);
+  const history = useRef<number[]>([]);
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (typeof level !== "number") return;
+    history.current = [...history.current, level].slice(-34);
+    redraw((n) => n + 1);
+  }, [level]);
+  if (typeof level !== "number" && !history.current.length) return null;
+  return <span className="core-voice-bars" aria-hidden="true">
+    {levelBars(history.current).map((value, index) => <i key={index} style={fillStyle(0.15 + 0.85 * value)} />)}
+  </span>;
+}
+
+function FirstTimeCard({ focus }: { focus: 0 | 1 }) {
+  const sizeMb = useVoiceModel((state) => state.model?.sizeMb || 490);
+  return <div className="core-voice-card">
+    <div className="core-voice-card-top">
+      <JarvisCore size="5.25rem" expression="rest" />
+      <div>
+        <div className="core-voice-card-title">{t("Let Jarvis hear you")}</div>
+        <div className="core-voice-card-sub">{t("Listening happens on this PC")}</div>
+      </div>
+    </div>
+    <div className="core-voice-card-size">{t(cardSizeLine(sizeMb))}</div>
+    <div className="core-voice-card-buttons">
+      <span className={`core-voice-card-button${focus === 0 ? " is-focused" : ""}`}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+        {t("Download")}
+      </span>
+      <span className={`core-voice-card-button${focus === 1 ? " is-focused" : ""}`}>{t("Not now")}</span>
+    </div>
+    <div className="core-voice-hints">
+      <span><Glyph b="a" />{t("Select")}</span>
+      <span><Glyph b="b" />{t("Back")}</span>
+    </div>
+  </div>;
 }
 
 export function VoicePanel() {
   const talk = useTalk();
   const words = useVoice((state) => state.words);
+  const voicePhase = useVoice((state) => extras(state).phase);
+  const voiceMic = useVoice((state) => extras(state).mic);
+  const defaultMic = useMic((state) => state.device);
   const speaking = useJarvisSpeaking((state) => state.speaking);
   const reduced = useReducedMotionSetting();
   const shown = talk.phase !== "idle";
   useEffect(() => () => window.clearTimeout(hideTimer), []);
+  // Core's own ears: read once a little after start (the card and Settings › Audio's row need it).
+  useEffect(() => { const timer = window.setTimeout(() => void refreshVoiceModel(), 4000); return () => window.clearTimeout(timer); }, []);
   // While he speaks the panel stays; it goes a few seconds after he's done (voice.ts resolves, answer() hides).
   useEffect(() => { if (speaking) window.clearTimeout(hideTimer); }, [speaking]);
   useInput((action, repeat, _phase, origin) => {
     if (repeat) return "silent";
-    if (action === "b") { close(); return; }
-    // Y on an answer: a tap closes it, a hold asks again (hold Y is Jarvis everywhere). // meaning: jarvis
-    if (action === "y" && talk.phase === "answer") {
-      pressOrHold("y", origin, { tap: close, hold: () => { close(); startTalking(); } });
+    const meaning = meaningOf(action, "tap", "item");
+    const phase = talk.phase;
+    if (phase === "firstTime") {
+      if (action === "left" || action === "right") { useTalk.setState({ focus: action === "left" ? 0 : 1 }); return; }
+      if (meaning === "select") { chooseCard(talk.focus !== 1); return; }
+      if (meaning === "back") { chooseCard(false); return; }
       return "silent";
     }
-    if (action === "a" && talk.phase === "answer" && (talk.guard || talk.from === "none")) { close(); return; }
-    if (action === "a" && talk.phase === "answer") {
+    if (meaning === "back") {
+      if (phase === "command" && talk.pending) log("[core:voice] command cancelled with B");
+      close();
+      return;
+    }
+    if (phase === "listening") {
+      // A tap of A after "Unmute and talk": a second A finishes.
+      if (meaning === "select" && talk.source === "a") stopAsked = true;
+      return "silent";
+    }
+    if (phase === "thinking") return "silent";
+    // Y: a tap closes, a hold asks again (hold Y is Jarvis everywhere).
+    if (meaning === "search") {
+      pressOrHold(action, origin, { tap: () => close(), hold: () => { close(); startTalking(); } });
+      return "silent";
+    }
+    if (phase === "muted") {
+      if (meaning === "select") { unmuteAndTalk(); return; }
+      return false;
+    }
+    if (phase === "trouble") {
+      if (meaning === "select") { if (talk.other) switchMicAndTalk(talk.other.id); else close(); return; }
+      if (meaning === "options") { close(); openAsterSettings("audio", "system-microphone-volume"); return; }
+      return false;
+    }
+    if (phase === "command") {
+      if (meaning === "select") { if (talk.pending?.kind === "close") log("[core:voice] close confirmed with A"); runPending(); return; }
+      return false;
+    }
+    if (meaning === "select" && phase === "answer" && (talk.guard || talk.from === "none" || (talk.from === "pc" && !talk.game))) { close(); return; }
+    if (meaning === "select" && phase === "answer") {
       const { game, words: said } = talk;
       close();
       if (game) openGameDetails(game);
@@ -173,38 +618,62 @@ export function VoicePanel() {
       if (!game && said) window.setTimeout(() => window.dispatchEvent(new CustomEvent("core-search-words", { detail: said })), 60);
       return;
     }
-    return talk.phase === "listening" || talk.phase === "thinking" ? "silent" : false;
+    return false;
   }, Layer.overlay + 6, shown);
-  const answered = talk.phase === "answer";
+
+  const listening = talk.phase === "listening";
+  const phase = shownPhase(voicePhase, talk.started);
+  const line = listeningLine(phase, words);
+  const answered = talk.phase === "answer" || talk.phase === "command";
   const fromHome = talk.from === "home"; // a guard line (locks, the garage, the alarm) is Core's own
-  const pill = talk.phase === "listening" ? null : talk.from === "none" ? null
+  const pill = listening ? <MicPill name={voiceMic ?? defaultMic} />
+    : talk.phase === "muted" ? <span className="core-voice-pill is-muted"><MicOffIcon />{t("Mic muted")}</span>
+    : talk.phase === "trouble" ? <MicPill name={talk.mic} />
+    : talk.from === "none" ? null
     : fromHome ? <span className="core-voice-pill is-home"><i aria-hidden="true" />{talk.phase === "thinking" ? t("Asking home") : t("Home is answering")}</span>
-    : talk.from === "tv" || talk.from === "guard" ? <span className="core-voice-pill"><i aria-hidden="true" />{t("Answering here")}</span> : null;
-  const expression = talk.phase === "listening" ? "listening" : talk.phase === "thinking" ? "thinking" : speaking || !answered ? "speaking" : "rest";
-  const action = !answered ? null : talk.guard || talk.from === "none" ? null : talk.game ? t("Open {name}", { name: talk.game.name }) : t("Search");
-  return <AnimatePresence>{shown && <motion.div key="core-voice" className="core-voice core-surface-glass" role="status" aria-live="polite"
-    data-phase={talk.phase}
+    : talk.from === "tv" || talk.from === "guard" || talk.from === "pc" ? <span className="core-voice-pill"><i aria-hidden="true" />{t("Answering here")}</span> : null;
+  const dim = talk.phase === "muted" || talk.phase === "trouble";
+  const expression = listening ? (phase === "preparing" ? "thinking" : "listening") : talk.phase === "thinking" ? "thinking"
+    : dim ? "rest" : speaking || !answered ? "speaking" : "rest";
+  const head = listening ? t(listeningHead(phase, talk.source)) : talk.words ? `${t("You")} · “${talk.words}”` : "Jarvis";
+  const action = talk.phase === "command" ? (talk.pending?.kind === "close" ? t("Close") : t("Open now"))
+    : !answered ? null : talk.guard || talk.from === "none" ? null : talk.from === "pc" && !talk.game ? null
+    : talk.game ? t("Open {name}", { name: talk.game.name }) : t("Search");
+  return <AnimatePresence>{shown && <motion.div key="core-voice" className={`core-voice core-surface-glass${reduced ? " is-still" : ""}${talk.phase === "firstTime" ? " is-card" : ""}`}
+    role="status" aria-live="polite" data-phase={talk.phase} data-listening={listening ? phase : undefined}
     initial={reduced ? { opacity: 0 } : { opacity: 0, y: "-1rem" }} animate={{ opacity: 1, y: 0 }} exit={reduced ? { opacity: 0 } : { opacity: 0, y: "-.75rem" }}
-    transition={{ duration: reduced ? .12 : .22, ease: [0.2, 0.8, 0.2, 1] }}>
-    <div className="core-voice-head">
-      <span className="core-voice-said">{talk.phase === "listening" ? t("Listening") : talk.words ? `${t("You")} · “${talk.words}”` : "Jarvis"}</span>
-      {pill}
-    </div>
-    <div className="core-voice-body">
-      <JarvisCore size="5.375rem" expression={expression} />
-      {/* The bubble comes out of Jarvis's mark: its tail points at him, never at the Core logo. */}
-      <div className="core-voice-bubble">
-        <i className="core-voice-tail" aria-hidden="true" />
-        {talk.phase === "listening"
-          ? <span className={`core-voice-line${words ? "" : " is-waiting"}`}>{words || t("Go ahead, sir. Let go of Y when you're done.")}</span>
-          : <span className={`core-voice-line${talk.phase === "thinking" ? " is-waiting" : ""}${talk.answer.length > 140 ? " is-long" : ""}`}>{talk.answer}</span>}
-        {talk.note && <span className="core-voice-note">{talk.note}</span>}
+    transition={{ duration: reduced ? SEC.fast : SEC.base, ease: CURVE.std }}>
+    {talk.phase === "firstTime" ? <FirstTimeCard focus={talk.focus ?? 0} /> : <>
+      <div className="core-voice-head">
+        <span className="core-voice-said">{head}</span>
+        {pill}
       </div>
-    </div>
-    {answered && <div className="core-voice-hints">
-      <span><span className="core-voice-key">{t("Hold")} <Glyph b="y" /></span>{t("Ask again")}</span>
-      {action && <span><Glyph b="a" />{action}</span>}
-      <span><Glyph b="b" />{t("Close")}</span>
-    </div>}
+      <div className="core-voice-body">
+        <JarvisCore size="5.375rem" expression={expression} className={dim ? "is-dim" : undefined} />
+        {/* The bubble comes out of Jarvis's mark: its tail points at him, never at the Core logo. */}
+        <div className="core-voice-bubble">
+          <i className="core-voice-tail" aria-hidden="true" />
+          {listening
+            ? <span className={`core-voice-line${line.waiting ? " is-waiting" : ""}`}>{t(line.text)}</span>
+            : <span className={`core-voice-line${talk.phase === "thinking" ? " is-waiting" : ""}${talk.answer.length > 140 ? " is-long" : ""}`}>{talk.answer}</span>}
+          {listening && phase === "listening" && <LevelBars />}
+          {!listening && talk.note && <span className="core-voice-note">{talk.note}</span>}
+        </div>
+      </div>
+      {talk.phase === "muted" && <div className="core-voice-hints">
+        <span><Glyph b="a" />{t("Unmute and talk")}</span>
+        <span><Glyph b="b" />{t("Close")}</span>
+      </div>}
+      {talk.phase === "trouble" && <div className="core-voice-hints">
+        {talk.other && <span><Glyph b="a" />{talk.other.label}</span>}
+        <span><Glyph b="x" />{t("Mic settings")}</span>
+        <span><Glyph b="b" />{t("Close")}</span>
+      </div>}
+      {answered && <div className="core-voice-hints">
+        {action && <span><Glyph b="a" />{action}</span>}
+        <span><span className="core-voice-key">{t("Hold")} <Glyph b="y" /></span>{t("Ask again")}</span>
+        <span><Glyph b="b" />{talk.phase === "command" ? t("Cancel") : t("Close")}</span>
+      </div>}
+    </>}
   </motion.div>}</AnimatePresence>;
 }

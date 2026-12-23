@@ -49,6 +49,18 @@ jobs:
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "::error::v$VERSION already exists"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         shell: bash
+      # Core 2.5.0: the merge gate. Every Aster release this commit holds past the one Core forked from must be sorted
+      # into Vonn's three categories and signed off (docs/eternal/aster-sorting/), or nothing is published.
+      - name: Check that every Aster release in it is sorted and signed off
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git fetch --no-tags https://github.com/LoZazaMastro/Aster.git \
+               '+refs/heads/main:refs/remotes/upstream/main' '+refs/tags/*:refs/upstream-tags/*'; then
+            echo "::warning::Couldn't fetch Aster's tags; the gate fails if this commit holds Aster past the base Core forked from"
+          fi
+          node src/eternal/tools/asterSorting.mjs gate HEAD
 
   build:
     needs: check

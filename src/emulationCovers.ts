@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { useStore } from "./store";
-import { coreBoxPortrait } from "./eternal/game/boxArt";
+import { coreTileAspect } from "./eternal/game/boxArt";
 
 /** Until a console's covers are measured: the usual portrait case. */
 export const PORTRAIT_ASPECT = 2 / 3;
@@ -53,7 +53,13 @@ export function useEmulationCoverAspects(enabled: boolean) {
 
 /** The box shape of a console, or the usual portrait one while it isn't known. */
 export function consoleAspect(aspects: Record<string, number>, console?: string | null) {
-  if (console && coreBoxPortrait()) return PORTRAIT_ASPECT; // Core: option 2's tiles are portrait (src/eternal/game/boxArt.tsx)
+  // Core 2.4.0: no longer forced portrait for every tile; a tile showing clean art is portrait through tileAspect.
   const value = console ? aspects[console] : undefined;
   return value && value >= .4 && value <= 2.5 ? value : PORTRAIT_ASPECT;
+}
+
+/** Core 2.4.0 (2.3.0 tour): a tile takes the shape of the art it shows: portrait where clean art is shown
+ * (src/eternal/game/boxArt.tsx), otherwise its console's own box shape, so a square DS scan never floats in a tall tile. */
+export function tileAspect(aspects: Record<string, number>, game: { id: string; name: string; emulationPlatform?: string | null }) {
+  return coreTileAspect(game, consoleAspect(aspects, game.emulationPlatform));
 }

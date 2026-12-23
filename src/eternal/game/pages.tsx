@@ -18,7 +18,8 @@ export function openCoreGamePage(kind: Page["kind"], game: Game) {
 function closeCoreGamePage() {
   const page = useCoreGamePage.getState().page;
   useCoreGamePage.setState({ page: null });
-  if (page && page.kind !== "customize") openGameMenu(page.game);
+  // Core 2.5.0: a store game's DLC page (its page's DLC button) goes back to that page, not to Options.
+  if (page && page.kind !== "customize" && !page.game.tags?.includes("store")) openGameMenu(page.game);
 }
 
 /** Back from the Launch through page to Game settings, without closing the game menu. */

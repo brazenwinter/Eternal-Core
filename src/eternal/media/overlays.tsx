@@ -6,6 +6,8 @@ import { core } from "../coreApi";
 import { applyCaptureEvent, useCapture, type CaptureEvent } from "./capture";
 import { CaptureToast } from "./CaptureToast";
 import { PipWindow } from "./PipWindow";
+import { MicBadge } from "../system/micBadge"; // Core 2.5.0: the mic-off badge over games (mic.rs)
+import { CoreHud } from "../control/gyro/Hud"; // Core 3.0.0: Jarvis, the radial menu and set names over a game (control/hud.rs)
 
 function CaptureOverlay() {
   useEffect(() => {
@@ -14,7 +16,8 @@ function CaptureOverlay() {
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       stop = await listen<CaptureEvent>("core-capture", ({ payload }) => {
         // Over a game only: back in Core, the main window shows its own.
-        if (payload.kind === "recording" || payload.kind === "saving" || payload.overGame) applyCaptureEvent(payload);
+        // 2.5.0: a screenshot's cue shows here wherever the picture is taken: this window is left out of captures.
+        if (payload.kind === "shutter" || payload.kind === "recording" || payload.kind === "saving" || payload.overGame) applyCaptureEvent(payload);
         else if (payload.kind === "clip" || payload.kind === "failed") useCapture.setState({ recordingSince: null, saving: null });
       }, { target: "core-capture" });
       // An event may have gone before this page listened.
@@ -29,5 +32,7 @@ function CaptureOverlay() {
 export function coreOverlay(name: string | null) {
   if (name === "core-capture") return <CaptureOverlay />;
   if (name === "core-pip") return <PipWindow />;
+  if (name === "core-mic") return <MicBadge />;
+  if (name === "core-hud") return <CoreHud />;
   return null;
 }

@@ -1,7 +1,7 @@
 // Run with: node --experimental-strip-types --test src/eternal/forge/nav.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendListings, gridMove, listMove, nearEnd, shownTab, swapped } from "./nav.ts";
+import { appendListings, browseSlots, gridMove, listMove, nearEnd, openingTab, shownTab, swapped } from "./nav.ts";
 
 test("a list stops at both ends", () => {
   assert.equal(listMove(0, 3, "up"), "edge");
@@ -50,4 +50,21 @@ test("load order swaps neighbours and stops at the ends", () => {
   assert.deepEqual(swapped(["a", "b", "c"], 1, 1), ["a", "c", "b"]);
   assert.equal(swapped(["a", "b", "c"], 0, -1), null);
   assert.equal(swapped(["a", "b", "c"], 2, 1), null);
+});
+
+test("Browse: mods first, the key card only when asked for, From your phone last (2.5.0)", () => {
+  const plain = browseSlots(3, false);
+  assert.deepEqual([plain.count, plain.key, plain.phone], [4, -1, 3]);
+  assert.deepEqual([0, 1, 2, 3].map(plain.listing), [0, 1, 2, -1]);
+  const nexus = browseSlots(3, true);
+  assert.deepEqual([nexus.count, nexus.key, nexus.phone], [5, 0, 4]);
+  assert.deepEqual([0, 1, 2, 3, 4].map(nexus.listing), [-1, 0, 1, 2, -1]);
+  const none = browseSlots(0, false);
+  assert.deepEqual([none.count, none.phone, none.listing(0)], [1, 0, -1]);
+});
+
+test("Forge opens on Browse when the game has no mods, unless a tab was asked for (2.5.0)", () => {
+  assert.equal(openingTab(null, 0, "browse"), "browse");
+  assert.equal(openingTab(null, 3, "browse"), null);
+  assert.equal(openingTab("updates", 0, "browse"), "updates");
 });

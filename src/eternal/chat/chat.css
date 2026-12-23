@@ -1,3 +1,6 @@
+/* Core 3.0.0 (2.5.0 tour P1, Discord left blank): focus and the section pill's short bar follow the user's accent, as the Library,
+   Apps and Club do, instead of --core-ring's fixed crimson. Unread badges and mention counts stay red: they're alerts, not focus. */
+:root { --dc-focus-ring: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 22px var(--ui-accent-glow, rgb(224 49 74 / .35)); }
 /* Core 1.4.0 Chat (Discord) on black (board T14Discord): a pure black canvas, charcoal panels a step lighter each,
    no outlines round anything; bigger server icons, channel rows, replies and keys for the couch; a white pill beside
    the open server; the player's dock at the foot of the first column. Core's marks only: Aster mode keeps Aster's look.
@@ -11,7 +14,7 @@
   --dc-pad: 1.25rem;
 }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-col { box-shadow: none; border-radius: 1.375rem; }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab :is(.dc-row, .dc-channel, .dc-card, .dc-msg, .dc-setting-row, .dc-compose):is(:focus-visible, :focus) { box-shadow: var(--core-ring); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab :is(.dc-row, .dc-channel, .dc-card, .dc-msg, .dc-setting-row, .dc-compose):is(:focus-visible, :focus) { box-shadow: var(--dc-focus-ring); }
 
 /* Behind it: black (and the stars), never the blurred art of the last game. */
 :root:not(.core-aster-mode) .app.view-discord:not(.aster-light) .bg > :is(.bg-layer, .bg-trailer-layer, .bg-shade, .bg-grain) { visibility: hidden; }
@@ -26,10 +29,10 @@
 }
 :root:not(.core-aster-mode) .app.view-discord .section-ribbon-outlet .filter-rail button.filter.is-active::after {
   content: ""; position: absolute; left: 50%; bottom: -.5625rem; width: 1.625rem; height: .1875rem; border-radius: 2px;
-  background: var(--core-crimson); translate: -50% 0;
+  background: var(--ui-accent, var(--core-crimson)); translate: -50% 0; /* 3.0.0: the accent, as on every other section bar */
 }
 :root:not(.core-aster-mode) .app.view-discord .section-ribbon-outlet .filter-rail button.filter:is(.is-focused, :focus-visible) {
-  color: var(--core-ink); box-shadow: var(--core-ring); outline: none;
+  color: var(--core-ink); box-shadow: var(--dc-focus-ring); outline: none;
 }
 
 /* ---- Columns: the rail, the channels with the dock under them, the chat ---- */
@@ -45,17 +48,17 @@
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-user-copy > small { font-size: .9375rem; font-weight: 550; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-user-keys { gap: .625rem; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-user-key { width: 3.375rem; height: 3.375rem; padding: .9rem; border-radius: 1rem; background: #1b1b1e; color: rgb(244 244 241 / .85); }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-user-key:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--core-ring); scale: 1; }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-voice-button:is(:focus, :focus-visible) { box-shadow: var(--core-ring); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-user-key:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--dc-focus-ring); scale: 1; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-voice-button:is(:focus, :focus-visible) { box-shadow: var(--dc-focus-ring); }
 
 /* The server rail: no box, bigger icons, a white pill beside the open server (a short one marks unread). */
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guilds { background: none; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-scroll-frame > .dc-guild-scroll { gap: 1rem !important; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild { width: 4.75rem; height: 4.75rem; border-radius: 50%; }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild .dc-avatar-face { border-radius: 50%; background: #131315; transition: border-radius .2s ease; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild .dc-avatar-face { border-radius: 50%; background: #131315; transition: border-radius var(--core-dur-2) var(--core-ease-out); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild[aria-current="true"] .dc-avatar-face { border-radius: 1.375rem; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild .dc-avatar-initials { font-size: 1.6875rem; font-weight: 700; }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild:is(:focus, :focus-visible) .dc-avatar-face { box-shadow: var(--core-ring); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild:is(:focus, :focus-visible) .dc-avatar-face { box-shadow: var(--dc-focus-ring); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild-pill { left: -.875rem; width: .375rem; background: #f4f4f1; box-shadow: none; border-radius: 0 .25rem .25rem 0; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild[aria-current="true"] .dc-guild-pill { height: 3.25rem; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-guild.is-unread:not([aria-current="true"]) .dc-guild-pill { height: .75rem; background: #f4f4f1; }
@@ -81,13 +84,13 @@
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-chat-tools { gap: .75rem; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-tool { width: 3.5rem; height: 3.5rem; padding: .95rem; border-radius: 1rem; background: #1b1b1e; color: rgb(244 244 241 / .85); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-tool.is-on { background: #232327; color: var(--core-ink); }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-tool:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--core-ring); scale: 1; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-tool:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--dc-focus-ring); scale: 1; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-messages-frame > .dc-messages { padding-inline: 1.875rem; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-msg-meta strong { font-size: 1.1875rem; font-weight: 700; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-msg-text { font-size: 1.25rem; line-height: 1.45; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-reaction { min-height: 2.125rem; border-radius: 999px; background: #1b1b1e; box-shadow: none; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-reaction.is-mine { background: rgb(244 244 241 / .14); }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-reaction:is(:focus, :focus-visible) { box-shadow: var(--core-ring); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-reaction:is(:focus, :focus-visible) { box-shadow: var(--dc-focus-ring); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-day { color: rgb(244 244 241 / .42); }
 
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-compose-bar { gap: .75rem; padding: .5rem 1.25rem 1.25rem; }
@@ -98,7 +101,7 @@
   min-height: 3.375rem; padding: 0 1.25rem; border-radius: 999px; background: #1b1b1e; box-shadow: none;
   color: var(--core-ink); font-size: 1.1875rem; font-weight: 650;
 }
-:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-chip:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--core-ring); scale: 1; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-chip:is(:focus, :focus-visible) { background: #1b1b1e; color: var(--core-ink); box-shadow: var(--dc-focus-ring); scale: 1; }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-compose { min-height: 4.5rem; padding: 0 1.625rem; border-radius: 1.25rem; background: #1b1b1e; font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .46); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-compose:is(:focus, :focus-visible) .dc-compose-icon { color: var(--core-ink); }
 :root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-msg-menu { background: #131315; box-shadow: none; }

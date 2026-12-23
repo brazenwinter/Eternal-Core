@@ -19,6 +19,7 @@ import { localVideo } from "./CaptureToast";
 import { closeMediaPage, useMediaPage } from "./open";
 import { MediaViewer } from "./MediaViewer";
 import "./media.css";
+import { SEC } from "../look/motion";
 
 const PRIORITY = Layer.page;
 const COLS = 6;
@@ -194,7 +195,7 @@ export function MediaPage({ active }: { active: boolean }) {
   ] : [];
 
   return <motion.section className="core-media-page" aria-label={t("Media")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    transition={{ duration: .2 }}>
+    transition={{ duration: SEC.base }}>
     <CoreStarfield />
     <header className="core-media-head">
       <span className="core-media-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-8 8" /></svg></span>

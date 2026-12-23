@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use steam_account_web::{fields, Call, Site};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 type Identity = (bool, Option<u64>);
 type Replies = Vec<Result<Vec<u8>, String>>;
@@ -278,23 +278,15 @@ fn decode_earned(appid: u32, bytes: &[u8]) -> Result<(bool, Vec<String>), String
 }
 
 pub async fn steam_sign_out(app: &AppHandle) {
-    for label in [steam_account_web::LOGIN, steam_account_web::STORE_READ, steam_account_web::COMMUNITY_READ] {
-        if let Some(window) = app.get_webview_window(label) { let _ = window.destroy(); }
-    }
     if let Err(error) = save_link(app, None, None) {
         crate::log::warn(&format!("steam: could not save sign-out ({error})"));
     }
-    let mut builder = WebviewWindowBuilder::new(app, "steam-signout", WebviewUrl::External(Url::parse("about:blank").unwrap()))
-        .data_directory(crate::paths::get().main_webview().to_path_buf()).visible(false);
-    if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
-        builder = builder.additional_browser_args(args);
-    }
-    if let Ok(window) = builder.build() {
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            let _ = window.clear_all_browsing_data();
-            let _ = window.close();
-        }).await;
-    }
+    // Core 2.4.0: Steam's sign-in has a profile of its own (eternal::web_profiles), and only that is cleared.
+    // Clearing the main window's profile here took Core's own page storage with it (the 2.3.0 "reset").
+    let mut open = vec![steam_account_web::LOGIN, steam_account_web::STORE_READ, steam_account_web::COMMUNITY_READ, "core-steam-read"];
+    let store_windows: Vec<String> = app.webview_windows().into_keys().filter(|label| label.starts_with("core-steam-store")).collect();
+    open.extend(store_windows.iter().map(String::as_str));
+    crate::eternal::web_profiles::clear_after_sign_out(app, "Steam", crate::eternal::web_profiles::STEAM, &open).await;
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ import { sortByPreference, useSourceRanker } from "../eternal/streams/sourcePref
 import { StreamFullDetails, WaysToWatchRow } from "../eternal/streams/WaysToWatch";
 import { WaysHero } from "../eternal/streams/WaysHero";
 import { TitleOptions } from "../eternal/streams/TitleOptions"; // Core 2.3.0: Start on a title opens Options, downloads first
+import { TitleSheet } from "../eternal/streams/TitleSheet"; // Core 2.4.0: X on a whole show or film
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../eternal/ui/OptionsSheet"; // Core 2.3.0
 import { useBestMatchAutoplay } from "../eternal/streams/autoplay"; // Core 2.2.0: Play best match plays by itself
 import { usePipLandsHome } from "../eternal/streams/pipHome"; // Core 2.2.0: View + Menu in Streaming lands on Home
@@ -679,8 +680,9 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [removing, setRemoving] = useState<CinemaItem | null>(null);
   const [itemSheet, setItemSheet] = useState(false); // Core 2.3.0: X's Options for the focused title or download
+  const [titleSheet, setTitleSheet] = useState<{ item: CinemaItem; episode?: Video } | null>(null); // Core 2.4.0: X on a show or film
   const [recentSearches, setRecentSearches] = useState(() => readRecentSearches(profile));
-  const modal = !!(itemSheet || searchTyping || sectionMenu || extrasPopup || personPopup || folderPicker || downloadAction || torrentLoading || wayDetails !== undefined || removing);
+  const modal = !!(itemSheet || titleSheet || searchTyping || sectionMenu || extrasPopup || personPopup || folderPicker || downloadAction || torrentLoading || wayDetails !== undefined || removing);
 
   useEffect(() => {
     let live = true;
@@ -1141,8 +1143,9 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     || !!(stream.ytId && /^[\w-]{11}$/.test(stream.ytId))
     || (!safeMediaUrl(stream.externalUrl) && supportedTorrent(stream));
   const isPlayable = (stream: Stream) => opensInPlayer(stream) || !!safeMediaUrl(stream.externalUrl);
-  const torrentRequest = (stream: Stream, shown: Video | undefined = episode) => {
+  const torrentRequest = (stream: Stream, shown: Video | undefined = episode, title: CinemaItem | null = current) => { // Core 2.4.0: `title`
     const data = torrent(stream);
+    const current = title; // Core 2.4.0: X's Options download a title from its tile, with no page open
     if (!current || !data) return null;
     return {
       ...data, title: current.meta.type === "series" && shown?.title && shown.title !== current.meta.name
@@ -1157,9 +1160,9 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     };
   };
   // Core: a direct or debrid link, downloaded by Core with the same details (src/eternal/directDownload.ts).
-  const directRequest = (stream: Stream, shown: Video | undefined = episode): CinemaDownloadRequest | null => {
+  const directRequest = (stream: Stream, shown: Video | undefined = episode, title: CinemaItem | null = current): CinemaDownloadRequest | null => {
     const url = directLink(stream);
-    const base = url && current ? torrentRequest({ ...stream, infoHash: "0".repeat(40), url: undefined }, shown) : null;
+    const base = url && title ? torrentRequest({ ...stream, infoHash: "0".repeat(40), url: undefined }, shown, title) : null;
     if (!url || !base) return null;
     const { infoHash: _hash, magnet: _magnet, fileIdx: _file, trackers: _trackers, ...rest } = base;
     return { ...rest, url };
@@ -1310,7 +1313,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const subtitles = matchingSources?.subtitles ?? NO_SUBTITLES;
   const sourcesLoading = !!sourceKey && !matchingSources;
   const sourcesError = matchingSources?.error;
-  const ways = useWaysToWatch(streams, provider, sourceId, language(), isPlayable); // Core: "Ways to watch" (src/eternal/streams)
+  const ways = useWaysToWatch(streams, provider, sourceId, language(), isPlayable, current?.meta.id); // Core 2.4.0: the show's own add-on first // Core: "Ways to watch" (src/eternal/streams)
   // Core 2.0.0: the next episode plays by itself, from the same source where it can (src/eternal/streams/useNextEpisode.ts).
   const nextUp = useNextEpisodePlayback({
     addons, meta: current?.meta, next: nextEpisode,
@@ -1702,8 +1705,15 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     if (action === "menu" && core && current && (route === "detail" || route === "sources")) { setTitleOptions(true); return; } // Core 2.3.0
     if (action === "menu" && sectionHasMenu) { setSectionMenu(true); return; }
     if (action === "x" && core && route !== "detail" && route !== "sources") { // Core 2.3.0: X opens this item's Options
+      const title = highlighted ?? itemFromFocus; // Core 2.4.0: a show or film: the whole title's Options
+      if (title) { setTitleSheet({ item: title }); return; }
       if (!itemRows().length) return false;
       setItemSheet(true);
+      return;
+    }
+    if (action === "x" && core && current && (route === "detail" || route === "sources") && ways.indexOf(focused) < 0) { // Core 2.4.0
+      const shown = focused.startsWith("episode:") ? episodeList.find((video) => `episode:${video.id}` === focused) : undefined;
+      setTitleSheet({ item: current, episode: shown });
       return;
     }
     if (action === "x") {
@@ -1815,7 +1825,8 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       ? [[["lb", "rb"], c("Season"), true] as Hint] : !route ? [[["lb", "rb"], "Tabs"] as Hint]
       : !core && (route === "detail" && !isSeries || route === "sources") && streams.length ? [[["lb", "rb"], t("Quality")] as Hint] : []), // Core: quality
     ["a", t("Select")],
-    ...(ways.indexOf(focused) >= 0 ? [["x", t("Full details")] as Hint] : core && route !== "detail" && route !== "sources" ? (itemFromFocus || highlighted || !route && section === "downloads" && selectedJob ? [["x", "Options"] as Hint] : [])
+    ...(ways.indexOf(focused) >= 0 ? [["x", t("Full details")] as Hint] : core && current && (route === "detail" || route === "sources") ? [["x", "Options"] as Hint] // Core 2.4.0
+      : core && route !== "detail" && route !== "sources" ? (itemFromFocus || highlighted || !route && section === "downloads" && selectedJob ? [["x", "Options"] as Hint] : [])
       : highlighted ? [["x", c("Remove from continue watching")] as Hint] : itemFromFocus
       ? [["x", c(isSaved(itemFromFocus) ? "Remove from library" : "Add to library")] as Hint]
       : selectedJob ? [["x", c("Delete download")] as Hint] : []),
@@ -2023,13 +2034,73 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     if (sourcesLoading && sourceId) setAutoArm(sourceId); // Core 2.2.0: plays by itself once a way turns up
     toast(t(sourcesLoading ? "Still finding a way to watch it." : "No way to watch this one yet."), "info", "stremio");
   };
+  // Core 2.4.0: X's Options on a whole show or film (streams/TitleSheet.tsx). Playing from a tile opens the title's page
+  // first and plays once it has its episodes; "from the start" forgets where he stopped.
+  const pendingPlay = useRef<{ id: string; video?: Video; fromStart: boolean } | null>(null);
+  const playOnPage = (video?: Video, fromStart = false) => {
+    if (!current) return;
+    if (fromStart && resumeEntry && (!isSeries || resumeEntry.videoId === video?.id)) removeHistory(current);
+    if (isSeries) { const target = (video && episodeList.find((entry) => entry.id === video.id)) || episode; if (target) selectEpisode(target, true); return; }
+    playTitle();
+  };
+  useEffect(() => {
+    const want = pendingPlay.current;
+    if (!want || !current || cinemaId(current) !== want.id || route !== "detail") return;
+    if (current.meta.type === "series" && !episodeList.length) return;
+    pendingPlay.current = null;
+    playOnPage(want.video, want.fromStart);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  const markWatched = (item: CinemaItem, after: Video | undefined) => {
+    const id = cinemaId(item);
+    setWatched((previous) => {
+      const sessions = (previous.find((entry) => entry.id === id)?.sessions ?? 0) + 1;
+      const next = [{ id, updated: Date.now(), sessions }, ...previous.filter((entry) => entry.id !== id)].slice(0, 500);
+      saveCinemaWatched(profile, next);
+      return next;
+    });
+    if (!after) { removeHistory(item); return; }
+    const entry: CinemaHistory = { ...item, videoId: after.id, videoTitle: after.title || after.name || item.meta.name, position: 0, duration: 0, updated: Date.now() };
+    setHistory((previous) => {
+      const next = [entry, ...previous.filter((other) => cinemaId(other) !== id)].slice(0, 70);
+      saveCinemaHistory(profile, next);
+      return next;
+    });
+  };
+  const titleSheetHost = (() => {
+    if (!titleSheet) return null;
+    const { item } = titleSheet;
+    const here = !!current && cinemaId(current) === cinemaId(item) && (route === "detail" || route === "sources");
+    const stopped = viewing.find((entry) => cinemaId(entry) === cinemaId(item));
+    return {
+      meta: here && current ? current.meta : item.meta, origin: item.addon ?? defaultMetaOrigin, addons,
+      resume: stopped ? { video: item.meta.type === "series" && stopped.videoId ? { id: stopped.videoId, title: stopped.videoTitle } : undefined,
+        line: item.meta.type === "series" ? whereYouStopped(stopped) : timeLeft(stopped.position, stopped.duration) } : undefined,
+      episode: titleSheet.episode, season: here && typeof activeSeason === "number" ? activeSeason : undefined,
+      inLibrary: isSaved(item), toggleLibrary: () => { setTitleSheet(null); if (isSaved(item)) setRemoving(item); else saveItem(item); },
+      inHistory: !!stopped, removeHistory: () => { setTitleSheet(null); removeHistory(item); },
+      play: (video: Video | undefined, fromStart: boolean) => {
+        setTitleSheet(null);
+        if (here) { playOnPage(video, fromStart); return; }
+        pendingPlay.current = { id: cinemaId(item), video, fromStart };
+        openItem(item, video);
+      },
+      markWatched: (after: Video | undefined) => { setTitleSheet(null); markWatched(item, after); },
+      details: () => { setTitleSheet(null); if (!here) openItem(item); },
+      request: (stream: Stream, video: Video | undefined, meta: Meta) => directRequest(stream, video, { ...item, meta }),
+      add: (data: CinemaDownloadRequest) => addCinemaDownload({ ...data, folder: downloadFolder ?? "" }).then((job) => {
+        setJobs((previous) => [...previous.filter((entry) => entry.id !== job.id), job]);
+        return job;
+      }),
+      folder: downloadFolder, pickFolder: () => { setTitleSheet(null); setFolderPicker("core"); },
+    };
+  })();
   const resumeLine = core && resumeEntry && (isSeries
     ? whereYouStopped(resumeEntry)
     : [timeLeft(resumeEntry.position, resumeEntry.duration), t("resumes at {time}", { time: clockTime(resumeEntry.position) })].filter(Boolean).join(" · "));
   const WaysRow = core ? CoreWayRow : WaysToWatchRow; // Core 1.4.0: the whole row plays, the icon at its right downloads
   const sourceSection = (route === "detail" && !isSeries || route === "sources") && sourceId && <section className="cinema-source-results" aria-label={t("Ways to watch")}>
     {!core && <h2>{t("Ways to watch")}</h2>}{/* Core 2.2.0: Play best match already says it */}
-    <AnimatePresence>{sourcesLoading && <AsterSearching key="sources" className="cinema-searching" caption={c("Checking playback sources…")} />}</AnimatePresence>
+    <AnimatePresence>{sourcesLoading && <AsterSearching key="sources" className="cinema-searching" caption={core ? undefined : c("Checking playback sources…")} />}</AnimatePresence>{/* Core 2.5.0: the animation alone */}
     {sourcesError && <div className="cinema-source-error">
       <p role="alert">{c("Could not load playback sources")}</p>
       <div className="cinema-tools">{button("retry-sources", c("Retry"), () => setSourceResult(undefined))}</div>
@@ -2349,7 +2420,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       download={supportedTorrent(wayStream) || (cinemaDownloadsAvailable && !!directLink(wayStream)) ? () => download(wayStream, undefined) : undefined}
       onClose={() => setWayDetails(undefined)} />}{/* Core: Full details */}
     {core && current && (route === "detail" || route === "sources") && <TitleOptions open={titleOptions && active} onClose={() => setTitleOptions(false)} host={{
-      name: current.meta.name, type: current.meta.type, episode: isSeries ? episode : undefined, season: isSeries ? filteredEpisodes : undefined,
+      name: current.meta.name, type: current.meta.type, id: current.meta.id, episode: isSeries ? episode : undefined, season: isSeries ? filteredEpisodes : undefined,
       seasonNumber: isSeries && activeSeason !== undefined ? activeSeason : null, addons, streams: provider && streams.some((stream) => stream.provider === provider) ? streams.filter((stream) => stream.provider === provider) : streams,
       infos: ways.infos, best: ways.best, subtitles,
       request: (stream, shown) => directRequest(stream, shown ?? episode),
@@ -2361,6 +2432,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       inLibrary: isSaved(current), toggleLibrary: () => saveItem(current),
     }} />}{/* Core 2.3.0: Start on a title (board T22Stremio) */}
     {core && itemSheet && <OptionsSheet open context={itemFromFocus?.meta.name ?? highlighted?.meta.name} sections={[{ rows: itemRows() }]} onClose={() => setItemSheet(false)} />}{/* Core 2.3.0 */}
+    {core && titleSheetHost && <TitleSheet open={active} host={titleSheetHost} onClose={() => setTitleSheet(null)} />}{/* Core 2.4.0: X on a whole show or film */}
     {removing && <WatchRemoveConfirm name={removing.meta.name} onRemove={() => { if (isSaved(removing)) saveItem(removing); }} onClose={() => setRemoving(null)} />}{/* Core 1.4.0 */}
     {torrentLoading && <CinemaLoading title={torrentLoading.title} artwork={torrentLoading.artwork} error={torrentLoading.error} active={active}
       message={c(torrentLoading.job?.status === "downloading" ? "Buffering" : "Finding torrent sources")}

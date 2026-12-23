@@ -1,0 +1,267 @@
+/* Core 3.0.0 (Mark III), the page frame (review items M2, L1, L2 and Club's part of P1; board Tour25Bottom).
+   One frame for every page in Core's look:
+   - pages are black (the starfield shows through);
+   - content runs to the bottom of the screen: a fixed page ends 36 px up (2.25rem at 1080p, 24 CSS px at 1280x720), a
+     scrolling list runs to the edge and fades out over the last 4rem only, and rests 48 px up at the end of its scroll;
+   - while the music strip shows (--core-np-strip-room on :root, set by music/strip/NowPlayingStrip.tsx) every page ends
+     above it, so nothing sits under the strip. The frame carries the strip's room into each page (the strip's old
+     padding on .view moved nothing, since every page is positioned inside it, and is gone);
+   - one way to show hints: the slim hint (footer/SlimHint.tsx), as text floating over the fade, with no box behind it;
+   - no filled grey boxes: a thin outline or the focus ring marks a group. The Control Center's widgets and the options
+     sheets stay cards (they float over other screens); the drop, notices, the volume pill and the music strip float too,
+     so they keep a dark glass that reads over a game, in black rather than a grey slab.
+   This file is loaded last (look/frame.ts keeps its <style> after every page's stylesheet, lazily loaded ones too) and
+   every rule sits under :root:not(.core-aster-mode), so Settings › General › Aster mode brings Aster's look back whole.
+   It changes no transition (motion is look/motion.css's), only where things end and what fills them.
+   Pages drawn from a newer signed-off board keep that board's bottom: Apps (Tour25Apps: the shelf 100 px up) and the Jarvis
+   hub (Tour25Jarvis), whose pages already follow this rule in their own CSS.
+   New pages: use .core-page (+ .core-page-scroll for the list that scrolls) and .core-group for a group; don't draw a frame
+   of your own. Sizes are rem: 1rem = 16 px at 1920x1080 and 10.67 CSS px at 1280x720. */
+
+:root:not(.core-aster-mode) {
+  --core-page-gap: 2.25rem;                    /* where a fixed page ends: 36 px at 1080p */
+  --core-page-end: 3rem;                       /* where a scrolled list rests at its end: 48 px */
+  --core-page-fade: 4rem;                      /* the fade at the foot of a scrolling list */
+  --core-page-strip: var(--core-np-strip-room, 0rem);
+  --core-page-bottom: max(var(--core-page-gap), var(--core-page-strip));
+  --core-page-mask: linear-gradient(180deg, #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
+  --core-frame-line: rgb(244 244 241 / .14);
+  --core-frame-outline: inset 0 0 0 1.5px var(--core-frame-line);
+  --core-frame-outline-on: inset 0 0 0 1.5px rgb(244 244 241 / .42);
+  --core-frame-ring: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow);
+  --core-float-bg: rgb(0 0 0 / .86);
+  --core-float-shadow: 0 1.25rem 3.5rem rgb(0 0 0 / .55);
+  /* Aster's own bands, taken back: the footer went in 1.4.0, so its 5.5rem and the 8rem catalogue fade go too. */
+  --ui-hintbar-height: 2.25rem;
+  --aster-catalog-fade-height: 4rem;
+}
+/* Setup still shows Aster's full footer (Hints.tsx keeps it while setupStep is set), so its pages keep their room for it. */
+:root.core-in-setup:not(.core-aster-mode) { --ui-hintbar-height: 5.5rem; }
+
+/* ===== The frame for new pages ===== */
+:root:not(.core-aster-mode) .core-page {
+  position: absolute; top: var(--ui-topbar-height, 7rem); left: var(--pad-x, 6.5rem); right: var(--ui-gutter-end, 4.5rem);
+  bottom: var(--core-page-bottom); display: flex; flex-direction: column; min-height: 0; background: transparent;
+}
+:root:not(.core-aster-mode) .core-page-scroll {
+  flex: 1 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none;
+  margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+:root:not(.core-aster-mode) .core-group { background: transparent; box-shadow: var(--core-frame-outline); border-radius: 1.25rem; }
+
+/* ===== One way to show hints: the slim hint as text over the fade (boards Tour25Bottom, Tour25Store, Tour25Apps) ===== */
+:root:not(.core-aster-mode) .core-slim-hint {
+  right: var(--pad-x, 6.5rem); bottom: 1.125rem; height: 2.25rem; padding: 0; border-radius: 0; background: transparent;
+  -webkit-backdrop-filter: none; backdrop-filter: none; color: rgb(244 244 241 / .74);
+  text-shadow: 0 1px .75rem rgb(0 0 0 / .9), 0 0 .25rem rgb(0 0 0 / .8);
+}
+:root:not(.core-aster-mode) .core-slim-hint .hint-group { gap: 1.75rem; }
+
+/* ===== L1: where every page ends ===== */
+
+/* The strip's room is carried into each page below (strip.css no longer pads .view). */
+
+/* Aster's tab pages (Discord, Music tabs and full player, the sign-in pages, panels): 5.75rem became the frame's bottom.
+   The exceptions sit in :where() so the page rules that set their own place still win: Music's player bar keeps its 7rem
+   (the bar fills it), Stremio's page already runs to the edge, embedded copies sit in the flow. */
+:root:not(.core-aster-mode) .aster-tab-page:where(:not(.has-playerbar, .is-embedded, .cinema-page)) { bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) .power-settings-panel > .aster-tab-page { bottom: auto; }
+:root:not(.core-aster-mode) .aster-streaming-player.is-expanded .aster-tab-page { bottom: 0; }
+/* Music: the list runs to the edge and fades (not with the player bar, which covers the foot itself). */
+:root:not(.core-aster-mode) .aster-tab-page.core-music14:not(.has-playerbar) .cm-scroll {
+  margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+
+/* Home without Continue watching: the shelf sits 44 px up (was 6.8rem) and the hero comes down with it, the same 22.2rem
+   above the shelf as before. 2.5.0's Continue watching layout (.core-home-cw on the root) keeps its own. */
+:root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: calc(var(--core-page-bottom) + .5rem); }
+:root:not(.core-aster-mode):not(.core-home-cw) .home:not(.has-square-shelf) .hero { bottom: calc(var(--home-shelf-bottom) + 22.2rem); }
+
+/* Library and Emulation: the cards run to the edge and fade over the last 4rem only (was 8rem up to 4.5rem). */
+:root:not(.core-aster-mode) .library-viewport {
+  mask-image: linear-gradient(to bottom, var(--library-scroll-leading, #000) .9rem, #000 1.85rem,
+    #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
+}
+:root:not(.core-aster-mode) .grid-scroll:not(.library-windowed-scroll) {
+  mask-image: linear-gradient(180deg, transparent 0, #000 1.4rem,
+    #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
+}
+
+/* Settings and its categories: the page ran 5.2rem short of the bottom (its padding) and the list faded inside that. Now
+   the list runs to the edge and fades over the last 4rem while there's more below; its end rests 48 px up. */
+:root:not(.core-aster-mode) .settings.aster-settings { padding-bottom: 0; }
+:root:not(.core-aster-mode) .aster-settings .aster-settings-panel > .setup-scroll-viewport {
+  padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip));
+  mask-image: linear-gradient(to bottom, var(--setup-scroll-before, #000), #000 .95rem,
+    #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), var(--setup-scroll-after, #000) calc(100% - var(--core-page-strip)));
+}
+:root:not(.core-aster-mode) .aster-settings .aster-settings-panel > .setup-scroll-track { inset-block-end: var(--core-page-bottom); }
+:root:not(.core-aster-mode) .aster-settings .aster-settings-categories { padding-bottom: var(--core-page-bottom); }
+
+/* Club: the body ends at the frame; Past picks and the leaderboard run to the edge. */
+:root:not(.core-aster-mode) :is(.core-club-body, .core-club-pick) { bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) :is(.core-club-past-grid, .core-club-lb-table) {
+  margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+
+/* The Store: the shelves run to the edge (was 8.5rem up) so the third one peeks in; the focused game's line sits at the
+   foot on the left, clear of the hints on the right; the sort panel ends at the frame (was 6.875rem). */
+:root:not(.core-aster-mode) .core-store-body {
+  bottom: 0; padding-bottom: calc(var(--core-page-end) + 2.5rem + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + 2.5rem + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+:root:not(.core-aster-mode) .core-store-focus {
+  bottom: max(1.125rem, var(--core-page-strip)); right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;
+  text-shadow: 0 1px .75rem rgb(0 0 0 / .9);
+}
+:root:not(.core-aster-mode) .core-store-panel { bottom: var(--core-page-bottom); }
+
+/* Forge: the body ends at the frame (was 6.5rem); its lists and grids run to the edge. */
+:root:not(.core-aster-mode) .core-forge-body { bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) .core-forge-list {
+  max-height: calc(100% + 1.5rem + var(--core-page-bottom)); margin-bottom: calc(-.75rem - var(--core-page-bottom));
+  padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+:root:not(.core-aster-mode) .core-forge-grid {
+  margin-bottom: calc(-.75rem - var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+
+/* Media: the tiles end above a slimmer info line at the foot (was body 7.5rem, a 6rem grey band); the viewer's bar floats
+   just above the hints (was 5.5rem). */
+:root:not(.core-aster-mode) .core-media-body { bottom: calc(var(--core-page-strip) + 5.25rem); }
+:root:not(.core-aster-mode) .core-media-info { bottom: var(--core-page-strip); height: 4.5rem; }
+:root:not(.core-aster-mode) .core-media-viewer-bar { bottom: calc(var(--core-page-bottom) + 2.25rem); }
+
+/* Activities, Quick Resume and Achievements pages: the frame's bottom (was 5.5rem); their lists run to the edge. */
+:root:not(.core-aster-mode) :is(.core-ap-main, .core-qr-main, .core-ach-main) { bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) :is(.core-ap-list, .core-qr-grid) {
+  margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+
+/* Core Control: the remap band and the side panel end at the frame (both ended about 5.6rem up). */
+:root:not(.core-aster-mode) .core-ctl-band { top: auto; bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) .core-ctl-panel { height: auto; bottom: var(--core-page-bottom); }
+
+/* Customization (and Aster's other game workspaces): the frame's bottom instead of 4.85rem, and the columns run to the edge. */
+:root:not(.core-aster-mode) .game-workspace { padding-bottom: var(--core-page-bottom); }
+:root:not(.core-aster-mode) .core-cz-scroll {
+  margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
+}
+
+/* ===== L2: no grey boxes on pages ===== */
+
+/* Groups: black with the thin outline at rest; the focus ring alone (no lighter fill) when focused. */
+:root:not(.core-aster-mode) :is(
+  .core-cz-art, .core-cz-tile, .core-cz-note,
+  .core-top, .core-sr, .core-s-recent,
+  .core-store-more, .core-store-genre, .core-store-panel, .core-store-card, .core-buy-row:not(.is-key),
+  .core-club .core-club-card, .core-club-vote-row, .core-club-body .core-club-vote-head,
+  .core-forge-card, .core-forge-vs, .core-forge-card-tile,
+  .core-ctl-band, .core-ctl-panel, .core-ctl-padchip, .core-ctl-test-card,
+  .cm-continue-card, .cm-card, .cm-chip, .cm-explore-tile, .cm-cards .cm-row, .core-ytm-signin-card,
+  .core-ach-page .core-ach-row:not(.is-ultra, .is-mastery), .core-ach-tier,
+  .core-source-hit,
+  .core-activities-page .core-activity-row:not(.is-new),
+  .core-activity-drop .core-activity-row:not(.is-new)
+):not(.is-focused):not(:focus-visible) {
+  background: transparent; border-color: transparent; box-shadow: var(--core-frame-outline);
+}
+:root:not(.core-aster-mode) :is(
+  .core-cz-art, .core-cz-tile, .core-cz-note,
+  .core-top, .core-sr, .core-s-recent,
+  .core-store-more, .core-store-genre, .core-store-panel, .core-store-card, .core-store-sr, .core-buy-row,
+  .core-club .core-club-card, .core-club-vote-row, .core-club-body .core-club-vote-head,
+  .core-forge-card, .core-forge-vs, .core-forge-card-tile, .core-forge-row, .core-fomod-option,
+  .core-ctl-band, .core-ctl-panel, .core-ctl-padchip, .core-ctl-test-card,
+  .cm-continue-card, .cm-card, .cm-chip, .cm-explore-tile, .cm-cards .cm-row, .core-ytm-signin-card,
+  .core-ach-page .core-ach-row:not(.is-ultra, .is-mastery), .core-ach-tier,
+  .core-source-hit,
+  .core-activities-page .core-activity-row:not(.is-new),
+  .core-activity-drop .core-activity-row:not(.is-new)
+):is(.is-focused, :focus-visible) { background: transparent; border-color: transparent; }
+/* A chosen one (the controller in use) shows by a brighter outline, now that there's no lighter fill. */
+:root:not(.core-aster-mode) .core-ctl-padchip.is-on:not(.is-focused) { box-shadow: var(--core-frame-outline-on); }
+/* Forge's key tile (add a Nexus key) keeps its own fainter hairline, on black. */
+:root:not(.core-aster-mode) .core-forge-card-tile.is-key:not(.is-focused) { box-shadow: inset 0 0 0 1px rgb(244 244 241 / .10); }
+/* Achievements' rare rows keep their coloured hairline, on black. */
+:root:not(.core-aster-mode) .core-ach-page .core-ach-row:is(.is-ultra, .is-mastery) { background: linear-gradient(#000, #000) padding-box, var(--core-ach-edge, linear-gradient(90deg, #E0314A, #F5C451)) border-box; }
+:root:not(.core-aster-mode) .core-ach-page .core-ach-row.is-mastery { --core-ach-edge: var(--stones); }
+/* The leaderboard: rows on black with a hairline between them (the zebra and the slabs go). */
+:root:not(.core-aster-mode) .core-club-lb-row:not(.is-head) { background: transparent; box-shadow: inset 0 -1px 0 rgb(244 244 241 / .08); }
+:root:not(.core-aster-mode) .core-club-lb-row.is-you:not(.is-focused) { box-shadow: var(--core-frame-outline-on); }
+:root:not(.core-aster-mode) .core-club-lb-row.is-focused { background: transparent; box-shadow: var(--core-frame-ring); }
+
+/* The search bar's outer field and the mic already draw their cyan edge: no fill under it (the text box inside is the
+   game page's own fix, L5). Jarvis's answer card and the top result's art: no fill. */
+:root:not(.core-aster-mode) .core-s-bar .core-s-field .setup-input-field,
+:root:not(.core-aster-mode) .core-s-mic:not(.is-live),
+:root:not(.core-aster-mode) .core-s-jarvis,
+:root:not(.core-aster-mode) .core-top-art { background: transparent; }
+/* Media's info line: on black, a hairline over it instead of a 6rem grey band. */
+:root:not(.core-aster-mode) .core-media-info { background: transparent; box-shadow: inset 0 1.5px 0 var(--core-frame-line); }
+/* Customization's music preview: black inside its frame. */
+:root:not(.core-aster-mode) .core-cz-frame-music { background: #000; }
+
+/* Art that hasn't loaded yet: black, not a grey tile (the picture covers it once it's in). */
+:root:not(.core-aster-mode) :is(.core-store-cap, .core-excl-free:not(.is-mystery), .core-excl-tile, .core-media-tile, .core-gt,
+  .core-qr-art, .core-forge-card-tile > img, .core-forge-pic) { background: #000; }
+:root:not(.core-aster-mode) .core-forge-pic-none { background: transparent; box-shadow: var(--core-frame-outline); }
+
+/* Dialogs over a page (Buy, Forge's FOMOD and phone code, Forge's tile summary, Core Control's binding list, Music's letter
+   picker): black with the outline, their shadow kept. The listening card: black. */
+:root:not(.core-aster-mode) :is(.core-buy, .core-forge-dialog, .core-forge-summary, .core-ctl-list, .cm-letter-panel) {
+  background: #000; border-color: transparent; box-shadow: var(--core-frame-outline), 0 1.5rem 3.75rem rgb(0 0 0 / .7);
+}
+:root:not(.core-aster-mode) .core-forge-summary::before { background: #000; border-color: var(--core-frame-line); }
+:root:not(.core-aster-mode) .core-s-listening { background: #000; }
+
+/* Discord: black columns with the outline; the remaining fills only mark what's open or on. Focus is the page's own. */
+:root:not(.core-aster-mode) .app:not(.aster-light) .aster-tab-page.discord-tab {
+  --dc-panel: transparent; --dc-tint-1: transparent; --dc-tint-2: rgb(244 244 241 / .08); --dc-tint-3: rgb(244 244 241 / .12);
+}
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-col { box-shadow: var(--core-frame-outline); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-dock,
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-dock > :is(.dc-user, .dc-voice) { background: transparent; --dc-panel: transparent; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-dock { box-shadow: var(--core-frame-outline); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab :is(.dc-user-key, .dc-tool, .dc-chip, .dc-compose, .dc-reaction):not(:focus, :focus-visible, .is-focused) {
+  background: transparent; box-shadow: var(--core-frame-outline);
+}
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab :is(.dc-user-key, .dc-tool, .dc-chip, .dc-compose, .dc-reaction):is(:focus, :focus-visible, .is-focused) { background: transparent; }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab :is(.dc-tool.is-on, .dc-reaction.is-mine):not(:focus, :focus-visible, .is-focused) { box-shadow: var(--core-frame-outline-on); }
+:root:not(.core-aster-mode) .app:not(.aster-light) .discord-tab .dc-msg-menu { background: #000; box-shadow: var(--core-frame-outline); }
+
+/* ===== What floats over every page: dark glass in black ===== */
+/* The drop, a notice, the volume pill: black glass with the outline, readable over a game, never the gunmetal slab. No
+   blur on the drop (it unrolls with a clip, and a blur under a moving clip costs frames). */
+:root:not(.core-aster-mode) .core-activity-drop { background: rgb(0 0 0 / .9); box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6), var(--core-frame-outline); }
+:root:not(.core-aster-mode) .core-notice-card { background: var(--core-float-bg); box-shadow: var(--core-float-shadow), var(--core-frame-outline); }
+:root:not(.core-aster-mode) .core-volume-pill { background: var(--core-float-bg); box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45), var(--core-frame-outline); }
+/* The music strip already blurs what's under it: black glass, the outline. */
+:root:not(.core-aster-mode) .core-strip { background: rgb(0 0 0 / .72); box-shadow: 0 .625rem 2.5rem rgb(0 0 0 / .5), var(--core-frame-outline); }
+/* The photo viewer's bar floats over the picture. */
+:root:not(.core-aster-mode) .core-media-viewer-bar { background: rgb(0 0 0 / .6); box-shadow: var(--core-frame-outline); }
+
+/* ===== Club (P1): Past picks in even rows, the ring on the art ===== */
+/* 2.5.0's free-shaped art made the rows ragged and put the ring on a full-width block that stuck out past tall art. Every
+   cover is now the same 300 px box (one art height per row, so every title lines up); the picture keeps its own shape,
+   standing on the box's foot at its left edge (where the rows already lined up, and where the "In library" mark sits);
+   the ring is the picture's own, so it never sticks out (the lift goes: it belonged to the full-width block). */
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile-cover {
+  display: flex; align-items: flex-end; justify-content: flex-start; height: var(--core-club-cover-h, 18.75rem);
+}
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile-art { flex: none; max-height: 100%; }
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile-art.has-shape { align-self: flex-end; }
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile.is-focused .core-club-tile-cover { box-shadow: none; translate: none; }
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile.is-focused .core-club-tile-art { box-shadow: var(--core-frame-ring); }
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile.is-focused .core-club-tile-art.is-owned {
+  box-shadow: inset 0 0 0 3px #7E858F, var(--core-frame-ring);
+}
+:root:not(.core-aster-mode) .core-club-past-grid .core-club-tile-cover > .core-club-line { bottom: .5rem; z-index: 1; }

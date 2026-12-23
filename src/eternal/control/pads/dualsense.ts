@@ -39,7 +39,7 @@ const stick = (id: "ls" | "rs", x: number): Part => ({ id, shape: "stick", x: f.
 export const pad: Pad = {
   kind: "dualsense", label: "DualSense", back: false, analog: true, rumble: true, sticks: ["ls", "rs"],
   names: [["ls", "Left stick"], ["rs", "Right stick"], ...dpad, ["a", "Cross"], ["b", "Circle"], ["x", "Square"], ["y", "Triangle"],
-    ["lb", "L1"], ["rb", "R1"], ["lt", "L2"], ["rt", "R2"], ["l3", "L3"], ["r3", "R3"], ["view", "Create"], ["menu", "Options"], ["touchpad", "Touchpad"], ["home", "PS"]],
+    ["lb", "L1"], ["rb", "R1"], ["lt", "L2"], ["rt", "R2"], ["l3", "L3"], ["r3", "R3"], ["view", "Create"], ["menu", "Options"], ["touchpad", "Touchpad"], ["capture", "Mute"], ["home", "PS"]],
   body: { front: smooth(f.at(mirror(HALF))) },
   // The light bar either side of the touchpad, and the mute button.
   detail: { front: `M${P(-30.2, 14)} L${P(-28.6, 37)} M${P(30.2, 14)} L${P(28.6, 37)} ${pill(0, 66.5, 6.4, 2.2)}` },

@@ -8,7 +8,7 @@
 //
 // The tile joins Quick settings through audioMenu.tsx (coreAudioControls and coreAudioPins), the same door Sound and
 // Microphone use, so QuickSettingsControls.tsx (Aster's) needs no new line.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api, isTauri, type ConnectedController } from "../../api";
 import { patchAster } from "../../aster";
@@ -20,6 +20,7 @@ import { connectedNames, useBluetoothDevices } from "./bluetoothPanel";
 import { core } from "../coreApi";
 import { placeBeside } from "./cc22";
 import "./widgets22.css";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 declare module "../../types" {
   interface AsterSettings {
@@ -116,7 +117,7 @@ export const rememberPins = (ids: string[]) => { lastPins = ids; };
 function placeOnce() {
   const settings = useStore.getState().settings;
   if (!settings || settings.aster?.coreBluetoothPinPlaced || !lastPins?.includes(CORE_BLUETOOTH_PIN)) return;
-  void patchAster({ quickPins: lastPins, coreBluetoothPinPlaced: true }).catch(() => {});
+  void patchAster({ quickPins: lastPins, coreBluetoothPinPlaced: true }).catch(quiet("settings", "the Bluetooth tile's pin wasn't saved"));
 }
 
 const ICON = <svg className="aster-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
@@ -129,12 +130,18 @@ export function BluetoothTile({ focused, dashboard, onFocus, activate }: {
   const { radio, switching, pads, armedUntil } = useBluetooth();
   const button = useRef<HTMLButtonElement>(null);
   const paired = useBluetoothDevices(!!radio?.on);
+  // Core 2.4.0: whether the tile's button has the focus (in the Control Center `focused` only marks a tile being moved).
+  const [hasFocus, setHasFocus] = useState(false);
+  useEffect(() => { setHasFocus(!!button.current && button.current.ownerDocument.activeElement === button.current); }, []);
   // meaning: options (X on the tile turns it on or off; the Control Center's Quick settings answer at Layer.update + 11).
+  // Core 2.4.0 (2.3.0 tour: Sleep and Close game stopped halfway): the layer is there only while the tile has the focus.
+  // Always there, it ranked above the Control Center's bottom row (Layer.update + 11) and made Core think it owned every
+  // held A. A test keeps every tile's layer focus-only (src/eternal/controls/holds.test.mjs).
   useInput((action, repeat) => {
     if (action !== "x" || !button.current || button.current.ownerDocument.activeElement !== button.current) return false;
     if (!repeat) void toggleBluetooth();
     return "silent";
-  }, Layer.update + 12, !!dashboard && !!radio?.present);
+  }, Layer.update + 12, !!dashboard && !!radio?.present && (hasFocus || !!focused));
   useEffect(() => {
     void read();
     const timer = window.setInterval(() => void read(), 5000);
@@ -159,7 +166,7 @@ export function BluetoothTile({ focused, dashboard, onFocus, activate }: {
     <button ref={button} type="button" className={`cc-quick-control${focused ? " is-focused" : ""}${armed ? " is-asking" : ""}`}
       data-cc-widget-control={dashboard ? `quick:${CORE_BLUETOOTH_PIN}` : undefined} data-quick-option={CORE_BLUETOOTH_PIN}
       aria-haspopup="dialog" aria-label={`${t("Bluetooth")} ${value}. ${line}`}
-      onFocus={onFocus} onClick={activate}>
+      onFocus={() => { setHasFocus(true); onFocus?.(); }} onBlur={() => setHasFocus(false)} onClick={activate}>
       {ICON}
       <strong>{t("Bluetooth")}</strong>
       <output>{value}</output>

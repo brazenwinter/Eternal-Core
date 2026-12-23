@@ -1,0 +1,374 @@
+// Core 2.4.0: what's behind player.ts. Three engines, one player:
+// - YouTube Music songs, uploads and YouTube Music episodes: YouTube Music's own player in Core's hidden signed-in
+//   page (the owner's choice, "Yes, I have Premium"; src-tauri/src/eternal/ytm_player.rs and ytm_player.js), with
+//   YouTube Music's own queue as Up next. Its events reach here as `core:music` (what plays, the queue) on every
+//   change and once a second while playing; nothing here polls it. When the page fails twice, ordinary songs play on
+//   the backup player (youtube_music.rs, no account), which sends the same events; uploads have no backup.
+// - Files on this PC: Aster's audio element (src/music.ts), whose own events fill useMusic.
+// - Podcast feeds (RSS): podcastPlayer.ts's audio element, whose own events fill usePodcastPlayer.
+// Whichever started last is what the player shows (`useActiveMusicSource`). A press updates the view at once
+// (optimistic) and the next event confirms it.
+import { useEffect, useMemo, useState } from "react";
+import { create } from "zustand";
+import { isTauri } from "../../api";
+import type { Track } from "../../asterApi";
+import { seekMusic, selectQueuedTrack, setMusicVolume, skipTrack, startTrack, toggleTrack, upcomingTrackIndices, useMusic } from "../../music";
+import { nextMusicRepeat } from "../../musicPlayer";
+import { toast } from "../../store";
+import { t } from "../../i18n";
+import { youtubeMusicOpen, youtubeMusicPlayer, youtubeMusicQueue, type YouTubeMusicItem } from "../../youtubeMusic";
+import { core } from "../coreApi";
+import { isPlayable, itemKey, isVideoId, videoIdOf, type MusicItem } from "./item";
+import { jumpPodcast, playEpisode, setPodcastVolume, togglePodcast, usePodcastPlayer } from "./podcastPlayer";
+import type { NowItem, PlayerActions, PlayerRepeatMode, PlayerView } from "./player";
+import { activeChosen, chooseWidgetSource, useActiveMusicSource, type ActiveMusicSource } from "./activeSource";
+import { applyQueueChange, type QueueChange } from "./queueOps";
+import { createHighlighter } from "./highlight";
+import { reportProblem } from "../notices/problem";
+
+// ---- YouTube Music: the Rust player's events ----
+
+/** One entry of the Rust player's queue (youtube_music_order.rs `Entry`). */
+export type YtmEntry = { id: string; uri: string; title: string; artist?: string | null; art?: string | null; canRemove?: boolean;
+  album?: string | null; seconds?: number; upload?: boolean };
+/** The Rust player's snapshot (youtube_music.rs `snapshot`). */
+export type YtmNow = { id?: string; videoId?: string | null; title: string; artist?: string | null; album?: string | null; cover?: string | null;
+  duration: number; elapsed: number; volume: number; playing: boolean; loading?: boolean; shuffle: boolean; repeat: PlayerRepeatMode;
+  canShuffle?: boolean; canRepeat?: boolean; notice?: string | null; upload?: boolean;
+  /** 2.4.0: YouTube Music paused here because the account plays on another device (Play takes it back). */
+  elsewhere?: boolean;
+  /** 2.4.0: an ad is playing (with Premium there should be none). */
+  ad?: boolean;
+  /** 2.4.0: "page" while YouTube Music's own player plays; absent on the backup player. */
+  engine?: "page" };
+export type YtmEvent = { now: YtmNow | null; queue?: { current: YtmEntry | null; next: YtmEntry[] } | null; rev?: number };
+
+type YtmState = { now: YtmNow | null; queue: { current: YtmEntry | null; next: YtmEntry[] } | null; at: number; heard: boolean };
+export const useYtmPlayer = create<YtmState>(() => ({ now: null, queue: null, at: 0, heard: false }));
+
+/** Applies one event (also used by tests). The queue only comes when it changed. */
+export function applyYtmEvent(event: YtmEvent, at = Date.now()) {
+  useYtmPlayer.setState((state) => ({ now: event.now ? { ...event.now, title: event.now.title?.trim() ? event.now.title : state.now?.title ?? "" } : null,
+    queue: event.queue === undefined ? state.queue : event.queue, at, heard: true }));
+}
+
+/** Calls `run` with what the player says now and on every event after (Aster's Music widget page). Ends with the
+ *  function it answers. */
+export function followYtmPlayer(run: (now: YtmNow | null) => void) {
+  listen();
+  run(useYtmPlayer.getState().now);
+  return useYtmPlayer.subscribe((state, previous) => { if (state.now !== previous.now) run(state.now); });
+}
+
+let listening = false;
+function listen() {
+  if (listening || !isTauri) return;
+  listening = true;
+  void import("@tauri-apps/api/event").then(({ listen: on }) => on<YtmEvent>("core:music", ({ payload }) => {
+    applyYtmEvent(payload);
+  }));
+  // One read when the first screen asks (after a reload the player may already hold a song), then events only.
+  void Promise.all([youtubeMusicPlayer().catch(() => null), youtubeMusicQueue().catch(() => null)]).then(([now, queue]) => {
+    if (useYtmPlayer.getState().heard) return;
+    applyYtmEvent({ now: now?.title?.trim() ? now as unknown as YtmNow : null, queue: queue as YtmState["queue"] });
+  });
+}
+
+// ---- Shapes ----
+
+const entryItem = (entry: YtmEntry): MusicItem => {
+  const video = /[?&]v=([0-9A-Za-z_-]{11})/.exec(entry.uri)?.[1] ?? entry.id.split(":")[0];
+  return { key: itemKey("ytm", "song", entry.id), kind: "song", source: "ytm", id: isVideoId(video) ? video : entry.id, title: entry.title,
+    artist: entry.artist ?? null, album: entry.album ?? null, art: entry.art ?? null, duration: entry.seconds, isUpload: !!entry.upload, path: entry.uri };
+};
+const trackItem = (track: Track): MusicItem => ({ key: itemKey("file", "song", track.path), kind: "song", source: "file", id: track.path,
+  title: track.title, artist: track.artist ?? null, album: track.album ?? null, art: track.cover ?? null, duration: track.durationSeconds, path: track.path });
+
+/** What the player shows: the source that started last, else whichever has a song. */
+function pick(chosen: ActiveMusicSource | undefined, ytm: YtmState, local: boolean, podcast: { episode?: unknown; playing: boolean }): ActiveMusicSource | undefined {
+  if (chosen === "podcast" && podcast.episode) return "podcast";
+  if (chosen === "local" && local) return "local";
+  if (chosen === "youtubeMusic" && ytm.now) return "youtubeMusic";
+  if (ytm.now?.playing) return "youtubeMusic";
+  if (podcast.playing) return "podcast";
+  if (local) return "local";
+  if (ytm.now) return "youtubeMusic";
+  return podcast.episode ? "podcast" : undefined;
+}
+
+/** Re-renders twice a second while something plays and the caller is on screen, so the position moves between
+ *  events. This only redraws; it asks the player nothing. */
+function useTicking(on: boolean) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => setTick((value) => value + 1), 500);
+    return () => clearInterval(timer);
+  }, [on]);
+}
+
+export function usePlayerState(active = true): PlayerView {
+  useEffect(() => { listen(); }, []);
+  const chosen = useActiveMusicSource();
+  const ytm = useYtmPlayer();
+  const music = useMusic();
+  const podcast = usePodcastPlayer();
+  const local = music.queue[music.index];
+  const source = pick(chosen, ytm, !!local, podcast);
+  const playing = source === "youtubeMusic" ? !!ytm.now?.playing && !ytm.now.loading : source === "local" ? music.playing : source === "podcast" ? podcast.playing : false;
+  useTicking(active && playing && source === "youtubeMusic");
+  const queue = useMemo(() => {
+    if (source === "youtubeMusic") return (ytm.queue?.next ?? []).map(entryItem);
+    if (source === "local") return upcomingTrackIndices(music.queue.length, music.index, music.shuffle).map((index) => trackItem(music.queue[index]));
+    return [];
+  }, [source, ytm.queue, music.queue, music.index, music.shuffle]);
+
+  let current: NowItem | null = null;
+  if (source === "youtubeMusic" && ytm.now) {
+    const now = ytm.now;
+    const entry = ytm.queue?.current;
+    const base = entry ? entryItem(entry) : { key: itemKey("ytm", "song", now.videoId ?? now.title), kind: "song" as const, source: "ytm" as const,
+      id: now.videoId ?? now.id ?? now.title, title: now.title };
+    const moved = now.playing && !now.loading ? (Date.now() - ytm.at) / 1000 : 0;
+    const duration = now.duration || entry?.seconds || 0;
+    current = { ...base, title: now.title || base.title, artist: now.artist ?? base.artist ?? null, album: now.album ?? base.album ?? null,
+      art: now.cover ?? base.art ?? null, position: Math.max(0, Math.min(duration || Infinity, now.elapsed + moved)), duration,
+      state: now.loading ? "loading" : now.playing ? "playing" : "paused", isUpload: !!(now.upload ?? entry?.upload), notice: now.notice ?? null,
+      elsewhere: !!now.elsewhere };
+  } else if (source === "local" && local) {
+    current = { ...trackItem(local), position: music.elapsed, duration: music.duration, state: music.playing ? "playing" : "paused", isUpload: false };
+  } else if (source === "podcast" && podcast.episode) {
+    const episode = podcast.episode;
+    current = { key: itemKey("podcast", "episode", episode.id), kind: "episode", source: "podcast", id: episode.id, title: episode.title,
+      artist: episode.show, art: episode.art ?? null, path: episode.audio, position: podcast.position, duration: podcast.duration,
+      state: podcast.playing ? "playing" : "paused", isUpload: false };
+  }
+  return {
+    current, queue,
+    shuffle: source === "youtubeMusic" ? !!ytm.now?.shuffle : source === "local" ? music.shuffle : false,
+    repeat: source === "youtubeMusic" ? ytm.now?.repeat ?? "off" : source === "local" ? music.repeat : "off",
+    volume: source === "youtubeMusic" ? Math.round((ytm.now?.volume ?? 1) * 100) : source === "local" ? Math.round(music.volume) : Math.round(podcast.volume * 100),
+    episode: source === "podcast",
+    canShuffle: source !== "podcast", canRepeat: source !== "podcast",
+  };
+}
+
+// ---- Actions ----
+
+function activeSource(): ActiveMusicSource | undefined {
+  const music = useMusic.getState();
+  return pick(activeChosen(), useYtmPlayer.getState(), !!music.queue[music.index], usePodcastPlayer.getState());
+}
+
+/** The Rust player's change call; the answer is also applied at once (an event follows). */
+async function ytmChange(change: Parameters<typeof youtubeMusicPlayer>[0]) {
+  try {
+    const now = await youtubeMusicPlayer(change);
+    if (now) applyYtmEvent({ now: now as unknown as YtmNow });
+  } catch (error) {
+    reportProblem({ area: "music", what: t("YouTube Music didn't take that"), why: t("Its player page didn't answer in time"),
+      action: { label: t("Try again"), run: () => ytmChange(change) }, error });
+  }
+}
+
+/** Instant Next/Previous on screen: show the song the press is going to at once (the player's event confirms it).
+ *  YouTube Music's own queue is already in the order it plays (its shuffle reorders it); the backup player picks at
+ *  random on Next with shuffle on, so there it waits for the event. */
+function showAhead(direction: 1 | -1) {
+  const state = useYtmPlayer.getState();
+  if (!state.now || direction < 0 || state.now.repeat === "one") return;
+  const next = state.queue?.next?.[0];
+  if (!next || (state.now.shuffle && state.now.engine !== "page")) return;
+  applyYtmEvent({ now: { ...state.now, title: next.title, artist: next.artist ?? null, cover: next.art ?? null, elapsed: 0, duration: next.seconds ?? 0,
+    loading: true, playing: true, videoId: videoIdOf(entryItem(next)), upload: next.upload },
+    queue: state.queue ? { current: next, next: state.queue.next.slice(1) } : null });
+}
+
+async function ytmQueue(change: QueueChange) {
+  // On screen at once, then the Rust queue (its event confirms or puts it back).
+  const state = useYtmPlayer.getState();
+  if (state.queue) applyYtmEvent({ now: state.now, queue: applyQueueChange(state.queue, change) });
+  try {
+    const queue = await youtubeMusicQueue(change as never);
+    if (queue) applyYtmEvent({ now: useYtmPlayer.getState().now, queue: queue as YtmState["queue"] });
+  } catch (error) { console.warn("[core:music] queue", error); toast(t("Couldn't change Up next just now"), "warn"); }
+}
+
+const asYtm = (item: MusicItem): YouTubeMusicItem => ({ id: item.id, title: item.title, subtitle: item.artist ?? null, art: item.art ?? null,
+  kind: "track", path: item.path && item.path.startsWith("/watch") ? item.path : `/watch?v=${videoIdOf(item) ?? item.id}` });
+
+export const playerActions: PlayerActions = {
+  async playQueue(items, index = 0) {
+    const chosen = items[Math.max(0, Math.min(index, items.length - 1))];
+    if (!chosen) return;
+    // An album, artist, playlist or station plays from its first song (its page's tracks).
+    if (!isPlayable(chosen)) {
+      const tracks = await expand(chosen).catch(() => [] as MusicItem[]);
+      if (!tracks.length) { toast(t("Nothing to play there yet"), "info"); return; }
+      return playerActions.playQueue(tracks, 0);
+    }
+    if (chosen.source === "file") {
+      // Files play on their own player for now (they keep Aster's equalizer and surround); only files join this queue.
+      const files = items.filter((item) => item.source === "file");
+      const tracks = files.map(fileTrack).filter((track): track is Track => !!track);
+      const at = tracks.findIndex((track) => track.path === chosen.id);
+      if (!tracks.length || at < 0) { toast(t("Those files aren't in the library any more"), "warn"); return; }
+      chooseWidgetSource("local");
+      startTrack(tracks, at);
+      return;
+    }
+    if (chosen.source === "podcast") {
+      chooseWidgetSource("podcast");
+      playEpisode({ id: chosen.id, title: chosen.title, show: chosen.artist ?? "", art: chosen.art ?? null, audio: chosen.path ?? "" });
+      return;
+    }
+    // YouTube Music: songs, uploads and episodes, the list's other songs after it.
+    const songs = items.filter((item) => item.source === "ytm" && (item.kind === "song" || item.kind === "episode") && videoIdOf(item));
+    const queue = songs.map(asYtm);
+    const target = asYtm(chosen);
+    chooseWidgetSource("youtubeMusic");
+    // On screen at once.
+    const prev = useYtmPlayer.getState().now;
+    const at = songs.indexOf(chosen);
+    applyYtmEvent({ now: { title: chosen.title, artist: chosen.artist ?? null, cover: chosen.art ?? null, elapsed: 0, duration: chosen.duration ?? 0, volume: prev?.volume ?? 1,
+      playing: true, loading: true, shuffle: prev?.shuffle ?? false, repeat: prev?.repeat ?? "off", videoId: videoIdOf(chosen), upload: chosen.isUpload },
+      queue: { current: toEntry(chosen), next: (at >= 0 ? songs.slice(at + 1) : []).map(toEntry) } });
+    // 2.5.0 (2.4.0 tour: "unhandled: youtube-music-content"): a song that didn't start gives one calm line. When Core's
+    // own notice already says so on the player, that is the line; otherwise a toast.
+    try {
+      await youtubeMusicOpen(target.path, queue.length ? queue : [target], chosen.kind === "episode" ? false : undefined, chosen.start);
+    } catch (error) {
+      console.warn("[core:music] open", error);
+      if (!useYtmPlayer.getState().now?.notice) toast(t(openFailedLines[openFailures++ % openFailedLines.length]), "warn");
+    }
+  },
+  play() { control("play"); },
+  pause() { control("pause"); },
+  toggle() { control("toggle"); },
+  next() { control("next"); },
+  previous() { control("previous"); },
+  seek(seconds) {
+    const source = activeSource();
+    if (source === "podcast") jumpPodcast(seconds - usePodcastPlayer.getState().position);
+    else if (source === "local") seekMusic(seconds);
+    else if (source === "youtubeMusic") {
+      const state = useYtmPlayer.getState();
+      if (state.now) applyYtmEvent({ now: { ...state.now, elapsed: seconds } });
+      void ytmChange({ position: seconds });
+    }
+  },
+  setVolume(volume) {
+    const source = activeSource();
+    if (source === "podcast") setPodcastVolume(volume / 100);
+    else if (source === "local") setMusicVolume(volume);
+    else if (source === "youtubeMusic") void ytmChange({ volume: volume / 100 });
+  },
+  playNext(item) { queueItem(item, "next"); },
+  addToQueue(item) { queueItem(item, "add"); },
+  removeFromQueue(index) {
+    const source = activeSource();
+    if (source === "local") { toast(t("Up next for files can't be changed yet"), "info"); return; }
+    const entry = useYtmPlayer.getState().queue?.next?.[index];
+    if (entry) void ytmQueue({ action: "remove", id: entry.id, uri: entry.uri });
+  },
+  moveInQueue(from, to) {
+    if (activeSource() === "local") { toast(t("Up next for files can't be changed yet"), "info"); return; }
+    const entry = useYtmPlayer.getState().queue?.next?.[from];
+    if (entry && from !== to) void ytmQueue({ action: "move", id: entry.id, uri: entry.uri, to });
+  },
+  jumpTo(index) {
+    const source = activeSource();
+    if (source === "local") {
+      const music = useMusic.getState();
+      const position = upcomingTrackIndices(music.queue.length, music.index, music.shuffle)[index];
+      if (position !== undefined) selectQueuedTrack(position);
+      return;
+    }
+    const state = useYtmPlayer.getState();
+    const entry = state.queue?.next?.[index];
+    if (!entry) return;
+    if (state.now) applyYtmEvent({ now: { ...state.now, title: entry.title, artist: entry.artist ?? null, cover: entry.art ?? null, elapsed: 0, duration: entry.seconds ?? 0, loading: true, playing: true },
+      queue: { current: entry, next: state.queue!.next.slice(index + 1) } });
+    void ytmQueue({ action: "jump", id: entry.id, uri: entry.uri });
+  },
+  setShuffle(on) {
+    const source = activeSource();
+    if (source === "local") useMusic.setState((music) => ({ shuffle: on ?? !music.shuffle }));
+    else if (source === "youtubeMusic") void ytmChange({ shuffle: on ?? !useYtmPlayer.getState().now?.shuffle });
+  },
+  setRepeat(mode) {
+    const source = activeSource();
+    if (source === "local") useMusic.setState((music) => ({ repeat: mode ?? nextMusicRepeat(music.repeat) }));
+    else if (source === "youtubeMusic") void ytmChange({ repeat: mode ?? nextMusicRepeat(useYtmPlayer.getState().now?.repeat ?? "off") });
+  },
+};
+
+/** One calm line when a song didn't start, never the same twice running. */
+const openFailedLines = ["That one wouldn't start just now. Try it again in a moment.", "YouTube Music didn't take that one. Another go in a moment should do it."];
+let openFailures = 0;
+
+function toEntry(item: MusicItem): YtmEntry {
+  const id = videoIdOf(item) ?? item.id;
+  return { id, uri: `/watch?v=${id}`, title: item.title, artist: item.artist ?? null, art: item.art ?? null, canRemove: true, seconds: item.duration, upload: item.isUpload };
+}
+
+/** 2.5.0: when a press last reached the player (the now-playing strip lights up for a few seconds after one). */
+export const usePlayerPulse = create<{ at: number }>(() => ({ at: 0 }));
+
+/** Whether any of the three players holds something (a song, a file, an episode). */
+export function playerHasSomething(): boolean { return activeSource() !== undefined; }
+
+function control(action: "play" | "pause" | "toggle" | "next" | "previous") {
+  const source = activeSource();
+  usePlayerPulse.setState({ at: Date.now() });
+  if (source === "podcast") {
+    if (action === "next") jumpPodcast(30);
+    else if (action === "previous") jumpPodcast(-10);
+    else if (action === "toggle" || (action === "play") !== usePodcastPlayer.getState().playing) togglePodcast();
+    return;
+  }
+  if (source === "local") {
+    if (action === "next" || action === "previous") skipTrack(action === "next" ? 1 : -1);
+    else if (action === "toggle" || (action === "play") !== useMusic.getState().playing) toggleTrack();
+    return;
+  }
+  if (source !== "youtubeMusic") return;
+  const state = useYtmPlayer.getState();
+  if (action === "next") showAhead(1);
+  else if (action === "previous") { /* Previous may restart the song: the event says which */ }
+  else if (state.now) {
+    const playing = action === "toggle" ? !(state.now.playing && !state.now.elsewhere) : action === "play";
+    applyYtmEvent({ now: { ...state.now, playing, ...(playing ? { elsewhere: false, notice: null } : {}) } });
+  }
+  void ytmChange({ action });
+}
+
+function queueItem(item: MusicItem, where: "next" | "add") {
+  const source = activeSource();
+  if (item.source !== "ytm" || !videoIdOf(item)) {
+    toast(t(item.source === "file" ? "Files can't join this Up next yet" : "Only songs can join Up next"), "info");
+    return;
+  }
+  if (source !== "youtubeMusic" || !useYtmPlayer.getState().now) { void playerActions.playQueue([item], 0); return; }
+  const entry = toEntry(item);
+  void ytmQueue({ action: where, id: entry.id, uri: entry.uri, entry });
+  toast(t(where === "next" ? "Plays next" : "Added to Up next"), "info");
+}
+
+// ---- Files and collections (bound by libraryStore.ts, which knows the library) ----
+let fileTrack: (item: MusicItem) => Track | undefined = () => undefined;
+let expand: (item: MusicItem) => Promise<MusicItem[]> = async () => [];
+export function bindLibrary(find: (item: MusicItem) => Track | undefined, tracksOf: (item: MusicItem) => Promise<MusicItem[]>) {
+  fileTrack = find;
+  expand = tracksOf;
+}
+
+// ---- Ready on highlight ----
+// 2.4.0: with YouTube Music's own player, readying is only making sure Core's page is up (Rust, ytm_ready); nothing is
+// looked up. On the backup player, the song is looked up as before (one at a time; a new highlight cancels the last).
+const highlight = createHighlighter((id) => { void core<boolean>("ytm_ready", { id }).catch(() => undefined); });
+/** Highlighting a song readies it a moment after. */
+export function prefetchItem(item: MusicItem | null | undefined) {
+  if (!isTauri) return;
+  highlight(videoIdOf(item));
+}

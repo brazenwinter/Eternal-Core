@@ -2,6 +2,9 @@
 # (the front end's node tests and the Rust crate's cargo tests); a failing test fails the check.
 # Runs on pushes and PRs to eternal, by hand, from upstream-sync on each merge PR and from Release before publishing.
 # It never publishes a release or pushes a tag.
+# Core 2.5.0: the "Aster sorting" job is the merge gate. When the build holds an Aster release past the one Core forked
+# from, that release must be sorted into Vonn's three categories (docs/eternal/aster-sorting/<version>.md, complete and
+# signed off), or the check fails and Core can't be published (docs/eternal/UPSTREAM.md).
 name: Build
 
 on:
@@ -10,6 +13,7 @@ on:
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
     branches: [eternal]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       merge_ref:
@@ -30,10 +34,67 @@ permissions:
   pull-requests: write
 
 env:
+  UPSTREAM_GIT: https://github.com/LoZazaMastro/Aster.git
   UPSTREAM_LFS: https://github.com/LoZazaMastro/Aster.git/info/lfs
   FFMPEG: src-tauri/resources/aster-ffmpeg.exe
 
 jobs:
+  # The merge gate (src/eternal/tools/asterSorting.mjs gate). Runs beside the Windows build, so a sync PR still shows
+  # whether Aster's code builds while it is being sorted; either failing fails the check.
+  aster-sorting:
+    name: Aster sorting
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          lfs: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Fetch Aster's main and release tags
+        shell: bash
+        run: |
+          git fetch --no-tags origin main eternal
+          # Aster's tags go in their own namespace so they never become tags here. Today's eternal holds only the
+          # release Core forked from, which needs no tags; past it the gate says so if they couldn't be read.
+          if ! git fetch --no-tags "$UPSTREAM_GIT" '+refs/heads/main:refs/remotes/upstream/main' '+refs/tags/*:refs/upstream-tags/*'; then
+            echo "::warning::Couldn't fetch Aster's tags from $UPSTREAM_GIT"
+          fi
+
+      - name: Merge ${{ inputs.merge_ref }} into eternal
+        id: merge
+        if: ${{ inputs.merge_ref != '' }}
+        shell: bash
+        run: |
+          git config user.name "eternal-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin "${{ inputs.merge_ref }}"
+          git checkout -q -B check origin/eternal
+          if git merge --no-ff --no-edit "origin/${{ inputs.merge_ref }}" >/dev/null 2>&1; then
+            echo "heads=HEAD" >> "$GITHUB_OUTPUT"
+          else
+            # Conflicts: the Windows job reports them; the gate still checks eternal plus the branch.
+            git merge --abort
+            echo "heads=HEAD origin/${{ inputs.merge_ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check that every Aster release in this build is sorted and signed off
+        shell: bash
+        run: node src/eternal/tools/asterSorting.mjs gate ${{ steps.merge.outputs.heads || 'HEAD' }}
+
+      - name: Report on the merge PR
+        if: ${{ failure() && inputs.pr != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "${{ inputs.pr }}" --repo "${{ github.repository }}" \
+            --body "Aster sorting gate: not mergeable yet (the sorting file isn't complete and signed off). Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 210
@@ -82,6 +143,49 @@ jobs:
           actual=$(sha256sum "$FFMPEG" | cut -d' ' -f1)
           [ "$actual" = "${{ steps.ffmpeg.outputs.oid }}" ] || { echo "::error::ffmpeg SHA-256 mismatch"; exit 1; }
 
+      # Core 2.4.0: SDL3.dll (the controller reader) is libsdl-org's own release build, pinned in external-binaries.json
+      # ("sdl3"). The committed DLL must be byte for byte the one in that release's zip, so the check downloads the zip,
+      # checks its size and SHA-256, and compares. A failure here means the DLL or the pin moved without the other.
+      - name: Verify SDL3.dll against libsdl-org's release
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { python -c "import json,sys; print(json.load(open('src-tauri/external-binaries.json'))['sdl3'][sys.argv[1]])" "$1"; }
+          url=$(pin url); sha=$(pin sha256); size=$(pin size); payload=$(pin payload_sha256); version=$(pin version)
+          mkdir -p .cache/sdl3 && cd .cache/sdl3
+          curl -fsSL --retry 3 -o sdl3.zip "$url"
+          [ "$(stat -c %s sdl3.zip)" = "$size" ] || { echo "::error::SDL $version zip size differs from the pin"; exit 1; }
+          [ "$(sha256sum sdl3.zip | cut -d' ' -f1)" = "$sha" ] || { echo "::error::SDL $version zip SHA-256 differs from the pin"; exit 1; }
+          python -c "import zipfile; zipfile.ZipFile('sdl3.zip').extract('SDL3.dll')"
+          [ "$(sha256sum SDL3.dll | cut -d' ' -f1)" = "$payload" ] || { echo "::error::SDL3.dll in the release differs from the pin"; exit 1; }
+          cmp SDL3.dll ../../src-tauri/resources/SDL3.dll || { echo "::error::src-tauri/resources/SDL3.dll is not SDL $version's release DLL"; exit 1; }
+          echo "SDL3.dll is libsdl-org's SDL $version release build"
+
+      # Core 2.5.0: Core's own ears. The engine's libraries in src-tauri/resources/voice (linked through .cargo/config.toml and
+      # shipped in the installer's voice\ folder) must be byte for byte the ones in sherpa-onnx's own release archive,
+      # pinned in external-binaries.json ("sherpa-onnx"). The model itself is not bundled (his PC downloads it on his press).
+      - name: Verify the listening engine's libraries against sherpa-onnx's release
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { python -c "import json,sys; print(json.load(open('src-tauri/external-binaries.json'))['sherpa-onnx'][sys.argv[1]])" "$1"; }
+          url=$(pin url); sha=$(pin sha256); size=$(pin size); entry=$(pin entry); version=$(pin version)
+          mkdir -p .cache/sherpa && cd .cache/sherpa
+          curl -fsSL --retry 3 -o sherpa.tar.bz2 "$url"
+          [ "$(stat -c %s sherpa.tar.bz2)" = "$size" ] || { echo "::error::sherpa-onnx $version archive size differs from the pin"; exit 1; }
+          [ "$(sha256sum sherpa.tar.bz2 | cut -d' ' -f1)" = "$sha" ] || { echo "::error::sherpa-onnx $version archive SHA-256 differs from the pin"; exit 1; }
+          tar xjf sherpa.tar.bz2
+          python - "$entry" <<'PY'
+          import hashlib, json, pathlib, sys
+          pin = json.load(open('../../src-tauri/external-binaries.json'))['sherpa-onnx']
+          for name, sha in pin['payloads'].items():
+              shipped = pathlib.Path('../..', pin['payload_dir'], name).read_bytes()
+              released = pathlib.Path(sys.argv[1], name).read_bytes()
+              assert hashlib.sha256(released).hexdigest() == sha, f"{name} in the release differs from the pin"
+              assert shipped == released, f"{pin['payload_dir']}/{name} is not sherpa-onnx's release file"
+          print("The listening engine's libraries are sherpa-onnx " + pin['version'] + "'s release files")
+          PY
+
       - name: Leave the patched Cemu out
         # tauri.conf.json bundles ../../work/package-resources/CemuReady-2.6: upstream's patched Cemu,
         # built on its maintainer's PC and not published. Without it Aster uses stock Cemu
@@ -114,6 +218,26 @@ jobs:
 
       - name: Build the app and its MSI
         run: npx tauri build --bundles msi
+
+      # Core 2.5.0: Core must start even without the listening engine's DLL (it lives in voice\, not beside the exe), so
+      # sherpa-onnx-c-api.dll may only be a delay-load import of the app (build_support.rs), never a load-time one.
+      - name: Check the listening engine is delay-loaded
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin.exe was not found' }
+          foreach ($exe in Get-ChildItem src-tauri/target/release/*.exe) {
+            $text = (& $dumpbin /nologo /imports $exe.FullName | Out-String).ToLower()
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin could not read $($exe.Name)" }
+            $at = $text.IndexOf('delay load imports')
+            $normal = if ($at -ge 0) { $text.Substring(0, $at) } else { $text }
+            foreach ($dll in @('sherpa-onnx-c-api.dll', 'onnxruntime.dll')) {
+              if ($normal.Contains($dll)) { throw "$($exe.Name) loads $dll at start: Core would not start without it" }
+              $state = if ($at -ge 0 -and $text.Substring($at).Contains($dll)) { 'delay-loaded' } else { 'not imported' }
+              Write-Host "$($exe.Name): $dll $state"
+            }
+          }
 
       - name: Brand the installer as Core
         run: python scripts/eternal/brand_setup.py .

@@ -60,3 +60,24 @@ export function swapped<T>(list: readonly T[], picked: number, direction: -1 | 1
   [next[picked], next[target]] = [next[target], next[picked]];
   return next;
 }
+
+/** Core 2.5.0 (2.4.0 tour: "From your phone shouldn't be first time on every tab", board T24Forge): where Browse's
+ *  places are. The Nexus Mods key card first, only on Nexus Mods and only while there's no key; then the mods; then
+ *  "From your phone" as the last tile (it's also in X and Start). `listing(at)` is the mod at a place, or -1. */
+export function browseSlots(listings: number, keyCard: boolean): { count: number; key: number; phone: number; listing: (at: number) => number } {
+  const first = keyCard ? 1 : 0;
+  const phone = first + Math.max(0, listings);
+  return {
+    count: phone + 1,
+    key: keyCard ? 0 : -1,
+    phone,
+    listing: (at) => at >= first && at < phone ? at - first : -1,
+  };
+}
+
+/** Core 2.5.0 (2.4.0 tour: "If no mods installed it should start on browse page"): the tab Forge opens on. A tab the
+ *  caller asked for (Find mods) wins; otherwise a game with no mods opens on Browse; otherwise null (as it was). */
+export function openingTab<T extends string>(asked: T | null, mods: number, browse: T): T | null {
+  if (asked) return asked;
+  return mods === 0 ? browse : null;
+}

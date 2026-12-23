@@ -8,6 +8,7 @@ import { notify } from "../../notifications";
 import { gamesRunning, toast, useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type RestorePoint = {
   id: string; kind: "release" | "update" | "manual" | "night" | "before-restore"; at: number; version: string; otherVersion?: string | null;
@@ -123,7 +124,7 @@ export function watchBackups() {
   // What happened while nobody watched, once, in Activities.
   window.setTimeout(() => void core<string[]>("backup_notes").then((notes) => {
     for (const line of notes) notify(line, "warn", "system", false, { brand: "restore" });
-  }).catch(() => {}), 6_000);
+  }).catch(quiet("update", "Activities' notes from the last update and backups weren't read")), 6_000);
   // This version's screen is up and stayed up: it works (the rollback guard, src-tauri/src/eternal/rollback.rs).
-  window.setTimeout(() => void core("core_started").catch(() => {}), 10_000);
+  window.setTimeout(() => void core("core_started").catch(quiet("update", "couldn't tell the rollback guard this version started fine")), 10_000);
 }

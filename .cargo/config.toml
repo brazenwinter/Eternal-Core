@@ -1,0 +1,4 @@
+# Core 2.5.0: sherpa-onnx's build links the exact libraries committed in src-tauri/resources/voice (pinned in
+# src-tauri/external-binaries.json, "sherpa-onnx", and checked by the Build workflow) instead of downloading them.
+[env]
+SHERPA_ONNX_LIB_DIR = { value = "src-tauri/resources/voice", relative = true }

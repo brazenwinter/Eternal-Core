@@ -10,6 +10,9 @@
 //   CloseHoldRing                     the ring, as a 2.6 rem circle round the button's icon (or the button itself)
 // Used by the game page (views/Details.tsx), the Control Center's bottom row (components/QuickMenu.tsx), Now Playing's
 // Close game and Quick Resume's Close game fully (controlCenter/slotPanels.tsx). Other Close buttons call the same two.
+// Core 2.4.0: the one Close helper (Now Playing's own copy, useHoldForGood, is gone), on the one hold rule (../hold.tsx), so
+// a fix is made once; `forGood` lets a screen close its own way (Now Playing leaves the Control Center first), and the
+// ring sits round the button's icon everywhere (T23Holds).
 import type { ReactNode } from "react";
 import { api } from "../../api";
 import { errorText, t } from "../../i18n";
@@ -17,14 +20,14 @@ import { useInput } from "../../input";
 import { closeRunning, gameById, toast } from "../../store";
 import type { Game } from "../../types";
 import { HoldRing, usePressHold, type HoldState } from "../hold";
+import { CONFIRM_MS, MAP } from "../controls/map";
 import "./closeFully.css";
 
-/** How long A is held on a Close button to close for good: the controls map's CONFIRM_MS, meaning "forGood"
- *  (src/eternal/controls/map.ts on build/2.3-controls; the lead can point this at it once both are merged). */
-export const CLOSE_FULLY_MS = 1000;
+/** How long A is held on a Close button to close for good: the controls map's CONFIRM_MS, meaning "forGood". */
+export const CLOSE_FULLY_MS = CONFIRM_MS;
 
 /** The words for the hint bar beside a Close button: MAP.forGood's label. */
-export const CLOSE_FULLY_HINT = "Hold: close fully";
+export const CLOSE_FULLY_HINT = MAP.forGood.label;
 
 /** Closes a game for good, running or suspended. `where` names the button, for the log. */
 export async function closeGameFully(game: Game | string, where = "Close game"): Promise<void> {
@@ -72,20 +75,22 @@ export interface HoldToClose {
  * `priority`: above the screen's own handler, so the press reaches this first. `onTap`: the button's ordinary press.
  * `before(run)`: where the screen closes itself first (the Control Center's leave); runs `run` straight away otherwise.
  */
-export function useHoldToCloseFully({ game, active, priority, onTap, before, where }: {
+export function useHoldToCloseFully({ game, active, priority, onTap, before, forGood, where }: {
   game: Game | null | undefined;
   active: boolean;
   priority: number;
   onTap: () => void;
   before?: (run: () => void) => void;
+  /** In place of closeGameFully: the screen's own way to close it for good. */
+  forGood?: () => void;
   where: string;
 }): HoldToClose {
   const hold = usePressHold({
-    action: "a", ms: CLOSE_FULLY_MS,
+    action: "a", ms: CLOSE_FULLY_MS, where: `Close game (${where})`,
     onTap,
     onDone: () => {
       if (!game) return;
-      const run = () => void closeGameFully(game, where);
+      const run = forGood ?? (() => void closeGameFully(game, where));
       if (before) before(run); else run();
     },
   });

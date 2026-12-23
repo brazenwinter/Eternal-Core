@@ -62,7 +62,13 @@ impl PadIdentity {
     pub(super) fn is_virtual(&self) -> bool { self.r#virtual }
     /// Core 1.4.0: the capture button differs by family (eternal/capture.rs).
     pub(crate) fn playstation(&self) -> bool { self.family == "playstation" }
-    pub(crate) fn xbox(&self) -> bool { self.family == "xbox" }
+    pub(crate) fn xbox(&self) -> bool { self.family == "xbox" && !self.steam_controller() }
+    /// Core 2.4.0: a real Steam Controller (not Steam's stand-in): its MISC1 is the "…" button, not a capture button.
+    pub(crate) fn steam_controller(&self) -> bool { self.model == Some("core-steam-controller") }
+    /// Core 3.0.0: a guitar; its whammy and tilt never move Core's menus or count as holding the pad.
+    pub(crate) fn guitar(&self) -> bool {
+        crate::eternal::pads::is_guitar(self.vendor_id.unwrap_or(0), self.product_id.unwrap_or(0), self.name.as_deref().unwrap_or_default())
+    }
 
     #[cfg(windows)]
     pub(super) fn physical_dualsense(&self) -> bool {
@@ -87,6 +93,8 @@ impl PadIdentity {
         // The reported device can be more specific than its layout or default mapping name.
         let model = match (vendor_id, product_id) {
             _ if steam_virtual => Some("steam-virtual"),
+            // Core 2.4.0: a real Steam Controller, read by SDL itself, gets the Steam Controller's prompts (steamGlyph.tsx).
+            _ if crate::eternal::pads::is_steam_controller(vendor_id, product_id) => Some("core-steam-controller"),
             (0x2dc8, 0x310a | 0x301b) => Some("8bitdo-ultimate-2c-wireless"),
             // The pinned SDL has no Switch 2 type. This pair is the upstream Nintendo Pro mapping.
             (0x057e, 0x2069) => Some("switch2-pro"),
@@ -111,7 +119,7 @@ impl PadIdentity {
                 | "switch-joycon-right"
                 | "switch-joycon-pair",
             ) => "nintendo",
-            Some("xbox360" | "xbox-one" | "8bitdo-ultimate-2c-wireless") => "xbox",
+            Some("xbox360" | "xbox-one" | "8bitdo-ultimate-2c-wireless" | "core-steam-controller") => "xbox",
             Some("steam-virtual")
                 if matches!(actual_type, 2 | 3) || matches!(mapped_type, 2 | 3) =>
             {
@@ -160,7 +168,7 @@ fn sony_model(product: u16) -> Option<&'static str> {
 }
 
 fn sdl_model(kind: i32) -> Option<&'static str> {
-    // SDL_GamepadType in SDL 3.2.26. STANDARD and UNKNOWN carry no hardware identity.
+    // SDL_GamepadType (SDL 3.4.16 only adds GAMECUBE = 11 at the end). STANDARD and UNKNOWN carry no hardware identity.
     match kind {
         2 => Some("xbox360"),
         3 => Some("xbox-one"),
@@ -307,10 +315,13 @@ mod tests {
             1,
             false,
         );
+        // Core 2.4.0: a real Steam Controller (either generation) gets the Steam Controller's prompts.
         assert_eq!(
             (physical.family, physical.model, physical.r#virtual),
-            ("generic", None, false)
+            ("xbox", Some("core-steam-controller"), false)
         );
+        let triton = PadIdentity::new(8, Some("Steam Controller".into()), 0x28de, 0x1304, 1, 1, false);
+        assert!(triton.steam_controller() && !triton.xbox() && !triton.is_virtual());
     }
 
     #[test]

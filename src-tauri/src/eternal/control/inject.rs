@@ -57,15 +57,17 @@ mod native {
     fn extended(vk: u16) -> bool { matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0xA3 | 0xA5 | 0x6F | 0x90) }
 
     pub fn key(vk: u16, down: bool) {
-        let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16;
+        // 2.5.0: media, volume and browser keys go by their virtual key: their scan codes need the E0 prefix that
+        // MapVirtualKeyW leaves off, so sent by scan code Play/Pause would arrive as a letter.
+        let scan = if super::by_virtual_key(vk) { 0 } else { (unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) }) as u16 };
         let mut flags = if scan != 0 { KEYEVENTF_SCANCODE } else { 0 };
         if extended(vk) { flags |= KEYEVENTF_EXTENDEDKEY; }
         if !down { flags |= KEYEVENTF_KEYUP; }
-        send(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: if scan != 0 { 0 } else { vk }, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } });
+        send(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: if scan != 0 { 0 } else { vk }, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: crate::eternal::steam_echo::CORE_INPUT_MARK } } });
     }
 
     fn mouse(flags: u32, dx: i32, dy: i32, data: i32) {
-        send(INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: data as u32, dwFlags: flags, time: 0, dwExtraInfo: 0 } } });
+        send(INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: data as u32, dwFlags: flags, time: 0, dwExtraInfo: crate::eternal::steam_echo::CORE_INPUT_MARK } } });
     }
 
     pub fn mouse_button(which: u8, down: bool) {
@@ -83,8 +85,20 @@ mod native {
     pub fn mouse_wheel(notches: i32) { mouse(MOUSEEVENTF_WHEEL, 0, 0, notches * 120); }
 }
 
+/// Keys Windows only understands by virtual key: browser keys, volume and media (VK_BROWSER_BACK to VK_LAUNCH_APP2).
+pub fn by_virtual_key(vk: u16) -> bool { (0xA6..=0xB7).contains(&vk) }
+
 #[cfg(windows)]
 use native::{key, mouse_button, mouse_move, mouse_wheel};
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn media_keys_go_by_virtual_key() {
+        for vk in [0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3] { assert!(super::by_virtual_key(vk)); }
+        for vk in [0x20, 0x41, 0x70, 0x26] { assert!(!super::by_virtual_key(vk)); }
+    }
+}
 
 #[cfg(not(windows))]
 fn key(_vk: u16, _down: bool) {}

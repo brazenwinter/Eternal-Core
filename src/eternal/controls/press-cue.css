@@ -1,0 +1,17 @@
+/* Core 3.0.0: a press shows movement at once (pressCue.ts). The footer hint of the button pressed dips, and the shell's own
+   mark for it answers: L3 the Orbit button, R3 the Activities bell area, Home the top bar's mark. Transform only, the motion
+   worker's fast speed; Reduce Motion keeps them still. */
+.hint[data-hint-keys] .hint-part, .core-brand .accented-aster-logo, .aster-main-status {
+  transition: transform var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1));
+}
+html[data-core-press="a"] .hint[data-hint-keys~="a"] .hint-part, html[data-core-press="b"] .hint[data-hint-keys~="b"] .hint-part,
+html[data-core-press="x"] .hint[data-hint-keys~="x"] .hint-part, html[data-core-press="y"] .hint[data-hint-keys~="y"] .hint-part,
+html[data-core-press="menu"] .hint[data-hint-keys~="menu"] .hint-part, html[data-core-press="l3"] .hint[data-hint-keys~="l3"] .hint-part,
+html[data-core-press="r3"] .hint[data-hint-keys~="r3"] .hint-part { transform: scale(.9); }
+html[data-core-press="l3"] .core-brand .accented-aster-logo, html[data-core-press="home"] .core-brand .accented-aster-logo { transform: scale(.88); }
+html[data-core-press="r3"] .aster-main-status { transform: translateY(.125rem); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-core-press] .hint .hint-part, html[data-core-press] .core-brand .accented-aster-logo, html[data-core-press] .aster-main-status { transform: none; }
+}
+/* Review B5: the volume pill draws above the Control Center, in its window and in the Control Center's own (z-index only). */
+.core-volume-window, .cc-fullscreen .core-volume-window { z-index: 90; }

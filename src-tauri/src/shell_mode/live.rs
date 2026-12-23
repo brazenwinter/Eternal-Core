@@ -434,6 +434,17 @@ pub(crate) fn retire_game_desktop(process_exit: Option<Instant>) {
     }
 }
 
+/// Core 3.0.0 (R2): a Gaming Mode start that nobody watches takes an empty session (no Explorer desktop) with the
+/// recovery helper armed, so its end brings the desktop back. Unlike `take_over_desktop` it never stops an Explorer:
+/// `Ok(false)` when a desktop is there (or came while arming), and nothing is taken.
+pub fn take_over_empty_session() -> Result<bool, String> {
+    if super::desktop_open() || uses_live_shell() || super::launched_as_shell() { return Ok(false); }
+    arm_recovery()?;
+    if super::desktop_open() { release_desktop_recovery(); return Ok(false); }
+    LIVE_SHELL.store(true, Ordering::Release);
+    Ok(true)
+}
+
 /// Gives Aster this session's desktop without changing the configured shell for the next sign-in.
 pub fn take_over_desktop() -> Result<(), String> {
     if !super::desktop_open() {

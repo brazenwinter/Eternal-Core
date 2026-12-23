@@ -215,7 +215,7 @@ async fn link_gog_account(app: &AppHandle, state: &AppState) -> Result<Status, S
     let label = "gog-authorization";
     let (send, mut receive) = tokio::sync::mpsc::channel(1);
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(login))
-        .incognito(true).title("GOG · Core").data_directory(crate::paths::get().main_webview().to_path_buf())
+        .incognito(true).title("GOG · Core").data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::GOG))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_navigation(move |url| {
             if !crate::store_web_catalog::Store::Gog.allows(url, true) { return false; }
@@ -437,7 +437,11 @@ async fn store_authorized(state: &AppState, provider: String, input: String, id:
 
 #[tauri::command]
 pub async fn external_store_disconnect(app: AppHandle, state: State<'_, AppState>, provider: String) -> Result<(), String> {
-    if let Some(catalog) = Catalog::connected(&state, &provider) { return catalog.disconnect(&app, &state).await; }
+    if let Some(catalog) = Catalog::connected(&state, &provider) {
+        let result = catalog.disconnect(&app, &state).await;
+        if result.is_ok() { crate::eternal::web_profiles::after_store_sign_out(&app, &provider).await; }
+        return result;
+    }
     let _guard = MUTATIONS.lock().await;
     flow().lock().unwrap().remove(&provider);
     {
@@ -461,6 +465,7 @@ pub async fn external_store_disconnect(app: AppHandle, state: State<'_, AppState
     }
     // The store page used for achievements keeps no sign-in, only the site's own cookies.
     if provider == "epic" { let _ = crate::store_web_catalog::clear_profile(&app, epic::PROFILE).await; }
+    crate::eternal::web_profiles::after_store_sign_out(&app, &provider).await;
     Ok(())
 }
 

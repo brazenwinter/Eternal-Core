@@ -280,7 +280,7 @@ fn assist() -> Result<(), u32> {
     let dll = exe.with_file_name("SDL3.dll");
     let bytes = std::fs::read(&dll).map_err(|_| DLL_MISSING)?;
     use sha2::{Digest, Sha256};
-    if format!("{:X}", Sha256::digest(&bytes)) != "C9BD23F2277803CB72DFE4C0F13DAC7711A05AE29273420B4E49F63753FA5C95" { return Err(DLL_MISMATCH); }
+    if format!("{:X}", Sha256::digest(&bytes)) != "1F98969319302A100931F4385E5918A0BD53AB07773040682D22E7EDB54858C0" { return Err(DLL_MISMATCH); }
     let wide: Vec<_> = dll.as_os_str().encode_wide().chain([0]).collect();
     unsafe {
         let lib = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);

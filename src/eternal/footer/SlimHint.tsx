@@ -14,7 +14,7 @@ import "./slim-hint.css";
 
 const SHOW_MS = 4000;
 /** Screens whose every button means the usual: no hint at all. */
-const QUIET_VIEWS = new Set(["home", "library", "steam", "xboxstore", "gamepass"]);
+const QUIET_VIEWS = new Set(["home", "library", "steam", "xboxstore", "gamepass", "store"]); // 2.5.0: the one Store
 const OPTIONS = /^(options|game options|more|menu)$/i;
 const SEARCH = /search/i;
 

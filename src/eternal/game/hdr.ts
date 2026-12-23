@@ -53,13 +53,35 @@ async function stopped(id: string) {
   await setHdr(display, now.on, before, `game ${id} ended, back as it was`);
 }
 
+// ---- Core 2.4.0 (2.3.0 tour, Boot): HDR switches before the boot animation, not during it ------------------------
+// Switching Windows HDR blanks an LG for one to three seconds, so the start's switch used to eat the keyhole's beam. The
+// boot (motion/boot.tsx) now waits on this gate: open at once when nothing needs switching, else once the switch is made
+// and the TV has had LG_BLANK_MS to come back. The boot never waits longer than its own cap (boot.tsx).
+export const LG_BLANK_MS = 2600;
+type Gate = "waiting" | "open";
+let gate: Gate = "waiting";
+const gateListeners = new Set<() => void>();
+function openGate(why: string) {
+  if (gate === "open") return;
+  gate = "open";
+  api.log("info", `[core:boot] hdr gate open: ${why}`);
+  gateListeners.forEach((listen) => listen());
+}
+/** Calls `ready` once the start's HDR switch (if any) is done; returns a way to stop listening. */
+export function whenBootHdrReady(ready: () => void): () => void {
+  if (gate === "open" || !isTauri) { ready(); return () => {}; }
+  gateListeners.add(ready);
+  return () => { gateListeners.delete(ready); };
+}
+
 /** Keep HDR on: once, when Core starts (and when the setting is switched on); never off again. */
-async function keepOn(why: string) {
-  if (!eternalSettings().keepHdrOn || applied) return;
+async function keepOn(why: string, atStart = false) {
+  if (!eternalSettings().keepHdrOn || applied) { if (atStart) openGate("Keep HDR on is off"); return; }
   const now = await hdrState();
-  if (!now) { api.log("info", "[core] hdr: this display doesn't offer HDR, nothing to keep on"); return; }
-  if (now.on) { api.log("info", `[core] hdr: already on (${why})`); return; }
+  if (!now) { api.log("info", "[core] hdr: this display doesn't offer HDR, nothing to keep on"); if (atStart) openGate("no HDR on this display"); return; }
+  if (now.on) { api.log("info", `[core] hdr: already on (${why})`); if (atStart) openGate("HDR already on"); return; }
   await setHdr(now.display, false, true, why);
+  if (atStart) window.setTimeout(() => openGate("switched on, the TV has had time to come back"), LG_BLANK_MS);
 }
 
 export function watchGameHdr() {
@@ -68,7 +90,7 @@ export function watchGameHdr() {
   let wanted = eternalSettings().keepHdrOn;
   useStore.subscribe((state, previous) => {
     // Once the settings are in: Keep HDR on at start, and again whenever it's switched on.
-    if (state.settings && !checked) { checked = true; wanted = eternalSettings().keepHdrOn; void keepOn("Keep HDR on, at start"); }
+    if (state.settings && !checked) { checked = true; wanted = eternalSettings().keepHdrOn; void keepOn("Keep HDR on, at start", true); }
     else if (state.settings !== previous.settings) {
       const now = eternalSettings().keepHdrOn;
       if (now && !wanted) void keepOn("Keep HDR on was switched on");

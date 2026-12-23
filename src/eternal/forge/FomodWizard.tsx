@@ -9,6 +9,8 @@ import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { toast } from "../../store";
 import { forge, type Installer, type Job } from "./api";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { SEC } from "../look/motion";
 
 type Key = `${number}:${number}`;
 const PRIORITY = Layer.modal + 2;
@@ -99,7 +101,7 @@ export function FomodWizard({ job, modName, onClose }: { job: Job; modName: stri
       case "down": return focus < flat.length - 1 ? setFocus(focus + 1) : "edge";
       case "a": if (focused) pick(focused.g, focused.o); return;
       case "y": return void install();
-      case "b": void forge.cancel(job.id).catch(() => {}); return onClose(false);
+      case "b": void forge.cancel(job.id).catch(quiet("forge", "the FOMOD install wasn't cancelled")); return onClose(false);
       default: return "silent";
     }
   }, PRIORITY);
@@ -109,7 +111,7 @@ export function FomodWizard({ job, modName, onClose }: { job: Job; modName: stri
   const groupLabel = (kind: string) => ({ SelectExactlyOne: t("Pick one"), SelectAtMostOne: t("Pick one or none"), SelectAtLeastOne: t("Pick at least one"),
     SelectAll: t("All of these"), SelectAny: t("Pick any") } as Record<string, string>)[kind] ?? t("Pick any");
 
-  return <motion.div className="core-forge-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
+  return <motion.div className="core-forge-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base }}>
     <section className="core-forge-dialog core-fomod" aria-label={t("Install {name}", { name: modName })}>
       <header className="core-fomod-head">
         <h2>{t("Install {name}", { name: installer.name || modName })}</h2>

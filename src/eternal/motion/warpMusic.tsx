@@ -24,6 +24,7 @@ import { usePlayerNow, type PlayerNow } from "../music/source";
 import { useEternal } from "../settings";
 import { reducedMotion, useReducedMotionSetting } from "./common";
 import { fadeLevel, WARP_BACK_MS, WARP_FADE_MS, warpMusicChip, warpMusicHint, warpMusicMode, warpMusicShows, type WarpMusicStage } from "./warpMusicRules";
+import { fillStyle } from "../look/motion";
 
 const log = (message: string) => { try { api.log("info", `[core:warp] music: ${message}`); } catch { /* outside the app */ } };
 const SOURCE_NAMES: Record<string, string> = { youtubeMusic: "YouTube Music", local: "On this PC", podcast: "Podcast" };
@@ -239,7 +240,7 @@ export function WarpMusic({ root, on, handoff }: { root: RefObject<HTMLElement |
         <div className="core-warp-music-title">{song.title}</div>
         {song.artist && <div className="core-warp-music-artist">{song.artist}</div>}
         {live.duration > 0 && <div className="core-warp-music-time">
-          <span>{clock(live.elapsed)}</span><div className="core-warp-music-bar"><b style={{ width: `${share * 100}%` }} /></div><span className="is-muted">{clock(live.duration)}</span>
+          <span>{clock(live.elapsed)}</span><div className="core-warp-music-bar"><b style={fillStyle(share)} /></div><span className="is-muted">{clock(live.duration)}</span>
         </div>}
         <div className={`core-warp-music-level${fading ? " is-fading" : ""}`}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" />{level > .05 && <path d="M16 9a4 4 0 0 1 0 6" />}{level > .5 && <path d="M18.5 6.5a8 8 0 0 1 0 11" />}</svg>

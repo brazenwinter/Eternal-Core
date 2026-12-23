@@ -8,6 +8,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Pad, Part } from "./controls";
 import type { ArtMap, PadArt } from "./pads/types";
+import { litBackButtons } from "./backButtons";
+import { PhotoArt } from "./photos/PhotoArt";
+import { usePicturesFor } from "./photos/photos";
+import { useEternal } from "../settings";
 import "./pads/art.css";
 
 /** The traced inputs a control of Core's lights on this drawing. */
@@ -154,6 +158,13 @@ export function ControllerDrawing({ pad, view = "front", lit, focused, width = 6
   /** 2.3.0: another traced body for the same kind (the LEGO Wii Remote). */
   variant?: string | null;
 }) {
+  // Core 3.0.0: his own picture of this controller, from the pack he picked (photos/), when there is one. It turns to the
+  // back or the top edge by itself when the focused control is only there.
+  const pictures = usePicturesFor(pad.kind, variant);
+  const backLabels = useEternal("padBackLabels");
+  const extraLit = useMemo(() => pad.kind === "dualsense" && lit ? litBackButtons(lit, backLabels) : undefined, [pad.kind, lit, backLabels]);
+  if (pictures) return <PhotoArt kind={pad.kind} pictures={pictures} focused={focused} lit={lit} labels={labels} width={width} height={height}
+    names={pad.names} className={className} extraLit={extraLit} />;
   const traced = artOf(pad, view, variant);
   if (traced) return <TracedDrawing pad={pad} art={traced.art} map={traced.map} lit={lit} focused={focused} width={width} height={height}
     className={className} labels={labels} back={traced.art === pad.art?.back ? [] : pad.parts.filter((part) => part.view === "back")} />;

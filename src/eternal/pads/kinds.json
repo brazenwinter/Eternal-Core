@@ -1,0 +1,54 @@
+{
+  "about": "Core 2.4.0: the one list of which controller is which. Read by Rust (src-tauri/src/eternal/pads.rs) and the front end (src/eternal/pads/identify.ts). Rules run top to bottom; the first that matches wins. A rule matches on its vendor (and product, if listed) or on any of its words in the pad's name (lower case). `within` rules refine a match by name; `kind` is the fallback. Ids are hex.",
+  "kinds": {
+    "dualsense": { "label": "DualSense", "family": "playstation" },
+    "xbox": { "label": "Xbox Series", "family": "xbox" },
+    "steam": { "label": "Steam Controller", "family": "steam" },
+    "steam2026": { "label": "Steam Controller", "family": "steam" },
+    "pro3": { "label": "8BitDo Pro 3", "family": "xbox" },
+    "arcade": { "label": "Leverless arcade", "family": "xbox" },
+    "n64": { "label": "8BitDo N64", "family": "nintendo" },
+    "gamecube": { "label": "8BitDo GameCube", "family": "nintendo" },
+    "wiimote": { "label": "Wii Remote", "family": "nintendo" },
+    "steam-virtual": { "label": "Steam's stand-in pad", "family": "xbox" },
+    "generic": { "label": "Controller", "family": "xbox" }
+  },
+  "rules": [
+    { "kind": "dualsense", "vendor": "054c", "products": ["0ce6", "0df2", "0e5f"] },
+    { "kind": "steam2026", "vendor": "28de", "products": ["1302", "1303", "1304", "1305"] },
+    { "kind": "steam", "vendor": "28de", "products": ["1101", "1102", "1105", "1106", "1142"] },
+    { "kind": "steam-virtual", "vendor": "28de", "products": ["11ff"], "words": ["steam virtual gamepad", "steam virtual controller"] },
+    { "kind": "wiimote", "vendor": "057e", "products": ["0306", "0330"] },
+    { "kind": "generic", "vendor": "2dc8", "words": ["8bitdo"], "within": [
+      { "kind": "n64", "words": ["n64", " 64"] },
+      { "kind": "gamecube", "words": ["gamecube", "ngc"] },
+      { "kind": "arcade", "words": ["arcade", "leverless", "stick"] },
+      { "kind": "pro3", "words": ["pro 3", "pro3"] }
+    ] },
+    { "kind": "generic", "family": "nintendo", "vendor": "057e" },
+    { "kind": "xbox", "vendor": "045e", "words": ["xbox"] },
+    { "kind": "dualsense", "words": ["dualsense"] }
+  ],
+  "cases": [
+    { "vendor": "054c", "product": "0ce6", "name": "DualSense Wireless Controller", "kind": "dualsense", "family": "playstation" },
+    { "vendor": "045e", "product": "0b13", "name": "Xbox Wireless Controller", "kind": "xbox", "family": "xbox" },
+    { "vendor": "045e", "product": "02ff", "name": "Controller (Xbox One For Windows)", "kind": "xbox", "family": "xbox" },
+    { "vendor": "28de", "product": "1302", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },
+    { "vendor": "28de", "product": "1303", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },
+    { "vendor": "28de", "product": "1304", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },
+    { "vendor": "28de", "product": "1305", "name": "", "kind": "steam2026", "family": "steam" },
+    { "vendor": "28de", "product": "1142", "name": "Steam Controller", "kind": "steam", "family": "steam" },
+    { "vendor": "28de", "product": "11ff", "name": "Steam Virtual Gamepad", "kind": "steam-virtual", "family": "xbox" },
+    { "vendor": "0000", "product": "0000", "name": "Steam Virtual Gamepad", "kind": "steam-virtual", "family": "xbox" },
+    { "vendor": "057e", "product": "0306", "name": "Nintendo RVL-CNT-01", "kind": "wiimote", "family": "nintendo" },
+    { "vendor": "057e", "product": "0330", "name": "", "kind": "wiimote", "family": "nintendo" },
+    { "vendor": "057e", "product": "2009", "name": "Pro Controller", "kind": "generic", "family": "nintendo" },
+    { "vendor": "2dc8", "product": "0001", "name": "8BitDo N64 Modkit", "kind": "n64", "family": "nintendo" },
+    { "vendor": "2dc8", "product": "0002", "name": "8BitDo NGC Modkit", "kind": "gamecube", "family": "nintendo" },
+    { "vendor": "2dc8", "product": "0003", "name": "8BitDo Arcade Controller", "kind": "arcade", "family": "xbox" },
+    { "vendor": "2dc8", "product": "0004", "name": "8BitDo Pro 3", "kind": "pro3", "family": "xbox" },
+    { "vendor": "2dc8", "product": "0005", "name": "8BitDo Ultimate 2C", "kind": "generic", "family": "xbox" },
+    { "vendor": "045e", "product": "028e", "name": "8BitDo Pro 3", "kind": "pro3", "family": "xbox" },
+    { "vendor": "1234", "product": "5678", "name": "Some pad", "kind": "generic", "family": "xbox" }
+  ]
+}

@@ -4,17 +4,25 @@
 // Core 2.3.0 (T22PiP, the control rules): left and right move along the row, A presses, LB/RB and LT/RT skip 10 s, up and
 // down set the volume. B shrinks the video to its corner; holding B for a second (CONFIRM_MS, a ring fills in the video's
 // window) closes it. A press of B that's let go after the tap limit and before the second does nothing.
-import { useRef } from "react";
-import { coreHeldMs, Layer, useInput } from "../../input";
+import { useEffect, useRef } from "react";
+import { coreHeldMs, Layer, useInput, useInputDevice, usePadFamily } from "../../input";
+import { padButtonLabel } from "../../padProfiles";
 import { CONFIRM_MS, TAP_LIMIT_MS } from "../controls/map";
 import { usePipState } from "./pip";
-import { pipBigButton } from "./pipPlayer";
+import { pipBigButton, setPipPadLabels } from "./pipPlayer";
 
 const MOVES = new Set(["left", "right", "up", "down", "lb", "rb", "lt", "rt"]);
 
 export function PipBigInput() {
   const pip = usePipState();
   const watching = useRef<number | null>(null);
+  // 3.0.0 (2.5.0 tour P1): the big view's hint line speaks of the pad in his hands (✕ ○ L1 R1 on his DualSense), or the keys.
+  const device = useInputDevice();
+  const family = usePadFamily();
+  useEffect(() => {
+    setPipPadLabels(device === "keys" ? { a: "Enter", b: "Esc", lb: "1", rb: "2" }
+      : { a: padButtonLabel(family, "a"), b: padButtonLabel(family, "b"), lb: padButtonLabel(family, "lb"), rb: padButtonLabel(family, "rb") });
+  }, [device, family]);
   useInput((action, repeat) => {
     if (repeat && !MOVES.has(action)) return "silent";
     switch (action) {

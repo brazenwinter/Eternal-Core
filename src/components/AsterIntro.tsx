@@ -4,7 +4,7 @@ import { MONOGRAM_PATH, WORDMARK_BOX, WORDMARK_PATH } from "../brandMark";
 import { eyeSound } from "../sound";
 import { AsterEye, type EyeLook, type EyeMood } from "./AsterEye";
 import "./aster-intro.css";
-import { CoreBoot, CORE_BOOT_MS } from "../eternal/motion/boot"; // Core 1.4.0: the new boot
+import { CoreBoot, CORE_BOOT_MS, coreBootExtra } from "../eternal/motion/boot"; // Core 1.4.0: the new boot; 2.4.0: it may wait for HDR
 import { coreMarksOn, useCoreMarks } from "../eternal/shell/marks";
 
 /**
@@ -19,7 +19,7 @@ export const STARTUP_INTRO_VARIANT: IntroVariant = "stroke";
 /** Time before the intro reaches its resting pose; the app can leave from here on. */
 export const INTRO_DURATION = 2600;
 /** Core: Core's boot takes longer (src/eternal/motion/boot.tsx). */
-export const introDuration = () => coreMarksOn() ? CORE_BOOT_MS : INTRO_DURATION;
+export const introDuration = () => coreMarksOn() ? CORE_BOOT_MS + coreBootExtra() : INTRO_DURATION;
 
 type Beat = [at: number, mood: EyeMood, look?: EyeLook];
 const SCRIPTS: Record<IntroVariant, Beat[]> = {

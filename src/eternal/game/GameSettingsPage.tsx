@@ -25,6 +25,8 @@ import { OPTI_DEFAULT, saveGameOverlay, saveOptiChoice, useGameOverlay, useOptiC
 import { SettingsPopup } from "../../components/SettingsPopup";
 import { setCoreGameSettings, useCoreGameSettings, useGamePref, type CoreGameSettings } from "./prefs";
 import { openCoreGamePage } from "./pages";
+import { settingNotSaved } from "../notices/problem";
+import { useHardcoreRows } from "../emulation/emuFixes"; // Core 3.0.0
 
 const toggle = (on: boolean) => <span aria-hidden="true" className={`switch${on ? " on" : ""}`}><span /></span>;
 
@@ -66,6 +68,7 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
   const optiChoice = useOptiChoice(live.id);
   const [optiBusy, setOptiBusy] = useState(false);
   const overlay = useGameOverlay(live.id);
+  const hardcore = useHardcoreRows(live, rom && live.installed); // Core 3.0.0: hardcore achievements, one switch per game
 
   useEffect(() => {
     let active = true;
@@ -85,7 +88,8 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
     if (id === "off") return void optiRun(() => removeOptiScaler(live));
     const [upscaler, quality] = id.split(":") as [OptiChoice["upscaler"], OptiChoice["quality"]];
     const next: OptiChoice = { ...OPTI_DEFAULT, ...optiChoice, upscaler, quality };
-    void saveOptiChoice(live.id, next).catch(() => toast(t("Could not save settings"), "warn"));
+    const save = (): Promise<unknown> => saveOptiChoice(live.id, next).catch((error) => settingNotSaved(t("OptiScaler"), save, error, "game"));
+    void save();
     void configureOpti(live, next).catch((error) => toast(errorText(error), "warn"));
   };
   const optiRow = (): PanelRow[] => {
@@ -134,7 +138,11 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
     {
       id: "overlay", label: t("Performance overlay"), detail: t("Off, or one of the overlay's four levels"),
       choice: { value: overlay ?? "default", options: OVERLAY.map(([id, label]) => ({ id, label: t(label) })),
-        onSelect: (id) => void saveGameOverlay(live.id, id === "default" ? undefined : id as GameOverlay).catch(() => toast(t("Could not save settings"), "warn")) },
+        onSelect: (id) => {
+          const save = (): Promise<unknown> => saveGameOverlay(live.id, id === "default" ? undefined : id as GameOverlay)
+            .catch((error) => settingNotSaved(t("the performance overlay"), save, error, "game"));
+          void save();
+        } },
     },
   ];
   const launch: PanelRow[] = [
@@ -163,6 +171,7 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
   const emulator: PanelRow[] = rom && live.installed ? [
     { id: "emulation", label: t("Emulator and ROM file"), detail: t("Which emulator runs this game, and its file"), run: () => setPopin("emulation") },
     ...(ownEmulatorSettings ? [{ id: "emulator", label: t("Emulator settings"), detail: t("The emulator's own settings, for this game alone"), run: () => setPopin("emulator") }] : []),
+    ...hardcore,
   ] : [];
   const section = (title: string, rows: PanelRow[]) => rows.map((row, index) => index === 0 ? { ...row, sectionTitle: title } : row);
   const rows = [...section(t("Performance"), performance), ...section(t("Launch"), launch), ...section(t("Controls"), controls), ...section(t("Emulator"), emulator)];

@@ -164,9 +164,9 @@ fn dequeue_expression(appid: u32) -> String {
         }};
         try {{
             await until(() => listed !== null, 3000);
-            if (listed === false) return {{ state: 'ok' }};
+            if (listed === false) return {{ state: 'ok', listed: false }};
             await downloads.RemoveFromDownloadList({appid});
-            return {{ state: (await until(() => listed === false, 6000)) ? 'ok' : 'refused' }};
+            return {{ state: (await until(() => listed === false, 6000)) ? 'ok' : 'refused', listed: true }};
         }} finally {{
             try {{ handle?.unregister?.(); }} catch {{}}
         }}
@@ -403,11 +403,16 @@ pub async fn switch(appid: u32, dlc: u32, enabled: bool) -> &'static str {
 }
 
 /// Takes a game out of Steam's download queue. "ok", "off", "unsupported", "refused" or "unreachable".
-pub async fn dequeue(appid: u32) -> &'static str {
+pub async fn dequeue(appid: u32) -> &'static str { dequeue_listed(appid).await.0 }
+
+/// Core 2.4.0 (2.3.0's Cancel said "out of Steam's queue" for a game Steam never listed): the answer, and whether Steam
+/// listed the game before Core asked (None when Steam couldn't be asked).
+pub async fn dequeue_listed(appid: u32) -> (&'static str, Option<bool>) {
     match ask_steam(&dequeue_expression(appid), Duration::from_secs(12)).await {
-        Err(state) => state,
-        Ok(Some(value)) => match value["state"].as_str() { Some("ok") => "ok", Some("unsupported") => "unsupported", Some("refused") => "refused", _ => "unreachable" },
-        Ok(None) => "unreachable",
+        Err(state) => (state, None),
+        Ok(Some(value)) => (match value["state"].as_str() { Some("ok") => "ok", Some("unsupported") => "unsupported", Some("refused") => "refused", _ => "unreachable" },
+            value["listed"].as_bool()),
+        Ok(None) => ("unreachable", None),
     }
 }
 

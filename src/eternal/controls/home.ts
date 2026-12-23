@@ -7,12 +7,17 @@ import { invoke, restoreGuide } from "../../asterApi";
 import { requestControlCenterWindowClose } from "../../controlCenterWindow";
 import { setCoreHomePress } from "../../input";
 import { gamesRunning, switchTo, useStore } from "../../store";
+import { openOverVideo } from "./overVideo";
 
 const DOUBLE_MS = 450;
 /** Two reports closer than this are the same press (the native side and the pad both saw it). */
 const SAME_PRESS_MS = 120;
 
 let first: { at: number; fromGame: boolean } | undefined;
+
+/** Core 2.5.0: also how L3 and R3 leave the Control Center (shellButtons.ts): over a game, `showMain` brings Core's window
+ *  forward instead of the game. */
+export function closeControlCenter(showMain: boolean) { closePanel(showMain); }
 
 function closePanel(showMain: boolean) {
   if (requestControlCenterWindowClose(false, undefined, showMain)) return;
@@ -45,6 +50,8 @@ function flip(fromGame: boolean) {
 
 function homePressed(presented: boolean) {
   const now = performance.now();
+  // Core 3.0.0 (Q1): the Control Center opening over a playing full-screen video takes the video into its Player widget.
+  if (useStore.getState().overlay !== "menu") openOverVideo("Home");
   const state = useStore.getState();
   if (!gamesRunning(state).length || !state.loaded) { first = undefined; return false; }
   if (first && now - first.at < SAME_PRESS_MS) return false;

@@ -1,97 +1,103 @@
-// Press and hold, for a button that does one thing when tapped and another when held (Core 1.3.0): X in
-// Activities (tap clears one notice, hold clears them all) and the Control Center's power button (tap
-// sleeps, hold powers off). A crimson ring fills while the button is held; letting go after the tap window
-// but before the ring is full does nothing.
+// Press and hold, for a button that does one thing when tapped and another when held: the Control Center's power button
+// (tap sleeps, hold turns off), every Close button (tap suspends, hold 1 s closes fully), Start on a widget (tap the
+// extended view, hold the full page), hold A to move widgets, hold B to close a video. A ring fills while the button is
+// held; letting go after the tap window but before the ring is full does nothing.
 //
-// A pad's release reaches the screen that owns the press (input.ts, `padRepeat`), so the screen's useInput
-// passes `holdRepeat` as its padRepeat. A keyboard key is followed by its keyup; a press with no release
-// to wait for (a click on a footer hint) counts as a tap.
+// Core 2.4.0: this is one of the two faces of the one hold rule (./controls/holdEngine.ts; the other is ./controls/hold.ts's
+// pressOrHold for the shell's pass-through holds). A pad hold lasts while the button is really down, read from the
+// controller itself (input.ts's corePadState), not from the repeats input.ts sends to the screen in front: in 2.3.0 a
+// hidden layer ranked above the Control Center's bottom row stopped those repeats, and the hold gave up at about 55 %.
+// A keyboard key ends with its keyup; a pointer with its up; a press with nothing to wait for (a click on a hint) taps.
+// Each hold writes one line to the log: finished, tapped, or cancelled and why ([core:hold]).
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import "./hold.css";
-import { onInputOwnerLost, type Action, type Handler, type Result } from "../input";
+import { corePadState, onHoldOwnerLost, type Action, type Handler, type Result } from "../input";
+import { browserClock, holdLogLine, RING_SHOWS_MS, runHold, type CancelReason, type HoldOutcome, type HoldRun } from "./controls/holdEngine";
 
-/** Released within this, it was a tap. */
-export const TAP_MS = 280;
+/** When the ring shows (T23Holds); a release before the map's TAP_LIMIT_MS is still a tap. */
+export const TAP_MS = RING_SHOWS_MS;
 
 type Origin = Parameters<Handler>[3];
-type Press = { started: number; key?: string; device: "pad" | "keys" | "pointer"; done: boolean; seen: number };
-/** A held pad button repeats to its screen (input.ts: first after 340 ms, then every 95 ms). If the repeats
- *  stop, the release was missed (another screen took the pad): the hold ends with nothing done. */
-const PAD_SILENCE_MS = 520;
+type Device = "pad" | "keys" | "pointer";
 
 export type HoldState = { holding: boolean; ms: number };
 
-export function usePressHold({ action, ms, onTap, onDone }: { action: Action; ms: number; onTap: () => void; onDone: () => void }) {
-  const press = useRef<Press | undefined>(undefined);
-  const timers = useRef<number[]>([]);
+/** Writes the hold's one log line. */
+export function logHold(where: string, action: Action | string, outcome: HoldOutcome, heldMs: number, ms: number) {
+  void import("../api").then(({ api }) => api.log("info", holdLogLine(where, action, outcome, heldMs, ms)), () => {});
+}
+
+export function usePressHold({ action, ms, onTap, onDone, where }: {
+  action: Action; ms: number; onTap: () => void; onDone: () => void;
+  /** Names the button in the log ("Close game (the Control Center)"). */
+  where?: string;
+}) {
+  const run = useRef<{ hold: HoldRun; device: Device; key?: string; stopOwner: () => void } | undefined>(undefined);
+  const ringTimer = useRef<number | undefined>(undefined);
   const [holding, setHolding] = useState(false);
   const [pressed, setPressed] = useState(false);
-  const latest = useRef({ onTap, onDone });
-  latest.current = { onTap, onDone };
+  const latest = useRef({ onTap, onDone, where });
+  latest.current = { onTap, onDone, where };
 
-  const clear = useCallback(() => {
-    timers.current.forEach((timer) => { window.clearTimeout(timer); window.clearInterval(timer); });
-    timers.current = [];
-  }, []);
-  const cancel = useCallback(() => {
-    clear();
-    press.current = undefined;
+  const settle = useCallback(() => {
+    window.clearTimeout(ringTimer.current);
+    ringTimer.current = undefined;
+    const current = run.current;
+    run.current = undefined;
+    current?.stopOwner();
     setHolding(false);
     setPressed(false);
-  }, [clear]);
-  useEffect(() => cancel, [cancel]);
+  }, []);
+  const cancelWith = useCallback((reason: CancelReason) => { run.current?.hold.cancel(reason); }, []);
+  const cancel = useCallback(() => cancelWith("stopped"), [cancelWith]);
+  useEffect(() => () => cancelWith("gone"), [cancelWith]);
 
-  const begin = (device: Press["device"], key?: string) => {
-    if (press.current) return;
-    const current: Press = { started: performance.now(), key, device, done: false, seen: performance.now() };
-    press.current = current;
+  const begin = (device: Device, key?: string) => {
+    if (run.current) return;
+    const hold = runHold({
+      ms, clock: browserClock,
+      read: device === "pad" ? () => corePadState(action) : undefined,
+      onEnd: (outcome, heldMs) => {
+        settle();
+        logHold(latest.current.where ?? `${action} hold`, action, outcome, heldMs, ms);
+        if (outcome.result === "done") latest.current.onDone();
+        else if (outcome.result === "tap") latest.current.onTap();
+      },
+    });
+    // The screen that took the press goes away, or a dialog opens over it: the hold ends with nothing done.
+    const stopOwner = onHoldOwnerLost(() => hold.cancel("owner"));
+    run.current = { hold, device, key, stopOwner };
     setPressed(true);
-    timers.current.push(window.setTimeout(() => { if (press.current === current) setHolding(true); }, TAP_MS));
-    if (device === "pad") {
-      const watch = window.setInterval(() => {
-        if (press.current !== current) { window.clearInterval(watch); return; }
-        if (!current.done && performance.now() - current.seen > PAD_SILENCE_MS) cancel();
-      }, 60);
-      timers.current.push(watch);
-    }
-    timers.current.push(window.setTimeout(() => {
-      if (press.current !== current) return;
-      if (current.device === "pad" && performance.now() - current.seen > PAD_SILENCE_MS) { cancel(); return; }
-      current.done = true;
-      cancel();
-      latest.current.onDone();
-    }, ms));
+    ringTimer.current = window.setTimeout(() => { if (run.current?.hold === hold) setHolding(true); }, RING_SHOWS_MS);
   };
-  const release = (device: Press["device"]) => {
-    const current = press.current;
+  const release = (device: Device) => {
+    const current = run.current;
     if (!current || current.device !== device) return;
-    const tapped = !current.done && performance.now() - current.started < TAP_MS;
-    cancel();
-    if (tapped) latest.current.onTap();
+    current.hold.release();
   };
 
-  // Keyboard: the key's own keyup ends the press. Losing the window or the screen ends it with nothing done.
+  // A key's own keyup ends its press. Losing the window or hiding it ends any press with nothing done.
   useEffect(() => {
     if (!pressed) return;
     const up = (event: KeyboardEvent) => {
-      if (press.current?.device === "keys" && event.key === press.current.key) release("keys");
+      if (run.current?.device === "keys" && event.key === run.current.key) release("keys");
     };
-    const stop = onInputOwnerLost(cancel);
+    const blur = () => cancelWith("blur");
+    const hidden = () => { if (document.hidden) cancelWith("hidden"); };
     window.addEventListener("keyup", up, true);
-    window.addEventListener("blur", cancel);
-    document.addEventListener("visibilitychange", cancel);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
-      stop();
       window.removeEventListener("keyup", up, true);
-      window.removeEventListener("blur", cancel);
-      document.removeEventListener("visibilitychange", cancel);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", hidden);
     };
   }, [pressed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Call from the screen's useInput for `action`. */
   const handle = (repeat: boolean, phase: "press" | "release" | undefined, origin: Origin, key?: string): Result => {
     if (phase === "release") { release("pad"); return "silent"; }
-    if (repeat) { if (press.current?.device === "pad") press.current.seen = performance.now(); return "silent"; }
+    if (repeat) return "silent"; // repeats don't keep a hold alive: the button's own state does
     if (origin === "browserPad" || origin === "nativePad") { begin("pad"); return "silent"; }
     if (key) { begin("keys", key); return "silent"; }
     latest.current.onTap();
@@ -102,21 +108,22 @@ export function usePressHold({ action, ms, onTap, onDone }: { action: Action; ms
   const pointer = {
     onPointerDown: (event: ReactPointerEvent) => { if (event.button === 0) { lastPointer.current = Date.now(); begin("pointer"); } },
     onPointerUp: () => release("pointer"),
-    onPointerLeave: () => { if (press.current?.device === "pointer") cancel(); },
-    onPointerCancel: () => { if (press.current?.device === "pointer") cancel(); },
+    onPointerLeave: () => { if (run.current?.device === "pointer") cancelWith("pointer"); },
+    onPointerCancel: () => { if (run.current?.device === "pointer") cancelWith("pointer"); },
   };
   /** A click that no pointer press came before (assistive tools): a tap. */
   const click = () => { if (Date.now() - lastPointer.current > 1500) latest.current.onTap(); };
-  const holdRepeat = (pressed: Action) => pressed === action;
+  /** The screen's padRepeat: the held button's release comes back to it quickly (the hold reads the button either way). */
+  const holdRepeat = (pressedAction: Action) => pressedAction === action;
   return { holding, ms, handle, pointer, click, holdRepeat, cancel };
 }
 
-/** The ring that fills while held (drawn from TAP_MS, when it shows, to the end). */
+/** The ring that fills while held (drawn from RING_SHOWS_MS, when it shows, to the end). */
 export function HoldRing({ state, className }: { state: HoldState; className?: string }) {
   if (!state.holding) return null;
-  const from = Math.min(.9, TAP_MS / state.ms);
+  const from = Math.min(.9, RING_SHOWS_MS / state.ms);
   return <svg className={`core-hold-ring${className ? " " + className : ""}`} viewBox="0 0 32 32" aria-hidden="true"
-    style={{ "--core-hold-ms": `${state.ms - TAP_MS}ms`, "--core-hold-from": `${(1 - from) * 88}` } as CSSProperties}>
+    style={{ "--core-hold-ms": `${state.ms - RING_SHOWS_MS}ms`, "--core-hold-from": `${(1 - from) * 88}` } as CSSProperties}>
     <circle className="core-hold-track" cx="16" cy="16" r="14" />
     <circle className="core-hold-fill" cx="16" cy="16" r="14" />
   </svg>;

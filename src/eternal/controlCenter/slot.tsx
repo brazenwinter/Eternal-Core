@@ -3,6 +3,8 @@
 // both, as for every widget. On the card the D-pad only moves between widgets and the right stick turns the pages; A
 // enters, A again plays, resumes or switches; X opens the options (Close fully first); hold A moves the card like any
 // other. The art takes the card's round corners, the title has no shadow, and the shared page dots sit under it.
+// Core 2.4.0 (board T23QuickResume): no badge on the art once entered (the near-square "A to resume" block he saw as a
+// square box); the card's title follows the page: Quick Resume for a suspended game, Recently played for the rest.
 // Now Playing's pages are the game you're in, then your Quick Resume games: A, then A again on one of them suspends yours
 // (or closes it, when it can't be suspended) and switches. The overlay's levels left the card for the extended view.
 // - Quick Resume (was Recently played) while nothing runs: one game a page, suspended games first with the moon mark and
@@ -32,13 +34,16 @@ import {
 import { ICONS, agoText, tierFill } from "./xpanel";
 import { WidgetDots } from "./dots";
 import { WidgetOptionsSheet, useWidgetOptions, type SheetRow } from "./options";
-import { chooseOverlayLevel, useOverlayChoice, LEVEL_NAMES } from "../perf/state";
-import { nextOverlayChoice } from "./perfTiles";
+import { chooseOverlayLevel, lastOverlayLevel, useOverlayChoice, LEVEL_NAMES } from "../perf/state";
 import { nowPlayingPages } from "./cc23";
-import type { OverlayChoice } from "../perf/overlayRules";
+import { setSlotEntered, slotTitleKind, usePublishSlotTitle } from "./slotTitle";
+import { overlayToggle, type OverlayChoice } from "../perf/overlayRules";
 import "./widgets21.css";
 import "./widgets22.css";
 import "./widgets23.css";
+import { useIsLeaving } from "../resume/quietClose"; // 2.5.0
+import "../resume/leaving.css";
+import "./widgets25.css";
 
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
 export type SlotEntry = { game: Game; suspended: SuspendedGame | null };
@@ -107,14 +112,17 @@ export function SlotCard({ active, priority, leave, onPaged }: { active: boolean
 
 /** A on the card enters it (the card then owns the D-pad and A), A again does the card's one thing, B steps back out.
  *  Leaving the card or turning its page steps back out too. */
-function useEntered(active: boolean, page: string | null) {
+function useEntered(active: boolean, page: string | null, name?: string) {
   const [entered, setEntered] = useState(false);
   useEffect(() => { if (!active) setEntered(false); }, [active]);
   useEffect(() => { setEntered(false); }, [page]);
   useEffect(() => {
     setWidgetOwnsPad("activity", entered ? { inside: true, busy: false } : null);
-    return () => setWidgetOwnsPad("activity", null);
-  }, [entered]);
+    // 2.5.0 (his 2.4.0 tour): the card itself shows it (is-entered, a visible lift), and the log says so.
+    setSlotEntered(entered);
+    if (entered) api.log("info", `[core:slot] slot entered: ${name ?? "?"}`);
+    return () => { setWidgetOwnsPad("activity", null); setSlotEntered(false); };
+  }, [entered]); // eslint-disable-line react-hooks/exhaustive-deps
   return [entered, setEntered] as const;
 }
 
@@ -136,13 +144,15 @@ export function resumeRows(entry: SlotEntry, never: boolean, leave: Leave, play:
 function QuickResumeFace({ active, priority, leave }: { active: boolean; priority: number; leave: Leave }) {
   const list = useSlotGames(true);
   const { index, entry } = useSlotCurrent(list);
-  const [entered, setEntered] = useEntered(active, entry?.game.id ?? null);
+  const [entered, setEntered] = useEntered(active, entry?.game.id ?? null, entry?.game.name);
   const anchor = useRef<HTMLSpanElement>(null);
   const options = useWidgetOptions("activity", active && !!entry, priority + 2);
   const never = useNeverSuspend(entry?.game.id ?? "");
+  const leaving = useIsLeaving(entry?.game.id); // 2.5.0: Close fully on a suspended game: the card dims and slides out
   // The art fades only when the page turns, never when the Control Center opens (no flash on mount).
   const [firstId] = useState(() => entry?.game.id ?? null);
   useWidgetPager("activity", active && list.length > 1, (direction) => turnSlot(list, direction));
+  usePublishSlotTitle(slotTitleKind(entry ? { suspended: !!entry.suspended } : null)); // 2.4.0: the title follows the page
   const play = () => { if (entry) { const game = entry.game; setEntered(false); leave(() => void playOrResume(game), false); } };
   // meaning: select (A enters, A again plays); back (B steps out); inside, the D-pad's left and right turn the games.
   useInput((action, repeat) => {
@@ -166,11 +176,12 @@ function QuickResumeFace({ active, priority, leave }: { active: boolean; priorit
   const { game, suspended } = entry;
   return <>
     <span ref={anchor} hidden />
-    <span className="core-slot" aria-hidden="true">
+    {/* 2.5.0 (his 2.4.0 tour, "square box in round widget"): the art is clipped to the card's own shape (widgets25.css),
+        and while the card is focused its ring is drawn inside the art too, so it shows over bright pictures. */}
+    <span className={`core-slot is-25${active ? " is-focused" : ""}${entered ? " is-entered" : ""}${leaving ? " core-is-leaving" : ""}`} aria-hidden="true">
       <span key={game.id} className={`core-slot-art${game.id === firstId ? "" : " is-fading"}`}>{art(game).length > 0 && <Img srcs={art(game)} />}</span>
     </span>
-    {entered && <span className="core-slot-arm" role="status">{t(verb === "Resume" ? "A to resume" : "A to play")}</span>}
-    <div className="core-slot-copy is-23">
+    <div className={`core-slot-copy is-23${leaving ? " core-is-leaving" : ""}`}>
       <div className="core-slot-name">{game.name}</div>
       <div className="core-slot-line">
         {game.playtimeMinutes > 0 && <span>{playtime(game.playtimeMinutes)}</span>}
@@ -220,7 +231,7 @@ export function nowPlayingRows(game: Game, verdict: { ok: boolean; reason?: stri
     { id: "suspend", title: t("Suspend"), icon: ICONS.moon, disabled: !verdict?.ok, sub: verdict === undefined ? "…" : verdict.ok ? t("Back in seconds") : verdict.reason ?? t("Not for this game"),
       press: () => leave(() => void suspendNow(game), false, true) },
     { id: "overlay", title: t("FPS overlay"), icon: ICONS.gauge, value: t(overlay === "off" ? "Off" : LEVEL_NAMES[overlay]), sub: t("More in Start's view"),
-      press: () => chooseOverlayLevel(nextOverlayChoice(overlay)) },
+      press: () => chooseOverlayLevel(overlayToggle(overlay, lastOverlayLevel())) }, // 2.5.0: Off and the last level, no flashing
     { id: "back", title: t("Back to the game"), icon: ICONS.play, sub: game.name, press: back },
   ];
 }
@@ -235,7 +246,7 @@ function NowPlayingFace({ game, startedAt, detected, active, priority, leave }: 
   const index = Math.max(0, pages.indexOf(pageId));
   const page = pages[index] ?? game.id;
   const other = page === game.id ? null : slot.find((entry) => entry.game.id === page) ?? null;
-  const [entered, setEntered] = useEntered(active, page);
+  const [entered, setEntered] = useEntered(active, page, other?.game.name ?? game.name);
   const anchor = useRef<HTMLSpanElement>(null);
   const options = useWidgetOptions("activity", active, priority + 2);
   const verdict = useCanSuspend(game.id);
@@ -248,6 +259,7 @@ function NowPlayingFace({ game, startedAt, detected, active, priority, leave }: 
     return true;
   };
   useWidgetPager("activity", active && pages.length > 1, turn);
+  usePublishSlotTitle(slotTitleKind(other ? { suspended: !!other.suspended } : { playing: true, suspended: false })); // 2.4.0
   const back = () => { setEntered(false); leave(() => {}, true); };
   const switchTo = (target: SlotEntry) => {
     setEntered(false);
@@ -280,7 +292,7 @@ function NowPlayingFace({ game, startedAt, detected, active, priority, leave }: 
     : nowPlayingRows(game, verdict, overlay, leave, back);
   return <>
     <span ref={anchor} hidden />
-    {other ? <OtherGamePage entry={other} entered={entered} suspends={suspends} /> : <NowPlayingGame game={game} startedAt={startedAt} detected={detected} entered={entered} />}
+    {other ? <OtherGamePage entry={other} /> : <NowPlayingGame game={game} startedAt={startedAt} detected={detected} />}
     <WidgetDots count={pages.length} index={index} />
     {options.open && other && <SuspendedFeed never={other.game.id} />}
     {options.open && <WidgetOptionsSheet title={other?.game.name ?? game.name} meta={t(other ? "Quick Resume" : "Now Playing")} anchor={anchor}
@@ -288,7 +300,7 @@ function NowPlayingFace({ game, startedAt, detected, active, priority, leave }: 
   </>;
 }
 
-function NowPlayingGame({ game, startedAt, detected, entered }: { game: Game; startedAt: number; detected: boolean; entered: boolean }) {
+function NowPlayingGame({ game, startedAt, detected }: { game: Game; startedAt: number; detected: boolean }) {
   const seconds = useSessionSeconds(startedAt);
   const { unlocked, total } = useAchievementCount(game);
   const share = total ? unlocked / total : 0;
@@ -296,7 +308,6 @@ function NowPlayingGame({ game, startedAt, detected, entered }: { game: Game; st
     <span className="core-slot" aria-hidden="true">
       <span className="core-slot-art">{art(game).length > 0 && <Img srcs={art(game)} />}</span>
     </span>
-    {entered && <span className="core-slot-arm" role="status">{t("A to go back to it")}</span>}
     <div className="core-slot-copy is-23">
       <div className="core-slot-name">{game.name}</div>
       <div className="core-slot-line">
@@ -310,13 +321,12 @@ function NowPlayingGame({ game, startedAt, detected, entered }: { game: Game; st
 }
 
 /** One of your Quick Resume games, as a page of Now Playing. */
-function OtherGamePage({ entry, entered, suspends }: { entry: SlotEntry; entered: boolean; suspends: string }) {
+function OtherGamePage({ entry }: { entry: SlotEntry }) {
   const { game, suspended } = entry;
   return <>
     <span className="core-slot" aria-hidden="true">
       <span key={game.id} className="core-slot-art is-fading">{art(game).length > 0 && <Img srcs={art(game)} />}</span>
     </span>
-    {entered && <span className="core-slot-arm" role="status">{t("A to switch")}<small>· {suspends}</small></span>}
     <div className="core-slot-copy is-23">
       <div className="core-slot-name">{game.name}</div>
       <div className="core-slot-line">

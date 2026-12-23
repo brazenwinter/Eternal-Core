@@ -15,25 +15,31 @@ import { openActivitiesPage } from "../activities/open";
 import { openClubTab } from "../club/open";
 import { openControlPage } from "../control/open";
 import { usePressHold } from "../hold";
+import { HOLD_MS } from "../controls/map";
 import { openMedia } from "./media";
 import { openDiscordTab } from "../../discord"; // Core 2.3.0
+import { FreePipCorner } from "./pipFree"; // Core 2.4.0
+import { DUR, EASE as CORE_EASE } from "../look/motion";
 
 type Leave = (action?: () => void, restore?: boolean, showMain?: boolean) => void;
 type AnyWidget = WidgetId | string;
 
-/** Held this long, Start opens the full page instead. */
-export const START_HOLD_MS = 600;
+/** Held this long, Start opens the full page instead: the controls map's HOLD_MS. */
+export const START_HOLD_MS = HOLD_MS;
 /** Core's ease-out (the Control Center's own curve) and the extended view's length. */
-const EASE = "cubic-bezier(.2,.8,.25,1)";
-const GROW_MS = 280;
-const FADE_MS = 140;
+// 3.0.0 (M3): on the motion tokens. The card grows out of its widget on the travel speed and ease-out, and Back plays the
+// same path in reverse on ease-in, starting from wherever the card is drawn at that moment (a quick B mid-grow reverses
+// from there, never jumps to full size first).
+const EASE = CORE_EASE.out;
+const GROW_MS = DUR.move;
+const FADE_MS = DUR.fast;
 
 /**
  * Press and hold Start on a widget. Call `take` from the Control Center's useInput for every "menu"; pass `holdRepeat`
  * on in its padRepeat so the held button's repeats and its release come back.
  */
 export function useWidgetStartHold({ open, full }: { open: () => void; full: () => void }) {
-  const hold = usePressHold({ action: "menu", ms: START_HOLD_MS, onTap: open, onDone: full });
+  const hold = usePressHold({ action: "menu", ms: START_HOLD_MS, onTap: open, onDone: full, where: "Start on a widget" });
   return {
     holding: hold.holding,
     take: hold.handle,
@@ -74,8 +80,10 @@ export function openWidgetFullPage(id: AnyWidget, leave: Leave): boolean {
  * The extended view: the card grows out of `from` (the focused card's box) to its own place in the middle of the Control
  * Center, and goes back into it when `closing` turns true; `onClosed` then takes it away.
  */
-export function ExtendedWidget({ title, from, closing, reduced, onClosed, children }: {
+export function ExtendedWidget({ title, from, closing, reduced, onClosed, children, id }: {
   title: string; from: DOMRect | null; closing: boolean; reduced: boolean; onClosed: () => void; children: ReactNode;
+  /** 2.4.0: which widget; any but the Player's sends picture in picture to the free corner while open (pipFree.tsx). */
+  id?: string;
 }) {
   const card = useRef<HTMLElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
@@ -98,7 +106,7 @@ export function ExtendedWidget({ title, from, closing, reduced, onClosed, childr
     const el = card.current;
     if (!el?.animate) return;
     el.animate([startFrame(), { transform: "none", opacity: 1 }], { duration: reduced ? FADE_MS : GROW_MS, easing: EASE, fill: "backwards" });
-    scrim.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? FADE_MS : GROW_MS, easing: "ease-out", fill: "backwards" });
+    scrim.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? FADE_MS : GROW_MS, easing: CORE_EASE.out, fill: "backwards" });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Closing: the same motion in reverse.
@@ -107,8 +115,14 @@ export function ExtendedWidget({ title, from, closing, reduced, onClosed, childr
     const el = card.current;
     if (!el?.animate) { done.current(); return; }
     const duration = reduced ? FADE_MS : Math.round(GROW_MS * .85);
-    const motion = el.animate([{ transform: "none", opacity: 1 }, startFrame()], { duration, easing: "cubic-bezier(.4,0,.9,.6)", fill: "forwards" });
-    scrim.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: "ease-in", fill: "forwards" });
+    // Where the card is drawn now (mid-grow if B came early), read before the grow is stopped.
+    const drawn = getComputedStyle(el);
+    const now: Keyframe = { transform: drawn.transform === "none" ? "none" : drawn.transform, opacity: Number(drawn.opacity) };
+    const scrimNow = scrim.current ? Number(getComputedStyle(scrim.current).opacity) : 1;
+    for (const running of el.getAnimations()) running.cancel();
+    for (const running of scrim.current?.getAnimations() ?? []) running.cancel();
+    const motion = el.animate([now, startFrame()], { duration, easing: CORE_EASE.in, fill: "forwards" });
+    scrim.current?.animate([{ opacity: scrimNow }, { opacity: 0 }], { duration, easing: CORE_EASE.in, fill: "forwards" });
     let finished = false;
     const finish = () => { if (!finished) { finished = true; done.current(); } };
     motion.onfinish = finish;
@@ -122,5 +136,6 @@ export function ExtendedWidget({ title, from, closing, reduced, onClosed, childr
     <section ref={card} className="core-cc-extended-card" inert={closing}>
       {children}
     </section>
+    {id && id !== "music" && !closing && <FreePipCorner panel={card} />}
   </div>;
 }

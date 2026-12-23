@@ -5,8 +5,10 @@ import type { Pad } from "./types";
 import { pad8bitdoGamecube } from "./art/8bitdo-gamecube";
 
 export const pad: Pad = {
-  kind: "gamecube", label: "8BitDo GameCube", back: false, analog: true, shield: true, rumble: false, sticks: ["ls", "rs"],
-  names: [["ls", "Control stick"], ["rs", "C-stick"], ...dpad, ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "ZL"], ["rb", "Z"], ["lt", "L"], ["rt", "R"], ["view", "−"], ["menu", "+"], ["capture", "Star"], ["home", "Home"]],
+  // Core 3.0.0: it has a motor, so rumble is on (2.x said it had none). The round button joins if Windows sees it (SDL's
+  // second extra button; Check a controller proves it).
+  kind: "gamecube", label: "8BitDo GameCube", back: false, analog: true, shield: true, rumble: true, sticks: ["ls", "rs"],
+  names: [["ls", "Control stick"], ["rs", "C-stick"], ...dpad, ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "ZL"], ["rb", "Z"], ["lt", "L"], ["rt", "R"], ["view", "−"], ["menu", "+"], ["capture", "Star"], ["extra", "Round"], ["home", "Home"]],
   body: { front: HANDLES },
   parts: [{ id: "lt", shape: "trigger", x: 153, y: 75, w: 130, h: 34, label: "L", view: "front" }, { id: "rt", shape: "trigger", x: 487, y: 75, w: 130, h: 34, label: "R", view: "front" },
     { id: "rb", shape: "pill", x: 493, y: 105, w: 90, h: 18, label: "Z", view: "front", tint: "#3a2a5e" },

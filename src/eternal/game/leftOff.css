@@ -1,0 +1,32 @@
+/* Core 2.4.0: the game page's row under its buttons (leftOff.tsx), at 1920x1080 (1rem = 16px).
+   3.0.0 (review L2, board Tour25GameView): that row is gone; what stays is the trailers row. */
+/* 2.5.0: the trailers row's first tile, Quick Resume's picture, with its words at the foot (views/Details.tsx). */
+.shot.is-core-leftoff::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(transparent 45%, rgb(0 0 0 / .78)); }
+.core-leftoff-tile { position: absolute; z-index: 1; left: 1.125rem; right: 1.125rem; bottom: .875rem; display: grid; text-align: start; pointer-events: none; }
+.core-leftoff-tile-label { display: flex; align-items: center; gap: .45rem; font-size: .8125rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase;
+  color: #FF8A9C; white-space: nowrap; overflow: hidden; }
+.core-leftoff-tile-label svg { width: .9rem; height: .9rem; flex: none; }
+.core-leftoff-tile-title { margin-top: .1875rem; font-size: 1.3125rem; font-weight: 700; color: #f4f4f1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot.is-core-leftoff { opacity: 1; }
+
+/* 2.5.0: the trailers row is taller now the footer is gone: up to 240 px (was 144) at 1080p. Aster mode keeps Aster's.
+   3.0.0 (review B1, board Tour25GameView): the tiles end 72 px (4.5rem) above the screen edge, the rail's own padding (room
+   for the focus scale) counted in. Reaching the row no longer depends on this room: views/Details.tsx movePage steps into
+   it whenever Down reaches the page's end (eternal/game/pageRules.ts). */
+:root:not(.core-aster-mode) .details .shots { --shots-footer: max(0rem, calc(4.5rem - var(--shot-padding))); min-block-size: calc(9rem + 2 * var(--shot-padding) + var(--shots-footer)); }
+:root:not(.core-aster-mode) .details .shot { block-size: clamp(6.2rem, calc(100cqh - 2 * var(--shot-padding)), 15rem); }
+
+/* 3.0.0 (review L2, board Tour25GameView): no grey on the page. A tile still loading is black with a hairline and a small
+   ring (`data-loading` on ShotPicture, views/Details.tsx), never Aster's surface grey; a picture that never comes stays black. */
+:root:not(.core-aster-mode) .details .shot { background: #000; box-shadow: inset 0 0 0 1px rgb(244 244 241 / .10); }
+:root:not(.core-aster-mode) .details .shot.is-focused { box-shadow: var(--focus), var(--ui-elev-2); }
+:root:not(.core-aster-mode) .details .shot-picture[data-loading]::before { content: ""; position: absolute; left: 50%; top: 50%; z-index: 1;
+  width: 2.125rem; height: 2.125rem; margin: -1.0625rem 0 0 -1.0625rem; box-sizing: border-box; border-radius: 50%;
+  border: 3px solid rgb(244 244 241 / .18); border-top-color: rgb(244 244 241 / .7); animation: core-shot-ring .9s linear infinite; }
+@keyframes core-shot-ring { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { :root:not(.core-aster-mode) .details .shot-picture[data-loading]::before { animation: none; } }
+
+/* 3.0.0 (review L2): the feature tags are plain text, "Single player · Full controller support · HDR", no pills. */
+:root:not(.core-aster-mode) .details-tags { gap: 0; }
+:root:not(.core-aster-mode) .details-tags span { padding: 0; border-radius: 0; background: none; box-shadow: none; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .66); }
+:root:not(.core-aster-mode) .details-tags span + span::before { content: "·"; margin: 0 .6rem; color: rgb(244 244 241 / .4); }

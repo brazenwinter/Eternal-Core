@@ -11,6 +11,7 @@ import { t } from "../../i18n";
 import { notify } from "../../notifications";
 import { toast, useStore } from "../../store";
 import { forge, refreshOverview, useForgeTiles, type Job } from "./api";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 const tracked = new Map<string, ReturnType<typeof trackActivityTransfer>>();
 const settled = new Set<string>();
@@ -40,7 +41,7 @@ export function watchJobs() {
         tracked.set(job.id, trackActivityTransfer({
           id: `core:forge:${job.id}`, kind: "install", state: "queued", title: job.name, gameId: job.gameId, icon: "install-start",
           secondary: t(STEP[job.state] ?? "Working…"), open: () => useStore.setState({ overlay: null }),
-          action: { kind: "cancel", run: () => void forge.cancel(job.id).catch(() => {}) },
+          action: { kind: "cancel", run: () => void forge.cancel(job.id).catch(quiet("forge", "a Forge job wasn't cancelled")) },
         }));
       }
       if (!finished) {
@@ -59,7 +60,8 @@ export function watchJobs() {
         notify(job.note ?? t(DONE_LINES[doneLine++ % DONE_LINES.length], { name: job.name }), "good", "installs", false,
           { gameId: job.gameId, detail: t("Forge"), brand: "forge" });
       } else if (job.state === "error") {
-        notify(t("{name} didn't go in: {error}", { name: job.name, error: job.error ?? t("something went wrong") }), "warn", "installs", false,
+        // Core 3.0.0 (M6): never a vague line with no cause; the notice line itself reaches aster.log (notices/log.ts).
+        notify(job.error ? t("{name} didn't go in: {error}", { name: job.name, error: job.error }) : t("{name} didn't go in. Forge didn't say why; Core's log has the details.", { name: job.name }), "warn", "installs", false,
           { gameId: job.gameId, detail: t("Forge"), brand: "forge" });
       }
       void refreshOverview();
@@ -103,7 +105,7 @@ function watchSessions() {
   useStore.subscribe((state) => {
     const now = new Map<string, number>(state.running.map((entry) => [entry.id, entry.startedAt]));
     const known = useForgeTiles.getState().byId;
-    for (const [id] of now) if (!previous.has(id) && known[id]?.summary) void forge.session(id, "start").catch(() => {});
+    for (const [id] of now) if (!previous.has(id) && known[id]?.summary) void forge.session(id, "start").catch(quiet("forge", "Forge's game session didn't start"));
     for (const [id, startedAt] of previous) {
       if (now.has(id) || !known[id]?.summary) continue;
       const seconds = Math.max(0, Math.round(Date.now() / 1000 - startedAt));

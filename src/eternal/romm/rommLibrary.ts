@@ -13,6 +13,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, type ReactNode } from "react";
 import { create } from "zustand";
+import { setEternal } from "../settings"; // 2.4.0: the Version he chose
+import { chosenVersion, groupVersions, sameGameKey, versionLabel } from "./versions"; // 2.4.0: one tile per game
 import { activityProgress, trackActivityTransfer } from "../../activityTransfers";
 import { api } from "../../api";
 import { emulatorPresets } from "../../emulator";
@@ -23,12 +25,16 @@ import { core, refreshCoreSecrets, useCoreSecrets } from "../coreApi";
 import { eternalSettings, useEternal } from "../settings";
 import { catalogIdOf, knownArt, knownExtraArt, requestArt } from "./rommArt";
 import { supplyCoreDetails } from "../game/detailsHook";
+import { setAlternateTitle } from "../game/plainTitle";
 import { carryPickedRommArt, onPickedRommArt, pickedRommArt } from "../game/rommArt";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type ServerGame = {
   id: number; platformId: number; console: string; name: string; fileName: string; size: number | null;
   covers: string[]; /** 2.0.0: IGDB's screenshots RomM lists (romm.rs), the page's background until the catalog has one. */
   backgrounds?: string[]; year: string | null; summary: string | null; downloaded: boolean;
+  /** 2.4.0: RomM's database match ("igdb:1234"), the file's regions and revision (romm.rs), for one tile per game. */
+  matchId?: string | null; regions?: string[]; revision?: string | null;
 };
 type Install = { id: number; console: string; state: "queued" | "downloading" | "done" | "error" | "canceled";
   received: number; total: number | null; error: string | null; file: string | null };
@@ -46,8 +52,10 @@ const romOf = (game: Pick<Game, "id">) => Number(game.id.slice(PREFIX.length));
 
 export const useRommLibrary = create<{ games: ServerGame[]; tiles: Game[]; installs: Record<number, Install>; loading: boolean; error: string | null;
   /** Library files Core placed, by server game: its tile hides once the library lists a game from that file. */
-  placed: Record<number, string> }>(
-  () => ({ games: [], tiles: [], installs: {}, loading: false, error: null, placed: {} }));
+  placed: Record<number, string>;
+  /** 2.4.0: each tile's game (its group key) and every file of it, best first (versions.ts). */
+  versions: Record<string, { key: string; files: ServerGame[] }> }>(
+  () => ({ games: [], tiles: [], installs: {}, loading: false, error: null, placed: {}, versions: {} }));
 
 function ready() {
   const secrets = useCoreSecrets.getState().set;
@@ -123,18 +131,52 @@ function publish(games: ServerGame[]) {
   const previous = new Map(useRommLibrary.getState().tiles.map((tile) => [tile.id, tile]));
   // Every server game has a tile; it hides in useRommServerTiles once the library has the game to play
   // (1.2.0 hid it as soon as the file was in Core's folder, before Aster had listed it).
+  // 2.4.0: one tile per game, not per file: RomM's regions and revisions of a game share it (versions.ts), his region
+  // first unless he chose another under Version.
+  const choices = eternalSettings().rommVersions;
+  const versions: Record<string, { key: string; files: ServerGame[] }> = {};
+  const shown: ServerGame[] = [];
+  for (const [key, files] of groupVersions(games)) {
+    const chosen = chosenVersion(files, choices[key]);
+    versions[PREFIX + chosen.id] = { key, files };
+    shown.push(chosen);
+  }
+  if (shown.length < games.length) rommLog(`library: ${games.length} files, ${shown.length} games (regions and revisions share a tile)`);
   // The same object for an unchanged game, so its memoised tile isn't drawn again.
-  const tiles = games.map((game) => {
+  const tiles = shown.map((game) => {
     const tile = tileOf(game), old = previous.get(tile.id);
+    setAlternateTitle(tile.id, game.fileName); // 2.4.0: clean art tries the English file name too (game/plainTitle.ts)
     return old && JSON.stringify(old) === JSON.stringify(tile) ? old : tile;
   });
-  useRommLibrary.setState({ games, tiles });
+  useRommLibrary.setState({ games, tiles, versions });
   onPickedRommArt(() => publish(useRommLibrary.getState().games));
   requestArt(games.map((game) => ({ console: game.console, title: game.name })), () => publish(useRommLibrary.getState().games));
   useStore.setState((state) => ({ storeGames: {
     ...Object.fromEntries(Object.entries(state.storeGames).filter(([id]) => !id.startsWith(PREFIX))),
     ...Object.fromEntries(tiles.map((tile) => [tile.id, tile])),
   } }));
+}
+
+/** 2.4.0: a server tile's other versions (regions, revisions), for its Options: one value row that steps through them. */
+export function rommVersionChoice(game: Pick<Game, "id">): { label: string; count: number; next: () => void } | null {
+  if (!isRommServerGame(game)) return null;
+  const entry = useRommLibrary.getState().versions[game.id];
+  if (!entry || entry.files.length < 2) return null;
+  const at = Math.max(0, entry.files.findIndex((file) => PREFIX + file.id === game.id));
+  const current = entry.files[at];
+  return {
+    label: versionLabel(current),
+    count: entry.files.length,
+    next: () => {
+      const file = entry.files[(at + 1) % entry.files.length];
+      rommLog(`version: ${current.name} on ${current.console} now shows ${versionLabel(file)} (${file.id})`);
+      void setEternal({ rommVersions: { ...eternalSettings().rommVersions, [entry.key]: file.id } }).then(() => {
+        publish(useRommLibrary.getState().games);
+        // The open page follows the tile to its new version.
+        if (useStore.getState().detailsId === game.id) useStore.setState({ detailsId: PREFIX + file.id });
+      });
+    },
+  };
 }
 
 /** A title as both lists write it: no region or disc tags, no punctuation, no leading "The". */
@@ -167,19 +209,26 @@ export function useRommServerTiles(enabled: boolean, active: boolean, emulated: 
   const tiles = useRommLibrary((state) => state.tiles);
   const games = useRommLibrary((state) => state.games);
   const placed = useRommLibrary((state) => state.placed);
+  const versions = useRommLibrary((state) => state.versions);
   useEffect(() => { if (active && shown) void refreshRommLibrary(); }, [active, shown]);
   return useMemo(() => {
     if (!shown || !tiles.length) return NONE;
     const ready = emulated.filter((game) => !isRommServerGame(game) && game.installed && !game.hidden);
-    const local = new Set(ready.map((game) => game.emulationPlatform + "|" + titleKey(game.name)));
-    const files = new Map(games.map((game) => [PREFIX + game.id, titleKey(game.fileName)]));
-    const launches = Object.keys(placed).length ? ready.map(launchText) : [];
+    // 2.4.0: names compared the forgiving way too ("Pokémon Black Version" and "Pokemon - Black (USA)"), against every
+    // version of the game, so a copy on this PC hides the server's tile whichever region it is.
+    const local = new Set(ready.flatMap((game) => [game.emulationPlatform + "|" + titleKey(game.name), game.emulationPlatform + "|" + sameGameKey(game.name)]));
+    const launches = ready.map(launchText);
+    const onPc = (file: ServerGame) => local.has(file.console + "|" + titleKey(file.name)) || local.has(file.console + "|" + titleKey(file.fileName))
+      || local.has(file.console + "|" + sameGameKey(file.name)) || local.has(file.console + "|" + sameGameKey(file.fileName))
+      || launches.some((text) => text.includes(JSON.stringify(file.fileName.toLowerCase()).slice(1, -1)));
     return tiles.filter((tile) => {
       const file = placed[romOf(tile)];
       if (file && launches.some((text) => text.includes(JSON.stringify(file.toLowerCase()).slice(1, -1)))) return false;
-      return !local.has(tile.emulationPlatform + "|" + titleKey(tile.name)) && !local.has(tile.emulationPlatform + "|" + files.get(tile.id));
+      const own = games.find((game) => PREFIX + game.id === tile.id);
+      const all = versions[tile.id]?.files ?? (own ? [own] : []);
+      return !all.some(onPc) && !local.has(tile.emulationPlatform + "|" + titleKey(tile.name));
     });
-  }, [shown, tiles, games, placed, shown ? emulated : NONE]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, tiles, games, placed, versions, shown ? emulated : NONE]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** Emulation is set up at all (Aster's library exists and has an emulator). */
@@ -197,7 +246,14 @@ export function missingLine(missing: Missing) {
     return t("{emulator} doesn't open .{ext} files: pick one that does in Settings › Emulation", { emulator: name, ext: missing.extension });
   if (missing.kind === "folder")
     return t("{emulator} has no game folder yet: choose one in Settings › Emulation", { emulator: name });
-  return t("{console} games need {emulator}: set it up in Settings › Emulation", { console: missing.console, emulator: name });
+  // Core 2.4.0: no emulator for the console at all. "RetroArch isn't ready" read as if RetroArch were broken.
+  return t("No {console} emulator set up yet: pick one in Settings › Emulation", { console: shortConsole(missing.console) });
+}
+
+/** "Nintendo DS" → "DS", "Sony PlayStation 2" → "PlayStation 2" (the same rule as romm.rs short_console). */
+export function shortConsole(name: string): string {
+  const rest = name.replace(/^(Nintendo|Sony|Sega|Microsoft|SNK|NEC|Atari) /, "");
+  return rest || name;
 }
 
 const jobs = new Map<number, ReturnType<typeof trackActivityTransfer>>();
@@ -237,7 +293,7 @@ export async function installRommGame(game: Game) {
 
 export function cancelRommGame(game: Pick<Game, "id">) {
   if (!isRommServerGame(game)) return;
-  void core("romm_cancel", { rom: romOf(game) }).catch(() => {});
+  void core("romm_cancel", { rom: romOf(game) }).catch(quiet("romm", "a RomM download wasn't cancelled"));
 }
 
 function poll() {
@@ -258,7 +314,7 @@ function poll() {
       finished.push(install);
     }
     for (const install of finished) void settle(install);
-    if (finished.length) await core("romm_clear_finished").catch(() => {});
+    if (finished.length) await core("romm_clear_finished").catch(quiet("romm", "RomM's finished downloads weren't cleared"));
     if (list.some((install) => install.state === "queued" || install.state === "downloading")) window.setTimeout(() => void tick(), 1000);
     else polling = false;
   };

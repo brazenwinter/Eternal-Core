@@ -100,6 +100,7 @@
 .activity-row-heading { display: flex; align-items: baseline; gap: .65rem; min-width: 0; }
 .activity-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1.05rem; font-weight: 650; }
 .activity-title > span { display: inline-block; white-space: nowrap; }
+.activity-title[data-still] > span { display: inline; } /* Core 2.4.0: a still title ends in an ellipsis */
 @property --activity-left-edge { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --activity-right-edge { syntax: "<number>"; inherits: false; initial-value: 0; }
 .activity-title[data-overflow] {

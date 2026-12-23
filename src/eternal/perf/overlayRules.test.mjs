@@ -39,3 +39,25 @@ test("what a tile shows is what the overlay does", () => {
     }
   }
 });
+
+// Core 2.5.0: the tile is a switch (his 2.4.0 tour: three flashes over the game to reach Off).
+import { overlayStep, overlayToggle } from "./overlayRules.ts";
+
+test("A toggles between Off and the last level, never through the others", () => {
+  assert.equal(overlayToggle("full", "full"), "off");
+  assert.equal(overlayToggle("fps", "fps"), "off");
+  assert.equal(overlayToggle("off", "graph"), "graph");
+  assert.equal(overlayToggle("off", "full"), "full");
+  assert.equal(overlayToggle("off", "compact"), "compact");
+  assert.equal(overlayToggle("off", "nonsense"), "fps");
+});
+
+test("L2/R2 step the level and stop at the ends, never reaching Off", () => {
+  assert.equal(overlayStep("fps", 1), "graph");
+  assert.equal(overlayStep("graph", 1), "full");
+  assert.equal(overlayStep("full", 1), null);
+  assert.equal(overlayStep("fps", -1), null);
+  assert.equal(overlayStep("full", -1), "graph");
+  assert.equal(overlayStep("compact", -1), "graph");
+  assert.equal(overlayStep("compact", 1), "full");
+});

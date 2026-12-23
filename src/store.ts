@@ -25,6 +25,9 @@ import { steamHandoff, steamHandoffNotice } from "./eternal/devices/steamHandoff
 import { coreSteamCancel, coreSteamInstall } from "./eternal/devices/steamInstall"; // Core: Steam downloads out of sight
 import { saveBeforeClose } from "./eternal/game/closing"; // Core: save before closing an emulator
 import { isParked, updateHold } from "./eternal/resume/parked"; // Core 2.1.0: Quick Resume (a leaf, no imports)
+import { decideSetup, settingsSaySetUp } from "./eternal/setup/setupMark"; // Core 2.4.0: Setup's mark in the settings file (a leaf)
+import { followUntilInstalled } from "./eternal/game/installCheck"; // Core 3.0.0 (review B2): rescans until Steam's record lands
+import { settingsHeld } from "./eternal/system/recovery"; // Core 2.4.0: blank settings ask to restore first
 
 export type View = import("./types").BuiltinTab | `custom:${string}`;
 export type Overlay = "menu" | "search" | null;
@@ -736,7 +739,12 @@ async function initialize() {
   void api.installs().then(restoreInstallSnapshot, () => restoreInstallSnapshot([]));
   api.appVersion().then((version) => set({ version }));
   // The library scan carries on behind it, so setup can show what it found.
-  if (!setupDone()) set({ setupStep: 0 });
+  // Core 2.4.0: blank settings next to a good copy ask "Restore from <time>?" first (system/recovery.ts); Setup waits.
+  if (await settingsHeld()) api.log("info", "[core:setup] Setup waits: Core is asking whether to restore the settings");
+  else if (!setupDone()) {
+    api.log("info", "[core:setup] opening first-run Setup (no setup mark in the settings or page storage)");
+    set({ setupStep: 0 });
+  }
   // Development only: ?setup=2 opens setup at that step, for screenshots and design work.
   const devStep = import.meta.env.DEV ? new URLSearchParams(location.search).get("setup") : null;
   if (devStep !== null) set({ setupStep: Math.max(0, Math.min(17, Number(devStep) || 0)) });
@@ -756,13 +764,35 @@ export const updatesHere = () => !isTauri && new URLSearchParams(location.search
 
 const SETUP_KEY = "aster.setupDone";
 
-/** Whether setup ran on this PC; true when storage is unavailable, so it can't come back every start. */
+/** Whether setup ran on this PC; true when storage is unavailable, so it can't come back every start.
+ *  Core 2.4.0: the settings file decides first (eternal.setupDone); page storage is only a cache (setup/setupMark.ts). */
 export function setupDone(): boolean {
+  let page: boolean | null;
   try {
-    return !!localStorage.getItem(SETUP_KEY);
+    page = !!localStorage.getItem(SETUP_KEY);
   } catch {
-    return true;
+    page = null;
   }
+  const decision = decideSetup(get().settings, page);
+  if (decision.writeMark) writeSetupMark(decision.reason);
+  return decision.done;
+}
+
+let setupMarkSaving = false;
+/** Core 2.4.0: puts "Setup is finished" into the settings file, and the page-storage cache back. */
+function writeSetupMark(reason: string) {
+  try { localStorage.setItem(SETUP_KEY, "1"); } catch { /* the settings file holds it */ }
+  const settings = get().settings;
+  if (setupMarkSaving || !settings || settingsSaySetUp(settings)) return;
+  setupMarkSaving = true;
+  const aster = settings.aster ?? {};
+  const eternal = (aster as { eternal?: Record<string, unknown> }).eternal ?? {};
+  // Setup.tsx asks while it draws: the save waits for the draw to finish.
+  void new Promise((resolve) => setTimeout(resolve, 0))
+    .then(() => saveSettings({ aster: { ...(get().settings?.aster ?? aster), eternal: { ...((get().settings?.aster as { eternal?: Record<string, unknown> } | undefined)?.eternal ?? eternal), setupDone: true } } as typeof aster }))
+    .then(() => api.log("info", `[core:setup] setup mark saved in the settings file (from ${reason})`))
+    .catch(() => api.log("warn", "[core:setup] couldn't save the setup mark in the settings file"))
+    .finally(() => { setupMarkSaving = false; });
 }
 
 const XEMU_KEY = "aster.xemuOpenedOnce";
@@ -797,11 +827,7 @@ export function closeSetup() {
     focusId: null,
     selectedId: null,
   });
-  try {
-    localStorage.setItem(SETUP_KEY, "1");
-  } catch {
-    // It shows again next time, which beats not showing at all.
-  }
+  writeSetupMark("Setup finishing"); // Core 2.4.0: the settings file and page storage both
 }
 
 const SNOOZE_KEY = "aster.updateLater";
@@ -1830,6 +1856,24 @@ async function installProgress(p: InstallProgress) {
   if (own && own.id !== p.id) {
     set((s) => ({ detailsId: s.detailsId === p.id ? own.id : s.detailsId }));
   }
+  // Core 3.0.0 (review B2): Steam's record can land after "done"; rescans at 3, 10 and 30 s until the library says installed.
+  if (game && !update) void coreFollowInstall(game, completed, freshInstall && !own); // record it there only if not recorded above
+}
+
+/** Core 3.0.0 (review B2, src/eternal/game/installCheck.ts): the library copy of a finished install, if it reads as installed. */
+function coreInstalledCopy(game: Game): Game | undefined {
+  const own = isCatalog(game) ? gamePassGames(get().games, [game])[0] : get().games.find((g) => g.id === game.id) ?? ownCopy(game);
+  return own && !isCatalog(own) && own.installed ? own : undefined;
+}
+async function coreFollowInstall(game: Game, completed: number, record: boolean) {
+  await followUntilInstalled({ id: game.id, name: game.name, installed: () => !!coreInstalledCopy(game), rescan: rescanFresh,
+    log: (line) => api.log("info", line),
+    onInstalled: () => {
+      const own = coreInstalledCopy(game);
+      if (!own) return;
+      if (record) void recordInstalled(own, completed);
+      if (own.id !== game.id) set((s) => ({ detailsId: s.detailsId === game.id ? own.id : s.detailsId }));
+    } });
 }
 
 export function sourceLabel(game: Game) {

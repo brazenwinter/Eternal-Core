@@ -17,6 +17,7 @@ import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { toast, useStore } from "../store";
 import { setEternal } from "./settings";
+import { DUR, EASE } from "./look/motion";
 
 /** The Library's own tabs, in Core's default order, with their names. */
 export const LIBRARY_TABS: { id: string; label: string }[] = [
@@ -89,7 +90,7 @@ export function LibraryTabsManager({ onClose }: { onClose: () => void }) {
     for (const [target, top] of rowBoxes()) {
       const shift = (before.get(target) ?? top) - top;
       const row = document.querySelector<HTMLElement>(`.settings-popup [data-guide-target='${target}']`);
-      if (shift && row) row.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" });
+      if (shift && row) row.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], { duration: DUR.base, easing: EASE.std });
     }
   }, [draft]);
   const pick = (id: string) => { setDraft(ordered.map((entry) => entry.id)); setMoving(id); };

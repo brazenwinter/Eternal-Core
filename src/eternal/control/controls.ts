@@ -26,10 +26,12 @@ export const PADS: Record<Kind, Pad> = { dualsense, xbox, steam, steam2026, pro3
 export const CORE_OWNED = ["home", "capture", "view", "menu"] as const;
 export const isCoreOwned = (id: string) => (CORE_OWNED as readonly string[]).includes(id);
 
-/** SDL3 gamepad button index of each control (the bits in a live pad's `buttons`). */
+/** SDL3 gamepad button index of each control (the bits in a live pad's `buttons`). Core 3.0.0 (review B8): the Steam
+ *  Controller's "⋯" (`misc2`) is bit 26, where Rust moves it from SDL's MISC1 (src-tauri/src/eternal/pads.rs), so it's its own
+ *  button; `extra` is SDL's MISC2 (21), the GameCube pad's round button if Windows sends it. */
 export const SDL_INDEX: Record<string, number> = {
   a: 0, b: 1, x: 2, y: 3, view: 4, home: 5, menu: 6, l3: 7, r3: 8, lb: 9, rb: 10, up: 11, down: 12, left: 13, right: 14,
-  capture: 15, r4: 16, l4: 17, r5: 18, l5: 19, touchpad: 20, misc2: 21,
+  capture: 15, r4: 16, l4: 17, r5: 18, l5: 19, touchpad: 20, extra: 21, misc2: 26,
 };
 
 export const padFor = (kind: Kind | undefined) => PADS[kind ?? "generic"] ?? PADS.generic;

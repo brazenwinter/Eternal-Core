@@ -6,6 +6,15 @@ tauri_build::try_build(
         // they stop at once on Windows with STATUS_ENTRYPOINT_NOT_FOUND (comctl32 v6 imports). For the CI test build
         // only (CORE_TEST_MANIFEST set), the same manifest is embedded by the linker in every target instead.
         .windows_attributes({
+            // Core 2.5.0: Core's own ears (eternal/voice_model.rs). The listening engine's DLL is delay-loaded, so Core
+            // and its test executables start without it; Core loads it by full path from its install folder on first use.
+            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+                println!("cargo:rustc-link-arg=/DELAYLOAD:sherpa-onnx-c-api.dll");
+                // 2.5.0 (whole-build review): sherpa-onnx-sys also links onnxruntime; if an import of it ever stays it must
+                // be delay-loaded too, since it lives in voice\ beside sherpa (a warning LNK4199 if nothing imports it).
+                println!("cargo:rustc-link-arg=/DELAYLOAD:onnxruntime.dll");
+                println!("cargo:rustc-link-arg=delayimp.lib");
+            }
             println!("cargo:rerun-if-env-changed=CORE_TEST_MANIFEST");
             if std::env::var_os("CORE_TEST_MANIFEST").is_some() {
                 let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/eternal/test-common-controls.manifest");
@@ -74,6 +83,25 @@ tauri_build::try_build(
                 "steam_app_types",
                 "ha_speak",
                 "bluetooth_devices", "bluetooth_audio_connect", "quick_extras", "quick_extra_set", "quick_network",
+                "core_settings_recovery", "core_settings_restore", "core_settings_start_fresh",
+                "steam_download_check", "steam_download_try",
+                "music_library_saved", "music_library_refresh", "music_library_counts", "ytm_collection", "ytm_search",
+                "ytm_ready", "music_self_check",
+                "core_mic_mute_toggle", "core_mic_state", "core_mic_auto", "core_tour_report",
+                "resume_picture",
+                "ha_hub", "ha_home_call", "ha_home_confirm",
+                "ytm_watch_stream",
+                "buy_on_xbox", "store_owned_now", "store_window_close", "store_rotation_list",
+                "shortcuts_front_game",
+                "voice_cancel", "voice_model_state", "voice_model_download", "voice_model_cancel", "voice_check", "voice_duck",
+                "core_mic_devices", "core_mic_use",
+                "home_keys_status", "home_keys_restart_steam",
+                "forge_legacy_assign",
+                "store_deal_sources",
+                "ingame_context", "ingame_action", "ingame_log", "ingame_dial", "ingame_dial_state", "ingame_clip_set",
+                "pad_pictures_state", "pad_pictures_pick", "pad_check_save", "pad_check_list", "pad_check_rumble", "wiimote_check_buzz", "wiimote_buzz_set",
+                "control_gyro_calibrate", "control_gyro_state", "control_flick_test", "control_hud_state", "control_hud_jarvis",
+                "control_steam_layouts", "control_steam_layout_use", "control_profile_places", "control_profile_export", "control_profile_files", "control_profile_import",
             ])
             .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
     ),

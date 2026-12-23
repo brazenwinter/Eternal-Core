@@ -130,6 +130,10 @@ function powerRows(): Row[] {
       detail: t("The boot, backwards, before Core puts the PC to sleep. To be continued."), set: (sleepAnimation) => void setEternal({ sleepAnimation }) },
     ...(prefs.sleepAnimation ? [{ kind: "toggle", id: "core-sleep-shutdown", label: t("Also before shutdown"), value: prefs.sleepAnimationShutdown,
       set: (sleepAnimationShutdown: boolean) => void setEternal({ sleepAnimationShutdown }) } satisfies Row] : []),
+    // Core 2.4.0: a sound with the keyhole's beam at start and on wake.
+    { kind: "toggle", id: "core-boot-sound", label: t("Boot sound"), value: prefs.bootSound,
+      detail: t("A short chime as the keyhole's beam lands, at start and when the PC wakes. Needs interface sounds on."),
+      set: (bootSound) => void setEternal({ bootSound }) },
   ];
 }
 

@@ -32,3 +32,26 @@ export function overlayChoice(saved: SavedOverlay | undefined, pinned: boolean, 
   const shown = overlayShown(saved, pinned, game);
   return shown.on ? shown.level ?? fallback : "off";
 }
+
+// Core 2.5.0 (his 2.4.0 tour: the FPS tile stepped Off → FPS → graph → full → Off, flashing the overlay over the game
+// three times to reach Off). The tile is a switch now: A toggles between Off and the last level, L2/R2 step the level.
+
+/** The levels L2/R2 step through, in order (1.4.0's middle level only while it's the one in use). */
+export function overlayLevels(current: string): OverlayChoice[] {
+  return ["fps", "graph", ...(current === "compact" ? ["compact" as const] : []), "full"];
+}
+
+/** A on the FPS tile: Off when it shows, otherwise the last level it showed at (never a trip through the others). */
+export function overlayToggle(choice: OverlayChoice, last: string): OverlayChoice {
+  if (choice !== "off") return "off";
+  const levels = overlayLevels(last);
+  return levels.includes(last as OverlayChoice) ? last as OverlayChoice : "fps";
+}
+
+/** L2/R2 on the FPS tile: the next level that way, stopping at the ends (null at an end). Never Off. */
+export function overlayStep(current: string, direction: -1 | 1): OverlayChoice | null {
+  const levels = overlayLevels(current);
+  const at = levels.indexOf(current as OverlayChoice);
+  const next = levels[(at < 0 ? 0 : at) + direction];
+  return at < 0 ? levels[0] : next ?? null;
+}

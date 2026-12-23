@@ -7,6 +7,7 @@
 
 import { unseen } from "./layoutChanges";
 import { animateFromTimeline } from "./motion";
+import { handoffPair } from "./eternal/home/handoffRules"; // Core 2.5.0
 
 /** A busy first render of the page can take a while; a mark older than this is stale. */
 const SHARE_WINDOW = 2000;
@@ -161,9 +162,11 @@ export function startHandoff(id: string, body: HTMLElement): Handoff | null {
 
   // The store line: the whole line moves with its first word; tags the Home didn't show come after.
   const homeEyebrowSpans = home.eyebrow.filter((el): el is HTMLElement => el.tagName === "SPAN");
-  const anchorFrom = homeEyebrowSpans[0]?.getBoundingClientRect();
   const pageSpans = [...eyebrow.children].filter((el): el is HTMLElement => el.tagName === "SPAN");
-  const anchorTo = pageSpans[0]?.getBoundingClientRect();
+  // Core 2.5.0: the first tag both show leads the line; a store name Home doesn't show comes in after, with the rest.
+  const pair = handoffPair(homeEyebrowSpans.map((el) => el.textContent), pageSpans.map((el) => el.textContent));
+  const anchorFrom = pair ? homeEyebrowSpans[pair.home].getBoundingClientRect() : undefined;
+  const anchorTo = pair ? pageSpans[pair.page].getBoundingClientRect() : undefined;
   let lineMove: Animation | null = null;
   if (anchorFrom && anchorTo) {
     const to = eyebrow.getBoundingClientRect();
@@ -171,7 +174,10 @@ export function startHandoff(id: string, body: HTMLElement): Handoff | null {
   }
   const homeTags = new Set(homeEyebrowSpans.map((el) => el.textContent));
   let late = 0;
-  for (const span of pageSpans.slice(1)) {
+  if (pair?.storeOff) for (const mark of [...eyebrow.children].slice(0, [...eyebrow.children].indexOf(pageSpans[0]))) {
+    track(mark.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, delay: GLIDE, easing: "ease-out", fill: "backwards" }));
+  }
+  for (const span of pair?.storeOff ? pageSpans : pageSpans.slice(1)) {
     if (homeTags.has(span.textContent)) continue;
     track(span.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, delay: GLIDE + late++ * TAG_STAGGER, easing: "ease-out", fill: "backwards" }));
   }
@@ -306,9 +312,11 @@ export function startHandoff(id: string, body: HTMLElement): Handoff | null {
       const gone: Animation[] = [];
       // Everything measured before anything moves.
       const spans = now.eyebrow.filter((el): el is HTMLElement => el.tagName === "SPAN");
-      const homeAnchor = spans[0] && settledRect(spans[0]);
       const pageSpansNow = [...eyebrow.children].filter((el): el is HTMLElement => el.tagName === "SPAN");
-      const pageAnchor = pageSpansNow[0]?.getBoundingClientRect();
+      // Core 2.5.0: line up the first tag both show; with Home's store name off, the page's fades at the start.
+      const pair = handoffPair(spans.map((el) => el.textContent), pageSpansNow.map((el) => el.textContent));
+      const homeAnchor = pair ? settledRect(spans[pair.home]) : undefined;
+      const pageAnchor = pair ? pageSpansNow[pair.page].getBoundingClientRect() : undefined;
       const eyebrowRect = eyebrow.getBoundingClientRect();
       const logo = logoCopy ?? title?.querySelector<HTMLElement>(":scope > .details-logo.is-loaded, :scope > .hero-name") ?? null;
       const logoPair = logo && now.logo && (now.logo.tagName === logo.tagName || logoCopy) ? [settledRect(now.logo), logo.getBoundingClientRect()] as const : null;
@@ -324,8 +332,12 @@ export function startHandoff(id: string, body: HTMLElement): Handoff | null {
         now.eyebrow.forEach(hide);
         // Tags only the page has go before the line leaves.
         const homeTagsNow = new Set(spans.map((el) => el.textContent));
-        for (const span of pageSpansNow.slice(1)) {
-          if (!homeTagsNow.has(span.textContent)) gone.push(span.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-in", fill: "forwards" }));
+        for (const span of pair?.storeOff ? pageSpansNow : pageSpansNow.slice(1)) {
+          if (!homeTagsNow.has(span.textContent)) gone.push(span.animate([{ opacity: 1 }, { opacity: 0 }], { duration: pair?.storeOff && span === pageSpansNow[0] ? 120 : 200, easing: "ease-in", fill: "forwards" }));
+        }
+        // Core 2.5.0: and the store's mark beside its name, when Home shows neither.
+        if (pair?.storeOff) for (const mark of [...eyebrow.children].slice(0, [...eyebrow.children].indexOf(pageSpansNow[0]))) {
+          gone.push(mark.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-in", fill: "forwards" }));
         }
       }
       if (logo && logoPair && now.logo) {

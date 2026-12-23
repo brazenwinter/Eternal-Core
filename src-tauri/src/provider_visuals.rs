@@ -17,12 +17,17 @@ struct Monitor {
     running: bool,
 }
 static SPOTIFY: LazyLock<Mutex<Monitor>> = LazyLock::new(Default::default);
+// Core 2.4.0: YouTube Music plays in Core's signed-in page (WebView2's processes), metered here like Spotify.
+static YOUTUBE: LazyLock<Mutex<Monitor>> = LazyLock::new(Default::default);
 impl Provider {
     pub(crate) fn target(self, _app: &AppHandle) -> Option<u32> {
         match self {
             Self::SpotifyDesktop => spotify_process(),
-            Self::YoutubeMusic => None,
+            Self::YoutubeMusic => crate::eternal::ytm_player::audio_process(),
         }
+    }
+    fn monitor(self) -> &'static Mutex<Monitor> {
+        match self { Self::SpotifyDesktop => &SPOTIFY, Self::YoutubeMusic => &YOUTUBE }
     }
 }
 
@@ -47,10 +52,11 @@ fn spotify_process() -> Option<u32> {
 
 #[tauri::command]
 pub(crate) fn provider_visual_levels(app: AppHandle, provider: Provider) -> PlaybackLevels {
-    if matches!(provider, Provider::YoutubeMusic) {
+    // Core 2.4.0: the backup player meters itself; YouTube Music's own player is metered from its page's processes.
+    if matches!(provider, Provider::YoutubeMusic) && crate::eternal::ytm_player::audio_process().is_none() {
         return crate::youtube_music::playback_levels(&app);
     }
-    let mut monitor = SPOTIFY.lock().unwrap();
+    let mut monitor = provider.monitor().lock().unwrap();
     let levels = monitor.meter.read();
     if !monitor.running {
         monitor.running = std::thread::Builder::new().name("provider-visual-levels".into())
@@ -60,7 +66,7 @@ pub(crate) fn provider_visual_levels(app: AppHandle, provider: Provider) -> Play
 }
 
 fn run(app: AppHandle, provider: Provider) {
-    let monitor = &SPOTIFY;
+    let monitor = provider.monitor();
     let initialized = wasapi::initialize_mta().is_ok();
     loop {
         {

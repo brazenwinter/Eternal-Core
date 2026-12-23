@@ -22,9 +22,11 @@ import { recentlyPlayed, recentSearches, rememberSearch } from "../search";
 import { useReducedMotionSetting } from "../shell/marks";
 import { jarvisAnswer, type JarvisAnswer } from "./jarvis";
 import { takeSearchFirst } from "../controls/state"; // 2.3.0 (controls)
+import { searchPlaceholder } from "./placeholder"; // 2.4.0
 import { GROUPS, localGames, music, settings, storeGames, watch, type Found, type GroupId } from "./sources";
 import { cancelListening, startListening, stopListening, useVoice } from "./voice";
 import "./core-search.css";
+import { SEC } from "../look/motion";
 
 type Zone = "keys" | "bar" | "chips" | "results";
 const HOLD_MS = 600; // Core 2.3.0: the controls map's one hold length (map.ts HOLD_MS)
@@ -68,19 +70,19 @@ function Row({ found, focused, onPick }: { found: Found; focused: boolean; onPic
   const title = titleOf(found);
   const picture = found.group === "music" ? found.art : found.group === "watch" ? found.meta.poster : found.group === "settings" || found.group === "sources" ? null
     : found.game.art.icon[0] ?? found.game.art.cover[0];
-  const value = (found.group === "store" && found.game.price) || (found.group === "sources" && found.entry.size != null && megabytes(found.entry.size)) || "";
+  const value = (found.group === "store" && found.owned && t("Owned")) || (found.group === "store" && found.game.price) || (found.group === "sources" && found.entry.size != null && megabytes(found.entry.size)) || "";
   const icon = found.group === "sources" ? sourceHitIcon(found.entry) : <Icon group={found.group} />;
   return <button type="button" data-sk={found.key} className={`core-sr${focused ? " is-focused" : ""}`} onClick={onPick}>
     <span className="core-sr-art">{picture ? <Img srcs={[picture]} lazy fallback={icon} /> : icon}</span>
     <span className="core-sr-text"><span className="core-sr-title">{title}</span><span className="core-sr-sub">{found.detail}</span></span>
-    {value && <span className="core-sr-value">{value}</span>}
+    {value && <span className={`core-sr-value${found.group === "store" && found.owned ? " is-owned" : ""}`}>{value}</span>}
   </button>;
 }
 
 function Tile({ found, focused, onPick, big }: { found: Extract<Found, { game: Game }>; focused: boolean; onPick: () => void; big?: boolean }) {
   return <button type="button" data-sk={found.key} className={`core-gt${big ? " is-big" : ""}${focused ? " is-focused" : ""}`} onClick={onPick}>
     <Img srcs={art(found.game)} lazy className="core-gt-img" fallback={<span className="core-gt-initials">{initials(found.game.name)}</span>} />
-    <span className="core-gt-badge">{found.detail}</span>
+    <span className="core-gt-badge">{found.group === "store" && found.owned ? t("Owned") : found.detail}</span>
     <span className="core-gt-name">{found.game.name}</span>
   </button>;
 }
@@ -99,6 +101,7 @@ export function CoreSearch() {
   const [group, setGroup] = useState<GroupId | "all">("all");
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [chipAt, setChipAt] = useState(0);
+  const [placeholder, setPlaceholder] = useState("Search");
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const voice = useVoice();
@@ -108,7 +111,7 @@ export function CoreSearch() {
   useLayoutEffect(() => {
     if (!open) { cancelListening(); return; }
     if (useStore.getState().resumeSearch) { useStore.setState({ resumeSearch: false }); return; }
-    setQuery(""); setZone("keys"); setGroup(takeSearchFirst()); setFocusKey(null); setPicked(null); // 2.3.0: the screen's own results first
+    setQuery(""); setZone("keys"); setGroup(takeSearchFirst()); setPlaceholder(searchPlaceholder(useStore.getState().view)); setFocusKey(null); setPicked(null); // 2.3.0: the screen's own results first
     // Y held from the screen behind: talk.
     holdFrom.current = performance.now();
   }, [open]);
@@ -331,7 +334,7 @@ export function CoreSearch() {
       </section>)}
     </div>
     {lists.sources.length > 0 && <section className="core-s-sources">
-      <Head group="From your sources" count={lists.sources.length} note={t("Files on the places you added")} all={lists.sources.length > 3} />
+      <Head group="Sources" count={lists.sources.length} note={t("Files on the places you added")} all={lists.sources.length > 3} />
       <div className="core-sr-grid">{listFor("sources", 3).map((item) => <Row key={item.key} found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>
     </section>}
   </>;
@@ -356,10 +359,10 @@ export function CoreSearch() {
 
   const nothing = !empty && !busy && counts.all === 0;
   return <AnimatePresence>{open && <motion.div key="core-search" className={`core-search${zone === "keys" && !voice.listening ? " is-typing" : ""}`} role="dialog" aria-modal="true" aria-label={t("Search")}
-    initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .2 }}>
+    initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base }}>
     <div className="core-s-bar">
       <AsterSearchField className={`core-s-field${zone === "bar" && barAt === 0 ? " is-focused" : ""}`} ref={input} value={voice.listening ? voice.words : query} maxLength={60}
-        focused={zone === "keys" || (zone === "bar" && barAt === 0)} aria-label={t("Search")} placeholder={t("Games, apps, store, music, shows, settings, Jarvis")}
+        focused={zone === "keys" || (zone === "bar" && barAt === 0)} aria-label={t("Search")} placeholder={t(placeholder)}
         onChange={(event) => { setQuery(event.target.value); setZone("keys"); }} onFocus={() => setZone("keys")} submit={goToResults} submitLabel={t("Search")} />
       <button type="button" className={`core-s-mic${voice.listening ? " is-live" : ""}${zone === "bar" && barAt === 1 ? " is-focused" : ""}`}
         aria-label={t("Talk")} onClick={() => voice.listening ? stopListening() : listen()}>

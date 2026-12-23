@@ -108,6 +108,14 @@ pub fn edit(text: &str, to: &str) -> Option<String> {
 }
 
 static BUSY: Mutex<()> = Mutex::new(());
+/// Core 2.5.0 (2.4.0 tour log: the line came every 20 seconds for an hour): "Steam is open" is said once per game session.
+static SAID_STEAM_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A new game session starts (mod.rs `prepare`): its first "Steam is open" may be said again.
+pub fn new_session() { SAID_STEAM_OPEN.store(false, std::sync::atomic::Ordering::Release); }
+
+/// True the first time it's asked in a session, so a repeating line is written once.
+fn first_time(flag: &std::sync::atomic::AtomicBool) -> bool { !flag.swap(true, std::sync::atomic::Ordering::AcqRel) }
 
 /// For a Core Control game session: switches Steam's Xbox support off, while Steam is closed. Returns true when it
 /// is off now. Off by the player's own choice stays theirs: Core then owes nothing back.
@@ -118,7 +126,9 @@ pub fn ensure_xbox_support_off() -> bool {
     let Ok(text) = std::fs::read_to_string(&config) else { return false };
     if value(&text).as_deref() == Some("0") { return true; }
     if crate::eternal::steam_tools::steam_running() {
-        crate::log::info("[core] control: Steam is open, so its Xbox configuration support stays as it is for this game");
+        if first_time(&SAID_STEAM_OPEN) {
+            crate::log::info("[core] control: Steam is open, so its Xbox configuration support stays as it is for this game");
+        }
         return false;
     }
     if !write_value(&config, &text, "0") { return false; }
@@ -196,6 +206,16 @@ pub async fn uses_steam_input(appid: u32) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeating_line_is_said_once_until_the_next_session() {
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(first_time(&flag));
+        assert!(!first_time(&flag));
+        assert!(!first_time(&flag));
+        flag.store(false, std::sync::atomic::Ordering::Release);
+        assert!(first_time(&flag));
+    }
 
     const CONFIG: &str = "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"AutoUpdateWindowEnabled\"\t\t\"0\"\n\t\t\t}\n\t\t}\n\t}\n}\n";
 

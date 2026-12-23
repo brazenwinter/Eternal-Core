@@ -98,9 +98,9 @@ export function installLabel(p: InstallProgress): string {
       if (source === "steam") return t("Answer in Steam"); // Core 2.0.0
       return t("Waiting for {store}", { store: SOURCE_NAME[source] ?? t("Store") });
     case "pending":
-      return p.id.startsWith("steam:") ? steamPhaseLabel(p.id) ?? t("Starting download") : t("Waiting to install…"); // Core 2.0.0
+      return p.id.startsWith("steam:") ? steamPhaseLabel(p.id, p) ?? t("Starting download") : t("Waiting to install…"); // Core 2.0.0
     case "paused":
-      return steamHoldLabel(p.id) ?? t(p.update ? "Update paused" : "Install paused"); // Core 2.3.0: why Steam holds it
+      return steamHoldLabel(p.id, p) ?? t(p.update ? "Update paused" : "Install paused"); // Core 2.3.0: why Steam holds it
     case "canceling":
       return t("Canceling…");
     case "done":

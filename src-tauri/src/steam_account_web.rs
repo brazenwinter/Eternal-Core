@@ -170,7 +170,7 @@ pub(super) async fn read(
     let report_send = send.clone();
     let origin = Url::parse(origin).map_err(|_| STEAM_NO_ANSWER)?.origin();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(Url::parse(&url).map_err(|_| STEAM_NO_ANSWER)?))
-        .data_directory(crate::paths::get().main_webview().to_path_buf());
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::STEAM));
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
         builder = builder.additional_browser_args(args);
     }

@@ -1,0 +1,45 @@
+/* Core 2.4.0: "Your settings were reset" (board T23Reset), at 1920x1080 with 1rem = 16px: the orb (96 px) over an 860 px
+   gunmetal panel, centred; the copy's contents in a dark inset; Restore (white, focused) and Start fresh (with a 40 px ring
+   round its icon, filled by a 1 s hold of A) at the bottom left, and the X hint beside them. Black canvas and the starfield
+   show behind it. The focus ring takes the user's accent; Aster mode keeps Aster's own focus. */
+.core-restore {
+  position: fixed; inset: 0; z-index: 900; display: grid; justify-items: center; align-content: start;
+  padding-top: 9.375rem; background: rgb(0 0 0 / .86); color: #f4f4f1;
+}
+.core-restore-orb { height: 6rem; margin-bottom: 2.75rem; display: grid; place-items: center; }
+.core-restore-panel {
+  position: relative; width: 53.75rem; box-sizing: border-box; padding: 2.75rem 3rem; border-radius: 1.375rem;
+  background: rgb(35 40 46 / .94); text-align: left;
+}
+.core-restore-panel h2 { margin: 0; font-size: 2.5rem; font-weight: 700; }
+.core-restore-lead { margin: .75rem 0 0; font-size: 1.375rem; font-weight: 550; line-height: 1.45; color: rgb(244 244 241 / .75); }
+.core-restore-box { margin-top: 1.625rem; padding: 1rem 1.375rem; border-radius: 1rem; background: rgb(0 0 0 / .28); }
+.core-restore-box-title {
+  margin-bottom: .375rem; font-size: .875rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase;
+  color: rgb(244 244 241 / .55); white-space: nowrap;
+}
+.core-restore-line { display: flex; align-items: center; gap: .75rem; height: 2.125rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .82); }
+.core-restore-check { display: grid; place-items: center; color: #6EE7B7; }
+.core-restore-error { margin: 1rem 0 0; font-size: 1.0625rem; font-weight: 600; color: #FCA5A5; }
+.core-restore-actions { display: flex; align-items: center; gap: 1.125rem; margin-top: 2.75rem; }
+.core-restore-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .625rem; height: 4rem;
+  padding: 0 1.875rem 0 1.125rem; border: 0; border-radius: .9375rem; background: rgb(244 244 241 / .10); color: #f4f4f1;
+  font: inherit; font-size: 1.375rem; font-weight: 650; white-space: nowrap; cursor: pointer;
+}
+.core-restore-btn.is-primary { padding: 0 2.75rem; background: #f4f4f1; color: #0b0b0c; }
+.core-restore-btn.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-restore-btn.is-focused::after {
+  content: ""; position: absolute; left: 50%; bottom: .5rem; translate: -50% 0; width: 2.1875rem; height: 3px; border-radius: 999px;
+  background: var(--core-focus-line, #fff);
+}
+.core-restore-btn.is-primary.is-focused::after { background: #0b0b0c; }
+.core-aster-mode .core-restore-btn.is-focused::after { display: none; }
+.core-restore-btn:disabled { opacity: .6; cursor: default; }
+.core-restore-ring { position: relative; display: inline-grid; place-items: center; flex: none; width: 2.5rem; height: 2.5rem; }
+.core-restore-ring .core-hold-ring { inset: 0; }
+.core-restore-hint { display: inline-flex; align-items: center; gap: .5rem; margin-left: 1.125rem; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .78); }
+.core-restore-hint kbd {
+  display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; font: inherit; font-size: .78rem;
+  font-weight: 700; box-shadow: inset 0 0 0 1.6px rgb(244 244 241 / .7); color: #f4f4f1;
+}

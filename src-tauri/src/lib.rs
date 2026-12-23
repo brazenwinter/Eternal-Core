@@ -210,6 +210,8 @@ mod video_posters;
 mod vdf;
 
 pub use gaming_mode::restore_shell_on_parent_exit;
+/// Core 3.0.0: Setup's uninstall puts Steam's and Game Bar's own Home buttons back as they were (eternal/home_keys.rs).
+pub fn restore_home_keys() { eternal::home_keys::restore_for_uninstall(); }
 #[cfg(windows)]
 pub use shell_mode::recover_desktop_on_exit;
 
@@ -1812,6 +1814,11 @@ fn save_settings(app: AppHandle, window: tauri::Window, state: State<'_, AppStat
         crate::log::warn(&format!("settings: refused a save from window {}", window.label()));
         return Err("Settings can only be saved from Core's main window".into());
     }
+    // Core 2.4.0: Core started on blank settings next to a good copy and is asking whether to put it back.
+    if eternal::settings_recovery::held() {
+        crate::log::warn("settings: a save waits until he chooses Restore or Start fresh");
+        return Err("Not saving yet: Core is asking whether to put your settings back".into());
+    }
     if eternal::settings_guard::looks_like_reset(&state.user.lock().unwrap().settings, &settings) {
         crate::log::warn("settings: refused a save that would empty them");
         return Err("Not saving: these settings look empty".into());
@@ -2945,6 +2952,7 @@ async fn disconnect_account(app: AppHandle, state: State<'_, AppState>, service:
                 user.accounts.xbox_session = Default::default();
                 state.save_user(&user);
             }
+            crate::eternal::web_profiles::clear_after_sign_out(&app, "Microsoft (Xbox)", crate::eternal::web_profiles::XBOX, &[]).await;
             let mut cache = state.cache.lock().unwrap();
             cache.owned_xbox.clear();
             cache.library.retain(|g| g.installed || g.source != "xbox");

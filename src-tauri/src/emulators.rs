@@ -2593,8 +2593,13 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
     if let Some((user, token)) = { let user = state.user.lock().unwrap(); (!user.accounts.retro_token.is_empty())
         .then(|| (user.accounts.retro_user.clone(), user.accounts.retro_token.clone())) } {
         let real = crate::library::real_path(&profile.executable);
-        let hardcore = !emulation_textures::game_enhancements::launch_blocks_hardcore(&profile.preset, Path::new(&real), Path::new(&rom));
-        if !hardcore { crate::log::info(&format!("retroachievements: hardcore off for this {} game, a cheat or patch it forbids is on", profile.preset)); }
+        // Core 3.0.0 (item 6): hardcore only for a game whose switch is on, and never with a cheat it forbids.
+        let wanted = crate::eternal::emu_launch::hardcore_wanted(&state.user.lock().unwrap().settings, &game.id);
+        let blocked = emulation_textures::game_enhancements::launch_blocks_hardcore(&profile.preset, Path::new(&real), Path::new(&rom));
+        let hardcore = wanted && !blocked;
+        if wanted && blocked { crate::log::info(&format!("retroachievements: hardcore off for this {} game, a cheat or patch it forbids is on", profile.preset)); }
+        crate::log::info(&format!("[core:emu] retroachievements: hardcore {} for this {} game ({})", if hardcore { "on" } else { "off" }, profile.preset,
+            if wanted { "its switch is on" } else { "off unless switched on for the game, so states and rewind work" }));
         if let Err(error) = retro_login::apply_for_game(&profile, Some(&retro_login::Login { user: &user, token: &token }), hardcore) {
             crate::log::warn(&format!("retroachievements: sign-in not applied to {}: {error}", profile.preset));
         }
@@ -2715,8 +2720,30 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
             if let Some(layout) = audio {
                 emulator_audio::dolphin_args(&mut args, layout);
             }
+            // Core 3.0.0 (item 17, the Nunchuk): the real Wii Remote, for this launch only, when it should play.
+            let wii_real = if platform.as_deref() == Some("wii") && !native.has("Wiimote1", "Source") {
+                let disc = crate::rom_signatures::verified_dolphin_disc(&path).map(|(id, _)| id);
+                let pads = crate::guide::connected_pads().into_iter().filter(|pad| pad.sdl_name.is_some()).count();
+                let settings = state.user.lock().unwrap().settings.clone();
+                let (extra, plan) = crate::eternal::emu_launch::prepare_wii(&settings, disc.as_deref(), pads);
+                crate::eternal::emu_launch::add_dolphin_options(&mut args, &extra);
+                plan.real
+            } else { 0 };
+            // Core 3.0.0 (item 9): GameCube's startup screen when his own IPL.bin is there.
+            if platform.as_deref() == Some("gc") {
+                let intros = crate::eternal::emu_launch::intros_on(&state.user.lock().unwrap().settings);
+                let disc = crate::rom_signatures::verified_dolphin_disc(&path).map(|(id, _)| id);
+                let ipl = binary.parent().and_then(|root| crate::eternal::emu_launch::gc_ipl(root, disc.as_deref()));
+                match crate::eternal::emu_launch::gc_intro_args(intros, native.has("Core", "SkipIPL"), ipl.as_deref()) {
+                    Ok(extra) => {
+                        crate::eternal::emu_launch::add_dolphin_options(&mut args, &extra);
+                        crate::log::emulation("INFO", "config", &game.id, format_args!("Dolphin: GameCube startup screen on (IPL.bin found)"));
+                    }
+                    Err(why) => crate::log::emulation("INFO", "config", &game.id, format_args!("Dolphin: no GameCube startup screen: {why}")),
+                }
+            }
             if platform.as_deref() == Some("wii") && !native.has("Wiimote1", "Source") {
-                match crate::dolphin_pads::prepare_wii(binary, &path) {
+                match crate::dolphin_pads::prepare_wii(binary, &path, wii_real) {
                     Ok(true) => crate::log::emulation("INFO", "config", &game.id, format_args!("Dolphin Wii: Sony motion paired to the emulated remote")),
                     Ok(false) => {}
                     Err(error) => crate::log::emulation("WARN", "config", &game.id, format_args!("Dolphin Wii: {error}")),
@@ -2767,6 +2794,18 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
     } else if profile.preset == "pcsx2" {
         let filter = profile.pcsx2_texture_filter.as_ref().and_then(serde_json::Value::as_u64);
         (video_launch, video_cleanup) = pcsx2_video::prepare(binary, supplied, graphics, per_game, render_target, audio, filter.filter(|_| !native.has("EmuCore/GS", "filter")), &native)?;
+        // Core 3.0.0 (item 9): the PS2 startup screen for this launch, unless switched off.
+        if pcsx2_video::managed(binary).is_some() {
+            let intros = crate::eternal::emu_launch::intros_on(&state.user.lock().unwrap().settings);
+            match crate::eternal::emu_launch::ps2_intro_arg(intros, native.has("EmuCore", "EnableFastBoot"), &args) {
+                Some(flag) => {
+                    let end = args.iter().position(|arg| arg == "--").unwrap_or(0);
+                    args.insert(end, flag.to_owned());
+                    crate::log::emulation("INFO", "config", &game.id, format_args!("PCSX2: PS2 startup screen on ({flag})"));
+                }
+                None => crate::log::emulation("INFO", "config", &game.id, format_args!("PCSX2: fast boot, no startup screen")),
+            }
+        }
     } else if profile.preset == "duckstation" {
         let filter = profile.duckstation_texture_filter.as_ref().and_then(serde_json::Value::as_str);
         (video_launch, video_cleanup) = duckstation_video::prepare(binary, supplied, graphics, per_game, render_target, filter.filter(|_| !native.has("GPU", "TextureFilter")), &native)?;

@@ -17,7 +17,7 @@
 .core-test-key, .core-test-face span, .core-test-dpad span {
   display: grid; place-items: center; min-width: 2.4rem; height: 2.4rem; padding: 0 .55rem; box-sizing: border-box;
   border-radius: .7rem; border: 1px solid var(--ui-line-strong, rgb(244 244 241 / .18)); background: rgb(255 255 255 / .04);
-  font-weight: 700; font-size: .9rem; color: var(--ui-ink-1, #f4f4f1); transition: background var(--ui-dur-fast, .12s), border-color var(--ui-dur-fast, .12s);
+  font-weight: 700; font-size: .9rem; color: var(--ui-ink-1, #f4f4f1); transition: background var(--core-dur-1) var(--core-ease-out), border-color var(--core-dur-1) var(--core-ease-out);
 }
 .core-test-key.small { min-width: 3.6rem; height: 1.9rem; font-size: .75rem; font-weight: 600; }
 .core-button-test .is-on { background: var(--eternal-crimson, #E0314A); border-color: var(--eternal-crimson, #E0314A); color: #fff; }

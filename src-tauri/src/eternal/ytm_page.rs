@@ -1,11 +1,13 @@
 //! Core's own signed-in YouTube Music page as a go-between (Core 2.0.0, review "Music").
 //!
 //! A hidden window ("ytmusic-core") on music.youtube.com shares the YouTube Music profile Core already signs in
-//! with. Core asks that page for what only the signed-in page knows: the player answer for a song (the fast path
-//! of the playback engine), Up next for radio continuation, the Speed dial shelf, your podcasts, and it lets the
-//! page play your uploads itself. The page makes every request with its own client (ytm_page.js), so the sign-in
-//! stays in the page: Rust never reads, copies, logs or passes on a cookie or token, and nothing is exported to
-//! yt-dlp or any other program. Only trimmed answers (titles, artwork, ids, lengths) come back.
+//! with. Core asks that page for what only the signed-in page knows: Up next for a radio, the Speed dial shelf, your
+//! podcasts, your library, albums, artists, playlists and search. Core 2.4.0 (the owner's choice, "Yes, I have
+//! Premium"): the page's own YouTube Music player is Core's player for every song, upload and episode
+//! (ytm_player.rs and ytm_player.js, installed by this window's init script). The page makes every request with its
+//! own client (ytm_page.js), so the sign-in stays in the page: Rust never reads, copies, logs or passes on a cookie
+//! or token, and nothing is exported to yt-dlp or any other program. Only trimmed answers (titles, artwork, ids,
+//! lengths) come back.
 //!
 //! Core 2.1.0 adds YouTube Music's home (chips and shelves) and, for the Player's extended view, a song's lyrics,
 //! thumbs and Save; a page call that fails is logged once and returned as an error, never as an empty list.
@@ -25,8 +27,15 @@ static JOBS: AtomicU64 = AtomicU64::new(1);
 /// One window build at a time.
 static BUILDING: Mutex<()> = Mutex::new(());
 
-/// Runs `expression` in the page and returns its JSON value (3 s at most).
-fn evaluate(window: &WebviewWindow, expression: &str) -> Option<Value> {
+/// When the page window was made (2.5.0: each press's log line says how long it has been up).
+static MADE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long the page has been up, when it is.
+pub(crate) fn age() -> Option<Duration> { MADE.lock().ok().and_then(|made| *made).map(|made| made.elapsed()) }
+
+/// Runs `expression` in the page and returns its JSON value (3 s at most). Blocking: never on the main thread
+/// (ytm_player.rs reads the page through it from a blocking thread).
+pub(crate) fn evaluate(window: &WebviewWindow, expression: &str) -> Option<Value> {
     let (tx, rx) = std::sync::mpsc::channel();
     window.eval_with_callback(expression, move |json| { let _ = tx.send(serde_json::from_str::<Value>(&json).ok()); }).ok()?;
     rx.recv_timeout(Duration::from_secs(3)).ok().flatten()
@@ -56,7 +65,14 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
                 .visible(false).focused(false).skip_taskbar(true).decorations(false).shadow(false).position(-32000.0, -32000.0).devtools(false)
                 .on_navigation(crate::youtube_music::allowed_page)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                // 2.4.0: YouTube Music's own player is Core's player; its driver comes back with every load of the page.
+                .initialization_script(crate::eternal::ytm_player::PLAYER)
+                // 2.5.0: each load is counted, so a load that brings no message from the page is logged.
+                .on_page_load(|window, payload| crate::eternal::ytm_player::page_load(window.app_handle(),
+                    payload.event() == tauri::webview::PageLoadEvent::Finished))
                 .build().map_err(|error| crate::log::warn(&format!("[core:music] YouTube Music page: {error}"))).ok()?;
+            if let Ok(mut made) = MADE.lock() { *made = Some(Instant::now()); }
+            crate::eternal::ytm_player::hook(app, &window);
             #[cfg(windows)]
             if let Ok(hwnd) = window.hwnd() {
                 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
@@ -107,26 +123,12 @@ pub(crate) async fn call(app: &AppHandle, name: &'static str, args: Value, limit
     tauri::async_runtime::spawn_blocking(move || call_blocking(&app, name, args, limit)).await.map_err(|_| "youtube-music-page".to_string())?
 }
 
-/// A quick synchronous call (page state, controls): no job, 3 s at most. Only when the page is already up.
-pub(crate) fn quick(app: &AppHandle, name: &str, args: Value) -> Option<Value> {
-    let window = app.get_webview_window(LABEL)?;
-    evaluate(&window, &format!("(() => {{ {BRIDGE}; return window.__coreYtm.call({}, {}); }})()", serde_json::to_string(name).ok()?, args))
-}
-
-/// Fire and forget (page controls from inside the player's lock).
-pub(crate) fn send(app: &AppHandle, name: &str, args: Value) {
-    if let (Some(window), Ok(name)) = (app.get_webview_window(LABEL), serde_json::to_string(name)) {
-        let _ = window.eval(format!("(() => {{ {BRIDGE}; window.__coreYtm.call({name}, {args}); }})()"));
-    }
-}
-
-// ---- Awake while an upload plays (2.3.0, 2.2.0 tour "uploads don't play") ----
+// ---- Awake while it plays (2.3.0, 2.2.0 tour "uploads don't play"; 2.4.0: while it holds any song) ----
 
 /// Chromium slows a page it thinks nobody sees: timers once a second, then once a minute after five minutes. YouTube
-/// Music's player starts a song through timers, so a hidden page could sit for the whole 25 s without starting an
-/// upload. While an upload is wanted, the page is told it is on show (WebView2's own visibility switch, the way the
-/// hidden Spotify and HowLongToBeat pages already work); its window stays hidden and off-screen, so nothing ever
-/// appears. When the upload stops, the page goes back to resting.
+/// Music's player runs on timers, so a hidden page could stall. While the page holds a song (ytm_player.rs), it is
+/// told it is on show (WebView2's own visibility switch, the way the hidden Spotify and HowLongToBeat pages already
+/// work); its window stays hidden and off-screen, so nothing ever appears. With no song, it goes back to resting.
 pub(crate) fn awake(app: &AppHandle, on: bool) {
     #[cfg(windows)]
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -187,6 +189,7 @@ fn note_uploads(answer: &Value) {
         if item["upload"].as_bool() == Some(true) { if let Some(id) = item["id"].as_str() { ids.push(id.to_owned()); } }
     };
     look(&answer["items"]);
+    look(&answer["tracks"]);
     for shelf in answer["shelves"].as_array().into_iter().flatten() { look(&shelf["items"]); }
     if !ids.is_empty() { crate::eternal::ytm_prefetch::remember_uploads(ids); }
 }
@@ -277,6 +280,23 @@ pub(crate) async fn ytm_podcast_show(app: AppHandle, id: String) -> Result<Value
     logged(&app, "show", json!({ "id": id }), Duration::from_secs(20)).await
 }
 
+/// Core 2.5.0 (2.4.0 tour, "watch should just open it in PIP"): a video podcast episode's picture and sound for picture
+/// in picture's own player, looked up with no account (as the backup player does). The address is never logged.
+#[tauri::command]
+pub(crate) async fn ytm_watch_stream(app: AppHandle, id: String) -> Result<Value, String> {
+    if !good_video(&id) { return Err("youtube-music-content".into()); }
+    match crate::youtube_audio::resolve_youtube_video(&app, &id).await {
+        Ok(video) => {
+            crate::log::info(&format!("[core] pip: a video for episode {id} found with no account"));
+            Ok(json!({ "url": video.url, "duration": video.duration, "title": video.title }))
+        }
+        Err(error) => {
+            crate::log::warn(&format!("[core] pip: no video for episode {id} ({})", error.chars().take(120).collect::<String>()));
+            Err(error)
+        }
+    }
+}
+
 /// A station's songs (a Speed dial mix or radio), to start playing from its first.
 #[tauri::command]
 pub(crate) async fn ytm_station(app: AppHandle, video_id: Option<String>, playlist_id: String) -> Result<Value, String> {
@@ -288,6 +308,32 @@ pub(crate) async fn ytm_station(app: AppHandle, video_id: Option<String>, playli
     })).collect::<Vec<_>>() }))
 }
 
+/// Core 2.4.0: an album's, artist's or playlist's page (header, every track, an artist's shelves): MPRE…, UC…,
+/// VL…/PL…/OLAK5uy…, and your uploads' own album and artist pages.
+#[tauri::command]
+pub(crate) async fn ytm_collection(app: AppHandle, browse_id: String) -> Result<Value, String> {
+    if !good_browse(&browse_id) { return Err("youtube-music-content".into()); }
+    let answer = logged(&app, "collection", json!({ "browseId": browse_id }), Duration::from_secs(45)).await?;
+    note_uploads(&answer);
+    Ok(answer)
+}
+
+/// Core 2.4.0: Music › Search through the signed-in page (top result, songs, albums, artists, playlists, podcasts).
+#[tauri::command]
+pub(crate) async fn ytm_search(app: AppHandle, query: String) -> Result<Value, String> {
+    let query: String = query.trim().chars().filter(|c| !c.is_control()).take(160).collect();
+    if query.is_empty() { return Ok(json!({ "top": null, "items": [] })); }
+    let answer = logged(&app, "search", json!({ "query": query }), Duration::from_secs(25)).await?;
+    note_uploads(&answer);
+    Ok(answer)
+}
+
+fn good_browse(id: &str) -> bool {
+    (2..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && ["MPRE", "UC", "VL", "PL", "OLAK5uy", "RDCLAK", "FEmusic_library_privately_owned_release_detail", "FEmusic_library_privately_owned_artist_detail"]
+            .iter().any(|start| id.starts_with(start))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +342,11 @@ mod tests {
         assert!(explore_page("FEmusic_new_releases") && explore_page("FEmusic_charts") && explore_page("FEmusic_moods_and_genres"));
         assert!(explore_page("FEmusic_moods_and_genres_category"));
         assert!(!explore_page("FEmusic_history") && !explore_page("FEmusic_library_privately_owned_tracks") && !explore_page(""));
+    }
+    #[test]
+    fn collection_pages_are_albums_artists_and_playlists_only() {
+        for id in ["MPREb_abc", "UCabc123", "VLPLabc", "PLabc", "OLAK5uy_abc", "FEmusic_library_privately_owned_release_detailVLabc"] { assert!(good_browse(id), "{id}"); }
+        for id in ["FEmusic_history", "FEmusic_liked_videos", "", "MPRE x", "UC\"); alert(1)"] { assert!(!good_browse(id), "{id}"); }
     }
     #[test]
     fn params_are_youtube_musics_own_tokens_only() {

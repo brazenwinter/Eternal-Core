@@ -7,15 +7,22 @@
 // 2.1.0 (T20Media): the REC chip shows at once with its timer; a press stops the clip and the chip says it's saving
 // straight away, then turns into the saved clip with its picture ("Clip saved · 1:24"), in the same corner. A clip that
 // came out blank says so (Rust puts the file in the Recycle Bin).
+// 2.5.0 (2.4.0 tour, "screenshot/video indication is poor"): a screenshot cues at once (Rust's "shutter": a white flash
+// round the screen's edge and a shutter sound, in the overlay window that captures leave out), then the saved card hangs
+// under the clock like every notice, with a large picture; the REC pill and its timer hang under the clock, not on it.
 import { create } from "zustand";
 import { isTauri } from "../../api";
-import { t } from "../../i18n";
+import { errorText, t } from "../../i18n";
+import { notify, removeNotification } from "../../notifications";
+import { addNoticeRows } from "../activities/noticeRows";
 import { gamesRunning, toast, useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
+import { reportProblem } from "../notices/problem";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type CaptureEvent = {
-  kind: "shot" | "recording" | "saving" | "clip" | "failed";
+  kind: "shot" | "recording" | "saving" | "clip" | "failed" | "shutter";
   path?: string | null;
   game?: string | null;
   seconds?: number | null;
@@ -34,14 +41,25 @@ type CaptureState = {
   saving: number | null;
   /** Bumped when a capture is saved, for the Media page and widget to read again. */
   saved: number;
+  /** 2.5.0: bumped at a screenshot's press: the overlay window flashes the screen's edge; the window in front plays the
+   *  shutter (the overlay over a game, Core's page otherwise). */
+  shutter: number;
+  shutterOverGame: boolean;
 };
 
-export const useCapture = create<CaptureState>(() => ({ toast: null, recordingSince: null, saving: null, saved: 0 }));
+export const useCapture = create<CaptureState>(() => ({ toast: null, recordingSince: null, saving: null, saved: 0, shutter: 0, shutterOverGame: false }));
 let serial = 0;
 const TOAST_MS = 4200;
 
 /** Applies one event from Rust to the state (main window and the overlay share this). */
 export function applyCaptureEvent(event: CaptureEvent) {
+  if (event.kind === "shutter") {
+    // A cue that arrives late (the page was still loading) would flash after the fact: only a fresh one shows.
+    if (!event.startedAt || Date.now() - event.startedAt < 1500) {
+      useCapture.setState((state) => ({ shutter: state.shutter + 1, shutterOverGame: event.overGame }));
+    }
+    return;
+  }
   if (event.kind === "recording") {
     useCapture.setState({ recordingSince: event.startedAt ?? Date.now(), saving: null });
     return;
@@ -72,7 +90,10 @@ export function clipTime(seconds: number) {
 export async function captureNow(kind: "screenshot" | "clip" = "screenshot") {
   if (!isTauri) return;
   try { await core("capture_now", { kind: kind === "clip" ? "clip" : "shot", delayMs: kind === "clip" ? 450 : 650 }); }
-  catch (error) { toast(String(error), "warn"); }
+  catch (error) {
+    reportProblem({ area: "capture", what: kind === "clip" ? t("The clip didn't start or stop") : t("The screenshot wasn't taken"),
+      action: { label: t("Try again"), run: () => captureNow(kind) }, error });
+  }
 }
 
 /** A capture button read in the browser (a pad SDL doesn't see): its press and release (input.ts). */
@@ -93,7 +114,7 @@ function configure() {
   const key = JSON.stringify(next);
   if (key === configured) return;
   configured = key;
-  void core("capture_configure", next).catch(() => {});
+  void core("capture_configure", next).catch(quiet("capture", "the capture settings didn't reach Rust"));
 }
 
 let gameBarOffered = false;
@@ -107,11 +128,25 @@ export function watchCapture() {
   }).catch(() => {});
   void import("@tauri-apps/api/event").then(({ listen }) => listen<CaptureEvent>("core-capture", ({ payload }) => {
     applyCaptureEvent(payload);
-    // Game Bar heard the Xbox pad's Share too: say once, calmly, where its capture can be turned off.
+    // Game Bar heard the Xbox pad's Share too. Core 2.4.0: offered once, as a notice in Activities whose X sheet turns Game
+    // Bar's captures off (Settings › Controllers › Capture can turn them back on).
     if (payload.gameBarToo && !gameBarOffered && !eternalSettings().captureGameBarAsked) {
       gameBarOffered = true;
       void setEternal({ captureGameBarAsked: true });
-      window.setTimeout(() => toast(t("Game Bar heard that too. Settings › Controllers › Capture can turn its captures off."), "info"), TOAST_MS + 400);
+      window.setTimeout(() => notify(t("Game Bar heard that too, so there are two captures. X turns its captures off."), "info", "system", false,
+        { eventId: GAME_BAR_OFFER, detail: t("Game Bar's captures") }), TOAST_MS + 400);
     }
   }, { target: "main" })).catch(() => {});
 }
+
+// Core 2.4.0: the Game Bar notice's X option (src/eternal/activities/noticeRows.ts).
+const GAME_BAR_OFFER = "core-capture-gamebar-offer";
+addNoticeRows((notice) => notice.media?.eventId !== GAME_BAR_OFFER ? [] : [{
+  id: "gamebar-off", label: t("Turn off Game Bar's captures"), detail: t("One press, one capture. Settings › Controllers can undo it."),
+  run: () => void core("capture_game_bar_set", { on: false }).then(() => {
+    console.info("[core:pads] Game Bar's captures turned off from the Activities notice");
+    removeNotification(notice.id);
+    toast(t("Game Bar's captures are off. The capture button is Core's now."));
+    return import("./settingsRows").then(({ refreshCaptureStatus }) => refreshCaptureStatus());
+  }).catch((error) => toast(errorText(error), "warn")),
+}]);

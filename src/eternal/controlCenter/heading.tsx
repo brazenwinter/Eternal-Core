@@ -6,6 +6,7 @@ import { useNotifications } from "../../notifications";
 import type { WidgetId } from "../../types";
 import { useCoreMarks } from "../shell/marks";
 import { MediaHeading } from "./media";
+import { JarvisHeading } from "./jarvis";
 import { useNowPlayingGame } from "./nowPlaying";
 import { useStore } from "../../store";
 import { LEVELS, useFps, useOverlayLook } from "../perf/state";
@@ -28,6 +29,7 @@ export function CoreCardHeading({ id, showAll }: { id: WidgetId; showAll: () => 
   if (id === "notifications") return <NoticeCount />;
   if (id === "media") return <MediaHeading />;
   if (id === "performance") return <PerformanceHeading />;
+  if (id === "jarvis") return <JarvisHeading />; // 2.4.0: "Home is answering" beside the one title
   if (id === "audio") return <span className="core-card-heading-extra">
     <button type="button" className="core-card-show-all" data-cc-widget-control="quick:all" onClick={showAll}>{t("Show all")}{CHEVRON}</button>
   </span>;

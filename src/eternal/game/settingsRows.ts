@@ -3,8 +3,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
-import { toast } from "../../store";
+import { toast, useStore } from "../../store";
+import { useCoreSecrets } from "../coreApi";
+import { STEAMGRID_FLOW } from "./steamGridKey";
 import { gamePref, setGamePrefs, type GamePrefs } from "./prefs";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 type Row =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -29,13 +32,16 @@ const REGIONS = [["na", "North America"], ["eu", "Europe"], ["jp", "Japan"], ["w
 /** Sends the region to the library scan (src-tauri/src/eternal/boxart.rs), which reads it at its next run. */
 export function syncBoxArtRegion() {
   if (!isTauri) return;
-  void invoke("plugin:eternal|boxart_region_set", { region: gamePref("boxArtRegion") }).catch(() => {});
+  void invoke("plugin:eternal|boxart_region_set", { region: gamePref("boxArtRegion") }).catch(quiet("settings", "the box art region didn't reach Rust"));
 }
 
-export function gameEmulationRows(): Row[] {
+export function gameEmulationRows(setFlow?: (flow: string) => void): Row[] {
+  // 2.5.0: his own SteamGridDB key, kept in Windows' Credential Manager (game/steamGridKey.tsx). Artwork's key still counts.
+  const coreKey = useCoreSecrets.getState().set.includes("steamgriddb-key");
+  const artworkKey = !!useStore.getState().settings?.steamgriddbKey?.trim();
   return [
     { kind: "group", label: t("Box art") },
-    { kind: "button", id: "core-boxart-style", label: t("Box art"), detail: t("Clean art needs your SteamGridDB key (Settings › Artwork). Without it, each game shows its whole box, with its own banner."),
+    { kind: "button", id: "core-boxart-style", label: t("Box art"), detail: t("Clean art, with no rating marks, needs a SteamGridDB key (below). Without one, each game shows its whole box, with its own banner."),
       run: () => {}, choices: { selected: gamePref("boxArtStyle"), options: STYLES.map(([id, label]) => ({ id, label: t(label) })),
         choose: (value) => save({ boxArtStyle: value === "scan" ? "scan" : "clean" }) } },
     { kind: "button", id: "core-boxart-region", label: t("Box art region"), detail: t("One region for every box. New covers arrive with the next library scan."),
@@ -45,6 +51,10 @@ export function gameEmulationRows(): Row[] {
           if (!region) return;
           void setGamePrefs({ boxArtRegion: region }).then(syncBoxArtRegion, (error) => toast(errorText(error), "warn"));
         } } },
+    ...(setFlow ? [{ kind: "button" as const, id: "core-boxart-key", label: t("SteamGridDB key"),
+      value: coreKey ? t("Saved") : artworkKey ? t("Artwork's key") : undefined,
+      detail: t("Your own free key. With it, clean art replaces box scans wherever SteamGridDB has it. Kept in Windows' Credential Manager."),
+      run: () => setFlow(STEAMGRID_FLOW) }] : []),
     { kind: "group", label: t("Closing a game") },
     { kind: "toggle", id: "core-save-before-close", label: t("Save before closing"),
       detail: t("Takes a save state first when you close an emulator from Core (RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP, mGBA)."),

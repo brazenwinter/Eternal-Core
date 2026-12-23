@@ -10,7 +10,18 @@ export function MusicStageHost() {
   const [provider] = useState(() => useMusic.getState().stageProvider);
   const active = useIsPresent();
   const reduced = useReducedMotion();
-  const { title, artist, album, playing, control, localTrack, session, duration } = usePlayback(provider);
+  // Core 2.5.0: a press on YouTube Music is read back from the player 450 ms later (after Core's own read of the page),
+  // so the stage's buttons show what really happened instead of waiting for the next 1.8 s poll.
+  const [refresh, setRefresh] = useState(0);
+  const { title, artist, album, playing, control: press, localTrack, session, duration } = usePlayback(provider, true, refresh);
+  const confirmTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(confirmTimer.current), []);
+  const control = (action: "toggle" | "next" | "previous") => {
+    press(action);
+    if (provider !== "youtubeMusic") return;
+    window.clearTimeout(confirmTimer.current);
+    confirmTimer.current = window.setTimeout(() => setRefresh((n) => n + 1), 450);
+  };
   const { cover } = useAlbumArtwork(localTrack, session, { provider: provider === "local" ? undefined : provider });
   const localPlaying = Boolean(localTrack && playing && active);
   const meter = session?.app === "Spotify Connect" ? "spotifyConnect"

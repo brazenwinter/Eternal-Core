@@ -4,6 +4,9 @@
 // the game answers, the stars streak into the middle as the game takes the screen. Reduce Motion: fades only. Aster
 // mode or Warp switched off: no screen, the game simply comes back.
 //
+// Core 2.4.0 (2.3.0 tour): the place you left it is his last screenshot of the game when he has one (lastShot.ts), the
+// game's art otherwise; the captures are read ahead while any game is suspended, so the picture is there in time.
+//
 // Mounted once by src/eternal/motion/index.tsx (one line beside Warp's close); everything else is in this folder.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -15,6 +18,7 @@ import { useEternal } from "../settings";
 import { useCoreMarks, useReducedMotionSetting } from "../motion/common";
 import { WarpField } from "../motion/WarpField";
 import { agoText, useResume } from "./api";
+import { freshenCaptures, useLeftOffPicture } from "./lastShot";
 import "../motion/motion.css";
 import "./resume.css";
 
@@ -30,6 +34,9 @@ export function CoreWarpResume() {
   const reduced = useReducedMotionSetting();
   const [stage, setStage] = useState<"in" | "out">("in");
   const shownAt = useRef(0);
+  const suspendedCount = useResume((state) => state.suspended.length);
+  useEffect(() => { if (suspendedCount && marks && warp) freshenCaptures(); }, [suspendedCount, marks, warp]);
+  const shot = useLeftOffPicture(resuming?.id ?? null, 1280); // 2.5.0: Quick Resume's own picture first
 
   useEffect(() => {
     if (!resuming) return;
@@ -62,7 +69,7 @@ export function CoreWarpResume() {
       {game?.art.logo?.length ? <Img srcs={game.art.logo} trim fallback={<GameName name={name} />} /> : <GameName name={name} />}
     </div>
     <div className="core-warp-resume-still">
-      {game?.art.hero?.length ? <Img srcs={game.art.hero} hero /> : null}
+      {shot ? <Img srcs={[shot.src]} hero /> : game?.art.hero?.length ? <Img srcs={game.art.hero} hero /> : null}
       <span className="core-warp-resume-mark" aria-label={t("Suspended")}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M17 3.5A8.5 8.5 0 1 0 20.5 15 7 7 0 0 1 17 3.5z" />

@@ -35,6 +35,24 @@ pub struct Device {
 }
 
 static WATCHDOG: Mutex<Option<std::process::Child>> = Mutex::new(None);
+/// Core 2.5.0 (2.4.0 tour log, "HidHide refused ... Access is denied" eight times in the same second as a hide that
+/// worked): HidHide's control device takes one client at a time, and Core Control ran two at once (the game's start and
+/// the controller loop's late hide). Every HidHideCLI run now waits its turn here, and a hide or a restore runs as one piece,
+/// so the record of what Core hid is never read and written by two at once.
+static CLI: Mutex<()> = Mutex::new(());
+static SEQUENCE: Mutex<()> = Mutex::new(());
+/// Tries when HidHide says its device is busy (another program, such as HidHide's own Configuration Client, has it open).
+const BUSY_TRIES: u32 = 3;
+
+/// What a hide did: the device entries now hidden, and the USB ids they belong to (a pad HidHide doesn't list isn't here).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hidden {
+    pub paths: Vec<String>,
+    pub ids: Vec<(u16, u16)>,
+}
+
+/// HidHide's answer when its control device is open elsewhere: Windows' "Access is denied" (0x0005).
+pub fn busy(error: &str) -> bool { error.contains("0x0005") || error.to_ascii_lowercase().contains("access is denied") }
 
 fn folder() -> Option<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("Control")) }
 fn record_path() -> Option<PathBuf> { folder().map(|dir| dir.join("hidden.json")) }
@@ -53,8 +71,25 @@ pub fn cli() -> Option<PathBuf> {
 
 pub fn installed() -> bool { cli().is_some() }
 
-#[cfg(windows)]
+/// One HidHideCLI run at a time; when HidHide's device is busy, a short wait and up to two more tries.
 fn run(args: &[String]) -> Result<String, String> {
+    let _turn = CLI.lock().unwrap_or_else(|error| error.into_inner());
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match run_once(args) {
+            Err(error) if busy(&error) && tries < BUSY_TRIES => std::thread::sleep(std::time::Duration::from_millis(300 * u64::from(tries))),
+            Ok(text) => {
+                if tries > 1 { crate::log::info(&format!("[core] control: HidHide was busy; it answered on try {tries}")); }
+                return Ok(text);
+            }
+            Err(error) => return Err(if busy(&error) { format!("{error} (HidHide stayed busy after {tries} tries)") } else { error }),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run_once(args: &[String]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     let cli = cli().ok_or("HidHide isn't installed")?;
     let output = std::process::Command::new(cli).args(args).creation_flags(0x0800_0000)
@@ -72,7 +107,7 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn run(_args: &[String]) -> Result<String, String> { Err("HidHide needs Windows".into()) }
+fn run_once(_args: &[String]) -> Result<String, String> { Err("HidHide needs Windows".into()) }
 
 /// A four-digit hex id after `VID_`/`PID_` (USB) or the last four of `VID&0002xxxx` (Bluetooth).
 fn hex_after(text: &str, tag: &str) -> Option<u16> {
@@ -132,9 +167,21 @@ fn write_record(record: &Record) -> Result<(), String> {
 
 fn on(text: &str, word: &str) -> bool { text.lines().any(|line| line.trim().eq_ignore_ascii_case(word)) }
 
-/// Hides the real pads with these USB ids from every program but Core. Returns the devices now hidden.
-pub fn hide(ids: &[(u16, u16)]) -> Result<Vec<String>, String> {
-    if ids.is_empty() { return Ok(Vec::new()); }
+/// The USB ids among `asked` that these devices belong to, each once.
+pub fn ids_of(devices: &[Device], asked: &[(u16, u16)]) -> Vec<(u16, u16)> {
+    let mut out: Vec<(u16, u16)> = Vec::new();
+    for device in devices {
+        let ids = (device.vendor, device.product);
+        if asked.contains(&ids) && !out.contains(&ids) { out.push(ids); }
+    }
+    out
+}
+
+/// Hides the real pads with these USB ids from every program but Core. Returns the entries hidden by this call and the
+/// ids that are hidden now (Core 2.5.0: only those; a pad HidHide doesn't list stays visible and gets no virtual pad).
+pub fn hide(ids: &[(u16, u16)]) -> Result<Hidden, String> {
+    if ids.is_empty() { return Ok(Hidden::default()); }
+    let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
     if on(&run(&["--inv-state".into()])?, "--inv-on") {
         return Err("HidHide is set up by another program (inverse mode), so Core left it alone".into());
     }
@@ -144,8 +191,9 @@ pub fn hide(ids: &[(u16, u16)]) -> Result<Vec<String>, String> {
     let mut record = read_record();
     let mut paths: Vec<String> = devices.iter().flat_map(|device| std::iter::once(device.instance.clone()).chain(device.xusb.clone())).collect();
     if paths.is_empty() && record.devices.is_empty() { return Err("HidHide doesn't list this controller".into()); }
+    let found = ids_of(&devices, ids);
     paths.retain(|path| !record.devices.contains(path));
-    if paths.is_empty() { return Ok(Vec::new()); }
+    if paths.is_empty() { return Ok(Hidden { paths, ids: found }); }
     // Write down first, so a crash between the two still lets Core (or uninstall) put it back.
     if record.devices.is_empty() { record.cloak_was_off = cloak_was_off; }
     record.devices.extend(paths.iter().cloned());
@@ -156,12 +204,14 @@ pub fn hide(ids: &[(u16, u16)]) -> Result<Vec<String>, String> {
     for path in &paths { args.push("--dev-hide".into()); args.push(path.clone()); }
     args.push("--cloak-on".into());
     run(&args)?;
-    crate::log::info(&format!("[core] control: hid {} device entries from other programs", paths.len()));
-    Ok(paths)
+    let named: Vec<String> = found.iter().map(|(vendor, product)| format!("{vendor:04x}:{product:04x}")).collect();
+    crate::log::info(&format!("[core] control: hid {} device entries from other programs ({})", paths.len(), named.join(", ")));
+    Ok(Hidden { paths, ids: found })
 }
 
 /// Shows again everything Core hid and puts the cloak back as it was. Safe to call any time.
 pub fn restore() {
+    let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
     let record = read_record();
     if record.devices.is_empty() && !record.cloak_was_off { stop_watchdog(); return; }
     let mut args = Vec::new();
@@ -218,6 +268,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_busy_device_is_told_apart() {
+        assert!(busy("HidHide refused: Error code 0x0005 at src\\FilterDriverProxy.cpp(33) `anonymous-namespace'::Device: Access is denied."));
+        assert!(!busy("HidHide isn't installed"));
+        assert!(!busy("HidHide doesn't list this controller"));
+    }
+
+    #[test]
     fn reads_hidhide_gaming_devices() {
         let json = r#"[ { "friendlyName" : "DualSense Wireless Controller" , "devices" :[ { "present" : true ,
 "gamingDevice" : true ,
@@ -230,6 +287,8 @@ mod tests {
 { "friendlyName" : "Virtual", "devices" : [ { "present" : true, "deviceInstancePath" : "HID\\VID_045E&PID_02FF\\1" , "baseContainerDeviceInstancePath" : "ROOT\\VIBESHINEVIRTUALGAMEPAD\\0000" } ] } ]"#;
         let devices = parse_devices(json);
         assert_eq!(devices.len(), 2);
+        // Only ids asked for and listed count as hidden, once each (2.5.0: an unlisted pad gets no virtual pad).
+        assert_eq!(ids_of(&devices, &[(0x054c, 0x0ce6), (0x28de, 0x1304)]), vec![(0x054c, 0x0ce6)]);
         assert_eq!((devices[0].vendor, devices[0].product), (0x054c, 0x0ce6));
         assert_eq!((devices[1].vendor, devices[1].product), (0x054c, 0x0ce6));
         assert!(devices[0].xusb.is_none());

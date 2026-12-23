@@ -17,6 +17,7 @@ import { youtubeMusicPlayer } from "../../youtubeMusic";
 import { core, useCoreSecrets } from "../coreApi";
 import { useCoreHold } from "../shell/hold";
 import { eternalSettings, useEternal } from "../settings";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 type Entity = "sensor.core_playing" | "sensor.core_music" | "binary_sensor.core_streaming" | "binary_sensor.core_awake" | "sensor.core_controller" | "binary_sensor.core_video";
 type Sent = { state: string; attributes: Record<string, string | number | boolean | null>; at: number };
@@ -68,7 +69,7 @@ async function publish(entity: Entity, state: string, attributes: Sent["attribut
 
 async function fire(kind: string, data: Record<string, string> = {}) {
   if (!haConfigured()) return;
-  await core("ha_fire", { address: eternalSettings().haUrl, kind, data }).catch(() => {});
+  await core("ha_fire", { address: eternalSettings().haUrl, kind, data }).catch(quiet("ha", "Home Assistant didn't get Core's event"));
 }
 
 /** Before Core sleeps: Home Assistant hears it while the network is still up (at most a second and a half). */
@@ -139,7 +140,7 @@ async function answer(command: Command) {
     if (gamesRunning(state).length) return void notify(t("The house went to sleep. I stayed up: a game is running."), "info", "system");
     await haGoingToSleep();
     const { sleepPc } = await import("../controlCenter/power");
-    return void sleepPc().catch(() => {});
+    return void sleepPc().catch(quiet("ha", "the PC didn't go to sleep when Home Assistant asked"));
   }
   if (command.action === "launch" && command.game) {
     if (!prefs.haAllow.launch) return;

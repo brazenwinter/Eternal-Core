@@ -7,7 +7,10 @@ import { t } from "../../i18n";
 import { sound } from "../../sound";
 import { isSwipe } from "../controls/map";
 import type { SheetRow } from "../controls/OptionsSheet";
+import { noticeRows } from "./noticeRows";
 import { pressSteamRow, steamRowAction, updateNotice, type Entry, type useActivityModel } from "./model";
+import { coreSteamCheckWhy } from "../devices/steamInstall";
+import { steamPhase } from "../devices/steamPhase";
 
 type Model = ReturnType<typeof useActivityModel>;
 /** How long a cleared notice slides out before it goes. */
@@ -17,10 +20,24 @@ export const SLIDE_MS = 200;
 export function activitySheetRows(model: Model, selected: Entry | undefined, clearAll: () => void, clearCount: number): SheetRow[] {
   const rows: SheetRow[] = [];
   if (selected?.kind === "notice" && !updateNotice(selected.notice)) rows.push({ id: "clear", label: t("Clear"), detail: t("This notice"), run: () => model.clearEntry(selected) });
+  if (selected?.kind === "notice") rows.push(...noticeRows(selected.notice)); // Core 2.4.0: a notice's own rows (noticeRows.ts)
   if (clearCount) rows.push({ id: "clear-all", label: t("Clear all"), detail: clearCount === 1 ? t("1 notice") : t("{n} notices", { n: clearCount }), run: clearAll });
   if (selected?.kind === "update" && selected.game.actionable) rows.push({ id: "update", label: t("Update"), detail: selected.game.title, run: () => model.updateEntry(selected) });
   if (selected?.kind === "activity" && steamRowAction(selected.row) === "start") {
     rows.push({ id: "start", label: t("Start now"), detail: selected.row.title, run: () => { sound.success(); pressSteamRow(selected.row); } });
+  }
+  // 2.5.0: a suspended game holds the install (or the start): his press closes it, and Steam goes on.
+  if (selected?.kind === "activity" && steamRowAction(selected.row) === "clear" && selected.row.gameId) {
+    const step = steamPhase(selected.row.gameId);
+    const game = step?.detail || t("the game");
+    const row = selected.row;
+    rows.push({ id: "close-game", label: step?.phase === "held" ? t("Close {game} and finish installing", { game }) : t("Close {game} and start", { game }),
+      detail: row.title, run: () => { sound.success(); pressSteamRow(row); } });
+  }
+  // 2.4.0 (plan item 1): every step from this PC to Steam for a Steam download.
+  if (selected?.kind === "activity" && selected.row.kind === "install" && selected.row.gameId?.startsWith("steam:")) {
+    const row = selected.row;
+    rows.push({ id: "check", label: t("Check why"), detail: row.title, run: () => coreSteamCheckWhy({ id: row.gameId!, name: row.title }) });
   }
   if (selected && model.canCancel(selected)) {
     rows.push({ id: "cancel", label: t("Cancel"), detail: selected.kind === "activity" ? selected.row.title : undefined, danger: true, run: () => model.clearEntry(selected) });

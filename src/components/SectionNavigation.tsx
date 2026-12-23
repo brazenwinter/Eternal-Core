@@ -200,7 +200,8 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
         }}
         exit={exit}
         transition={{ duration: reduced ? .16 : .32,
-          delay: reduced ? 0 : Math.min(.35, index * .038), ease }}
+          // Core 3.0.0 (M3): one after another adds up to .12 s at most (Aster mode keeps Aster's own .35 s stagger).
+          delay: reduced ? 0 : coreMarks ? Math.min(.12, index * .012) : Math.min(.35, index * .038), ease }}
         onFocus={() => onFocus?.(tab.id)}
         onPointerMove={(event) => { if (present && event.pointerType === "mouse" && (event.movementX || event.movementY) && focused !== tab.id) onFocus?.(tab.id); }}
         onClick={() => onSelect?.(tab.id)}>

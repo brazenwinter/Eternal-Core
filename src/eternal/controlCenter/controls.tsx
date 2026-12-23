@@ -14,10 +14,11 @@ import { dispatch, type Action, type Handler, type Result } from "../../input";
 import { useStore } from "../../store";
 import { usePressHold } from "../hold";
 import { pressOrHold } from "../controls/hold";
+import { HOLD_MS } from "../controls/map";
 import { startTalking } from "../controls/VoicePanel";
 
-/** Held this long on a card, A starts moving widgets. */
-export const REORDER_HOLD_MS = 650;
+/** Held this long on a card, A starts moving widgets: the controls map's HOLD_MS (Core 2.4.0: was 650, a third length). */
+export const REORDER_HOLD_MS = HOLD_MS;
 
 type Origin = Parameters<Handler>[3];
 
@@ -41,7 +42,7 @@ export function useWidgetReorderHold(start: () => void) {
   const owns = useRef(false);
   const passing = useRef(false);
   const hold = usePressHold({
-    action: "a", ms: REORDER_HOLD_MS,
+    action: "a", ms: REORDER_HOLD_MS, where: "Move widgets (Control Center)",
     onTap: () => {
       passing.current = true;
       try { dispatch("a", false, "interface"); } finally { passing.current = false; }

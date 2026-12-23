@@ -45,7 +45,7 @@
 :is(.core-vt, .core-xr, .core-tb, .core-xlist-row).is-focused { box-shadow: var(--ui-focus); }
 :is(.core-vt, .core-xr, .core-tb, .core-xlist-row)::after {
   content: ""; position: absolute; left: 50%; bottom: .375rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
-  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity .15s ease;
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0; transition: opacity var(--core-dur-1) var(--core-ease-out);
 }
 :is(.core-vt, .core-xr, .core-tb, .core-xlist-row).is-focused::after { opacity: 1; }
 .core-vt::after { left: .875rem; translate: 0 0; }
@@ -113,7 +113,7 @@
 .core-slot { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; }
 .core-slot-art { position: absolute; inset: 0; background: #1b1b1e; }
 .core-slot-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.core-slot-art.is-fading { animation: core-slot-in .28s ease-out both; }
+.core-slot-art.is-fading { animation: core-slot-in var(--core-dur-3) var(--core-ease-out) both; }
 @keyframes core-slot-in { from { opacity: 0; } to { opacity: 1; } }
 .core-slot::after { content: ""; position: absolute; inset: 0;
   background: linear-gradient(0deg, rgb(0 0 0 / .78) 8%, rgb(0 0 0 / .28) 46%, transparent 64%), linear-gradient(180deg, rgb(0 0 0 / .42), transparent 24%); }
@@ -127,7 +127,7 @@
   color: #f4f4f1; text-shadow: 0 2px 10px rgb(0 0 0 / .65); pointer-events: none; }
 .core-slot-foot.is-np { bottom: 1.375rem; height: 1.625rem; }
 .core-slot-dots { display: flex; gap: .94rem; }
-.core-slot-dots i { width: .5625rem; height: .5625rem; border-radius: 50%; background: rgb(244 244 241 / .55); transition: background-color .16s ease; }
+.core-slot-dots i { width: .5625rem; height: .5625rem; border-radius: 50%; background: rgb(244 244 241 / .55); transition: background-color var(--core-dur-2) var(--core-ease-out); }
 .core-slot-dots i.is-on { background: var(--ui-accent, #E0314A); }
 .core-slot-key { margin-left: auto; display: inline-flex; align-items: center; gap: .5rem; font-size: .875rem; font-weight: 650; white-space: nowrap; }
 .core-slot-ach { font-size: 1.125rem; font-weight: 650; white-space: nowrap; }
@@ -162,8 +162,8 @@
 .core-player-src { flex: none; height: 1.75rem; display: flex; align-items: center; gap: .5625rem; font-size: 1rem; font-weight: 650; white-space: nowrap; }
 .core-player-src .core-xi { width: 1.125rem; height: 1.125rem; }
 .core-player-vals { margin-left: auto; display: flex; align-items: center; gap: .875rem; font-size: .9rem; font-weight: 650; color: rgb(244 244 241 / .78); }
-.core-player-vals > span { display: inline-flex; align-items: center; gap: .45rem; height: 1.75rem; padding: 0; border-radius: .5rem; transition: background-color .2s ease, padding .2s ease; }
-.core-player-vals > span.is-changing { padding: 0 .5rem; background: rgb(244 244 241 / .16); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .55); }
+.core-player-vals > span { display: inline-flex; align-items: center; gap: .45rem; height: 1.75rem; padding: 0 .5rem; margin: 0 -.5rem; border-radius: .5rem; transition: background-color var(--core-dur-2) var(--core-ease-out), box-shadow var(--core-dur-2) var(--core-ease-out); }
+.core-player-vals > span.is-changing { background: rgb(244 244 241 / .16); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .55); }
 .core-player-stage { position: relative; flex: 1 1 0; min-height: 0; }
 .core-player-media { position: absolute; left: 50%; top: 0; translate: -50% 0; height: 100%; max-width: 100%; aspect-ratio: 1;
   border-radius: .75rem; overflow: hidden; background: #0b0b0c; box-shadow: 0 .875rem 1.875rem rgb(0 0 0 / .5); }

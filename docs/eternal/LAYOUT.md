@@ -87,6 +87,25 @@ menus (`uiRemap.ts` and the pure `menuMap.ts`, through `setCoreRemap`/`setCoreSt
 Controllers › Profiles work in Core's menus). The drawings are one file per controller in `src/eternal/control/pads/`;
 DualSense and Xbox Series are drawn to their real size from measurements (`geometry.ts`), and a traced outline drops in
 as `body` and "path" parts in the same 640 × 360 box.
+
+Since 2.5.0: the page draws over a game's page (z-index 24, under the top bar) and `overGame.ts` freezes that page
+(inert, its trailer paused) while Core Control or Forge is open; `open.ts` logs `[core:control] page opened from <where>`.
+The strip is one line (`strip.ts`, rarer buttons behind "More buttons"); choosing what a button does is the grouped
+`BindingPicker.tsx` over the pure `pickerModel.ts` and `bindingData.ts` (Recent, Buttons, Sticks and triggers, Keyboard as a
+keyboard, Mouse, Media, Core actions; recent choices in `eternal.controlRecent`). Bindings may also be media keys (sent by
+virtual key, `inject.rs`) and `core:panel|switcher|screenshot|record` (fired once per press in `mod.rs`). HidHideCLI runs
+one at a time (`hidhide.rs`, its device takes one client), only the ids HidHide really hid get a virtual pad, and a pad
+becomes a player at its first press (`take_players`), so one player gets one virtual pad.
+
+Since 2.4.0: which controller is which is one list, `src/eternal/pads/kinds.json`, read by Rust (`src-tauri/src/eternal/pads.rs`,
+behind Core Control's `kind_of`, the Steam Controller's ids and the `[core:pads]` connect lines) and by the front end
+(`src/eternal/pads/identify.ts`, behind Settings › Controllers, the menus' remaps and the shortcuts). SDL is libsdl-org's
+3.4.16 release (pinned in `src-tauri/external-binaries.json`, checked by build-check.yml); it reads the Steam Controller
+itself and Xbox pads through GameInput. The DolphinBar's Wii Remotes: one reader thread per answering slot (`wiimote.rs`).
+Since 2.4.x: while SDL has a Steam Controller open and Steam runs, `src-tauri/src/eternal/steam_echo.rs` drops the keys and
+clicks Steam's Desktop layout sends for the same presses (Windows marks them injected) while one of Core's windows is in front,
+paired with that controller's own changes; Core's own sent input carries `steam_echo::CORE_INPUT_MARK`. The page's check
+behind it is `src/eternal/devices/steamKeys.ts` (rules in `steamKeysRules.ts`).
 ## Store prices and Exclusives (2.1.0)
 
 Prices: `src-tauri/src/eternal/itad.rs` (IsThereAnyDeal, the default, with its key; Steam keys by its DRM field),
@@ -137,6 +156,25 @@ no voice at home means text only. Settings › Home Assistant › Jarvis speaks 
 `[core:jarvis]`, never the words, the answer, the audio's address or the token. `useJarvisLast` (home.ts) keeps the last
 exchange for the Jarvis widget.
 
+## The Jarvis hub (2.5.0)
+
+The Jarvis tab is a hub (board T24Jarvis): `src/eternal/jarvis/JarvisTab.tsx` draws the top (his mark, his line, "Home is
+answering" or "Core on its own"; no model named) and four sections on L1/R1: Today (cards with live values and today's picks),
+Home (tiles), Play (`Play.tsx`, the 2.4.0 tab with Something short and Finish one on L2/R2) and Talk. The pure rules are
+`jarvis/hubRules.ts` (`hubRules.test.mjs`); `hub.test.mjs` guards the source.
+- Home: `jarvis/homeHub.ts` (one store for the page and the widget) over Rust's `ha_hub`, `ha_home_call` and `ha_home_confirm`
+  (`home_assistant.rs`): only entities he labels "Core" in Home Assistant (label registry and entity registry over the
+  WebSocket, states over REST), one service from a short list on a labelled entity, and for locks, alarms and every cover that
+  isn't a blind only Latveria's `script.core_phone_confirm` (the phone's tap acts). Logs: `hub: N entities shown`,
+  `home tile <name> → <state> (ok)` or `(refused: …)`, `security tile → phone`. Tiles are `jarvis/HomeTile.tsx` (+ `home-tile.css`).
+- Talk: `jarvis/talk.ts`, the last twenty exchanges in the page's own storage (`core.jarvis.talk`), on this PC only and never
+  logged; home.ts's `rememberExchange` adds to it; X › Forget conversations clears it.
+- One row of picks: `jarvis/picks.ts`. The page publishes the row it deals and the widget's opening line takes its first; both
+  turn the day at his own midnight.
+- The widget (`controlCenter/jarvis.tsx`): measures itself (`useFit`: "Play <game>" joins the bubble's line, then the "You:" line
+  goes) so the buttons are never cut at 1280 × 720; the right stick turns to Home, up to six tiles from
+  `eternal.jarvisHomeTiles` (Settings › Home Assistant › Jarvis › Home tiles on the Jarvis widget, `jarvis/TilesFlow.tsx`).
+
 ## Picture in picture's big view and Warp music (2.3.0)
 
 The big view's row is `src/eternal/media/pipBigRow.ts` (pure, tested): pipPlayer.ts keeps the focus and the 10 s fade
@@ -168,6 +206,55 @@ game `src-tauri/src/eternal/shortcuts.rs` reads the same chords for the shortcut
 Controllers › Shortcuts is `controls/ShortcutsPage.tsx` (stored as `eternal.shortcuts`, null = Core's defaults).
 `controls/OptionsSheet.tsx` is the X sheet from the right. Activities (drop and page) share `activities/controls.tsx`.
 Tests: `controls/*.test.mjs`; `bindings.test.mjs` is a ratchet over `rawInput.allow.json` (regenerate with UPDATE_ALLOW=1).
+Holds, 2.4.0 (the one hold rule, board T23Holds): `controls/holdEngine.ts` (pure, fake-clock tested in `controls/holds.test.mjs`)
+decides every hold from the button's real state (input.ts `corePadState`), never from repeats: done at the length (0.6 s or 1 s),
+a tap if let go before the map's TAP_LIMIT_MS, otherwise nothing; the ring shows from 0.28 s. Its two faces: `eternal/hold.tsx`
+`usePressHold` (a screen that owns the press, with `HoldRing`; owner lost = `onHoldOwnerLost` in input.ts) and
+`controls/hold.ts` `pressOrHold` (pass-through shell holds and useMeanings). Each hold logs one `[core:hold]` line. Every Close
+button uses `resume/closeFully.tsx` `useHoldToCloseFully` (ring round the icon). Start is sent on press (input.ts), so hold
+Start works. The right stick scrolls pages through `controls/useStickScroll.ts` (curve in `controls/stickScrollCurve.ts`).
+The Steam Controller's "..." (SDL MISC1 on a Valve pad) is R3 (Activities) and never capture (guide.rs `valve_pad`).
+Shortcut corrections and Select for Jarvis, 2.5.0 (build/2.5-controls2): Mute your mic is a tap of View + B (on in games) and
+Mute all sound holding View + B 1 s (`view+b@confirm`); nothing defaults to View + L1 (the emulators' load state). A hold and
+its tap share the buttons: the tap runs on the let-go under TAP_LIMIT_MS, the hold at its length (page: `chordEvent`; over a
+game `shortcuts.rs` keeps a hold that is off in games as a silent placeholder so the tap still waits). `map.ts`
+`upgradeShortcuts` runs the default rounds on a saved table (`SHORTCUT_DEFAULT_MOVES`, `SHORTCUT_DEFAULT_RETIRED`,
+`comboSlot`/`comboFree`); round 2 moves an unedited 2.4.0 Mute to the hold and puts the mic on the tap, never over his own.
+The music shortcuts stay off while RetroArch, DuckStation, PCSX2, PPSSPP or Dolphin is in front (`map.ts` `musicShortcutOff`,
+`shortcuts.rs` `music_off`; guide.rs reports the game in front with `front_game`, and the page asks `shortcuts_front_game`).
+The DualSense's mute button (SDL MISC1 on a real DualSense) toggles Core's mic mute (`shortcuts.rs` `mic_button`, guide.rs)
+and its orange light follows (`mic_lights`, an SDL effect report with only the mic-light bit). Create with another button
+takes no screenshot (`create_combination` after `capture::pad`, then `capture::skip_press`). Select held alone 1 s on Core's
+page talks to Jarvis: input.ts asks `coreViewAlone(pad, "talk")`, shortcuts.ts checks `selectTalks` (not N64, GameCube or
+Wii pads) and `controls/selectTalk.ts` calls the panel's `startTalking("view")`; a button joining cancels (`"joined"` for
+Start, `chordEvent` for the rest). Logs: `[core:shortcuts] View+B tap -> micMute`, `... hold -> mute`, `Create joined by R1:
+no screenshot`, `music shortcuts off: RetroArch is in front`; `[core:jarvis] Select held -> talking`, `Select joined by B ->
+shortcut, talk cancelled`.
+Home is the shortcut key, 3.0.0 (build/3.0-controls; his map, shortcuts-plan.md, "approved" 22 Dec 9:29 PM ET). Rust reads
+Home: `src-tauri/src/eternal/home_keys.rs` `HomeReader` (tap Control Center, double tap swaps the game and Core, hold then let
+go the open windows; a press another button joined is never a tap; buttons held before Home never count; a release under
+35 ms is a bounce; a flicker 150 ms after a chord stays the chord's), `StickReader` (Home + right stick for emulators, Home +
+left stick for PC games: `runIngameAction` / `showDial` / `hideDial` in `ingame/actions.ts`, ids in `map.ts`
+`STICK_SHORTCUTS`) and `SelectGate` (Select held 0.6 s over a game talks to Jarvis until let go; a tap reaches the game).
+guide.rs builds one frame per loop from every pad Core doesn't own and keeps a chord's second button, Home's sticks and a
+held Select from the game (Core Control's samples) and from the page (NavigationPad). `shortcuts.rs` `home_chord` runs the
+table (CORE_TABLE / GAME_TABLE, `RESERVED` = L2, R2, Select, R3, D-pad) and emits `core-shortcut`; Home + L2/R2 is the
+volume. Everyone else off Home: `home_keys.rs` turns off Steam's "Enable Guide Button Chords" (`SteamController_Enable_Chord`)
+and "Guide button focuses Steam" (`Controller_CheckGuideButton`) in each `userdata\<account>\config\localconfig.vdf` (only
+while steam.exe is closed; a `.vdf.core-backup` first) and Game Bar's `UseNexusForGameBarEnabled`, while Gaming Mode is on;
+what it changed is remembered in `%LOCALAPPDATA%\Core\Shortcuts\home-keys.json` and put back when Gaming Mode is off or on
+uninstall (`aster.exe --restore-home-keys`, run by Setup.cs). Steam's switch back on while Steam runs pauses Home + a button
+(`chords_paused`, the page says why); "Restart Steam quietly" on the Shortcuts page's Check tab applies it. The page side:
+`controls/shortcuts.ts` (events `core-shortcut`, `core-home`, `core-home-stick`, `core-jarvis-talk`, `core-home-keys`; the
+saved View table moves to Home once, `map.ts` `homeTable`, round `HOME_ROUND`), `ShortcutsPage.tsx` (tabs Core / Games /
+Check, a picker of Home + a Core button), `map.ts` `shortcutClashes` (the clash check, run in `map.test.mjs`). Select on Core's
+screens: hold 0.6 s Jarvis, tap Jarvis's page (`jarvisPage`). Q1: full-screen video keeps no shell button;
+`controls/overVideo.ts` fires `core:open-over-video` / `core:close-over-video` (the media slice moves the video into the
+Player widget). B3: a page with its own search claims Y (`state.ts` `claimSearch`). Press cue: `controls/pressCue.ts`
+(`html[data-core-press]`, `press-cue.css`). M5: `controls/runThroughPlan.ts` (pure, CI) and `runThrough.ts` (Settings ›
+System › Controller run-through, `[core:runthrough]`). Push to talk on a back button is a hook only (`home_keys.rs`
+`push_to_talk`). Logs: `[core:shortcuts]`, guide.rs's `Home released: panel requested held_ms=… epoch_ms=…`, `home keys:`.
+
 ## Shell, 2.3.0
 
 - Steam's own app type: `src-tauri/src/eternal/steam_types.rs` (`steam_app_types`, reads `appcache\appinfo.vdf` v27 to v29,
@@ -182,8 +269,9 @@ Tests: `controls/*.test.mjs`; `bindings.test.mjs` is a ratchet over `rawInput.al
   `CoreLibraryCount`), pure rules in `libraryBarRules.ts`.
 ## Music: uploads, Explore and podcasts (2.3.0)
 
-Uploads play in Core's hidden YouTube Music page (`src-tauri/src/eternal/ytm_page.rs` and `ytm_page.js`, driven by
-`ytm_native.rs` `Audio::open_page`). Each step is logged under `[core:music]` (the way the page started the song, its first
+(2.4.0: superseded by YouTube Music's own player in Core's page, below; this 2.3.0 path is gone.) Uploads played in
+Core's hidden YouTube Music page (`src-tauri/src/eternal/ytm_page.rs` and `ytm_page.js`, driven by `ytm_native.rs`
+`Audio::open_page`). Each step is logged under `[core:music]` (the way the page started the song, its first
 state, why Core gave up, a song lost later); the song always starts through YouTube Music's own queue (`yt-navigate` with a
 `watchEndpoint`), then the song's own page after 4 s; the page is told it is on show while an upload plays
 (`ytm_page::awake`, WebView2's visibility switch; its window stays hidden and off-screen) and rests after; Aster's catalog
@@ -237,3 +325,430 @@ has Watch beside it, which opens Core's YouTube page.
   Live TV, Music and its full player (`music/StageOptions.tsx`), Streaming, Discord, News (`news/NewsOptions.tsx`),
   Achievements, every Move editor, Setup (`setup/SkipButton.tsx`). Each moved its odd X/Y/Start/L2/R2 jobs into X's Options
   or Start's menu; the ratchet's allow list shrank to match.
+
+## Settings that survive (2.4.0)
+
+- Browser profiles: Core's own page and its overlay windows (notices, PiP, keyboard, capture, FPS) share the main WebView2
+  profile; every sign-in and store window has its own (`src-tauri/src/eternal/web_profiles.rs`: Steam with its reads and
+  the store window, Epic, Amazon, GOG, Xbox, the artwork accounts, Nexus Mods). A sign-out clears only its own and logs
+  `[core:account] signed out of <service>; cleared its own storage only`.
+- Choices go in the settings file, not page storage: Setup's finished mark (`eternal.setupDone`, `src/eternal/setup/setupMark.ts`),
+  and small choices through `src/eternal/system/pageChoices.ts` (pad pictures, Activities' seen marks, recent searches),
+  which keeps the old page-storage key as a cache and copies an old value in once.
+- A start on blank settings (`src-tauri/src/eternal/settings_recovery.rs`, from `backup::before_load`): a missing or
+  unreadable file takes the first good older copy (user.json.prev, Data\user-copies, latest-settings, restore points);
+  a blank or emptied file next to a good copy holds every settings save and asks "Restore from <time>?"
+  (`src/eternal/system/RestoreSheet.tsx`). Copies and restore points never take settings that look reset.
+## Steam downloads in 2.4.0: the Downloads check and honest rows (build/2.4-dl)
+
+- **Routes, in order** (`src-tauri/src/eternal/steam_install.rs` `install_with`): Steam's Remote Downloads
+  (`steam_remote.rs`), then one 60-second try in Steam's app (`in_client`, silent, only with "Let Core run Steam updates"),
+  then the quiet restart (`last_resort`), only with no game running or suspended; while one is, the row says `blocked` and
+  A closes that game on his press (`resume/api.ts closeGame`). "Started" only when Steam lists the game; "needs you" only
+  for Steam's own sign-in or a wizard step that is his. Cancel (`cancel`) marks the game (`steam_remote::mark_cancelled`):
+  every route, wait and follower checks the mark and stops; it answers `never`, `removed`, `kept` or `unknown`.
+- **Passes** (`steam_remote.rs` `try_passes`, read in `steam_web_read.rs`): Scarlett's order: the pass Steam last took, the
+  sign-in cookie's token (WebView2's cookie store, off the main thread), the games page, the store's config, the chat page.
+  A pass whose date can't be read is still sent; Steam's 401/403 is "refused", never "ran out". Passes live in memory
+  only; a refused one is remembered as a hash for ten minutes. The account is the Steam app's on this PC (`desktop_account`:
+  `ActiveProcess\ActiveUser`, else `loginusers.vdf`); Core's own sign-in must be the same (`whose`).
+  `steam_web_read.rs`'s `profile()` is the one place that names the sign-in's browser storage: keep it in step with the
+  Steam sign-in's own storage.
+- **The check** (`src-tauri/src/eternal/steam_check.rs`, commands `steam_download_check` and `steam_download_try`;
+  front end `src/eternal/downloads/`: `check.ts` state, `DownloadsCheck.tsx` the page, `layer.tsx` mounted in
+  CoreViews.tsx, `rules.ts` the row's pure rules). Settings › Gaming Mode › Steam › Check downloads, X › Check why on a
+  Steam row in Activities, and A on a row that hasn't changed for 20 s. Every line is logged as `[core:downloads] check:`.
+  "Steam is downloading it" comes only from Steam's own figures (`steam_remote::steam_is_downloading`).
+- **Rows** (`src/eternal/devices/steamPhase.ts`, `steamInstall.ts`): one line per step (`asking`, `accepted`, `app`, `taken`,
+  `blocked`, `stopped`…). With Remote Downloads, Steam's own figures reach the row before Steam writes the game's record.
+- **Log**: every step under `[core:downloads]` in `%LOCALAPPDATA%\Aster\Logs\aster.log`; never a pass, cookie or address
+  with its query.
+## The pages left blank (2.4.0, build/2.4-blank)
+
+- **Customization** (`game/CustomizePage.tsx`, rules in `customizeRules.ts`): one live preview strip (tile, Home, launch curtain,
+  theme music; the frame the focused tile changes is lit). X's Options gain a "This page" section: Undo (the last change, taken
+  as a snapshot of the game's `gameMedia` and of a picture that can come back: a web link or the store's art; a picture copied
+  from this PC goes to the media bin and can't), Apply to the whole series (`seriesMates` over the Library's IGDB collections,
+  `seriesCopy`: theme unless downloaded, curtain choices but not the game's own art) and Back to default (hold A when own
+  pictures would be lost). A change made on Aster's own pages is caught on the way back.
+- **Home**: `home/shelfLabel.tsx` (Quick Resume first, the row's label follows the focused tile), `home/continueWatching.tsx`
+  (Continue watching from Streaming's own lists in this PC's storage, `continueRules.ts`; opens through `core:open-title`;
+  `eternal.homeContinue`), `home/continue.css` (the hero never cuts a word: its lines wrap and drop whole items).
+- **Quick Resume**: `resume/QuickResumePage.tsx` (opened with `openQuickResumePage`, from a suspended game's Options), rules in
+  `quickResumeRules.ts`; Close all asks once and uses `closeGameFully`. `resume/lastShot.ts` gives a game's last screenshot
+  (captures.ts) to the Resume screen (`WarpResume.tsx`), the page and the game page.
+- **Game view**: `game/leftOff.tsx`, the row under the buttons (last screenshot, latest achievement, the walkthrough part,
+  DLC, Forge), each card's X sheet, and the trailers row's X sheet.
+- **Boot**: `game/hdr.ts`'s gate (`whenBootHdrReady`) holds the start's boot on black until Keep HDR on has switched and the TV is
+  back (cap 4.5 s, `[core:boot]` in the log); `motion/boot.tsx` plays the optional sound (`eternal.bootSound`, Settings › System
+  › Boot sound); `resume/wakeLanding.ts` opens the newest suspended game's page after a wake.
+- **Picture in picture**: `media/pipPlace.ts` (the corner per context in `eternal.pipCorners`, `avoidBox` over Core's page:
+  the hint bar, `.core-sheet`, `.core-options-sheet`, anything marked `data-core-pip-avoid`), the "avoid" stage in
+  `pipPlayer.ts`; the thin progress line in `PipWindow.tsx`.
+- **Forge**: the shared tab bar (`useCoreTabBar`, an icon per tab), `Img` pictures in Browse, the clash pair side by side
+  (`forge/clashRules.ts`) with "wins them all" in X.
+- **Core Control page**: the pads strip in the top row (zone "pads"), callouts on changed buttons (`changesOf`), a band column for
+  gyro and trackpads on pads that have them.
+- **Settings**: `settingsPolish.tsx` and `settingsPolishRules.ts` (category lines, named groups, the Search Settings field, the
+  chevron on a plain row with no value).
+## Music screens (2.4.0)
+
+`src/eternal/music/`: `CoreMusic.tsx` holds the tabs, the page stack (`nav.ts`: album, artist and playlist pages and the full
+player, `openMusicPage` / `openMusicPlayer` for the rest of Core) and the one X sheet (`itemSheet.ts` for the focused item,
+`screenOptions.ts` for the screen's own rows). Focus is by rows on every screen: `focus/rows.ts` (pure, tested by
+`focus/focus.test.mjs`) and `focus/useRowFocus.ts` (reads `data-cm-row` / `data-cm-layout` from the page). Screens:
+`Home.tsx`, `LibraryScreen.tsx` (its own list, drawn a screenful at a time, with `libraryStep`), `Search.tsx`, `Podcasts.tsx`,
+`Pages.tsx`, `FullPlayer.tsx`, `PlayerBar.tsx`; they play through `player.ts` and read `library.ts` (the engine's), and
+`itemsFrom.ts` turns the older item shapes into MusicItems. `ui.tsx`'s `Row` loads a row's art once it's within a screen
+and a half of the view.
+
+## Music: one library, one player (2.4.0, build/2.4-musicplay)
+
+- **The contract the screens use**: `src/eternal/music/player.ts` (`usePlayer`, `player`: what plays, Up next, Play,
+  Next, Previous, Seek, Play next, Add to queue, Move, Remove, Shuffle, Repeat) and `src/eternal/music/library.ts`
+  (`useList`, `useAlbum`, `useArtist`, `usePlaylist`, `useHome`, `useSearch`, `prefetch`), over one item shape
+  (`item.ts` `MusicItem`). `source.ts`'s widget hooks (`usePlayerNow`, `playerControl`, `usePlayerUpNext`) sit on the same
+  engine, so the bar, the Player widget, Warp and the Music tab show one player.
+- **Player** (superseded by the page player below: the Rust player is now the backup) (`playerEngine.ts`): YouTube Music songs, uploads and YouTube Music episodes play on the Rust player
+  (youtube_music.rs), which sends `core:music` on every change and once a second while playing (no poll); files keep
+  Aster's audio element (its equalizer and surround), podcast feeds podcastPlayer.ts. Whichever started last is shown
+  (`activeSource.ts`). Up next changes are pure steps (`queueOps.ts`), shown at once and confirmed by the event.
+- **Playing music on the backup** (`src-tauri/src/eternal/ytm_prefetch.rs`): ready on highlight (`ytm_ready`, from `highlight.ts`, one
+  lookup at a time, a newer highlight cancels), four ahead on their own worker (`ahead`, `plan_ahead`: with shuffle the
+  four it will play), the next one's first bytes downloaded (`ytm_native::warm`); fresh addresses after the PC slept or a
+  first-byte refusal (`forget_addresses`); one `[core:music] press to sound: N ms, readied|not readied` line per press.
+- **Library** (`src-tauri/src/eternal/music_library.rs`, `libraryStore.ts`): every page of every list through
+  `ytm_page.js` `libraryPage` (both continuation shapes), saved in `core-music-library.json` (temp file and rename,
+  `.prev` kept, never a half read over a longer list or an empty one over a full one), each page streamed to the tab as
+  `core:music-library`; `[core:music] library uploads: N songs in P pages`. Albums, artists, playlists (`collection`) and
+  Search (`search`) through the same page (`ytmCollections.ts`).
+- **Self-check**: Settings › Health › Music (`musicCheck.tsx`, Rust `music_check.rs`): signed in, the count of each list,
+  a song decoded silently for 5 s, a Next, an upload played at volume 0 in the page for 5 s (only when nothing plays).
+- **Uploads** play in YouTube Music's own player in Core's page (below); `Source::Page`, `Audio::open_page` and the
+  page's `pageLoad`/`pageState`/`pageControl` are gone.
+- The music source choice is `eternal.musicSource` in the settings file (source.ts; the 2.3.0 page storage value is
+  carried over once).
+
+## Music: YouTube Music's own player (2.4.0, build/2.4-musicpage)
+
+The owner's choice (22 Dec, "Yes, I have Premium"): Core's signed-in YouTube Music page is the one player for songs,
+uploads and YouTube Music episodes, with YouTube Music's own queue as Up next.
+- **Page side** `src-tauri/src/eternal/ytm_player.js`, installed by the page window's init script (ytm_page.rs) on every
+  load: pure helpers first (`__coreYtmMap`: `nowOf`, `queueOf`, `queueSteps`, `gapOf`…, tested by
+  `src/eternal/music/ytmPagePlayer.test.mjs`), then the driver (`__coreYtmPlayer.run`: `playList`, `control`, `queue`,
+  `publish`). A list starts through the app's own navigation (`yt-navigate`, the song's own address after 4 s), then the
+  app's radio after it is replaced by Core's list through the queue store's own actions (`REMOVE_ITEM`, `ADD_ITEMS` with
+  items from `/music/get_queue`, 100 now and 50 more whenever fewer than 15 are left). Buttons are the player bar's own
+  (Next, Previous, Shuffle, Repeat) and the player's API (play, pause, seek, volume); Up next's changes are `MOVE_ITEM`,
+  `REMOVE_ITEM`, `SET_INDEX`. It listens to the player's own events, the queue store, the `<video>`'s time, the ad class
+  and YouTube Music's dialogs, and posts them (`chrome.webview.postMessage({ coreYtm: 1, kind, … })`); a tick once a
+  second carries the time while a song plays.
+- **Rust side** `src-tauri/src/eternal/ytm_player.rs`: `hook` (WebView2's `WebMessageReceived`, music.youtube.com only)
+  turns the page's messages into `core:music` events; `open`/`change`/`queue` are what youtube_music.rs's commands ask
+  first. Rules (tested): `route` (page, or the backup for ordinary songs within 2 min of the page failing; uploads always
+  the page), `after_failure` (two failed starts in a row: the backup, or for an upload no backup), `press_line`,
+  `optimistic_now`/`optimistic_queue` (a press shows at once). The page is kept on show with a normal memory target while
+  it holds a song; it reports `throttled`, `paused` (by itself), `frozen` and `visibility`, each logged.
+- **Backup** youtube_music.rs's own player with ytm_prefetch.rs, account-free (yt-dlp, no account; the page's player
+  answer is no longer asked for); uploads have no backup (`NO_BACKUP_FOR_UPLOADS`).
+- **Volume, mixer, visualiser**: Core's volume is the page player's own; the Sound menu's player row is named "YouTube
+  Music" while it plays (playerVolume.ts); the visualiser meters the page's WebView2 browser process (provider_visuals.rs,
+  Windows process loopback).
+- **Self-check** (music_check.rs): a song, playback while hidden, a Next, the gap, an upload (silently, in the page, only
+  when nothing plays), then the backup player (amber while in use).
+- **Log lines** (`[core:music]`): `press to sound: N ms, page player (…)`, `gap between songs: N ms`, `page player failed:
+  …; using the backup player for ordinary songs`, `an ad is playing…`, `YouTube Music paused: the account is playing on
+  another device`, `the page's timers were held back…`, `the page paused by itself…`, `page: …` (the page's own words).
+- No music file reads YouTube Music's cookies or hands them to anything: `src/eternal/music/noCookies.test.mjs`.
+
+## Tour report, the controller's mic and mic mute (2.5.0, build/2.5-sys)
+
+- **Tour report** (`src-tauri/src/eternal/tour_report.rs`, command `core_tour_report`; page side `src/eternal/system/tourReport.ts`):
+  Settings › Health › Save a tour report, and Start (More) on the Activities page. One zip in `Documents\Core tour reports\`
+  named `Core <version> tour report <date> <hh-mm-ss>.zip`: aster.log, aster.old.log / aster-*.log, control-center-input.log,
+  `self-checks.json` and `.txt` (the Health page's rows, which the page runs and sends; Windows' own health reads; the Downloads
+  check; the Music self-check's last full run, or a light run that plays nothing), and `about this report.txt`. Every text
+  file is scrubbed line by line first (`scrub_line`, tested): SteamID64s, JWTs and other token-shaped words, `key=`/`token=`/
+  `password` values, Authorization and Cookie headers, and the query string and fragment of every web address. Written as
+  `.zip.part` then renamed. Core sends it nowhere. Log: `[core:report] tour report saved (N files, N lines scrubbed) to <path>`.
+- **The controller's mic** (`src-tauri/src/eternal/mic.rs`, started in the plugin's setup): every 2 s it reads the recording
+  devices; a USB DualSense's mic (the adapter's VID/PID through `pads::identify`, its name when Windows gives no ids) becomes the
+  default for console, multimedia and communications (Windows' PolicyConfig, one role at a time), and the defaults it replaced
+  come back when it's unplugged, if they still exist. A default he picks by hand while it's in stops Core until the next plug-in.
+  Render (output) defaults are never touched. The decisions are pure (`mic::rules`, tested). Settings › Audio › "Use the
+  controller's mic when plugged in" (`eternal.controllerMic`, on) reaches Rust through `core_mic_auto`; nothing is switched
+  before the page has said. Log: `[core:mic]`.
+- **Mic mute**: `crate::eternal::mic::toggle_mute(&app)` (the shortcut over games, from the controls worker) and the command
+  `core_mic_mute_toggle` (Core's page; `toggleMicMute` in `system/mic.ts`) mute or unmute the default recording device (and the
+  communications default when it differs). While muted, a new default is muted too; unmute clears every device Core muted; a
+  mute made elsewhere is followed. The `core-mic` event drives the red "Mic muted" pill under the clock
+  (`system/MicLayer.tsx`, mounted in CoreViews); over any other program's window the click-through `core-mic-badge` window
+  (index.html?overlay=core-mic, `system/micBadge.tsx`) sits top right while muted (the board's "Mic muted" pill since build/2.5-voice-ui).
+## Control Center, FPS overlay, picture in picture and Stremio (2.5.0)
+
+- **FPS overlay** (src-tauri/src/eternal/perf_overlay.rs): shown and hidden with Win32 alike (`SetWindowPos … SWP_SHOWWINDOW`,
+  `ShowWindow(SW_HIDE)`); tao's own `hide()` was a no-op because tao never learned the window was shown. Off always wins (its
+  hide ignores the show token) and closes the window. Over a game only: anything else in front hides it within the loop's
+  second. The top spots sit 7rem (at 1080 lines) lower, under Core's clock bar. Log lines `[core:overlay] shown over <exe>`
+  and `[core:overlay] overlay hidden: visible=<what Windows says after the hide> (<why>)`, on change only. The Now Playing
+  tile toggles Off and the last level (`overlayToggle`), L2/R2 step the level (`overlayStep`, overlayRules.ts).
+- **Control Center** (src/eternal/controlCenter/, widgets25.css): no Lossless Scaling button; dead quick-setting tiles are
+  `hidden` (`shownTiles`); the frame-rate line is scaled round its middle (`frameRateLine`, cc25.ts); Now Playing's extended
+  view fits at 1280 × 720 and its left column scrolls to the focus; Quick Resume's art is clipped with a clip-path to the
+  card's shape, its ring is drawn inside the art too, and A lifts the card (`setSlotEntered`, `[core:slot] slot entered:`).
+- **Player's Up next** (player.tsx, pipPlayer.ts `upNextState`, pipSeries.ts `upcoming`/`chooseNext`, pipEpisodes.ts
+  `episodesFrom`/`reachable`): five episodes or songs; the first row says when it plays (`upNextRows`, `playsIn`); A on a row
+  counts down to that episode. Log `Core pip: up next list n=5`.
+- **Next in picture in picture** (pipPlayer.ts `startPressCountdown`, `cancelPressCountdown`, `pipTakesNextTrack`;
+  nextUpRules.ts `PRESS_COUNTDOWN_SECONDS`, `nextCardLine`): a press counts down 5 s ("S22 · E6 · Playing in 5 s") while the
+  sources load, Next again plays it, B cancels. Logs `Core pip: next by press, 5 s countdown (<where>)` and `Core pip: sources
+  ready in N ms`.
+- **Subtitles into picture in picture** (pipTracks.ts `carriableSubtitle`/`carrySubtitles`/`firstSubtitleIn`/`subScaleFor`):
+  https, or plain http only on this PC (the local streaming server); the first track in the wished language when the exact
+  one is missing; the text scales with the window with a floor. Log `Core pip: subtitles carried n of m (dropped: …)`.
+- **Big view and the Control Center** (pipPlayer.ts): an overlay change in the big view's first 600 ms is ignored
+  (`Core pip: big view kept (overlay change ignored)`). pipHome.ts opens Home and the Control Center in one update, on the
+  Player card (focusRequest.ts).
+- **Stremio** (TitleSheet.tsx, title-sheet25.css): the episode's Options sheet leads with its picture, title and summary
+  (OptionsSheet's `lead`), then every row with its value, Pick a version looking up the episode's ways when opened.
+## Game pages, 2.5.0 (build/2.5-pages; the 2.4.0 tour, boards T24Home, T24GameView, T24Forge, T24Apps)
+
+- **Home**: `home/shelfLabel.tsx` says only "Quick Resume", and only for a suspended game (`shelfLabel`, continueRules.ts);
+  the Control Center widget keeps its words. `home/suspended.tsx` `HomeSuspendedTag plain` is Home's rose text (the pill
+  stays on the game page). `home/handoffRules.ts` `handoffPair` lines the hand-off's store line up on the first shared tag
+  (src/heroHandoff.ts). `home/continueWatching.tsx`: Continue watching is always shown under the shelf (the root's
+  `core-home-cw` lifts the shelf and hero, continue.css; a bottom strip may ask for room with `--core-np-strip-room`), one
+  Down away (`coreHomeDown`, `homeRowAfter`); Holiday picks register with `registerHomePicks` and come after it. The log
+  says `[core:home] continue watching: N titles`.
+- **Quick Resume's picture**: `resume.rs` `take_picture` (just before `platform::freeze`, never for a re-suspend after a
+  failed close) captures the game's own window through `capture::resume_picture` (Windows Graphics Capture, 16-bit and tone
+  mapped on an HDR screen; the screen only while the game is in front) into `%LOCALAPPDATA%\Core\QuickResume\pictures\<id>.png`,
+  never the captures folder or Media. Command `resume_picture` (path and time). The front end's `resume/lastShot.ts`
+  `useLeftOffPicture` picks this suspend's picture, else the newer of the last one ("Where you stopped") and the newest
+  screenshot (`leftOffChoice`, quickResumeRules.ts); the game page, the Resume screen and the Quick Resume page use it. Log:
+  `[core:resume] took the resume picture for <game> (<how>, N ms)` or `didn't take the resume picture for <game>: <why>`.
+- **Game page**: the picture is the trailers row's first tile (views/Details.tsx, `LeftOffTileText`); the row is up to
+  15 rem tall (leftOff.css). `game/leftOff.tsx` keeps Latest achievement and Walkthrough as two slim cards; DLC is in X
+  Options, Forge on its tile.
+- **Forge**: `.core-forge-tabbar` (the Library's bar under its own name) with L1/R1, the title's pills under it, store
+  chips on L2/R2, `browseSlots` and `openingTab` (forge/nav.ts): the key card only on Nexus Mods without a key, From your
+  phone last, Browse first with no mods unless `openForge(game, tab)` asked for a tab (`useForgePage.asked`). Focused
+  tiles and rows carry `data-core-pip-avoid`.
+- **Club**: `Art` sets `--core-art-r` from the picture; each spot sizes to it inside `--core-art-mw` by `--core-art-mh`.
+- **Apps**: one grid (`gridStep`, `firstRowShown`, appsRules.ts), one line under it, an "N apps found" chip that opens Add
+  an app; no backdrop, no hero.
+- **Clean box art**: `steamgriddb-key` in vault.rs (Settings › Customization › Box art, `game/steamGridKey.tsx`);
+  boxart.rs prefers it over Artwork's key. `game/cleanArtRules.ts`: asked again once a key is set, and the log line
+  `[core:boxart] clean art for N of M (SteamGridDB key: yes|no)`.
+## Music: reading the page, the strip on every page (2.5.0, build/2.5-music)
+
+The 2.4.0 tour's log had not one message from YouTube Music's page, so every start timed out, retried and restarted
+the song. Core now reads the page instead of waiting for it to speak.
+- **Reads** (`ytm_player.rs`): `read_page` evals `__coreYtmPlayer.peek()` through `ytm_page::evaluate` (the path the
+  library proves) and `apply_read` takes the answer as the page's messages would be (`take_state`, `resolve_start`).
+  Pace (`read_pace`): twice a second while a song starts (the start reads itself, `play_in_page`), once a second while
+  one plays, every 5 s while one is paused, never when the page holds nothing (`ensure_reader`); every control is
+  confirmed by a read 300 ms later (`confirm_soon`). Reads send the screens only changes (`worth_sending`).
+- **Starts**: a start counts when the page plays the song, YouTube Music's other version of it (`twins`: a queue item's
+  counterpart), or a new song after the press (`startOf` in ytm_player.js; `read_shows_start` for the last read); a
+  retry never restarts a playing song (`retry` in `playList`); the 4 s reload only when nothing new is loaded
+  (`reloadDue`); the driver installs once the app is in the page and never gives up.
+- **Failures**: at each give-up one line of the page's state (`give_up_line`) and its last 30 lines (`page (read): …`);
+  a real failure stops the page and shows one calm notice (`notice_line`), cleared by the next good play or control;
+  the backup only when a read shows the page isn't playing and never while its addresses are refused (`backup_refused`,
+  logged once a minute); a read showing the page playing sends ordinary songs back to it at once.
+- **Both ends log**: `page messages: listening` / `couldn't listen (…)`, `first one this load (…)`, `none 10 s after the
+  page loaded`, `one ignored (from <host>)`, `press: song … (upload: …), page up N min, driver installed: …`, `the page
+  plays but its messages don't reach Core; following it by reading the page`, and `press to sound: … (…, read from the
+  page | through its own message)`. The page counts its posts (`sent`, `failedPosts`, `postError`).
+- **Self-check** (Settings › Health › Music): "Page driver installed" (`check_driver`) and "Page messages reach Core"
+  (`check_messages`, a ping; red names the broken half, `messages_verdict`); the backup is checked on its own.
+- **Strip** (`src/eternal/music/strip/`): `NowPlayingStrip` (mounted in CoreViews) at the bottom left of every page while
+  something plays and 10 min after a pause, never a focus stop; rules in `stripRules.ts` (tested). `html.core-strip-on`
+  pads the active view's bottom. The play/pause shortcut calls `musicPlayPause()` (player.ts); `usePlayerPulse` lights
+  the strip after a press.
+- **Screens**: Full player with no lyrics shows a plain "Up next" heading (no lone tab); the visualiser re-reads the
+  player 450 ms after a press (MusicStageHost); Search has "Moods and genres" once (the row ends with "All moods and
+  genres"), rails scroll the part that overflows (`railOf`); the Library is Songs, Albums, Artists, Playlists, Podcasts,
+  Uploads, opening on Songs; a side button beside a row is part of its line (`linesOf` by overlap); a video episode has a
+  "Video" mark and X › "Watch in picture in picture" (`watchEpisodeInPip`: `ytm_watch_stream`, an account-free muxed
+  stream, into `openInPip` in pipPlayer.ts).
+## The one Store (2.5.0, build/2.5-store)
+
+One Orbit tab, Store (`view: "store"`), replaces Steam, Xbox Store and Game Pass (Aster mode brings Aster's three back).
+- **Turning**: L2/R2 turn Steam, Xbox (with Game Pass), Epic, GOG; only the mark and name swap (200 ms crossfade, at
+  once with Reduce Motion), a dot per store under it. L1/R1 move through that store's sections (storeRules.ts
+  `SECTIONS`). Each store remembers its section and place; the Store opens on the last one used (page storage
+  `core.store.last`, `core.store.sections`). Log: `[core] store: showing <store>/<section> (N games)`, `turned to <store>`.
+- **Files**: StoreTab.tsx (header, pages kept mounted once shown), StoreChrome.tsx (header, pills, Deal of the day
+  carousel), Storefront.tsx (Steam), OtherStore.tsx (Xbox, Epic, GOG), storeRules.ts (pure rules, tested), store.css.
+- **Deal of the day**: up to five slides, Left/Right while it has focus, five dots, turns every 8 s only while focus is
+  on a shelf below. Steam: wishlist deals first, then well-rated deals, owned left out; Xbox: Game Pass arrivals and
+  deals; Epic: free games with their end dates; GOG: deals.
+- **Lists** (Rust `store_lists.rs`, `store_rotation_list`): each list is kept for 6 h, and when a read fails the last good
+  one is shown with a quiet note; Epic's answer is logged (`epic answered <status>`).
+- **Prices** sit in the game page's stat row (`CoreStoreStats`: Steam price, cheapest elsewhere only when it beats Steam,
+  lowest ever, time to beat; five at most). The sources line is in the Buy sheet's footer.
+- **Buying** (store_window.rs, afterBuy.ts): Steam's page in Core's own window (Steam's profile), never Big Picture,
+  never Steam's window; Core never pays or fills payment. While it is open and 10 min after, Core reads the owned list
+  every 10 s (`store_owned_now`); when the game shows owned it closes the window, says "Bought · downloading" and starts
+  Core's silent download; `steam://install/<id>` from the page is caught and starts the same download. A DLC turns its
+  switch on. Xbox buys in Core's window (Xbox profile), Edge if that fails. Free games say Get. Logs: `[core] buy: …`.
+- **DLC button** opens Core's DLC page: bundles first, owned marked, A opens Buy for that DLC.
+
+## Voice: Core's own ears, the TV quieting, never stuck (2.5.0, build/2.5-voice-ears)
+
+- **Engine** (`src-tauri/src/eternal/voice.rs`): one request per press (`Turn`), created before anything can fail, so
+  `voice_stop` (held on the turn) is never lost; `voice_cancel` throws the words away. Core's own ears when
+  `voice_model::usable()`, else Windows' service as in 2.4.0. Commands: `voice_start {source?}` (returns once the mic is
+  really open, or Err with the plain reason), `voice_stop`, `voice_cancel`, `voice_model_state`, `voice_model_download`,
+  `voice_model_cancel`, `voice_check`, `voice_duck {on}`. Event `core-voice` to the main page: `preparing {mic}`,
+  `ready {mic, engine}`, `level {level}` (~15/s), `words {text}`, `phrase {text}`, `done {reason, detail, engine}`; every
+  payload also carries `turn` (the page ignores events of an earlier request). Reasons: silence, no_mic, mic_blocked, muted,
+  network, engine, cancelled. `voice::check()` is the voice check (numbers and reasons only) for the tour report.
+- **Mic** (`voice_capture.rs`): WASAPI shared mode on the console default capture device, 16 kHz mono converted by Windows
+  (or Core's box-filter converter), a pre-roll from the moment it opens, ~300 ms kept after release, 30 s cap, level meter,
+  gain normalise. Pure parts tested.
+- **Model and runtime** (`voice_model.rs`): the pinned download to `%LOCALAPPDATA%\Core\voice\parakeet-v3.tar.bz2.part`
+  (resumed), SHA-256 and size checked, four files unpacked into `parakeet-v3\` (marker `core-model.json` last). The DLLs
+  (`src-tauri/resources/voice`, installed to `voice\`) are delay-loaded (`build_support.rs`: `/DELAYLOAD:sherpa-onnx-c-api.dll`)
+  and loaded by full path on first use, ONNX Runtime first; the build links them through `.cargo/config.toml`
+  (`SHERPA_ONNX_LIB_DIR`). The model loads at the press, 2 threads, below-normal priority, and is dropped after 5 quiet
+  minutes. Any failure marks the engine broken for the run: Windows' service takes over.
+- **Ducking** (`duck.rs`): `duck(reason)` / `unduck(reason)` ("listening" from voice.rs, "speaking" from the panel through
+  `voice_duck`). Every other app's session level (never master volume or mute; Core and its web views left alone) to 20% of
+  its own with a 150 ms fade, restored exactly unless changed meanwhile. Marker `%LOCALAPPDATA%\Core\voice\duck.json`
+  restores after a crash (`voice::init` at setup). Core's own music is held by the page while listening (search/voice.ts
+  uses `claimGameThemePreview`).
+- **Page** (`src/eternal/search/voice.ts`, pure steps in `voiceState.ts`, tested): `useVoice` adds `phase`, `level`, `mic`,
+  `engine`, `reason`, `detail`; `startListening(done, source?)`, `stopListening()`, `cancelListening()`, plus
+  `voiceModelState()`, `downloadVoiceModel()` (only from his press), `cancelVoiceModel()`, `duckForSpeaking(on)`.
+- **Privacy**: no log line, file or report holds his words or audio (`outcome_line` and its test; voiceState.test.mjs checks
+  every log call in voice.rs). Logs: `[core:voice] listening (y, core engine)`, `the mic is open in N ms`,
+  `heard 1.8 s, recognised in 0.34 s (core)`, `ducked N sessions` / `restored N`, the model download's steps.
+- Licences: docs/eternal/LICENSES-VOICE.md.
+
+## Voice: the panel, mute for every mic, commands, spoken answers, voice check (2.5.0, build/2.5-voice-ui)
+
+The voice review's items 3 (panel side) to 8, his "Add all eight" (22 Dec); board VoicePanel and VoiceInGame's "Mic muted". The
+ears part (build/2.5-voice-ears) owns the engine (`voice.rs`, `search/voice.ts`); the two keep to `voice25/contract.md`.
+- **The hold-Y panel** (`controls/VoicePanel.tsx`, `voice-panel.css`): follows `useVoice.phase` (guarded for a build without it):
+  "One moment, sir." with the thinking arc while the mic opens, a soft tick (`sound.ts`'s `cue`, so Core's interface-sounds
+  setting rules it) and "Listening" once it's open, live level bars from `level`, the mic's name from `mic`. When it hears nothing:
+  the ears part's `reason` and `detail` ("I hear silence from this mic."), A switches to another mic (the DualSense first;
+  mic.rs `core_mic_devices` / `core_mic_use`, Windows' default recording device) and listens, X opens Settings › Audio's mic row.
+  A watchdog stops it 12 s after the button is let go, so it never sticks. `startTalking(button?: "y" | "view" | () => boolean)`:
+  "view" is for Select-for-Jarvis (the controls part). The rules are pure in `voice/panelRules.ts` (`panelRules.test.mjs`).
+- **Muted**: holding Y (or Select) while muted shows "You're muted, sir." (the line names his own mic mute shortcut from the
+  Shortcuts table), never opens the mic; A unmutes and listens (while A is held, or 6 s after a tap).
+- **Commands on the PC** (`voice/commands.ts`, pure, `commands.test.mjs`): open/play/start/launch a game or app (number words and
+  digits, Roman numerals and spoken years match both ways), resume/switch to (Quick Resume), close (always waits for A), pause /
+  play / next / previous (the music engine, `music/player.ts`), volume N / up / down (`api.setVolume`), mute/unmute me, take a
+  screenshot (`capture_now`, after the panel has gone), search for X, open a few Settings pages. Opening waits 2 s (B cancels, A
+  opens now); a game that isn't installed opens its page, never a download. Locks, doors, the garage and the alarm are refused
+  with the same rule as home (`homeRules.ts` `securityAsk`). Commands aren't added to Talk's memory. Log:
+  `[core:voice] command: open game (matched on the PC)` (the kind, never the words).
+- **Spoken answers** (`jarvis/voice.ts`): every line Core says goes through `speakHome` (home's voice through Home Assistant) when
+  home can be reached, text only otherwise; `voice_duck { on }` (the ears part) lowers other apps while he speaks.
+- **Mute for every mic** (`src-tauri/src/eternal/mic.rs`): the mute covers every active recording device and a mic that arrives
+  while muted is muted at the next look (2 s); `rules::mute_step` / `unmute_list` / `remember` are pure and tested; `is_muted()`
+  and `default_capture_name()` are the contract's helpers. The badge over games is the board's pill (`rules::badge_rect`: 160 × 46
+  at 1080p, 64 px from the right, 56 px down; `system/micBadge.tsx`). Log: `[core:mic] muted N capture devices`.
+- **Voice check** (`tour_report.rs` `voice_block`): the page hands over `voice_check` (`system/tourReport.ts`); only its named
+  numbers and reasons are copied, with mic.rs's `report()` (mute, device names). Without the ears part: "voice check unavailable".
+- **Core's own listening**: the one-time card (first hold of Y while `voice_model_state` is "none" with a size; Download calls
+  `voice_model_download`, Not now sets `eternal.voiceCardLater`) and Settings › Audio › Core's own listening
+  (`system/micRows.tsx`, live from `voice/model.ts`). No Remove: no permanent deletes.
+
+## Errors and notices (3.0.0)
+
+`src/eternal/notices/problem.ts` is the one way to say something went wrong: `reportProblem({ what, why, action, error,
+area, gameId })` writes one `[core:<area>]` line to aster.log (raw error scrubbed of address queries, tokens and keys; never
+shown), shows "What. Why." with the fix on the notice's second line, and keeps it in Activities (brand `problem`), where A runs
+the fix while Core stays open. `settingNotSaved(thing, retry, error, area)` is the shape for a setting that didn't save, and
+`quiet(area, what)` / `warnQuietly` replace a `.catch(() => {})` that would hide a real failure with a log line. The wording
+and scrubbing are pure (`problemRules.ts`, tested). Every warning notice that reaches `notify()` is also logged
+(`notices/log.ts`, `[core:notice] shown`).
+
+## Gray-screen hardening (3.0.0)
+
+`src-tauri/src/eternal/gray_guard.rs`: a lost main page reloads (twice a minute at most) or Core exits with 76; a Gaming Mode
+start with no desktop and no launcher takes the session over with the recovery helper armed. The launcher's own rules
+(exit 75 as a restart, the desktop asked for every 30 s) are in `shell_mode/guard.rs`; the update safety net
+(`eternal/rollback.rs`) ends only the new Core by its pid and start time, never the launcher or a helper, and asks for
+administrator approval only with the desktop on screen. All of it logs with `[core:shell]` / `[core:update]`.
+
+## Forge Legacy import (3.0.0)
+
+`src-tauri/src/eternal/forge/legacy.rs` reads the newest copy of Forge Legacy's `settings.json` (by date; eternal-forge breaks a
+tie), only its `installed` records through a streaming reader that skips every other field unparsed, and matches each Nexus
+game by install folder, Core's known games, Forge Legacy's own name rules (ported), then the files themselves. Games it can't
+match are logged by name and come back to `src/eternal/forge/legacyImport.ts`, which opens the pick sheet
+(`LegacyLeftovers.tsx`, `forge_legacy_assign`). Settings › Library › "Bring over Forge Legacy's mods again" runs it again.
+## Game slice, 3.0.0 (build/3.0-game; the 2.5.0 tour, boards Tour25GameView and Tour25Small)
+
+These replace the 2.5.0 notes above where they differ.
+
+- **Game page** (review B1, L2): `game/leftOff.tsx` no longer draws a row under the buttons; it keeps the trailers row's first
+  tile words (`LeftOffTileText`), the trailers row's X sheet (`LeftOffSheet`, `openShotOptions`) and `useWalkthroughRow`,
+  which puts Walkthrough in the game's X Options (game/options.tsx, beside DLC and Forge). `game/pageRules.ts`
+  `downIntoLastRow`: Down steps into the trailers row whenever it scrolls the page to its end (views/Details.tsx `movePage`).
+  leftOff.css: the tiles end 72 px above the edge, load black with a small ring (`data-loading` on ShotPicture), and the
+  feature tags are plain text.
+- **Installs** (review B2): Rust waits up to `RECORD_WAIT_SECS` (60) for Steam's record before saying done
+  (eternal/steam_remote.rs `wait_for_record`); the front end then rescans at 3, 10 and 30 s while the library still reads the
+  game as not installed (`game/installCheck.ts` `followUntilInstalled`, called from store.ts `installProgress`). Log prefix
+  `[core:install]`.
+- **Warp** (review B4): `resume/quietClose.ts` `noWarpFor` (suspended now, or its quiet close started); warp.tsx asks it in
+  `beginWarpClose` and the close cover, so no route raises Warp for a suspended game. Log: `[core:close] no Warp for …`.
+- **Home** (review L3): `home/continueWatching.tsx` is 2.4.0's again: the peek at the bottom right, `coreContinueDown`
+  after Holiday picks (`corePicksDown() || coreContinueDown()` in Home.tsx; Down inside the picks opens it too), B or Up
+  sinks it; nothing lifts the shelf or hero (`core-home-cw`, `coreHomeDown`, `homeRowAfter`, `registerHomePicks` are gone).
+- **Activities** (review L6): the drop's countdown is its own line (`.core-drophead-canon`, ClockHeader.tsx); the garland
+  strings along the bar left of the clock (`motion/garlandRules.ts` `garlandBox`, clear of the drop, the status group and the
+  tabs); update rows draw `activities/updateArt.ts` `updateArtSources` through `<Img>` with the store icon as fallback, and
+  wrap to two lines (`.core-update-info`).
+- **Search** (review L5): core-search.css makes the inner text box draw nothing of its own; the outer field carries the cyan
+  ring, also while typing (`.core-search.is-typing`).
+## In-game stick shortcuts (3.0.0, build/3.0-ingame)
+
+- The controls worker reads Home and the sticks (src-tauri/src/eternal/home_keys.rs `StickReader`) and calls
+  `src/eternal/ingame/actions.ts`: `showDial(stick, game)`, `moveDial(x, y)`, `hideDial()`, `runIngameAction(id, phase)`.
+  Nothing in `ingame/` reads a pad.
+- `actions.ts` works out what the dial shows (`dialModel.ts`, pure, tested) and sends it to its own overlay window
+  (`src-tauri/src/eternal/ingame/dial.rs`, page `Dial.tsx`, label `core-ingame`): never the main window.
+- Rust (`src-tauri/src/eternal/ingame/`): `mod.rs` runs the eight actions and logs each as `[core:ingame]`;
+  `emulators.rs` is the key table for every emulator Core knows (Core's scheme keys where written, else each emulator's
+  own defaults where certain, else "not set"); `keys.rs` presses keys (Core's input mark) and talks to RetroArch's port;
+  `clip.rs` keeps the last 30 seconds (Settings › Controllers › Capture switch, off by default, `[core:clip]` logs its
+  frame cost); `dial.rs` places the dial bottom right, above the FPS counter or picture in picture.
+- Anti-cheat (signed off 22 Dec): no key is ever sent to an anti-cheat game, so only Lossless Scaling is dimmed there; the
+  clip, the game's sound and the FPS counter send no key and keep working.
+## Core Control in 3.0.0: gyro, trackpads, presses, sets, layouts, over the game (build/3.0-gyro)
+
+Boards M3Gyro, M3GyroFeel, M3Pads, M3Trackpads, M3Radial, M3Sets, M3Press, M3Layouts, M3Jarvis.
+
+- What a pad gives beyond buttons and sticks: `src-tauri/src/eternal/control/motion.rs` (`Motion`: SDL 3.4.16's gyro and
+  accelerometer, the trackpads' first finger each, the 2026 Steam Controller's grip sensors as misc5/misc6). guide.rs makes one
+  `Reader` on SDL's library and reads it per pad into `PadSample.motion`; sensors are switched on only while the engine reads
+  live. Steam Controller (2026): left pad press is SDL's touchpad button (20), right pad press SDL's MISC2 (21, Core Control's `rpad`; the name `misc2` is the "…" button on bit 26 since review B8), stick touch misc3/4.
+- The maths, pure and tested in Rust: `gyro.rs` (gyro to mouse or stick, tiered smoothing, flick stick, calibration and its file
+  `%LOCALAPPDATA%\Core\Control\gyro-calibration.json`, written the settings-safe way, Match your game's one turn),
+  `trackpad.rs` (trackball with roll-on, flick stick, joystick, radial menu, D-pad, scroll wheel, ticks), `press.rs` (long, double,
+  with another held, going down, letting go; rumble feel), `sets.rs` (up to three sets after Gameplay, each keeping only what
+  differs). `advanced.rs` runs them for one pad; `engine::map` switches sets first, leaves the buttons they answer for to them,
+  and adds what they send. The profile keeps them as `gyro`, `pads`, `presses`, `sets` and `rumble.feel` (model.rs, sanitized).
+- Layouts and files: `layouts.rs` reads your own Steam layouts (Steam Controller Configs and Steam Cloud's 241100 folder; the
+  account folder's number is never logged or shown), converts them for the controller in your hands (KeyValues parser, tested)
+  and saves profiles as `<name>, <controller>.core-profile.json` in Documents\Core\Profiles or `Core Profiles` on a USB stick.
+- Over the game: `hud.rs` opens two click-through windows that never take focus, `core-hud-jarvis` (top left: the voice
+  panel's state, mirrored by src/eternal/control/gyro/jarvisHud.ts from VoicePanel.tsx's `useTalk`) and `core-hud-pad` (the
+  radial menu at the bottom right, a set's or a pick's name under the clock). Page: index.html?overlay=core-hud&role=…
+  (src/eternal/control/gyro/Hud.tsx through media/overlays.tsx), capability `core-hud.json`. Trackpad ticks are short rumbles
+  played only when the game's own rumble is quiet (mod.rs).
+- Select for the game (M3Jarvis): `eternal.selectForGame` (game ids, Core Control page › Options › Holding Select); mod.rs
+  keeps `select_for_game()` for the game in front and guide.rs leaves a held Select to the game there (Jarvis is Home + Select).
+- The page: src/eternal/control/gyro/ (`model.ts` pure and node-tested, `rows.ts` the panel rows, `MotionBand.tsx`, `Sheets.tsx`,
+  `Layouts.tsx`, `SetRow.tsx`), hooked into ControlPage.tsx: the strip's Gyro and trackpad stops after the sticks (`m3:` ids),
+  press rows after a button's, rumble feel, the set row with L2/R2 (`subTabs`), Options rows (Layouts, Calibrate the gyro, Add a
+  set, This set, Holding Select). Logs: `[core:gyro]`, `[core:trackpad]`, `[core:control]`, `[core:jarvis]`.

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "core-hud",
+  "description": "Core 3.0.0: Core Control's small windows over a game: Jarvis's panel on a held Select, the radial menu, a button set's name (src/eternal/control/gyro)",
+  "webviews": ["core-hud-jarvis", "core-hud-pad"],
+  "permissions": ["core:event:default", "eternal:default"]
+}

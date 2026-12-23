@@ -13,6 +13,8 @@ import { Switch } from "../devices/Overlay";
 import { setEternal, useEternal } from "../settings";
 import { GROUPS, checkHealth, fixQuickOnes, problems, runFix, useHealth, type HealthRow } from "./health";
 import "./system.css";
+import { useMusicCheckRows } from "../music/musicCheck"; // Core 2.4.0: Health › Music
+import { saveTourReport, useTourReport } from "./tourReport"; // Core 2.5.0: Save a tour report
 
 function Dot({ state }: { state: HealthRow["state"] }) {
   return <span className={`core-health-dot is-${state}`} aria-hidden="true" />;
@@ -20,6 +22,8 @@ function Dot({ state }: { state: HealthRow["state"] }) {
 
 export function HealthPage({ onClose }: { onClose: () => void }) {
   const { rows, checkedAt, running } = useHealth();
+  const musicRows = useMusicCheckRows((state) => <Dot state={state} />);
+  const report = useTourReport();
   const notices = useEternal("healthNotices");
   const [armed, setArmed] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
@@ -64,6 +68,15 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
       run: row.fix && row.state !== "ok" ? () => void press(row) : undefined,
     }));
   }
+  list.push(...musicRows);
+  // Core 2.5.0: one zip in Documents\Core tour reports (logs and these checks, scrubbed); Core sends it nowhere.
+  list.push({ id: "core-health-tour-report", sectionTitle: t("Tour report"),
+    label: report.saving ? t("Saving a tour report…") : t("Save a tour report"),
+    detail: report.saving ? t("The logs and every check here, with accounts, tokens and keys taken out. About a minute.")
+      : report.failed ? t("It didn't save: {reason}", { reason: report.failed })
+      : report.saved ? t("Saved to {path}", { path: report.saved })
+      : t("The logs and every check here in one file in Documents, with accounts, tokens and keys taken out. Core sends it nowhere."),
+    value: report.saving ? t("Working…") : <PanelRowAction label={t("Save")} />, run: () => void saveTourReport() });
   list.push({ id: "core-health-notices", label: t("Tell me in Activities"), sectionTitle: t("Notices"),
     detail: t("Once a day per problem, never while a game or a stream is running."),
     value: <Switch on={notices} />, run: () => void setEternal({ healthNotices: !notices }) });

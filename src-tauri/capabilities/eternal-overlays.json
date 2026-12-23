@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "eternal-overlays",
-  "description": "Core 1.4.0: the capture overlay above games and the picture-in-picture window (src/eternal/media)",
-  "webviews": ["core-capture", "core-pip"],
+  "description": "Core 1.4.0: the capture overlay above games and the picture-in-picture window (src/eternal/media); 3.0.0: the stick shortcuts' dial (src/eternal/ingame)",
+  "webviews": ["core-capture", "core-pip", "core-ingame"],
   "permissions": ["core:event:default", "eternal:default", "libmpv:default"]
 }

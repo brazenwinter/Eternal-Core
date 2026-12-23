@@ -20,6 +20,7 @@ import { core } from "../coreApi";
 import { shortDeviceName } from "./audioNames";
 import { openBluetoothPanel, useBluetoothDevices } from "./bluetoothPanel";
 import "./quick23.css";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export const CORE_EXTRA_PINS = {
   power: "core-power", output: "core-output", gameMode: "core-gamemode", autoHdr: "core-autohdr", vrr: "core-vrr",
@@ -216,5 +217,5 @@ export const rememberQuickPins = (ids: string[]) => { lastPins = ids; };
 export function placeProposedOnce() {
   const settings = useStore.getState().settings;
   if (!settings || settings.aster?.coreQuickPins23 || !lastPins) return;
-  void patchAster({ quickPins: lastPins, coreQuickPins23: true }).catch(() => {});
+  void patchAster({ quickPins: lastPins, coreQuickPins23: true }).catch(quiet("settings", "the quick settings' pins weren't saved"));
 }

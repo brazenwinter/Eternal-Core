@@ -12,6 +12,7 @@ import type { Game } from "../../types";
 import { isRommServerGame } from "../romm/rommLibrary";
 import { eternalSettings, setEternal } from "../settings";
 import "./emulation.css";
+import { DUR, EASE } from "../look/motion";
 
 type TabSet = "emulation";
 type Tab = { id: string; label: string; games: Game[]; signIn: never[] | string[] };
@@ -104,7 +105,7 @@ export function useCoreTabMover(set: TabSet | null, ids: readonly string[], acti
       const was = before.get(id);
       if (!element || was == null) continue;
       const shift = was - element.getBoundingClientRect().left;
-      if (Math.abs(shift) > .5) element.animate([{ translate: `${shift}px 0` }, { translate: "0 0" }], { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" });
+      if (Math.abs(shift) > .5) element.animate([{ translate: `${shift}px 0` }, { translate: "0 0" }], { duration: DUR.base, easing: EASE.std });
     }
   });
   useEffect(() => () => { if (set) document.documentElement.removeAttribute("data-core-tab-moving"); }, [set]);

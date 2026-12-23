@@ -12,6 +12,7 @@ import type { Track } from "../../asterApi";
 import { toast, useStore } from "../../store";
 import { openFailed, playEntry, tracksFor, type MusicEntry } from "./catalog";
 import type { MusicRef, MusicSource } from "./state";
+import { settingNotSaved } from "../notices/problem";
 
 export const SPEED_DIAL_SIZE = 6;
 
@@ -49,7 +50,7 @@ export const useSpeedDial = () => useStore((state) => state.settings?.aster?.cor
 const current = () => useStore.getState().settings?.aster?.coreSpeedDial ?? [];
 
 function save(pins: SpeedDialPin[]) {
-  void patchAster({ coreSpeedDial: pins.slice(0, SPEED_DIAL_SIZE) }).catch(() => toast(t("Could not save settings"), "warn"));
+  void patchAster({ coreSpeedDial: pins.slice(0, SPEED_DIAL_SIZE) }).catch((error) => settingNotSaved(t("Speed dial"), () => save(pins), error, "music"));
 }
 
 export const isPinned = (id: string) => current().some((pin) => pin.id === id);

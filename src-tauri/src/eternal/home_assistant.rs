@@ -9,6 +9,8 @@
 //!   `core_command` event and answers only the actions listed in `Command` (sleep, launch a game, toggle the mic
 //!   mute, set the output volume, show the desktop, bring Core back). Nothing else is read. Security actions
 //!   (locks, the garage, the alarm) don't exist here: Core can neither see nor send them.
+//! - Core 2.5.0, the Jarvis hub: Core reads only what he labels "Core" (`hub`), may ask for a short list of services on
+//!   those (`home_call`), and on a lock, the garage or the alarm only asks Latveria's phone-confirm script (`home_confirm`).
 //!
 //! No port is opened on the PC: Core connects out to Home Assistant, like the Home Assistant app on a phone.
 
@@ -493,6 +495,308 @@ pub fn streaming() -> Option<bool> {
     found.then_some(false)
 }
 
+// ——— The Jarvis hub's Home (Core 2.5.0, board T24Jarvis; his yes to Question 3, 22 Dec) ———
+//
+// Core reads only what he labels "Core" in Home Assistant (plus one weather entity, for Today): the label registry and the
+// entity registry's labels over the WebSocket, the states over REST. A tile's A asks Home Assistant for one service from a
+// short list (lights, switches, fans, booleans, scenes, blinds, media players, thermostats), and only for an entity from the
+// last read. Locks, alarms and any cover that might be a garage, a gate or a door are never switched here, by A or by voice:
+// their A asks Latveria's `script.core_phone_confirm` to send a prompt to his phone, and only the phone's tap acts.
+// Logged: counts, a tile's name and its new state. Never the token, never anything else about the house.
+
+/// The label he gives what Core may show (its id, or a label named "Core").
+pub const LABEL: &str = "core";
+/// Latveria's script that asks his phone to confirm a lock, garage or alarm (homeassistant/packages/core_hub.yaml).
+pub const PHONE_SCRIPT: &str = "core_phone_confirm";
+/// Covers that are only ever blinds: anything else (garage, gate, door, or no class at all) is treated as security.
+const SAFE_COVERS: [&str; 5] = ["blind", "shade", "curtain", "awning", "shutter"];
+const MOST_TILES: usize = 48;
+
+/// One entity he labelled for Core, as a tile shows it. `kind`: toggle (A switches it), scene (A runs it), climate (A opens
+/// the slider), security (state only; A asks his phone), show (state only).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeEntity {
+    pub id: String,
+    pub name: String,
+    pub domain: String,
+    pub state: String,
+    pub kind: String,
+    pub device_class: Option<String>,
+    pub unit: Option<String>,
+    /// A light's brightness or a media player's volume (percent), or a thermostat's target.
+    pub level: Option<f64>,
+    /// A thermostat's current temperature.
+    pub current: Option<f64>,
+    /// A media player's input ("HDMI 2").
+    pub source: Option<String>,
+    /// What a thermostat is doing ("heating").
+    pub action: Option<String>,
+    /// Whether `level` can be set (a dimmable light, a player with a volume, a thermostat).
+    pub adjustable: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Weather { pub id: String, pub state: String, pub temperature: Option<f64>, pub unit: Option<String> }
+
+/// What the hub shows of the house: whether the Core label exists, the labelled entities, and the weather.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Hub { pub label: bool, pub entities: Vec<HomeEntity>, pub weather: Option<Weather> }
+
+/// The entities shown by the last read: the only ones a tile may act on.
+static SHOWN: Mutex<Vec<HomeEntity>> = Mutex::new(Vec::new());
+
+/// Locks, alarms and every cover that isn't plainly a blind: Core never switches these.
+pub fn is_security(domain: &str, device_class: Option<&str>) -> bool {
+    match domain {
+        "lock" | "alarm_control_panel" | "valve" => true,
+        "cover" => !device_class.is_some_and(|class| SAFE_COVERS.contains(&class)),
+        _ => false,
+    }
+}
+
+fn kind_of(domain: &str, device_class: Option<&str>) -> &'static str {
+    if is_security(domain, device_class) { return "security"; }
+    match domain {
+        "light" | "switch" | "fan" | "input_boolean" | "cover" | "media_player" => "toggle",
+        "scene" => "scene",
+        "climate" => "climate",
+        _ => "show",
+    }
+}
+
+fn entity_id_ok(id: &str) -> bool {
+    let mut parts = id.splitn(2, '.');
+    let (Some(domain), Some(object)) = (parts.next(), parts.next()) else { return false };
+    !domain.is_empty() && !object.is_empty() && id.len() <= 120
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_'))
+}
+
+/// The label registry's answer: the ids of labels that are Core's (id "core", or named "Core").
+pub fn core_labels(result: &Value) -> Vec<String> {
+    result.as_array().map(|list| list.iter().filter_map(|label| {
+        let id = short(label.get("label_id"), 80)?;
+        let named = short(label.get("name"), 80).map(|name| fold(&name) == " core ").unwrap_or(false);
+        (id == LABEL || named).then_some(id)
+    }).collect()).unwrap_or_default()
+}
+
+/// The entity registry's answer, either `list_for_display` (`{"entities": [{"ei", "lb"}]}`) or `list` (`[{"entity_id",
+/// "labels"}]`): the entity ids carrying one of `labels`.
+pub fn labelled_ids(result: &Value, labels: &[String]) -> Vec<String> {
+    if labels.is_empty() { return Vec::new(); }
+    let (list, id_key, labels_key) = match result.get("entities").and_then(Value::as_array) {
+        Some(list) => (list, "ei", "lb"),
+        None => match result.as_array() { Some(list) => (list, "entity_id", "labels"), None => return Vec::new() },
+    };
+    let mut out: Vec<String> = list.iter().filter_map(|entry| {
+        let id = entry.get(id_key)?.as_str()?;
+        let theirs = entry.get(labels_key)?.as_array()?;
+        (entity_id_ok(id) && theirs.iter().any(|label| label.as_str().is_some_and(|label| labels.iter().any(|mine| mine == label))))
+            .then(|| id.to_owned())
+    }).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn number(value: Option<&Value>) -> Option<f64> { value.and_then(Value::as_f64).filter(|n| n.is_finite()) }
+
+/// One state from Home Assistant, as a tile.
+pub fn read_entity(state: &Value) -> Option<HomeEntity> {
+    let id = state.get("entity_id")?.as_str()?;
+    if !entity_id_ok(id) { return None; }
+    let domain = id.split('.').next()?.to_owned();
+    let attributes = state.get("attributes").cloned().unwrap_or(Value::Null);
+    let attribute = |name: &str| attributes.get(name);
+    let device_class = short(attribute("device_class"), 40);
+    let kind = kind_of(&domain, device_class.as_deref());
+    let mut level = None;
+    let mut adjustable = false;
+    match domain.as_str() {
+        "light" => {
+            level = number(attribute("brightness")).map(|b| (b / 255.0 * 100.0).round().clamp(0.0, 100.0));
+            let modes = attribute("supported_color_modes").and_then(Value::as_array);
+            adjustable = level.is_some() || modes.is_some_and(|modes| modes.iter().any(|mode| mode.as_str().is_some_and(|mode| mode != "onoff")));
+        }
+        "media_player" => {
+            level = number(attribute("volume_level")).map(|v| (v * 100.0).round().clamp(0.0, 100.0));
+            adjustable = level.is_some();
+        }
+        "climate" => {
+            level = number(attribute("temperature"));
+            adjustable = true;
+        }
+        _ => {}
+    }
+    Some(HomeEntity {
+        id: id.to_owned(),
+        name: short(attribute("friendly_name"), 60).unwrap_or_else(|| id.to_owned()),
+        state: short(state.get("state"), 40).unwrap_or_else(|| "unknown".into()),
+        kind: kind.into(),
+        unit: short(attribute("unit_of_measurement"), 12),
+        current: if domain == "climate" { number(attribute("current_temperature")) } else { None },
+        source: if domain == "media_player" { short(attribute("source"), 40) } else { None },
+        action: if domain == "climate" { short(attribute("hvac_action"), 24) } else { None },
+        level, adjustable, device_class, domain,
+    })
+}
+
+fn order(entity: &HomeEntity) -> usize {
+    match (entity.kind.as_str(), entity.domain.as_str()) {
+        ("security", _) => 9,
+        (_, "light") => 0,
+        (_, "scene") => 1,
+        (_, "switch" | "fan" | "input_boolean") => 2,
+        (_, "media_player") => 3,
+        (_, "climate") => 4,
+        (_, "cover") => 5,
+        _ => 6,
+    }
+}
+
+/// The hub's read: the labelled entities (lights first, security last) and one weather entity (a labelled one, else the
+/// first Home Assistant has).
+pub fn read_hub(labels: &[String], labelled: &[String], states: &Value) -> Hub {
+    let list = states.as_array().cloned().unwrap_or_default();
+    let mut entities: Vec<HomeEntity> = list.iter()
+        .filter(|state| state.get("entity_id").and_then(Value::as_str).is_some_and(|id| labelled.iter().any(|mine| mine == id)))
+        .filter_map(read_entity).collect();
+    entities.sort_by(|a, b| order(a).cmp(&order(b)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    entities.truncate(MOST_TILES);
+    let weather_state = list.iter().filter(|state| state.get("entity_id").and_then(Value::as_str).is_some_and(|id| id.starts_with("weather.")))
+        .min_by_key(|state| {
+            let id = state.get("entity_id").and_then(Value::as_str).unwrap_or("");
+            (!labelled.iter().any(|mine| mine == id), id.to_owned())
+        });
+    let weather = weather_state.and_then(|state| {
+        let id = state.get("entity_id")?.as_str()?.to_owned();
+        let attributes = state.get("attributes");
+        Some(Weather {
+            id, state: short(state.get("state"), 40)?,
+            temperature: number(attributes.and_then(|a| a.get("temperature"))),
+            unit: short(attributes.and_then(|a| a.get("temperature_unit")), 8),
+        })
+    });
+    // The weather is Today's card, not a tile.
+    entities.retain(|entity| entity.domain != "weather");
+    Hub { label: !labels.is_empty(), entities, weather }
+}
+
+/// The one service a tile's press may ask for: (domain, service, data). Security entities never get one.
+pub fn service_for(entity: &HomeEntity, action: &str, value: Option<f64>) -> Result<(&'static str, &'static str, Value), &'static str> {
+    if entity.kind == "security" || is_security(&entity.domain, entity.device_class.as_deref()) { return Err(SECURITY); }
+    let value = value.filter(|v| v.is_finite());
+    let (domain, service, data): (&'static str, &'static str, Value) = match (entity.domain.as_str(), action) {
+        ("light", "toggle") => ("light", "toggle", json!({})),
+        ("light", "level") => match value {
+            Some(v) if v <= 0.0 => ("light", "turn_off", json!({})),
+            Some(v) => ("light", "turn_on", json!({ "brightness_pct": v.round().clamp(1.0, 100.0) })),
+            None => return Err("no level"),
+        },
+        ("switch", "toggle") => ("switch", "toggle", json!({})),
+        ("fan", "toggle") => ("fan", "toggle", json!({})),
+        ("input_boolean", "toggle") => ("input_boolean", "toggle", json!({})),
+        ("scene", "toggle") => ("scene", "turn_on", json!({})),
+        ("cover", "toggle") => ("cover", "toggle", json!({})),
+        ("media_player", "toggle") => ("media_player", "toggle", json!({})),
+        ("media_player", "level") => ("media_player", "volume_set",
+            json!({ "volume_level": (value.ok_or("no level")?.clamp(0.0, 100.0).round() / 100.0) })),
+        ("climate", "level") => ("climate", "set_temperature",
+            json!({ "temperature": (value.ok_or("no level")?.clamp(5.0, 95.0) * 2.0).round() / 2.0 })),
+        _ => return Err("not something Core switches"),
+    };
+    let mut data = data;
+    if let Value::Object(map) = &mut data { map.insert("entity_id".into(), entity.id.clone().into()); }
+    Ok((domain, service, data))
+}
+
+fn shown(id: &str) -> Option<HomeEntity> { SHOWN.lock().ok().and_then(|list| list.iter().find(|entity| entity.id == id).cloned()) }
+
+fn remember(entity: &HomeEntity) {
+    if let Ok(mut list) = SHOWN.lock() { if let Some(slot) = list.iter_mut().find(|item| item.id == entity.id) { *slot = entity.clone(); } }
+}
+
+/// The hub's read of the house. Logs only counts.
+pub async fn hub(address: &str) -> Result<Hub, String> {
+    let url = base(address)?;
+    let (labels, labelled) = registry(&url).await?;
+    let response = client().get(url.join("api/states").map_err(|_| "That address doesn't look right")?).bearer_auth(token()?).send().await
+        .map_err(|_| "Home Assistant didn't answer".to_owned())?;
+    if !response.status().is_success() { return Err(refused(response.status())); }
+    let states: Value = response.json().await.map_err(|_| "Home Assistant's answer didn't read".to_owned())?;
+    let found = read_hub(&labels, &labelled, &states);
+    if let Ok(mut list) = SHOWN.lock() { *list = found.entities.clone(); }
+    crate::log::info(&format!("[core:jarvis] hub: {} entities shown ({}; {} security, weather {})", found.entities.len(),
+        if found.label { "Core label found" } else { "no Core label in Home Assistant yet" },
+        found.entities.iter().filter(|entity| entity.kind == "security").count(), if found.weather.is_some() { "yes" } else { "none" }));
+    Ok(found)
+}
+
+#[cfg(windows)]
+async fn registry(url: &reqwest::Url) -> Result<(Vec<String>, Vec<String>), String> { socket::labelled(url).await }
+
+#[cfg(not(windows))]
+async fn registry(_url: &reqwest::Url) -> Result<(Vec<String>, Vec<String>), String> { Err("Needs Windows".into()) }
+
+/// A tile's A (toggle) or slider (level): one allowed service on one labelled entity; its new state back.
+pub async fn home_call(address: &str, id: &str, action: &str, value: Option<f64>) -> Result<HomeEntity, String> {
+    let Some(entity) = shown(id) else {
+        crate::log::warn("[core:jarvis] home tile (not one Core shows) → refused");
+        return Err("Core only switches what you've labelled for it".into());
+    };
+    let (domain, service, data) = match service_for(&entity, action, value) {
+        Ok(call) => call,
+        Err(why) => {
+            crate::log::warn(&format!("[core:jarvis] home tile {} → {action} (refused: {why})", entity.name));
+            return Err(if why == SECURITY { "That one is confirmed on your phone".into() } else { "Core can't do that one".into() });
+        }
+    };
+    let url = base(address)?;
+    let response = client().post(url.join(&format!("api/services/{domain}/{service}")).map_err(|_| "That address doesn't look right")?)
+        .bearer_auth(token()?).json(&data).send().await.map_err(|_| {
+            crate::log::warn(&format!("[core:jarvis] home tile {} → {service} (refused: no answer)", entity.name));
+            "Home Assistant didn't answer".to_owned()
+        })?;
+    if !response.status().is_success() {
+        crate::log::warn(&format!("[core:jarvis] home tile {} → {service} (refused: HTTP {})", entity.name, response.status().as_u16()));
+        return Err(refused(response.status()));
+    }
+    let changed: Value = response.json().await.unwrap_or(Value::Null);
+    let mut fresh = changed.as_array().and_then(|list| list.iter().find(|state| state.get("entity_id").and_then(Value::as_str) == Some(id)))
+        .and_then(read_entity);
+    if fresh.is_none() {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        if let Ok(reply) = client().get(url.join(&format!("api/states/{id}")).map_err(|_| "That address doesn't look right")?).bearer_auth(token()?).send().await {
+            if reply.status().is_success() { fresh = reply.json::<Value>().await.ok().as_ref().and_then(read_entity); }
+        }
+    }
+    let fresh = fresh.map(|mut found| { found.kind = entity.kind.clone(); found }).unwrap_or(entity);
+    remember(&fresh);
+    crate::log::info(&format!("[core:jarvis] home tile {} → {} (ok)", fresh.name, fresh.state));
+    Ok(fresh)
+}
+
+/// A lock, garage or alarm tile's A: Latveria's phone-confirm script sends the prompt; only the phone's tap acts.
+pub async fn home_confirm(address: &str, id: &str) -> Result<(), String> {
+    let Some(entity) = shown(id).filter(|entity| entity.kind == "security") else {
+        crate::log::warn("[core:jarvis] security tile → phone refused (not a security tile Core shows)");
+        return Err("Not one of your security tiles".into());
+    };
+    let url = base(address)?.join(&format!("api/services/script/{PHONE_SCRIPT}")).map_err(|_| "That address doesn't look right")?;
+    let response = client().post(url).bearer_auth(token()?).json(&json!({ "target_entity": entity.id })).send().await
+        .map_err(|_| "Home Assistant didn't answer".to_owned())?;
+    let status = response.status();
+    if !status.is_success() {
+        crate::log::warn(&format!("[core:jarvis] security tile → phone failed for {} (HTTP {})", entity.name, status.as_u16()));
+        return Err(if matches!(status.as_u16(), 400 | 404) { "Home Assistant has no phone confirm script yet".into() } else { refused(status) });
+    }
+    crate::log::info(&format!("[core:jarvis] security tile → phone ({})", entity.name));
+    Ok(())
+}
+
 #[cfg(windows)]
 mod socket {
     use super::*;
@@ -515,11 +819,16 @@ mod socket {
 
     /// Connects and signs in with the token (auth_required, the token, auth_ok).
     async fn signed_in(url: &reqwest::Url) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, String> {
+        signed_in_with(url, 1 << 20).await
+    }
+
+    /// Core 2.5.0: the same, with room for larger answers (the entity registry of a big house).
+    async fn signed_in_with(url: &reqwest::Url, most: usize) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, String> {
         let mut address = url.clone();
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         address.set_scheme(scheme).map_err(|_| "That address doesn't look right".to_owned())?;
         address.set_path("/api/websocket");
-        let config = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
+        let config = WebSocketConfig::default().max_message_size(Some(most)).max_frame_size(Some(most));
         let connected = tokio::time::timeout(std::time::Duration::from_secs(5),
             tokio_tungstenite::connect_async_with_config(address.as_str(), Some(config), false)).await;
         let Ok(Ok((mut socket, _))) = connected else { return Err("Home Assistant didn't answer".into()) };
@@ -557,6 +866,45 @@ mod socket {
         crate::log::info(&format!("[core:jarvis] home has {} assistants, {} pipelines ({} with a voice)", found.agents.len(), found.pipelines.len(),
             found.pipelines.iter().filter(|pipeline| pipeline.voice.is_some()).count()));
         Ok(found)
+    }
+
+    /// The Jarvis hub (2.5.0): Core's label ids and the entities that carry them, one short connection. The display list
+    /// is asked first (it's small); when it names none, the full registry is asked too.
+    pub async fn labelled(url: &reqwest::Url) -> Result<(Vec<String>, Vec<String>), String> {
+        let mut socket = signed_in_with(url, 16 << 20).await?;
+        let ask = |id: u64, kind: &str| Message::text(json!({ "id": id, "type": kind }).to_string());
+        socket.send(ask(1, "config/label_registry/list")).await.map_err(|_| "Home Assistant didn't answer".to_owned())?;
+        socket.send(ask(2, "config/entity_registry/list_for_display")).await.map_err(|_| "Home Assistant didn't answer".to_owned())?;
+        let mut labels: Option<Vec<String>> = None;
+        let mut display: Option<Value> = None;
+        let mut full: Option<Value> = None;
+        let mut asked_full = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if labels.as_ref().is_some_and(|found| found.is_empty()) { break; } // no Core label: nothing to look up
+            if let (Some(found), Some(shown)) = (&labels, &display) {
+                if !labelled_ids(shown, found).is_empty() || full.is_some() { break; }
+                if !asked_full {
+                    asked_full = true;
+                    socket.send(ask(3, "config/entity_registry/list")).await.map_err(|_| "Home Assistant didn't answer".to_owned())?;
+                }
+            }
+            let Some(message) = next(&mut socket).await else { break };
+            if message.get("type").and_then(Value::as_str) != Some("result") { continue; }
+            let ok = message.get("success").and_then(Value::as_bool).unwrap_or(false);
+            let result = if ok { message.get("result").cloned().unwrap_or(Value::Null) } else { Value::Null };
+            match message.get("id").and_then(Value::as_u64) {
+                Some(1) => labels = Some(core_labels(&result)),
+                Some(2) => display = Some(result),
+                Some(3) => full = Some(result),
+                _ => {}
+            }
+        }
+        let _ = socket.close(None).await;
+        let labels = labels.ok_or("Home Assistant didn't list its labels")?;
+        let mut ids = display.as_ref().map(|shown| labelled_ids(shown, &labels)).unwrap_or_default();
+        if ids.is_empty() { if let Some(full) = &full { ids = labelled_ids(full, &labels); } }
+        Ok((labels, ids))
     }
 
     pub async fn session(app: &AppHandle, url: &reqwest::Url, generation: u64) -> Result<(), String> {
@@ -708,6 +1056,89 @@ mod tests {
         assert_eq!(audio_path(&json!({"url": "https://other.example/steal?x=1"})), None);
         assert_eq!(audio_path(&json!({"path": "/api/tts_proxy/../states"})), None);
         assert_eq!(audio_path(&json!({})), None);
+    }
+
+    #[test]
+    fn the_core_label_is_found_by_id_or_name() {
+        assert_eq!(core_labels(&json!([{"label_id": "core", "name": "Core"}, {"label_id": "kitchen", "name": "Kitchen"}])), vec!["core".to_owned()]);
+        assert_eq!(core_labels(&json!([{"label_id": "core_2", "name": "  CORE "}])), vec!["core_2".to_owned()]);
+        assert!(core_labels(&json!([{"label_id": "corey", "name": "Corey"}])).is_empty());
+        assert!(core_labels(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn labelled_entities_read_from_either_registry_list() {
+        let labels = vec!["core".to_owned()];
+        let display = json!({"entities": [{"ei": "light.living_room", "lb": ["core"]}, {"ei": "light.hall", "lb": []}, {"ei": "lock.front_door", "lb": ["core", "x"]}, {"ei": "bad id", "lb": ["core"]}]});
+        assert_eq!(labelled_ids(&display, &labels), vec!["light.living_room".to_owned(), "lock.front_door".to_owned()]);
+        let full = json!([{"entity_id": "scene.movie_night", "labels": ["core"]}, {"entity_id": "switch.fan", "labels": ["other"]}]);
+        assert_eq!(labelled_ids(&full, &labels), vec!["scene.movie_night".to_owned()]);
+        assert!(labelled_ids(&display, &[]).is_empty());
+    }
+
+    #[test]
+    fn security_is_locks_alarms_and_any_cover_that_isnt_a_blind() {
+        assert!(is_security("lock", None));
+        assert!(is_security("alarm_control_panel", None));
+        assert!(is_security("cover", Some("garage")));
+        assert!(is_security("cover", Some("gate")));
+        assert!(is_security("cover", Some("door")));
+        assert!(is_security("cover", None));
+        assert!(!is_security("cover", Some("blind")));
+        assert!(!is_security("light", None));
+    }
+
+    #[test]
+    fn tiles_read_their_values() {
+        let light = read_entity(&json!({"entity_id": "light.living_room", "state": "on", "attributes": {"friendly_name": "Living room lights", "brightness": 153, "supported_color_modes": ["brightness"]}})).unwrap();
+        assert_eq!((light.kind.as_str(), light.level, light.adjustable), ("toggle", Some(60.0), true));
+        let tv = read_entity(&json!({"entity_id": "media_player.lg_tv", "state": "on", "attributes": {"friendly_name": "LG TV", "source": "HDMI 2", "volume_level": 0.25}})).unwrap();
+        assert_eq!((tv.source.as_deref(), tv.level), (Some("HDMI 2"), Some(25.0)));
+        let heat = read_entity(&json!({"entity_id": "climate.thermostat", "state": "heat", "attributes": {"temperature": 70, "current_temperature": 68.5, "hvac_action": "heating"}})).unwrap();
+        assert_eq!((heat.kind.as_str(), heat.level, heat.current, heat.action.as_deref()), ("climate", Some(70.0), Some(68.5), Some("heating")));
+        let garage = read_entity(&json!({"entity_id": "cover.garage", "state": "closed", "attributes": {"device_class": "garage"}})).unwrap();
+        assert_eq!(garage.kind, "security");
+        let car = read_entity(&json!({"entity_id": "sensor.car_battery", "state": "64", "attributes": {"device_class": "battery", "unit_of_measurement": "%"}})).unwrap();
+        assert_eq!((car.kind.as_str(), car.unit.as_deref()), ("show", Some("%")));
+    }
+
+    #[test]
+    fn the_hub_shows_only_labelled_entities_security_last() {
+        let states = json!([
+            {"entity_id": "lock.front_door", "state": "locked", "attributes": {"friendly_name": "Front door"}},
+            {"entity_id": "light.living_room", "state": "on", "attributes": {"friendly_name": "Living room"}},
+            {"entity_id": "light.bedroom", "state": "off", "attributes": {"friendly_name": "Bedroom"}},
+            {"entity_id": "weather.home", "state": "cloudy", "attributes": {"temperature": 48, "temperature_unit": "°F"}},
+            {"entity_id": "scene.movie_night", "state": "2026-12-22T20:00:00", "attributes": {"friendly_name": "Movie night"}}]);
+        let hub = read_hub(&["core".into()], &["lock.front_door".into(), "light.living_room".into(), "scene.movie_night".into()], &states);
+        let ids: Vec<&str> = hub.entities.iter().map(|entity| entity.id.as_str()).collect();
+        assert_eq!(ids, vec!["light.living_room", "scene.movie_night", "lock.front_door"]);
+        assert_eq!(hub.weather.as_ref().map(|w| (w.state.as_str(), w.temperature)), Some(("cloudy", Some(48.0))));
+        assert!(hub.label);
+        let none = read_hub(&[], &[], &states);
+        assert!(!none.label && none.entities.is_empty() && none.weather.is_some());
+    }
+
+    #[test]
+    fn core_never_switches_security_and_asks_only_listed_services() {
+        let tile = |id: &str, class: Option<&str>| read_entity(&json!({"entity_id": id, "state": "off", "attributes": {"device_class": class}})).unwrap();
+        assert_eq!(service_for(&tile("lock.front_door", None), "toggle", None), Err(SECURITY));
+        assert_eq!(service_for(&tile("cover.garage", Some("garage")), "toggle", None), Err(SECURITY));
+        assert_eq!(service_for(&tile("alarm_control_panel.home", None), "toggle", None), Err(SECURITY));
+        // Even a tile somehow marked otherwise is checked again by its domain.
+        let mut sneaky = tile("lock.back_door", None);
+        sneaky.kind = "toggle".into();
+        assert_eq!(service_for(&sneaky, "toggle", None), Err(SECURITY));
+        let (domain, service, data) = service_for(&tile("light.living_room", None), "level", Some(140.0)).unwrap();
+        assert_eq!((domain, service), ("light", "turn_on"));
+        assert_eq!(data, json!({"brightness_pct": 100.0, "entity_id": "light.living_room"}));
+        assert_eq!(service_for(&tile("light.living_room", None), "level", Some(0.0)).unwrap().1, "turn_off");
+        assert_eq!(service_for(&tile("scene.movie_night", None), "toggle", None).unwrap().1, "turn_on");
+        assert_eq!(service_for(&tile("media_player.tv", None), "level", Some(35.0)).unwrap().2, json!({"volume_level": 0.35, "entity_id": "media_player.tv"}));
+        assert_eq!(service_for(&tile("climate.t", None), "level", Some(70.3)).unwrap().2, json!({"temperature": 70.5, "entity_id": "climate.t"}));
+        assert!(service_for(&tile("script.anything", None), "toggle", None).is_err());
+        assert!(service_for(&tile("sensor.car_battery", None), "toggle", None).is_err());
+        assert!(service_for(&tile("button.wake_pc", None), "toggle", None).is_err());
     }
 
     #[test]

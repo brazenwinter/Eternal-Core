@@ -1,18 +1,18 @@
-/* Core 2.3.0: Settings › Controllers › Shortcuts (ShortcutsPage.tsx; the Shortcuts panel on board T22ControlMap). Each row
-   leads with its buttons as small key caps, View first; the recorder shows them as they're pressed. */
-.core-sc-keys { display: inline-flex; align-items: center; gap: .25rem; flex: none; min-width: 7.5rem; }
-.core-sc-keys.is-empty { color: rgb(244 244 241 / .5); font-weight: 600; }
+/* Core 3.0.0: Settings › Controllers › Shortcuts (ShortcutsPage.tsx, board ScPage). Each row leads with its buttons as key
+   caps, Home first in the accent; the heading carries the three tabs (L1/R1). */
+.core-sc-keys { display: inline-flex; align-items: center; gap: .25rem; flex: none; min-width: 8.5rem; }
 .core-sc-key-wrap { display: inline-flex; align-items: center; gap: .25rem; }
 .core-sc-key {
   display: inline-grid; place-items: center; min-width: 1.75rem; height: 1.75rem; padding: 0 .5rem; box-sizing: border-box;
-  border-radius: .4375rem; border: 1px solid rgb(244 244 241 / .22); background: rgb(244 244 241 / .06);
+  border-radius: .4375rem; border: 1px solid rgb(244 244 241 / .22); background: transparent;
   font-size: .875rem; font-weight: 700; color: #f4f4f1; white-space: nowrap;
 }
+.core-sc-key.is-home { border-color: var(--ui-accent, #E0314A); color: var(--ui-accent, #E0314A); }
 .core-sc-plus { font-size: .875rem; font-weight: 700; color: rgb(244 244 241 / .5); }
-.core-sc-held { margin-inline-start: .375rem; font-size: .8125rem; font-weight: 650; color: rgb(244 244 241 / .62); }
-.core-sc-record { display: grid; justify-items: center; gap: 1rem; padding: 1.5rem 1rem 1rem; }
-.core-sc-record .core-sc-keys { min-width: 0; min-height: 3rem; }
-.core-sc-record .core-sc-key { min-width: 3rem; height: 3rem; font-size: 1.25rem; border-radius: .625rem; }
-.core-sc-record-note { margin: 0; max-width: 26rem; text-align: center; font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .7); }
-.core-sc-record-time { position: relative; width: 16rem; height: .25rem; border-radius: 999px; background: rgb(244 244 241 / .14); overflow: hidden; }
-.core-sc-record-time > b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: var(--ui-accent, #E0314A); transition: width .1s linear; }
+.core-sc-held { margin-inline-end: .125rem; font-size: .8125rem; font-weight: 650; color: rgb(244 244 241 / .62); }
+.core-sc-heading { display: inline-flex; align-items: baseline; gap: 1.25rem; }
+.core-sc-tabs { display: inline-flex; gap: .25rem; font-size: 1rem; font-weight: 650; }
+.core-sc-tab { padding: .25rem .75rem; border-radius: 999px; color: rgb(244 244 241 / .55);
+  transition: color var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1)), opacity var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1)); }
+.core-sc-tab.is-active { color: #f4f4f1; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-aster-mode .core-sc-key.is-home { border-color: rgb(244 244 241 / .22); color: #f4f4f1; }

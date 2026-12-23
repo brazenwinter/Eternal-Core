@@ -71,7 +71,7 @@ html.core-capture-window, html.core-capture-window body, html.core-capture-windo
 .core-media-tab.is-active .core-media-count { color: rgb(244 244 241 / .7); }
 .core-media-chev { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .core-media-body { position: absolute; top: 14.5rem; left: var(--pad-x, 6.5rem); right: var(--ui-gutter-end, 6.5rem); bottom: 7.5rem; overflow: hidden; }
-.core-media-rows { position: relative; transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+.core-media-rows { position: relative; transition: transform var(--core-dur-2) var(--core-ease-std); }
 @media (prefers-reduced-motion: reduce) { .core-media-rows { transition: none; } }
 .core-media-group { position: absolute; left: 0; right: 0; height: 3.6rem; display: flex; align-items: flex-end; gap: .75rem; padding-bottom: .625rem; box-sizing: border-box; }
 .core-media-game { font-size: 1.2rem; font-weight: 700; }
@@ -82,7 +82,7 @@ html.core-capture-window, html.core-capture-window body, html.core-capture-windo
 .core-media-tile.is-focused { box-shadow: 0 0 0 3px #E0314A, 0 0 1.375rem rgb(224 49 74 / .35); }
 .core-media-tile::after {
   content: ""; position: absolute; left: 50%; bottom: .45rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
-  height: var(--core-focus-line-height, 3px); border-radius: 999px; background: #fff; opacity: 0; transition: opacity .2s ease;
+  height: var(--core-focus-line-height, 3px); border-radius: 999px; background: #fff; opacity: 0; transition: opacity var(--core-dur-2) var(--core-ease-out);
 }
 .core-media-tile.is-focused::after { opacity: 1; }
 .core-media-src, .core-media-dur {
@@ -120,6 +120,15 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 .core-pip { position: fixed; inset: 0; border-radius: .5rem; overflow: hidden; background: transparent; }
 .core-pip.is-html { background: #000; }
 .core-pip video { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* 3.0.0 (L10): the window shows at once with the episode's art and a quiet ring while the video's address is looked up. */
+.core-pip-waiting { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
+.core-pip-waiting img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; filter: blur(2px) saturate(1.1); }
+.core-pip-waiting-ring { position: relative; width: 2.75rem; height: 2.75rem; border-radius: 50%;
+  box-shadow: inset 0 0 0 3px rgb(244 244 241 / .22); border: 3px solid transparent; border-top-color: var(--core-pip-accent, #E0314A);
+  box-sizing: border-box; animation: core-pip-waiting 900ms linear infinite; }
+@keyframes core-pip-waiting { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .core-pip-waiting-ring { animation: none; } }
+:root[data-animations-off] .core-pip-waiting-ring { animation: none; }
 .core-pip.is-paused::after {
   content: ""; position: absolute; left: 50%; top: 50%; width: 3rem; height: 3rem; translate: -50% -50%; border-radius: 50%;
   background: rgb(0 0 0 / .55) no-repeat center / 1.1rem 1.1rem
@@ -131,13 +140,13 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
    (sent by the main window). */
 .core-pip { --u: calc(100vh / 918); }
 .core-pip.is-big { border-radius: calc(22 * var(--u)); }
-.core-pip-big { position: absolute; inset: 0; color: #f4f4f1; font-family: inherit; animation: core-pip-big-in .22s ease-out .12s both; }
+.core-pip-big { position: absolute; inset: 0; color: #f4f4f1; font-family: inherit; animation: core-pip-big-in var(--core-dur-2) var(--core-ease-out) .12s both; }
 @keyframes core-pip-big-in { from { opacity: 0; } to { opacity: 1; } }
 .core-pip-big-shade { position: absolute; left: 0; right: 0; bottom: 0; height: calc(300 * var(--u)); background: linear-gradient(0deg, rgb(0 0 0 / .85), transparent); }
 .core-pip-big-hint {
   position: absolute; left: 50%; top: calc(22 * var(--u)); translate: -50% 0; z-index: 1; padding: calc(6 * var(--u)) calc(14 * var(--u));
   border-radius: 999px; background: rgb(0 0 0 / .45); font-size: calc(15 * var(--u)); font-weight: 650; color: rgb(244 244 241 / .78); white-space: nowrap;
-  animation: core-pip-hint-out .4s ease 4s both;
+  animation: core-pip-hint-out var(--core-dur-3) var(--core-ease-out) 4s both;
 }
 @keyframes core-pip-hint-out { to { opacity: 0; } }
 .core-pip-big-seek {
@@ -146,10 +155,13 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 }
 .core-pip-big-seek .is-muted { color: rgb(244 244 241 / .6); }
 .core-pip-big-bar { position: relative; flex: 1; height: calc(7 * var(--u)); border-radius: 999px; background: rgb(244 244 241 / .25); }
-.core-pip-big-bar > b { display: block; height: 100%; border-radius: 999px; background: var(--core-pip-accent, #E0314A); transition: width .25s linear; }
-.core-pip-big-bar > i {
-  position: absolute; top: 50%; width: calc(20 * var(--u)); height: calc(20 * var(--u)); margin: calc(-10 * var(--u)) 0 0 calc(-10 * var(--u));
-  border-radius: 50%; background: #fff; transition: left .25s linear;
+.core-pip-big-bar > b { display: block; height: 100%; border-radius: 999px; background: var(--core-pip-accent, #E0314A);
+  transform-origin: left center; transform: scaleX(var(--core-fill, 0)); transition: transform .25s linear; }
+/* The knob rides a full-width layer that slides (transform), so seeking never re-lays out the bar. */
+.core-pip-big-bar > i { position: absolute; inset: 0; pointer-events: none; transform: translateX(calc(var(--core-fill, 0) * 100%)); transition: transform .25s linear; }
+.core-pip-big-bar > i::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: calc(20 * var(--u)); height: calc(20 * var(--u)); margin: calc(-10 * var(--u)) 0 0 calc(-10 * var(--u));
+  border-radius: 50%; background: #fff;
 }
 .core-pip-big-row {
   position: absolute; left: calc(40 * var(--u)); right: calc(40 * var(--u)); bottom: calc(30 * var(--u)); height: calc(72 * var(--u)); z-index: 1;
@@ -160,7 +172,7 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 .core-pip-big-end { justify-content: flex-end; gap: calc(14 * var(--u)); }
 .core-pip-big-btn {
   position: relative; display: grid; place-items: center; width: calc(62 * var(--u)); height: calc(62 * var(--u)); border-radius: 50%;
-  background: rgb(244 244 241 / .12); color: #f4f4f1; transition: background .15s ease, transform .15s ease;
+  background: rgb(244 244 241 / .12); color: #f4f4f1; transition: background var(--core-dur-1) var(--core-ease-out), transform var(--core-dur-1) var(--core-ease-out);
 }
 .core-pip-big-btn.is-small { width: calc(58 * var(--u)); height: calc(58 * var(--u)); }
 .core-pip-big-btn.is-lit { transform: scale(1.06); }
@@ -175,12 +187,21 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
   border-radius: 999px; background: #fff;
 }
 .core-pip-big-btn.is-off { opacity: .35; }
+/* 3.0.0 (2.5.0 tour P1, PIP left blank): each button's name under its icon, below the focus line; the focused one in white.
+   The row and the seek bar sit 16 units higher to make room. */
+.core-pip-big-name {
+  position: absolute; left: 50%; top: calc(100% + 20 * var(--u)); translate: -50% 0; font-size: calc(13 * var(--u)); font-weight: 650; line-height: 1;
+  color: rgb(244 244 241 / .6); white-space: nowrap; pointer-events: none;
+}
+.core-pip-big-btn.is-focus .core-pip-big-name { color: #f4f4f1; }
+.core-pip-big-row { bottom: calc(46 * var(--u)); }
+.core-pip-big-seek { bottom: calc(136 * var(--u)); }
 /* Hold B: a ring fills round Close over a second (the control rules' hold to confirm). */
 .core-pip-big-ring { position: absolute; inset: calc(-6 * var(--u)); width: auto !important; height: auto !important; rotate: -90deg; pointer-events: none; }
 .core-pip-big-ring circle { fill: none; stroke: #fff; stroke-width: 2.5; stroke-dasharray: 100; stroke-dashoffset: 100; animation: core-pip-ring var(--ring-ms, 1000ms) linear forwards; }
 @keyframes core-pip-ring { to { stroke-dashoffset: 0; } }
 /* After 10 s without a press the controls fade and only the picture is left; any press brings them back. */
-.core-pip-big > :not(.core-pip-big-hint) { transition: opacity .6s ease; }
+.core-pip-big > :not(.core-pip-big-hint) { transition: opacity var(--core-dur-4) var(--core-ease-out); }
 .core-pip-big.is-idle > * { opacity: 0 !important; }
 /* The volume, for a moment after up or down. */
 .core-pip-big-level {
@@ -192,7 +213,8 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 .core-pip-big-btn.is-small svg { width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
 .core-pip-big-btn svg text { fill: currentColor; stroke: none; font-size: 7.5px; font-weight: 700; text-anchor: middle; font-family: inherit; }
 .core-pip-big-volume { width: calc(120 * var(--u)); height: calc(6 * var(--u)); border-radius: 999px; background: rgb(244 244 241 / .25); overflow: hidden; }
-.core-pip-big-volume > b { display: block; height: 100%; border-radius: inherit; background: #f4f4f1; transition: width .15s ease; }
+.core-pip-big-volume > b { display: block; height: 100%; border-radius: inherit; background: #f4f4f1;
+  transform: translateX(calc((var(--core-fill, 0) - 1) * 100%)); transition: transform var(--core-dur-1) var(--core-ease-out); }
 .core-pip-big-note {
   position: absolute; bottom: calc(100% + 10 * var(--u)); left: 50%; translate: -50% 0; padding: calc(5 * var(--u)) calc(12 * var(--u)); border-radius: 999px;
   background: rgb(28 28 31 / .86); font-size: calc(15 * var(--u)); font-weight: 650; white-space: nowrap;
@@ -200,7 +222,7 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 .core-pip-next {
   position: absolute; right: 3.5%; bottom: 6%; z-index: 2; display: grid; gap: .5vh; width: min(46vw, 30rem); padding: 3.2vh 3.6vh 3.4vh;
   border-radius: 3.2vh; background: rgb(28 28 31 / .86); color: #f4f4f1; box-shadow: 0 1.2vh 3vh rgb(0 0 0 / .45);
-  font-size: clamp(9px, 4.4vh, 18px); animation: core-pip-next-in .32s cubic-bezier(.2, .8, .2, 1) both;
+  font-size: clamp(9px, 4.4vh, 18px); animation: core-pip-next-in var(--core-dur-3) var(--core-ease-std) both;
 }
 @keyframes core-pip-next-in { from { opacity: 0; transform: translateY(1.2vh); } to { opacity: 1; transform: none; } }
 .core-pip.is-big .core-pip-next { right: calc(40 * var(--u)); bottom: calc(200 * var(--u)); width: calc(460 * var(--u)); padding: calc(18 * var(--u)) calc(22 * var(--u));
@@ -239,3 +261,38 @@ html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { ba
 /* 2.2.0 (T21Sleep): the sleep's black over the picture (mpv draws under the page, so a black layer above both fades
    it); pipPlayer.ts asks for it and PipWindow.tsx sets its opacity and time. */
 .core-pip-dark { position: absolute; inset: 0; z-index: 5; background: #000; pointer-events: none; }
+/* 2.4.0: picture in picture's thin progress line along its bottom edge (PipWindow.tsx), shown with the controls. */
+.core-pip-line { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--u, 1px) * 4); background: rgb(255 255 255 / .18);
+  opacity: 0; transition: opacity var(--core-dur-4) var(--core-ease-out); pointer-events: none; }
+.core-pip-line.is-shown { opacity: 1; transition-duration: var(--core-dur-2); }
+.core-pip-line b { display: block; height: 100%; background: var(--core-pip-accent, #E0314A); }
+@media (prefers-reduced-motion: reduce) { .core-pip-line { transition: none; } }
+
+/* 2.5.0 (Vonn's 2.4.0 tour, "screenshot/video indication is poor"): the press flashes a white edge round the screen at once
+   (only in the overlay window, which captures leave out), and what follows hangs under the clock like every notice: the
+   saved card at the Activities box's width and right edge with a large picture, the REC pill with its red dot and timer.
+   Over a game there's no clock: the same spot at the top right. */
+.core-shutter {
+  position: fixed; inset: 0; pointer-events: none; z-index: 1;
+  box-shadow: inset 0 0 0 .5rem #fff, inset 0 0 3.5rem 1.25rem rgb(255 255 255 / .6);
+  animation: core-shutter var(--core-dur-2) var(--core-ease-out) both;
+}
+.core-shutter.is-still { animation: none; opacity: .85; }
+@keyframes core-shutter { 0% { opacity: 0; } 12% { opacity: 1; } 46% { opacity: 1; } 100% { opacity: 0; } }
+.core-capture-toast {
+  position: fixed; left: auto; bottom: auto; top: var(--core-drop-top, 7rem); right: var(--core-drop-right, 4.5rem);
+  width: var(--core-drop-width, 29.375rem); height: auto; box-sizing: border-box; padding: .75rem 1rem .75rem .75rem; gap: 1rem;
+  border-radius: 1.25rem; background: rgb(35 40 46 / .97); -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 1.25rem 3.125rem rgb(0 0 0 / .5), inset 0 0 0 1px rgb(244 244 241 / .1);
+}
+.core-capture-toast .core-capture-thumb { width: 12rem; height: 6.75rem; border-radius: .75rem; }
+.core-capture-toast .core-capture-text { flex: 1; max-width: none; }
+.core-capture-toast .core-capture-open { margin-left: 0; align-self: flex-end; }
+.core-rec { position: fixed; top: var(--core-drop-top, 7rem); right: var(--core-drop-right, 4.5rem); }
+.core-rec-chip { height: 2.75rem; padding: 0 1.125rem; gap: .75rem; border-radius: 999px; background: rgb(35 40 46 / .96); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.core-rec-chip .core-rec-dot { width: .875rem; height: .875rem; box-shadow: 0 0 0 4px rgb(224 49 74 / .25); }
+.core-rec-time { font-size: 1.1875rem; }
+.core-rec-chip .core-rec-hint { font-size: .875rem; padding-left: .75rem; }
+.core-rec-saved { width: var(--core-drop-width, 29.375rem); background: rgb(35 40 46 / .97); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.core-rec-saved-thumb { width: 12rem; height: 6.75rem; }
+@media (prefers-reduced-motion: reduce) { .core-shutter { animation: none; opacity: .85; } }

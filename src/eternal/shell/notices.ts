@@ -12,7 +12,7 @@ export type NoticeGroup = { notice: Notice; count: number; ids: string[] };
  * By `media.brand`: "amd" for a big Radeon driver update, "steamClient" for a Steam client update; 1.4.0 adds
  * "setupChecklist" for Health and "restore" for backups and a rolled-back update (src/eternal/system).
  */
-export const CORE_KEPT_BRANDS = ["amd", "steamClient", "setupChecklist", "restore"];
+export const CORE_KEPT_BRANDS = ["amd", "steamClient", "setupChecklist", "restore", "problem"]; // 3.0.0: "problem", notices/problem.ts
 export function coreKeptNotice(notice: Pick<Notice, "media">): boolean {
   return !!notice.media?.brand && CORE_KEPT_BRANDS.includes(notice.media.brand);
 }

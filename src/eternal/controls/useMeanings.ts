@@ -14,7 +14,7 @@ setCoreFlickReader(createFlickReader); // input.ts reads the right stick; the ru
 
 export type Side = -1 | 0 | 1;
 /** A meaning's handler: `side` is -1/1 for a pair (L1/R1, L2/R2, the flick's direction), 0 otherwise. For `scroll`, `side`
- *  is the stick's eased value (-1..1) and `seconds` the frame's length. Return what a useInput handler returns. */
+ *  is the stick's tilt (-1..1; hand it to stickScrollHandler, ./useStickScroll.ts) and `seconds` the frame's length. Return what a useInput handler returns. */
 export type MeaningHandler = (side: number, seconds?: number) => Result;
 export type MeaningHandlers = Partial<Record<Meaning, MeaningHandler>>;
 

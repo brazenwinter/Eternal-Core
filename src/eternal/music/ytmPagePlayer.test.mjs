@@ -1,0 +1,329 @@
+// Core 2.4.0: YouTube Music's own player in Core's page (src-tauri/src/eternal/ytm_player.js): the page's events as
+// Core's player state, Core's queue changes as the app's own queue actions, and the driver in a stand-in page.
+// Run with: node --test src/eternal/music/ytmPagePlayer.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import { applyQueueChange } from "./queueOps.ts";
+
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const source = readFileSync(new URL("../../../src-tauri/src/eternal/ytm_player.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** The pure helpers, loaded in a realm with no page (the driver stays out). */
+function pure() {
+  const context = {};
+  assert.equal(vm.runInNewContext(source, context), null);
+  return context.__coreYtmMap;
+}
+
+/** A queue item as YouTube Music's store keeps it. */
+const renderer = (id, { selected = false, upload = false, wrapped = false } = {}) => {
+  const body = {
+    videoId: id, selected, title: { runs: [{ text: `Song ${id.slice(0, 1)}` }] },
+    longBylineText: { runs: [{ text: "Artist", navigationEndpoint: { browseEndpoint: { browseId: "UCartist" } } }, { text: " • " },
+      { text: "Album", navigationEndpoint: { browseEndpoint: { browseId: "MPREb_album" } } }] },
+    lengthText: { runs: [{ text: "3:05" }] }, thumbnail: { thumbnails: [{ url: "https://i.ytimg.com/vi/x/hq.jpg", width: 120, height: 120 }] },
+    navigationEndpoint: { watchEndpoint: { videoId: id, watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: upload ? "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK" : "MUSIC_VIDEO_TYPE_ATV" } } } },
+  };
+  return wrapped ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: { playlistPanelVideoRenderer: body } } } : { playlistPanelVideoRenderer: body };
+};
+const A = "aaaaaaaaaaa", B = "bbbbbbbbbbb", C = "ccccccccccc", D = "ddddddddddd", R = "rrrrrrrrrrr";
+
+test("the page's player state becomes Core's: playing, paused, loading, ended, elsewhere, an ad", () => {
+  const map = pure();
+  const entry = map.entryOf(map.rendererOf(renderer(A)), 0);
+  const base = { code: 1, data: { video_id: A, title: "Raw title", author: "Raw artist" }, time: 42, duration: 185, volume: 70, entry, repeat: "all" };
+  const playing = plain(map.nowOf(base));
+  assert.equal(playing.videoId, A);
+  assert.equal(playing.title, "Song a");
+  assert.equal(playing.artist, "Artist");
+  assert.equal(playing.album, "Album");
+  assert.equal(playing.cover, "https://i.ytimg.com/vi/x/hq.jpg");
+  assert.equal(playing.elapsed, 42);
+  assert.equal(playing.duration, 185);
+  assert.equal(playing.volume, 0.7);
+  assert.deepEqual([playing.playing, playing.loading, playing.repeat, playing.engine], [true, false, "all", "page"]);
+  assert.deepEqual([map.nowOf({ ...base, code: 2 }).playing, map.nowOf({ ...base, code: 2 }).loading], [false, false]);
+  assert.deepEqual([map.nowOf({ ...base, code: 3 }).playing, map.nowOf({ ...base, code: 3 }).loading], [true, true]);
+  assert.equal(map.nowOf({ ...base, code: 0 }).playing, false);
+  // Asked for a song the page doesn't have yet: that song shows, loading, from Core's own list.
+  const asked = plain(map.nowOf({ ...base, want: B, wantItem: { id: B, title: "Next one", artist: "Someone", art: "https://x/y.jpg", seconds: 200 } }));
+  assert.deepEqual([asked.videoId, asked.title, asked.artist, asked.loading, asked.elapsed, asked.duration], [B, "Next one", "Someone", true, 0, 200]);
+  const away = plain(map.nowOf({ ...base, elsewhere: true }));
+  assert.deepEqual([away.playing, away.elsewhere, away.notice], [false, true, map.ELSEWHERE_LINE]);
+  assert.equal(map.nowOf({ ...base, ad: true }).notice, map.AD_LINE);
+  assert.equal(map.nowOf({ code: -1, data: {} }), null);
+});
+
+test("YouTube Music's queue becomes Core's: the song selected, Up next, copies of one song kept apart", () => {
+  const map = pure();
+  const items = [renderer(R), renderer(A, { selected: true }), renderer(B, { upload: true, wrapped: true }), renderer(C), renderer(B)];
+  const queue = plain(map.queueOf(items, A));
+  assert.equal(queue.current.id, `${A}#0`);
+  assert.deepEqual(queue.next.map((entry) => entry.id), [`${B}#0`, `${C}#0`, `${B}#1`]);
+  assert.equal(queue.next[0].upload, true);
+  assert.equal(queue.next[0].seconds, 185);
+  assert.equal(queue.next[0].uri, `/watch?v=${B}`);
+  assert.equal(queue.total, 3);
+  assert.equal(map.locate(items, `${B}#1`), 4);
+  assert.equal(map.locate(items, `${D}#0`), -1);
+  // Nothing marked selected: the song the player has.
+  assert.equal(map.selectedIndex([renderer(A), renderer(B)], B), 1);
+  assert.deepEqual(["REPEAT_MODE_ONE", "ALL", "Repeat off", ""].map(map.repeatOf), ["one", "all", "off", "off"]);
+});
+
+test("Core's Up next changes become the app's own queue actions", () => {
+  const map = pure();
+  const items = [renderer(R), renderer(A, { selected: true }), renderer(B), renderer(C), renderer(D)];
+  assert.deepEqual(plain(map.queueSteps({ action: "remove", id: `${C}#0` }, items, A).steps), [{ type: "REMOVE_ITEM", payload: 3 }]);
+  // Core's `to` counts Up next from the song after the one playing.
+  assert.deepEqual(plain(map.queueSteps({ action: "move", id: `${B}#0`, to: 2 }, items, A).steps), [{ type: "MOVE_ITEM", payload: { fromIndex: 2, toIndex: 4 } }]);
+  assert.deepEqual(plain(map.queueSteps({ action: "move", id: `${D}#0`, to: 0 }, items, A).steps), [{ type: "MOVE_ITEM", payload: { fromIndex: 4, toIndex: 2 } }]);
+  const jump = plain(map.queueSteps({ action: "jump", id: `${C}#0` }, items, A));
+  assert.deepEqual(jump.steps, [{ type: "SET_INDEX", payload: 3 }]);
+  assert.equal(jump.target, C);
+  assert.deepEqual(plain(map.queueSteps({ action: "next" }, items, A)), { fetch: true, insertAt: 2, steps: [] });
+  assert.deepEqual(plain(map.queueSteps({ action: "add" }, items, A)), { fetch: true, insertAt: 5, steps: [] });
+  assert.equal(map.queueSteps({ action: "remove", id: `${A}#5` }, items, A).missing, true);
+  assert.deepEqual(plain(map.queueSteps({ action: "remove", id: `${A}#0` }, items, A).steps), []); // never the song playing
+  assert.deepEqual(plain(map.addAction([{ x: 1 }], 2, 9)), { type: "ADD_ITEMS", payload: { nextQueueItemId: 9, index: 2, items: [{ x: 1 }], shuffleEnabled: false, shouldAssignIds: true } });
+});
+
+test("the app's queue ends up as the screens show it at once (queueOps.ts)", () => {
+  const map = pure();
+  const reduce = (items, step) => {
+    const next = [...items];
+    if (step.type === "REMOVE_ITEM") next.splice(step.payload, 1);
+    if (step.type === "MOVE_ITEM") { const [moved] = next.splice(step.payload.fromIndex, 1); next.splice(step.payload.toIndex, 0, moved); }
+    return next;
+  };
+  const items = [renderer(A, { selected: true }), renderer(B), renderer(C), renderer(D)];
+  const shown = map.queueOf(items, A);
+  for (const change of [{ action: "remove", id: `${C}#0` }, { action: "move", id: `${B}#0`, to: 2 }, { action: "move", id: `${D}#0`, to: 0 }, { action: "move", id: `${C}#0`, to: 1 }]) {
+    const withUri = { ...change, uri: shown.next.find((entry) => entry.id === change.id).uri };
+    const onScreen = applyQueueChange(plain(shown), withUri).next.map((entry) => entry.id);
+    const inApp = map.queueOf(map.queueSteps(change, items, A).steps.reduce(reduce, items), A).next.map((entry) => entry.id);
+    assert.deepEqual(plain(inApp), onScreen, JSON.stringify(change));
+  }
+});
+
+test("the gap between songs is only measured when one runs into the next by itself", () => {
+  const map = pure();
+  const last = { id: A, t: 183.8, d: 185, at: 10_000 };
+  // The old song would have ended at 11.2 s; the new one sounds at 11.5 s.
+  assert.equal(map.gapOf(last, 11_500, B, 0, null), 300);
+  assert.equal(map.gapOf(last, 11_500, B, 0, { id: A, at: 11_000 }), 500);
+  assert.equal(map.gapOf(last, 11_500, B, 10_000, null), null); // a press
+  assert.equal(map.gapOf({ ...last, t: 60 }, 11_500, B, 0, null), null); // didn't reach its end
+  assert.equal(map.gapOf(last, 11_500, A, 0, null), null); // the same song
+});
+
+/** A stand-in music.youtube.com with YouTube Music's player, queue store and player bar. */
+function page({ playing = null, silent = false } = {}) {
+  const posted = [], navigations = [], fetched = [], assigned = [], timers = [], clicks = [];
+  const queue = [];
+  const reducer = {
+    REMOVE_ITEM: (index) => { queue.splice(index, 1); },
+    ADD_ITEMS: ({ index, items }) => { queue.splice(index, 0, ...items); },
+    MOVE_ITEM: ({ fromIndex, toIndex }) => { const [moved] = queue.splice(fromIndex, 1); queue.splice(toIndex, 0, moved); },
+    SET_INDEX: (index) => {
+      queue.forEach((item, at) => { (item.playlistPanelVideoRenderer ?? item.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer).selected = at === index; });
+      player.video = queue[index].playlistPanelVideoRenderer.videoId;
+    },
+  };
+  const store = { getState: () => ({ queue: { items: queue, nextQueueItemId: 7 } }), dispatch: (action) => reducer[action.type]?.(action.payload), subscribe: () => () => {} };
+  const queueElement = { queue: { store: { store } }, dispatch: (action) => store.dispatch(action), querySelectorAll: () => [] };
+  const listeners = {};
+  const player = {
+    video: playing, state: playing ? 1 : -1, volume: 50, muted: false, seeked: null,
+    getVideoData: () => ({ video_id: player.video, title: "T", author: "Who" }), getPlayerState: () => player.state,
+    getCurrentTime: () => 12, getDuration: () => 185, getVolume: () => player.volume, setVolume: (value) => { player.volume = value; },
+    isMuted: () => player.muted, mute: () => { player.muted = true; }, unMute: () => { player.muted = false; },
+    playVideo: () => { player.state = 1; }, pauseVideo: () => { player.state = 2; }, seekTo: (at) => { player.seeked = at; },
+    nextVideo: () => clicks.push("api next"), previousVideo: () => clicks.push("api previous"),
+    loadVideoById: () => { throw new Error("loaded behind YouTube Music's back"); },
+    addEventListener: (name, run) => (listeners[name] ??= []).push(run), querySelector: () => null, classList: { contains: () => false },
+  };
+  const fire = (name, value) => (listeners[name] ?? []).forEach((run) => run(value));
+  const button = (name) => ({ click: () => clicks.push(name), querySelector: () => null, getAttribute: () => null });
+  const bar = { querySelector: (selector) => ({ ".next-button": button("next"), ".previous-button": button("previous"), ".shuffle": button("shuffle"), ".repeat": button("repeat") })[selector] ?? null };
+  const app = {
+    networkManager: { fetch: async (path, body) => { fetched.push({ path, body }); return { queueDatas: body.videoIds.map((id) => ({ content: renderer(id) })) }; } },
+    dispatchEvent: (event) => { navigations.push(event.detail); return true; },
+  };
+  const elements = { "ytmusic-app": app, "#movie_player": player, "ytmusic-player-queue#queue": queueElement, "ytmusic-player-bar": bar };
+  let cookieRead = false;
+  const kept = new Map();
+  const context = {
+    location: { origin: "https://music.youtube.com", assign: (url) => assigned.push(url) },
+    document: {
+      querySelector: (selector) => elements[selector] ?? null, querySelectorAll: () => [], hidden: false, visibilityState: "visible",
+      addEventListener() {}, get cookie() { cookieRead = true; return ""; },
+    },
+    sessionStorage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) },
+    getComputedStyle: () => ({ visibility: "visible" }),
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    // Short waits run (the queue settling, the 40 ms publish); the 4 s and 2.5 s fallbacks are held for the test.
+    setTimeout: (run, ms) => { if (ms <= 200) return setTimeout(run, 0); timers.push({ run, ms }); return timers.length; },
+    setInterval: () => 1,
+    // `silent`: the 2.4.0 tour's page, whose messages never reach Core.
+    chrome: silent ? undefined : { webview: { postMessage: (message) => posted.push(plain(message)) } },
+    ytcfg: { get: (key) => key === "LOGGED_IN" ? true : undefined },
+    Promise, JSON, Number, String, Array, Object, Math, Set, Map, Error, RegExp, Date,
+  };
+  context.window = context;
+  assert.equal(vm.runInNewContext(source, context), true);
+  const ids = () => queue.map((item) => (item.playlistPanelVideoRenderer ?? item.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer).videoId);
+  return { driver: context.__coreYtmPlayer, player, queue, ids, fire, posted, navigations, fetched, assigned, timers, clicks, cookieRead: () => cookieRead };
+}
+
+test("a list starts through YouTube Music's own navigation, then Core's list replaces the app's radio as Up next", async () => {
+  const p = page({ playing: R });
+  assert.equal(p.posted[0].kind, "hello");
+  assert.equal(p.posted[0].coreYtm, 1);
+  p.driver.run("playList", { list: [{ id: A, title: "Song a" }, { id: B }, { id: C }], index: 0, token: 5 });
+  assert.equal(p.navigations[0].endpoint.watchEndpoint.videoId, A);
+  // At once, Core is told the asked-for song is on its way.
+  const first = p.posted.filter((message) => message.kind === "state").at(-1);
+  assert.deepEqual([first.now.videoId, first.now.title, first.now.loading], [A, "Song a", true]);
+  // YouTube Music starts it, with its own radio after it.
+  p.player.video = A;
+  p.queue.push(renderer(A, { selected: true }), renderer(R), renderer(D));
+  p.fire("onStateChange", 1);
+  const started = p.posted.find((message) => message.kind === "started");
+  assert.deepEqual([started.token, started.id, started.way], [5, A, "queue"]);
+  for (let round = 0; round < 6; round++) await settle();
+  assert.deepEqual(p.ids(), [A, B, C]);
+  assert.deepEqual(p.fetched.map((entry) => [entry.path, entry.body.videoIds]), [["/music/get_queue", [B, C]]]);
+  const last = p.posted.filter((message) => message.kind === "state" && message.queue).at(-1);
+  assert.deepEqual(last.queue.next.map((entry) => entry.id), [`${B}#0`, `${C}#0`]);
+  assert.equal(p.assigned.length, 0);
+  assert.equal(p.cookieRead(), false);
+});
+
+test("a song the app's queue doesn't take in 4 s opens through its own page", () => {
+  const p = page({ playing: R });
+  p.driver.run("playList", { list: [{ id: A, upload: true }], index: 0, token: 2 });
+  assert.equal(p.navigations[0].endpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType, "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK");
+  p.timers.find((timer) => timer.ms === 4000).run();
+  assert.deepEqual(p.assigned, [`https://music.youtube.com/watch?v=${A}`]);
+});
+
+test("buttons are YouTube Music's own: the bar's Next, the player's volume, the queue's own choice", async () => {
+  const p = page({ playing: A });
+  p.queue.push(renderer(A, { selected: true }), renderer(B), renderer(C));
+  p.driver.run("control", { action: "next" });
+  assert.deepEqual(p.clicks, ["next"]);
+  p.driver.run("control", { action: "volume", value: 35 });
+  assert.equal(p.player.volume, 35);
+  p.driver.run("control", { action: "pause" });
+  assert.equal(p.player.state, 2);
+  p.driver.run("control", { action: "toggle" });
+  assert.equal(p.player.state, 1);
+  p.driver.run("queue", { action: "jump", id: `${C}#0` });
+  await settle();
+  assert.equal(p.player.video, C);
+  // Choosing it played it: the fallback leaves it be.
+  p.timers.find((timer) => timer.ms === 2500).run();
+  assert.equal(p.navigations.length, 0);
+  p.driver.run("queue", { action: "add", video: D });
+  for (let round = 0; round < 3; round++) await settle();
+  assert.deepEqual(p.ids(), [A, B, C, D]);
+  p.driver.run("control", { action: "silent", value: true });
+  assert.equal(p.player.muted, true);
+  p.driver.run("control", { action: "silent", value: false });
+  assert.deepEqual([p.player.muted, p.player.volume], [false, 35]);
+});
+
+test("stopped by Core, the page shows nothing and keeps quiet", async () => {
+  const p = page({ playing: A });
+  p.driver.run("control", { action: "stop" });
+  await settle();
+  const last = p.posted.filter((message) => message.kind === "state").at(-1);
+  assert.equal(last.now, null);
+  p.player.state = 1;
+  p.fire("onStateChange", 1);
+  assert.equal(p.player.state, 2);
+});
+
+test("2.5.0: a start counts under the song's other version, and the page reloads only when nothing new is loaded", () => {
+  const map = pure();
+  const pair = { playlistPanelVideoWrapperRenderer: { primaryRenderer: renderer(A), counterpart: [{ counterpartRenderer: renderer(B) }] } };
+  assert.deepEqual(plain(map.idsOf(pair)), [A, B]);
+  assert.equal(map.twins([renderer(C), pair], A, B), true);
+  assert.equal(map.twins([renderer(A), renderer(B)], A, B), false);
+  const base = { code: 1, want: A, from: R, held: false, twin: false, changed: false };
+  assert.equal(map.startOf({ ...base, id: A }), "asked");
+  assert.equal(map.startOf({ ...base, id: B, twin: true }), "twin");
+  assert.equal(map.startOf({ ...base, id: B, changed: true }), "changed");
+  assert.equal(map.startOf({ ...base, id: R, changed: true }), null); // still the song from before the press
+  assert.equal(map.startOf({ ...base, id: A, code: 3 }), null); // buffering isn't playing
+  assert.equal(map.startOf({ ...base, id: A, code: 2, held: true }), "asked");
+  // The 4 s reload: never on the song, its other version or a new song; only when nothing new is there.
+  assert.equal(map.reloadDue({ code: 1, id: A, want: A, from: R }), false);
+  assert.equal(map.reloadDue({ code: 1, id: B, want: A, from: R, twin: true }), false);
+  assert.equal(map.reloadDue({ code: 1, id: D, want: A, from: R }), false);
+  assert.equal(map.reloadDue({ code: -1, id: null, want: A, from: R }), true);
+  assert.equal(map.reloadDue({ code: 5, id: D, want: A, from: R }), true);
+  assert.equal(map.reloadDue({ code: 1, id: R, want: A, from: R }), true);
+});
+
+test("2.5.0: the page plays the other version: Core hears a start, and no reload follows", () => {
+  const p = page({ playing: R });
+  p.driver.run("playList", { list: [{ id: A }], index: 0, token: 9 });
+  p.player.video = B;
+  p.queue.push({ playlistPanelVideoWrapperRenderer: { primaryRenderer: renderer(B, { selected: true }), counterpart: [{ counterpartRenderer: renderer(A) }] } });
+  p.fire("onVideoDataChange");
+  p.fire("onStateChange", 1);
+  const started = p.posted.find((message) => message.kind === "started");
+  assert.deepEqual([started.token, started.id, started.asked, started.how], [9, B, A, "twin"]);
+  p.timers.find((timer) => timer.ms === 4000).run();
+  assert.equal(p.assigned.length, 0);
+});
+
+test("2.5.0: a retry leaves a playing song alone", () => {
+  const p = page({ playing: A });
+  p.driver.run("playList", { list: [{ id: A }], index: 0, token: 3, retry: true });
+  assert.equal(p.player.seeked, null);
+  assert.equal(p.posted.find((message) => message.kind === "started")?.token, 3);
+  // A fresh press on the song playing starts it over, as before.
+  p.driver.run("playList", { list: [{ id: A }], index: 0, token: 4 });
+  assert.equal(p.player.seeked, 0);
+});
+
+test("2.5.0: a silent page still answers Core's reads, and counts what it couldn't send", () => {
+  const p = page({ playing: R, silent: true });
+  p.driver.run("playList", { list: [{ id: A, title: "Song a" }, { id: B }], index: 0, token: 12 });
+  let read = plain(p.driver.peek({ ring: true }));
+  assert.deepEqual([read.installed, read.player, read.code, read.id, read.want, read.token], [true, true, 1, R, A, 12]);
+  assert.equal(read.now.videoId, A);
+  assert.equal(read.now.loading, true);
+  assert.ok(read.failedPosts > 0);
+  assert.equal(read.sent, 0);
+  assert.equal(read.postError, "no chrome.webview");
+  assert.ok(read.queue);
+  // The song starts but no event reaches the driver: the read itself finds it.
+  p.player.video = A;
+  p.queue.push(renderer(A, { selected: true }));
+  read = plain(p.driver.peek({ qsig: read.qsig }));
+  assert.deepEqual([read.started.token, read.started.id, read.started.how], [12, A, "asked"]);
+  assert.equal(read.now.loading, false);
+  assert.equal(read.queue === undefined, false); // Up next changed since the last read
+  const again = plain(p.driver.peek({ qsig: read.qsig }));
+  assert.equal(again.queue, undefined);
+  // A ping goes nowhere on a silent page.
+  assert.equal(p.driver.run("ping", { n: 1 }), false);
+  assert.equal(page({ playing: R }).driver.run("ping", { n: 1 }), true);
+});
+
+test("2.5.0: the reload is written down where a read can find it", () => {
+  const p = page({ playing: R, silent: true });
+  p.driver.run("playList", { list: [{ id: A }], index: 0, token: 2 });
+  p.player.state = -1;
+  p.timers.find((timer) => timer.ms === 4000).run();
+  const read = plain(p.driver.peek({ ring: true }));
+  assert.equal(read.reloads, 1);
+  assert.ok(read.ring.some((line) => line.includes(`reloading on the song's own address (asked ${A}, playing ${R})`)));
+});

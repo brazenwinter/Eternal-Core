@@ -36,6 +36,8 @@ pub struct Limits {
     pub end: Duration,
     pub desktop_retry: Duration,
     pub desktop_tries: u32,
+    /// Core 3.0.0 (R2): out of quick tries, the desktop is still asked for this often, never given up on.
+    pub desktop_retry_late: Duration,
     /// Sign-ins that failed in a row before Gaming Mode is skipped.
     pub skip_after: u32,
     /// Core 1.4.0: sign-ins cut off mid-start (the PC restarted or was switched off before the guard could judge
@@ -51,7 +53,7 @@ pub const LIMITS: Limits = Limits {
     quick: Duration::from_secs(120), max_starts: 3,
     chord: Duration::from_millis(1500), ask: Duration::from_secs(5), handoff: Duration::from_secs(40),
     end: Duration::from_secs(5),
-    desktop_retry: Duration::from_secs(5), desktop_tries: 3, skip_after: 2, skip_after_interrupted: 3, step_cap: Duration::from_secs(2),
+    desktop_retry: Duration::from_secs(5), desktop_tries: 3, desktop_retry_late: Duration::from_secs(30), skip_after: 2, skip_after_interrupted: 3, step_cap: Duration::from_secs(2),
 };
 
 /// What Aster has said about its own start, one byte a fact, on the pipe the launcher gave it.
@@ -84,6 +86,8 @@ pub enum Child {
     None,
     Running,
     Exited { clean: bool },
+    /// Core 3.0.0 (R2): Aster ended with the update's restart code (75) and asks to be started again.
+    Restart,
 }
 
 /// One look at the session.
@@ -240,6 +244,9 @@ pub struct Guard {
     chord_since: Option<Duration>,
     chord_used: bool,
     ending_session: bool,
+    /// The running Aster was started because the previous one asked for a restart (an update): until its page is
+    /// ready, any failure opens the desktop at once.
+    restarted: bool,
 }
 
 impl Guard {
@@ -247,7 +254,7 @@ impl Guard {
     pub fn new(limits: Limits, ledger: Ledger, exe: &str, emergency: bool, alone: bool) -> Self {
         Self { limits, ledger, exe: exe.to_owned(), emergency, alone, phase: Phase::Begin, starts: 0, crashes: 0,
             started_at: Duration::ZERO, last: None, idle: Duration::ZERO, progress: (0, false), healthy: false,
-            chord_since: None, chord_used: false, ending_session: false }
+            chord_since: None, chord_used: false, ending_session: false, restarted: false }
     }
 
     #[cfg(test)]
@@ -309,6 +316,11 @@ impl Guard {
             if !self.healthy { self.ledger.settle(); }
             return self.desktop(Why::Closed, seen);
         }
+        // The copy an update started died before its page was ready: no second try, the desktop now.
+        if self.restarted && !self.healthy {
+            self.ledger.fail();
+            return self.desktop(Why::Crashed, seen);
+        }
         let ran = seen.now.saturating_sub(self.started_at);
         self.crashes = if ran < self.limits.quick { self.crashes + 1 } else { 1 };
         if self.crashes >= 2 || self.starts >= self.limits.max_starts {
@@ -320,6 +332,31 @@ impl Guard {
 
     fn ready(&mut self) {
         if !self.healthy { self.healthy = true; self.ledger.healthy(); }
+        self.restarted = false;
+    }
+
+    /// Core 3.0.0 (R2): the child exited with the update's restart code. A working Aster (its page was ready) is
+    /// started again as a fresh copy: no crash counted, the start count begins again. One that never got ready is
+    /// read as a crash, so a restart can never loop.
+    fn restart_asked(&mut self, seen: &Seen) -> Do {
+        if !self.healthy || seen.desktop_open { return self.exited(false, seen); }
+        (self.crashes, self.starts) = (0, 0);
+        let next = self.start(seen);
+        self.restarted = true;
+        next
+    }
+
+    /// The child is gone: by its own restart request or otherwise.
+    fn ended(&self, seen: &Seen) -> Option<Option<bool>> {
+        match seen.child {
+            Child::Exited { clean } => Some(Some(clean)),
+            Child::Restart => Some(None),
+            _ => None,
+        }
+    }
+
+    fn on_end(&mut self, how: Option<bool>, seen: &Seen) -> Do {
+        match how { Some(clean) => self.exited(clean, seen), None => self.restart_asked(seen) }
     }
 
     pub fn step(&mut self, seen: &Seen) -> Do {
@@ -345,7 +382,7 @@ impl Guard {
                 self.start(seen)
             }
             Phase::Starting => {
-                if let Child::Exited { clean } = seen.child { return self.exited(clean, seen); }
+                if let Some(how) = self.ended(seen) { return self.on_end(how, seen); }
                 if chord { return self.end(Why::Chord, seen); }
                 if seen.signals.ui { self.ready(); self.phase = Phase::Up; return Do::Wait; }
                 // Aster opened the desktop itself (it could not go fullscreen): the PC is usable.
@@ -358,13 +395,13 @@ impl Guard {
                 Do::Wait
             }
             Phase::Up => {
-                if let Child::Exited { clean } = seen.child { return self.exited(clean, seen); }
+                if let Some(how) = self.ended(seen) { return self.on_end(how, seen); }
                 if seen.signals.ui { self.ready(); }
                 if chord && !seen.desktop_open { self.phase = Phase::Asking { since: seen.now }; return Do::AskDesktop; }
                 Do::Wait
             }
             Phase::Asking { since } => {
-                if let Child::Exited { clean } = seen.child { return self.exited(clean, seen); }
+                if let Some(how) = self.ended(seen) { return self.on_end(how, seen); }
                 if seen.desktop_open { self.phase = Phase::Up; return Do::Wait; }
                 let limit = if seen.desktop_handoff { self.limits.handoff } else { self.limits.ask };
                 if seen.now.saturating_sub(since) >= limit { return self.end(Why::Chord, seen); }
@@ -376,8 +413,11 @@ impl Guard {
             }
             Phase::Desktop { why, tries, last } => {
                 if seen.desktop_open { return self.rest(seen); }
-                // Out of tries, the chord still asks for one more.
-                let again = chord || (tries < self.limits.desktop_tries && seen.now.saturating_sub(last) >= self.limits.desktop_retry);
+                // Out of quick tries, the chord still asks for one more, and Core 3.0.0 (R2) keeps asking every 30 s: a
+                // slow Explorer after an update must never leave the screen empty for good.
+                let waited = seen.now.saturating_sub(last);
+                let again = chord || (tries < self.limits.desktop_tries && waited >= self.limits.desktop_retry)
+                    || (tries >= self.limits.desktop_tries && waited >= self.limits.desktop_retry_late);
                 if !again { return Do::Wait; }
                 self.phase = Phase::Desktop { why, tries: if chord { tries } else { tries + 1 }, last: seen.now };
                 Do::OpenDesktop(why)

@@ -3,6 +3,7 @@ import { coreEmptyLine, coreLibraryCollections, useCoreStoreFilter } from "../et
 import { orderLibraryTabs, useLibraryTabPrefs } from "../eternal/libraryTabs";
 import { useCoreVr } from "../eternal/vr";
 import { coreEmulationCollections, useCoreTabDraft, useCoreTabMover } from "../eternal/emulation/tabs";
+import { consoleShortName } from "../eternal/emulation/consoleShort"; // Core 2.4.0
 import { CoreStoreFilter, coreStoreStep } from "../eternal/libraryStores";
 import { CoreLibraryCount, useBarLead } from "../eternal/shell/libraryBar"; import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0: the bar moves like Orbit
 import { installRommGame, isRommServerGame, useRommInstall, useRommServerTiles } from "../eternal/romm/rommLibrary";
@@ -29,7 +30,8 @@ import { gamePassGames, isGame, isPassTitle, openGameDetails, openGameMenu, open
 import type { Game, Source } from "../types";
 import { SOURCE_NAME } from "../util";
 import { useJustifiedRows, useLibraryRows } from "./libraryRows";
-import { consoleAspect, PORTRAIT_ASPECT, useEmulationCoverAspects } from "../emulationCovers";
+import { consoleAspect, PORTRAIT_ASPECT, tileAspect, useEmulationCoverAspects } from "../emulationCovers";
+import { useCleanArtVersion } from "../eternal/game/boxArt"; // Core 2.4.0
 import { uniqueGames } from "./Browse";
 import { GamePassMark } from "../components/GamePassMark";
 import { EmulationConsoleMark, emulationConsoleName, emulationConsoleOrder, hasExtendedConsoleLogo } from "../components/EmulationConsoleMark";
@@ -37,6 +39,7 @@ import { LibraryViewPanel } from "../components/LibraryViewPanel";
 import { applyLibraryView, libraryView, libraryViewChanges, libraryViewOptions, migrateLibraryViews, useLibraryViews, useSagaReleaseDates, type LibraryView, type LibraryViewOptions } from "./libraryView";
 import "./library-rows.css";
 import { useGameSeries } from "../gameSeries";
+import { useSuspendedIds } from "../eternal/home/suspended"; // Core 2.5.0
 
 /** A store whose games the library only shows in full after signing in. */
 type Account = "steam" | "xbox";
@@ -99,6 +102,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const games = useStore((s) => s.games);
   const running = useStore((s) => s.running);
   const runningIds = useMemo(() => new Set(running.map(({ id }) => id)), [running]);
+  const suspendedIds = useSuspendedIds(); // Core 2.5.0: a game in Quick Resume says Suspended, not Playing
   const pcSquare = useStore((s) => s.settings?.aster?.gameCoverShape === "square");
   // Andrea (173, 9 Dec evening): emulated games follow the cover shape chosen for the PC games — squares
   // with squares; with vertical covers, each console's original box at the same height.
@@ -259,17 +263,22 @@ export function Library({ active, custom, emulation = false }: { active: boolean
 
   // Rows as tall as the collection's tallest box: one console's own shape, or, where consoles mix, each
   // box keeps its shape and they stand on the same line.
+  const cleanArt = useCleanArtVersion(); // Core 2.4.0: a tile's shape follows the art it shows (tileAspect)
   const rowAspect = useMemo(() => {
     if (square) return 1;
     if (!original) return PORTRAIT_ASPECT;
+    if (filter.console && filter.games[0]) return tileAspect(aspects, filter.games[0]); // Core 2.4.0
     const consoles = filter.console ? [filter.console] : [...new Set(filter.games.map((game) => game.emulationPlatform))];
     return consoles.length ? Math.min(...consoles.map((id) => consoleAspect(aspects, id))) : PORTRAIT_ASPECT;
-  }, [square, original, filter, aspects]);
+  }, [square, original, filter, aspects, cleanArt]); // eslint-disable-line react-hooks/exhaustive-deps
   // Boxes of several consoles together (all games, favourites): rows as wide as the library, the boxes
   // of each row one height (Andrea, 9 Dec), instead of columns that leave wide boxes adrift.
-  const tileAspects = useMemo(() => original && !filter.console
-    ? tiles.map((x) => x.kind === "game" ? consoleAspect(aspects, x.game.emulationPlatform) : PORTRAIT_ASPECT) : null,
-  [original, filter.console, tiles, aspects]);
+  // Core 2.4.0: also a console's own tab where clean art and scans mix, so each keeps its own shape.
+  const tileAspects = useMemo(() => {
+    if (!original) return null;
+    const list = tiles.map((x) => x.kind === "game" ? tileAspect(aspects, x.game) : PORTRAIT_ASPECT);
+    return !filter.console || list.some((value) => Math.abs(value - list[0]) > .01) ? list : null;
+  }, [original, filter.console, tiles, aspects, cleanArt]); // eslint-disable-line react-hooks/exhaustive-deps
   const columnsLayout = useLibraryRows(tiles.length, i, page, rowAspect, active && !tileAspects, !!reduced);
   const justified = useJustifiedRows(tileAspects, i, page, active, !!reduced);
   const { grid, scroller, positioning, onScroll } = tileAspects ? justified : columnsLayout;
@@ -490,11 +499,15 @@ export function Library({ active, custom, emulation = false }: { active: boolean
         </div> : <SectionRibbon active={active && !viewPanel} preserveSpace={false} showAll label={t("Filter")} value={barValue} coreBar={coreBar}
           items={filters.map((entry) => {
             const icon = libraryIcons[entry.id];
+            // Core 2.4.0 (T23Emulation): on Core's bar a console tab is its square badge and its short name ("DS"), All games a
+            // controller, like Orbit and the Library; Aster mode keeps the wide wordmarks.
+            const coreConsole = coreBar && !!entry.console;
+            const coreIcon = coreBar && entry.id === "emulation:all" ? libraryIcons.installed : icon;
             return {
-              id: entry.id, label: t(entry.label), count: showCounts ? entry.games.length : undefined,
-              logoOnly: hasExtendedConsoleLogo(entry.console),
-              icon: icon ? <ShortcutGlyph className="source-icon" icon={icon} />
-                : entry.pass ? <GamePassMark /> : entry.console ? <EmulationConsoleMark consoleId={entry.console} variant={hasExtendedConsoleLogo(entry.console) ? "extended" : "badge"} decorative />
+              id: entry.id, label: coreConsole ? consoleShortName(entry.console!, t(entry.label)) : t(entry.label), count: showCounts ? entry.games.length : undefined,
+              logoOnly: coreConsole ? false : hasExtendedConsoleLogo(entry.console),
+              icon: coreIcon ? <ShortcutGlyph className="source-icon" icon={coreIcon} />
+                : entry.pass ? <GamePassMark /> : entry.console ? <EmulationConsoleMark consoleId={entry.console} variant={!coreConsole && hasExtendedConsoleLogo(entry.console) ? "extended" : "badge"} decorative />
                 : entry.source && <SourceIcon source={entry.source} />,
             };
           })}
@@ -529,10 +542,10 @@ export function Library({ active, custom, emulation = false }: { active: boolean
               {(tileEdge ? tiles.slice(start, end) : []).map((x, offset) => {
                 const n = start + offset;
                 if (x.kind === "game") {
-                  const cover = <Cover key={x.game.id} game={x.game} focused={n === i} running={runningIds.has(x.game.id)} onClick={pick} onOptions={options} artEdge={tileEdge}
+                  const cover = <Cover key={x.game.id} game={x.game} focused={n === i} running={runningIds.has(x.game.id)} coreSuspended={suspendedIds.has(x.game.id)} onClick={pick} onOptions={options} artEdge={tileEdge}
                     storeCoverVisible={active}
                     shape={emulation ? (square ? "square" : "original") : undefined}
-                    aspect={original ? consoleAspect(aspects, x.game.emulationPlatform) : undefined} />;
+                    aspect={original ? tileAspect(aspects, x.game) : undefined} />;
                   return tileAspects ? <div key={x.game.id} className="library-justified-cell" style={justified.cell(n)}>{cover}</div> : cover;
                 }
                 return (

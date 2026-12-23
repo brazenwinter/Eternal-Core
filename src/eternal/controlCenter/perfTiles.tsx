@@ -5,7 +5,8 @@
 // (corePerformancePinned, corePerfOverlay, coreOptiGames, coreLosslessChoices, losslessGames).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { useStore } from "../../store";
+import { reportProblem, settingNotSaved } from "../notices/problem";
 import type { Game } from "../../types";
 import { useRadeonControls } from "../../components/amdControls";
 import { core } from "../coreApi";
@@ -15,14 +16,15 @@ import { setCoreGameSettings, setGamePrefs, useCoreGameSettings, useGamePref } f
 import { addOptiScaler, configureOpti, removeOptiScaler, useOptiState, writeProfile } from "../perf/menus";
 import {
   COLOURS, COLOUR_NAMES, LEVEL_NAMES, LOSSLESS_DEFAULT, OPTI_DEFAULT, POSITIONS, POSITION_NAMES, STYLES, STYLE_NAMES,
-  chooseOverlayLevel, saveLosslessChoice, saveOptiChoice, setOverlayLook, useLosslessChoice, useOptiChoice, useOverlayChoice, useOverlayLook,
+  chooseOverlayLevel, lastOverlayLevel, saveLosslessChoice, saveOptiChoice, setOverlayLook, useLosslessChoice, useOptiChoice, useOverlayChoice, useOverlayLook,
   type LosslessChoice, type OptiChoice,
 } from "../perf/state";
 import { gameForProgram } from "../media/mixerApps";
 import type { MixerApp } from "./audio";
 import { ICONS } from "./xpanel";
 import type { SheetRow } from "./options";
-import type { OverlayChoice } from "../perf/overlayRules";
+import { overlayStep, overlayToggle, type OverlayChoice } from "../perf/overlayRules";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type QuickTile = {
   id: string; label: string; value: string; icon: ReactNode; disabled?: boolean; note?: string;
@@ -31,10 +33,13 @@ export type QuickTile = {
   step?: (direction: -1 | 1) => void;
   /** 2.3.0: X on the tile opens its options sheet. */
   options?: boolean;
+  /** 2.5.0: nothing to set on this PC or for this game (a dead tile), so it isn't drawn. */
+  hidden?: boolean;
 };
 
 const cycle = <T,>(list: readonly T[], current: T) => list[(list.indexOf(current) + 1) % list.length];
-const saveFailed = () => toast(t("Could not save settings"), "warn");
+/** Core 3.0.0 (M6): a tile choice that didn't save says which, with Try again (notices/problem.ts). */
+const saveFailed = (thing: string, retry: () => unknown) => (error: unknown) => settingNotSaved(thing, retry, error, "perf");
 
 const LS_NAMES: Record<LosslessChoice["framegen"], string> = { off: "Off", x2: "Lossless 2x", x3: "Lossless 3x", x4: "Lossless 4x", adaptive: "Adaptive" };
 const LS_ORDER: LosslessChoice["framegen"][] = ["x2", "x3", "x4", "adaptive"];
@@ -70,7 +75,9 @@ function useGameVolume(game: Game) {
     if (!mine.length) return;
     busy.current = true;
     setRows((list) => list?.map((row) => mine.includes(row) ? { ...row, level: value, muted: false } : row) ?? null);
-    void Promise.all(mine.map((row) => core("mixer_set", { pids: row.pids, level: value }))).catch((error) => toast(String(error), "warn"))
+    void Promise.all(mine.map((row) => core("mixer_set", { pids: row.pids, level: value })))
+      .catch((error) => reportProblem({ area: "perf", what: t("The game's volume didn't change"), why: t("Windows' mixer didn't take it"),
+        action: { label: t("Try again"), run: () => set(value) }, error }))
       .finally(() => { busy.current = false; });
   };
   return { level, set, reading: rows === null };
@@ -89,12 +96,19 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
   const volume = useGameVolume(game);
   const skipLaunchers = useGamePref("skipLaunchers");
 
-  // FPS overlay: Off, then the levels. 2.3.0: one switch (overlayRules.ts): the tile reads what the overlay really shows,
-  // and its Off turns it off for the game in front too. X on the tile opens its options (levels, corner, look, colour).
+  // FPS overlay. 2.3.0: one switch (overlayRules.ts): the tile reads what the overlay really shows, and its Off turns it off
+  // for the game in front too. X on the tile opens its options (levels, corner, look, colour). 2.5.0 (his 2.4.0 tour: three
+  // flashes over the game to reach Off): A toggles Off and the last level; L2/R2 step the level, and while it's Off they
+  // only change the level it comes back at, so nothing flashes over the game.
   const overlay: QuickTile = {
     id: "overlay", label: "FPS overlay", icon: ICONS.gauge, value: t(choice === "off" ? "Off" : LEVEL_NAMES[choice]),
     options: true,
-    press: () => chooseOverlayLevel(nextOverlayChoice(choice)),
+    press: () => chooseOverlayLevel(overlayToggle(choice, lastOverlayLevel())),
+    step: (direction) => {
+      const next = overlayStep(choice === "off" ? lastOverlayLevel() : choice, direction);
+      if (!next) return;
+      if (choice === "off") setOverlayLook("level", next); else chooseOverlayLevel(next);
+    },
   };
 
   // Frame generation: Lossless Scaling's profile for this game (Off takes the game off Lossless Scaling's list).
@@ -110,7 +124,8 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
       if (!next) { void setEternal({ losslessGames: losslessGames.filter((id) => id !== game.id) }); return; }
       const choice: LosslessChoice = { ...LOSSLESS_DEFAULT, ...losslessChoice, framegen: next };
       if (!lsOn) void setEternal({ losslessGames: [...losslessGames, game.id] });
-      void saveLosslessChoice(game.id, choice).catch(saveFailed);
+      const save = (): Promise<unknown> => saveLosslessChoice(game.id, choice).catch(saveFailed("Lossless Scaling", () => save()));
+      void save();
       void writeProfile(game, choice, true);
     },
   };
@@ -127,24 +142,33 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
       if (optiBlocked || !state) return;
       if (!state.installed) {
         const choice = { ...OPTI_DEFAULT, ...optiChoice, upscaler: upscalers[0] };
-        void addOptiScaler(game, choice).then((next) => opti.setState(next), (error) => toast(String(error), "warn"));
+        const add = (): Promise<unknown> => addOptiScaler(game, choice).then((next) => opti.setState(next), (error) => reportProblem({ area: "perf",
+          what: t("OptiScaler wasn't added to {game}", { game: game.name }), action: { label: t("Try again"), run: add }, error }));
+        void add();
         return;
       }
       const next = upscalers[upscalers.indexOf(optiChoice.upscaler) + 1];
-      if (!next) { void removeOptiScaler(game).then((after) => opti.setState(after), (error) => toast(String(error), "warn")); return; }
+      if (!next) {
+        const remove = (): Promise<unknown> => removeOptiScaler(game).then((after) => opti.setState(after), (error) => reportProblem({ area: "perf",
+          what: t("OptiScaler wasn't taken out of {game}", { game: game.name }), action: { label: t("Try again"), run: remove }, error }));
+        void remove();
+        return;
+      }
       const choice = { ...optiChoice, upscaler: next };
-      void saveOptiChoice(game.id, choice).catch(saveFailed);
-      void configureOpti(game, choice).catch(() => {});
+      const save = (): Promise<unknown> => saveOptiChoice(game.id, choice).catch(saveFailed("OptiScaler", () => save()));
+      void save();
+      void configureOpti(game, choice).catch(quiet("perf", "OptiScaler's settings weren't written to the game"));
     },
   };
   const quality: QuickTile = {
-    id: "quality", label: "Upscaling quality", icon: ICONS.scale, disabled: !state?.installed,
+    id: "quality", label: "Upscaling quality", icon: ICONS.scale, disabled: !state?.installed, hidden: !state?.installed,
     value: state?.installed ? t(QUALITY_NAMES[optiChoice.quality]) : "–",
     press: () => {
       if (!state?.installed) return;
       const choice = { ...optiChoice, quality: cycle(QUALITIES, optiChoice.quality) };
-      void saveOptiChoice(game.id, choice).catch(saveFailed);
-      void configureOpti(game, choice).catch(() => {});
+      const save = (): Promise<unknown> => saveOptiChoice(game.id, choice).catch(saveFailed("OptiScaler", () => save()));
+      void save();
+      void configureOpti(game, choice).catch(quiet("perf", "OptiScaler's settings weren't written to the game"));
     },
   };
 
@@ -156,14 +180,18 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
     id: "limit", label: "Frame-rate limit", icon: ICONS.cap,
     value: capOn ? chillMax.scale.text(chillMax.value) : t("Off"), note: t("Radeon Chill, for every game"),
     press: () => chill.set(!chill.value), step: (direction) => { if (capOn) chillMax.adjust(direction); },
-  } : { id: "limit", label: "Frame-rate limit", icon: ICONS.cap, value: t("Not yet"), disabled: true,
+  } : { id: "limit", label: "Frame-rate limit", icon: ICONS.cap, value: t("Not yet"), disabled: true, hidden: true,
     note: t("Core can't cap a game's frame rate on this PC yet"), press: () => {} };
 
   // HDR while this game runs (Game settings' own choice; it takes effect at the game's next start).
   const hdr: QuickTile = {
     id: "hdr", label: "HDR", icon: ICONS.sun, value: t(prefs.hdr === "on" ? "On" : prefs.hdr === "off" ? "Off" : "As Windows has it"),
     note: t("From the game's next start"),
-    press: () => void setCoreGameSettings(game.id, { hdr: cycle(HDR_ORDER, prefs.hdr) }).catch(saveFailed),
+    press: () => {
+      const hdr = cycle(HDR_ORDER, prefs.hdr);
+      const save = (): Promise<unknown> => setCoreGameSettings(game.id, { hdr }).catch(saveFailed("HDR", () => save()));
+      void save();
+    },
   };
 
   // Core Control: how this game reads the controller (from its next start).
@@ -185,18 +213,21 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
   // 2.2.0 (his 2.0.0 and 2.1.0 tours, "In game"): Settings › Library's skip launchers switch, here too (one setting).
   const skip: QuickTile = {
     id: "skip", label: "Skip launchers", icon: ICONS.skip, value: t(skipLaunchers ? "On" : "Off"), note: t(SKIP_NOTE),
-    press: () => void setGamePrefs({ skipLaunchers: !skipLaunchers }).catch(saveFailed),
+    press: () => {
+      const next = !skipLaunchers;
+      const save = (): Promise<unknown> => setGamePrefs({ skipLaunchers: next }).catch(saveFailed("Skip launchers", () => save()));
+      void save();
+    },
   };
 
   // 2.3.0 (T22QuickResume): nine tiles, 3 × 3, that fit; the overlay's corner, look and colour moved into its X sheet.
-  return [overlay, frameGen, upscaling, quality, limit, hdr, control, gameVolume, skip];
+  // 2.5.0 (his 2.4.0 tour, own review): a tile that can only say "Not yet" or a dash is left out and the grid closes up:
+  // Upscaling quality only while OptiScaler is in the game's folder, Frame-rate limit only where Radeon Chill is offered.
+  return shownTiles([overlay, frameGen, upscaling, quality, limit, hdr, control, gameVolume, skip]);
 }
 
-/** The overlay tile's next value on A: Off, then each level, then Off again (1.4.0's middle level only while it's in use). */
-export function nextOverlayChoice(choice: OverlayChoice): OverlayChoice {
-  const order: OverlayChoice[] = ["off", "fps", "graph", ...(choice === "compact" ? ["compact" as const] : []), "full"];
-  return order[(order.indexOf(choice) + 1) % order.length];
-}
+/** The tiles worth showing: those that can only say "Not yet" or a dash are left out (their `hidden`). */
+export const shownTiles = (tiles: QuickTile[]) => tiles.filter((tile) => !tile.hidden);
 
 /** The FPS overlay's options (X on its tile, T22QuickResume): the levels as a list where moving only moves the focus and
  *  A picks one, so a trip past Full to Off never turns it back on; then Corner, Look and Colour. */

@@ -1,0 +1,53 @@
+/* Core 2.5.0: a Home tile (HomeTile.tsx), shared by the Jarvis hub and the Control Center widget's Home page. Charcoal, no
+   outline; a light that's on lights its icon; focus is the accent ring with the short white line (the hub sets .is-focused,
+   the widget uses the button's own focus once A has entered the card). */
+.core-hub-icon { flex: none; width: 1.25rem; height: 1.25rem; }
+.core-hub-tile {
+  position: relative; display: grid; grid-template-rows: auto auto auto; align-content: center; gap: .35rem; min-width: 0; height: 7.25rem;
+  padding: 1rem 1.2rem; border-radius: 1.1rem; background: #131315; color: inherit; text-align: left; box-sizing: border-box;
+}
+.core-hub-tile > .core-hub-icon { width: 1.4rem; height: 1.4rem; color: rgb(244 244 241 / .55); }
+.core-hub-tile.is-on > .core-hub-icon { color: #f6c453; }
+.core-hub-tile.is-security > .core-hub-icon { color: rgb(244 244 241 / .7); }
+.core-hub-tile > b { font-size: max(11px, 1.0625rem); font-weight: 660; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-tile > small { font-size: max(10px, .875rem); color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-phone {
+  position: absolute; right: .8rem; top: .8rem; padding: .2rem .55rem; border-radius: 999px; background: rgb(224 49 74 / .16);
+  font-size: max(9px, .72rem); font-weight: 700; color: #ffb3bf;
+}
+.core-hub-slider { position: relative; display: block; height: .3rem; margin-top: .2rem; border-radius: 999px; background: #2a2a2e; overflow: hidden; }
+.core-hub-slider > i { position: absolute; inset: 0; border-radius: inherit; background: var(--ui-accent, #E0314A); transform: translateX(calc((var(--core-fill, 0) - 1) * 100%)); transition: transform var(--core-dur-1) var(--core-ease-out); }
+.core-hub-tile.is-adjusting > small { color: #fff; font-weight: 700; }
+.core-hub-tile.is-focused, .cc-widget.is-entered .core-hub-tile:focus {
+  outline: none; box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.4rem color-mix(in srgb, var(--ui-accent, #E0314A) 30%, transparent); background: #1f1f23;
+}
+.core-hub-tile.is-focused::after, .cc-widget.is-entered .core-hub-tile:focus::after {
+  content: ""; position: absolute; left: 50%; bottom: .3rem; width: 1.75rem; height: 2px; translate: -50% 0; border-radius: 999px; background: #fff;
+}
+.cc-widget .core-hub-tile:focus { outline: none; }
+/* In the widget: three across, two down, smaller. */
+.core-hub-tile.is-compact { height: auto; min-height: 0; padding: .6rem .8rem; gap: .15rem; border-radius: .9rem; background: rgb(244 244 241 / .06); }
+.core-hub-tile.is-compact > .core-hub-icon { width: 1.05rem; height: 1.05rem; }
+.core-hub-tile.is-compact > b { font-size: .95rem; }
+.core-hub-tile.is-compact > small { font-size: .8rem; }
+@media (prefers-reduced-motion: reduce) { .core-hub-slider > i { transition: none; } }
+:root[data-animations-off] .core-hub-slider > i { transition: none; }
+
+/* Core 3.0.0 (2.5.0 tour L7, board Tour25Jarvis): on the hub's page a tile fills its grid cell, a hairline outline on black. The
+   icon sits in a 64 px ring; a light that's on glows warm; locks, the garage and the alarm always say that A asks the phone.
+   The Control Center widget's compact tiles keep their own look (.is-compact). */
+.core-hub-tile:not(.is-compact) {
+  height: 100%; min-height: 0; align-content: start; gap: .375rem; padding: 1.625rem 1.75rem; border-radius: 1.125rem; overflow: hidden;
+  background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14);
+}
+.core-hub-tile:not(.is-compact).is-on { background: radial-gradient(80% 90% at 20% 10%, rgb(255 196 110 / .13), transparent 70%); }
+.core-hub-tile-ring { display: grid; place-items: center; width: 4rem; height: 4rem; margin-bottom: 1rem; border-radius: 50%;
+  color: rgb(244 244 241 / .7); box-shadow: inset 0 0 0 2px currentColor; }
+.core-hub-tile-ring > .core-hub-icon { width: 1.875rem; height: 1.875rem; }
+.core-hub-tile.is-on .core-hub-tile-ring { color: #ffc46e; }
+.core-hub-tile.is-security .core-hub-tile-ring { color: #9be9f2; }
+.core-hub-tile:not(.is-compact) > b { font-size: max(13px, 1.5625rem); font-weight: 700; }
+.core-hub-tile:not(.is-compact) > small { font-size: max(11px, 1.1875rem); }
+.core-hub-tile-phone { display: flex; align-items: center; gap: .5rem; margin-top: .375rem; font-size: max(10px, 1rem); font-weight: 600; color: #9be9f2; white-space: nowrap; }
+.core-hub-tile-phone > .core-hub-icon { width: 1rem; height: 1rem; }
+.core-hub-tile:not(.is-compact).is-focused { box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.4rem color-mix(in srgb, var(--ui-accent, #E0314A) 30%, transparent); }

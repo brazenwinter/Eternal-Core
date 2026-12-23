@@ -2,6 +2,7 @@
 // Everything Eternal adds to the UI lives under src/eternal so upstream merges stay clean.
 // See docs/eternal/LAYOUT.md for where new features go.
 import "./theme.css";
+import "./look/motion.css"; // Core 3.0.0: the motion tokens (look/motion.ts for code)
 import "./ui/glass.css";
 import { useStore } from "../store";
 import { ETERNAL_DEFAULTS } from "./settings";
@@ -111,3 +112,14 @@ import { watchSessionRecap } from "./session";
 import { watchJarvisAmbient } from "./jarvis/ambient";
 watchSessionRecap();
 watchJarvisAmbient();
+// Core 3.0.0 (M2): the page frame. Pages end at the bottom of the screen and carry no grey boxes; its stylesheet is kept
+// after every page's own (look/frame.ts, look/frame.css).
+import { mountFrame } from "./look/frame";
+mountFrame();
+// Core 3.0.0 (M4): one [motion] line per page opening on his PC (look/motionTrace.ts; sheets, Orbit, tabs and the Control
+// Center trace their own moves).
+import { watchMotionTrace } from "./look/motionTrace";
+watchMotionTrace();
+// Core 3.0.0: the stick shortcuts in games: the last 30 seconds' switch reaches Rust, the dial's page state (ingame/actions.ts).
+import { watchIngame } from "./ingame/actions";
+watchIngame();

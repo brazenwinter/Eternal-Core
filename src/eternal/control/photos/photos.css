@@ -1,0 +1,25 @@
+/* Core 3.0.0: his controller pictures (boards M3Art, M3Backs, M3Check). px at 1080p ÷ 16 = rem. Lights sit on the measured
+   spots: the control you're on in the accent with a soft glow, one you're pressing with a white ring, Check's ticked parts
+   green and the one to press next red. Only opacity and transform move. */
+.core-photo { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 100%; box-sizing: border-box; }
+.core-photo.has-callouts { padding-inline: 9.5rem; }
+.core-photo-stage { position: relative; }
+.core-photo-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; user-select: none;
+  transition: opacity var(--core-dur-3, 320ms) var(--core-ease-std, cubic-bezier(.2, 0, 0, 1)); }
+.core-photo-img.is-shown { opacity: 1; }
+.core-photo-spot { position: absolute; translate: -50% -50%; border-radius: 999px; pointer-events: none; box-sizing: border-box;
+  transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)),
+    transform var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)); }
+.core-photo-spot:not(.is-round) { border-radius: 28% / 40%; }
+.core-photo-spot.is-focus { background: color-mix(in srgb, var(--ui-accent, #E0314A) 45%, transparent);
+  box-shadow: 0 0 0 .1875rem var(--ui-accent, #E0314A), 0 0 1.125rem color-mix(in srgb, var(--ui-accent, #E0314A) 85%, transparent); }
+.core-photo-spot.is-lit { background: color-mix(in srgb, var(--ui-accent, #E0314A) 30%, transparent);
+  box-shadow: 0 0 0 .15rem #fff, 0 0 .75rem rgb(255 255 255 / .8); transform: scale(.94); }
+.core-photo-spot.is-ok { background: rgb(63 191 127 / .45); box-shadow: 0 0 0 .17rem rgb(63 191 127), 0 0 .8rem rgb(63 191 127 / .85); }
+.core-photo-spot.is-now { background: rgb(224 49 74 / .5); box-shadow: 0 0 0 .1875rem #E0314A, 0 0 1.125rem rgb(224 49 74 / .85); }
+.core-photo-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.core-photo-lines polyline { fill: none; stroke: rgb(244 244 241 / .38); stroke-width: 1.5; }
+.core-photo-lines polyline.is-on { stroke: var(--ui-accent, #E0314A); stroke-width: 2; }
+.core-photo-view { position: absolute; left: 50%; bottom: -.25rem; translate: -50% 100%; padding: .25rem .75rem; border-radius: 999px;
+  background: rgb(244 244 241 / .10); font-size: .875rem; font-weight: 700; color: rgb(244 244 241 / .78); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .core-photo-img, .core-photo-spot { transition: none; } }

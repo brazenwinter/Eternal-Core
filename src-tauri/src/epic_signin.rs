@@ -43,7 +43,7 @@ fn configured_login_urls(client_id: &str) -> Option<(Url, Url)> {
 
 async fn complete_authorization(app: &AppHandle, login: Url, callback: Url) -> Result<String, String> {
     let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(login))
-        .data_directory(crate::paths::get().main_webview().to_path_buf());
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::EPIC));
     let window = crate::login_window::configure(app, builder).title("Epic Games · Aster")
         .incognito(true).on_navigation(login_navigation)
         .on_new_window({
@@ -115,7 +115,7 @@ fn provider_popup(app: &AppHandle, url: Url, features: tauri::webview::NewWindow
     // request pending and Epic's window frozen.
     crate::log::info(&format!("Epic sign-in provider window: opening {}", url.host_str().unwrap_or("about:blank")));
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank)).window_features(features)
-        .data_directory(crate::paths::get().main_webview().to_path_buf()).incognito(true);
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::EPIC)).incognito(true);
     let window = crate::login_window::configure(app, builder).title("Epic Games · Aster")
         .initialization_script(CLOSE_SCRIPT)
         .on_navigation({

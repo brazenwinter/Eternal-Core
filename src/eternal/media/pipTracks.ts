@@ -70,3 +70,48 @@ export function matchTrack(tracks: PipTrack[], type: "audio" | "sub", wish: { la
   const byTitle = wish.title ? byLang.find((track) => track.title?.trim().toLowerCase() === wish.title!.trim().toLowerCase()) : undefined;
   return byTitle ?? (unknown(wish.lang) ? undefined : byLang[0]);
 }
+
+// ---- 2.5.0 (his 2.4.0 tour, "PIP subtitles don't work") ----------------------------------------------------------------
+
+/** Whether an add-on subtitle can go along into picture in picture: a secure web address, or a plain one served on this
+ *  PC (Streaming's local streaming server, Aster's own local servers). 2.4.0 kept https only, so Stremio's add-on
+ *  subtitles, which come through the local server on a plain address, were dropped. Any other scheme stays out. */
+export function carriableSubtitle(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const address = new URL(url);
+    if (address.protocol === "https:") return true;
+    if (address.protocol !== "http:") return false;
+    const host = address.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+  } catch { return false; }
+}
+
+export type SubtitleTrackNode = { type?: string; lang?: string; title?: string; external?: boolean; "external-filename"?: string };
+
+/** The external subtitles to carry from Streaming's player, how many there were, and the schemes left out. */
+export function carrySubtitles(tracks: readonly SubtitleTrackNode[]): { kept: { url: string; lang?: string; title?: string }[]; total: number; dropped: string[] } {
+  const external = tracks.filter((track) => track.type === "sub" && track.external);
+  const kept = external.filter((track) => carriableSubtitle(track["external-filename"]))
+    .map((track) => ({ url: track["external-filename"]!, lang: track.lang, title: track.title }));
+  const dropped = [...new Set(external.filter((track) => !carriableSubtitle(track["external-filename"])).map((track) => {
+    try { return new URL(track["external-filename"] ?? "").protocol.replace(/:$/, ""); } catch { return "no address"; }
+  }))];
+  return { kept, total: external.length, dropped };
+}
+
+/** The first subtitle track in `lang` (Streaming's choice, else his language), when the exact track wasn't found. */
+export function firstSubtitleIn<T extends PipTrack>(tracks: readonly T[], lang: string | undefined, same: (a: string, b: string) => boolean): T | undefined {
+  if (!lang?.trim()) return undefined;
+  return tracks.find((track) => track.type === "sub" && !!track.lang && !unknown(track.lang) && same(track.lang.trim(), lang.trim()));
+}
+
+/** mpv's sub-scale for a picture-in-picture window `height` physical pixels tall on a screen `screen` physical pixels tall.
+ *  With sub-scale-by-window the text follows the window; this keeps it at least 2% of the screen's height (about 22 px at
+ *  1080p, 43 px at 4K) in a small corner window (mpv draws 55 at 720 lines). */
+export function subScaleFor(height: number, screen = 1080): number {
+  if (!(height > 0)) return 1;
+  const drawn = 55 * height / 720;
+  const floor = Math.max(1, screen) * .02;
+  return Math.round(Math.min(2.5, Math.max(1, floor / drawn)) * 100) / 100;
+}

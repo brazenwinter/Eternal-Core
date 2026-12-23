@@ -44,7 +44,7 @@
 /* ---- Capsules ---- */
 .core-store-cap {
   position: relative; flex: none; width: 18.75rem; height: 8.75rem; border-radius: .875rem; background: #131315;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-store-cap.is-focused { box-shadow: 0 0 0 3px #f4f4f1, 0 0 1.5rem rgb(244 244 241 / .35); z-index: 1; }
 .core-store-cap > .core-store-line { bottom: -.8125rem; }
@@ -55,7 +55,7 @@
 .core-store-more {
   position: relative; flex: none; width: 11.875rem; height: 8.75rem; box-sizing: border-box; padding: 0 1.5rem; border-radius: .875rem;
   background: #131315; display: flex; flex-direction: column; justify-content: center; gap: .625rem; font-size: 1.25rem; font-weight: 650;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 .core-store-more.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); background: #1b1b1e; z-index: 1; }
 .core-store-more-arrow { display: grid; }
@@ -75,7 +75,7 @@
 /* ---- Featured (1.4.0, T14Store): one wide artwork fading into a dark scrim on the left ---- */
 .core-store-deal {
   position: relative; height: 20rem; border-radius: 1.5rem; overflow: hidden; background: #0b0806;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-store-deal.is-focused { box-shadow: 0 0 0 3px #f4f4f1, 0 0 1.5rem rgb(244 244 241 / .35); }
 .core-store-deal-bg, .core-store-deal-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
@@ -111,7 +111,7 @@
 .core-store-genre {
   position: relative; height: 6rem; border-radius: 1rem; background: var(--ui-surface-1); border: 1px solid var(--ui-line);
   display: flex; align-items: center; padding: 0 1.5rem; font-size: 1.375rem; font-weight: 650;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 .core-store-genre.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); background: var(--ui-surface-2); }
 
@@ -134,18 +134,18 @@
 .core-store-sr {
   position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; height: 3.125rem; padding: 0 1rem;
   border-radius: .75rem; font-size: 1.1875rem; font-weight: 600;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 .core-store-sr.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); background: #1b1b1e; }
 .core-store-sr > .core-store-line { bottom: .375rem; }
 .core-store-check { display: grid; color: #f4f4f1; }
-.core-store-toggle { position: relative; width: 3.25rem; height: 1.875rem; border-radius: 999px; background: #2a2a2e; transition: background var(--ui-dur-fast) var(--ui-ease-out); }
+.core-store-toggle { position: relative; width: 3.25rem; height: 1.875rem; border-radius: 999px; background: #2a2a2e; transition: background var(--core-dur-1) var(--core-ease-out); }
 .core-store-toggle > span {
   position: absolute; top: .25rem; left: .25rem; width: 1.375rem; height: 1.375rem; border-radius: 50%; background: #fff;
-  transition: left var(--ui-dur-fast) var(--ui-ease-out);
+  transition: transform var(--core-dur-1) var(--core-ease-out);
 }
 .core-store-toggle.is-on { background: #E0314A; }
-.core-store-toggle.is-on > span { left: 1.625rem; }
+.core-store-toggle.is-on > span { transform: translateX(1.375rem); }
 
 /* ---- A store game's page: every price ---- */
 .core-store-card {
@@ -179,7 +179,7 @@
 .core-buy-option {
   position: relative; display: grid; grid-template-columns: 2.75rem 1fr auto; align-items: start; gap: 1.125rem;
   padding: 1.125rem 1.375rem; border-radius: 1rem; background: rgb(244 244 241 / .05);
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 .core-buy-option.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); background: #1b1b1e; }
 .core-buy-option.is-missing { opacity: .5; }
@@ -204,7 +204,7 @@
 .core-buy-button {
   position: relative; height: 3.75rem; padding: 0 1.75rem; border: 0; border-radius: 1rem; background: rgb(244 244 241 / .10);
   color: var(--ui-ink-1); font: inherit; font-size: 1.25rem; font-weight: 650;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-buy-button.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
 .core-buy-button > .core-store-line { bottom: .5rem; }
@@ -227,14 +227,14 @@
 .core-buy-go {
   position: relative; justify-self: start; margin-top: .875rem; height: 4.25rem; padding: 0 2rem; border: 0; border-radius: 1rem;
   background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.4375rem; font-weight: 700;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-buy-go.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
 .core-buy-go > .core-store-line { bottom: -.8125rem; }
 .core-buy-row {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem; min-height: 4.125rem;
   padding: .5rem 1.125rem; box-sizing: border-box; border-radius: .875rem; background: #131315;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 .core-buy-row.is-focused { background: #1b1b1e; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
 .core-buy-row > .core-store-line { left: 1.125rem; bottom: .3125rem; translate: none; }
@@ -252,6 +252,8 @@
 .core-buy-group > span + span { font-size: .875rem; font-weight: 600; color: var(--ui-ink-3); }
 .core-buy-group.is-quiet > span:first-child { color: var(--ui-ink-3); }
 .core-buy-also { padding: 0 .25rem; font-size: 1rem; font-weight: 600; color: var(--ui-ink-2); }
+/* Core 2.5.0: the prices' sources, small, at the sheet's foot (moved off the store page). */
+.core-buy-sources { padding: .25rem .25rem 0; font-size: .8125rem; color: var(--ui-ink-3); }
 
 /* ---- Exclusives (Core 2.1.0, T20Store): games Steam doesn't sell ---- */
 .core-excl-intro { margin: 0 0 .25rem; font-size: 1.125rem; font-weight: 600; color: var(--ui-ink-2); }
@@ -266,7 +268,7 @@
 
 .core-excl-free {
   position: relative; flex: none; width: 34.75rem; height: 14.5rem; border-radius: 1.125rem; overflow: hidden; background: #131315;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-excl-free.is-mystery { background: radial-gradient(40% 60% at 70% 40%, var(--ui-accent-glow), transparent 70%), linear-gradient(160deg, #1a1a22, #07070a); }
 .core-excl-free.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); z-index: 1; overflow: visible; }
@@ -286,7 +288,7 @@
 .core-excl-tile-wrap { flex: none; width: 18.75rem; }
 .core-excl-tile {
   position: relative; width: 18.75rem; height: 8.75rem; border-radius: .875rem; background: #131315;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
 .core-excl-tile.is-focused { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); z-index: 1; }
 .core-excl-tile-art, .core-excl-tile-art img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: .875rem; object-fit: cover; }

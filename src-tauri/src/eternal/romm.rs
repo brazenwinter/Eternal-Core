@@ -294,6 +294,72 @@ pub struct ServerGame {
     pub summary: Option<String>,
     /// The file is already in Core's RomM folder (Aster's scan lists it as a game of its own).
     pub downloaded: bool,
+    /// Core 2.4.0: the game's number in the database RomM matched it with ("igdb:1234", "moby:…", "ss:…"), so the
+    /// regions and revisions RomM keeps as separate files show as one tile (src/eternal/romm/versions.ts).
+    pub match_id: Option<String>,
+    /// Core 2.4.0: the file's regions ("USA", "Europe", "Japan"…), from RomM or the file name's tags.
+    pub regions: Vec<String>,
+    /// Core 2.4.0: the file's revision ("Rev 1", "v1.1"), from RomM or the file name's tags.
+    pub revision: Option<String>,
+}
+
+/// Core 2.4.0: the database number RomM matched the game with, first of IGDB, MobyGames, ScreenScraper, LaunchBox.
+fn match_id(rom: &Value) -> Option<String> {
+    ["igdb_id", "moby_id", "ss_id", "launchbox_id"].iter().find_map(|key| {
+        let value = rom.get(*key)?;
+        let number = value.as_u64().or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))?;
+        (number > 0).then(|| format!("{}:{number}", key.trim_end_matches("_id")))
+    })
+}
+
+/// The bracketed tags of a file name: "Pokemon - Black (USA, Europe) (Rev 1).nds" → ["USA, Europe", "Rev 1"].
+fn name_tags(name: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    for ch in name.chars() {
+        match ch {
+            '(' | '[' => { if depth == 0 { current.clear(); } else { current.push(ch); } depth += 1; }
+            ')' | ']' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 { if !current.trim().is_empty() { tags.push(current.trim().to_string()); } } else { current.push(ch); }
+            }
+            _ if depth > 0 => current.push(ch),
+            _ => {}
+        }
+    }
+    tags
+}
+
+const REGION_WORDS: [&str; 24] = ["USA", "US", "America", "Canada", "World", "Europe", "EU", "UK", "Germany", "France", "Spain", "Italy",
+    "Netherlands", "Sweden", "Australia", "Japan", "JP", "Korea", "China", "Taiwan", "Asia", "Brazil", "Scandinavia", "Hong Kong"];
+
+/// Regions from RomM's `regions`, else from the file name's tags (No-Intro's "(USA, Europe)", "(U)", "(J)", "(E)").
+fn regions_of(rom: &Value, file_name: &str) -> Vec<String> {
+    let listed: Vec<String> = rom.get("regions").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(Value::as_str).map(str::trim).filter(|text| !text.is_empty() && text.len() < 40).map(str::to_string).collect();
+    if !listed.is_empty() { return listed; }
+    let short = |tag: &str| match tag { "U" | "UE" => Some("USA"), "E" => Some("Europe"), "J" | "JP" => Some("Japan"), "W" => Some("World"), _ => None };
+    for tag in name_tags(file_name) {
+        let parts: Vec<&str> = tag.split(',').map(str::trim).collect();
+        if parts.iter().all(|part| REGION_WORDS.iter().any(|word| word.eq_ignore_ascii_case(part))) {
+            return parts.iter().map(|part| part.to_string()).collect();
+        }
+        if let Some(region) = short(&tag) { return vec![region.to_string()]; }
+    }
+    Vec::new()
+}
+
+/// The revision from RomM's `revision`, else "(Rev 1)", "(Rev A)" or "(v1.1)" in the file name.
+fn revision_of(rom: &Value, file_name: &str) -> Option<String> {
+    if let Some(revision) = rom.get("revision").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty() && text.len() < 24) {
+        return Some(revision.to_string());
+    }
+    name_tags(file_name).into_iter().find(|tag| {
+        let lower = tag.to_ascii_lowercase();
+        (lower.starts_with("rev ") && tag.len() <= 10)
+            || (lower.starts_with('v') && tag.len() <= 8 && tag[1..].chars().all(|ch| ch.is_ascii_digit() || ch == '.') && tag.len() > 1)
+    })
 }
 
 #[derive(Serialize, Clone)]
@@ -358,6 +424,7 @@ fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option
     let name = ["name", "fs_name_no_tags"].iter().filter_map(|key| rom.get(*key).and_then(Value::as_str))
         .map(str::trim).find(|name| !name.is_empty()).map(str::to_string).unwrap_or_else(|| file_name.clone());
     let name = clean_title(&name);
+    let (regions, revision) = (regions_of(rom, &file_name), revision_of(rom, &file_name));
     Some(ServerGame {
         id, platform_id: platform, console: console.to_string(), name, file_name, size,
         covers: cover_urls(rom),
@@ -365,6 +432,9 @@ fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option
         year: rom.get("first_release_date").and_then(release_year),
         summary: rom.get("summary").and_then(Value::as_str).map(|text| text.chars().take(1200).collect()),
         downloaded: present.is_some() && (size.is_none() || present == size),
+        match_id: match_id(rom),
+        regions,
+        revision,
     })
 }
 
@@ -397,6 +467,22 @@ pub async fn games(address: &str, refresh: bool) -> Result<Vec<ServerGame>, Stri
         *listing = Some(Listing { address: base, at: std::time::Instant::now(), games: all.clone() });
     }
     Ok(all)
+}
+
+/// Why a game can't install yet, in the log's words (Core 2.4.0).
+pub(crate) fn missing_reason(missing: &Missing) -> String {
+    let named = missing.name.clone().unwrap_or_else(|| missing.emulator.clone());
+    match missing.kind {
+        "format" => format!("{named} doesn't open this kind of file"),
+        "folder" => format!("{named} has no game folder Core reads"),
+        _ => format!("no {} emulator set up yet", short_console(&missing.console)),
+    }
+}
+
+/// "Nintendo DS" → "DS", "Sony PlayStation 2" → "PlayStation 2": the console as people say it.
+pub(crate) fn short_console(name: &str) -> &str {
+    ["Nintendo ", "Sony ", "Sega ", "Microsoft ", "SNK ", "NEC ", "Atari "].iter()
+        .find_map(|maker| name.strip_prefix(maker)).filter(|rest| !rest.is_empty()).unwrap_or(name)
 }
 
 pub fn installs() -> Vec<Install> { INSTALLS.lock().map(|list| list.clone()).unwrap_or_default() }
@@ -438,8 +524,8 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
     let target = match place(&settings_of(&app)?, &game.console, &game.file_name) {
         Ok(folder) => folder,
         Err(missing) => {
-            log(&format!("install {id}: not started, {} isn't ready (.{} {})",
-                if missing.emulator.is_empty() { "the emulator" } else { missing.emulator.as_str() }, missing.extension, missing.kind));
+            // Core 2.4.0: "retroarch isn't ready" read as if RetroArch were broken; it only meant no emulator is set up.
+            log(&format!("install {id}: not started, {} (.{})", missing_reason(&missing), missing.extension));
             return Ok(Some(missing));
         }
     };
@@ -548,6 +634,32 @@ pub fn clear_finished() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versions_carry_their_database_number_region_and_revision() {
+        use serde_json::json;
+        let rom = json!({"igdb_id": 1234, "moby_id": 9});
+        assert_eq!(super::match_id(&rom).as_deref(), Some("igdb:1234"));
+        assert_eq!(super::match_id(&json!({"igdb_id": null, "ss_id": "77"})).as_deref(), Some("ss:77"));
+        assert_eq!(super::match_id(&json!({})), None);
+        assert_eq!(super::regions_of(&json!({}), "Pokemon - Black Version (USA, Europe) (Rev 1).nds"), vec!["USA", "Europe"]);
+        assert_eq!(super::regions_of(&json!({}), "Super Mario 64 (J).z64"), vec!["Japan"]);
+        assert_eq!(super::regions_of(&json!({"regions": ["Japan"]}), "Game (USA).iso"), vec!["Japan"]);
+        assert!(super::regions_of(&json!({}), "Game (Disc 1).iso").is_empty());
+        assert_eq!(super::revision_of(&json!({}), "Game (USA) (Rev 2).iso").as_deref(), Some("Rev 2"));
+        assert_eq!(super::revision_of(&json!({}), "Game (Europe) (v1.1).zip").as_deref(), Some("v1.1"));
+        assert_eq!(super::revision_of(&json!({}), "Game (USA).zip"), None);
+    }
+
+    #[test]
+    fn a_console_with_no_emulator_says_so_not_that_retroarch_isnt_ready() {
+        let missing = super::Missing { kind: "emulator", emulator: "retroarch".into(), name: None, extension: "zip".into(), console: "Nintendo DS".into() };
+        assert_eq!(super::missing_reason(&missing), "no DS emulator set up yet");
+        assert_eq!(super::short_console("Sony PlayStation 2"), "PlayStation 2");
+        assert_eq!(super::short_console("Arcade"), "Arcade");
+        let format = super::Missing { kind: "format", emulator: "cemu".into(), name: Some("Cemu".into()), extension: "zip".into(), console: "Nintendo Wii U".into() };
+        assert_eq!(super::missing_reason(&format), "Cemu doesn't open this kind of file");
+    }
+
     #[test]
     fn rom_names_stay_in_their_folder() {
         assert!(super::safe_name("Super Metroid (USA).sfc").is_some());

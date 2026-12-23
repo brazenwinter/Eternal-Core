@@ -8,34 +8,37 @@
 // Each way opens the seller's own page, where Vonn pays (src-tauri/src/eternal/buy.rs). After a shop's window
 // closes, Core offers "Activate key ····-XXXX?" from the clipboard and opens Steam's own page with the key filled
 // in. Mounted once by CoreViews.
+// Core 2.5.0 (the 2.4.0 tour, board T24StoreGame): Steam's row opens Steam's page in Core's own store window (never Big
+// Picture) and says what really happens: "Pay on Steam's page. Core adds it and starts the download." A free game reads
+// Get and opens the same window at Steam's Add to library. The "Also on" line is gone (the page's stat row has the
+// prices); the sources line moved here, small, at the sheet's foot. The Activate prompt adds "Type the key", for a key
+// that was never copied (a pad on a TV rarely copies anything). A DLC or a bundle is bought the same way (useBuy's extra).
 import { useEffect, useState } from "react";
+import { TextPrompt } from "../../components/TextPrompt";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
 import { Glyph } from "../../components/Glyph";
 import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
-import { TextPrompt } from "../../components/TextPrompt";
-import { errorText, t } from "../../i18n";
+import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { toast } from "../../store";
-import { saveCoreSecret, useCoreSecrets, type CoreSecret } from "../coreApi";
 import {
-  activateOnSteam, buyAtShop, buyOnSteam, capsuleArt, currencySign, isFree, loadPrices, officialOffers, priceAmount, shownName, useBuy, useStorePrices,
+  activateOnSteam, buyAtShop, buyOnSteam, capsuleArt, currencySign, isFree, officialOffers, priceAmount, shownName, sourcesLine, useBuy, useStorePrices,
   wasOf, watchBuyReturns, type Offer,
 } from "./data";
+import { STEAM_GET_LINE, STEAM_SHEET_LINE } from "./storeRules";
 import { watchFreeGameReminders } from "./Exclusives";
 import "./storefront.css";
 
-type KeyRow = { id: CoreSecret; name: string; sub: string };
-type MoreRow = { kind: "offer"; offer: Offer } | { kind: "keys"; offer: Offer | null } | { kind: "key"; key: KeyRow };
+// 2.4.0 (2.3.0 tour, his Q4 and his 21 Dec "no contact" call): no key is asked for here any more; Compare key sites opens
+// gg.deals' own page for the game. A gg.deals key already stored still shows its lowest key price on that row.
+type MoreRow = { kind: "offer"; offer: Offer } | { kind: "keys"; offer: Offer | null };
 
 function FocusLine() {
   return <span className="core-store-line" aria-hidden="true" />;
 }
 
-const KEY_ICON = <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-  <circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M17 6l3 3M14.5 8.5l2 2" /></svg>;
-const CHEVRON = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;
 const OUT = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>;
 
 export function CoreBuy({ active }: { active: boolean }) {
@@ -68,15 +71,17 @@ function BuySheet({ active }: { active: boolean }) {
   const appid = game.steamAppId!;
   const prices = useStorePrices((s) => s.prices[appid]);
   const loading = useStorePrices((s) => !!s.loading[appid]);
-  const secrets = useCoreSecrets((s) => s.set);
-  const gg = secrets.includes("ggdeals-key"); // 2.3.0: no IsThereAnyDeal key is asked for
-  const [prompt, setPrompt] = useState<KeyRow | null>(null);
   const [more, setMore] = useState(false);
   const [mainAt, setMainAt] = useState(0);
   const [moreAt, setMoreAt] = useState(0);
 
-  const steamFallback: Offer | null = game.price && !isFree(game) ? { shop: "Steam", price: game.price, amount: priceAmount(game.price), was: wasOf(game), cut: game.discount ?? 0, source: "steam" } : null;
-  const offers = officialOffers(prices, steamFallback);
+  const free = isFree(game);
+  const steamFallback: Offer | null = free ? { shop: "Steam", price: "Free", amount: 0, source: "steam" }
+    : game.price ? { shop: "Steam", price: game.price, amount: priceAmount(game.price), was: wasOf(game), cut: game.discount ?? 0, source: "steam" } : null;
+  // A free game (Core 2.5.0): only Steam's Add to library, never "no store has a price".
+  // A bundle (2.5.0, the DLC page's "All DLC"): the shops' prices are the game's, so only Steam's own page sells it.
+  const bundle = useBuy((s) => !!s.extra.package);
+  const offers = free ? [steamFallback!] : bundle ? (steamFallback ? [steamFallback] : []) : officialOffers(prices, steamFallback);
   const steam = offers.find((offer) => offer.source === "steam") ?? null;
   const main = offers[0] ?? null;
   const reading = loading && !prices;
@@ -85,17 +90,17 @@ function BuySheet({ active }: { active: boolean }) {
     ...offers.slice(1).filter((offer) => offer.source !== "steam").map((offer): MoreRow => ({ kind: "offer", offer })),
     ...offers.slice(1).filter((offer) => offer.source === "steam").map((offer): MoreRow => ({ kind: "offer", offer })),
     { kind: "keys", offer: prices?.keys ?? null },
-    ...(!gg ? [{ kind: "key" as const, key: { id: "ggdeals-key" as const, name: t("Add gg.deals key"), sub: t("Shows the lowest key-site price on Compare key sites. A free key from gg.deals.") } }] : []),
   ];
   const others = offers.length - (offers.length ? 1 : 0) + 1; // the other official ways, and Compare key sites
   const official = moreRows.filter((row) => row.kind === "offer" && row.offer.source !== "steam");
   const steamRow = moreRows.find((row) => row.kind === "offer" && row.offer.source === "steam");
-  const mainRows = main ? 2 : 1; // the Buy button (when there's a price), then More ways to buy
+  const mainRows = main ? (free ? 1 : 2) : 1; // the Buy button (when there's a price), then More ways to buy (never for a free game)
   const mainFocus = Math.min(mainAt, mainRows - 1);
-  const onMore = mainFocus === mainRows - 1 && !(main && mainFocus === 0);
+  const onMore = !free && mainFocus === mainRows - 1 && !(main && mainFocus === 0);
   const moreFocus = Math.min(moreAt, moreRows.length - 1);
 
-  const close = () => useBuy.setState({ game: null });
+  const close = () => useBuy.setState({ game: null, extra: {} });
+  const sources = free || bundle ? null : sourcesLine(prices);
   const buy = (offer: Offer) => {
     if (offer.source === "steam") void buyOnSteam(game);
     else void buyAtShop(game, "store", offer.shop);
@@ -103,19 +108,8 @@ function BuySheet({ active }: { active: boolean }) {
   const chooseMore = (n: number) => {
     const row = moreRows[n];
     if (!row) return;
-    if (row.kind === "key") return setPrompt(row.key);
     if (row.kind === "keys") return void buyAtShop(game, "keys");
     buy(row.offer);
-  };
-  const saveKey = async (row: KeyRow, value: string | null) => {
-    setPrompt(null);
-    if (!value?.trim()) return;
-    try {
-      await saveCoreSecret(row.id, value.trim());
-      void loadPrices(game, true);
-    } catch (error) {
-      toast(errorText(error), "warn");
-    }
   };
   useInput((action) => {
     if (more) {
@@ -129,47 +123,32 @@ function BuySheet({ active }: { active: boolean }) {
     }
     switch (action) {
       case "b": return close();
-      case "y": return setMore(true);
+      case "y": return free ? "edge" : setMore(true);
       case "a": return main && mainFocus === 0 ? buy(main) : setMore(true);
       case "up": return mainFocus > 0 ? setMainAt(mainFocus - 1) : "edge";
       case "down": return mainFocus < mainRows - 1 ? setMainAt(mainFocus + 1) : "edge";
       default: return action === "left" || action === "right" ? "edge" : undefined;
     }
-  }, Layer.modal, active && !prompt);
-  const focusedMore = moreRows[moreFocus];
+  }, Layer.modal, active);
   const hints: Hint[] = more
-    ? [["a", focusedMore?.kind === "key" ? "Add key" : "Choose"], ["b", "Back"]]
+    ? [["a", "Choose"], ["b", "Back"]]
+    : free ? [["a", "Get"], ["b", "Back"]]
     : main ? [["a", mainFocus === 0 ? "Buy" : "More ways"], ["y", "More ways"], ["b", "Back"]] : [["y", "More ways"], ["b", "Back"]];
-  useHints(hints, Layer.modal, active && !prompt);
-
-  if (prompt) {
-    const title = prompt.id === "ggdeals-key" ? t("gg.deals API key") : t("IsThereAnyDeal API key");
-    return <TextPrompt title={title} hint={t("It's kept in Windows' Credential Manager. Core never shows it again.")} initial="" masked
-      onDone={(value) => void saveKey(prompt, value)} />;
-  }
+  useHints(hints, Layer.modal, active);
 
   const name = shownName(game.name);
   const head = <div className="core-buy-top">
     <Img srcs={capsuleArt(game)} className="core-buy-art" fallback={<span className="core-buy-art" />} />
     <div className="core-buy-titles">
-      <h2>{t("Buy {game}", { game: name })}</h2>
-      <div className="core-buy-quiet">{more ? t("More ways to buy") : main ? t("Cheapest right now") : reading ? t("Reading prices…") : t("No store has a price for it right now")}</div>
+      <h2>{free ? t("Get {game}", { game: name }) : t("Buy {game}", { game: name })}</h2>
+      <div className="core-buy-quiet">{more ? t("More ways to buy") : free ? t("Free on Steam") : main ? t("Cheapest right now") : reading ? t("Reading prices…") : t("No store has a price for it right now")}</div>
     </div>
   </div>;
 
   if (more) {
-    const also = prices?.elsewhere.length ? t("Also on {stores}", { stores: prices.elsewhere.map((entry) => `${entry.shop} ${entry.price}`).join(", ") }) : null;
     const row = (entry: MoreRow, n: number) => {
       const focused = n === moreFocus;
       const pick = () => (focused ? chooseMore(n) : setMoreAt(n));
-      if (entry.kind === "key") {
-        return <div key={entry.key.id} className={`core-buy-row is-key${focused ? " is-focused" : ""}`} role="button" onClick={pick}>
-          <span className="core-buy-key-icon">{KEY_ICON}</span>
-          <div className="core-buy-row-text"><div className="core-buy-row-name">{entry.key.name}</div><div className="core-buy-row-sub">{entry.key.sub}</div></div>
-          <span className="core-buy-row-side">{t("Add")}{CHEVRON}</span>
-          {focused && <FocusLine />}
-        </div>;
-      }
       if (entry.kind === "keys") {
         return <div key="keys" className={`core-buy-row${focused ? " is-focused" : ""}`} role="link" onClick={pick}>
           <div className="core-buy-row-text">
@@ -184,7 +163,7 @@ function BuySheet({ active }: { active: boolean }) {
         </div>;
       }
       const offer = entry.offer;
-      const sub = offer.source === "steam" ? t("The store page, in Steam") : offer.source === "cheapshark" && steam && currencySign(steam.price) !== "$"
+      const sub = offer.source === "steam" ? t("Opens Steam's page in Core") : offer.source === "cheapshark" && steam && currencySign(steam.price) !== "$"
         ? t("Steam key · official · US dollars") : t("Steam key · official");
       return <div key={offer.shop} className={`core-buy-row${focused ? " is-focused" : ""}`} role="button" onClick={pick}>
         <div className="core-buy-row-text"><div className="core-buy-row-name">{offer.shop}</div><div className="core-buy-row-sub">{sub}</div></div>
@@ -193,19 +172,16 @@ function BuySheet({ active }: { active: boolean }) {
       </div>;
     };
     const indexOf = (entry: MoreRow) => moreRows.indexOf(entry);
-    const keyRows = moreRows.filter((entry) => entry.kind === "key");
     return createPortal(<>
       <div className="core-buy-dim" aria-hidden="true" onClick={close} />
       <div className="core-buy is-sheet" role="dialog" aria-modal="true" aria-label={t("More ways to buy")}>
         {head}
         {official.length > 0 && <div className="core-buy-group"><span>{t("Official stores")}</span><span>{t("Steam keys")}</span></div>}
         {official.map((entry) => row(entry, indexOf(entry)))}
-        {steamRow && <><div className="core-buy-group"><span>Steam</span><span>{t("the store page, in Steam")}</span></div>{row(steamRow, indexOf(steamRow))}</>}
+        {steamRow && <><div className="core-buy-group"><span>Steam</span><span>{t("Steam's page, in Core")}</span></div>{row(steamRow, indexOf(steamRow))}</>}
         <div className="core-buy-group"><span>{t("Key sites")}</span><span>{t("compared on gg.deals")}</span></div>
         {moreRows.filter((entry) => entry.kind === "keys").map((entry) => row(entry, indexOf(entry)))}
-        {also && <div className="core-buy-also">{also}</div>}
-        {keyRows.length > 0 && <div className="core-buy-group is-quiet"><span>{t("Price keys")}</span></div>}
-        {keyRows.map((entry) => row(entry, indexOf(entry)))}
+        {sources && <div className="core-buy-sources">{sources}</div>}
       </div>
     </>, document.body);
   }
@@ -221,21 +197,22 @@ function BuySheet({ active }: { active: boolean }) {
           <span className="core-buy-best-price">{main.was && <span className="core-buy-was">{main.was}</span>}{main.price}</span>
         </div>
         <div className="core-buy-best-line is-sub">
-          <span>{main.source === "steam" ? t("Steam's own checkout") : t("Steam key · official store")}</span>
+          <span>{main.source === "steam" ? t("Opens Steam's page in Core") : t("Steam key · official store")}</span>
           {less && <span className="core-buy-quiet">{less}</span>}
         </div>
-        <div className="core-buy-quiet">{main.source === "steam" ? t("When you finish or back out, you land back in Core.") : t("Then Core helps you add the key to Steam.")}</div>
+        <div className="core-buy-quiet">{main.source === "steam" ? t(free ? STEAM_GET_LINE : STEAM_SHEET_LINE) : t("Then Core helps you add the key to Steam.")}</div>
         <button type="button" className={`core-buy-go${mainFocus === 0 ? " is-focused" : ""}`} onClick={() => (mainFocus === 0 ? buy(main) : setMainAt(0))}>
-          {main.source === "steam" ? t("Buy on Steam") : t("Buy at {shop}", { shop: main.shop })}
+          {main.source === "steam" ? (free ? t("Get on Steam") : t("Buy on Steam")) : t("Buy at {shop}", { shop: main.shop })}
           {mainFocus === 0 && <FocusLine />}
         </button>
       </div>}
-      <div className={`core-buy-row is-more${onMore ? " is-focused" : ""}`} role="button"
+{!free &&       <div className={`core-buy-row is-more${onMore ? " is-focused" : ""}`} role="button"
         onClick={() => (mainFocus === mainRows - 1 ? setMore(true) : setMainAt(mainRows - 1))}>
         <div className="core-buy-row-name">{t("More ways to buy")}</div>
         <span className="core-buy-row-side core-buy-quiet">{others}{" · "}<Glyph b="y" size={0.85} /></span>
         {onMore && <FocusLine />}
-      </div>
+      </div>}
+      {sources && <div className="core-buy-sources">{sources}</div>}
     </div>
   </>, document.body);
 }
@@ -257,17 +234,36 @@ function ActivatePrompt({ active }: { active: boolean }) {
     return () => { live = false; };
   }, []);
   const masked = key ? `····-${key.replace(/-/g, "").slice(-4)}` : null;
+  // Core 2.5.0: a key typed with Core's keyboard, for one that was never copied. Held only while the prompt is up.
+  const [typing, setTyping] = useState(false);
   const close = () => { setKey(null); useBuy.setState({ activate: null }); };
-  const activate = () => { const value = key; setKey(null); void activateOnSteam(game, value); };
+  const activate = (value: string | null = key) => { setKey(null); void activateOnSteam(game, value); };
+  const typed = (value: string | null) => {
+    setTyping(false);
+    const plain = (value ?? "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    // Typed without its dashes: put them back every five.
+    const shaped = /^[A-Z0-9]{15}([A-Z0-9]{10})?$/.test(plain) ? plain.match(/.{5}/g)!.join("-") : plain;
+    const found = value ? KEY_SHAPE.exec(shaped)?.[1] ?? null : null;
+    if (value && !found) { toast(t("That doesn't look like a Steam key."), "warn"); return; }
+    if (found) activate(found);
+  };
+  // The buttons, left to right: Activate (or Open Activate a product), Type the key, Not now.
+  const buttons = [
+    { id: "activate", label: masked ? t("Activate") : t("Open Activate a product"), run: () => activate() },
+    { id: "type", label: t("Type the key"), run: () => setTyping(true) },
+    { id: "close", label: t("Not now"), run: close },
+  ];
+  const focus = Math.min(at, buttons.length - 1);
   useInput((action) => {
     switch (action) {
       case "b": return close();
-      case "a": return at === 0 ? activate() : close();
-      case "left": case "right": return setAt(action === "left" ? 0 : 1);
+      case "a": return buttons[focus].run();
+      case "left": return focus > 0 ? setAt(focus - 1) : "edge";
+      case "right": return focus < buttons.length - 1 ? setAt(focus + 1) : "edge";
       default: return action === "up" || action === "down" ? "edge" : undefined;
     }
-  }, Layer.modal, active);
-  useHints([["a", "Select"], ["b", "Not now"]], Layer.modal, active);
+  }, Layer.modal, active && !typing);
+  useHints([["a", "Select"], ["b", "Not now"]], Layer.modal, active && !typing);
   return createPortal(<>
     <div className="core-buy-dim" aria-hidden="true" onClick={close} />
     <div className="core-buy is-small" role="dialog" aria-modal="true" aria-label={t("Activate a product")}>
@@ -277,15 +273,15 @@ function ActivatePrompt({ active }: { active: boolean }) {
       </div>
       <p className="core-buy-sub">{masked
         ? t("Steam's Activate a product opens with the key filled in. Tick Steam's agreement and press Continue; the game joins your library.")
-        : t("Steam's Activate a product adds a key you bought to your library. Copy the key, or type it there.")}</p>
+        : t("Type the key here, or open Steam's Activate a product and enter it there.")}</p>
       <div className="core-buy-buttons">
-        <button type="button" className={`core-buy-button${at === 0 ? " is-focused" : ""}`} onClick={activate}>
-          {masked ? t("Activate") : t("Open Activate a product")}{at === 0 && <FocusLine />}
-        </button>
-        <button type="button" className={`core-buy-button${at === 1 ? " is-focused" : ""}`} onClick={close}>
-          {t("Not now")}{at === 1 && <FocusLine />}
-        </button>
+        {buttons.map((button, n) => <button key={button.id} type="button" className={`core-buy-button${n === focus ? " is-focused" : ""}`}
+          onClick={() => (n === focus ? button.run() : setAt(n))}>
+          {button.label}{n === focus && <FocusLine />}
+        </button>)}
       </div>
     </div>
+    {typing && <TextPrompt title={t("Steam key")} hint={t("Five groups of letters and numbers, like AAAAA-BBBBB-CCCCC")} initial=""
+      maxLength={40} inputPriority={Layer.modal + 5} onDone={typed} />}
   </>, document.body);
 }

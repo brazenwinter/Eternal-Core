@@ -15,6 +15,7 @@ import { core } from "../coreApi";
 import { forge, sizeText } from "../forge/api"; // Core 2.0.0: Forge's storage row
 import { refreshRommPlatforms, rommReady, useRomm } from "../romm";
 import { eternalSettings, setEternal } from "../settings";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type HealthState = "ok" | "warn" | "bad" | "unknown";
 export type HealthGroup = "display" | "signin" | "controllers" | "pc" | "apps";
@@ -113,7 +114,7 @@ function systemRows(health: SystemHealth | null, shell: boolean | null): HealthR
     : health.steamSignedIn ? { id: "steam-signin", group: "signin", state: "ok", title: t("Steam signed in"), detail: t("Running and signed in") }
     : { id: "steam-signin", group: "signin", state: "bad", title: t("Steam signed in"), detail: t("Steam runs, but nobody is signed in") });
   if (shell !== null) rows.push(shell ? { id: "shell", group: "signin", state: "ok", title: t("Core starts at sign-in"), detail: t("Core is the Gaming Mode shell") }
-    : { id: "shell", group: "signin", state: "warn", title: t("Core starts at sign-in"), detail: t("Windows opens the desktop first: Settings › Gaming Mode") });
+    : { id: "shell", group: "signin", state: "warn", title: t("Core starts at sign-in"), detail: t("Windows opens the desktop first: Settings › System") });
   // Controllers
   const armed = health.wakeArmed;
   rows.push(armed === null ? { id: "wake", group: "controllers", state: "unknown", title: t("Wake the PC from a controller"), detail: t("Windows didn't say") }
@@ -299,7 +300,7 @@ function noticeProblems(rows: HealthRow[]) {
 /** Started once: a check a minute and a half after Core starts, every six hours, and after the PC wakes. */
 export function watchHealth() {
   if (!isTauri) return;
-  const run = () => void checkHealth().then(noticeProblems).catch(() => {});
+  const run = () => void checkHealth().then(noticeProblems).catch(quiet("health", "the health check didn't run"));
   window.setTimeout(run, 90_000);
   window.setInterval(run, 6 * 3600_000);
   let hiddenAt = 0;

@@ -1,0 +1,157 @@
+/* Core 2.5.0, the Jarvis hub (JarvisTab.tsx, board T24Jarvis). Sizes at 1080p in rem (1rem = 16 px there; his TV's 1280 × 720
+   CSS px keeps the same proportions). Aster's language on Core's black and stars: charcoal cards (#131315, #1b1b1e) with no
+   outlines, smoked-glass pills, focus in the accent with the short white line. Jarvis's cyan only on what is his (the bubble's
+   hairline). No :has(). */
+.core-hub { position: absolute; inset: 0; color: var(--core-ink, #f4f4f1); }
+
+/* The top: his mark, his line, who answers. */
+.core-hub-head {
+  position: absolute; left: var(--pad-x); right: var(--pad-x); top: 7rem; height: 4.5rem;
+  display: flex; align-items: center; gap: 1.25rem; min-width: 0;
+}
+.core-hub-mark { flex: none; width: 4.25rem; height: 4.25rem; }
+.core-hub-say { display: flex; flex-direction: column; gap: .4rem; min-width: 0; flex: 1; }
+.core-hub-bubble {
+  align-self: flex-start; max-width: 100%; margin: 0; padding: .7rem 1.2rem; border-radius: 1rem; background: #1b1b1e;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 32%, transparent);
+  font-size: max(13px, 1.25rem); font-weight: 580; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transform-origin: 0 50%;
+}
+.core-hub-holdy { display: inline-flex; align-items: center; gap: .5rem; font-size: max(10px, .8rem); font-weight: 600; color: rgb(244 244 241 / .5); }
+.core-hub-holdy kbd, .core-hub-key {
+  display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.35rem; padding: 0 .4rem; border-radius: .4rem; box-sizing: border-box;
+  border: 1px solid rgb(244 244 241 / .22); font: 700 max(9px, .72rem)/1 inherit; color: rgb(244 244 241 / .8);
+}
+.core-hub-pill { flex: none; height: 2rem; padding: 0 .9rem; font-size: max(10px, .875rem); box-sizing: border-box; }
+.core-hub-pill > i { background: #8a9099; }
+.core-hub-pill.is-home > i { background: #6EE7B7; box-shadow: none; }
+
+/* L1 Today Home Play Talk R1 */
+.core-hub-sections { position: absolute; left: var(--pad-x); top: 12.6rem; display: flex; align-items: center; gap: .35rem; }
+.core-hub-section { height: 2.875rem; padding: 0 1.1rem; font-size: max(13px, 1.25rem); font-weight: 620; }
+.core-hub-key { margin: 0 .35rem; }
+
+.core-hub-body { position: absolute; left: 0; right: 0; top: 16.5rem; bottom: 0; }
+.core-hub-play-wrap { position: absolute; inset: 0; }
+.core-hub-play-wrap[hidden] { display: none; }
+
+/* Shared pieces */
+.core-hub-cap {
+  display: flex; align-items: center; gap: .5rem; margin: 0; font-size: max(9px, .75rem); font-weight: 750; letter-spacing: .07em;
+  text-transform: uppercase; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden;
+}
+.core-hub-cap .core-hub-icon { width: 1rem; height: 1rem; }
+.core-hub-rowcap { margin: 1.6rem 0 .75rem; font-size: max(9px, .8125rem); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .56); }
+.core-hub-note { margin: 1.25rem 0 0; font-size: max(10px, .9rem); color: rgb(244 244 241 / .5); }
+.core-hub-card { position: relative; border-radius: 1.25rem; background: #131315; box-sizing: border-box; color: inherit; text-align: left; }
+:is(.core-hub-value, .core-hub-pick, .core-hub-tile, .core-hub-btn, .core-hub-talkrow, .core-hub-way).is-focused {
+  box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.4rem color-mix(in srgb, var(--ui-accent, #E0314A) 30%, transparent); background: #1f1f23;
+}
+:is(.core-hub-value, .core-hub-pick, .core-hub-tile, .core-hub-btn, .core-hub-talkrow, .core-hub-way).is-focused::after {
+  content: ""; position: absolute; left: 50%; bottom: .3rem; width: 1.75rem; height: 2px; translate: -50% 0; border-radius: 999px; background: #fff;
+}
+.core-hub-btn {
+  position: relative; display: inline-flex; align-items: center; gap: .6rem; height: 3rem; padding: 0 1.25rem; border-radius: .9rem;
+  background: rgb(244 244 241 / .1); color: inherit; font-size: max(12px, 1.0625rem); font-weight: 650;
+}
+
+/* Core 3.0.0 (2.5.0 tour L7: "every tab but play only takes up half the screen", board Tour25Jarvis): Today, Home and Talk fill
+   the page like Play, from under the section bar to 48 px above the bottom, at full width. Panels are hairline outlines on
+   black, not grey boxes; focus is the accent ring with the short white line. */
+.core-hub-today, .core-hub-home, .core-hub-talk { position: absolute; left: var(--pad-x); right: var(--pad-x); top: 0; bottom: 3rem; overflow: hidden; }
+/* The focus ring and its glow on the outer tiles reach past the page's edges: clip, but leave them room. */
+.core-hub-today, .core-hub-home, .core-hub-talk { overflow: clip; overflow-clip-margin: 1.5rem; }
+.core-hub-card { background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+:is(.core-hub-value, .core-hub-pick, .core-hub-tile:not(.is-compact), .core-hub-talkrow, .core-hub-way).is-focused { background-color: transparent; }
+
+/* Today: briefing 45% and the cards 55%, growing into the space; then the picks. */
+.core-hub-today { display: flex; flex-direction: column; }
+.core-hub-brief-row { flex: 1 1 auto; min-height: 18rem; display: grid; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr); gap: 1.5rem; }
+.core-hub-brief-row.is-none { grid-template-columns: minmax(0, 1fr); }
+.core-hub-briefing { padding: 1.4rem 1.6rem; overflow: hidden; }
+.core-hub-briefing > .core-hub-cap, .core-hub-value > .core-hub-cap { font-size: max(10px, .875rem); }
+.core-hub-briefing ul { margin: 1.375rem 0 0; padding: 0; list-style: none; display: grid; gap: 1.375rem; }
+.core-hub-briefing li { display: grid; grid-template-columns: 1.875rem minmax(0, 1fr); gap: 1rem; align-items: start;
+  font-size: max(13px, 1.375rem); font-weight: 600; line-height: 1.35; color: #f4f4f1; }
+.core-hub-briefing li > .core-hub-icon { width: 1.5rem; height: 1.5rem; margin-top: .125rem; color: #9be9f2; }
+.core-hub-brief-row.is-none .core-hub-briefing ul { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 3rem; }
+.core-hub-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1.5rem; min-height: 0; }
+.core-hub-cards.is-one { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.core-hub-cards.is-two { grid-template-columns: minmax(0, 1fr); }
+.core-hub-cards.is-three > :nth-child(3) { grid-column: 1 / -1; }
+.core-hub-value { display: flex; flex-direction: column; justify-content: center; gap: 1rem; padding: 1.4rem 1.5rem; min-width: 0; min-height: 0; }
+.core-hub-value strong { font-size: max(20px, 3.25rem); font-weight: 420; letter-spacing: -.02em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-value small { font-size: max(11px, 1.125rem); line-height: 1.35; color: rgb(244 244 241 / .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-today > .core-hub-rowcap { flex: none; margin: 1.875rem 0 1.125rem; font-size: max(13px, 1.5rem); font-weight: 700; letter-spacing: 0; text-transform: none; color: #f4f4f1; }
+.core-hub-picks { flex: 0 1 15.5rem; min-height: 9rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.5rem; }
+.core-hub-pick { position: relative; display: block; height: 100%; padding: 0; border-radius: 1rem; overflow: hidden; background: none; color: inherit; text-align: left; min-width: 0; }
+.core-hub-art { position: absolute; inset: 0; display: block; background: linear-gradient(155deg, rgb(244 244 241 / .08), transparent 85%); }
+.core-hub-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-hub-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 40%, rgb(0 0 0 / .85)); }
+.core-hub-pick-text { position: absolute; left: 1.125rem; right: 1.125rem; bottom: 1.125rem; display: grid; gap: .25rem; min-width: 0; }
+.core-hub-pick-text b { font-size: max(13px, 1.5rem); font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-pick-text small { font-size: max(10px, 1.0625rem); color: rgb(244 244 241 / .75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-pick.is-surprise { display: grid; place-items: center; align-content: center; gap: .875rem; text-align: center;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 45%, transparent); background-image: none; }
+.core-hub-pick.is-surprise:not(.is-focused) { box-shadow: none; outline: 2px dashed color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 45%, transparent); outline-offset: -2px; }
+.core-hub-die { display: grid; place-items: center; width: 4rem; height: 4rem; border-radius: .875rem; color: #9be9f2; box-shadow: inset 0 0 0 2.5px #9be9f2; }
+.core-hub-die .core-hub-icon { width: 2.25rem; height: 2.25rem; }
+.core-hub-pick.is-surprise .core-hub-pick-text { position: static; justify-items: center; }
+
+/* Home: the tiles he labels for Core fill the page (homeGrid: up to 4 across, 3 down in view; more scroll). */
+.core-hub-tiles { --hub-gap: 1.5rem; display: grid; grid-template-columns: repeat(var(--hub-cols, 4), minmax(0, 1fr));
+  grid-auto-rows: calc((100% - (var(--hub-rows, 3) - 1) * var(--hub-gap)) / var(--hub-rows, 3)); gap: var(--hub-gap);
+  height: 100%; overflow-y: auto; scrollbar-width: none; padding: 1.5rem; margin: -1.5rem; box-sizing: content-box; }
+.core-hub-tiles::-webkit-scrollbar { display: none; }
+.core-hub-tiles.is-loading { opacity: .86; }
+
+/* Set-up and empty messages: centred on the whole page (Tour25Jarvis, "an empty state"). */
+.core-hub-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 2rem; }
+.core-hub-empty-ring { display: grid; place-items: center; width: 7.5rem; height: 7.5rem; border-radius: 50%; color: #9be9f2;
+  box-shadow: inset 0 0 0 2.5px color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 60%, transparent); }
+.core-hub-empty-ring .core-hub-icon { width: 3rem; height: 3rem; }
+.core-hub-empty h3 { margin: 2.125rem 0 0; font-size: max(20px, 2.75rem); font-weight: 750; }
+.core-hub-empty p { margin: 1rem 0 0; max-width: 81rem; font-size: max(13px, 1.5rem); line-height: 1.45; font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-hub-empty .core-hub-btn { margin-top: 2.125rem; }
+.core-hub-btn.is-big { height: 3.875rem; padding: 0 1.875rem; font-size: max(13px, 1.3125rem); }
+
+/* Talk: two big ways in, then Recent to the bottom. */
+.core-hub-talk { display: flex; flex-direction: column; overflow: hidden; }
+.core-hub-talk-actions { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+.core-hub-way { position: relative; display: flex; align-items: center; gap: 1.625rem; height: 9.375rem; padding: 0 2.125rem; border-radius: 1.125rem;
+  background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); color: inherit; text-align: left; min-width: 0; }
+.core-hub-way.is-voice:not(.is-focused) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--core-jarvis-cyan, #3FD0E0) 50%, transparent); }
+.core-hub-way-mark { flex: none; display: grid; place-items: center; width: 5.25rem; height: 5.25rem; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(244 244 241 / .6); }
+.core-hub-way.is-voice .core-hub-way-mark { background: var(--core-jarvis-cyan, #3FD0E0); color: #002a30; box-shadow: none; }
+.core-hub-way-mark .core-hub-icon { width: 2.25rem; height: 2.25rem; }
+.core-hub-way > span:last-child { display: grid; gap: .375rem; min-width: 0; }
+.core-hub-way b { font-size: max(15px, 2rem); font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-way small { font-size: max(11px, 1.1875rem); color: rgb(244 244 241 / .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-typing { flex: none; display: grid; gap: .5rem; margin-top: 1rem; }
+.core-hub-typing > small { font-size: max(10px, .85rem); color: rgb(244 244 241 / .55); }
+.core-hub-field { height: 3.25rem; padding: 0 1.1rem; border: 0; border-radius: .9rem; background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .22);
+  color: inherit; font: 600 max(13px, 1.15rem)/1 inherit; outline: none; }
+.core-hub-recent-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 2rem; margin: 2.125rem 0 .5rem; }
+.core-hub-recent-head > .core-hub-rowcap { margin: 0; font-size: max(13px, 1.5rem); font-weight: 700; letter-spacing: 0; text-transform: none; color: #f4f4f1; }
+.core-hub-recent-head > small { font-size: max(10px, 1.0625rem); color: rgb(244 244 241 / .56); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-talk-list { flex: 1 1 auto; min-height: 0; display: grid; align-content: start; overflow-y: auto; scrollbar-width: none; padding: 1.5rem; margin: -1.5rem; }
+.core-hub-talk-list::-webkit-scrollbar { display: none; }
+.core-hub-talkrow {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1.5rem; min-height: 5.75rem;
+  padding: .5rem 1rem; border-radius: .875rem; background: none; color: inherit; text-align: left; box-shadow: inset 0 -1px 0 rgb(244 244 241 / .10);
+}
+.core-hub-talkrow > span { display: grid; gap: .3rem; min-width: 0; }
+.core-hub-talkrow b { font-size: max(13px, 1.4375rem); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-talkrow small { font-size: max(11px, 1.1875rem); color: rgb(244 244 241 / .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hub-talkrow > em { font-style: normal; font-size: max(10px, 1.0625rem); color: rgb(244 244 241 / .56); white-space: nowrap; }
+.core-hub-talk-empty { flex: 1 1 auto; display: grid; place-items: center; margin: 0; font-size: max(13px, 1.375rem); color: rgb(244 244 241 / .6); text-align: center; }
+
+/* Play inside the hub: Aster's hero and rail, under the hub's top and its chips (L2/R2). */
+.core-hub-play .core-hub-chips { position: absolute; left: var(--pad-x); top: 0; display: flex; gap: .4rem; }
+.core-hub-chip { height: 2.25rem; padding: 0 1rem; font-size: max(11px, .95rem); font-weight: 620; }
+.core-hub-play .tonight-hero { top: 3.75rem; bottom: 22.5rem; }
+.core-hub-play .hero-title { height: 7rem; margin-bottom: .8rem; }
+.core-hub-play .tonight-why { margin-bottom: 1rem; font-size: max(13px, 1.3rem); }
+.core-hub-play .tonight-rail { bottom: 3.5rem; }
+.core-hub-play.tonight-empty { position: absolute; inset: 0; }
+

@@ -40,5 +40,5 @@ export function ControllerTile({ game, focused }: { game: Game; focused: boolean
 
 /** A on the tile: the remap page for this game, Changes apply to: this game only. */
 export function openControlFor(game: Game) {
-  openControlPage({ game: { id: game.id, name: game.name } });
+  openControlPage({ game: { id: game.id, name: game.name }, from: "game page" });
 }

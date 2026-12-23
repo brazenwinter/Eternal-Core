@@ -37,3 +37,14 @@ export function takeSearchFirst(): SearchFirst {
 
 /** R3: open the Activities drop-down, or close it when it's open. */
 export const toggleActivities = () => useCoreShell.setState((state) => ({ activities: state.activities + 1 }));
+
+/** Core 3.0.0 (review B3: Forge's "Search mods" couldn't be reached, Core's shell took Y first): a page with a search of its
+ *  own claims Y while it's open, on every one of its tabs (call the answer to let go). Pages that bind Y themselves already
+ *  win: Core's Y now sits under every page (CoreControls.tsx). */
+const searchClaims: (() => void)[] = [];
+export function claimSearch(open: () => void): () => void {
+  searchClaims.push(open);
+  return () => { const at = searchClaims.lastIndexOf(open); if (at >= 0) searchClaims.splice(at, 1); };
+}
+/** The newest page's own search, if one is open. */
+export const claimedSearch = (): (() => void) | undefined => searchClaims.at(-1);

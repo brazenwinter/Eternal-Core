@@ -21,6 +21,8 @@ struct Script {
     /// Ignores a request for Desktop Mode.
     deaf: bool,
     unkillable: bool,
+    /// Core 3.0.0: the exit at `exit` is the update's restart (code 75), not a crash.
+    restart: bool,
 }
 
 fn healthy() -> Script { Script { step_every: Some(ms(200)), steps: 8, window: Some(ms(700)), ui: Some(s(2)), ..Script::default() } }
@@ -45,6 +47,8 @@ struct Sim {
     /// The PC sleeps at .0 for .1.
     sleep: Option<(Duration, Duration)>,
     log: Vec<(Duration, Do)>,
+    /// Restarts asked by an Aster (each one may start a fresh round of starts).
+    restarts: usize,
 }
 
 impl Sim {
@@ -64,7 +68,7 @@ impl Host for Sim {
         if let Some((script, started, ended)) = &mut self.run {
             let age = now - *started;
             if ended.is_none() {
-                if let Some((at, clean)) = script.exit { if age >= at { *ended = Some(clean); } }
+                if let Some((at, clean)) = script.exit { if age >= at { *ended = Some(clean); if script.restart { self.restarts += 1; } } }
                 if script.opens_desktop.is_some_and(|at| age >= at) { self.desktop = true; }
             }
             signals = Signals {
@@ -72,7 +76,7 @@ impl Host for Sim {
                 window: script.window.is_some_and(|at| age >= at),
                 ui: script.ui.is_some_and(|at| age >= at),
             };
-            child = ended.map_or(Child::Running, |clean| Child::Exited { clean });
+            child = ended.map_or(Child::Running, |clean| if script.restart { Child::Restart } else { Child::Exited { clean } });
         }
         Seen { now, child, signals, desktop_open: self.desktop, desktop_handoff: false, chord: within(&self.chord), chord_confirmed: false,
             watchable: !within(&self.dark), ending: self.ending() }
@@ -85,7 +89,7 @@ impl Host for Sim {
             Do::Start => {
                 assert!(!self.desktop, "Aster started over an open desktop");
                 assert!(!self.aster_running(), "a second Aster was started");
-                assert!(self.starts() <= LIMITS.max_starts as usize, "too many starts: {:?}", self.log);
+                assert!(self.starts() <= LIMITS.max_starts as usize * (1 + self.restarts), "too many starts: {:?}", self.log);
                 self.run = Some((self.scripts.pop_front().unwrap_or_else(healthy), self.now, None));
             }
             Do::AskDesktop => if let Some((script, _, None)) = self.run { if !script.deaf { self.desktop_at = Some(self.now + s(1)); } },
@@ -383,19 +387,81 @@ fn a_crash_after_a_long_session_brings_aster_back_once() {
 }
 
 #[test]
-fn a_desktop_that_does_not_open_is_tried_three_times_and_then_only_on_the_chord() {
+fn a_desktop_that_does_not_open_is_tried_three_times_quickly_then_every_30_seconds() {
     let (mut sim, mut guard) = (Sim { broken_opens: 2, ..Sim::with([crash_at(ms(100)); 2]) }, fresh("desktop-late"));
     play(&mut sim, &mut guard, s(120));
     assert_eq!(sim.did()[2..], [Do::OpenDesktop(Why::Crashed); 3]);
     assert!(sim.desktop);
 
-    let (mut sim, mut guard) = (Sim { broken_opens: 4, chord: vec![(s(200), s(203))], ..Sim::with([crash_at(ms(100)); 2]) }, fresh("desktop-broken"));
-    play(&mut sim, &mut guard, s(190));
+    // Core 3.0.0 (R2): out of quick tries it doesn't give up: one more every 30 s until Explorer comes.
+    let (mut sim, mut guard) = (Sim { broken_opens: 6, ..Sim::with([crash_at(ms(100)); 2]) }, fresh("desktop-broken"));
+    play(&mut sim, &mut guard, s(25));
     assert_eq!(sim.did()[2..], [Do::OpenDesktop(Why::Crashed); 3]);
     assert!(!sim.desktop);
-    play(&mut sim, &mut guard, s(100));
-    assert_eq!(sim.did()[2..], [Do::OpenDesktop(Why::Crashed); 4]);
+    play(&mut sim, &mut guard, s(200));
+    let opens: Vec<Duration> = sim.log.iter().filter(|(_, what)| matches!(what, Do::OpenDesktop(_))).map(|(at, _)| *at).collect();
+    assert_eq!(opens.len(), 7, "{opens:?}");
+    for pair in opens[2..].windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!((s(30)..s(31)).contains(&gap), "late tries 30 s apart: {opens:?}");
+    }
+    assert!(sim.desktop);
     assert_eq!(sim.starts(), 2);
+}
+
+#[test]
+fn the_recovery_chord_still_asks_for_the_desktop_between_late_tries() {
+    let (mut sim, mut guard) = (Sim { broken_opens: 4, chord: vec![(s(20), s(23))], ..Sim::with([crash_at(ms(100)); 2]) }, fresh("desktop-chord"));
+    play(&mut sim, &mut guard, s(24));
+    assert_eq!(sim.did()[2..], [Do::OpenDesktop(Why::Crashed); 4]);
+}
+
+/// Core 3.0.0 (R2): exit 75 after an update is its own case.
+fn restarts_at(at: Duration) -> Script { Script { exit: Some((at, false)), restart: true, ..healthy() } }
+
+#[test]
+fn an_update_restart_starts_core_again_without_counting_a_crash() {
+    // An earlier crash counts toward the start limit; the restart starts the count over.
+    let late_crash = Script { exit: Some((s(200), false)), ..healthy() };
+    let (mut sim, mut guard) = (Sim::with([late_crash, restarts_at(s(300)), healthy()]), fresh("restart"));
+    play(&mut sim, &mut guard, s(900));
+    assert_eq!(sim.did(), [Do::Start, Do::Start, Do::Start]);
+    assert!(sim.aster_running() && !sim.desktop);
+    assert_eq!(guard.starts(), 1);
+    assert_eq!(guard.ledger.failed(), 0);
+}
+
+#[test]
+fn several_updates_in_one_sign_in_each_restart() {
+    let (mut sim, mut guard) = (Sim::with([restarts_at(s(100)), restarts_at(s(100)), restarts_at(s(100)), restarts_at(s(100)), healthy()]), fresh("restarts"));
+    play(&mut sim, &mut guard, s(900));
+    assert_eq!(sim.starts(), 5);
+    assert!(sim.aster_running() && !sim.desktop);
+}
+
+#[test]
+fn a_restarted_copy_that_dies_before_its_page_opens_the_desktop_at_once() {
+    let (mut sim, mut guard) = (Sim::with([restarts_at(s(300)), crash_at(s(5)), healthy()]), fresh("restart-dies"));
+    play(&mut sim, &mut guard, s(600));
+    assert_eq!(sim.did(), [Do::Start, Do::Start, Do::OpenDesktop(Why::Crashed)]);
+    assert!(sim.desktop);
+    assert_eq!(guard.ledger.failed(), 1);
+}
+
+#[test]
+fn a_restarted_copy_that_stalls_ends_on_the_desktop() {
+    let (mut sim, mut guard) = (Sim::with([restarts_at(s(300)), hang(), healthy()]), fresh("restart-stalls"));
+    play(&mut sim, &mut guard, s(600));
+    assert_eq!(sim.did(), [Do::Start, Do::Start, Do::EndAster, Do::OpenDesktop(Why::Stalled)]);
+    assert!(sim.desktop);
+}
+
+#[test]
+fn a_restart_asked_before_the_page_was_ever_ready_counts_as_a_crash() {
+    let early = Script { exit: Some((ms(500), false)), restart: true, ..Script::default() };
+    let (mut sim, mut guard) = (Sim::with([early, early, healthy()]), fresh("restart-early"));
+    play(&mut sim, &mut guard, s(120));
+    assert_eq!(sim.did(), [Do::Start, Do::Start, Do::OpenDesktop(Why::Crashed)]);
 }
 
 #[test]
@@ -503,6 +569,7 @@ fn any_mix_of_failures_ends_with_a_working_aster_or_a_desktop() {
                 window: pick(ms(next(90_000)), 3, next(4)), ui: pick(ms(next(200_000)), 2, next(3)),
                 exit: pick(ms(next(400_000)), 1, next(2)).map(|at| (at, next(3) == 0)),
                 opens_desktop: pick(ms(next(60_000)), 1, next(8)), deaf: next(2) == 0, unkillable: next(6) == 0,
+                restart: next(5) == 0,
             });
         }
         let dark_from = ms(next(300_000));

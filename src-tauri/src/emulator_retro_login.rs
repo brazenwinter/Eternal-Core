@@ -18,28 +18,37 @@ enum Target {
 }
 
 #[derive(Clone, Copy)]
-enum Value { Enabled(&'static str, &'static str), User, Token, Timestamp }
+enum Value {
+    Enabled(&'static str, &'static str), User, Token, Timestamp,
+    /// Core 3.0.0 (Vonn's emulation review, item 6): hardcore is a switch for each game, off unless that game's
+    /// switch is on, so loading a state and rewinding work everywhere else. The first value is written only when
+    /// signed in and the game asks for hardcore; the second at every other time.
+    Hardcore(&'static str, &'static str),
+}
 
 fn targets(preset: &str) -> &'static [Target] {
     use Value::*;
     match preset {
         "retroarch" => &[Target::Flat("retroarch.cfg", &[
-            ("cheevos_enable", Enabled("true", "false")), ("cheevos_username", User), ("cheevos_token", Token)])],
+            ("cheevos_enable", Enabled("true", "false")), ("cheevos_hardcore_mode_enable", Hardcore("true", "false")),
+            ("cheevos_username", User), ("cheevos_token", Token)])],
         "duckstation" => &[Target::Ini("settings.ini", "Cheevos", &[
-            ("Enabled", Enabled("true", "false")), ("ChallengeMode", Enabled("true", "true")), ("Username", User),
+            ("Enabled", Enabled("true", "false")), ("ChallengeMode", Hardcore("true", "false")), ("Username", User),
             ("Token", Token), ("LoginTimestamp", Timestamp)])],
         // Andrea, 14 Dec: hardcore («modalità estrema») is always on, with no switch in Aster: it is what
         // RetroAchievements counts. PCSX2 moves the token to its `secrets.ini` by itself at its next start.
         "pcsx2" => &[Target::Ini("inis/PCSX2.ini", "Achievements", &[
-            ("Enabled", Enabled("true", "false")), ("ChallengeMode", Enabled("true", "true")), ("Username", User),
+            ("Enabled", Enabled("true", "false")), ("ChallengeMode", Hardcore("true", "false")), ("Username", User),
             ("Token", Token), ("LoginTimestamp", Timestamp)])],
         // Andrea, 14 Dec: Flycast had «Enable RetroAchievements» off, so no hardcore and no sign-in.
         "flycast" => &[Target::Ini("emu.cfg", "achievements", &[
-            ("Enabled", Enabled("yes", "no")), ("HardcoreMode", Enabled("yes", "yes")), ("UserName", User), ("Token", Token)])],
+            ("Enabled", Enabled("yes", "no")), ("HardcoreMode", Hardcore("yes", "no")), ("UserName", User), ("Token", Token)])],
         "dolphin" => &[Target::Ini("User/Config/RetroAchievements.ini", "Achievements", &[
-            ("Enabled", Enabled("True", "False")), ("Username", User), ("ApiToken", Token)])],
+            ("Enabled", Enabled("True", "False")), ("HardcoreEnabled", Hardcore("True", "False")), ("Username", User),
+            ("ApiToken", Token)])],
         "ppsspp" => &[Target::Ini("memstick/PSP/SYSTEM/ppsspp.ini", "Achievements", &[
-            ("AchievementsEnable", Enabled("True", "False")), ("AchievementsUserName", User)])],
+            ("AchievementsEnable", Enabled("True", "False")), ("AchievementsChallengeMode", Hardcore("True", "False")),
+            ("AchievementsUserName", User)])],
         _ => &[],
     }
 }
@@ -49,8 +58,10 @@ const PPSSPP_TOKEN: &str = "memstick/PSP/SYSTEM/ppsspp_retroachievements.dat";
 
 pub(crate) struct Login<'a> { pub user: &'a str, pub token: &'a str }
 
-fn value(value: Value, login: Option<&Login>, now: u64) -> String {
+fn value(value: Value, login: Option<&Login>, hardcore: bool, now: u64) -> String {
     match (value, login) {
+        (Value::Hardcore(on, _), Some(_)) if hardcore => on.to_owned(),
+        (Value::Hardcore(_, off), _) => off.to_owned(),
         (Value::Enabled(on, _), Some(_)) => on.to_owned(),
         (Value::Enabled(_, off), None) => off.to_owned(),
         (Value::User, Some(login)) => login.user.to_owned(),
@@ -99,14 +110,16 @@ fn set_flat(text: &mut String, key: &str, value: &str) {
     *text = out.join("\n") + "\n";
 }
 
-/// Writes (or clears, with `None`) the sign-in for one emulator. Returns whether a file changed.
+/// Writes (or clears, with `None`) the sign-in for one emulator. Returns whether a file changed. Core 3.0.0: hardcore
+/// off, the default; a game whose hardcore switch is on gets it at its own launch (`apply_for_game`).
 pub(crate) fn apply(profile: &Profile, login: Option<&Login>) -> Result<bool, &'static str> {
-    apply_for_game(profile, login, true)
+    apply_for_game(profile, login, false)
 }
 
 /// Andrea, 14 Dec: hardcore «in generale deve rimanere abilitato», but a game with a cheat or a patch on that
 /// hardcore forbids starts without it («si va di gioco in gioco»). The emulator plays one game at a time, so the
-/// value is written before each launch: `hardcore` is false for such a game and true for every other.
+/// value is written before each launch: `hardcore` is false for such a game and true for every other. Core 3.0.0
+/// (Vonn, item 6): true only for a game whose hardcore switch is on, and still false when a cheat forbids it.
 pub(crate) fn apply_for_game(profile: &Profile, login: Option<&Login>, hardcore: bool) -> Result<bool, &'static str> {
     let targets = targets(&profile.preset);
     if targets.is_empty() { return Ok(false); }
@@ -130,10 +143,7 @@ pub(crate) fn apply_for_game(profile: &Profile, login: Option<&Login>, hardcore:
         };
         let mut next = original.clone().unwrap_or_default();
         for (key, kind) in rows {
-            let mut text = value(*kind, login, now);
-            if !hardcore && matches!(*key, "ChallengeMode" | "HardcoreMode") {
-                text = if profile.preset == "flycast" { "no" } else { "false" }.to_owned();
-            }
+            let text = value(*kind, login, hardcore, now);
             match target {
                 Target::Flat(..) => set_flat(&mut next, key, &text),
                 Target::Ini(_, section, _) => {
@@ -207,9 +217,23 @@ mod tests {
 
     #[test]
     fn signing_out_clears_every_value() {
-        assert_eq!(value(Value::Enabled("true", "false"), None, 5), "false");
-        assert_eq!(value(Value::Token, None, 5), "");
+        assert_eq!(value(Value::Enabled("true", "false"), None, false, 5), "false");
+        assert_eq!(value(Value::Token, None, false, 5), "");
         let login = Login { user: "u", token: "t" };
-        assert_eq!(value(Value::Timestamp, Some(&login), 5), "5");
+        assert_eq!(value(Value::Timestamp, Some(&login), false, 5), "5");
+    }
+
+    #[test]
+    fn hardcore_only_for_a_game_whose_switch_is_on() {
+        let login = Login { user: "u", token: "t" };
+        let hardcore = Value::Hardcore("true", "false");
+        assert_eq!(value(hardcore, Some(&login), true, 0), "true");
+        assert_eq!(value(hardcore, Some(&login), false, 0), "false");
+        assert_eq!(value(hardcore, None, true, 0), "false");
+        // Every emulator that counts RetroAchievements has its hardcore key, so none keeps its own default (on).
+        for preset in ["retroarch", "duckstation", "pcsx2", "flycast", "dolphin", "ppsspp"] {
+            let rows = targets(preset).iter().flat_map(|target| match target { Target::Flat(_, rows) | Target::Ini(_, _, rows) => rows.iter() });
+            assert_eq!(rows.filter(|(_, kind)| matches!(kind, Value::Hardcore(..))).count(), 1, "{preset}");
+        }
     }
 }

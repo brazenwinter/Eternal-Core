@@ -164,6 +164,10 @@ fn follow(app: &AppHandle, id: &str, job: Transfer, mut path: Option<PathBuf>, f
         if job.detach_pending() {
             return job.finish(app, id, "untracked", total, None);
         }
+        // Core 2.5.0: Steam told Core's remote watcher it's installed (eternal/steam_remote.rs): the row ends now.
+        if update_from.is_none() && crate::eternal::steam_remote::done(job.0) {
+            return job.finish(app, id, "done", total, None);
+        }
         let current = if update_from.is_some() {
             path.as_deref().and_then(|path| steam::read_title_manifest(job.0, path))
         } else {
@@ -346,6 +350,11 @@ pub(crate) fn follow_passive_update(app: &AppHandle, appid: u32, path: PathBuf, 
     // An installed game's transfer is an update: its row names Steam's two steps, download and applying.
     install::publish_update(&app, Progress { id: id.clone(), state: "pending".into(), ..Default::default() }, "steam");
     std::thread::spawn(move || follow(&app, &id, job, Some(path), Some(manifest), None));
+}
+
+/// Core 2.5.0: whether this follower has the transfer (Core's remote watcher then leaves "done" to it).
+pub(crate) fn following(appid: u32) -> bool {
+    JOBS.lock().map(|jobs| jobs.contains_key(&appid)).unwrap_or(false)
 }
 
 /// Core: stop following a transfer Core took out of Steam's queue (eternal/steam_dlc.rs); its row goes quietly.

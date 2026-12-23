@@ -1,565 +1,511 @@
-// The Jarvis tab: Aster's For You tab (src/views/Tonight.tsx), renamed and given Jarvis's voice. Signed off by
-// Vonn on 19 Dec 2026 (Gemini's Jarvis tab v2): the bubble comes out of Jarvis's core in the bar (the cyan core
-// beside the Core mark, in the place For You's clock had), opens in 350 ms and closes in 250 ms (a 150 ms
-// crossfade with reduced motion); the lines come from Jarvis's bank (lines.ts) and never repeat; a Surprise me
-// tile ends the row. Recommendations stay Aster's own (src/tonight.ts), not AI.
+// Core 2.5.0: the Jarvis tab is a hub, not another Home (his 2.4.0 tour: "This should be a hub for everything Jarvis and not just
+// another home page just with recommendations"; board T24Jarvis, signed off 22 Dec). Aster's language: black, the stars,
+// smoked-glass pills, charcoal cards with no outlines.
 //
-// This is a Core copy of Tonight.tsx, used by one Core hook in src/App.tsx. When upstream changes Tonight.tsx,
-// port the change here by hand (docs/eternal/UPSTREAM.md). Unchanged pieces keep Aster's comments.
+// Always at the top: Jarvis's ringless mark with his current line beside it, and one pill, "Home is answering" or "Core on its
+// own" (no model is named anywhere). L1/R1 move between four sections:
+//   Today (opens here): cards with live values (the weather and the car from Home Assistant, downloads, suspended games,
+//     wishlist sales, Epic's free game, new in the library), then three to five of today's picks and Surprise me.
+//   Home: tiles for what he labels "Core" in Home Assistant (homeHub.ts). A switches a light, a scene, a blind or the TV, or
+//     opens a thermostat's slider. Locks, the garage and the alarm show their state only; A asks his phone (Latveria's
+//     script), and neither Core nor his voice ever opens or unlocks anything.
+//   Play: the picks with their reasons, Something short and Finish one, and the die (Play.tsx, the 2.4.0 tab).
+//   Talk: what he asked lately, kept on this PC only and never logged (talk.ts). X › Forget conversations.
+// Today and Talk always show, even on a new PC with no games and no Home Assistant.
+// App.tsx mounts this as the For You tab (one Core hook, docs/eternal/UPSTREAM.md).
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { artEdge, preloadImages, prepareThumbnails, Priority } from "../../artLoader";
-import { Cover, coverPath, coverPreloadSrc } from "../../components/Cover";
-import { GameName } from "../../components/GameName";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
-import { AchievementsStat, Stat } from "../../components/Stat";
-import { api } from "../../api";
+import { InlineKeyboard } from "../../components/InlineKeyboard";
 import { t } from "../../i18n";
-import { Layer, useInput } from "../../input";
-import { ease } from "../../motion";
-import { isGame, launchFromDetails, openGameDetails, openGameMenu, setFocus, setSelected, useStore } from "../../store";
-import { mostPlayedGenre, tonightPicks, type TonightPick, type TonightReason } from "../../tonight";
+import { Layer, useInput, type Action } from "../../input";
+import { openAsterSettings, type SettingsCategory } from "../../settingsRoute";
+import { openGameDetails, useStore } from "../../store";
 import type { Game } from "../../types";
-import { lastPlayed, playedTime, size } from "../../util";
-import { isEmulatedGame } from "../../views/libraryView";
-import { hltbFor } from "../hltb";
-import { isTool } from "../utilities";
-import { situationOf } from "./api";
-import { JarvisCore } from "./marks";
-import { gameFacts, jarvisSpeak } from "./speak";
-import { playJarvisMoment, publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
-import { nothingLeftLine, shuffleReel, surprisePick, surprisePool } from "./surprise";
-import { Die, nextDieValue } from "./Die"; // 2.2.0: a real cube that tumbles (T21Jarvis)
-import "../../views/tonight.css";
-import "./jarvis.css";
+import { openActivitiesPage } from "../activities/open";
+import { core, steamWishlist } from "../coreApi";
+import { useMeanings } from "../controls/useMeanings";
+import { formatHours, hltbCached } from "../hltb";
+import { suspendedGames, useSuspendedGames } from "../resume/api";
+import { localGames } from "../search/sources";
+import { jarvisAnswer } from "../search/jarvis";
+import { useHaConfigured } from "../system/homeAssistant";
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
+import { isTool } from "../utilities";
+import { useJarvisLine } from "./api";
+import { askJarvis, rememberExchange, useJarvisLast } from "./home";
+import { pressTile, refreshHub, setTileLevel, useHomeHub } from "./homeHub";
+import { carOf, homeGrid, HUB_LABELS, HUB_SECTIONS, nextSection, sliderOf, statusPill, stepLevel, talkFrom, todayCardsLayout,
+  type HubEntity, type HubSection, type TalkEntry } from "./hubRules";
+import { HomeTile, Icon, type HubIcon } from "./HomeTile";
+import { JarvisCore } from "./marks";
+import { todayPicks } from "./picks";
+import { JarvisPlay } from "./Play";
+import { jarvisSpeak } from "./speak";
+import { publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
+import { forgetTalk, useTalkList } from "./talk";
+import { speakHome } from "./voice";
+import "./jarvis.css";
+import "./hub.css";
+import { CURVE, SEC, useTabDirection } from "../look/motion";
 
-const TITLES: Record<TonightReason, () => string> = {
-  resume: () => t("You are playing it"),
-  leaving: () => t("Leaving Game Pass"),
-  almost: () => t("Almost at 100%"),
-  complete: () => t("To complete"),
-  unfinished: () => t("Left halfway"),
-  fresh: () => t("Just added"),
-  trending: () => t("Trending now"),
-  released: () => t("Just released"),
-  favorite: () => t("One of your favourites"),
-  genre: () => t("Your genre lately"),
-  backlog: () => t("Never started"),
-  classic: () => t("An old love"),
-};
+/** A follow-up within this time continues the same conversation at home (home.ts keeps it); later, the old question is quoted. */
+const FOLLOW_UP_MS = 5 * 60_000;
+const say = (line: string) => publishJarvisLine(line);
+const openJarvisSettings = () => openAsterSettings("homeAssistant" as unknown as SettingsCategory, "core-ha-jarvis");
 
-/** The page's own entry (0,36 s) is over before I speak. */
-const BUBBLE_WAIT = 400;
-/** The words start once the bubble has nearly finished growing: four steps of the 45 ms between two words. */
-const BUBBLE_WORDS_AFTER = 4;
-/** Signed off: in 350 ms, out 250 ms; with reduced motion, a 150 ms crossfade. */
-const BUBBLE_IN = .35;
-const BUBBLE_OUT = .25;
-const BUBBLE_FADE = .15;
-/** The time between two words as they appear (Aster's speech, ui-speech-word). */
-const WORD_MS = 45;
-/** Jarvis listens this long after a move before he settles (his comment usually comes first). */
-const LISTEN_MS = 1600;
-/** The bubble keeps this far from the page's edges (rem). */
-const BUBBLE_GUTTER = 1.5;
-/** Seven of Aster's picks, then the Surprise me tile: eight across, as Aster's row. */
-const ROW = 7;
-/** The rail's id for the Surprise me tile. */
-const SURPRISE = "core:surprise";
-/** The reveal: how long each face of the die shows, slowing down, before it lands on the pick. */
-/** 2.1.0 (T20Jarvis): the die hops and tumbles three times in about 0.9 s, then settles on the pick. */
-const REEL_STEPS = [240, 240, 240, 180];
+// ---- Focus: the nearest item in the direction pressed ----------------------------------------------------------------
 
-/** Where the bubble hangs from: the centre of Jarvis's mark (x), its foot (y), and the least x the bubble's
- *  left edge may take (the page's edge, in the stage's own coordinates). */
-type BubbleAnchor = { x: number; y: number; min: number };
+type Dir = "up" | "down" | "left" | "right";
+const DIRS = new Set<Action>(["up", "down", "left", "right"]);
 
-function TonightBubble({ voice, anchor, reduced }: {
-  voice: string;
-  anchor: BubbleAnchor;
-  reduced: boolean | null;
-}) {
-  const box = useRef<HTMLParagraphElement>(null);
-  const words = useMemo(() => voice.trim().split(/\s+/), [voice]);
-  const [split, setSplit] = useState(words.length);
-  // 1.3.0: the bubble hangs straight down from the mark, centred on it; only when that would take it past the
-  // page's edge does it slide along, its tail still under the mark.
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const bubble = box.current;
-    const context = document.createElement("canvas").getContext("2d");
-    if (!bubble || !context) return;
+/** The item to move to from `from` in `dir`, among a section's `[data-hub-item]`s: the nearest whose centre lies that way. */
+function nearest(box: HTMLElement | null, from: string | null, dir: Dir): string | null {
+  if (!box) return null;
+  const items = Array.from(box.querySelectorAll<HTMLElement>("[data-hub-item]")).filter((node) => node.getClientRects().length);
+  const here = items.find((node) => node.dataset.hubItem === from)?.getBoundingClientRect();
+  if (!here) return items[0]?.dataset.hubItem ?? null;
+  const cx = here.left + here.width / 2, cy = here.top + here.height / 2;
+  let best: { id: string; score: number } | null = null;
+  for (const node of items) {
+    if (node.dataset.hubItem === from) continue;
+    const r = node.getBoundingClientRect();
+    const x = r.left + r.width / 2 - cx, y = r.top + r.height / 2 - cy;
+    const along = dir === "left" ? -x : dir === "right" ? x : dir === "up" ? -y : y;
+    const across = dir === "left" || dir === "right" ? Math.abs(y) : Math.abs(x);
+    if (along <= 4) continue;
+    // Rows first: something in the same row or column wins over something nearer on the slant.
+    const score = along + across * 2.5;
+    if (!best || score < best.score) best = { id: node.dataset.hubItem!, score };
+  }
+  return best?.id ?? null;
+}
+
+/** A section's focus: the D-pad moves between its items, A presses the focused one. */
+function useHubFocus(box: RefObject<HTMLElement | null>, active: boolean, press: (id: string) => void, first?: string | null) {
+  const [focused, setFocused] = useState<string | null>(first ?? null);
+  useEffect(() => {
+    if (!active) return;
+    // The first item once the section has drawn, and again when the focused item is gone.
+    const frame = requestAnimationFrame(() => {
+      const items = Array.from(box.current?.querySelectorAll<HTMLElement>("[data-hub-item]") ?? []);
+      if (!focused || !items.some((node) => node.dataset.hubItem === focused)) setFocused(items[0]?.dataset.hubItem ?? null);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  useEffect(() => {
+    if (!active || !focused) return;
+    box.current?.querySelector<HTMLElement>(`[data-hub-item="${CSS.escape(focused)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, focused]); // eslint-disable-line react-hooks/exhaustive-deps
+  useInput((action) => {
+    if (DIRS.has(action)) {
+      const next = nearest(box.current, focused, action as Dir);
+      if (!next) return "edge";
+      setFocused(next);
+      return;
+    }
+    if (action === "a" && focused) { press(focused); return; }
+    return false;
+  }, Layer.view + 1, active);
+  return [focused, setFocused] as const;
+}
+
+// ---- The top: his mark, his line, who answers --------------------------------------------------------------------------
+
+function HubHeader() {
+  const line = useJarvisLine();
+  const last = useJarvisLast((state) => state.last);
+  const configured = useHaConfigured();
+  const pill = statusPill(configured, last?.from);
+  const reduced = useReducedMotion();
+  const said = line ?? t("Good to see you, sir.");
+  return <header className="core-hub-head">
+    <JarvisCore className="core-hub-mark" title="Jarvis" />
+    <div className="core-hub-say">
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.p key={said} className="core-hub-bubble" initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .94, x: -8 }}
+          animate={{ opacity: 1, scale: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? SEC.fast : SEC.move, ease: CURVE.out }}>
+          {said}
+        </motion.p>
+      </AnimatePresence>
+      <span className="core-hub-holdy"><kbd>{t("Hold Y")}</kbd>{t("talk to Jarvis")}</span>
+    </div>
+    <span className={`core-jw-pill core-hub-pill${pill.home ? " is-home" : ""}`}><i aria-hidden="true" />{t(pill.text)}</span>
+  </header>;
+}
+
+function SectionBar({ section }: { section: HubSection }) {
+  return <nav className="core-hub-sections" aria-label={t("Sections")}>
+    <kbd className="core-hub-key">L1</kbd>
+    {HUB_SECTIONS.map((id) => <span key={id} className={`core-pill core-hub-section${id === section ? " is-active" : ""}`}
+      aria-current={id === section ? "page" : undefined}>{t(HUB_LABELS[id])}</span>)}
+    <kbd className="core-hub-key">R1</kbd>
+  </nav>;
+}
+
+// ---- Today -------------------------------------------------------------------------------------------------------------
+
+type Card = { id: string; label: string; value: string; detail: string; icon: HubIcon; run?: () => void };
+
+// The store's reads, kept while Core runs (Rust keeps the lists longer): the wishlist and Epic's free games.
+type Free = { title: string; ends?: string | null };
+let wishKept: { at: number; sale: Game[] } | null = null;
+let freeKept: { at: number; free: Free[] } | null = null;
+const KEEP_MS = 30 * 60_000;
+const country = () => (navigator.language.split("-")[1] ?? "US").toUpperCase();
+
+function useStoreBits(active: boolean) {
+  const [sale, setSale] = useState<Game[]>(wishKept?.sale ?? []);
+  const [free, setFree] = useState<Free[]>(freeKept?.free ?? []);
+  useEffect(() => {
+    if (!active) return;
     let live = true;
-    const measure = () => {
-      if (!live) return;
-      const style = getComputedStyle(bubble);
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const available = Math.min(62 * rem, document.documentElement.clientWidth - 2 * BUBBLE_GUTTER * rem)
-        - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
-      if (context.measureText(words.join(" ")).width <= available) return setSplit(words.length);
-      let best = words.length;
-      let shortest = Infinity;
-      for (let at = 1; at < words.length; at++) {
-        const first = context.measureText(words.slice(0, at).join(" ")).width;
-        const second = context.measureText(words.slice(at).join(" ")).width;
-        const longest = Math.max(first, second);
-        if (longest < shortest) {
-          shortest = longest;
-          best = at;
-        }
-      }
-      setSplit(best);
-    };
-    measure();
-    void document.fonts.ready.then(measure);
-    window.addEventListener("resize", measure);
-    return () => {
-      live = false;
-      window.removeEventListener("resize", measure);
-    };
-  }, [words, anchor.x]);
-  useLayoutEffect(() => { if (box.current) setWidth(box.current.offsetWidth); }, [split, voice]);
-  const left = Math.max(anchor.min, anchor.x - width / 2);
-
-  const line = (start: number, end: number) => <span className="tonight-bubble-line" aria-hidden="true">
-    {reduced ? words.slice(start, end).join(" ") : words.slice(start, end).map((word, i) =>
-      <span key={start + i} className="ui-speech-word" style={{ "--i": BUBBLE_WORDS_AFTER + start + i } as CSSProperties}>{i > 0 ? " " : ""}{word}</span>)}
-  </span>;
-  return <motion.p ref={box} className="tonight-bubble core-jarvis-bubble"
-    style={{ left, top: anchor.y, "--tail-x": `${anchor.x - left}px`, "--bubble-x": `${BUBBLE_GUTTER}rem` } as CSSProperties}
-    // The bubble comes out of Jarvis's core: it opens from the tip of its tail, then the words appear.
-    initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .72 }} animate={{ opacity: 1, scale: 1 }}
-    exit={reduced ? { opacity: 0, transition: { duration: BUBBLE_FADE } } : { opacity: 0, scale: .92, transition: { duration: BUBBLE_OUT, ease: [.4, 0, 1, 1] } }}
-    transition={reduced ? { duration: BUBBLE_FADE } : { duration: BUBBLE_IN, ease: [.16, 1, .3, 1] }}>
-    <span className="tonight-bubble-accessible">{voice}</span>
-    {line(0, split)}
-    {split < words.length && line(split, words.length)}
-  </motion.p>;
-}
-/** How long the greeting stays before I start talking about the game in focus, if nobody moves first. */
-const GREETING_HOLD = 4200;
-/** The selection has to rest this long on a game before I say something about it: running along the row says nothing. */
-const COMMENT_SETTLE = 450;
-
-/** Where a game is going strong right now. */
-type Trend = "steam" | "pass" | "played";
-/** A title as the charts and the stores both spell it: letters and digits only. */
-const titleKey = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-
-/** The one line that says why this game, built from what Aster knows about it. 1.4.0: hours played are left out
- *  here; the stats row under it shows them, once (owner's tour). */
-function why({ game, reason, genre }: TonightPick, trend?: Trend): string {
-  const when = lastPlayed(game.lastPlayed);
-  const last = when ? t("last time: {when}", { when }) : "";
-  const share = t("{percent}% of the achievements are yours", { percent: Math.round(game.achievements?.percent ?? 0) });
-  const facts = reason === "almost" ? [share, last]
-    : reason === "complete" ? [share, last]
-    : reason === "fresh" ? [t("installed and not opened yet")]
-    : reason === "backlog" ? (game.installed ? [t("waiting on your disk"), game.sizeBytes && !isEmulatedGame(game) ? size(game.sizeBytes) : ""] : [t("in your library, not installed yet")])
-    : reason === "trending" ? [trend === "played" ? t("among the most played on Steam right now") : trend === "steam" ? t("among the best sellers on Steam") : t("among the most played on Game Pass")]
-    : reason === "released" ? [t("it came out not long ago")]
-    : reason === "leaving" ? [t("it leaves Game Pass soon")]
-    : reason === "genre" ? [genre, last]
-    : [last];
-  return facts.filter(Boolean).join(" · ");
+    if (!wishKept || Date.now() - wishKept.at > KEEP_MS) {
+      void steamWishlist().then((games) => {
+        wishKept = { at: Date.now(), sale: games.filter((game) => (game.discount ?? 0) > 0).sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0)) };
+        if (live) setSale(wishKept.sale);
+      }, () => { wishKept = { at: Date.now(), sale: [] }; });
+    }
+    if (!freeKept || Date.now() - freeKept.at > KEEP_MS) {
+      void core<{ id: string; items: (Free & { free: boolean; when?: string | null })[] }[]>("store_exclusives", { country: country() }).then((sections) => {
+        const items = sections.find((section) => section.id === "free")?.items ?? [];
+        freeKept = { at: Date.now(), free: items.filter((item) => item.free && item.when !== "next").map(({ title, ends }) => ({ title, ends })) };
+        if (live) setFree(freeKept.free);
+      }, () => { freeKept = { at: Date.now(), free: [] }; });
+    }
+    return () => { live = false; };
+  }, [active]);
+  return { sale, free };
 }
 
-/** The line under a Surprise me game: what it has been, from what Aster knows (hours played are in its stats row). */
-function surpriseWhy(game: Game): string {
-  const when = lastPlayed(game.lastPlayed);
-  return [game.playtimeMinutes > 0 ? "" : t("installed and not opened yet"),
-    when ? t("last time: {when}", { when }) : ""].filter(Boolean).join(" · ");
+const dayName = (iso?: string | null) => {
+  const at = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(at) ? new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(at) : "";
+};
+const gb = (bytes: number) => bytes >= 1e9 ? `${Math.round(bytes / 1e9)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+
+function useTodayCards(active: boolean, go: (section: HubSection) => void): { cards: Card[]; briefing: string[] } {
+  const hub = useHomeHub((state) => state.hub);
+  const installs = useStore((state) => state.installs);
+  const games = useStore((state) => state.games);
+  const suspended = useSuspendedGames();
+  const { sale, free } = useStoreBits(active);
+  return useMemo(() => {
+    const all: Card[] = [];
+    const lines: string[] = [];
+    const weather = hub?.weather;
+    if (weather) all.push({ id: "weather", label: t("Weather"), icon: "weather", run: () => go("home"),
+      value: weather.temperature != null ? `${Math.round(weather.temperature)}${weather.unit ?? "°"}` : weather.state.replace(/-/g, " "),
+      detail: weather.temperature != null ? weather.state.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : "" });
+    const car = hub ? carOf(hub.entities) : null;
+    if (car) all.push({ id: "car", label: t("The car"), icon: "car", value: car.battery, detail: car.detail, run: () => go("home") });
+    const moving = Object.values(installs).filter((install) => install && ["pending", "client", "downloading", "installing", "paused"].includes(install.state));
+    if (moving.length) {
+      const first = moving[0];
+      const name = games.find((game) => game.id === first.id)?.name ?? t("A game");
+      const doing = first.state === "installing" ? t("Installing") : first.state === "paused" ? t("Paused")
+        : first.state === "downloading" ? t("Downloading · {n}%", { n: Math.round(first.percent) }) : t("Waiting to start");
+      all.push({ id: "downloads", label: t("Downloads"), icon: "download", value: name,
+        detail: moving.length > 1 ? `${doing} · ${t("{n} more", { n: moving.length - 1 })}` : doing, run: openActivitiesPage });
+      if (first.state === "installing" && suspended.length) lines.push(t("{name} finishes installing once your suspended games close.", { name }));
+    }
+    if (suspended.length) {
+      const memory = suspended.reduce((sum, game) => sum + (game.memoryBytes || 0), 0);
+      all.push({ id: "suspended", label: t("Suspended"), icon: "moon", value: suspended.length === 1 ? suspended[0].title : t("{n} games", { n: suspended.length }),
+        detail: [suspended.length > 1 ? suspended.map((game) => game.title).slice(0, 2).join(", ") : t("Where you left it"), memory ? gb(memory) : ""].filter(Boolean).join(" · "),
+        run: () => { const game = games.find((item) => item.id === suspendedGames()[0]?.id); if (game) openGameDetails(game); } });
+      lines.push(suspended.length === 1 ? t("{name} is waiting where you left it.", { name: suspended[0].title })
+        : t("{n} games are suspended, using {size}.", { n: suspended.length, size: gb(memory) }));
+    }
+    if (sale.length) {
+      const top = sale[0];
+      all.push({ id: "wishlist", label: t("Wishlist"), icon: "tag", value: sale.length === 1 ? t("1 on sale") : t("{n} on sale", { n: sale.length }),
+        detail: `${top.name} −${Math.round(top.discount ?? 0)}%`, run: () => openGameDetails(top) });
+      lines.push(t("{name} is {n}% off.", { name: top.name, n: Math.round(top.discount ?? 0) }));
+    }
+    if (free.length) {
+      const until = dayName(free[0].ends);
+      all.push({ id: "epic", label: t("Free on Epic"), icon: "gift", value: free[0].title, detail: until ? t("Free until {day}", { day: until }) : t("Free this week") });
+      lines.push(until ? t("{name} is free on Epic until {day}.", { name: free[0].title, day: until }) : t("{name} is free on Epic this week.", { name: free[0].title }));
+    }
+    const now = Date.now() / 1000;
+    const fresh = games.filter((game) => !game.hidden && !isTool(game) && !game.playtimeMinutes && (game.installedAt ?? game.addedAt ?? 0) > now - 7 * 86_400)
+      .sort((a, b) => (b.installedAt ?? b.addedAt ?? 0) - (a.installedAt ?? a.addedAt ?? 0));
+    if (fresh.length) {
+      all.push({ id: "new", label: t("New in your library"), icon: "spark", value: fresh[0].name,
+        detail: fresh.length > 1 ? t("and {n} more this week", { n: fresh.length - 1 }) : t("Added this week"), run: () => openGameDetails(fresh[0]) });
+    }
+    // Four cards beside the briefing; what doesn't fit is said in the briefing.
+    const cards = all.slice(0, 4);
+    if (!lines.length) lines.push(t("Nothing waiting on you, sir. A quiet one."));
+    return { cards, briefing: lines.slice(0, 4) };
+  }, [hub, installs, games, suspended, sale, free]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** What Jarvis may say about a game on this page: everything but the hours played, which the stats row shows. */
-const tabFacts = (game: Game, extra?: Parameters<typeof gameFacts>[1]) => ({ ...gameFacts(game, extra), played: undefined });
-
-/** Hours played, achievements and size: the one place the page shows hours played. */
-function HeroStats({ game }: { game: Game }) {
-  return <div className="hero-stats">
-    {game.playtimeMinutes > 0 && <Stat value={playedTime(game.playtimeMinutes)} label={t("Played")} />}
-    {game.achievements && <AchievementsStat a={game.achievements} />}
-    {game.installed && !isEmulatedGame(game) && <Stat value={size(game.sizeBytes)} label={t("On disk")} />}
+function TodaySection({ active, go, rows }: { active: boolean; go: (section: HubSection) => void; rows: (list: SheetRow[]) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const games = useStore((state) => state.games);
+  const { cards, briefing } = useTodayCards(active, go);
+  // Three to five of today's picks (the same row as Play and the widget), then Surprise me.
+  const picks = useMemo(() => todayPicks(games, 4), [games]);
+  const surprise = () => { useJarvisState.setState({ surpriseAsked: Date.now() }); go("play"); };
+  const [focused] = useHubFocus(box, active, (id) => {
+    if (id === "surprise") return surprise();
+    if (id.startsWith("pick:")) { const game = games.find((item) => item.id === id.slice(5)); if (game) openGameDetails(game); return; }
+    cards.find((card) => `card:${card.id}` === id)?.run?.();
+  });
+  rows([{ id: "refresh", label: t("Read the house again"), icon: SHEET_ICONS.refresh, run: () => { void refreshHub(true); } }]);
+  const focus = (id: string) => active && focused === id ? " is-focused" : "";
+  // 3.0.0 (2.5.0 tour L7, Tour25Jarvis): the tab fills the page like Play. The briefing (45%) and the value cards (55%) grow into
+  // the space, then five picks with their art run down to 48 px from the bottom. No cards: the briefing spans the page.
+  const layout = todayCardsLayout(cards.length);
+  return <div ref={box} className="core-hub-today">
+    <div className={`core-hub-brief-row is-${layout}`}>
+      <section className="core-hub-card core-hub-briefing">
+        <h3 className="core-hub-cap">{t("Briefing")}</h3>
+        <ul>{briefing.map((line) => <li key={line}><Icon name="spark" /><span>{line}</span></li>)}</ul>
+      </section>
+      {layout !== "none" && <div className={`core-hub-cards is-${layout}`}>
+        {cards.map((card) => <button key={card.id} type="button" data-hub-item={`card:${card.id}`} className={`core-hub-card core-hub-value${focus(`card:${card.id}`)}`}
+          onClick={card.run}>
+          <span className="core-hub-cap"><Icon name={card.icon} />{card.label}</span>
+          <strong>{card.value}</strong>
+          {card.detail && <small>{card.detail}</small>}
+        </button>)}
+      </div>}
+    </div>
+    <h3 className="core-hub-rowcap">{t("Jarvis suggests")}</h3>
+    <div className="core-hub-picks">
+      {picks.map((pick) => {
+        const hours = hltbCached(pick.game)?.main;
+        const art = pick.game.art.hero.length ? pick.game.art.hero : pick.game.art.cover;
+        return <button key={pick.game.id} type="button" data-hub-item={`pick:${pick.game.id}`} className={`core-hub-pick${focus(`pick:${pick.game.id}`)}`}
+          onClick={() => openGameDetails(pick.game)}>
+          <span className="core-hub-art" aria-hidden="true">{art.length > 0 && <Img srcs={art} />}</span>
+          <span className="core-hub-pick-text"><b>{pick.game.name}</b><small>{hours ? t("About {hours} to beat", { hours: formatHours(hours) }) : pick.game.lastPlayed ? t("In your library") : t("Not started yet")}</small></span>
+        </button>;
+      })}
+      <button type="button" data-hub-item="surprise" className={`core-hub-pick is-surprise${focus("surprise")}`} onClick={surprise}>
+        <span className="core-hub-die" aria-hidden="true"><Icon name="die" /></span>
+        <span className="core-hub-pick-text"><b>{t("Surprise me")}</b><small>{t("Roll the die")}</small></span>
+      </button>
+    </div>
   </div>;
 }
 
-/** The row for one turn of the page: games not seen yet while a full row of them is left, the whole library after that. */
-function deal(pool: Game[], seen: string[], now: number, turn: number, trending: ReadonlySet<string>) {
-  const genre = mostPlayedGenre(pool, now);
-  const fresh = tonightPicks(pool.filter((game) => !seen.includes(game.id)), now, turn, ROW, trending, genre);
-  return fresh.length >= ROW || !seen.length ? fresh : tonightPicks(pool, now, turn, ROW, trending, genre);
-}
-/** What X leaves behind: the games shown so far, or nothing once fewer than a full row would be left. */
-function turned(pool: Game[], seen: string[], picks: TonightPick[]) {
-  const passed = [...(picks.some(({ game }) => seen.includes(game.id)) ? [] : seen), ...picks.map(({ game }) => game.id)];
-  return pool.filter((game) => !passed.includes(game.id)).length >= ROW ? passed : [];
-}
+// ---- Home --------------------------------------------------------------------------------------------------------------
 
-/** Surprise me's states (signed off): at rest, shuffling through a few covers, landed with Play and Pick again. */
-type Surprise = { stage: "rest" } | { stage: "shuffling"; reel: Game[]; step: number } | { stage: "landed"; game: Game; button: 0 | 1 };
-
-/** Where the bubble hangs from: Jarvis's core in the bar (the tab's own icon beside the Core mark).
- *  Core 2.3.0 (2.2.0 tour: "text box coming from core logo not Jarvis logo"): never the Core logo. While Orbit is
- *  open or closing the bar's icon is hidden, so the bubble waits for it; `late` (Orbit left open) takes Jarvis's
- *  own tab in Orbit instead. */
-function bubbleSource(late = false): Element | null {
-  const bar = document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon > *")
-    ?? document.querySelector(".topbar .active-section:not([data-hidden]) .section-icon");
-  if (bar || !late) return bar;
-  return Array.from(document.querySelectorAll(".core-jarvis-icon")).find((icon) => icon.getBoundingClientRect().width > 0) ?? null;
+/** 3.0.0 (Tour25Jarvis, "an empty state"): set-up and empty messages sit centred on the whole page, not in a half-width box. */
+function HomeEmpty({ title, icon = "bulb", children, action }: { title?: string; icon?: HubIcon; children: ReactNode; action?: ReactNode }) {
+  return <div className="core-hub-empty">
+    <span className="core-hub-empty-ring" aria-hidden="true"><Icon name={icon} /></span>
+    {title && <h3>{title}</h3>}
+    <p>{children}</p>
+    {action}
+  </div>;
 }
 
-/** "What do I play now?": a handful of games from the library, each proposed for its own reason. */
-export function JarvisTab({ active }: { active: boolean }) {
-  const games = useStore((state) => state.games);
-  const steamTop = useStore((state) => state.steamStore?.shelves.find((shelf) => shelf.id === "top")?.games);
-  // What people are playing right now (Steam's public chart, asked at most once an hour): the web's viral games.
-  const [played, setPlayed] = useState<{ appId: number; name: string }[]>([]);
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    api.steamTrending().then((list) => { if (live) setPlayed(list); }, () => {});
-    return () => { live = false; };
-  }, [active]);
-  // Andrea, 10 Dec (E55): «nella pagina per te usa sempre le cover quadrate», whatever the Settings choice.
-  const square = true;
-  const reduced = useReducedMotion();
-  // The day decides where each list starts, so tomorrow's evening differs from tonight's; X turns the page.
-  const [turn, setTurn] = useState(() => Math.floor(Date.now() / 86_400_000) % 5);
-  const now = useMemo(() => Math.floor(Date.now() / 1000), [turn]);
-  // What X has already turned past: «Other ideas» brings other games until the library has gone round once.
-  const [seen, setSeen] = useState<string[]>([]);
-  // The whole library: every reason looks only at what is installed, except the games trending right now,
-  // which are proposed even when still to install (Andrea, 9 Dec; tonight.ts).
-  const pool = useMemo(() => games.filter((game) => !game.hidden && isGame(game) && !isTool(game)), [games]); // 1.4.0: no tools
-  // The library's games that the stores list at the top right now, and where.
-  const trends = useMemo(() => {
-    const top = new Set((steamTop ?? []).map((game) => game.steamAppId).filter(Boolean));
-    const playedIds = new Set(played.map((game) => game.appId));
-    // Games bought in another store are recognised by their title.
-    const playedNames = new Set(played.map((game) => titleKey(game.name)).filter((key) => key.length > 2));
-    const found = new Map<string, Trend>();
-    for (const game of pool) {
-      if ((game.steamAppId && playedIds.has(game.steamAppId)) || playedNames.has(titleKey(game.name))) found.set(game.id, "played");
-      else if (game.steamAppId && top.has(game.steamAppId)) found.set(game.id, "steam");
-      else if (game.tags?.includes("popular")) found.set(game.id, "pass");
-    }
-    return found;
-  }, [pool, steamTop, played]);
-  const trending = useMemo(() => new Set(trends.keys()), [trends]);
-  const picks = useMemo(() => deal(pool, seen, now, turn, trending), [pool, seen, now, turn, trending]);
-  // Core: Surprise me ends the row while there is an installed game to draw.
-  const canSurprise = useMemo(() => surprisePool(games).length > 0, [games]);
-  const [surprise, setSurprise] = useState<Surprise>({ stage: "rest" });
-  const [dieValue, setDieValue] = useState(5); // 2.2.0: the face toward you
-  const [rolls, setRolls] = useState(0);
-  const [wanted, setWanted] = useState<string | null>(null);
-  const [dir, setDir] = useState<"l" | "r">("r");
-  const onSurprise = canSurprise && (wanted === SURPRISE || !picks.length);
-  const found = picks.findIndex(({ game }) => game.id === wanted);
-  const at = onSurprise ? picks.length : found < 0 ? 0 : found;
-  const pick = onSurprise ? undefined : picks[at] as TonightPick | undefined;
-  const landed = surprise.stage === "landed" ? surprise.game : undefined;
-  const game = pick?.game ?? (onSurprise ? landed : undefined);
-
-  useEffect(() => {
-    if (!active) return;
-    setSelected(game?.id ?? null);
-    if (game) setFocus(game);
-  }, [active, game]);
-
-  // HowLongToBeat's times feed Jarvis's lines ("about 12 hours to beat"): asked once per game, then cached.
-  useEffect(() => {
-    if (!active) return;
-    for (const item of picks) void hltbFor(item.game);
-  }, [active, picks]);
-
-  // The covers of this row and of the next one are made ready ahead, at the size the Library already keeps:
-  // «Other ideas» then finds its covers decoded instead of asking for each as it appears.
-  const edge = artEdge.tile() || artEdge.cover();
-  const ahead = useMemo(() => deal(pool, turned(pool, seen, picks), now, turn + 1, trending), [pool, seen, picks, now, turn, trending]);
-  useEffect(() => {
-    const row = picks.map((item) => item.game);
-    const next = ahead.map((item) => item.game);
-    prepareThumbnails([...row, ...next].map((item) => ({ path: coverPath(item, square, true) ?? "", edge })), "tonight");
-    preloadImages(row.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.near, "tonight");
-    preloadImages(next.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.preload, "tonight");
-  }, [picks, ahead, square, edge]);
-
-  // What I say comes out of Jarvis's core in the bar, as a bubble.
-  const stage = useRef<HTMLElement>(null);
-  const [anchor, setAnchor] = useState<BubbleAnchor>();
-  useLayoutEffect(() => {
-    if (!active) { setAnchor(undefined); return; }
-    const read = (late = false) => {
-      const source = bubbleSource(late);
-      const box = stage.current?.getBoundingClientRect();
-      const mark = source?.getBoundingClientRect();
-      if (!box || !mark?.width) return undefined;
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      return { x: Math.round(mark.left + mark.width / 2 - box.left), y: Math.round(mark.bottom - box.top), min: Math.round(BUBBLE_GUTTER * rem - box.left) };
-    };
-    // I speak once the page is in and the core stands still: the bubble is born where it will stay, and never
-    // moves while it opens. The bar slides when the tab changes, so the place is read until it stops changing.
-    const started = performance.now();
-    let frame = 0, still = 0, before = "";
-    const watch = () => {
-      const waited = performance.now() - started;
-      const place = read(waited > 3000);
-      const key = place ? `${place.x},${place.y},${place.min}` : "";
-      still = key && key === before ? still + 1 : 0;
-      before = key;
-      if (place && still >= 3 && waited >= BUBBLE_WAIT) return setAnchor(place);
-      if (waited < 8000) frame = requestAnimationFrame(watch);
-    };
-    frame = requestAnimationFrame(watch);
-    const resized = () => { const place = read(); if (place) setAnchor((current) => current && place); };
-    window.addEventListener("resize", resized);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("resize", resized); };
-  }, [active, !!game || onSurprise]);
-
-  // First the greeting (Jarvis's time-of-day lines); then, once the selection rests on a game, what I think of
-  // that one. Opening the page again starts from a new greeting.
-  const [greeting, setGreeting] = useState<string | null>(null);
-  const [comment, setComment] = useState<string | null>(null);
-  const moved = useRef(false);
-  useEffect(() => {
-    if (active) { setGreeting(jarvisSpeak("time", { hour: new Date().getHours() })); return; }
-    moved.current = false;
-    setComment(null);
-    setGreeting(null);
-  }, [active]);
-  const trend = pick ? trends.get(pick.game.id) : undefined;
-  useEffect(() => {
-    if (!active || !pick) return;
-    const timer = window.setTimeout(() => setComment(jarvisSpeak(situationOf(pick.reason),
-      tabFacts(pick.game, { genre: pick.genre, trend }))), moved.current ? COMMENT_SETTLE : GREETING_HOLD);
-    return () => window.clearTimeout(timer);
-  }, [active, pick?.game.id, pick?.reason, trend]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Surprise me: a few covers go by, slowing down, then it lands on the pick and Jarvis says so.
-  const shuffle = useCallback((not?: string) => {
-    const chosen = surprisePick(games, not);
-    if (!chosen) { setComment(nothingLeftLine()); return; } // 2.2.0: says so when nothing is left to pick
-    setDieValue((showing) => nextDieValue(showing)); // 2.2.0: every roll lands on another face
-    setRolls((n) => n + 1);
-    if (reduced) return land(chosen);
-    setSurprise({ stage: "shuffling", reel: shuffleReel(games, chosen, REEL_STEPS.length), step: 0 });
-  }, [games, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
-  const onSurpriseNow = useRef(false);
-  onSurpriseNow.current = onSurprise;
-  const land = (chosen: Game) => {
-    setSurprise({ stage: "landed", game: chosen, button: 0 });
-    // Jarvis names the pick, unless the selection has already moved along the row.
-    if (onSurpriseNow.current) setComment(jarvisSpeak("surprise", tabFacts(chosen)));
-    // 1.4.0: he winks when Surprise me lands.
-    playJarvisMoment("wink");
+function HomeSection({ active, rows }: { active: boolean; rows: (list: SheetRow[]) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const configured = useHaConfigured();
+  const { hub, loading, error } = useHomeHub();
+  const entities = hub?.entities ?? [];
+  const [adjust, setAdjust] = useState<{ id: string; value: number } | null>(null);
+  const entityOf = (id: string | null) => entities.find((entity) => `tile:${entity.id}` === id);
+  const openSlider = (entity: HubEntity) => {
+    const slider = sliderOf(entity);
+    if (slider) setAdjust({ id: entity.id, value: entity.level ?? (entity.domain === "climate" ? Math.round((slider.min + slider.max) / 2) : 0) });
   };
-  useEffect(() => {
-    if (surprise.stage !== "shuffling") return;
-    const last = surprise.step >= surprise.reel.length - 1;
-    const timer = window.setTimeout(() => last ? land(surprise.reel[surprise.step])
-      : setSurprise({ ...surprise, step: surprise.step + 1 }), REEL_STEPS[Math.min(surprise.step, REEL_STEPS.length - 1)]);
-    return () => window.clearTimeout(timer);
-  }, [surprise]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (surprise.stage !== "shuffling") return;
-    // The die rolls (1.3.0) instead of the covers going by: only the game it lands on needs its cover now.
-    preloadImages(surprise.reel.slice(-1).map((item) => coverPreloadSrc(item, square, edge, true)), Priority.now, "tonight");
-  }, [surprise.stage === "shuffling" ? surprise.reel : null]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The Control Center's Jarvis widget asked for Surprise me: the tab opens on the tile and runs it.
-  const surpriseAsked = useJarvisState((state) => state.surpriseAsked);
-  useEffect(() => {
-    if (!active || !surpriseAsked || !canSurprise) return;
-    useJarvisState.setState({ surpriseAsked: null });
-    moved.current = true;
-    setWanted(SURPRISE);
-    shuffle();
-  }, [active, surpriseAsked, canSurprise, shuffle]);
-
-  const voice = comment ?? greeting;
-
-  // Jarvis's mark (1.3.0): speaking while the bubble's words come in, listening while you choose or the die
-  // rolls, resting otherwise.
-  const [listening, setListening] = useState(false);
-  const listenTimer = useRef(0);
-  const listen = () => {
-    setListening(true);
-    window.clearTimeout(listenTimer.current);
-    listenTimer.current = window.setTimeout(() => setListening(false), LISTEN_MS);
-  };
-  useEffect(() => () => window.clearTimeout(listenTimer.current), []);
-  const [speaking, setSpeaking] = useState(false);
-  useEffect(() => {
-    if (!active || !voice || !anchor) return;
-    setSpeaking(true);
-    setListening(false);
-    const words = voice.trim().split(/\s+/).length;
-    const timer = window.setTimeout(() => setSpeaking(false), BUBBLE_IN * 1000 + (BUBBLE_WORDS_AFTER + words) * WORD_MS + 250);
-    return () => { window.clearTimeout(timer); setSpeaking(false); };
-  }, [active, voice, !!anchor]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    // 1.4.0: thinking (a light round him) while the die rolls, his pick in the making.
-    setJarvisExpression(!active ? "rest" : surprise.stage === "shuffling" ? "thinking" : speaking ? "speaking" : listening ? "listening" : "rest");
-  }, [active, speaking, listening, surprise.stage]);
-  useEffect(() => () => setJarvisExpression("rest"), []);
-  // The widget shows what Jarvis says here.
-  useEffect(() => { if (active && voice) publishJarvisLine(voice); }, [active, voice]);
-
-  // 1.4.0: taking his pick pleases him (a quick flick of his mark).
-  const open = useCallback((item: Game) => { setWanted(item.id); playJarvisMoment("pleased"); openGameDetails(item); }, []);
-  const options = useCallback((item: Game) => { setWanted(item.id); openGameMenu(item); }, []);
-  const play = (item: Game) => { playJarvisMoment("pleased"); openGameDetails(item); void launchFromDetails(item); };
-  const [sheet, setSheet] = useState(false);
-  const otherIdeas = () => {
-    moved.current = true;
-    listen();
-    setWanted(null);
-    // Fewer than a full row left: the round starts again, so the row is never down to a game or two.
-    setSeen(turned(pool, seen, picks));
-    setTurn((value) => value + 1);
-  };
-
+  const [focused] = useHubFocus(box, active && !adjust, (id) => {
+    if (id === "settings") return openJarvisSettings();
+    const entity = entityOf(id);
+    if (!entity) return;
+    if (entity.kind === "climate") return openSlider(entity);
+    void pressTile(entity);
+  });
+  // The slider: left and right step it, A or B is done (the value is sent as it settles).
   useInput((action) => {
-    if (!pick && !onSurprise) return false;
-    if (onSurprise && landed && (action === "left" || action === "right")) {
-      // Landed: Play and Pick again sit under the game; left from Play goes back along the row.
-      if (surprise.stage === "landed" && action === "right") return surprise.button === 0 ? setSurprise({ ...surprise, button: 1 }) : "edge";
-      if (surprise.stage === "landed" && surprise.button === 1) return setSurprise({ ...surprise, button: 0 });
-    }
+    if (!adjust) return false;
+    const entity = entities.find((item) => item.id === adjust.id);
+    if (!entity) { setAdjust(null); return; }
     if (action === "left" || action === "right") {
-      const index = at + (action === "left" ? -1 : 1);
-      const next = picks[index];
-      if (!next && !(canSurprise && index === picks.length)) return "edge";
-      moved.current = true;
-      listen();
-      setDir(action === "left" ? "l" : "r");
-      if (surprise.stage === "landed") setSurprise({ ...surprise, button: 0 });
-      return setWanted(next ? next.game.id : SURPRISE);
+      const next = stepLevel(entity, adjust.value, action === "left" ? -1 : 1);
+      if (next == null || next === adjust.value) return "edge";
+      setAdjust({ id: adjust.id, value: next });
+      setTileLevel(entity, next);
+      return;
     }
-    if (action === "up" || action === "down") return "edge";
-    if (onSurprise) {
-      if (action === "a") {
-        if (surprise.stage === "rest") return shuffle();
-        if (surprise.stage === "landed") return surprise.button === 0 ? play(surprise.game) : shuffle(surprise.game.id);
-        return "silent";
-      }
-    } else if (pick) {
-      if (action === "a") return open(pick.game);
-    }
-    // Core 2.3.0 (the 22 Dec control rules): X opens Options (Other ideas first, then the game's options; were X and
-    // Start), and Start, the page's own menu, deals other ideas at once.
-    if (action === "x") return setSheet(true); // meaning: options
-    if (action === "menu") return otherIdeas(); // meaning: more
+    if (action === "a" || action === "b") { setAdjust(null); return; }
+    if (action === "up" || action === "down") return "silent";
     return false;
-  }, Layer.view, active && !sheet);
-  const hints: Hint[] = onSurprise
-    ? surprise.stage === "landed"
-      ? [["a", surprise.button === 0 ? "Play" : "Roll again"], ["x", "Options"], ["menu", "Other ideas"]]
-      : surprise.stage === "rest" ? [["a", "Roll"], ["x", "Options"], ["menu", "Other ideas"]] : [["x", "Options"], ["menu", "Other ideas"]]
-    : pick ? [["a", "Open"], ["x", "Options"], ["menu", "Other ideas"]] : [];
-  useHints(hints, Layer.view, active && !sheet);
-  const sheetGame = onSurprise ? landed : pick?.game;
-  const sheetRows: SheetRow[] = [
-    { id: "ideas", label: t("Other ideas"), sub: t("A new row of picks"), icon: SHEET_ICONS.refresh, run: () => { otherIdeas(); } },
-    ...(sheetGame ? [{ id: "game", label: t("Game options"), sub: sheetGame.name, icon: SHEET_ICONS.sliders, chevron: true, run: () => options(sheetGame) }] : []),
-  ];
-  const sheetView = <OptionsSheet open={sheet && active} title={t("Options")} context={sheetGame?.name} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />;
+  }, Layer.view + 2, active && !!adjust);
+  const current = entityOf(focused);
+  const slider = current ? sliderOf(current) : null;
+  rows([
+    ...(current && slider ? [{ id: "level", label: t(current.domain === "light" ? "Brightness" : current.domain === "media_player" ? "Volume" : "Temperature"),
+      value: current.level != null ? `${current.level}${slider.unit}` : undefined, icon: SHEET_ICONS.sliders, run: () => openSlider(current) }] : []),
+    { id: "refresh", label: t("Read the house again"), icon: SHEET_ICONS.refresh, run: () => { void refreshHub(true); } },
+  ]);
+  const note = t("Locks, the garage and the alarm only ever show their state here; A asks your phone.");
+  const settingsButton = (label: string) => <button type="button" data-hub-item="settings"
+    className={`core-hub-btn is-big${active && focused === "settings" ? " is-focused" : ""}`} onClick={openJarvisSettings}>{label}</button>;
+  if (!configured) return <div ref={box} className="core-hub-home"><HomeEmpty title={t("Home Assistant isn't set up yet")} icon="scene"
+    action={settingsButton(t("Set up Home Assistant"))}>
+    {t("Its address and token go in Settings › Home Assistant. Then the lights and scenes you label Core show here.")}</HomeEmpty></div>;
+  if (!hub) return <div ref={box} className="core-hub-home">{error
+    ? <HomeEmpty title={t("The house didn't answer")} icon="sensor" action={settingsButton(t("Check Home Assistant"))}>{t("Home Assistant said: {why}", { why: error })}</HomeEmpty>
+    : <HomeEmpty icon="sensor">{t("Asking the house…")}</HomeEmpty>}</div>;
+  if (!entities.length) return <div ref={box} className="core-hub-home"><HomeEmpty title={t("No home tiles yet")} action={settingsButton(t("Show me how"))}>
+    {hub.label ? t("Nothing carries the Core label yet, sir. Add it to a light or a scene in Home Assistant and it shows here.")
+      : t("In Home Assistant, make a label called Core and give it to the lights, scenes, TV and rooms you want here.")} {note}</HomeEmpty></div>;
+  // 3.0.0 (Tour25Jarvis): the tiles fill the page, four across and three down in view; fewer tiles get bigger (homeGrid).
+  const grid = homeGrid(entities.length);
+  return <div ref={box} className="core-hub-home">
+    <div className={`core-hub-tiles${loading ? " is-loading" : ""}`} style={{ "--hub-cols": grid.cols, "--hub-rows": grid.rows } as CSSProperties}>
+      {entities.map((entity) => <HomeTile key={entity.id} entity={entity} focused={active && focused === `tile:${entity.id}`}
+        adjust={adjust?.id === entity.id ? adjust.value : null}
+        onPress={() => entity.kind === "climate" ? openSlider(entity) : void pressTile(entity)} />)}
+    </div>
+  </div>;
+}
 
-  if (!picks.length && !canSurprise) return <main className="tonight tonight-empty" aria-label={t("Jarvis")}>
-    <JarvisCore size="5.2rem" />
-    <h1>{t("I have nothing to suggest yet")}</h1>
-    <p>{t("Install a game or play one for a while: I will start from there.")}</p>
-  </main>;
+// ---- Talk --------------------------------------------------------------------------------------------------------------
 
-  // «Other ideas» deals a new row: the covers on the table slide away to the left one after the other, the new
-  // ones come in from the right the same way. Only transform and opacity move; with reduced motion they fade.
-  const card = {
-    in: { opacity: 0, x: reduced ? 0 : 56 },
-    rest: { opacity: 1, x: 0, transition: { duration: reduced ? .2 : .38, ease: [.16, 1, .3, 1] as const } },
-    out: { opacity: 0, x: reduced ? 0 : -40, transition: { duration: reduced ? .16 : .18, ease: [.4, 0, 1, 1] as const } },
+const clock = (at: number) => {
+  const today = new Date().toDateString() === new Date(at).toDateString();
+  const yesterday = new Date(Date.now() - 86_400_000).toDateString() === new Date(at).toDateString();
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(at);
+  return today ? time : yesterday ? t("yesterday") : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(at);
+};
+
+/** The TV's own reply, as the hold-Y panel gives it when home doesn't answer. */
+function localReply(words: string): string {
+  const found = localGames(words);
+  const games = found.games.flatMap((item) => "game" in item ? [item.game] : []);
+  const reply = jarvisAnswer(words, games, games.length + found.apps.length);
+  return reply?.text ?? (games[0] ? t("{name}, I believe.", { name: games[0].name }) : t("Nothing in Core by that name, sir."));
+}
+
+let asking = 0;
+async function askTyped(words: string) {
+  const run = ++asking;
+  say(t("One moment, sir."));
+  setJarvisExpression("thinking");
+  const local = localReply(words);
+  const reply = await askJarvis(words, () => local);
+  if (run !== asking) return;
+  setJarvisExpression("rest");
+  const text = reply.from === "tv" ? local : reply.from === "guard" ? t(reply.text) : reply.text;
+  rememberExchange(words, { ...reply, text });
+  say(text);
+  if (reply.from === "home") void speakHome(text);
+}
+
+function TalkSection({ active, rows, typing, setTyping }: {
+  active: boolean; rows: (list: SheetRow[]) => void; typing: boolean; setTyping: (on: boolean) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const list = useTalkList((state) => state.list);
+  const field = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState("");
+  const [about, setAbout] = useState<TalkEntry | null>(null);
+  const type = (entry: TalkEntry | null) => { setAbout(entry); setText(""); setTyping(true); };
+  const [focused] = useHubFocus(box, active && !typing, (id) => {
+    if (id === "hold") return say(t("Hold Y and speak, sir. Let go when you're done."));
+    if (id === "type") return type(null);
+    const entry = list.find((item) => `talk:${item.at}` === id);
+    if (entry) type(entry);
+  });
+  rows([{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
+    disabled: !list.length, run: () => { forgetTalk(); say(t("Forgotten, sir.")); } }]);
+  const send = (words: string) => {
+    setTyping(false);
+    const said = words.trim();
+    if (!said) return;
+    // Within five minutes the same conversation goes on at home; later, the old question comes along with the new one.
+    const quoted = about && Date.now() - about.at >= FOLLOW_UP_MS ? t("About \"{asked}\": {words}", { asked: about.asked, words: said }) : said;
+    void askTyped(quoted);
   };
-  const reelGame = landed;
-  const heroKey = onSurprise ? `${SURPRISE}:${landed?.id ?? "waiting"}` : game?.id ?? "none";
-  return <main ref={stage} className="tonight core-jarvis-tab" aria-label={t("Jarvis")} data-dir={dir}>
-    {sheetView}
-    <AnimatePresence mode="wait">
-      {active && anchor && voice && <TonightBubble key={voice} voice={voice} anchor={anchor} reduced={reduced} />}
-    </AnimatePresence>
-    <section className="tonight-hero">
-      {/* Only the lines about the game change with the selection: the outgoing ones fade under the incoming. */}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={heroKey} className="tonight-pick" initial={{ opacity: 0, y: reduced ? 0 : 10 }} animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0 }} transition={{ duration: .24, ease }}>
-          {/* 2.1.0 (T20Jarvis): "Surprise me" is said once, as the title on the die; after the roll, "The die picked". */}
-          {onSurprise ? <>
-            {landed && <p className="tonight-reason">{t("The die picked")}</p>}
-            {landed ? <>
-              <div className="hero-title"><Img srcs={landed.art.logo} className="hero-logo" trim fallback={<GameName name={landed.name} />} /></div>
-              <p className="tonight-why">{surpriseWhy(landed)}</p>
-              <HeroStats game={landed} />
-              <div className="hero-actions core-surprise-actions">
-                <button type="button" className={`btn btn-play${active && surprise.stage === "landed" && surprise.button === 0 ? " is-focused" : ""}`} onClick={() => play(landed)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>{t("Play")}
-                </button>
-                <button type="button" className={`btn btn-pill${active && surprise.stage === "landed" && surprise.button === 1 ? " is-focused" : ""}`} onClick={() => shuffle(landed.id)}>
-                  {t("Roll again")}
-                </button>
-              </div>
-            </> : <>
-              <div className="hero-title"><GameName name={t("Surprise me")} /></div>
-              <p className="tonight-why">{t("Any game you have installed and haven't played in a while.")}</p>
-              <div className="hero-actions core-surprise-actions">
-                <button type="button" className={`btn btn-play core-surprise-roll${active && surprise.stage === "rest" ? " is-focused" : ""}`}
-                  onClick={() => { setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
-                  <Die size="1.5rem" still value={dieValue} />{t("Roll")}
-                </button>
-              </div>
-            </>}
-          </> : pick && game && <>
-            <p className="tonight-reason">{TITLES[pick.reason]()}</p>
-            <div className="hero-title"><Img srcs={game.art.logo} className="hero-logo" trim fallback={<GameName name={game.name} />} /></div>
-            <p className="tonight-why">{why(pick, trend)}</p>
-            <HeroStats game={game} />
-          </>}
-        </motion.div>
-      </AnimatePresence>
-    </section>
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div key={turn} className="tonight-rail" role="list" initial="in" animate="rest" exit="out"
-        variants={{ rest: { transition: { staggerChildren: reduced ? 0 : .045 } }, out: { transition: { staggerChildren: reduced ? 0 : .022 } } }}>
-        {picks.map((item, index) => <div key={item.game.id} role="listitem" className={`tonight-slot${index === at && !onSurprise ? " is-current" : ""}`}>
-          <motion.div className="tonight-deal" variants={card}>
-            <Cover game={item.game} focused={active && index === at && !onSurprise} onClick={open} onOptions={options} artEdge={edge} alwaysSquare />
-            <span className="tonight-slot-reason">{TITLES[item.reason]()}</span>
-          </motion.div>
-        </div>)}
-        {canSurprise && <div key={SURPRISE} role="listitem" className={`tonight-slot core-surprise-slot${onSurprise ? " is-current" : ""}`} data-stage={surprise.stage}>
-          <motion.div className="tonight-deal" variants={card}>
-            {reelGame
-              ? <span className="core-surprise-landed">
-                  <Cover key={reelGame.id} game={reelGame} focused={active && onSurprise && surprise.stage !== "landed"} artEdge={edge} alwaysSquare
-                    onClick={() => { setWanted(SURPRISE); if (surprise.stage === "landed") play(surprise.game); }} />
-                  <Die className="core-surprise-corner" still value={dieValue} />
-                </span>
-              : <div className={`cover library-card game-cover-square core-surprise-card${active && onSurprise ? " is-focused" : ""}`} data-ui-click=""
-                  onClick={() => { moved.current = true; setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
-                  <div className="cover-frame">
-                    <div className="library-card-inner">
-                      {/* The die alone; it hops and tumbles while it rolls, then the game it lands on takes the slot. */}
-                      {/* 2.2.0: one continuous tumble per roll, landing on a new face */}
-                      {surprise.stage === "shuffling" ? <Die key={`roll-${rolls}`} rolling value={dieValue} /> : <Die value={dieValue} />}
-                    </div>
-                  </div>
-                </div>}
-            <span className="tonight-slot-reason">{t("Roll the die")}</span>
-          </motion.div>
-        </div>}
-      </motion.div>
-    </AnimatePresence>
+  const focus = (id: string) => active && !typing && focused === id ? " is-focused" : "";
+  // 3.0.0 (Tour25Jarvis): two big ways in share the width, then Recent runs down to 48 px from the bottom.
+  return <div ref={box} className="core-hub-talk">
+    <div className="core-hub-talk-actions">
+      <button type="button" data-hub-item="hold" className={`core-hub-way is-voice${focus("hold")}`}>
+        <span className="core-hub-way-mark" aria-hidden="true"><Icon name="mic" /></span>
+        <span><b>{t("Hold Y to talk")}</b><small>{t("Your controller's mic, or the room")}</small></span>
+      </button>
+      <button type="button" data-hub-item="type" className={`core-hub-way${focus("type")}`} onClick={() => type(null)}>
+        <span className="core-hub-way-mark" aria-hidden="true"><Icon name="keys" /></span>
+        <span><b>{t("Type a question")}</b><small>{t("Opens the keyboard")}</small></span>
+      </button>
+    </div>
+    {typing && <div className="core-hub-typing">
+      {about && <small>{t("Following on from \"{asked}\"", { asked: about.asked })}</small>}
+      <input ref={field} className="core-hub-field" value={text} onChange={(event) => setText(event.target.value)} placeholder={t("Ask Jarvis…")} />
+      <InlineKeyboard field={field} value={text} onChange={setText} maxLength={300} onConfirm={send} onCancel={() => setTyping(false)} restoreOnCancel={false} />
+    </div>}
+    <div className="core-hub-recent-head">
+      <h3 className="core-hub-rowcap">{t("Recent")}</h3>
+      <small>{t("Kept on this PC only, never logged · X › Forget conversations")}</small>
+    </div>
+    {list.length ? <div className="core-hub-talk-list">
+      {list.map((entry) => <button key={entry.at} type="button" data-hub-item={`talk:${entry.at}`} className={`core-hub-talkrow${focus(`talk:${entry.at}`)}`}
+        onClick={() => type(entry)}>
+        <span><b>{t("You")}: {entry.asked}</b><small>{entry.answer}</small></span>
+        <em>{t(talkFrom(entry))} · {clock(entry.at)}</em>
+      </button>)}
+    </div> : <p className="core-hub-talk-empty">{t("Nothing asked yet. Hold Y anywhere in Core, or type a question here.")}</p>}
+  </div>;
+}
+
+// ---- The hub -----------------------------------------------------------------------------------------------------------
+
+export function JarvisTab({ active }: { active: boolean }) {
+  const [section, setSection] = useState<HubSection>("today");
+  const [sheet, setSheet] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const surpriseAsked = useJarvisState((state) => state.surpriseAsked);
+  const configured = useHaConfigured();
+  // Today opens first, every time; the widget's Surprise me opens Play.
+  useEffect(() => {
+    if (!active) { setTyping(false); setSheet(false); return; }
+    setSection(useJarvisState.getState().surpriseAsked ? "play" : "today");
+    publishJarvisLine(jarvisSpeak("time", { hour: new Date().getHours() }));
+  }, [active]);
+  useEffect(() => { if (active && surpriseAsked) setSection("play"); }, [active, surpriseAsked]);
+  // The house is read when the hub opens and every 30 s while it shows (only with Home Assistant set up).
+  useEffect(() => {
+    if (!active || !configured) return;
+    void refreshHub();
+    const timer = window.setInterval(() => void refreshHub(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [active, configured]);
+  const sectionRows = useRef<SheetRow[]>([]);
+  const setRows = (list: SheetRow[]) => { sectionRows.current = list; };
+  const free = active && !sheet && !typing;
+  useMeanings("screen", {
+    tabs: (side) => { setSection((current) => nextSection(current, side)); },
+    options: () => { if (section !== "play") setSheet(true); else return false; },
+  }, Layer.view, free);
+  const hints: Hint[] = [[["lb", "rb"], "Sections"], ["a", "Select"], ["x", "Options"]];
+  useHints(hints, Layer.view, free && section !== "play");
+  const rows: SheetRow[] = [
+    ...sectionRows.current,
+    { id: "settings", label: t("Jarvis settings"), sub: t("Who answers, his voice, the house"), icon: SHEET_ICONS.sliders, chevron: true, run: openJarvisSettings },
+    ...(section !== "talk" ? [{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
+      run: () => { forgetTalk(); say(t("Forgotten, sir.")); } }] : []),
+  ];
+  const tabDir = useTabDirection(section, HUB_SECTIONS, "jarvis"); // 3.0.0 (M3): sections slide toward L1/R1, never a cut
+  return <main className="core-hub" aria-label={t("Jarvis")} data-section={section} data-core-tab-dir={tabDir}>
+    <HubHeader />
+    <SectionBar section={section} />
+    <div className="core-hub-body" data-core-tab-swap="">
+      {section === "today" && <TodaySection active={free} go={setSection} rows={setRows} />}
+      {section === "home" && <HomeSection active={free} rows={setRows} />}
+      <div className="core-hub-play-wrap" hidden={section !== "play"}><JarvisPlay active={active && section === "play"} shown={active} /></div>
+      {section === "talk" && <TalkSection active={active && !sheet} rows={setRows} typing={typing} setTyping={setTyping} />}
+    </div>
+    <OptionsSheet open={sheet && active} title={t("Options")} context={t(HUB_LABELS[section])} sections={[{ rows }]} onClose={() => setSheet(false)} />
   </main>;
 }

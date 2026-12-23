@@ -15,7 +15,12 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 use super::hltb::{fallback_names, normalize, pick_row, times_from_row, HltbTimes};
 
+/// Each page gets a label of its own (Core 2.4.0): a closed window keeps its label until Windows has torn it down, and
+/// the next lookup right after used to fail with "a webview with label core-hltb-page already exists", every time.
 const LABEL: &str = "core-hltb-page";
+static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn ours(label: &str) -> bool { label == LABEL || label.strip_prefix(LABEL).is_some_and(|rest| rest.starts_with('-')) }
 const HOST: &str = "howlongtobeat.com";
 const LIMIT: Duration = Duration::from_secs(15);
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -98,8 +103,10 @@ fn search_url(name: &str) -> Option<Url> {
 
 /// Never shown, focused or listed: Core keeps the screen and the pad (see news_article.rs).
 fn hidden_window(app: &AppHandle, url: Url) -> Result<tauri::WebviewWindow, String> {
-    if let Some(stale) = app.get_webview_window(LABEL) { let _ = stale.destroy(); }
-    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    // A page a lookup left behind (it shouldn't, but one stuck page used to stop every lookup after it) is closed.
+    close_window(app);
+    let label = format!("{LABEL}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title("Core").visible(false).focused(false).skip_taskbar(true).decorations(false).shadow(false)
         .resizable(false).minimizable(false).maximizable(false).closable(false).always_on_bottom(true)
         .position(-32000.0, -32000.0).inner_size(1280.0, 900.0).devtools(false)
@@ -189,15 +196,23 @@ pub async fn lookup(app: &AppHandle, name: &str, app_id: Option<u32>) -> Result<
     Ok(None)
 }
 
-/// Called when the main window goes: no hidden page outlives Core.
+/// Called when the main window goes, and before each page: no hidden page outlives its lookup or Core.
 pub fn close_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
+    for (label, window) in app.webview_windows() {
+        if ours(&label) { let _ = window.destroy(); }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_page_has_a_label_of_its_own_and_only_ours_are_closed() {
+        assert!(ours("core-hltb-page") && ours("core-hltb-page-0") && ours("core-hltb-page-41"));
+        assert!(!ours("core-hltb-pages") && !ours("main") && !ours("core-hltb-webview"));
+    }
 
     #[test]
     fn only_howlongtobeat_loads() {

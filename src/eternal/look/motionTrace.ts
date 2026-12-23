@@ -1,0 +1,124 @@
+// Core 3.0.0 (review item M4): the [motion] probe. CI has no screen, so Core measures its own moves on his PC and writes one
+// line per move to aster.log (motionLine.ts has the numbers and the format). Moves traced: a page opening (an Orbit tab or a
+// game's page), the Control Center opening, Orbit (opening, and the pill gliding from tab to tab), an options sheet opening,
+// and a tab change inside a page (Jarvis hub, Forge, the Library's and Emulation's bars).
+//
+// Cost: one requestAnimationFrame callback per frame while a move runs (it pushes a number), one long-frame observer while it
+// runs, and one log line when it ends. Nothing runs between moves. Nothing is logged off his PC (no Tauri), while the page is
+// hidden, or when nothing moved: fewer than three frames, or the element named for the move had no animation and didn't change.
+// A move of the same kind that starts while one runs (the stick held across Orbit) extends that one: one line per movement.
+import { api, isTauri } from "../../api";
+import { idleFor } from "../../input";
+import { useStore } from "../../store";
+import { measureMove, moveLine, type MoveKind } from "./motionLine";
+
+export type { MoveKind } from "./motionLine";
+
+/** How long each kind of move is watched after it starts (the move itself plus a little to settle). */
+const WINDOW_MS: Record<MoveKind, number> = { page: 450, controlCenter: 700, orbit: 360, sheet: 400, tab: 280 };
+/** A held stick can keep one movement going; it's cut into lines this long at most. */
+const MAX_MS = 3000;
+/** A press older than this didn't start the move (a timer did): no press_ms. */
+const PRESS_FRESH_MS = 1000;
+
+type Options = {
+  /** The element that moves: used to tell a real move from nothing (its animations, or its opacity/transform changing). */
+  el?: Element | null;
+  /** The window it draws in (the Control Center can be its own window). */
+  view?: Window;
+  /** The page, when it isn't the Orbit tab in view. */
+  page?: string;
+  /** What moved, when the kind has more than one. */
+  what?: string;
+  /** How long ago the press was, when the caller knows better than the last input (the Control Center's own request). */
+  pressedAgoMs?: number;
+};
+
+type Run = { extend: (until: number) => void; stop: () => void };
+const runs = new Map<string, Run>();
+
+const look = (el: Element | null | undefined) => {
+  if (!el?.isConnected) return "";
+  const style = getComputedStyle(el);
+  return `${style.opacity}|${style.transform}|${style.translate}|${style.scale}`;
+};
+
+/** Starts watching one move. Safe to call anywhere: it does nothing off his PC. */
+export function traceMove(kind: MoveKind, options: Options = {}) {
+  if (!isTauri) return;
+  const view = options.view ?? window;
+  try { if (view.closed || view.document.hidden) return; } catch { return; }
+  const clock = () => view.performance.now();
+  const asked = clock();
+  const key = `${kind}:${view === window ? "main" : "other"}`;
+  const existing = runs.get(key);
+  if (existing) { existing.extend(asked + WINDOW_MS[kind]); return; }
+
+  const ago = options.pressedAgoMs ?? idleFor();
+  const pressed = ago >= 0 && ago <= PRESS_FRESH_MS ? asked - ago : null;
+  const page = options.page ?? useStore.getState().view;
+  const el = options.el;
+  const before = look(el);
+  const frames: number[] = [];
+  let until = asked + WINDOW_MS[kind];
+  let animated = false;
+  let frame = 0;
+  let stopped = false;
+  let longMs = 0;
+  let blame = "";
+  let observer: PerformanceObserver | undefined;
+  try {
+    const Observer = (view as Window & { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver;
+    if (Observer?.supportedEntryTypes?.includes("long-animation-frame")) {
+      observer = new Observer((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { scripts?: { invoker?: string; sourceFunctionName?: string }[] })[]) {
+          if (entry.duration <= longMs) continue;
+          longMs = entry.duration;
+          const script = entry.scripts?.slice().sort((a, b) => ((b as { duration?: number }).duration ?? 0) - ((a as { duration?: number }).duration ?? 0))[0];
+          blame = (script?.sourceFunctionName || script?.invoker || "").split("?")[0].slice(0, 60);
+        }
+      });
+      observer.observe({ type: "long-animation-frame", buffered: false });
+    }
+  } catch { observer = undefined; }
+
+  const finish = () => {
+    if (stopped) return;
+    stopped = true;
+    runs.delete(key);
+    view.cancelAnimationFrame(frame);
+    observer?.disconnect();
+    // Nothing moved: the element named for the move had no animation and looks the same as before.
+    if (el && !animated && look(el) === before) return;
+    const sample = measureMove(kind, page, asked, pressed, frames, options.what);
+    if (!sample) return;
+    if (longMs > 0) { sample.longMs = longMs; if (blame) sample.blame = blame; }
+    api.log("info", moveLine(sample));
+  };
+  const tick = (now: number) => {
+    if (stopped) return;
+    frames.push(now);
+    if (el && !animated && frames.length <= 3) {
+      try { animated = (el.getAnimations?.({ subtree: true }).length ?? 0) > 0; } catch { animated = false; }
+    }
+    let gone = false;
+    try { gone = view.closed || view.document.hidden; } catch { gone = true; }
+    if (!gone && now < until && now - asked < MAX_MS) { frame = view.requestAnimationFrame(tick); return; }
+    finish();
+  };
+  runs.set(key, { extend: (next) => { until = Math.max(until, next); }, stop: finish });
+  frame = view.requestAnimationFrame(tick);
+}
+
+/** Pages: an Orbit tab coming into view, and a game's page opening. Called once at start-up (index.ts). */
+export function watchMotionTrace() {
+  if (!isTauri) return;
+  useStore.subscribe((state, previous) => {
+    if (state.view !== previous.view) {
+      // A new tab always draws something new (Aster's fade-through), so the frames alone tell the story.
+      traceMove("page", { page: state.view });
+    } else if (state.detailsId && state.detailsId !== previous.detailsId) {
+      traceMove("page", { page: "game" });
+    }
+  });
+}

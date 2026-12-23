@@ -12,6 +12,7 @@ import { SectionRibbon } from "../../components/SectionRibbon";
 import { useScrollFocus } from "../../hooks";
 import { t } from "../../i18n";
 import { Layer, useInput, type Action } from "../../input";
+import { useMeanings } from "../controls/useMeanings";
 import { useEternal } from "../settings";
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import {
@@ -32,10 +33,20 @@ const moves = new Set<Action>(["up", "down", "left", "right"]);
 
 // ---- Small parts -----------------------------------------------------------------------------
 
+// 2.4.0 (2.3.0 tour, "game art should be free to be whatever size it needs", board T23Club): every art spot keeps its height
+// and its width follows the picture once it loads (its own shape), so a wide SNES box stays wide and a Genesis box
+// tall: no crop, no black bars. Rows line up on the art's left edge.
+// 2.5.0 (2.4.0 tour, "game art should be free to be whatever size it needs"): the spot takes the picture's own shape inside
+// the spot's largest box (club.css: --core-art-mw by --core-art-mh), so wide boxes stay wide, tall ones tall, and rows
+// grow to fit; nothing cropped, no bars.
 function Art({ src, title, inLibrary, className = "" }: { src?: string | null; title: string; inLibrary?: boolean; className?: string }) {
   const [failed, setFailed] = useState(false);
-  return <span className={`core-club-art ${inLibrary ? "is-owned" : ""} ${className}`}>
-    {src && !failed ? <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />
+  const [ratio, setRatio] = useState<number | null>(null);
+  const shaped = !!src && !failed && !!ratio;
+  return <span className={`core-club-art ${inLibrary ? "is-owned" : ""} ${className}${shaped ? " has-shape" : ""}`}
+    style={shaped ? { "--core-art-r": ratio.toFixed(4) } as CSSProperties : undefined}>
+    {src && !failed ? <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)}
+      onLoad={(event) => { const { naturalWidth: w, naturalHeight: h } = event.currentTarget; setRatio(w > 0 && h > 0 ? w / h : null); }} />
       : <span className="core-club-art-initials" aria-hidden="true">{initials(title)}</span>}
   </span>;
 }
@@ -107,8 +118,10 @@ export function ClubTab({ active }: { active: boolean }) {
   const panelActive = active && !pick;
   useInput((action) => {
     if (action !== "lb" && action !== "rb") return false;
-    const at = CLUB_TABS.findIndex((entry) => entry.id === tab);
-    setTab(CLUB_TABS[(at + (action === "lb" ? -1 : 1) + CLUB_TABS.length) % CLUB_TABS.length].id);
+    // 3.0.0 (2.5.0 tour P1): L1/R1 stop at the ends, as on Apps, the Library, Emulation and Discord.
+    const next = CLUB_TABS.findIndex((entry) => entry.id === tab) + (action === "lb" ? -1 : 1);
+    if (next < 0 || next >= CLUB_TABS.length) return "edge";
+    setTab(CLUB_TABS[next].id);
   }, LAYER, panelActive);
 
   const props = { active: panelActive, feed, site, picks, open: setPick };
@@ -289,6 +302,9 @@ function Leaderboard({ active, site }: PanelProps) {
   const at = Math.min(focus, Math.max(0, shown.length - 1));
   const box = useRef<HTMLDivElement>(null);
   useScrollFocus(box, Math.max(0, at - podium));
+  // 3.0.0 (2.5.0 tour P1: X is options on every screen): the member, Sort and Board, and the club's own page.
+  const [sheet, setSheet] = useState(false);
+  useMeanings("screen", { options: () => { setSheet(true); } }, PANEL, active && !sheet);
 
   useInput((action) => {
     // Core 2.3.0: Start sorts (the page's menu; was Y, which is search everywhere now).
@@ -309,14 +325,24 @@ function Leaderboard({ active, site }: PanelProps) {
     if (action === "a") return openLink(memberPage(shown[at].row.slug));
     if (moves.has(action)) return "edge";
     return false;
-  }, PANEL, active);
+  }, PANEL, active && !sheet);
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (shown.length) hints.push(["a", "Open member"]);
   if (boards.length > 1) hints.push(["dpadx", "Board"]);
-  hints.push(["menu", "Sort"]);
-  useHints(hints, PANEL, active);
+  hints.push(["x", "Options"], ["menu", "Sort"]);
+  useHints(hints, PANEL, active && !sheet);
+  const focusedRow = shown[at]?.row;
+  const lbRows: SheetRow[] = [
+    ...(focusedRow ? [{ id: "member", label: isYou(focusedRow) ? t("Your page") : t("{name}'s page", { name: focusedRow.name }),
+      sub: t("On the club's site"), icon: SHEET_ICONS.external, run: () => openLink(memberPage(focusedRow.slug)) }] : []),
+    { id: "sort", label: t("Sort"), icon: SHEET_ICONS.sort, value: t(SORTS[sort][1]), run: () => { setSort((sort + 1) % SORTS.length); setFocus(0); return "stay" as const; } },
+    ...(boards.length > 1 ? [{ id: "board", label: t("Board"), icon: SHEET_ICONS.filter, value: board ? boardTitle(board) : "",
+      run: () => { setBoardAt((boardAt + 1) % boards.length); setFocus(0); return "stay" as const; } }] : []),
+    { id: "site", label: t("The leaderboard on the club's site"), icon: SHEET_ICONS.external, run: () => openLink(memberPage(null)) },
+  ];
+  const lbSheet = <OptionsSheet open={sheet && active} title={t("Leaderboard")} sections={[{ rows: lbRows }]} onClose={() => setSheet(false)} />;
 
-  if (!board) return <>{unreadNote(site, "leaderboard") ?? <Calm>{t("The leaderboard isn't here yet. Core reads the club's site once an hour.")}</Calm>}</>;
+  if (!board) return <>{lbSheet}{unreadNote(site, "leaderboard") ?? <Calm>{t("The leaderboard isn't here yet. Core reads the club's site once an hour.")}</Calm>}</>;
   const value = (n: number | null | undefined) => n == null ? "–" : numberText(n);
   const score = (row: LeaderRow) => key === "rating" ? (row.rating == null ? "–" : ratingText(row.rating))
     : key === "hours" ? value(row.hours == null ? null : Math.round(row.hours)) : value((row[key] as number | null | undefined) ?? null);
@@ -345,6 +371,7 @@ function Leaderboard({ active, site }: PanelProps) {
   const place = member?.rank ?? (youRow ? (key === "beaten" ? youRow.rank : youAt + 1) : null);
   const recent = (member?.games ?? []).filter((game) => game.at).slice(0, 3);
   return <div className="core-club-lb">
+    {lbSheet}
     <div className="core-club-lb-side">
       {podium > 0 && <div className="core-club-podium">
         {[1, 0, 2].filter((spot) => spot < podium).map((spot) => {
@@ -419,13 +446,21 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
   const at = Math.min(focus, cards - 1);
   const hallPage = site?.home.links.hallOfFame ?? `${CLUB_SITE}/hall-of-fame/`;
 
+  // 3.0.0 (2.5.0 tour P1: X is options on every screen).
+  const [sheet, setSheet] = useState(false);
+  useMeanings("screen", { options: () => { setSheet(true); } }, PANEL, active && !sheet);
   useInput((action) => {
     if (action === "left" || action === "up") return at > 0 ? setFocus(at - 1) : "edge";
     if (action === "right" || action === "down") return at < cards - 1 ? setFocus(at + 1) : "edge";
     if (action === "a") return openLink(at === 0 && member ? memberPage(member.slug) : hallPage);
     return false;
-  }, PANEL, active);
-  useHints([[["lb", "rb"], "Tabs"], ["a", "Open"]], PANEL, active);
+  }, PANEL, active && !sheet);
+  useHints([[["lb", "rb"], "Tabs"], ["a", "Open"], ["x", "Options"]], PANEL, active && !sheet);
+  const hallRows: SheetRow[] = [
+    ...(member ? [{ id: "mine", label: t("Your page on the club's site"), sub: t("Your crowns and clears"), icon: SHEET_ICONS.external, run: () => openLink(memberPage(member.slug)) }] : []),
+    { id: "hall", label: t("The Hall of Fame on the club's site"), icon: SHEET_ICONS.external, run: () => openLink(hallPage) },
+    { id: "refresh", label: t("Read the club again"), sub: t("Core reads it once an hour by itself"), icon: SHEET_ICONS.refresh, run: () => { void refreshClub(); } },
+  ];
 
   const tripleLine = season ? (season.tripleCrown >= 3 ? t("Won")
     : [t("{n} of 3", { n: season.tripleCrown }), season.seasonEnds && t("{n} to beat by {when}", { n: 3 - season.tripleCrown, when: formatMoment(season.seasonEnds) })]
@@ -436,6 +471,7 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
     return { pick, beaten };
   };
   return <div className="core-club-hall">
+    <OptionsSheet open={sheet && active} title={t("Hall of Fame")} sections={[{ rows: hallRows }]} onClose={() => setSheet(false)} />
     {unreadNote(site, "hallOfFame")}
     {season && <p className="core-club-status">{season.seasonEnds ? t("{season} · ends {when}", { season: season.label, when: formatMoment(season.seasonEnds) }) : season.label}</p>}
     <div className="core-club-hall-top">
@@ -501,6 +537,9 @@ function PastPicks({ active, feed, open }: PanelProps) {
   const first = all.map((game) => when(game.picks.reduce((min, run) => (when(run.starts) ?? Infinity) < (when(min?.starts) ?? Infinity) ? run : min, game.picks[0])?.starts))
     .filter((ms): ms is number => ms !== null).sort((a, b) => a - b)[0];
   const filters: (ClubEvent | "all")[] = ["all", ...EVENTS];
+  // 3.0.0 (2.5.0 tour P1: X is options on every screen): the pick, Show in library, and the filter (also on Start).
+  const [sheet, setSheet] = useState(false);
+  useMeanings("screen", { options: () => { setSheet(true); } }, PANEL, active && !sheet);
 
   useInput((action) => {
     // Core 2.3.0: Start filters (the page's menu; was Y).
@@ -513,11 +552,21 @@ function PastPicks({ active, feed, open }: PanelProps) {
     if (action === "down") return at + PAST_COLUMNS < list.length ? setFocus(at + PAST_COLUMNS) : at < list.length - 1 && Math.floor(at / PAST_COLUMNS) < Math.floor((list.length - 1) / PAST_COLUMNS) ? setFocus(list.length - 1) : "edge";
     if (action === "a") return open(pastPick(list[at]));
     return false;
-  }, PANEL, active);
-  useHints(list.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["menu", "Filter"]] : [[["lb", "rb"], "Tabs"], ["menu", "Filter"]], PANEL, active);
+  }, PANEL, active && !sheet);
+  useHints(list.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["x", "Options"], ["menu", "Filter"]] : [[["lb", "rb"], "Tabs"], ["x", "Options"], ["menu", "Filter"]], PANEL, active && !sheet);
+  const focusedGame = list[at];
+  const focusedMatch = focusedGame ? libraryGame(games, focusedGame) : null;
+  const pastRows: SheetRow[] = [
+    ...(focusedGame ? [{ id: "open", label: t("Open"), sub: focusedGame.title, icon: SHEET_ICONS.eye, run: () => open(pastPick(focusedGame)) }] : []),
+    ...(focusedMatch ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(focusedMatch) }] : []),
+    { id: "filter", label: t("Events"), icon: SHEET_ICONS.filter, value: filter === "all" ? t("All events") : eventName({ event: filter }),
+      run: () => { setFilter(filters[(filters.indexOf(filter) + 1) % filters.length]); setFocus(0); return "stay" as const; } },
+  ];
+  const pastSheet = <OptionsSheet open={sheet && active} context={focusedGame?.title} title={t("Past picks")} sections={[{ rows: pastRows }]} onClose={() => setSheet(false)} />;
 
-  if (!all.length) return <NoClub feed={feed} site={null} />;
+  if (!all.length) return <>{pastSheet}<NoClub feed={feed} site={null} /></>;
   return <div className="core-club-past">
+    {pastSheet}
     <div className="core-club-past-head">
       <div className="core-club-chips core-club-filters">
         <Chip tone="quiet">{filter === "all" ? t("All events") : eventName({ event: filter })}</Chip>

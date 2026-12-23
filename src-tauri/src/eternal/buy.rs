@@ -5,10 +5,9 @@
 //!   IsThereAnyDeal's own deal link (or CheapShark's, without an IsThereAnyDeal key) in its own Edge app window,
 //!   opened and adopted like a website on the Apps tab (launcher::open_site_window); both go straight on to the
 //!   shop's page for the game. Edge's profile keeps Vonn's sign-ins at the shops. With no link, the shop's search.
-//! - "Steam": the game in Steam's own store in Big Picture. While Core can see Steam's pages (Steam's UI connection,
-//!   the same one Core uses for downloads), it watches for the store to close, as when Vonn backs out or finishes
-//!   buying, and then closes Big Picture (if Core opened it) and comes back in front. Without that connection, or
-//!   if Big Picture doesn't come up, the game's page opens in Core's own signed-in store window (store_window.rs).
+//! - "Steam": the game's (or DLC's, or bundle's) page in Core's own signed-in store window (store_window.rs). Core 2.5.0
+//!   dropped Big Picture from Buy: Steam stays in the background and Core keeps the controller.
+//! - "Xbox" (2.5.0): xbox.com's page in Core's own window, Edge as its fallback until tried on his PC.
 //! - "Compare key sites" (Core 2.1.0, Vonn's call on 21 Dec): gg.deals' own page for the game, in an Edge app window,
 //!   from the address gg.deals' API gives (its terms ask for exactly that), or gg.deals' search without a key.
 //!   Core no longer reads gg.deals' pages or follows links past them.
@@ -18,10 +17,6 @@
 //! The frontend only names the way and the shop; the addresses stay here.
 
 use tauri::AppHandle;
-#[cfg(windows)]
-use std::time::{Duration, Instant};
-#[cfg(windows)]
-use tauri::Emitter;
 
 /// What Buy asks Edge to show.
 #[derive(Debug, PartialEq)]
@@ -105,101 +100,36 @@ pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<Stri
     { let _ = (app, url, id); Err("Only on Windows".into()) }
 }
 
-/// Steam Big Picture's window, by its title.
-#[cfg(windows)]
-fn big_picture_open() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
-    ["Steam Big Picture Mode", "Steam Big Picture"].iter().any(|title| {
-        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-        let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-        !hwnd.is_null() && unsafe { IsWindowVisible(hwnd) } != 0
-    })
+/// Buy › Steam (Core 2.5.0): the game's, DLC's or bundle's page in Core's own store window, always. Big Picture is gone
+/// from Buy: it brought Steam forward (his silent-Steam rule), handed the pads to Steam, and its watch counted a slow
+/// check as "the store closed" and pulled him back after 5 seconds. Answers "window".
+pub async fn steam_store(app: AppHandle, appid: u32, package: Option<u32>) -> Result<&'static str, String> {
+    let target = match package {
+        Some(id) if id > 0 => super::store_window::Target::Sub(id),
+        _ => super::store_window::Target::App(appid),
+    };
+    super::store_window::open_target(&app, target)?;
+    Ok("window")
 }
 
-/// Steam's store and checkout pages open in Steam right now, as Steam's UI connection lists them. None when
-/// Core can't see Steam's pages (the connection is off, or the port isn't Steam's own).
-#[cfg(windows)]
-async fn store_pages() -> Option<usize> {
-    if !crate::steam_update_client::available() { return None; }
-    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(2)).build().ok()?;
-    let targets: Vec<serde_json::Value> = client.get("http://127.0.0.1:8080/json/list").send().await.ok()?
-        .error_for_status().ok()?.json().await.ok()?;
-    Some(targets.iter().filter(|target| target["type"].as_str() == Some("page"))
-        .filter_map(|target| tauri::Url::parse(target["url"].as_str()?).ok())
-        .filter(|url| matches!(url.host_str(), Some("store.steampowered.com" | "checkout.steampowered.com")))
-        .count())
-}
-
-/// Waits for Steam's store to close (Vonn backed out or finished buying), then brings Core back: Big Picture
-/// closes if Core opened it, Core comes to the front, and "core-buy-back" tells the frontend to look for the game.
-#[cfg(windows)]
-fn watch_store(app: AppHandle, appid: u32, close_big_picture: bool) {
-    tauri::async_runtime::spawn(async move {
-        let log = |text: &str| crate::log::info(&format!("[core] buy: {text}"));
-        let start = Instant::now();
-        let mut seen = false;
-        while start.elapsed() < Duration::from_secs(30) {
-            if store_pages().await.unwrap_or(0) > 0 { seen = true; break; }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        if !seen { log("Steam's store page wasn't seen; Big Picture stays as you leave it"); return; }
-        log("watching Steam's store");
-        let mut gone = 0;
-        while start.elapsed() < Duration::from_secs(60 * 60) {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            match store_pages().await {
-                Some(0) | None => gone += 1,
-                Some(_) => gone = 0,
+/// Core 2.5.0: Xbox Buy in Core's own window at xbox.com. Edge stays its fallback until it has been tried on his PC:
+/// when Core's window can't be made, the same page opens in Core's Edge app window.
+pub async fn xbox_store(app: AppHandle, product: String) -> Result<&'static str, String> {
+    let product = super::store_window::xbox_product(&product).ok_or("Not a Microsoft Store product")?.to_string();
+    match super::store_window::open_xbox(&app, &product) {
+        Ok(()) => Ok("window"),
+        Err(error) => {
+            crate::log::warn(&format!("[core] buy: xbox window didn't open ({error}); Edge instead"));
+            #[cfg(windows)]
+            {
+                let url = format!("https://www.xbox.com/games/store/_/{product}");
+                tauri::async_runtime::spawn_blocking(move || crate::launcher::open_site_window(&app, &url, "core-buy:xbox".into()))
+                    .await.map_err(|error| error.to_string())??;
+                Ok("edge")
             }
-            // Three quiet seconds: the store has closed rather than moved between its pages.
-            if gone >= 3 { break; }
+            #[cfg(not(windows))]
+            { let _ = app; Err("Only on Windows".into()) }
         }
-        log(&format!("Steam's store closed; back to Core{}", if close_big_picture { " (closing Big Picture)" } else { "" }));
-        if close_big_picture { let _ = crate::launcher::open_external("steam://close/bigpicture"); }
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        crate::launcher::to_front(&app);
-        let _ = app.emit("core-buy-back", appid);
-    });
-}
-
-/// Buy › Steam. Answers where it went: "bigpicture" (watched, Core comes back by itself) or "window" (Core's own
-/// store window; closing it brings Core back).
-pub async fn steam_store(app: AppHandle, appid: u32) -> Result<&'static str, String> {
-    #[cfg(windows)]
-    {
-        // Core can only bring itself back from Big Picture if it can see Steam's pages.
-        if !crate::steam_update_client::available() {
-            crate::log::info("[core] buy: Steam's UI connection is off; Steam's page opens in Core's store window");
-            super::store_window::open(&app, appid, false)?;
-            return Ok("window");
-        }
-        let was_open = big_picture_open();
-        if !was_open {
-            crate::log::info("[core] buy: opening Big Picture");
-            crate::launcher::open_external_window(app.clone(), "steam://open/bigpicture".into()).await?;
-            let mut up = false;
-            for _ in 0..40 {
-                if big_picture_open() { up = true; break; }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            if !up {
-                crate::log::info("[core] buy: Big Picture didn't come up; Steam's page opens in Core's store window");
-                super::store_window::open(&app, appid, false)?;
-                return Ok("window");
-            }
-            // Big Picture takes its first link once its own home has drawn.
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-        }
-        crate::log::info(&format!("[core] buy: Steam's store page for app {appid}"));
-        crate::launcher::open_external_window(app.clone(), format!("steam://store/{appid}")).await?;
-        watch_store(app, appid, !was_open);
-        Ok("bigpicture")
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, appid);
-        Err("Only on Windows".into())
     }
 }
 

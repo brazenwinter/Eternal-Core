@@ -304,8 +304,25 @@ mod native {
 #[tauri::command]
 pub async fn bluetooth_devices() -> Result<Vec<PairedDevice>, String> {
     let list = tauri::async_runtime::spawn_blocking(native::list).await.map_err(|_| "Core couldn't read Bluetooth.".to_owned())?;
-    crate::log::info(&format!("[core:bluetooth] {} paired device(s), {} connected", list.len(), list.iter().filter(|d| d.connected).count()));
+    // Core 2.4.0: the tile asks every 5 s while it's open; the log says it only when something changed (his 2.3.0 log
+    // had 190 of these lines in an hour).
+    let line = summary(&list);
+    if changed(&LAST_SUMMARY, &line) { crate::log::info(&line); }
     Ok(list)
+}
+
+static LAST_SUMMARY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn summary(list: &[PairedDevice]) -> String {
+    format!("[core:bluetooth] {} paired device(s), {} connected", list.len(), list.iter().filter(|d| d.connected).count())
+}
+
+/// True (and remembered) when `line` differs from the last one written.
+fn changed(last: &std::sync::Mutex<String>, line: &str) -> bool {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == line { return false; }
+    line.clone_into(&mut last);
+    true
 }
 
 /// Connects (or disconnects) a pair of headphones or a speaker, through its audio driver.
@@ -324,6 +341,14 @@ pub async fn bluetooth_audio_connect(id: String, connect: bool) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_count_is_logged_once() {
+        let last = std::sync::Mutex::new(String::new());
+        assert!(changed(&last, "2 paired, 1 connected"));
+        assert!(!changed(&last, "2 paired, 1 connected"));
+        assert!(changed(&last, "2 paired, 2 connected"));
+    }
 
     #[test]
     fn device_nodes_give_their_address() {

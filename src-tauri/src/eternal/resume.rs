@@ -203,6 +203,50 @@ fn never_suspend(app: &AppHandle, id: &str) -> bool {
 
 fn folder() -> Option<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("QuickResume")) }
 
+// ---- Lost when Windows ended the session (Core 2.4.0) -------------------------------------------------------------
+// His 22 Dec log: Windows ended the session at 3:20 AM with Red Dead Redemption suspended. The game went first, Core's
+// watch dropped it from the list ("ended while suspended"), and then Core went too, so the notice never showed and the
+// next start found nothing to report. Now the titles are written down while the session ends, and the next start tells
+// him in Activities which game was lost.
+
+/// When (Unix ms) Windows last asked to end the session.
+static SESSION_ENDING_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+const LOST_AT_END: &str = "lost-at-session-end.json";
+
+/// Windows asked to end the session (power_guard.rs). `ending`: it's really ending now (WM_ENDSESSION), so the games
+/// still suspended are written down as lost.
+pub fn windows_ending_session(ending: bool) {
+    SESSION_ENDING_AT.store(now_ms(), std::sync::atomic::Ordering::SeqCst);
+    if ending { note_lost_at_end(&suspended_titles()); }
+}
+
+fn session_ending() -> bool { now_ms() - SESSION_ENDING_AT.load(std::sync::atomic::Ordering::SeqCst) < 120_000 }
+
+fn note_lost_at_end(titles: &[String]) {
+    if titles.is_empty() { return; }
+    let Some(dir) = folder() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(LOST_AT_END);
+    let mut all: Vec<String> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    for title in titles { if !all.contains(title) { all.push(title.clone()); } }
+    if let Ok(bytes) = serde_json::to_vec(&all) {
+        if std::fs::write(&path, bytes).is_ok() {
+            crate::log::info(&format!("[core] quick resume: the session is ending; noted as lost: {}", titles.join(", ")));
+        }
+    }
+}
+
+/// Read once at start, then the note is gone (a marker of Core's own, not his data).
+fn take_lost_at_end() -> Vec<String> {
+    let Some(path) = folder().map(|dir| dir.join(LOST_AT_END)) else { return Vec::new() };
+    let titles: Vec<String> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    if path.exists() { let _ = std::fs::remove_file(&path); }
+    if !titles.is_empty() {
+        crate::log::info(&format!("[core] quick resume: Windows ended the session with {} suspended; telling him in Activities", titles.join(", ")));
+    }
+    titles
+}
+
 fn read_file(path: &std::path::Path) -> Option<File> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
@@ -280,6 +324,10 @@ pub fn init(app: &AppHandle) {
             lost.push(entry.title.clone());
         }
     }
+    // Core 2.4.0: games Windows ended while it was ending the session (they went before Core could note them as lost).
+    for title in take_lost_at_end() {
+        if !lost.contains(&title) && !kept.iter().any(|entry| entry.title == title) { lost.push(title); }
+    }
     {
         let mut state = state();
         state.loaded = true;
@@ -330,6 +378,8 @@ fn prune_ended(app: &AppHandle) -> bool {
         crate::log::info(&format!("[core] quick resume: {} ended while suspended", entry.title));
         emit_phase(app, &entry.id, &entry.title, "ended", None, false);
     }
+    // Core 2.4.0: Windows is ending the session, so this window may not live to show the notice: the next start does.
+    if session_ending() { note_lost_at_end(&gone.iter().map(|entry| entry.title.clone()).collect::<Vec<_>>()); }
     let mut state = state();
     for entry in &gone {
         park_end(&mut state, &entry.id);
@@ -590,7 +640,10 @@ fn freeze(app: &AppHandle, id: &str, in_ram: bool, front: bool, checked: bool) -
     }
     let title = title_of(app, id);
     let held: Vec<Proc> = held_by_others(&state().games, id);
-    let entry = platform::freeze(id, &title, &held, in_ram)?;
+    // 2.5.0: the picture of where he left off, while the game still draws. Not when a close that failed suspends it
+    // again (`checked` false): that picture would be its "Quit?" box.
+    let mut picture = |window: isize, pids: &[u32]| if checked { take_picture(id, &title, window, pids) };
+    let entry = platform::freeze(id, &title, &held, in_ram, &mut picture)?;
     let shown = Shown { id: entry.id.clone(), title: entry.title.clone(), suspended_at: entry.suspended_at, memory_bytes: entry.memory_bytes };
     crate::log::info(&format!("[core] quick resume: suspended {title} ({} processes, {} MB{})", entry.processes.len(),
         entry.memory_bytes / (1 << 20), if in_ram { ", kept in RAM" } else { "" }));
@@ -607,6 +660,61 @@ fn freeze(app: &AppHandle, id: &str, in_ram: bool, front: bool, checked: bool) -
     emit_phase(app, id, &title, "suspended", None, in_ram);
     emit_state(app);
     Ok(shown)
+}
+
+// ---- Quick Resume's picture (2.5.0) ---------------------------------------------------------------------------
+
+/// Where a game's resume picture lives: Core's own data (%LOCALAPPDATA%\Core\QuickResume\pictures), one per game,
+/// kept after a close ("Where you stopped"). Never in the captures folder, so Media never lists it.
+pub(crate) fn picture_path(id: &str) -> Option<PathBuf> {
+    folder().map(|folder| folder.join("pictures").join(format!("{}.png", picture_name(id))))
+}
+
+/// A game's id as a file name ("steam:1245620" → "steam_1245620").
+pub(crate) fn picture_name(id: &str) -> String {
+    let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    let name = name.trim_matches('.').to_owned();
+    if name.is_empty() { "game".into() } else { name }
+}
+
+/// Takes the picture into a new file and puts it in place only once it saved, so a failed one never loses the last.
+/// Logs "took the resume picture for <game>" or why not.
+fn take_picture(id: &str, title: &str, window: isize, pids: &[u32]) {
+    let Some(path) = picture_path(id) else {
+        crate::log::warn(&format!("[core:resume] didn't take the resume picture for {title}: no data folder"));
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            crate::log::warn(&format!("[core:resume] didn't take the resume picture for {title}: its folder ({error})"));
+            return;
+        }
+    }
+    let fresh = path.with_extension("new.png");
+    let started = Instant::now();
+    match crate::eternal::capture::resume_picture(window, pids, &fresh).and_then(|how| {
+        std::fs::rename(&fresh, &path).map(|()| how).map_err(|error| format!("couldn't put it in place ({error})"))
+    }) {
+        Ok(how) => crate::log::info(&format!("[core:resume] took the resume picture for {title} ({how}, {} ms)", started.elapsed().as_millis())),
+        Err(reason) => {
+            let _ = std::fs::remove_file(&fresh);
+            crate::log::info(&format!("[core:resume] didn't take the resume picture for {title}: {reason}"));
+        }
+    }
+}
+
+/// What the page needs to show a game's picture: where it is, and when it was taken (ms).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Picture { pub path: String, pub at: i64 }
+
+/// The game's resume picture, if Core has one, with the page allowed to read it.
+pub fn picture(app: &AppHandle, id: &str) -> Option<Picture> {
+    let path = picture_path(id)?;
+    let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+    let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+    let _ = app.asset_protocol_scope().allow_file(&path);
+    Some(Picture { path: path.to_string_lossy().into_owned(), at })
 }
 
 /// Core's window in front, on the main thread (as guide.rs's `guide_show_main` does it).
@@ -785,6 +893,12 @@ pub async fn resume_resume(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn resume_release(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || before_close(&app, &id)).await.map_err(|_| "Core couldn't wake it.".to_owned())
+}
+
+/// 2.5.0: the game's resume picture (path and when it was taken), or null when Core has none.
+#[tauri::command]
+pub async fn resume_picture(app: AppHandle, id: String) -> Option<Picture> {
+    tauri::async_runtime::spawn_blocking(move || picture(&app, &id)).await.ok().flatten()
 }
 
 #[tauri::command]
@@ -1154,11 +1268,14 @@ mod platform {
         if dropped { std::thread::sleep(Duration::from_millis(120)); }
     }
 
-    pub fn freeze(id: &str, title: &str, held: &[Proc], in_ram: bool) -> Result<Entry, String> {
+    pub fn freeze(id: &str, title: &str, held: &[Proc], in_ram: bool, picture: &mut dyn FnMut(isize, &[u32])) -> Result<Entry, String> {
         let processes = processes(id, held);
         if processes.is_empty() { return Err(format!("Core can't find {title}'s processes.")); }
         let pids: Vec<u32> = processes.iter().map(|p| p.pid).collect();
-        let anchor_pid = largest_window(&pids).map(window_pid).filter(|pid| pids.contains(pid)).unwrap_or(pids[0]);
+        let window = largest_window(&pids);
+        // 2.5.0: the resume picture, before anything changes.
+        picture(window.map_or(0, |hwnd| hwnd as isize), &pids);
+        let anchor_pid = window.map(window_pid).filter(|pid| pids.contains(pid)).unwrap_or(pids[0]);
         let anchor = processes.iter().copied().find(|p| p.pid == anchor_pid).unwrap_or(processes[0]);
         drop_topmost(&pids);
         // Sound first: muted while it can still be heard going quiet, and put back on resume.
@@ -1241,7 +1358,7 @@ mod platform {
     pub fn trim(_: &[Proc]) {}
     pub fn headroom() -> u64 { u64::MAX }
     pub fn unmute(_: u32) {}
-    pub fn freeze(_: &str, _: &str, _: &[Proc], _: bool) -> Result<Entry, String> { Err("Quick Resume needs Windows.".into()) }
+    pub fn freeze(_: &str, _: &str, _: &[Proc], _: bool, _: &mut dyn FnMut(isize, &[u32])) -> Result<Entry, String> { Err("Quick Resume needs Windows.".into()) }
     pub fn thaw(_: Proc) {}
     pub fn kill(_: Proc) {}
     pub fn wait_for_answer(_: &[Proc], _: Duration) -> bool { false }
@@ -1252,6 +1369,15 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_names_are_file_safe() {
+        assert_eq!(picture_name("steam:1245620"), "steam_1245620");
+        assert_eq!(picture_name("emu:snes/Super Metroid (USA).sfc"), "emu_snes_Super_Metroid__USA_.sfc");
+        assert_eq!(picture_name(".."), "game");
+        assert_eq!(picture_name(""), "game");
+        assert!(picture_path("steam:1").map_or(true, |path| path.ends_with("pictures/steam_1.png") || path.ends_with("pictures\\steam_1.png")));
+    }
 
     #[test]
     fn lists_match_by_id_and_program() {

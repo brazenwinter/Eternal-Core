@@ -1,14 +1,14 @@
 /* Core 2.1.0: Warp's "Resuming" screen (WarpResume.tsx, board T20Resume frame 3). Sizes from the board at 1920×1080
    (1rem = 16px there). It borrows Warp's black, stars, line and spaced words from motion.css. */
-.core-warp-resume { position: fixed; inset: 0; z-index: 2147482400; pointer-events: none; color: #e9e4da; transition: opacity .6s ease .08s; }
-.core-warp-resume .core-warp-stars { opacity: 0; animation: core-warp-in .3s ease-out .05s both; }
+.core-warp-resume { position: fixed; inset: 0; z-index: 2147482400; pointer-events: none; color: #e9e4da; transition: opacity .6s var(--core-ease-out) .08s; }
+.core-warp-resume .core-warp-stars { opacity: 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .05s both; }
 .core-warp-resume[data-stage="out"] { opacity: 0; }
 
 .core-warp-resume-logo {
   position: absolute; left: 50%; top: 13.5%; translate: -50% -50%;
   display: grid; place-items: center; max-width: 40vw;
   font-size: 2.6rem; font-weight: 300; letter-spacing: .3em;
-  animation: core-warp-logo .5s cubic-bezier(.2, .6, .3, 1) .1s both;
+  animation: core-warp-logo .5s var(--core-ease-std) .1s both;
 }
 .core-warp-resume-logo img { display: block; max-width: 30rem; max-height: 7.5rem; object-fit: contain; }
 
@@ -16,8 +16,8 @@
   position: absolute; left: 50%; top: 24.25%; translate: -50% 0;
   width: 40rem; height: 22.5rem; border-radius: 1rem; overflow: hidden;
   background: #0b0d12; box-shadow: 0 1.25rem 3.75rem rgb(0 0 0 / .6);
-  animation: core-warp-resume-still .55s cubic-bezier(.2, .6, .3, 1) .15s both;
-  transition: scale .7s cubic-bezier(.5, 0, .9, .6), opacity .6s ease;
+  animation: core-warp-resume-still .55s var(--core-ease-std) .15s both;
+  transition: scale .7s var(--core-ease-in), opacity .6s var(--core-ease-out);
 }
 .core-warp-resume-still img { width: 100%; height: 100%; object-fit: cover; filter: blur(1.5px); }
 @keyframes core-warp-resume-still { from { opacity: 0; scale: .97; } to { opacity: 1; scale: 1; } }
@@ -31,21 +31,21 @@
 .core-warp-resume-when {
   position: absolute; left: 50%; top: 58.9%; translate: -50% 0; width: 40rem; text-align: center;
   font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .72);
-  animation: core-warp-in .3s ease-out .3s both;
+  animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .3s both;
 }
-.core-warp-resume .core-warp-resume-line { left: 50%; top: 65.4%; translate: -50% 0; animation: core-warp-in .3s ease-out .35s both; }
-.core-warp-resume .core-warp-resume-line > b { background: var(--ui-accent, #E0314A); animation: core-warp-resume-fill 4s cubic-bezier(.2, .7, .3, 1) .4s both; }
-.core-warp-resume[data-stage="out"] .core-warp-resume-line > b { width: 100%; animation: none; transition: width .3s ease; }
-@keyframes core-warp-resume-fill { from { width: 0; } to { width: 88%; } }
-.core-warp-resume .core-warp-resume-step { left: 50%; top: 67.4%; translate: -50% 0; animation: core-warp-in .3s ease-out .4s both; }
+.core-warp-resume .core-warp-resume-line { left: 50%; top: 65.4%; translate: -50% 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .35s both; }
+.core-warp-resume .core-warp-resume-line > b { background: var(--ui-accent, #E0314A); animation: core-warp-resume-fill 4s var(--core-ease-std) .4s both; }
+.core-warp-resume[data-stage="out"] .core-warp-resume-line > b { transform: scaleX(1); animation: none; transition: transform var(--core-dur-3) var(--core-ease-out); }
+@keyframes core-warp-resume-fill { from { transform: scaleX(0); } to { transform: scaleX(.88); } }
+.core-warp-resume .core-warp-resume-step { left: 50%; top: 67.4%; translate: -50% 0; animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .4s both; }
 .core-warp-resume-sub {
   position: absolute; left: 50%; top: 70.55%; translate: -50% 0; width: 50rem; text-align: center;
   font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .5);
-  animation: core-warp-in .3s ease-out .45s both;
+  animation: core-warp-in var(--core-dur-3) var(--core-ease-out) .45s both;
 }
 
 .core-warp-resume[data-reduced] * { animation-duration: .01s !important; animation-delay: 0s !important; }
 @media (prefers-reduced-motion: reduce) {
-  .core-warp-resume * { animation-duration: .2s !important; animation-delay: 0s !important; }
+  .core-warp-resume * { animation-duration: var(--core-dur-2) !important; animation-delay: 0s !important; }
   .core-warp-resume[data-stage="out"] .core-warp-resume-still { scale: 1; }
 }

@@ -4,11 +4,12 @@ import { motion, useReducedMotion } from "motion/react";
 import { Glyph } from "../../components/Glyph";
 import { t } from "../../i18n";
 import "./skip-button.css";
+import { SEC } from "../look/motion";
 
 export function SkipButton({ onSkip }: { onSkip: () => void }) {
   const reduced = useReducedMotion();
   return <motion.button type="button" tabIndex={-1} className="core-setup-skip" onClick={onSkip}
-    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .2 }}>
+    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : SEC.base }}>
     <Glyph b="y" size={0.85} /><span>{t("Skip this step")}</span>
   </motion.button>;
 }

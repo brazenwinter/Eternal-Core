@@ -99,7 +99,7 @@ export type GamePrices = {
   problems: string[];
 };
 
-export type DlcInfo = { count: number; allDlc?: { name: string; price?: string | null; cut: number } | null };
+export type DlcInfo = { count: number; allDlc?: { name: string; price?: string | null; cut: number; package?: number } | null };
 
 type PriceState = {
   prices: Record<number, GamePrices>;
@@ -220,18 +220,23 @@ export function filterGames(games: Game[], filters: Filters, owned: Set<string>)
 
 // ---- Buy ---------------------------------------------------------------------------------------------
 
+/** Core 2.5.0: what a Buy is for beyond the game itself: a DLC's game (its switch turns on once bought), or a bundle's
+ *  package (Core's window opens the package's page). */
+export type BuyExtra = { parent?: number; package?: number };
+
 type BuyState = {
   /** The game the Buy sheet is open for. */
   game: Game | null;
+  extra: BuyExtra;
   /** After a key site's or the cheapest store's window closes: offer Steam's "Activate a product". */
   activate: Game | null;
 };
-export const useBuy = create<BuyState>(() => ({ game: null, activate: null }));
+export const useBuy = create<BuyState>(() => ({ game: null, extra: {}, activate: null }));
 
-export function openBuy(game: Game) {
+export function openBuy(game: Game, extra: BuyExtra = {}) {
   if (!game.steamAppId) return;
   void loadPrices(game);
-  useBuy.setState({ game });
+  useBuy.setState({ game, extra });
 }
 
 async function run<T>(command: string, args: Record<string, unknown>): Promise<T | undefined> {
@@ -239,21 +244,27 @@ async function run<T>(command: string, args: Record<string, unknown>): Promise<T
   catch (error) { toast(errorText(error), "warn"); return undefined; }
 }
 
-/** Buy › Steam: Big Picture's store (Core comes back when it closes) or Core's own store window. */
-export async function buyOnSteam(game: Game) {
-  useBuy.setState({ game: null });
-  const route = await run<string>("buy_on_steam", { appid: game.steamAppId });
-  if (route) watchForPurchase(game, `steam:${route}`);
+/** Buy › Steam (Core 2.5.0): the game's, DLC's or bundle's page in Core's own store window, never Big Picture. Core then
+ *  watches what the account owns (afterBuy.ts) and starts the download itself. */
+export async function buyOnSteam(game: Game, extra: BuyExtra = useBuy.getState().extra) {
+  useBuy.setState({ game: null, extra: {} });
+  const route = await run<string>("buy_on_steam", { appid: game.steamAppId, package: extra.package ?? null });
+  if (route) watchForPurchase(game, extra.package ? "bundle" : extra.parent ? "dlc" : "game", extra);
+}
+
+/** Core 2.5.0: Xbox Buy, xbox.com's page in Core's own window (Edge while that's untried on his PC, if it can't open). */
+export async function buyOnXbox(product: string) {
+  await run<string>("buy_on_xbox", { product });
 }
 
 /** Which game a shop's page was opened for, until its window closes (then: activate the key). */
 const shopPages = new Map<string, Game>();
 
 export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string) {
-  useBuy.setState({ game: null });
+  useBuy.setState({ game: null, extra: {} });
   shopPages.set(`core-buy:${shop}:${game.steamAppId}`, game);
   await run("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name) });
-  watchForPurchase(game, shop);
+  watchForPurchase(game, "shop");
 }
 
 /** Steam's "Activate a product" in Core's own store window, with the key filled in when one is given. The key is

@@ -127,6 +127,7 @@ pub fn pad_haptic(direction: String) {
         // opens and closes, a switch, a success and a launch are felt too.
         "open" => 11, "close" => 12, "menuOpen" => 13, "menuClose" => 14, "toggle" => 15, "success" => 16, "launch" => 17,
         _ => return };
+    crate::eternal::wiimote_ext::menu_tick(); // Core 3.0.0: a Wii Remote in his hand gives a small buzz too
     PAD_HAPTIC.store(cue, std::sync::atomic::Ordering::Release);
 }
 #[cfg(windows)]
@@ -205,6 +206,15 @@ pub fn guide_pad_model() -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// Core 2.4.0: a pad Valve makes (the Steam Controller, or Steam Input's stand-in pad): its MISC1 is the "..." (quick access)
+/// button, not a capture button.
+#[cfg(windows)]
+fn valve_pad(identity: &guide_pad_state::PadIdentity) -> bool {
+    identity.hardware().is_some_and(|(vendor, _)| vendor == VALVE_VENDOR)
+}
+#[cfg(windows)]
+const VALVE_VENDOR: u16 = 0x28de;
 
 fn sony_hid_model(vendor: u32, product: u32, page: u16, usage: u16) -> u8 {
     if vendor != 0x054c || page != 1 || !matches!(usage, 4 | 5) { return 0; }
@@ -621,7 +631,7 @@ mod native {
     const SDL_GAMEPAD_BUTTON_BACK: c_int = 4;
     const SDL_GAMEPAD_BUTTON_GUIDE: c_int = 5;
     const SDL_GAMEPAD_BUTTON_START: c_int = 6;
-    // SDL 3.2.26, from SOUTH through MISC6.
+    // SDL 3.4.16 (Core 2.4.0; 3.2.26 before), from SOUTH through MISC6: still 26.
     const SDL_GAMEPAD_BUTTON_COUNT: c_int = 26;
 
     #[repr(C)]
@@ -648,6 +658,8 @@ mod native {
     }
 
     struct LivePad {
+        /// Core 2.4.0: the `[core:pads]` line written when this pad goes.
+        gone_line: String,
         handle: *mut c_void,
         guide_down: bool,
         identity: PadIdentity,
@@ -716,6 +728,16 @@ mod native {
         let capabilities = std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(u32, u32, *mut [u8; 20]) -> u32>(address);
         let mut data = [0u8; 20];
         capabilities(slot, 0, &mut data) == 0 && u16::from_le_bytes([data[2], data[3]]) & 0x0002 != 0
+    }
+
+    /// Core 2.4.0: an XInput slot with a pad in it (GameInput pads carry no slot of their own; see the open below).
+    unsafe fn xinput_connected(slot: u32) -> bool {
+        let library = xinput_library();
+        if library.is_null() { return false; }
+        let Some(address) = GetProcAddress(library, c"XInputGetCapabilities".as_ptr().cast()) else { return false };
+        let capabilities = std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(u32, u32, *mut [u8; 20]) -> u32>(address);
+        let mut data = [0u8; 20];
+        capabilities(slot, 0, &mut data) == 0
     }
 
     /// Turns a wireless Xbox pad off: `XInputPowerOffController`, export 103 of xinput1_4.dll.
@@ -839,6 +861,17 @@ mod native {
             // Core 1.4.0: Wii Remotes have one owner, Core's own reader (src/eternal/wiimote.rs). SDL's Wii driver
             // opened the same remote and changed its report mode, which gave double and missed presses.
             hint(c"SDL_JOYSTICK_HIDAPI_WII".as_ptr().cast(), c"0".as_ptr().cast());
+            // Core 2.4.0 (SDL 3.4.16): SDL's own Steam Controller drivers, for the 2026 controller (wired, Bluetooth and its
+            // puck) and the original, with Steam open or closed. Core no longer needs Steam Input for it.
+            hint(c"SDL_JOYSTICK_HIDAPI_STEAM".as_ptr().cast(), c"1".as_ptr().cast());
+            // Core 2.4.0: Xbox pads on a cable or Microsoft's adapter through GameInput, the only Windows path that reports
+            // their Share button (Windows.Gaming.Input has none). Needs gameinput.dll: Core's setup adds Microsoft's
+            // GameInput if Windows lacks it, and without it SDL falls back to the old path by itself.
+            hint(c"SDL_JOYSTICK_GAMEINPUT".as_ptr().cast(), c"1".as_ptr().cast());
+            if let Some(version) = symbol!("SDL_GetVersion", unsafe extern "C" fn() -> c_int, optional) {
+                let v = version();
+                crate::log::info(&format!("[core:pads] SDL {}.{}.{} (Steam Controller and GameInput on)", v / 1_000_000, v / 1000 % 1000, v % 1000));
+            }
             if !init(SDL_INIT_GAMEPAD) {
                 crate::log::warn("SDL gamepad initialization failed");
                 return;
@@ -847,6 +880,8 @@ mod native {
             joystick_events(false);
             #[cfg(feature = "qa-virtual-pad")]
             let test_resources = (library as usize, app.state::<crate::store::AppState>().dir().to_path_buf());
+            // Core 3.0.0: Core Control's reader of the gyro and the trackpads (eternal/control/motion.rs), on SDL's own library.
+            let mut motion_reader = crate::eternal::control::motion::Reader::new(library);
             std::thread::spawn(move || {
             #[cfg(feature = "qa-virtual-pad")]
             let mut test_pad = crate::qa_virtual_pad::VirtualPad::attach(test_resources.0 as _, &test_resources.1);
@@ -860,7 +895,17 @@ mod native {
             let mut keyboard_pad = KeyboardPad::default();
             external_keyboard::start(app.clone());
             let mut keyboard_probe = Instant::now();
-            let mut guide_gesture = super::guide_gesture::GuideGesture::default();
+            // Core 3.0.0: the one reader of Home (eternal/home_keys.rs): a tap, two taps, a hold let go, Home + a button, Home +
+            // a stick over a game, and Select for Jarvis over a game. Replaces Aster's GuideGesture here.
+            let mut home_reader = crate::eternal::home_keys::HomeReader::default();
+            let mut home_sticks = crate::eternal::home_keys::StickReader::default();
+            let mut select_gate = crate::eternal::home_keys::SelectGate::default();
+            let mut home_events: Vec<crate::eternal::home_keys::HomeEvent> = Vec::new();
+            let mut home_ignored = false; // this press dismissed the on-screen keyboard, or input wasn't Core's: it opens nothing
+            let mut home_jarvis = false; // Home + Select: Jarvis listens while both are held
+            let mut home_pip = false; // Home + Start's picture in picture over a game, this frame (pip.rs's own chord)
+            let mut home_paused_said = false;
+            let mut select_ids: Vec<u32> = Vec::new(); // the pads whose Select a tap is given back to (Core Control games)
             let mut volume_hold = super::guide_gesture::VolumeHold::default();
             let mut core_menu_chord = false; // Core 1.4.0: Select + Start over an emulator opens Core's menu
             let mut keyboard_click = None;
@@ -888,6 +933,8 @@ mod native {
             };
             let mut navigation_pads = Vec::<NavigationPad>::new();
             let mut last_navigation_pads = Vec::<NavigationPad>::new();
+            let mut last_own_pads = Vec::<u32>::new(); // Core 2.5.0: Core Control's own virtual pads, last frame
+            let mut steam_echo = crate::eternal::steam_echo::Tracker::default(); // Core 2.4.x: Steam's copy of a press
             let mut curtain_back = crate::launch_curtain::hold::BackSample::default();
             loop {
                 #[cfg(feature = "qa-virtual-pad")]
@@ -902,9 +949,15 @@ mod native {
                     let mut physical_playstation = false;
                     if !found.is_null() {
                         let ids = std::slice::from_raw_parts(found, count.max(0) as usize);
+                        // Core 2.4.0: Steam's stand-in pad beside a real Steam Controller is the same hands twice: left closed.
+                        // Core 2.4.x: and a Steam Controller listed a second time through another of SDL's drivers.
+                        let listed: Vec<(u32, u16, u16, String, u8)> = ids.iter().map(|id| (*id, pad_vendor.map_or(0, |read| read(*id)),
+                            pad_product.map_or(0, |read| read(*id)), pad_name(joystick_name, *id).unwrap_or_default(),
+                            pad_guid.map_or(b'?', |read| read(*id).data[14]))).collect();
+                        let stand_ins = crate::eternal::pads::second_paths_to_skip(&listed.iter().map(|(id, v, p, n, d)| (*id, *v, *p, n.as_str(), *d)).collect::<Vec<_>>());
                         let previous_count = pads.len();
                         pads.retain(|id, pad| {
-                            if ids.contains(id) { true } else { close(pad.handle); false }
+                            if ids.contains(id) && !stand_ins.contains(id) { true } else { crate::log::info(&pad.gone_line); motion_reader.forget(pad.handle); close(pad.handle); false }
                         });
                         topology_changed = previous_count != pads.len();
                         for id in ids {
@@ -912,7 +965,7 @@ mod native {
                             let mapped = mapped_type(*id);
                             physical_playstation |= matches!(actual, 4..=6);
                             kind = kind.max(super::sdl_pad_kind(actual, mapped));
-                            if pads.contains_key(id) { continue }
+                            if pads.contains_key(id) || stand_ins.contains(id) { continue }
                             // Core 1.4.0: a Wii Remote is read by Core's own reader only (src/eternal/wiimote.rs).
                             if pad_vendor.is_some_and(|read| read(*id) == 0x057e) && pad_product.is_some_and(|read| matches!(read(*id), 0x0306 | 0x0330)) { continue }
                             let handle = open(*id);
@@ -922,6 +975,7 @@ mod native {
                             let vendor = pad_vendor.map_or(0, |read| read(*id));
                             let product = pad_product.map_or(0, |read| read(*id));
                             let virtual_device = joystick_virtual.is_some_and(|read| read(*id));
+                            let label = name.clone().or_else(|| sdl_name.clone()).unwrap_or_default();
                             let identity = PadIdentity::new(*id, name, vendor, product, actual, mapped, virtual_device);
                             let xinput_slot = pad_guid.zip(pad_path).and_then(|(guid, path)| {
                                 let driver = guid(*id).data[14];
@@ -930,7 +984,17 @@ mod native {
                                 xinput_slot(driver, CStr::from_ptr(path).to_bytes())
                             });
                             let guid = pad_guid.map(|read| read(*id).data);
-                            pads.insert(*id, LivePad { handle, guide_down: false, identity, xinput_slot, edges: PadEdges::default(), guid, sdl_name, youtube_back_held: 0, light: 0 });
+                            // Core 2.4.0: a pad read through GameInput has no XInput slot in its path. The slot still matters
+                            // (turning a wireless Xbox pad off, its battery, emulators that address XInput), so it takes the
+                            // first connected slot no other pad holds.
+                            let driver = guid.map_or(b'?', |guid| guid[14]);
+                            let xinput_slot = xinput_slot.or_else(|| (driver == b'g' && identity.xbox()).then(|| (0..4u32)
+                                .find(|slot| xinput_connected(*slot) && !pads.values().any(|other| other.xinput_slot == Some(*slot)))).flatten());
+                            let via = crate::eternal::pads::driver_name(driver);
+                            crate::log::info(&format!("{}{}", crate::eternal::pads::change_line(true, &label, vendor, product, via),
+                                xinput_slot.map(|slot| format!(" xinput={slot}")).unwrap_or_default()));
+                            let gone_line = crate::eternal::pads::change_line(false, &label, vendor, product, via);
+                            pads.insert(*id, LivePad { gone_line, handle, guide_down: false, identity, xinput_slot, edges: PadEdges::default(), guid, sdl_name, youtube_back_held: 0, light: 0 });
                             topology_changed = true;
                         }
                         if topology_changed {
@@ -1024,9 +1088,11 @@ mod native {
                     let mut buttons = 0u64;
                     for button in 0..SDL_GAMEPAD_BUTTON_COUNT { buttons |= u64::from(pressed(pad.handle, button)) << button; }
                     let mut sticks = 0u64;
+                    let guitar = pad.identity.guitar();
                     for index in 0..6 {
                         let value = axis(pad.handle, index);
-                        held |= value.unsigned_abs() >= 3000;
+                        // Core 3.0.0: a guitar's whammy rests full left; whammy and tilt don't count as a held control.
+                        held |= value.unsigned_abs() >= 3000 && !(guitar && matches!(index, 2 | 3));
                         sticks = sticks.rotate_left(11) ^ u64::from(value as u16);
                     }
                     held |= buttons != 0;
@@ -1062,6 +1128,8 @@ mod native {
                             crate::launch_curtain::launching_renderer(foreground, now)
                         } else { crate::launcher::confirmed_foreground_game(&app, foreground) });
                 gameplay = foreground_renderer.is_some();
+                // Core 2.5.0: the game in front, for the music shortcuts' emulator rule (eternal/shortcuts.rs).
+                crate::eternal::shortcuts::front_game(foreground_renderer.as_ref().map(|game| game.pid), panel_open);
                 // A game can switch the coils to rumble without disconnecting the pad.
                 if previous_gameplay && !gameplay { crate::pad_haptics::invalidate_wave_mode(); }
                 let xbox_requested = crate::dualsense_xbox::requested();
@@ -1104,6 +1172,92 @@ mod native {
                         xbox_recipient = (wanted != [0; 4]).then_some(id);
                     }
                 }
+                // Core 3.0.0: Home and Select, read once for every pad together (eternal/home_keys.rs). Core Control's own virtual
+                // pads are left out (they mirror the real pad). View is bit 4 on every pad here: on a PlayStation pad that's its
+                // touchpad press (Create is the emulators' Select and the capture button).
+                let over_game = gameplay && !panel_open;
+                let home_frame = {
+                    let own = crate::eternal::control::own_pads();
+                    let mut frame = crate::eternal::home_keys::Frame::default();
+                    let (mut left_size, mut right_size) = (0i64, 0i64);
+                    for (id, pad) in pads.iter().filter(|(id, _)| !own.contains(id)) {
+                        frame.home |= pressed(pad.handle, SDL_GAMEPAD_BUTTON_GUIDE);
+                        let mut buttons = (0..=20).filter(|&b| b != SDL_GAMEPAD_BUTTON_GUIDE && b != 4 && b != 15)
+                            .fold(0u32, |all, b| all | u32::from(pressed(pad.handle, b)) << b);
+                        let view = if pad.identity.playstation() { pressed(pad.handle, 20) } else { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) };
+                        if pad.identity.playstation() { buttons &= !(1 << 20); }
+                        buttons |= u32::from(view) << 4;
+                        frame.buttons |= buttons | crate::eternal::shortcuts::trigger_bits(*id, axis(pad.handle, 4), axis(pad.handle, 5));
+                        let (lx, ly, rx, ry) = (axis(pad.handle, 0), axis(pad.handle, 1), axis(pad.handle, 2), axis(pad.handle, 3));
+                        let (l, r) = (i64::from(lx).pow(2) + i64::from(ly).pow(2), i64::from(rx).pow(2) + i64::from(ry).pow(2));
+                        if l > left_size { left_size = l; frame.left = (lx, ly); }
+                        if r > right_size { right_size = r; frame.right = (rx, ry); }
+                    }
+                    frame
+                };
+                let was_held = home_reader.held();
+                home_events = home_reader.step(now, home_frame);
+                if home_events.contains(&crate::eternal::home_keys::HomeEvent::Down) {
+                    home_ignored = !super::input_available() || external_keyboard::dismiss(&app);
+                    if !over_game { let _ = app.emit_to("main", "core-home", serde_json::json!({ "phase": "down" })); }
+                }
+                let home_held = home_reader.held();
+                let chord = home_reader.chord();
+                let paused = crate::eternal::home_keys::chords_paused();
+                if paused && home_events.contains(&crate::eternal::home_keys::HomeEvent::Chord) {
+                    if !home_paused_said { crate::log::warn("[core:home] Home + a button ignored: Steam's own Home chords are on while Steam runs"); }
+                    home_paused_said = true;
+                    let _ = app.emit_to("main", "core-home", serde_json::json!({ "phase": "paused" }));
+                }
+                if !paused { home_paused_said = false; }
+                // Home + L2 / R2: the volume, one point a press, repeating while held (only a trigger pressed after Home).
+                let trigger = if !home_held || paused { 0 } else if chord & crate::eternal::home_keys::bits::RT != 0 { 1 }
+                    else if chord & crate::eternal::home_keys::bits::LT != 0 { -1 } else { 0 };
+                let points = volume_hold.sample(now, trigger);
+                if points != 0 { crate::volume_watch::nudge(points); }
+                // Home + Select: Jarvis listens while both are held.
+                let jarvis = home_held && !paused && chord & crate::eternal::home_keys::bits::VIEW != 0;
+                if jarvis != home_jarvis {
+                    home_jarvis = jarvis;
+                    crate::log::info(&format!("[core:home] Home + Select: Jarvis {}", if jarvis { "listens" } else { "answers" }));
+                    let _ = app.emit_to("main", "core-jarvis-talk", serde_json::json!({ "phase": if jarvis { "start" } else { "stop" }, "from": "home" }));
+                }
+                // Home + a button: the shortcut table (eternal/shortcuts.rs). Over a game, picture in picture is pip.rs's own.
+                // While Steam's own chords pause Home + a button, a back button alone still runs its shortcut.
+                let (chord_home, chord_buttons) = if paused { (false, if home_held { 0 } else { home_frame.buttons }) }
+                    else { (home_held, if home_held { chord } else { home_frame.buttons }) };
+                home_pip = crate::eternal::shortcuts::home_chord(&app, chord_home, chord_buttons, over_game)
+                    .is_some_and(|action| action == "pip" && over_game);
+                // Home + a stick, over a game: the dial and the game's shortcuts (the page calls the ingame worker's actions).
+                if over_game || home_sticks.showing() {
+                    let stick_events = home_sticks.step(now, home_held && over_game && !paused, home_reader.armed(), home_frame.left, home_frame.right);
+                    let front = if stick_events.is_empty() { None } else { crate::eternal::shortcuts::shortcuts_front_game() };
+                    for event in stick_events {
+                        if matches!(event, crate::eternal::home_keys::StickEvent::Fire { .. }) { home_reader.consume(); }
+                        if !matches!(event, crate::eternal::home_keys::StickEvent::Move { .. }) {
+                            crate::log::info(&format!("[core:home] stick {event:?}"));
+                        }
+                        let _ = app.emit_to("main", "core-home-stick", serde_json::json!({ "event": event, "front": front }));
+                    }
+                }
+                // Select over a game: held alone 0.6 s, Jarvis listens until it's let go (in Core the page reads Select itself).
+                let select_down = home_frame.buttons & crate::eternal::home_keys::bits::VIEW != 0;
+                // Core 3.0.0 (M3Jarvis): a game whose page keeps a held Select for itself gets it (Jarvis is Home + Select there).
+                let (talk, game_sees_select) = if over_game && !home_held && !was_held && !crate::eternal::control::select_for_game() {
+                    select_gate.step(now, select_down, home_frame.buttons & !crate::eternal::home_keys::bits::VIEW != 0)
+                } else { (select_gate.pause(), select_down) };
+                if let Some(talk) = talk {
+                    use crate::eternal::home_keys::TalkEvent;
+                    let phase = match talk { TalkEvent::Start => "start", TalkEvent::Stop => "stop", TalkEvent::Cancel => "cancel" };
+                    crate::log::info(&format!("[core:jarvis] Select over a game: {phase}"));
+                    let _ = app.emit_to("main", "core-jarvis-talk", serde_json::json!({ "phase": phase, "from": "select" }));
+                }
+                if select_down {
+                    select_ids = pads.iter().filter(|(_, pad)| if pad.identity.playstation() { pressed(pad.handle, 20) } else { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) })
+                        .map(|(&id, _)| id).collect();
+                }
+                let home_kept = home_reader.kept();
+                let (left_kept, right_kept) = home_reader.sticks_kept();
                 // Core 2.0.0: Core Control (src/eternal/control) maps the real pads to its virtual ones while a game runs,
                 // and reads them for its tester. It hands back the game's rumble and DualSense trigger effects.
                 // 2.1.0: otherwise only a slow list of who is connected, while its widget or Settings shows it.
@@ -1113,8 +1267,23 @@ mod native {
                         let mut buttons = 0u64;
                         for button in 0..SDL_GAMEPAD_BUTTON_COUNT { buttons |= u64::from(pressed(pad.handle, button)) << button; }
                         let (vendor, product) = pad.identity.hardware().unwrap_or_default();
+                        let mut axes: [i16; 6] = std::array::from_fn(|index| axis(pad.handle, index as c_int));
+                        // Core 3.0.0 (his map: "The game never sees Home or what you press with it, under Core Control"): a Home
+                        // chord's buttons and sticks stay away from the game until they're let go, and Select waits for Jarvis.
+                        if control_engine {
+                            buttons &= !u64::from(home_kept & !(crate::eternal::home_keys::bits::LT | crate::eternal::home_keys::bits::RT | crate::eternal::home_keys::bits::VIEW));
+                            if home_kept & crate::eternal::home_keys::bits::LT != 0 { axes[4] = 0; }
+                            if home_kept & crate::eternal::home_keys::bits::RT != 0 { axes[5] = 0; }
+                            if left_kept || home_held { axes[0] = 0; axes[1] = 0; }
+                            if right_kept || home_held { axes[2] = 0; axes[3] = 0; }
+                            let select_bit = if pad.identity.playstation() { 20 } else { SDL_GAMEPAD_BUTTON_BACK };
+                            if home_held || home_kept & crate::eternal::home_keys::bits::VIEW != 0 || !game_sees_select { buttons &= !(1u64 << select_bit); }
+                            if game_sees_select && !select_down && select_ids.contains(&id) { buttons |= 1u64 << select_bit; } // a tap, given back
+                        }
+                        // Core 3.0.0: the gyro (its sensor on only while the engine reads live) and the trackpads.
+                        let motion = motion_reader.read(pad.handle, control_engine);
                         crate::eternal::control::PadSample { id, guid: pad.guid, vendor, product, name: pad.sdl_name.clone().unwrap_or_default(),
-                            buttons, axes: std::array::from_fn(|index| axis(pad.handle, index as c_int)) }
+                            buttons, axes, motion }
                     }).collect();
                     if !control_engine { crate::eternal::control::roster(now, &samples); }
                     else { for out in crate::eternal::control::tick(now, foreground_renderer, panel_open, &samples) {
@@ -1224,59 +1393,92 @@ mod native {
                     }
                     panel_input.sample(now, panel_open, buttons, GetForegroundWindow());
                 }
+                // Core 2.5.0 (his 2.4.0 tour log: one Home press arrived twice, 17 ms apart): Core Control's own virtual pads
+                // mirror the real pad while a game runs. They're never a source of Core's own buttons: not Home, not the page's
+                // navigation, not a shortcut. Core Control still reads every pad itself (above).
+                let own_pads = crate::eternal::control::own_pads();
+                if own_pads != last_own_pads {
+                    if !own_pads.is_empty() { crate::log::info(&format!("[core:pads] Core Control's own virtual pads (SDL ids {own_pads:?}) left out of Home and Core's buttons")); }
+                    last_own_pads = own_pads.clone();
+                }
                 let mut guide_down = false;
                 let mut guide_previously_down = false;
-                for pad in pads.values_mut() {
+                for (id, pad) in pads.iter_mut() {
                     // Andrea, 11 Dec (E84): only Home opens the panel. Start + Back belongs to the games (RetroArch's
                     // own menu among them).
-                    let down = pressed(pad.handle, SDL_GAMEPAD_BUTTON_GUIDE);
+                    let down = !own_pads.contains(id) && pressed(pad.handle, SDL_GAMEPAD_BUTTON_GUIDE);
                     guide_down |= down;
                     guide_previously_down |= pad.guide_down;
                     pad.guide_down = down;
                 }
-                // Andrea, 15 Dec: Home + RT raises the volume and Home + LT lowers it, one point a press, repeating
-                // while held like a keyboard's key. Such a press opens neither the panel nor the window manager.
-                let mut trigger = 0;
-                for pad in pads.values().filter(|pad| pad.guide_down) {
-                    // SDL: axis 4 is the left trigger, 5 the right one, 0 to 32767.
-                    if axis(pad.handle, 5) > 12_000 { trigger = 1; } else if trigger == 0 && axis(pad.handle, 4) > 12_000 { trigger = -1; }
-                }
-                if trigger != 0 { guide_gesture.consume(); }
-                let points = volume_hold.sample(now, trigger);
-                if points != 0 { crate::volume_watch::nudge(points); }
+                // Andrea, 15 Dec: Home + RT raises the volume and Home + LT lowers it. Core 3.0.0: read with every Home chord above
+                // (only a trigger pressed after Home counts, and such a press is never a tap).
                 // Core 1.4.0: the capture button, over games too (eternal/capture.rs). Create on a PlayStation pad (its
                 // MISC1 is the mic mute), Share or Capture (MISC1) on the others.
+                // Core 2.4.0: not on a Steam Controller, whose MISC1 is its "…" button (sent as a button of its own below).
                 crate::eternal::capture::pad(&app, pads.values().any(|pad| if pad.identity.playstation() { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) }
-                    else { pressed(pad.handle, 15) }), pads.values().any(|pad| pad.identity.xbox() && pressed(pad.handle, 15)));
-                // Core 1.4.0: View + Menu (touchpad + Options on a PlayStation pad) brings picture in picture back (eternal/pip.rs).
+                    else { !super::valve_pad(&pad.identity) && !pad.identity.steam_controller() && pressed(pad.handle, 15) }), pads.values().any(|pad| pad.identity.xbox() && pressed(pad.handle, 15)));
+                // Core 2.5.0: Create is the emulators' Select too, so a press another button joins takes no screenshot and no
+                // clip, in Core and over games (eternal/shortcuts.rs, after the capture button's own report).
+                crate::eternal::shortcuts::create_combination(pads.iter().filter(|(id, pad)| !own_pads.contains(id) && pad.identity.playstation())
+                    .map(|(_, pad)| (pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK),
+                        [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20].iter().fold(0u32, |all, &button| all | u32::from(pressed(pad.handle, button)) << button)
+                            | u32::from(axis(pad.handle, 4) >= 16_384) << 26 | u32::from(axis(pad.handle, 5) >= 16_384) << 27)));
+                // Core 2.5.0: a real DualSense's mute button (SDL's MISC1) mutes the mic as a tap of View + B does, in Core and
+                // over games, and its orange light follows Core's mute (SDL's effect report, no driver needed).
+                crate::eternal::shortcuts::mic_button(&app, pads.iter().filter(|(id, _)| !own_pads.contains(id))
+                    .any(|(_, pad)| pad.identity.physical_dualsense() && pressed(pad.handle, 15)));
+                if let Some(effect) = pad_effect {
+                    let sony: Vec<u32> = pads.iter().filter(|(_, pad)| pad.identity.physical_dualsense()).map(|(&id, _)| id).collect();
+                    for (id, on) in crate::eternal::shortcuts::mic_lights(now, &sony) {
+                        if let Some(pad) = pads.get(&id) {
+                            let state = crate::eternal::shortcuts::mic_light_effect(on);
+                            effect(pad.handle, state.as_ptr().cast(), state.len() as c_int);
+                        }
+                    }
+                }
+                // Core 1.4.0: picture in picture over a game is pip.rs's own (Core 3.0.0: Home + Start, read above, not View + Menu).
                 // Core 2.1.0: and while its big view is up over a game, every pad's buttons drive it.
-                crate::eternal::pip::pad(&app, pads.values().any(|pad| pressed(pad.handle, SDL_GAMEPAD_BUTTON_START)
-                    && (pressed(pad.handle, 20) || !pad.identity.playstation() && pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK))),
+                crate::eternal::pip::pad(&app, home_pip,
                     || pads.values().fold(0u32, |all, pad| (0..15).fold(all, |all, button| all | u32::from(pressed(pad.handle, button)) << button)));
-                // Core 2.3.0: View + a button over a game runs the shortcuts set to work "In games" (eternal/shortcuts.rs); with Core's
-                // panel open the page reads them itself.
-                if gameplay && !panel_open { crate::eternal::shortcuts::pad(&app, pads.values().map(|pad| (
-                    if pad.identity.playstation() { pressed(pad.handle, 20) } else { pressed(pad.handle, SDL_GAMEPAD_BUTTON_BACK) },
-                    [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19].iter().fold(0u32, |all, &button| all | u32::from(pressed(pad.handle, button)) << button)
-                        | crate::eternal::shortcuts::trigger_bits(axis(pad.handle, 4), axis(pad.handle, 5))))); }
                 let youtube_has_input = !panel_open && crate::site_viewer::TvPad::owns_navigation(foreground);
                 // Gameplay suppresses WebView navigation, but not a deliberate hold on the launch screen.
                 curtain_back.update(|| {
                     pads.iter().filter_map(|(&id, pad)| pressed(pad.handle, 1).then_some(id)).min()
                 });
+                // Core 2.4.x: each open Steam Controller's state, so Steam's copy of a press (its Desktop layout's keys and
+                // clicks) can be told apart from a real keyboard (eternal/steam_echo.rs).
+                let steam_pads: Vec<crate::eternal::steam_echo::Sample> = pads.iter().filter(|(_, pad)| pad.identity.steam_controller())
+                    .map(|(&id, pad)| (id, (0..SDL_GAMEPAD_BUTTON_COUNT).fold(0u32, |all, button| all | u32::from(pressed(pad.handle, button)) << button),
+                        std::array::from_fn(|index| axis(pad.handle, index as c_int)),
+                        crate::eternal::pads::driver_name(pad.guid.map_or(b'?', |guid| guid[14])))).collect();
+                crate::eternal::steam_echo::sample(&mut steam_echo, &steam_pads);
                 navigation_pads.clear();
                 let activity = if gameplay || call_options { None } else { active_press(pad_state.active_id, pads.iter_mut().filter_map(|(&id, pad)| {
+                    if own_pads.contains(&id) { return None; } // Core 2.5.0: Core Control's own virtual pads aren't Core's input
                     let mut buttons = 0u32;
                     for button in 0..SDL_GAMEPAD_BUTTON_COUNT {
                         buttons |= u32::from(pressed(pad.handle, button)) << button;
                     }
+                    // Core 2.4.0: a Steam Controller's "…" button arrives as bit 26 (eternal::pads::QUICK_ACCESS_BIT), not MISC1.
+                    let buttons = crate::eternal::pads::report_buttons(pad.identity.steam_controller(), buttons);
                     let axes = std::array::from_fn(|index| axis(pad.handle, index as c_int));
                     // A PlayStation pad in enhanced Bluetooth mode can be absent in WebView2.
                     // SDL already reads it here. It keeps ownership of the Home gesture below.
                     // The TV also reads the raw pad. Do not queue its Back for the main view,
                     // even if the native child closes before the next browser input frame.
                     let main_buttons = crate::site_viewer::TvPad::main_navigation_buttons(&mut pad.youtube_back_held, buttons, youtube_has_input);
-                    navigation_pads.push(NavigationPad::new(id, main_buttons & !(1 << SDL_GAMEPAD_BUTTON_GUIDE), axes, pad.youtube_back_held != 0, panel_ticket));
+                    // Core 3.0.0: the page never sees Home, nor a button or stick pressed with it, until that's let go.
+                    let mut axes: [i16; 6] = axes;
+                    // Core 3.0.0: a guitar's whammy and tilt (the right stick) never move Core's menus.
+                    if pad.identity.guitar() { crate::eternal::pads::rest_guitar_axes(&mut axes); }
+                    let mut kept_buttons = home_kept & !(crate::eternal::home_keys::bits::LT | crate::eternal::home_keys::bits::RT | crate::eternal::home_keys::bits::VIEW);
+                    if home_kept & crate::eternal::home_keys::bits::VIEW != 0 { kept_buttons |= if pad.identity.playstation() { 1 << 20 } else { 1 << SDL_GAMEPAD_BUTTON_BACK }; }
+                    if home_kept & crate::eternal::home_keys::bits::LT != 0 { axes[4] = 0; }
+                    if home_kept & crate::eternal::home_keys::bits::RT != 0 { axes[5] = 0; }
+                    if left_kept || home_held { axes[0] = 0; axes[1] = 0; }
+                    if right_kept || home_held { axes[2] = 0; axes[3] = 0; }
+                    navigation_pads.push(NavigationPad::new(id, main_buttons & !(1 << SDL_GAMEPAD_BUTTON_GUIDE) & !kept_buttons, axes, pad.youtube_back_held != 0, panel_ticket));
                     pad.edges.sample(buttons, axes).then_some(id)
                 })) };
                 // Publish A and B before the UI can act on this sample. The 120 ms deadline is
@@ -1315,9 +1517,27 @@ mod native {
                     foreground = GetForegroundWindow();
                 }
                 core_menu_chord = chord;
-                let held_ms = guide_gesture.held(now).map_or(0, |held| held.as_millis());
-                if let Some(long) = guide_gesture.sample(now, guide_down, guide_previously_down,
-                    || !input_available || external_keyboard::dismiss(&app)).filter(|_| input_available) {
+                // Core 3.0.0: Home's own steps (eternal/home_keys.rs): a tap or a hold let go opens the panel or the window manager
+                // as it's let go; a press that was a chord opens nothing. The strip shows what the buttons do after 0.6 s.
+                let mut home_open = None;
+                for event in home_events.drain(..) {
+                    use crate::eternal::home_keys::HomeEvent;
+                    match event {
+                        HomeEvent::Tap { held_ms } => home_open = Some((false, held_ms)),
+                        HomeEvent::Windows { held_ms } => home_open = Some((true, held_ms)),
+                        HomeEvent::StripShow | HomeEvent::StripHide if !gameplay => {
+                            let _ = app.emit_to("main", "core-home", serde_json::json!({ "phase": "strip", "show": event == HomeEvent::StripShow }));
+                        }
+                        HomeEvent::Chord => {}
+                        _ => {}
+                    }
+                }
+                if home_open.is_some() && std::mem::take(&mut home_ignored) {
+                    crate::log::info("Home released: the keyboard closed (or input wasn't Core's), nothing opened");
+                    home_open = None;
+                }
+                let held_ms = home_open.map_or(0, |(_, held)| u128::from(held));
+                if let Some(long) = home_open.map(|(long, _)| long).filter(|_| input_available) {
                     let handle = app.clone();
                     // The launch screen is Aster's own window held above everything: it steps
                     // aside first, so the panel or the window manager never opens underneath it.
@@ -1327,7 +1547,7 @@ mod native {
                     }
                     let epoch_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis());
                     crate::log::info(&format!("{} held_ms={held_ms} epoch_ms={epoch_ms}",
-                        if long { "Home held: dashboard requested" } else { "Home released: panel requested" }));
+                        if long { "Home held and let go: dashboard requested" } else { "Home released: panel requested" }));
                     let _ = app.run_on_main_thread(move || show(&handle, long, false));
                     foreground = GetForegroundWindow();
                 }

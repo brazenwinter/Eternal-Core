@@ -13,9 +13,8 @@ export const NEXT_TRIES = 4;
  *  torrent gets longer, counted from when its file can be read. */
 export const START_GRACE_MS = 15_000;
 export const TORRENT_GRACE_MS = 30_000;
-/** The card's countdown, and how near the end it comes up when the player can't tell where the credits are. */
-export const COUNTDOWN_SECONDS = 10;
-export const CARD_LEAD_SECONDS = 30;
+/** The card's countdown, and how near the end it comes up (2.4.0: the rules live in nextUpRules.ts). */
+export { CARD_LEAD_SECONDS, COUNTDOWN_SECONDS } from "./nextUpRules";
 
 export function bingeGroupOf(stream: Stream | undefined): string | undefined {
   const hints = (stream as (Stream & { behaviorHints?: { bingeGroup?: unknown } }) | undefined)?.behaviorHints;

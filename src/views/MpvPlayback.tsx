@@ -16,6 +16,7 @@ import { optionsPriority, PlaybackShell, PlaybackTransport, playerPriority, seek
 import { CinemaLoadingError, CinemaLoadingScreen } from "./CinemaLoadingScreen";
 import { CinemaOptions, type CinemaOptionSection } from "./CinemaOptions";
 import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
+import { creditsStart } from "../eternal/streams/nextUpRules"; // Core 2.4.0: early only at marked credits
 import { streamSeeThrough, usePipHoldsStream } from "../eternal/streams/pipHome"; // Core 2.3.0
 
 /**
@@ -50,6 +51,7 @@ const OBSERVED = [
   ["current-ao", "string", "none"],
   ["vo-configured", "flag"],
   ["video-out-params/w", "int64", "none"],
+  ["chapter-list", "node", "none"], // Core 2.4.0: marked credits (eternal/streams/nextUpRules.ts)
 ] as const satisfies MpvObservableProperty[];
 
 type MpvTrack = { id: number; type: "video" | "audio" | "sub"; lang?: string; title?: string; codec?: string; selected?: boolean;
@@ -125,6 +127,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   const [buffering, setBuffering] = useState(true);
   const [elapsed, setElapsed] = useState(data.at);
   const [duration, setDuration] = useState(data.durationHint ?? 0);
+  const [chapters, setChapters] = useState<unknown>(null); // Core 2.4.0
   const [ended, setEnded] = useState(false);
   const [tracks, setTracks] = useState<MpvTrack[]>([]);
   const [volume, setVolume] = useState(100);
@@ -296,6 +299,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           progress.current.time = value;
           progress.current.presentedTime = startedRef.current && Number.isFinite(value) && value >= 0;
         } else if (name === "duration" && typeof value === "number" && value > 0) { setDuration(value); progress.current.duration = value; }
+        else if (name === "chapter-list") setChapters(value); // Core 2.4.0
         else if (name === "seeking") {
           seeking = !!value;
           setBuffering(seeking);
@@ -638,7 +642,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           leaving={started} phase={data.source === "file" ? undefined : c(!loaded ? "Opening stream" : buffering ? "Buffering" : "Waiting for the first video frame")} />
       </OpeningUntilStarted>}
     {started && buffering && !failure && <span className="cinema-player-buffering" role="status">{c("Buffering")}</span>}
-    {started && !failure && <NextEpisodeCard upNext={upNext} elapsed={elapsed} duration={duration} ended={ended} playing={!paused} blocked={options} />}
+    {started && !failure && <NextEpisodeCard upNext={upNext} elapsed={elapsed} duration={duration} ended={ended} playing={!paused} blocked={options} credits={creditsStart(chapters, duration)} />}
     {options && <CinemaOptions sections={sections} priority={optionsPriority} active={active} onClose={() => setOptions(false)} />}
   </PlaybackShell>;
 }

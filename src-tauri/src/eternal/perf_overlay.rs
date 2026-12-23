@@ -67,6 +67,8 @@ struct Frame {
 static OPTIONS: LazyLock<Mutex<Options>> = LazyLock::new(|| Mutex::new(Options::default()));
 static LOOPING: AtomicBool = AtomicBool::new(false);
 static SHOWN: AtomicU64 = AtomicU64::new(0);
+/// What Core last did to the window with Win32 (2.5.0): shown over a game or not. Only a change is logged.
+static VISIBLE: AtomicBool = AtomicBool::new(false);
 
 pub fn set(app: &AppHandle, options: Options) {
     let on = options.on;
@@ -77,8 +79,10 @@ pub fn set(app: &AppHandle, options: Options) {
         crate::log::info("[core] performance overlay: pinned over games");
     }
     if !on {
-        crate::log::info("[core:overlay] off: hidden");
-        hide(app);
+        // 2.5.0 (his 2.4.0 tour, "still doesn't turn off"): Off always wins. The hide runs whatever a loop pass still
+        // in flight does, and the window is closed, so it can't come back with a frozen figure. The line that proves
+        // it ("overlay hidden: visible=false") is written after the hide, from what Windows says.
+        hide(app, Hide::Off);
     }
 }
 
@@ -89,14 +93,14 @@ async fn run(app: AppHandle) {
     let mut memory = sysinfo::System::new();
     loop {
         let options = options();
-        if !options.on { hide(&app); break; }
+        if !options.on { hide(&app, Hide::Off); break; }
         let front = game_in_front(&app);
         let status = crate::eternal::presentmon::status();
         let reading = if status.ready { crate::eternal::presentmon::reading() } else { None };
         if let Some(reading) = &reading { history.push(reading.frame_ms); }
         if history.len() > 60 { history.drain(..history.len() - 60); }
         match front {
-            Some(hwnd) => {
+            Some((hwnd, exe)) => {
                 let glance = crate::system_monitor::system_monitor_glance().await.ok()
                     .and_then(|glance| serde_json::to_value(glance).ok());
                 let number = |key: &str| glance.as_ref().and_then(|value| value.get(key)).and_then(|value| value.as_f64());
@@ -115,9 +119,10 @@ async fn run(app: AppHandle) {
                     fps_note: None,
                     scale: 1.0,
                 };
-                show(&app, hwnd, &options.level, &options.position, frame);
+                show(&app, hwnd, &exe, &options.level, &options.position, frame);
             }
-            None => hide(&app),
+            // 2.5.0: Core, the Control Center, another app or nothing in front: hidden within this second.
+            None => hide(&app, Hide::NotOverGame),
         }
         tokio::time::sleep(Duration::from_millis(1000)).await;
     }
@@ -131,7 +136,7 @@ async fn run(app: AppHandle) {
 /// PresentMon frames when the capture runs, otherwise its window is the one Warp handed over). A window that merely
 /// presents frames (a video player) no longer counts.
 #[cfg(windows)]
-fn game_in_front(app: &AppHandle) -> Option<isize> {
+fn game_in_front(app: &AppHandle) -> Option<(isize, String)> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_null() { return None; }
@@ -148,13 +153,13 @@ fn game_in_front(app: &AppHandle) -> Option<isize> {
         .any(|game| game.id == id && game.is_app())).unwrap_or(true);
     if is_app { return None; }
     if crate::eternal::presentmon::status().running && !crate::eternal::presentmon::presenting(pid) { return None; }
-    Some(hwnd as isize)
+    Some((hwnd as isize, file))
 }
 #[cfg(not(windows))]
-fn game_in_front(_app: &AppHandle) -> Option<isize> { None }
+fn game_in_front(_app: &AppHandle) -> Option<(isize, String)> { None }
 
 #[cfg(windows)]
-fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: Frame) {
+fn show(app: &AppHandle, front: isize, exe: &str, level: &str, position: &str, mut frame: Frame) {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
@@ -172,13 +177,18 @@ fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: F
     let (board_w, board_h) = match level { "full" => (420.0, 440.0), "graph" | "compact" => (340.0, 180.0), _ => (280.0, 130.0) };
     let (w, h) = (((board_w * frame.scale) as i32).min(width), ((board_h * frame.scale) as i32).min(height));
     let (x, y) = place(position, (bounds.left, bounds.top, width, height), (w, h));
+    // 2.5.0 (his 2.4.0 tour): the top spots sit below Core's clock bar (Aster's top bar, 7rem at 1080p), so the figure
+    // never covers the clock or the temperature when Core's bar shows over the game.
+    let y = y + if position.starts_with("bottom") { 0 } else { clock_bar_drop(frame.scale) };
     let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
     let handle = app.clone();
+    let exe = exe.to_string();
     let _ = app.run_on_main_thread(move || {
         if SHOWN.load(Ordering::Relaxed) != shown { return; }
         // 2.3.0 (his 2.2.0 tour, "fps never turns off"): a loop pass that read the options before Off can arrive after
-        // Off's hide; read them again here so it never shows the overlay once more.
-        if !options().on { return; }
+        // Off's hide; read them again here so it never shows the overlay once more. 2.5.0: and make sure it's hidden,
+        // since this pass may have stolen Off's turn (SHOWN) before Off's own hide ran.
+        if !options().on { hide_now(&handle, Hide::Off); return; }
         let window = handle.get_webview_window(LABEL).or_else(|| {
             let mut builder = WebviewWindowBuilder::new(&handle, LABEL, WebviewUrl::App("index.html?overlay=core-perf".into()))
                 .title("Core").visible(false).focused(false).focusable(false).decorations(false)
@@ -193,17 +203,24 @@ fn show(app: &AppHandle, front: isize, level: &str, position: &str, mut frame: F
         });
         let Some(window) = window else { return };
         let _ = window.set_ignore_cursor_events(true);
+        // Shown with Win32, and (2.5.0) hidden with Win32 too (hide_now): tao never learns the window is visible, so
+        // its own hide() was a no-op, which is why the overlay never went away in 2.4.0.
         let placed = window.hwnd().is_ok_and(|hwnd| unsafe {
             let style = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd.0, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT) as isize);
             SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0
         });
         if !placed { return; }
+        if !VISIBLE.swap(true, Ordering::SeqCst) { crate::log::info(&format!("[core:overlay] shown over {exe}")); }
         let _ = window.emit_to(LABEL, EVENT, frame);
     });
 }
 #[cfg(not(windows))]
-fn show(_app: &AppHandle, _front: isize, _level: &str, _position: &str, _frame: Frame) {}
+fn show(_app: &AppHandle, _front: isize, _exe: &str, _level: &str, _position: &str, _frame: Frame) {}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// How far the top spots drop to clear Core's clock bar: 7rem at 1080 lines (112 px), scaled to the screen.
+fn clock_bar_drop(scale: f64) -> i32 { (112.0 * scale).round() as i32 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// The window's top-left corner for one of the six spots, flush with the screen's edges (the page keeps its margin).
@@ -217,14 +234,57 @@ fn place(position: &str, (left, top, width, height): (i32, i32, i32, i32), (w, h
     (x, y)
 }
 
-fn hide(app: &AppHandle) {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hide {
+    /// The overlay is Off: hide whatever else is in flight, then close the window.
+    Off,
+    /// On, but no game of Core's is in front (Core, the Control Center, another app).
+    NotOverGame,
+}
+
+fn hide(app: &AppHandle, why: Hide) {
     let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if SHOWN.load(Ordering::Relaxed) != shown { return; }
-        if let Some(window) = handle.get_webview_window(LABEL) { let _ = window.hide(); }
+        // 2.5.0: Off ignores the token. In 2.4.0 a show still in flight bumped it after Off's hide was queued, the hide
+        // was skipped, and the show then returned because Off was set: neither ran.
+        if must_skip(why, SHOWN.load(Ordering::Relaxed), shown) { return; }
+        hide_now(&handle, why);
     });
 }
+
+/// A queued hide gives way to a newer show or hide, except Off, which always runs.
+fn must_skip(why: Hide, current: u64, mine: u64) -> bool { why != Hide::Off && current != mine }
+
+/// On the main thread: hide the window the same way it was shown (Win32), log what Windows then says, and on Off
+/// close it.
+fn hide_now(app: &AppHandle, why: Hide) {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        if why == Hide::Off && VISIBLE.swap(false, Ordering::SeqCst) {
+            crate::log::info("[core:overlay] overlay hidden: visible=false (off, no window)");
+        }
+        return;
+    };
+    let was = VISIBLE.swap(false, Ordering::SeqCst);
+    let visible = hide_window(&window);
+    if was || why == Hide::Off || visible {
+        let reason = match why { Hide::Off => "off, window closed", Hide::NotOverGame => "no game in front" };
+        crate::log::info(&format!("[core:overlay] overlay hidden: visible={visible} ({reason})"));
+    }
+    if why == Hide::Off { let _ = window.destroy(); }
+}
+
+/// SW_HIDE on the window's own handle; answers whether Windows still calls it visible afterwards.
+#[cfg(windows)]
+fn hide_window(window: &tauri::WebviewWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE};
+    window.hwnd().is_ok_and(|hwnd| unsafe {
+        ShowWindow(hwnd.0, SW_HIDE);
+        IsWindowVisible(hwnd.0) != 0
+    })
+}
+#[cfg(not(windows))]
+fn hide_window(window: &tauri::WebviewWindow) -> bool { let _ = window.hide(); false }
 
 #[cfg(test)]
 mod tests {
@@ -237,5 +297,22 @@ mod tests {
         assert_eq!(super::place("bottom-left", screen, (300, 100)), (0, 980));
         assert_eq!(super::place("bottom-center", screen, (300, 100)), (810, 980));
         assert_eq!(super::place("", screen, (300, 100)), (1620, 0));
+    }
+
+    #[test]
+    fn top_spots_clear_the_clock_bar() {
+        assert_eq!(super::clock_bar_drop(1.0), 112);
+        assert_eq!(super::clock_bar_drop(2.0), 224);
+        assert_eq!(super::clock_bar_drop(720.0 / 1080.0), 75);
+    }
+
+    #[test]
+    fn off_always_hides() {
+        use super::{must_skip, Hide};
+        // A newer show bumped the token after Off's hide was queued: Off still runs.
+        assert!(!must_skip(Hide::Off, 9, 8));
+        // A plain "no game in front" hide gives way to a newer show.
+        assert!(must_skip(Hide::NotOverGame, 9, 8));
+        assert!(!must_skip(Hide::NotOverGame, 8, 8));
     }
 }

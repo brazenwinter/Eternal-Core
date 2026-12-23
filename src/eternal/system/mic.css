@@ -1,0 +1,25 @@
+/* Core 2.5.0: the mic. The red "Mic muted" pill under the clock (MicLayer.tsx), on the same centre and height as the volume
+   pill, one step lower while that shows; and the badge window over games (micBadge.tsx). Red is the warning, whatever the
+   accent. */
+.core-mic-window { position: fixed; z-index: 70; top: var(--core-drop-top, 7rem); left: auto; pointer-events: none;
+  transition: transform var(--core-dur-2) var(--core-ease-std); }
+.core-mic-window.is-below-volume { transform: translateY(3.5rem); }
+.core-mic-pill {
+  display: flex; align-items: center; gap: .625rem; height: 2.75rem; padding: 0 1.25rem 0 1rem; box-sizing: border-box;
+  border-radius: 999px; background: #d92d3f; box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45); color: #fff;
+  font-size: 1.0625rem; font-weight: 700; white-space: nowrap;
+}
+.core-mic-pill svg { flex: none; width: 1.375rem; height: 1.375rem; }
+@media (prefers-reduced-motion: reduce) { .core-mic-window { transition: none; } }
+
+/* The badge window over games: see-through everywhere but the disc. */
+html.core-mic-badge-window, html.core-mic-badge-window body, html.core-mic-badge-window #root {
+  background: transparent !important; margin: 0; overflow: hidden; width: 100%; height: 100%;
+}
+/* 2.5.0 (board VoiceInGame, "Mic muted"): a 160 × 46 pill, the icon 24 px from 16 px in, the words 19 px bold; every size is a share
+   of the window, which Rust sizes to the screen. */
+.core-mic-badge {
+  position: fixed; inset: 0; display: flex; align-items: center; gap: 5vw; padding-left: 10vw; box-sizing: border-box; border-radius: 50vh;
+  background: rgb(224 49 74 / .92); color: #fff; font-family: Inter, system-ui, sans-serif; font-size: 41vh; font-weight: 700; white-space: nowrap;
+}
+.core-mic-badge svg { flex: none; width: 52vh; height: 52vh; }

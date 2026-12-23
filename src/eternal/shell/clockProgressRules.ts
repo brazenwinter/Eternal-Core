@@ -20,6 +20,8 @@ export type ClockBar = {
   paused: boolean;
   /** Seconds left, where speeds say. */
   secondsLeft: number | null;
+  /** 2.5.0 (T24Activities): every byte is down and Steam is installing (or waiting to): the bar breathes. */
+  installing?: boolean;
 };
 
 /** A row the bar counts: a download or install under way, not a backup or a sound being made. */
@@ -50,5 +52,6 @@ export function clockBar(rows: readonly BarRow[]): ClockBar | null {
     title: downloads[0].title,
     paused: !moving.length,
     secondsLeft: allBytes && speed > 0 && remaining > 0 ? remaining / speed : null,
+    installing: allBytes && remaining === 0 && downloads.every((row) => row.kind === "install") && downloads.some((row) => row.state !== "paused"),
   };
 }

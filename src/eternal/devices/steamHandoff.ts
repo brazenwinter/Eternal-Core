@@ -9,6 +9,7 @@
 import { api } from "../../api";
 import { t } from "../../i18n";
 import { notify } from "../../notifications";
+import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 const UNAVAILABLE = "Steam's background update control isn't available";
 const LINES = [
@@ -27,7 +28,7 @@ function handOff() {
   const now = Date.now();
   if (now - lastHandoff < 8000) return;
   lastHandoff = now;
-  void api.openSteamDownloads().catch(() => {});
+  void api.openSteamDownloads().catch(quiet("steam", "Steam's downloads page didn't open"));
   notify(t(LINES[line++ % LINES.length]), "info", "installs");
 }
 

@@ -121,8 +121,19 @@ impl Started {
 
     pub fn state(&self) -> Child {
         if unsafe { WaitForSingleObject(self.process.0, 0) } == WAIT_TIMEOUT { return Child::Running; }
+        match self.exit_code() {
+            Some(0) => Child::Exited { clean: true },
+            // Core 3.0.0 (R2): the update's restart is its own case (gray_guard::RESTART_EXIT).
+            Some(code) if code == crate::eternal::gray_guard::RESTART_EXIT as u32 => Child::Restart,
+            _ => Child::Exited { clean: false },
+        }
+    }
+
+    /// The exit code, once the process has ended.
+    pub fn exit_code(&self) -> Option<u32> {
+        if unsafe { WaitForSingleObject(self.process.0, 0) } == WAIT_TIMEOUT { return None; }
         let mut code = 1;
-        Child::Exited { clean: unsafe { GetExitCodeProcess(self.process.0, &mut code) } != 0 && code == 0 }
+        (unsafe { GetExitCodeProcess(self.process.0, &mut code) } != 0).then_some(code)
     }
 
     pub fn signals(&self) -> Signals { *self.signals.lock().unwrap_or_else(|error| error.into_inner()) }

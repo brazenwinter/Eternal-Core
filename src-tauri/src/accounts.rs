@@ -197,7 +197,7 @@ pub async fn xbox_sign_in(app: &AppHandle) -> Result<String, String> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Result<String, String>>();
     let tx_nav = tx.clone();
     let mut builder = WebviewWindowBuilder::new(app, XBOX_WINDOW, WebviewUrl::External(url))
-        .data_directory(crate::paths::get().main_webview().to_path_buf());
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::XBOX));
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone()) {
         builder = builder.additional_browser_args(&args);
     }

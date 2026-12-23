@@ -19,6 +19,14 @@ const log = (message: string, level: "info" | "warn" = "info") => { try { api.lo
 
 let playing: { audio: HTMLAudioElement; url: string; lease: { release(): void } | null; done: () => void } | null = null;
 let asked = 0;
+let ducked = false;
+
+/** Other apps' sound low while he speaks, back after (the ears part's `voice_duck`; a build without it just doesn't duck). */
+function duck(on: boolean) {
+  if (ducked === on || !isTauri) return;
+  ducked = on;
+  void core("voice_duck", { on }).catch(() => undefined);
+}
 
 /** Whether a home answer will be spoken at all (Home Assistant set up and the setting on). */
 export function homeSpeaks(): boolean {
@@ -47,6 +55,7 @@ export function stopSpeaking() {
   current.audio.removeAttribute("src");
   URL.revokeObjectURL(current.url);
   current.lease?.release();
+  duck(false);
   useJarvisSpeaking.setState({ speaking: false });
   current.done();
 }
@@ -83,8 +92,17 @@ export async function speakHome(text: string): Promise<boolean> {
     // Don't keep him waiting on a slow pause: at most 1.2 s, then he speaks anyway.
     void Promise.race([lease.ready, new Promise((done) => window.setTimeout(done, 1200))]).then(() => {
       if (playing?.audio !== audio) return;
+      duck(true);
       audio.play().then(() => { started = true; log(`speaking in home's voice (ready in ${spoken!.ms} ms)`); },
         (error) => { log(`home's audio didn't play: ${String(error).slice(0, 80)}`, "warn"); stopSpeaking(); });
     });
   });
+}
+
+/**
+ * Core 2.5.0: one of Core's own lines, said in home's voice when home can be reached (text only otherwise, as before).
+ * Resolves like speakHome. Logs that it spoke, never what.
+ */
+export function speakLine(text: string): Promise<boolean> {
+  return speakHome(text);
 }

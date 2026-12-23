@@ -35,39 +35,11 @@ function page({ elements = {}, browse = () => ({}), dialogs = [] } = {}) {
   return { bridge: context.__coreYtm, sent, assigned, timers };
 }
 
-test("an upload starts through YouTube Music's own queue, never loaded into the raw player", () => {
-  const player = { getVideoData: () => ({ video_id: "otherSong01" }), loadVideoById: () => { throw new Error("loaded behind YouTube Music's back"); } };
-  const { bridge, sent, assigned, timers } = page({ elements: { "#movie_player": player } });
-  const answer = bridge.call("pageLoad", { id: "abcdefghijk", start: 0, volume: 0.5, token: 7 });
-  assert.equal(answer.ok, true);
-  assert.equal(answer.way, "queue");
-  const navigation = sent.find((entry) => entry.event === "yt-navigate");
-  assert.equal(navigation.detail.endpoint.watchEndpoint.videoId, "abcdefghijk");
-  assert.equal(assigned.length, 0);
-  // Not taken by the queue in 4 s: the song's own page.
-  timers[0].run();
-  assert.deepEqual(assigned, ["https://music.youtube.com/watch?v=abcdefghijk"]);
-  assert.equal(bridge.call("pageState").way, "address");
-});
-
-test("a stop from an upload that no longer owns the page changes nothing", () => {
+// 2.4.0: playing moved to YouTube Music's own player (ytm_player.js, tested in ytmPagePlayer.test.mjs); the bridge's
+// 2.3.0 upload driver (pageLoad, pageState, pageControl) and its tests are gone.
+test("the bridge no longer plays: it has no player answer and no upload driver", () => {
   const { bridge } = page();
-  bridge.call("pageLoad", { id: "abcdefghijk", token: 2 });
-  assert.equal(bridge.call("pageControl", { action: "stop", token: 1 }), false);
-  assert.equal(bridge.call("pageState").want, "abcdefghijk");
-  bridge.call("pageControl", { action: "stop", token: 2 });
-  assert.equal(bridge.call("pageState").want, null);
-});
-
-test("the page says when the account is playing on another device", () => {
-  const video = { paused: true, addEventListener() {} };
-  const player = { getVideoData: () => ({ video_id: "abcdefghijk" }), getPlayerState: () => 2, getCurrentTime: () => 12, getDuration: () => 200 };
-  const dialog = { getClientRects: () => [1], textContent: "Playback paused because your account is being used in another location" };
-  const { bridge } = page({ elements: { "#movie_player": player, "#movie_player video": video }, dialogs: [dialog] });
-  bridge.call("pageLoad", { id: "abcdefghijk", token: 1 });
-  assert.equal(bridge.call("pageState").elsewhere, true);
-  dialog.textContent = "Saved to library";
-  assert.equal(bridge.call("pageState").elsewhere, false);
+  for (const name of ["player", "pageLoad", "pageState", "pageControl"]) assert.throws(() => bridge.call(name, {}), /unknown/);
 });
 
 test("Moods and genres lists YouTube Music's moods with the params that open each", async () => {

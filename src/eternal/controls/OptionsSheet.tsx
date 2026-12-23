@@ -1,16 +1,15 @@
 // Core 2.3.0 (the controls map: "X = options for what's focused, in one sheet from the right", board T22GameView's sheet):
 // a short sheet that slides in from the right with the focused item's actions, one row each, the old X action first and
 // Remove or Delete last in red. Up and down move, A runs a row, B or X closes it; Start does nothing on an open sheet.
-// Used by Activities (Clear, Clear all, then Update, Start now or Cancel); any screen can use it.
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useHints } from "../../components/Hints";
+// Used by Activities (Clear, Clear all, then Update, Start now or Cancel) and the Shortcuts page.
+//
+// Core 3.0.0 (M3, "one options sheet"): there were two sheets that looked and slid differently. This one is now a thin
+// adapter over Core's one sheet (ui/OptionsSheet.tsx): the same look, the same slide, the same buttons. Its callers keep
+// their rows as they were (`detail` becomes the sheet's second line, `subject` sits beside the title), danger rows still go
+// last, and a row still closes the sheet before it runs, as it always did here.
+import type { ReactNode } from "react";
 import { t } from "../../i18n";
-import { useInput } from "../../input";
-import { sound } from "../../sound";
-import { hint } from "./map";
-import "./options-sheet.css";
+import { OptionsSheet as Sheet, type SheetRow as SharedRow } from "../ui/OptionsSheet";
 
 export type SheetRow = {
   id: string;
@@ -23,6 +22,16 @@ export type SheetRow = {
   run: () => void;
 };
 
+/** The pure part: this sheet's rows in the shared sheet's shape, danger rows last, each closing the sheet before it runs. */
+export function sharedRows(rows: readonly SheetRow[], close: () => void): SharedRow[] {
+  const ordered = [...rows.filter((row) => !row.danger), ...rows.filter((row) => row.danger)];
+  return ordered.map((row) => ({
+    id: row.id, label: row.label, sub: row.detail, icon: row.icon ?? CHEVRON, danger: row.danger,
+    // "stay": the shared sheet doesn't close it a second time; this sheet closed before the row ran.
+    run: () => { close(); row.run(); return "stay" as const; },
+  }));
+}
+
 export function OptionsSheet({ open, title, subject, rows, priority, onClose }: {
   open: boolean;
   title?: string;
@@ -32,43 +41,8 @@ export function OptionsSheet({ open, title, subject, rows, priority, onClose }: 
   priority: number;
   onClose: () => void;
 }) {
-  const reduced = useReducedMotion();
-  const [at, setAt] = useState(0);
-  const list = [...rows.filter((row) => !row.danger), ...rows.filter((row) => row.danger)];
-  useEffect(() => { if (open) setAt(0); }, [open]);
-  const index = Math.min(at, list.length - 1);
-  useInput((action, repeat) => {
-    if (action === "up" || action === "down") {
-      const next = index + (action === "up" ? -1 : 1);
-      if (next < 0 || next >= list.length) return "edge";
-      setAt(next);
-      return;
-    }
-    if (repeat) return "silent";
-    if (action === "a") { const row = list[index]; if (row) { onClose(); row.run(); } return "silent"; }
-    if (action === "b" || action === "x") { sound.back(); onClose(); return "silent"; }
-    // Everything else (Start, the shoulders, Y) does nothing on an open sheet; L3, R3, Home and View are the shell's.
-    if (action === "l3" || action === "r3" || action === "home" || action === "view") return false;
-    return "silent";
-  }, priority, open);
-  useHints([hint("select"), hint("back", "Close")], priority, open);
-  const host = typeof document !== "undefined" ? document.querySelector(".app") ?? document.body : null;
-  if (!host) return null;
-  return createPortal(<AnimatePresence>{open && list.length > 0 && <motion.section key="sheet" className="core-options-sheet" role="dialog"
-    aria-label={t(title ?? "Options")}
-    initial={reduced ? { opacity: 0 } : { x: "105%" }} animate={reduced ? { opacity: 1 } : { x: 0 }}
-    exit={reduced ? { opacity: 0 } : { x: "105%" }} transition={{ duration: reduced ? .12 : .32, ease: [0.16, 1, 0.3, 1] }}>
-    <header className="core-options-sheet-head"><h2>{t(title ?? "Options")}</h2>{subject && <span>{subject}</span>}</header>
-    <div className="core-options-sheet-rows" role="menu">
-      {list.map((row, n) => <button key={row.id} type="button" role="menuitem"
-        className={`core-options-sheet-row${n === index ? " is-focused" : ""}${row.danger ? " is-danger" : ""}`}
-        onMouseEnter={() => setAt(n)} onClick={() => { onClose(); row.run(); }}>
-        <span className="core-options-sheet-icon" aria-hidden="true">{row.icon ?? <Dot />}</span>
-        <span className="core-options-sheet-words"><span className="core-options-sheet-label">{row.label}</span>
-          {row.detail && <span className="core-options-sheet-detail">{row.detail}</span>}</span>
-      </button>)}
-    </div>
-  </motion.section>}</AnimatePresence>, host);
+  return <Sheet open={open && rows.length > 0} title={t(title ?? "Options")} context={subject}
+    sections={[{ rows: sharedRows(rows, onClose) }]} priority={priority} onClose={onClose} />;
 }
 
-const Dot = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><path d="m9 6 6 6-6 6" /></svg>;
+const CHEVRON = <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;

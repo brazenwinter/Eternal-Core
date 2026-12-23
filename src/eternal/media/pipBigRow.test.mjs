@@ -60,3 +60,15 @@ test("hold B closes after one second, as the control rules say", () => {
   assert.match(rust, /const HOLD_B: std::time::Duration = std::time::Duration::from_millis\(1000\);/);
   assert.match(source("./PipBigInput.tsx"), /CONFIRM_MS/);
 });
+
+test("the big view's hint line names the buttons of the pad in his hands (3.0.0)", async () => {
+  const { bigHintLine, XBOX_BIG_LABELS } = await import("./pipBigRow.ts");
+  assert.equal(bigHintLine(XBOX_BIG_LABELS), "◀ ▶ choose · A press · LB RB 10 s · ▲ ▼ volume · B to its corner · hold B close");
+  const dualSense = bigHintLine({ a: "×", b: "○", lb: "L1", rb: "R1" });
+  assert.equal(dualSense, "◀ ▶ choose · × press · L1 R1 10 s · ▲ ▼ volume · ○ to its corner · hold ○ close");
+  assert.ok(!/Ⓐ|Ⓑ|LB|RB/.test(dualSense));
+  const window = source("./PipWindow.tsx");
+  assert.ok(!window.includes("Ⓐ press"), "no fixed Xbox line in the window");
+  assert.match(window, /bigHintLine\(padLabels/);
+  assert.match(window, /core-pip-big-name/);
+});

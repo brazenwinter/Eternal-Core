@@ -36,6 +36,8 @@ pub(crate) const OVERLAY: &str = "core-capture";
 const HOLD: Duration = Duration::from_millis(600);
 const LONGEST_CLIP: Duration = Duration::from_secs(30 * 60);
 const TOAST: Duration = Duration::from_millis(4600);
+/// 2.5.0: how long the overlay stays up for a screenshot's flash when nothing else needs it.
+const SHUTTER: Duration = Duration::from_millis(700);
 /// 2.1.0: after a clip is saved, presses wait this long (the hold that stopped it is still being let go).
 const AFTER_SAVE: Duration = Duration::from_millis(1500);
 /// 2.1.0: a finished clip smaller than this has no picture in it.
@@ -44,7 +46,9 @@ const EMPTY_CLIP: u64 = 64 * 1024;
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureEvent {
-    /// "shot", "recording", "saving" (2.1.0: stopped, the file is being written), "clip", "failed".
+    /// "shot", "recording", "saving" (2.1.0: stopped, the file is being written), "clip", "failed"; 2.5.0: "shutter" (the
+    /// instant cue of a screenshot: the white edge flash and the shutter sound, drawn only in the overlay window, which
+    /// Windows leaves out of every capture).
     pub kind: &'static str,
     pub path: Option<String>,
     pub game: Option<String>,
@@ -96,6 +100,17 @@ pub(crate) fn pad(app: &AppHandle, down: bool, xbox: bool) {
     edge(app, down, xbox);
 }
 
+/// Core 2.5.0 (controls, shortcuts.rs `create_combination`): another button joined Create, the emulators' Select on a
+/// PlayStation pad. This press takes no screenshot and starts no clip. False when there was nothing left to skip (no press,
+/// a clip already started or stopped by it).
+pub(crate) fn skip_press() -> bool {
+    let mut button = BUTTON.lock().unwrap_or_else(|e| e.into_inner());
+    if !button.down || button.stopped || button.recorded { return false; }
+    button.stopped = true;
+    button.press = PRESSES.fetch_add(1, Ordering::Relaxed) + 1; // the hold's timer finds another press and lets go
+    true
+}
+
 /// The page's own report, for a pad it reads in the browser (rare: SDL reads nearly every pad).
 pub(crate) fn button(app: &AppHandle, down: bool) { edge(app, down, false); }
 
@@ -103,6 +118,9 @@ fn edge(app: &AppHandle, down: bool, xbox: bool) {
     let mut button = BUTTON.lock().unwrap_or_else(|e| e.into_inner());
     if button.down == down { return; }
     button.down = down;
+    // Core 2.4.0 (the 2.3.0 tour: Share "doesn't work" and the log had no capture lines at all): every press is logged, so
+    // the log proves whether the button reached Core (an Xbox pad's Share arrives through GameInput now, guide.rs).
+    if down { crate::log::info(&format!("capture: button down xbox={xbox} enabled={}", config(|c| c.enabled))); }
     if !config(|c| c.enabled) { return; }
     // 2.1.0: while a clip is being saved (and a moment after), a press does nothing at all: no new clip, no screenshot.
     if down && busy_saving() {
@@ -277,9 +295,18 @@ static SHOOTING: AtomicBool = AtomicBool::new(false);
 
 fn screenshot(app: &AppHandle, xbox: bool) {
     if SHOOTING.swap(true, Ordering::AcqRel) { return; }
+    // 2.5.0 (2.4.0 tour, "screenshot/video indication is poor"): the cue comes at once, before the picture is even taken.
+    // It's drawn in the overlay window only, which Windows leaves out of captures, so the flash is never in the picture.
+    let pressed = Instant::now();
     let target = target();
+    overlay::shutter(app, target.over_game);
+    let cue_ms = pressed.elapsed().as_millis();
     let result = next_path(&target.game, "png").and_then(|path| win::shot(target.monitor, &path).map(|()| path));
     SHOOTING.store(false, Ordering::Release);
+    match &result {
+        Ok(_) => crate::log::info(&format!("[core:capture] shot cue shown in {cue_ms} ms, saved in {} ms", pressed.elapsed().as_millis())),
+        Err(_) => crate::log::info(&format!("[core:capture] shot cue shown in {cue_ms} ms, not saved")),
+    }
     match result {
         Ok(path) => {
             remember(&path, &target.game);
@@ -401,6 +428,30 @@ fn stop_clip(app: &AppHandle) {
     SAVING.store(false, Ordering::Release);
 }
 
+// ---- Quick Resume's picture (2.5.0) ---------------------------------------------------------------------------
+
+/// Core 2.5.0 (2.4.0 tour, "it should screenshot where you suspended in quick resume"): a picture of a game's own window
+/// just before Quick Resume freezes it, for the game page's "Where you left off", the Resume screen and the Quick Resume
+/// page. Taken like a screenshot (16-bit and tone mapped on an HDR screen) but of the game's window only, so Core's own
+/// panels over it never show; kept where resume.rs puts it, never in the captures folder or Media's list. A game in
+/// exclusive full screen gives no window picture: then the screen's picture, only while the game is the window in front.
+/// Says how it was taken.
+pub(crate) fn resume_picture(window: isize, pids: &[u32], path: &Path) -> Result<&'static str, String> {
+    match win::window_shot(window, path) {
+        Ok(how) => Ok(how),
+        Err(window_error) => {
+            let front = super::procs::foreground_pid().is_some_and(|pid| pids.contains(&pid));
+            if !front { return Err(format!("{window_error}; the game wasn't in front for a picture of the screen")); }
+            win::shot(win::screen_of(window), path).map(|()| "the screen, the game in front")
+        }
+    }
+}
+
+// Core 2.4.0: HDR screenshots tone mapped to SDR (his 2.3.0 tour, "blown out, too bright"); kept beside this file so the
+// shared module list in mod.rs doesn't change.
+#[path = "capture_hdr.rs"]
+mod hdr;
+
 // ---- Windows Graphics Capture, through windows-capture -------------------------------------------------------
 
 #[cfg(windows)]
@@ -424,32 +475,50 @@ mod win {
 
     /// Windows 11 draws no yellow border and no cursor when asked; older builds refuse the request, so the
     /// second try leaves both as Windows has them.
-    fn settings<F>(handle: isize, flags: F, plain: bool) -> Settings<F, Monitor> {
+    fn settings<F>(handle: isize, flags: F, plain: bool) -> Settings<F, Monitor> { settings_in(handle, flags, plain, ColorFormat::Bgra8) }
+
+    /// 2.4.0: the same, in a chosen pixel format (16-bit float for an HDR screenshot).
+    fn settings_in<F>(handle: isize, flags: F, plain: bool, color: ColorFormat) -> Settings<F, Monitor> {
         Settings::new(monitor(handle),
             if plain { CursorCaptureSettings::Default } else { CursorCaptureSettings::WithoutCursor },
             if plain { DrawBorderSettings::Default } else { DrawBorderSettings::WithoutBorder },
             SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default, DirtyRegionSettings::Default,
-            ColorFormat::Bgra8, flags)
+            color, flags)
     }
 
     // -- one picture
 
-    struct Shot { path: PathBuf, done: Option<std::sync::mpsc::Sender<Result<(), String>>> }
+    /// `hdr`: the screen's SDR white in nits when the picture is taken in 16-bit float and tone mapped (2.4.0).
+    struct Shot { path: PathBuf, hdr: Option<f32>, done: Option<std::sync::mpsc::Sender<Result<(), String>>> }
 
     impl GraphicsCaptureApiHandler for Shot {
-        type Flags = (PathBuf, std::sync::mpsc::Sender<Result<(), String>>);
+        type Flags = (PathBuf, Option<f32>, std::sync::mpsc::Sender<Result<(), String>>);
         type Error = Failure;
         fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-            Ok(Self { path: ctx.flags.0, done: Some(ctx.flags.1) })
+            Ok(Self { path: ctx.flags.0, hdr: ctx.flags.1, done: Some(ctx.flags.2) })
         }
         fn on_frame_arrived(&mut self, frame: &mut Frame, control: InternalCaptureControl) -> Result<(), Self::Error> {
             if let Some(done) = self.done.take() {
-                let saved = frame.save_as_image(&self.path, ImageFormat::Png).map_err(|error| format!("{error}"));
+                let saved = match self.hdr {
+                    Some(white) => save_hdr_frame(frame, &self.path, white),
+                    None => frame.save_as_image(&self.path, ImageFormat::Png).map_err(|error| format!("{error}")),
+                };
                 let _ = done.send(saved);
             }
             control.stop();
             Ok(())
         }
+    }
+
+    /// 2.4.0: a 16-bit float scRGB picture, tone mapped to SDR and saved as a PNG (capture_hdr.rs).
+    fn save_hdr_frame(frame: &mut Frame, path: &Path, white: f32) -> Result<(), String> {
+        let mut buffer = frame.buffer().map_err(|error| format!("{error}"))?;
+        if !matches!(buffer.color_format(), ColorFormat::Rgba16F) {
+            return buffer.save_as_image(path, ImageFormat::Png).map_err(|error| format!("{error}"));
+        }
+        let (width, height, pitch) = (buffer.width(), buffer.height(), buffer.row_pitch() as usize);
+        let rgba = hdr::tone_map_rgba16f(buffer.as_raw_buffer(), width as usize, height as usize, pitch, white);
+        hdr::save_png(path, &rgba, width, height)
     }
 
     /// Windows Graphics Capture refused to start once: Core goes straight to Desktop Duplication from then on.
@@ -463,10 +532,11 @@ mod win {
 
     enum Wgc { Refused, NoPicture(String), Failed(String) }
 
-    fn wgc_shot(handle: isize, path: &Path) -> Result<(), Wgc> {
+    fn wgc_shot(handle: isize, path: &Path, hdr: Option<f32>) -> Result<(), Wgc> {
+        let color = if hdr.is_some() { ColorFormat::Rgba16F } else { ColorFormat::Bgra8 };
         for plain in [false, true] {
             let (sender, receiver) = std::sync::mpsc::channel();
-            let control = match Shot::start_free_threaded(settings(handle, (path.to_owned(), sender), plain)) {
+            let control = match Shot::start_free_threaded(settings_in(handle, (path.to_owned(), hdr, sender), plain, color)) {
                 Ok(control) => control,
                 Err(error) => { if plain { refused(&error); return Err(Wgc::Refused); } continue; }
             };
@@ -483,14 +553,66 @@ mod win {
     }
 
     pub(super) fn shot(handle: isize, path: &Path) -> Result<(), String> {
-        if WGC_REFUSED.load(Ordering::Acquire) { return dxgi::shot(handle, path); }
-        match wgc_shot(handle, path) {
+        // 2.4.0: an HDR screen is taken in 16-bit float and tone mapped; if that fails, the 8-bit picture as before.
+        let light = hdr::screen_light(handle);
+        let white = light.filter(|light| light.hdr).map(|light| light.white_nits);
+        if let Some(white) = white {
+            crate::log::info(&format!("[core:capture] the screen is in HDR (SDR white {white:.0} nits): screenshot in 16-bit, tone mapped to SDR"));
+            match shot_with(handle, path, Some(white)) {
+                Ok(()) => return Ok(()),
+                Err(message) => crate::log::warn(&format!("[core:capture] HDR screenshot failed ({message}); taking it in 8-bit")),
+            }
+        } else if light.is_none() {
+            crate::log::info("[core:capture] couldn't read the screen's HDR state; screenshot in 8-bit");
+        }
+        shot_with(handle, path, None)
+    }
+
+    fn shot_with(handle: isize, path: &Path, hdr: Option<f32>) -> Result<(), String> {
+        if WGC_REFUSED.load(Ordering::Acquire) { return dxgi::shot(handle, path, hdr); }
+        match wgc_shot(handle, path, hdr) {
             Ok(()) => Ok(()),
-            Err(Wgc::Refused) => dxgi::shot(handle, path),
+            Err(Wgc::Refused) => dxgi::shot(handle, path, hdr),
             // No frame from Windows Graphics Capture: the older copy sometimes still sees the screen.
-            Err(Wgc::NoPicture(message)) => dxgi::shot(handle, path).map_err(|_| message),
+            Err(Wgc::NoPicture(message)) => dxgi::shot(handle, path, hdr).map_err(|_| message),
             Err(Wgc::Failed(message)) => Err(message),
         }
+    }
+
+    /// 2.5.0: the screen a window is on (for the HDR check and the fallback picture).
+    pub(super) fn screen_of(window: isize) -> isize {
+        use windows_sys::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+        unsafe { MonitorFromWindow(window as windows_sys::Win32::Foundation::HWND, MONITOR_DEFAULTTONEAREST) as isize }
+    }
+
+    /// 2.5.0: one picture of a window through Windows Graphics Capture (Quick Resume's picture). 2.5 s for the first
+    /// frame: suspending shouldn't wait on a window that never draws.
+    pub(super) fn window_shot(window: isize, path: &Path) -> Result<&'static str, String> {
+        if window == 0 { return Err("its window wasn't found".into()); }
+        let white = hdr::screen_light(screen_of(window)).filter(|light| light.hdr).map(|light| light.white_nits);
+        let color = if white.is_some() { ColorFormat::Rgba16F } else { ColorFormat::Bgra8 };
+        for plain in [false, true] {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let item = windows_capture::window::Window::from_raw_hwnd(window as *mut std::ffi::c_void);
+            let settings = Settings::new(item,
+                if plain { CursorCaptureSettings::Default } else { CursorCaptureSettings::WithoutCursor },
+                if plain { DrawBorderSettings::Default } else { DrawBorderSettings::WithoutBorder },
+                SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default, DirtyRegionSettings::Default,
+                color, (path.to_owned(), white, sender));
+            let control = match Shot::start_free_threaded(settings) {
+                Ok(control) => control,
+                Err(error) => { if plain { return Err(format!("Windows wouldn't capture its window ({error:?})")); } continue; }
+            };
+            let result = receiver.recv_timeout(Duration::from_millis(2500));
+            let _ = control.stop();
+            return match result {
+                Ok(Ok(())) if path.is_file() => Ok(if white.is_some() { "its window, HDR tone mapped" } else { "its window" }),
+                Ok(Ok(())) => Err("the picture didn't save".into()),
+                Ok(Err(error)) => Err(format!("the picture didn't save ({error})")),
+                Err(_) => Err("its window gave no picture in time (exclusive full screen, or protected)".into()),
+            };
+        }
+        Err("Windows wouldn't capture its window".into())
     }
 
     // -- a clip, with the game's own sound
@@ -657,8 +779,16 @@ mod win {
 
         enum Step { Frame(Result<(), String>), Again, Lost, Failed(DupError) }
 
-        pub(super) fn shot(handle: isize, path: &Path) -> Result<(), String> {
-            let mut duplication = open(handle)?;
+        /// 2.4.0: an HDR screen also offers 16-bit float, which Windows then gives as scRGB.
+        const HDR_FORMATS: [DxgiDuplicationFormat; 2] = [DxgiDuplicationFormat::Rgba16F, DxgiDuplicationFormat::Bgra8];
+
+        /// One picture; `hdr` is the screen's SDR white in nits when it's in HDR (the picture is then tone mapped).
+        pub(super) fn shot(handle: isize, path: &Path, hdr: Option<f32>) -> Result<(), String> {
+            let formats: &[DxgiDuplicationFormat] = if hdr.is_some() { &HDR_FORMATS } else { &FORMATS };
+            let mut duplication = DxgiDuplicationApi::new_options(monitor(handle), formats).map_err(|error| {
+                crate::log::warn(&format!("capture: DXGI Desktop Duplication won't start either ({error:?})"));
+                "Windows wouldn't copy the screen".to_owned()
+            })?;
             let deadline = Instant::now() + Duration::from_secs(3);
             let mut frames = 0;
             loop {
@@ -667,6 +797,7 @@ mod win {
                         frames += 1;
                         // A frame can carry only the pointer's move and no picture yet.
                         if frame.frame_info().LastPresentTime == 0 && frames < 4 && Instant::now() < deadline { Step::Again }
+                        else if let (Some(white), DxgiDuplicationFormat::Rgba16F) = (hdr, frame.format()) { Step::Frame(save_hdr(&mut frame, path, white)) }
                         else { Step::Frame(frame.save_as_image(path, ImageFormat::Png).map_err(|error| format!("The screenshot didn't save ({error})"))) }
                     }
                     Err(DupError::Timeout) => Step::Again,
@@ -681,12 +812,20 @@ mod win {
                     }
                     _ if Instant::now() >= deadline => return Err("Windows gave no picture (protected content, or a game in exclusive full screen)".into()),
                     Step::Again => {}
-                    Step::Lost => duplication = duplication.recreate_options(&FORMATS).map_err(|error| {
+                    Step::Lost => duplication = duplication.recreate_options(formats).map_err(|error| {
                         crate::log::warn(&format!("capture: DXGI Desktop Duplication lost the screen ({error:?})"));
                         "Windows stopped copying the screen".to_owned()
                     })?,
                 }
             }
+        }
+
+        /// 2.4.0: a 16-bit float scRGB duplication frame, tone mapped and saved as a PNG.
+        fn save_hdr(frame: &mut windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>, path: &Path, white: f32) -> Result<(), String> {
+            let mut buffer = frame.buffer().map_err(|error| format!("The screenshot didn't save ({error:?})"))?;
+            let (width, height, pitch) = (buffer.width(), buffer.height(), buffer.row_pitch() as usize);
+            let rgba = hdr::tone_map_rgba16f(buffer.as_raw_buffer(), width as usize, height as usize, pitch, white);
+            hdr::save_png(path, &rgba, width, height)
         }
 
         /// The picture in the encoder's layout: BGRA, rows from the bottom up, cut to even sides.
@@ -866,12 +1005,38 @@ mod win {
 mod win {
     use std::path::Path;
     pub(super) fn shot(_: isize, _: &Path) -> Result<(), String> { Err("Capture needs Windows".into()) }
+    pub(super) fn screen_of(_: isize) -> isize { 0 }
+    pub(super) fn window_shot(_: isize, _: &Path) -> Result<&'static str, String> { Err("Capture needs Windows".into()) }
     pub(super) struct Session;
     pub(in super::super) struct Finished { pub frames: u64, pub how: &'static str, pub problem: Option<String> }
     impl Session {
         pub(super) fn start(_: isize, _: u32, _: &Path) -> Result<Self, String> { Err("Capture needs Windows".into()) }
         pub(super) fn finish(self) -> Result<Finished, String> { Ok(Finished { frames: 0, how: "none", problem: None }) }
     }
+}
+
+// ---- Core 3.0.0: the rolling recording behind Home + left stick up (eternal/ingame/clip.rs) -----------------------------
+
+/// The last 30 seconds as a clip reuses this file's recorder for its pieces, and keeps the finished clip like any other
+/// capture (the index Media reads, the asset scope). The pieces themselves live in Core's own buffer folder.
+pub(crate) mod rolling {
+    use super::*;
+
+    pub(crate) struct Piece(win::Session);
+
+    impl Piece {
+        pub(crate) fn start(monitor: isize, pid: u32, path: &Path) -> Result<Self, String> { win::Session::start(monitor, pid, path).map(Piece) }
+        /// Pictures recorded, how, and the first problem on the way.
+        pub(crate) fn finish(self) -> Result<(u64, &'static str, Option<String>), String> {
+            self.0.finish().map(|finished| (finished.frames, finished.how, finished.problem))
+        }
+    }
+
+    /// Where the clip of `game` goes: beside Core's other captures, named as they are.
+    pub(crate) fn clip_path(game: &str) -> Result<PathBuf, String> { next_path(game, "mp4") }
+
+    /// A finished clip joins Core's captures (Media's list) and the page may show it.
+    pub(crate) fn keep(app: &AppHandle, path: &Path, game: &str) { remember(path, game); allow(app, path); }
 }
 
 // ---- The overlay above games: the toast and the REC pill ---------------------------------------------------------
@@ -903,6 +1068,23 @@ pub(crate) mod overlay {
             std::thread::sleep(TOAST);
             if SHOWN.load(Ordering::Relaxed) != shown { return; }
             *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if !recording() { place(&app, false); }
+        });
+    }
+
+    /// 2.5.0: a screenshot's instant cue. The overlay comes up (over a game or over Core) just long enough for the flash;
+    /// the saved card follows in whichever window shows it. Never replayed to a page that loads later.
+    /// The shutter sound plays in the window in front: the overlay over a game, Core's own page otherwise.
+    pub(crate) fn shutter(app: &AppHandle, over_game: bool) {
+        let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
+        place(app, true);
+        let event = CaptureEvent { kind: "shutter", started_at: Some(unix_ms()), over_game, ..Default::default() };
+        let _ = app.emit_to(OVERLAY, EVENT, &event);
+        let _ = app.emit_to("main", EVENT, &event);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(SHUTTER);
+            if SHOWN.load(Ordering::Relaxed) != shown { return; }
             if !recording() { place(&app, false); }
         });
     }

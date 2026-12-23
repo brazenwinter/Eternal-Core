@@ -131,6 +131,7 @@ mod platform {
     unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
         match message {
             WM_QUERYENDSESSION => {
+                crate::eternal::resume::windows_ending_session(false); // Core 2.4.0: games that go now are noted as lost
                 let forced = lparam & (ENDSESSION_CLOSEAPP | ENDSESSION_CRITICAL) != 0;
                 let text = if forced || allowed() { String::new() } else { wanted() };
                 if !text.is_empty() {
@@ -141,6 +142,7 @@ mod platform {
                 }
             }
             WM_ENDSESSION if wparam != 0 => {
+                crate::eternal::resume::windows_ending_session(true); // Core 2.4.0: told at the next start
                 if !allowed() && !wanted().is_empty() {
                     crate::log::info("[core] power: the session is ending with a game suspended (the player chose Restart anyway, or it was forced)");
                 }

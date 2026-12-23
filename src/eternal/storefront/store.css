@@ -1,0 +1,98 @@
+/* Core 2.5.0: the one Store (StoreTab.tsx, board T24Store at 1920x1080, 1rem = 16px; his TV runs 1280x720 CSS px, the same
+   proportions). The store's mark with L2 and R2 at the top, a dot per store under it, then the store's sections as pills,
+   then the page. Deal of the day is a carousel: the slide in front framed, its neighbours peeking at 45 %. */
+
+.core-shop { position: absolute; inset: 0; color: var(--ui-ink-1); }
+.core-shop-page { position: absolute; inset: 0; visibility: hidden; }
+.core-shop-page.is-here { visibility: visible; }
+
+/* The header: L2 · mark + name · R2, dots under it. */
+.core-shop-head { position: absolute; left: var(--pad-x); top: 7.5rem; z-index: 2; }
+.core-shop-turn { display: flex; align-items: center; gap: 1.25rem; height: 3rem; }
+.core-shop-trigger { display: inline-flex; opacity: .8; }
+.core-shop-mark { position: relative; display: inline-grid; height: 3rem; }
+.core-shop-mark-face {
+  grid-area: 1 / 1; display: inline-flex; align-items: center; gap: .875rem; white-space: nowrap;
+  font-size: 2.375rem; font-weight: 750; letter-spacing: .01em; line-height: 1;
+}
+.core-shop-mark-face.is-arriving { animation: core-shop-in var(--core-dur-2) var(--core-ease-out) both; }
+.core-shop-mark-face.is-leaving { animation: core-shop-out var(--core-dur-2) var(--core-ease-out) both; }
+@keyframes core-shop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes core-shop-out { from { opacity: 1; } to { opacity: 0; } }
+.core-shop-mark-icon { display: inline-grid; width: 2.875rem; height: 2.875rem; place-items: center; }
+.core-shop-mark-icon svg { width: 100%; height: 100%; }
+.core-shop-dots { display: flex; gap: .4375rem; margin: .75rem 0 0 4.375rem; }
+.core-shop-dots span { width: .5rem; height: .5rem; border-radius: 999px; background: rgb(244 244 241 / .35); transition: background var(--core-dur-2) var(--core-ease-out); }
+.core-shop-dots span.is-on { width: 1.25rem; background: #f4f4f1; transform-origin: center; animation: core-dot-on var(--core-dur-2) var(--core-ease-std); }
+
+/* The sections: Aster's ribbon in the page (not the top bar), with L1 and R1 at its ends. */
+.core-shop-pills { position: absolute; left: var(--pad-x); right: var(--ui-gutter-end); top: 12.75rem; z-index: 2; }
+.core-shop-pills .filter-rail { margin: 0; height: 4rem; }
+/* Every section the same size (Aster's ribbon makes the chosen one a 4.2rem title when it sits in the top bar). */
+.core-shop-pills .filter.is-active { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.015em; }
+/* The page starts under the pills and fades out under them as it scrolls, so nothing shows through the pills. */
+.core-shop .core-store-body { top: 17rem; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1rem); mask-image: linear-gradient(to bottom, transparent, #000 1rem); }
+
+/* ---- Deal of the day, a carousel of up to five ---- */
+/* Core 3.0.0 (L9, board Tour25Store): the carousel spans the whole screen (the page's left gutter and its right gutter,
+   which differ: 2.5.0 used the left one on both sides and sat 16 px right of centre), the front card 66% wide in the
+   middle, a neighbour peeking in on each side, the heading over the front card's left edge. Cards move by transform
+   only, round a running position, so it wraps. */
+.core-deal { --deal-w: 66%; --deal-gap: 1.5rem; margin: .25rem calc(-1 * var(--ui-gutter-end)) 0 calc(-1 * var(--pad-x)); }
+.core-deal-head { padding-left: calc((100% - var(--deal-w)) / 2); }
+.core-deal-count { font-size: 1.125rem; font-weight: 600; }
+.core-deal-stage { position: relative; height: 27rem; margin-top: .875rem; overflow: hidden; }
+.core-deal-track { position: absolute; inset: 0; }
+.core-deal-card {
+  position: absolute; top: 50%; left: calc((100% - var(--deal-w)) / 2); width: var(--deal-w); height: 26.875rem;
+  border-radius: 1.5rem; overflow: hidden; background: #0b0806; opacity: .42;
+  transform: translate(calc(var(--off, 0) * (100% + var(--deal-gap))), -50%);
+  transition: transform var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)),
+    opacity var(--core-dur-3, 320ms) var(--core-ease-std, cubic-bezier(.2, 0, 0, 1)), box-shadow var(--ui-dur-base) var(--ui-ease-out);
+  will-change: transform;
+}
+.core-deal-card.is-front { opacity: 1; }
+.core-deal-card.is-away { opacity: 0; pointer-events: none; }
+.core-deal-source { display: inline-flex; align-items: center; gap: .5rem; color: #9be9f2; }
+.core-deal-source-icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.core-deal-card.is-focused { box-shadow: 0 0 0 3px #f4f4f1, 0 0 1.625rem rgb(255 255 255 / .28); }
+.core-deal.is-store-ring .core-deal-card.is-focused { box-shadow: var(--core-shop-ring), 0 0 1.625rem var(--core-shop-glow); }
+.core-deal-card > .core-store-line { bottom: 1rem; left: 3rem; translate: 0 0; }
+.core-deal-art, .core-deal-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+.core-deal-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgb(0 0 0 / .78), rgb(0 0 0 / 0) 62%), linear-gradient(0deg, rgb(0 0 0 / .5), transparent 45%);
+}
+.core-deal-text { position: absolute; left: 3rem; bottom: 2.75rem; width: 62%; }
+.core-deal-card.is-front .core-deal-text { animation: core-deal-text var(--core-dur-3) var(--core-ease-out) both; }
+@keyframes core-deal-text { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
+.core-deal-text h1 {
+  margin: .75rem 0 0; font-size: 3.625rem; font-weight: 800; letter-spacing: -.01em; line-height: 1.02;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.core-deal-meta { margin-top: .75rem; font-size: 1.1875rem; font-weight: 600; }
+.core-deal-note { margin-top: .75rem; font-size: 1.1875rem; font-weight: 600; }
+.core-deal-text .core-store-deal-price { margin-top: 1.375rem; }
+.core-deal-dots { display: flex; justify-content: center; gap: .5rem; margin-top: 1.25rem; }
+.core-deal-dots span { width: .5rem; height: .5rem; border-radius: 999px; background: rgb(244 244 241 / .35); transition: background var(--core-dur-2) var(--core-ease-out); }
+.core-deal-dots span.is-on { width: 1.375rem; background: #f4f4f1; transform-origin: center; animation: core-dot-on var(--core-dur-2) var(--core-ease-std); }
+
+/* ---- Xbox, Epic and GOG tiles: each store's own focus (Steam keeps Steam's white, storefront.css) ---- */
+.core-shop-page { --core-shop-ring: var(--ui-focus-ring); --core-shop-glow: var(--ui-accent-glow); }
+.core-shop-page[data-store="xbox"] { --core-shop-ring: 0 0 0 3px #107C10; --core-shop-glow: rgb(16 124 16 / .45); }
+.core-shop-other .core-store-cap.is-focused { box-shadow: var(--core-shop-ring), 0 0 1.5rem var(--core-shop-glow); }
+.core-shop-tile-wrap { flex: none; width: 18.75rem; }
+.core-shop-tile-name { margin-top: .625rem; font-size: 1.125rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-shop-tile-sub { margin-top: .125rem; font-size: .9375rem; font-weight: 600; color: var(--ui-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-shop-other .core-store-cap .core-store-line { bottom: -.8125rem; }
+.core-shop-other .core-store-rail { padding: .75rem 0 1.25rem; }
+.core-shop-grid { grid-template-columns: repeat(auto-fill, 18.75rem); }
+.core-shop-kept { margin-top: 0; font-size: .9375rem; color: var(--ui-ink-3); }
+
+/* Reduce Motion and animations off: no glides or fades, the change is at once. */
+@media (prefers-reduced-motion: reduce) {
+  .core-deal-track, .core-deal-card, .core-shop-dots span, .core-deal-dots span { transition: none; }
+  .core-deal-card.is-front .core-deal-text, .core-shop-mark-face { animation: none; }
+}
+:root[data-animations-off] :is(.core-deal-track, .core-deal-card, .core-shop-dots span, .core-deal-dots span) { transition: none; }
+:root[data-animations-off] :is(.core-deal-card.is-front .core-deal-text, .core-shop-mark-face) { animation: none; }

@@ -14,6 +14,7 @@ import {
 } from "./state";
 import { patchAster } from "../../aster";
 import { useStore } from "../../store";
+import { quiet, settingNotSaved } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type OptiState = { supported: boolean; installed: boolean; version?: string | null; antiCheat?: string | null; gpu: { vendor: string; name: string; fsr4: boolean } };
 
@@ -36,7 +37,7 @@ export const configureOpti = (game: Game, choice: OptiChoice) => core("opti_conf
 export async function addOptiScaler(game: Game, choice: OptiChoice) {
   const next = await core<OptiState>("opti_install", { game: game.id });
   await saveOptiChoice(game.id, choice);
-  await configureOpti(game, choice).catch(() => {});
+  await configureOpti(game, choice).catch(quiet("perf", "OptiScaler's settings weren't written to the game"));
   toast(t("OptiScaler is on for {game}. It starts with the game.", { game: game.name }), "good");
   return next;
 }
@@ -70,7 +71,8 @@ export function OptiMenu({ game, back, priority }: { game: Game; back: () => voi
   const losslessGames = useEternal("losslessGames");
   const pending = useRef<number | undefined>(undefined);
   const save = (next: OptiChoice) => {
-    void saveOptiChoice(game.id, next).catch(() => toast(t("Could not save settings"), "warn"));
+    const keep = (): Promise<unknown> => saveOptiChoice(game.id, next).catch((error) => settingNotSaved(t("OptiScaler"), keep, error, "perf"));
+    void keep();
     // OptiScaler's frame generation and Lossless Scaling's never stack.
     if (next.framegen !== "off" && losslessGames.includes(game.id)) {
       void setEternal({ losslessGames: losslessGames.filter((id) => id !== game.id) });
@@ -189,7 +191,8 @@ export function LosslessMenu({ game, back, priority }: { game: Game; back: () =>
   const on = games.includes(game.id);
   const set = (patch: Partial<LosslessChoice>) => {
     const next = { ...LOSSLESS_DEFAULT, ...choice, ...patch };
-    void saveLosslessChoice(game.id, next).catch(() => toast(t("Could not save settings"), "warn"));
+    const keep = (): Promise<unknown> => saveLosslessChoice(game.id, next).catch((error) => settingNotSaved(t("Lossless Scaling"), keep, error, "perf"));
+    void keep();
     window.clearTimeout(pending.current);
     pending.current = window.setTimeout(() => void writeProfile(game, next).then(setStatus), 500);
   };

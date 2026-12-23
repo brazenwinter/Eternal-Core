@@ -2,8 +2,11 @@
 
 /* 2.2.0: HowLongToBeat's breakdown left the page; it is in Options only (options.tsx, CoreOptionsBeat). */
 
-/* The achievements bar's fill moves with its colour, not only its width. */
-.stat-achievements[data-core-tier] .stat-meter span { transition: width .5s var(--ui-ease-out), background .4s ease; }
+/* The achievements bar's fill grows in once on the compositor (3.0.0, M3: never a width transition) and its colour fades. */
+@keyframes core-meter-in { from { transform: scaleX(0); } }
+.stat-achievements[data-core-tier] .stat-meter span { transform-origin: left center; animation: core-meter-in var(--core-dur-4) var(--core-ease-out) both;
+  transition: background var(--core-dur-3) var(--core-ease-out); }
+@media (prefers-reduced-motion: reduce) { .stat-achievements[data-core-tier] .stat-meter span { animation: none; } }
 
 /* Game settings and DLC pages (GameSettingsPage.tsx, DlcPage.tsx): the red row of a destructive choice. */
 .core-danger-row .aster-row-content svg, .core-danger-row strong { color: #FF5A6E; }

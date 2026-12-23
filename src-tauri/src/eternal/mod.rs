@@ -83,6 +83,9 @@ pub mod ytm_prefetch;
 // Core 2.0.0, Music: Awesome Mix's playback engine, and Core's signed-in YouTube Music page as a go-between.
 pub mod ytm_native;
 pub mod ytm_page;
+pub mod music_check; // Core 2.4.0: Settings › Health › Music, the self-check
+pub mod music_library; // Core 2.4.0: the Music library saved on this PC (every page of every list)
+pub mod ytm_player; // Core 2.4.0: YouTube Music's own player in Core's page is the one player (the owner's choice)
 pub mod youtube_tv;
 // Core 1.4.0: Settings › Streaming (Vibepollo) and stream mode.
 pub mod vibepollo;
@@ -108,6 +111,8 @@ pub mod control;
 pub mod desktop;
 pub mod screen_probe; // Core 2.1.0: what covers the bottom left after a restart (the white box)
 pub mod exclusives; // Core 2.1.0: the store's Exclusives tab
+pub mod store_lists; // Core 2.5.0: the one Store's Epic, GOG and Game Pass Coming soon lists
+pub mod store_owned; // Core 2.5.0: what the Steam account owns now, for Buy's after-buy check
 // Core 2.1.0: Quick Resume and enhanced sleep (suspend, resume, the refusal rules, room before a launch).
 pub mod resume;
 pub mod window_lookup;
@@ -117,10 +122,28 @@ pub mod bluetooth_devices; // Core 2.3.0: the Bluetooth panel (paired devices, b
 pub mod quick_tiles; // Core 2.3.0: Quick settings' Game Mode, Auto HDR, variable refresh and network tiles
 pub mod power_guard; // Core 2.2.0: a warning before a restart or shutdown with a suspended game
 pub mod app_close; // Core 2.3.0: Apps page, hold A on Close forces an app closed
-pub mod shortcuts; // Core 2.3.0: View + a button over a game (the controls map's shortcuts)
+pub mod shortcuts; // Core 2.3.0: View + a button over a game (the controls map's shortcuts); 3.0.0: Home + a button
+pub mod home_keys; // Core 3.0.0: the one reader of Home, and Steam's and Game Bar's own Home buttons off
 pub mod steam_remote; // Core 2.3.0: Steam downloads through Steam's Remote Downloads (Scarlett's way)
 pub mod steam_web_read; // Core 2.3.0: two fixed Steam web pages read with Core's Steam sign-in
 pub mod steam_types; // Core 2.3.0: Steam's own type per app (Game, Tool, Application) so tools stay out of Quick Resume
+pub mod pads; // Core 2.4.0: which controller is this (one list, src/eternal/pads/kinds.json), Steam stand-in dedupe, [core:pads] lines
+pub mod web_profiles; // Core 2.4.0: each sign-in and store window keeps its own browser storage
+pub mod settings_recovery; // Core 2.4.0: a start on blank settings asks to restore, never starts fresh by itself
+pub mod steam_check; // Core 2.4.0: the Downloads check, every step from this PC to Steam
+pub mod steam_echo; // Core 2.4.x: Steam's Desktop layout copy of a Steam Controller press is dropped in Core's menus
+pub mod mic; // Core 2.5.0: the controller's mic when plugged in, and the mic mute shortcut
+pub mod tour_report; // Core 2.5.0: Save a tour report (one scrubbed zip in Documents\Core tour reports)
+pub mod voice_capture; // Core 2.5.0: the mic for one held request (pre-roll, level, 30 s cap)
+pub mod voice_model; // Core 2.5.0: Core's own ears (Parakeet on sherpa-onnx), the pinned model download
+pub mod duck; // Core 2.5.0: other apps' sound drops while he talks and while Jarvis answers
+pub mod gray_guard; // Core 3.0.0: a crashed page reloads or Core restarts (76); an empty Gaming Mode session is taken over (R2)
+pub mod deal_sources; // Core 3.0.0 (L9): Steam's featured picks and CheapShark's top deals for the Deal of the day
+pub mod ingame; // Core 3.0.0: Home + a stick in a game (emulator keys, the last 30 s clip, game mute, Lossless Scaling) and the dial
+pub mod emu_launch; // Core 3.0.0: the small emulation fixes (real Wii Remote and Nunchuk, hardcore per game, startup screens)
+pub mod pad_pictures; // Core 3.0.0: his own controller pictures, from the one packed file he picks (never in the download)
+pub mod pad_check; // Core 3.0.0: Check a controller's saved results (into the tour report) and its rumble
+pub mod wiimote_ext; // Core 3.0.0: the Nunchuk in Core's menus, "is a Nunchuk in" for the emulation side, the remote's buzz
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -151,7 +174,7 @@ async fn hltb_lookup(app: AppHandle, name: String, app_id: Option<u32>) -> Resul
 #[tauri::command]
 async fn steam_controller_state() -> steam_controller::ControllerState {
     tauri::async_runtime::spawn_blocking(steam_controller::state).await
-        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false })
+        .unwrap_or(steam_controller::ControllerState { present: false, steam_running: false, sdl: false })
 }
 
 #[tauri::command]
@@ -200,12 +223,38 @@ async fn store_list(list: String, tag: Option<u32>, start: u32, sort: String, de
     storefront::list(&list, tag, start.min(10_000), &sort, deck, &language).await
 }
 
-/// Buy › Steam: the game's page in Steam's own store, in Big Picture (Core comes back when the store closes), or in
-/// Core's own store window. Answers "bigpicture" or "window".
+/// Buy › Steam: the game's, DLC's or bundle's (`package`) page in Core's own store window (Core 2.5.0: never Big
+/// Picture). Answers "window".
 #[tauri::command]
-async fn buy_on_steam(app: AppHandle, appid: u32) -> Result<String, String> {
+async fn buy_on_steam(app: AppHandle, appid: u32, package: Option<u32>) -> Result<String, String> {
     if appid == 0 { return Err("Not a Steam game".into()); }
-    buy::steam_store(app, appid).await.map(str::to_string)
+    buy::steam_store(app, appid, package).await.map(str::to_string)
+}
+
+/// Core 2.5.0: Xbox Buy, xbox.com's page in Core's own window (Edge if that can't open). Answers "window" or "edge".
+#[tauri::command]
+async fn buy_on_xbox(app: AppHandle, product: String) -> Result<String, String> {
+    buy::xbox_store(app, product).await.map(str::to_string)
+}
+
+/// Core 2.5.0: which of these Steam ids (apps, packages) the account owns right now, and which apps are wishlisted, from
+/// the store's own list. None when Core can't tell (never "not owned").
+#[tauri::command]
+async fn store_owned_now(app: AppHandle, apps: Vec<u32>, packages: Option<Vec<u32>>) -> Option<store_owned::OwnedNow> {
+    store_owned::now(&app, apps, packages.unwrap_or_default()).await
+}
+
+/// Core 2.5.0: closes Core's Steam store window (the purchase shows as owned).
+#[tauri::command]
+fn store_window_close(app: AppHandle, why: Option<String>) {
+    let why: String = why.unwrap_or_default().chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == ' ').take(40).collect();
+    store_window::close(&app, if why.is_empty() { "asked" } else { &why });
+}
+
+/// Core 2.5.0: one list of the one Store's Epic, GOG or Game Pass pages (store_lists.rs).
+#[tauri::command]
+async fn store_rotation_list(store: String, list: String, country: Option<String>, language: Option<String>) -> store_lists::List {
+    store_lists::list(&store, &list, country.as_deref().unwrap_or("US"), language.as_deref().unwrap_or("en-us")).await
 }
 
 /// Buy › the cheapest store ("store") or the key site ("keys"), in an Edge app window; `name` is the shop Buy showed,
@@ -435,7 +484,7 @@ async fn club_site(app: AppHandle, name: Option<String>, force: Option<bool>) ->
 fn wiimote_enable(app: AppHandle, enabled: bool) { wiimote::set_enabled(&app, enabled); }
 
 #[tauri::command]
-fn wiimote_status() -> wiimote::Status { wiimote::status() }
+fn wiimote_status() -> wiimote::State { wiimote::state() } // Core 2.4.0: with one entry per remote on the DolphinBar
 
 #[tauri::command]
 async fn steam_tools_state() -> Result<steam_tools::SteamState, String> {
@@ -670,6 +719,7 @@ async fn steam_dlc_switch(appid: u32, dlc: u32, enabled: bool) -> &'static str {
 #[tauri::command]
 async fn steam_download_cancel(app: AppHandle, id: String) -> &'static str {
     // Core 2.3.0: only a download Core started for a game that wasn't installed is removed; the rest leave the queue.
+    // Core 2.4.0: answers "never", "removed", "kept" or "unknown" (eternal/steam_install.rs cancel).
     steam_install::cancel(&app, &id).await
 }
 
@@ -860,6 +910,7 @@ fn sources_clear_finished() { sources::clear_finished(); }
 pub fn before_load(dir: &std::path::Path, version: &str) {
     rollback::on_start(version);
     backup::before_load(dir, version);
+    web_profiles::note_steam_moved(dir); // Core 2.4.0: one more Steam sign-in, said once
 }
 
 #[tauri::command]
@@ -889,6 +940,22 @@ async fn backup_restore_saves(app: AppHandle, folder: String, id: String, item: 
 /// What happened while nobody watched (settings restored at start, an update rolled back), once.
 #[tauri::command]
 fn backup_notes() -> Vec<String> { backup::take_notes() }
+
+/// Core 2.4.0: whether Core started on blank settings next to a good copy, and the copies it could put back.
+#[tauri::command]
+fn core_settings_recovery() -> settings_recovery::Recovery { settings_recovery::recovery() }
+
+/// Core 2.4.0: puts the chosen copy back (the frontend reloads its page after).
+#[tauri::command]
+async fn core_settings_restore(app: AppHandle, id: String) -> Result<(), String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || settings_recovery::restore(&app.state::<crate::store::AppState>(), &id))
+        .await.map_err(|_| "Couldn't put the settings back".to_owned())?
+}
+
+/// Core 2.4.0: he chose to start fresh; settings saves go on.
+#[tauri::command]
+fn core_settings_start_fresh() { settings_recovery::start_fresh() }
 
 /// The frontend's word that this version's screen came up and stayed (rollback.rs).
 #[tauri::command]
@@ -953,6 +1020,20 @@ async fn ha_assistants(address: String) -> Result<home_assistant::Assistants, St
 async fn ha_speak(address: String, text: String, agent: Option<String>) -> Result<Option<home_assistant::Spoken>, String> {
     home_assistant::speak(&address, &text, agent.as_deref()).await
 }
+
+/// Core 2.5.0: the Jarvis hub's Home: what he labelled "Core" in Home Assistant, and the weather.
+#[tauri::command]
+async fn ha_hub(address: String) -> Result<home_assistant::Hub, String> { home_assistant::hub(&address).await }
+
+/// Core 2.5.0: a Home tile's A or slider: one allowed service on one labelled entity (never a lock, garage or alarm).
+#[tauri::command]
+async fn ha_home_call(address: String, entity: String, action: String, value: Option<f64>) -> Result<home_assistant::HomeEntity, String> {
+    home_assistant::home_call(&address, &entity, &action, value).await
+}
+
+/// Core 2.5.0: a lock, garage or alarm tile's A: Latveria's script asks his phone; only the phone's tap acts.
+#[tauri::command]
+async fn ha_home_confirm(address: String, entity: String) -> Result<(), String> { home_assistant::home_confirm(&address, &entity).await }
 
 /// Core 2.2.0: Core is about to restart or shut the PC down itself, after asking: its own shutdown isn't held back.
 #[tauri::command]
@@ -1043,20 +1124,23 @@ fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
 
 /// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
 #[tauri::command]
-fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32, warp: Option<bool>) -> Result<(), String> {
+fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32, warp: Option<bool>, open: Option<bool>) -> Result<(), String> {
     if label != "main" && label != "control-center" { return Err("Not a Core window".into()); }
     if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: a launch is on while Warp's middle holds the video
-    pip::dock(&app, &label, rect, view, ms)
+    // 3.0.0 (B7, Q1): `open` makes the window right there when it isn't open yet (on the Player card, or full screen).
+    pip::dock(&app, &label, rect, view, ms, open.unwrap_or(false))
 }
 
 /// 2.1.0: the big view (about 85% of the screen's height), or its end.
 #[tauri::command]
 fn pip_big(app: AppHandle, on: bool, aspect: Option<f64>, ms: Option<u32>) -> Result<(), String> { pip::set_big(&app, on, aspect, ms.unwrap_or(0)) }
 
-/// Hold Y in Search: Windows listens until `voice_stop`.
+/// Hold Y (Jarvis) or Y in Search: listens until `voice_stop` (Core 2.5.0: Core's own ears or Windows' service, voice.rs).
+/// `source`: "y", "view" or "search". Returns once the mic is really open, or with the reason it can't listen.
 #[tauri::command]
-async fn voice_start(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || voice::start(&app)).await.map_err(|error| error.to_string())?
+async fn voice_start(app: AppHandle, source: Option<String>) -> Result<(), String> {
+    let source = source.unwrap_or_else(|| "y".into());
+    tauri::async_runtime::spawn_blocking(move || voice::start(&app, &source)).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1081,6 +1165,13 @@ fn warp_launcher_state() -> warp_launchers::State { warp_launchers::state() }
 /// Core 2.0.0: A on Warp while it covers a launcher lets the launcher through. 2.1.0: shows it over Warp.
 #[tauri::command]
 fn warp_launcher_step_aside() { warp_launchers::show(); }
+
+/// Core 3.0.0 (L9): Steam's featured picks and CheapShark's top-rated Steam deals, as store entries, for the Deal of the day.
+#[tauri::command]
+async fn store_deal_sources(language: String) -> deal_sources::DealSources {
+    let language: String = language.chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_').take(24).collect();
+    deal_sources::read(&language).await
+}
 
 /// Core 2.1.0: B on Warp while a launcher stands over it puts it back under Warp.
 #[tauri::command]
@@ -1184,7 +1275,30 @@ pub fn init() -> TauriPlugin<Wry> {
             bluetooth_devices::bluetooth_devices, bluetooth_devices::bluetooth_audio_connect,
             quick_tiles::quick_extras, quick_tiles::quick_extra_set, quick_tiles::quick_network,
             app_close::app_force_close,
-            shortcuts_in_games, shortcut_mute])
+            shortcuts_in_games, shortcut_mute,
+            core_settings_recovery, core_settings_restore, core_settings_start_fresh,
+            steam_check::steam_download_check, steam_check::steam_download_try,
+            music_library::music_library_saved, music_library::music_library_refresh, music_library::music_library_counts,
+            ytm_page::ytm_collection, ytm_page::ytm_search,
+            ytm_prefetch::ytm_ready, music_check::music_self_check,
+            mic::core_mic_mute_toggle, mic::core_mic_state, mic::core_mic_auto, tour_report::core_tour_report,
+            resume::resume_picture,
+            ha_hub, ha_home_call, ha_home_confirm,
+            ytm_page::ytm_watch_stream,
+            buy_on_xbox, store_owned_now, store_window_close, store_rotation_list,
+            shortcuts::shortcuts_front_game,
+            voice::voice_cancel, voice::voice_model_state, voice::voice_model_download, voice::voice_model_cancel, voice::voice_check, voice::voice_duck,
+            mic::core_mic_devices, mic::core_mic_use,
+            home_keys::home_keys_status, home_keys::home_keys_restart_steam,
+            forge::forge_legacy_assign,
+            store_deal_sources,
+            ingame::ingame_context, ingame::ingame_action, ingame::ingame_log, ingame::ingame_dial, ingame::ingame_dial_state, ingame::ingame_clip_set,
+            pad_pictures::pad_pictures_state, pad_pictures::pad_pictures_pick, pad_check::pad_check_save, pad_check::pad_check_list,
+            pad_check::pad_check_rumble, wiimote_ext::wiimote_check_buzz, wiimote_ext::wiimote_buzz_set,
+            control::gyro::control_gyro_calibrate, control::gyro::control_gyro_state, control::gyro::control_flick_test,
+            control::hud::control_hud_state, control::hud::control_hud_jarvis,
+            control::layouts::control_steam_layouts, control::layouts::control_steam_layout_use, control::layouts::control_profile_places,
+            control::layouts::control_profile_export, control::layouts::control_profile_files, control::layouts::control_profile_import])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
@@ -1193,6 +1307,9 @@ pub fn init() -> TauriPlugin<Wry> {
             steam_silent::start(app); // Core 2.2.0: Steam's windows stay hidden unless the player asks for Steam
             club::warm_up(app); // Core 2.2.0: the club's data is read a minute after Core starts
             power_guard::init(app); // Core 2.2.0: Windows' own shutdown screen names a suspended game
+            mic::start(app); // Core 2.5.0: the controller's mic when plugged in, the mic mute and its badge over games
+            voice::init(app); // Core 2.5.0: where Core's own ears are, and levels a previous run left lowered
+            home_keys::start(app); // Core 3.0.0: Steam's and Game Bar's own Home buttons off while Gaming Mode is on, back when it's off
             Ok(())
         })
         .build()

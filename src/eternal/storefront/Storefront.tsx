@@ -7,10 +7,15 @@
 // cover), titles without ™ or ®, ratings as "61% Positive", tiles with only the discount and the final price over a
 // soft bottom shade (the was-price moves to the caption under the shelves), Featured as the smoked-glass pill, and
 // each row ending in a "See all →" card. Steam's games keep Steam's white focus; the See all card takes Core's ring.
+// Core 2.5.0 (the 2.4.0 tour, board T24Store): Steam's page of the one Store (StoreTab.tsx), which turns between stores on
+// L2/R2. Exclusives and the Not on Steam shelf left: Epic and GOG have pages of their own now. The sections are drawn in
+// the page under the store's mark (StorePills), and the one remembered is the one it opens on. Deal of the day is a
+// carousel of up to five (wishlist deals first, then deals rated 7 or better, owned games left out; storeRules.ts):
+// Left/Right on it, five dots, and it turns every 8 s only while focus is on a shelf below. DLC lookups for the tiles'
+// All DLC badge wait half a second and ask only for the tiles on screen.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
-import { SectionRibbon } from "../../components/SectionRibbon";
 import { ShelfRail } from "../../components/ShelfRail";
 import { useGridColumns, useScrollFocus } from "../../hooks";
 import { t } from "../../i18n";
@@ -19,21 +24,21 @@ import { Layer, useInput, type Action } from "../../input";
 import { openGameDetails, openGameMenu, setFocus, setSelected, useStore } from "../../store";
 import type { Game, StorePage } from "../../types";
 import { comingText } from "../store";
-import { useHltb } from "../hltb";
 import { useWishlistMode } from "../wishlist";
+import { api } from "../../api";
 import { core } from "../coreApi";
 import {
   capsuleArt, currencySign, deckOf, filterGames, heroArt, loadDlc, loadPrices, ratingText, reviewsOf, shownName, sortedPage, sortGames, useStorePrices, wasOf,
   type DlcInfo, type Filters, type SortId,
 } from "./data";
-import { Exclusives, openExclusive, TileCard, useNotOnSteam, type ExclusiveTile } from "./Exclusives";
+import { DealCarousel, StorePills, useDealTurn, type Slide } from "./StoreChrome";
+import { DEAL_SOURCE_LINES, DLC_LOOKUP_WAIT_MS, onScreen, showingLine, stepSlide, steamDealPicks, type DealSource, type SectionId } from "./storeRules";
+import { steamLanguage } from "../../i18n";
 import "./storefront.css";
 
-type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "exclusives" | "categories";
+type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "categories";
 const MODES: { id: ModeId; label: string; list?: string; sort?: SortId }[] = [
   { id: "featured", label: "Featured" },
-  // Core 2.1.0 (T20Store): games Steam doesn't sell (Exclusives.tsx). Core 2.2.0 (the 2.1.0 tour): right after Featured.
-  { id: "exclusives", label: "Exclusives" },
   { id: "deals", label: "Deals", list: "deals", sort: "discount" },
   { id: "new", label: "New and trending", list: "new" },
   { id: "top", label: "Top sellers", list: "top" },
@@ -48,8 +53,6 @@ const SORTS: { id: SortId; label: string }[] = [
   { id: "name", label: "Name" },
 ];
 const NO_FILTERS: Filters = { hideOwned: false, deck: false, under20: false };
-/** Marks the store's section tabs, so the active one draws as Core's smoked-glass pill (storefront.css). */
-const storePill = () => ({ "data-core-pill": "" });
 const moves = new Set<Action>(["up", "down", "left", "right"]);
 
 function FocusLine() {
@@ -109,7 +112,33 @@ function usePager(key: string | null, load: ((start: number) => Promise<StorePag
   return { games: page?.games ?? [], more: page?.more ?? false, busy: page?.busy ?? !!load, failed: page?.failed ?? false, next };
 }
 
-export function Storefront({ active }: { active: boolean }) {
+/** Core 3.0.0 (L9): Steam's featured picks and CheapShark's best-rated Steam deals for the Deal of the day (Rust
+ *  deal_sources.rs, kept 30 min there). Read once the Store is open; kept as store entries so their pages open. */
+type DealSourceLists = { featured: Game[]; topDeals: Game[] };
+let dealSourcesAsk: Promise<DealSourceLists> | null = null;
+function useDealSources(active: boolean): DealSourceLists | null {
+  const [found, setFound] = useState<DealSourceLists | null>(null);
+  useEffect(() => {
+    if (!active || found) return;
+    let live = true;
+    dealSourcesAsk ??= core<DealSourceLists>("store_deal_sources", { language: steamLanguage() }).then((lists) => {
+      const games = [...lists.featured, ...lists.topDeals];
+      if (!games.length) dealSourcesAsk = null; // nothing came back (Steam or CheapShark busy): the next visit asks again
+      useStore.setState((s) => ({ storeGames: { ...s.storeGames, ...Object.fromEntries(games.map((g) => [g.id, g])) } }));
+      return lists;
+    }).catch((error) => {
+      dealSourcesAsk = null;
+      api.log("warn", `[core:store] deal sources not read: ${error instanceof Error ? error.message : String(error)}`);
+      return { featured: [], topDeals: [] };
+    });
+    void dealSourcesAsk.then((lists) => { if (live) setFound(lists); });
+    return () => { live = false; };
+  }, [active, found]);
+  return found;
+}
+
+/** `initialMode`: the section the Store remembered (StoreTab.tsx); `onMode` reports each change for it to remember. */
+export function Storefront({ active, initialMode, onMode }: { active: boolean; initialMode?: SectionId; onMode?: (id: SectionId) => void }) {
   const library = useStore((s) => s.games);
   const home = useStore((s) => s.steamStore);
   const wishlistMode = useWishlistMode(active);
@@ -119,7 +148,7 @@ export function Storefront({ active }: { active: boolean }) {
   const dlc = useStorePrices((s) => s.dlc);
 
   const modes = MODES.filter((mode) => mode.id !== "wishlist" || wishlist.length);
-  const [modeId, setModeId] = useState<ModeId>("featured");
+  const [modeId, setModeId] = useState<ModeId>(() => MODES.some((entry) => entry.id === initialMode) ? initialMode as ModeId : "featured");
   const mode = modes.find((entry) => entry.id === modeId) ?? modes[0];
   const [genre, setGenre] = useState<{ tag: number; name: string } | null>(null);
   const [sortOf, setSortOf] = useState<Partial<Record<string, SortId | null>>>({});
@@ -137,7 +166,7 @@ export function Storefront({ active }: { active: boolean }) {
     [listKind, genre?.tag, serverSort, filters.deck, mode.id]);
   const pager = usePager(pagerKey, load, active);
 
-  const isGrid = mode.id !== "featured" && mode.id !== "exclusives" && !(mode.id === "categories" && !genre);
+  const isGrid = mode.id !== "featured" && !(mode.id === "categories" && !genre);
   const gridGames = useMemo(() => {
     if (!isGrid) return [];
     const base = mode.id === "wishlist" ? wishlist : pager.games;
@@ -147,37 +176,41 @@ export function Storefront({ active }: { active: boolean }) {
   const sign = currencySign(gridGames.find((g) => g.price && g.price !== "Free")?.price ?? home?.shelves[0]?.games.find((g) => g.price)?.price);
 
   // ---- Featured: the deal of the day, then shelves.
-  // Core 2.2.0: a "Not on Steam" shelf (games from the Exclusives tab) after the first shelf, so the tab is found.
-  const notOnSteam = useNotOnSteam(active && modeId === "featured", 10);
   const shelves = useMemo(() => {
-    const out: { id: string; title: string; note?: string; games: Game[]; more?: ModeId; tiles?: ExclusiveTile[] }[] = [];
+    const out: { id: string; title: string; note?: string; games: Game[]; more?: ModeId }[] = [];
     const wishDeals = wishlist.filter((g) => g.discount).sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0));
     if (wishDeals.length) out.push({ id: "wish-deals", title: t("Deals on your wishlist"), note: t("{n} on sale", { n: wishDeals.length }), games: wishDeals, more: "wishlist" });
     const shelf = (id: string) => home?.shelves.find((s) => s.id === id)?.games ?? [];
     const named: [string, string, ModeId | undefined][] = [["top", t("Top sellers"), "top"], ["new", t("New and trending"), "new"], ["deals", t("Deals"), "deals"], ["soon", t("Coming soon"), undefined]];
     for (const [id, title, more] of named) if (shelf(id).length) out.push({ id, title, games: shelf(id).slice(0, 12), more });
-    if (notOnSteam.length) out.splice(Math.min(1, out.length), 0,
-      { id: "not-on-steam", title: t("Not on Steam"), note: t("on their own stores"), games: [], tiles: notOnSteam, more: "exclusives" });
     return out;
-  }, [home, wishlist, notOnSteam]);
-  const deal = useMemo(() => {
-    const wishDeal = wishlist.filter((g) => g.discount).sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0))[0];
-    if (wishDeal) return { game: wishDeal, wish: true };
-    const deals = home?.shelves.find((s) => s.id === "deals")?.games ?? [];
-    const good = deals.filter((g) => (reviewsOf(g)?.score ?? 0) >= 7).sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0))[0];
-    const game = good ?? deals[0];
-    return game ? { game, wish: false } : null;
   }, [home, wishlist]);
-  const rows = (deal ? 1 : 0) + shelves.length;
+  // Core 3.0.0 (L9): up to five deals from four sources, at most one from the wishlist (storeRules.steamDealPicks), owned
+  // games left out, each with the line saying where it's from.
+  const dealSources = useDealSources(active && mode.id === "featured");
+  const deals = useMemo(() => {
+    const tagged = (list: Game[]) => list.map((game) => ({ id: game.id, game, discount: game.discount, score: reviewsOf(game)?.score ?? 0, owned: owned.has(game.id) }));
+    return steamDealPicks({ wishlist: tagged(wishlist), specials: tagged(home?.shelves.find((s) => s.id === "deals")?.games ?? []),
+      featured: tagged(dealSources?.featured ?? []), topDeals: tagged(dealSources?.topDeals ?? []) });
+  }, [home, wishlist, owned, dealSources]);
+  // The log says what the carousel drew from, once its sources have settled.
+  useEffect(() => {
+    if (!active || !deals.length || !dealSources) return;
+    const count = (source: DealSource) => deals.filter((deal) => deal.source === source).length;
+    api.log("info", `[core:store] deal of the day: ${deals.length} slides (featured ${count("featured")}, special ${count("special")}, top ${count("top")}, wishlist ${count("wish")}, free ${count("free")})`);
+  }, [active, deals.length, dealSources]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasDeal = deals.length > 0;
+  const rows = (hasDeal ? 1 : 0) + shelves.length;
   const [row, setRow] = useState(0);
   const [cols, setCols] = useState<Record<string, number>>({});
   const r = Math.min(row, Math.max(0, rows - 1));
-  const shelfAt = deal ? r - 1 : r;
+  const shelfAt = hasDeal ? r - 1 : r;
   const shelf = shelfAt >= 0 ? shelves[shelfAt] : undefined;
-  const shelfLength = (s: typeof shelves[number]) => s.tiles?.length ?? s.games.length;
+  const shelfLength = (s: typeof shelves[number]) => s.games.length;
   const tilesIn = (s: typeof shelves[number]) => shelfLength(s) + (s.more ? 1 : 0);
   const c = shelf ? Math.min(cols[shelf.id] ?? 0, tilesIn(shelf) - 1) : 0;
-  const focusedTile = mode.id === "featured" && shelf?.tiles && c < shelf.tiles.length ? shelf.tiles[c] : undefined;
+  const [slide, setSlide] = useDealTurn(deals.length, mode.id === "featured" && hasDeal && r > 0, active && !panel);
+  const deal = hasDeal ? deals[slide] : undefined;
 
   // ---- Grids and categories: one index each.
   const [indexOf, setIndexOf] = useState<Record<string, number>>({});
@@ -206,15 +239,48 @@ export function Storefront({ active }: { active: boolean }) {
     const timer = window.setTimeout(() => void loadDlc(focusedGame), 700);
     return () => window.clearTimeout(timer);
   }, [active, focusedGame]);
-  // What Core already knows about the shown games' DLC (from earlier visits this session).
+  // What Core already knows about the shown games' DLC (from earlier visits this session). Core 2.5.0 (the 2.4.0 review:
+  // "DLC lookups fire for every shelf game on every move"): half a second after focus settles, only for the tiles on screen
+  // (the focused shelf and the ones either side of it, around the focused tile; the grid's rows around focus).
+  const visibleKey = mode.id === "featured" ? `f:${r}:${c}` : `g:${gridKey}:${Math.floor(i / Math.max(1, gridCols))}`;
   useEffect(() => {
-    const ids = [...shelves.flatMap((s) => s.games), ...gridGames.slice(0, 200)].map((g) => g.steamAppId).filter((id): id is number => !!id && !(id in useStorePrices.getState().dlc));
-    if (!ids.length) return;
-    void core<Record<string, DlcInfo>>("store_dlc_known", { ids }).then((known) => {
-      if (Object.keys(known).length) useStorePrices.setState((s) => ({ dlc: { ...s.dlc, ...Object.fromEntries(Object.entries(known).map(([id, info]) => [Number(id), info])) } }));
-    }).catch(() => {});
-  }, [shelves, gridGames]);
-  useEffect(() => { if (active && deal) void loadPrices(deal.game); }, [active, deal]);
+    if (!active) return;
+    const timer = window.setTimeout(() => {
+      const seen: Game[] = [];
+      if (mode.id === "featured") {
+        for (let n = Math.max(0, shelfAt - 1); n <= shelfAt + 1 && n < shelves.length; n++) {
+          if (n < 0) continue;
+          const games = shelves[n].games;
+          const [from, to] = onScreen(games.length, n === shelfAt ? c : 0);
+          seen.push(...games.slice(from, to));
+        }
+      } else {
+        const perRow = Math.max(1, gridCols);
+        const top = Math.max(0, (Math.floor(i / perRow) - 1) * perRow);
+        seen.push(...gridGames.slice(top, top + perRow * 4));
+      }
+      const ids = [...new Set(seen.map((g) => g.steamAppId).filter((id): id is number => !!id && !(id in useStorePrices.getState().dlc)))];
+      if (!ids.length) return;
+      void core<Record<string, DlcInfo>>("store_dlc_known", { ids }).then((known) => {
+        if (Object.keys(known).length) useStorePrices.setState((s) => ({ dlc: { ...s.dlc, ...Object.fromEntries(Object.entries(known).map(([id, info]) => [Number(id), info])) } }));
+      }).catch(() => {});
+    }, DLC_LOOKUP_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, visibleKey, shelves, gridGames]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Prices for the slide shown and the next one.
+  useEffect(() => {
+    if (!active || !hasDeal) return;
+    void loadPrices(deals[slide].game);
+    if (deals[slide + 1]) void loadPrices(deals[slide + 1].game);
+  }, [active, hasDeal, deals, slide]);
+  // The log says where he is: "store: showing steam/<section> (n games)", once the section has settled.
+  useEffect(() => {
+    if (!active) return;
+    onMode?.(mode.id);
+    const timer = window.setTimeout(() => api.log("info", showingLine("steam", mode.id,
+      mode.id === "featured" ? shelves.reduce((sum, s) => sum + s.games.length, 0) : mode.id === "categories" && !genre ? genres.length : gridGames.length)), 1500);
+    return () => window.clearTimeout(timer);
+  }, [active, mode.id, genre?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The next page comes as the player nears the end of what's here.
   const nearEnd = isGrid && mode.id !== "wishlist" && i >= gridGames.length - gridCols * 2;
@@ -235,8 +301,8 @@ export function Storefront({ active }: { active: boolean }) {
   // Featured it opens Deals with it), the other way round from 2.2.0.
   useMeanings("screen", {
     tabs: (side) => switchMode(side),
-    options: mode.id === "exclusives" ? undefined : () => (focusedGame ? openGameMenu(byId.get(focusedGame.id) ?? focusedGame) : "edge"),
-    more: mode.id === "exclusives" ? undefined : () => {
+    options: () => (focusedGame ? openGameMenu(byId.get(focusedGame.id) ?? focusedGame) : "edge"),
+    more: () => {
       if (mode.id === "featured") { toMode("deals"); setPanel(true); return; }
       if (mode.id === "categories" && !genre) return "edge";
       setPanel(true);
@@ -244,20 +310,20 @@ export function Storefront({ active }: { active: boolean }) {
     back: mode.id === "categories" && genre ? () => setGenre(null) : undefined,
   }, Layer.view, active && !panel);
   useInput((action) => {
-    // The Exclusives tab moves and opens on its own (Exclusives.tsx).
-    if (mode.id === "exclusives") return false;
     if (mode.id === "featured") {
       if (action === "a") {
-        if (focusedTile) return openExclusive(focusedTile);
         if (focusedGame) return open(focusedGame);
         if (shelf?.more) return toMode(shelf.more);
         return "edge";
       }
+      // Left/Right on the deal of the day move between its five slides.
+      const onDeal = hasDeal && r === 0;
+      const step = (side: number) => { const next = stepSlide(slide, side, deals.length); return next == null ? "edge" as const : setSlide(next); };
       switch (action) {
         case "up": return r > 0 ? setRow(r - 1) : "edge";
         case "down": return r < rows - 1 ? setRow(r + 1) : "edge";
-        case "left": return shelf && c > 0 ? setCols((s) => ({ ...s, [shelf.id]: c - 1 })) : "edge";
-        case "right": return shelf && c < tilesIn(shelf) - 1 ? setCols((s) => ({ ...s, [shelf.id]: c + 1 })) : "edge";
+        case "left": return onDeal ? step(-1) : shelf && c > 0 ? setCols((s) => ({ ...s, [shelf.id]: c - 1 })) : "edge";
+        case "right": return onDeal ? step(1) : shelf && c < tilesIn(shelf) - 1 ? setCols((s) => ({ ...s, [shelf.id]: c + 1 })) : "edge";
         default: return false;
       }
     }
@@ -277,36 +343,44 @@ export function Storefront({ active }: { active: boolean }) {
   }, Layer.view, active && !panel);
 
   const hints: Hint[] = [];
-  if (focusedTile) hints.push(["a", focusedTile.kind === "pass" ? "Details" : `Open on ${focusedTile.item.store}`]);
-  else if (focusedGame) hints.push(["a", "Details"]);
+  if (focusedGame) hints.push(["a", "Details"]);
   else if (mode.id === "categories" && !genre && genres.length) hints.push(["a", "Open"]);
   else if (shelf?.more) hints.push(["a", "See all"]);
   if (focusedGame) hints.push(["x", "Game options"]);
   if (!(mode.id === "categories" && !genre)) hints.push(["menu", "Sort and filter"]);
-  hints.push(["y", "Search"], [["lb", "rb"], "Sections"]);
+  hints.push([["lt", "rt"], "Store"], [["lb", "rb"], "Sections"], ["y", "Search"]);
   if (mode.id === "categories" && genre) hints.push(["b", "Back"]);
-  useHints(hints, Layer.view, active && !panel && mode.id !== "exclusives");
+  useHints(hints, Layer.view, active && !panel);
 
-  const prices = useStorePrices((s) => (deal?.game.steamAppId ? s.prices[deal.game.steamAppId] : undefined));
+  const prices = useStorePrices((s) => s.prices);
+  const steamOn = useStore((s) => s.settings?.sources.steam !== false);
+  const slides: Slide[] = deals.map(({ game, source }) => {
+    const best = game.steamAppId ? prices[game.steamAppId]?.stores[0] : undefined;
+    const steamAmount = game.steamAppId ? prices[game.steamAppId]?.steam?.amount : null;
+    return {
+      id: game.id, art: heroArt(game), title: shownName(game.name),
+      kicker: t(DEAL_SOURCE_LINES[source]), source,
+      meta: [game.genres?.[0], ratingText(game), comingText(game)].filter(Boolean).join(" · ") || null,
+      price: <DealPrice game={game} />,
+      note: best && best.amount != null && (steamAmount == null || best.amount < steamAmount) ? t("Best price, {price} at {shop}", { price: best.price, shop: best.shop }) : null,
+    };
+  });
   return (
     <main className={`core-store${panel ? " has-panel" : ""}`} aria-label={t("Steam Store")}>
-      <SectionRibbon active={active} preserveSpace={false} showAll items={modes.map((entry) => ({ id: entry.id, label: t(entry.label) }))}
-        value={mode.id} label={t("Store sections")} onSelect={(id) => toMode(id as ModeId)} tabData={storePill} />
+      <StorePills items={modes.map((entry) => ({ id: entry.id, label: entry.label }))} value={mode.id} onSelect={(id) => toMode(id as ModeId)} />
       <div className="core-store-body" ref={body}>
         {mode.id === "featured" && <>
-          {!home && !deal && <p className="core-store-calm" role="status">{t("Opening the store…")}</p>}
-          {deal && <DealOfTheDay game={deal.game} wish={deal.wish} focused={r === 0} bestShop={prices?.stores[0] && prices.stores[0].amount != null && (prices.steam?.amount == null || prices.stores[0].amount < prices.steam.amount) ? prices.stores[0] : null}
-            onClick={() => (r === 0 ? open(deal.game) : setRow(0))} />}
+          {!home && !hasDeal && <p className="core-store-calm" role="status">{steamOn ? t("Opening the store…") : t("Steam is off in Settings › Sources, so its store is quiet.")}</p>}
+          {hasDeal && <DealCarousel slides={slides} at={slide} focused={r === 0} onPick={(n) => { setRow(0); setSlide(n); }}
+            onOpen={() => (r === 0 && deal ? open(deal.game) : setRow(0))} />}
           {shelves.map((s, n) => {
-            const rowIndex = deal ? n + 1 : n;
+            const rowIndex = hasDeal ? n + 1 : n;
             const here = rowIndex === r;
             const col = here ? c : -1;
             return <section key={s.id} className="core-store-shelf">
               <div className="core-store-shelf-head"><h2>{s.title}</h2>{s.note && <span className="core-store-quiet">{s.note}</span>}</div>
               <ShelfRail focusKey={`${here}:${col}`}>
                 <div className="core-store-rail">
-                  {s.tiles?.map((tile, k) => <TileCard key={tile.kind === "item" ? tile.item.id : tile.game.id} tile={tile} focused={k === col}
-                    onClick={() => (k === col ? openExclusive(tile) : (setRow(rowIndex), setCols((st) => ({ ...st, [s.id]: k }))))} />)}
                   {s.games.map((g, k) => <Capsule key={g.id} game={g} focused={k === col} owned={owned.has(g.id)} dlc={g.steamAppId ? dlc[g.steamAppId] : undefined}
                     onClick={() => (k === col ? open(g) : (setRow(rowIndex), setCols((st) => ({ ...st, [s.id]: k }))))} />)}
                   {s.more && <div className={`core-store-more${col === shelfLength(s) ? " is-focused" : ""}`} data-ui-click="" role="link"
@@ -318,7 +392,6 @@ export function Storefront({ active }: { active: boolean }) {
             </section>;
           })}
         </>}
-        {mode.id === "exclusives" && <Exclusives active={active && !panel} scroller={body} />}
         {mode.id === "categories" && !genre && (
           <div className="core-store-genres">
             {genres.map((g, n) => <div key={g.tag} className={`core-store-genre${n === i ? " is-focused" : ""}`} data-ui-click=""
@@ -351,28 +424,13 @@ export function Storefront({ active }: { active: boolean }) {
   );
 }
 
-/** The deal of the day: one wide artwork fading into a dark scrim on the left, the was-price kept beside the sale
- *  price, and the best price elsewhere under it. */
-function DealOfTheDay({ game, wish, focused, bestShop, onClick }: { game: Game; wish: boolean; focused: boolean; bestShop: { shop: string; price: string } | null; onClick: () => void }) {
-  const hltb = useHltb(game);
-  const meta = [game.genres?.[0], ratingText(game), hltb?.main ? t("{n} hours to beat", { n: Math.round(hltb.main) }) : null, comingText(game)].filter(Boolean).join(" · ");
-  const name = shownName(game.name);
-  return <div className={`core-store-deal${focused ? " is-focused" : ""}`} data-ui-click="" onClick={onClick} aria-label={name}>
-    <Img srcs={heroArt(game)} className="core-store-deal-bg" />
-    <div className="core-store-deal-shade" aria-hidden="true" />
-    <div className="core-store-deal-text">
-      <div className="core-store-kicker">{wish ? t("Deal of the day · on your wishlist") : t("Deal of the day")}</div>
-      <h1>{name}</h1>
-      {meta && <div className="core-store-muted core-store-deal-meta">{meta}</div>}
-      <div className="core-store-deal-price">
-        {!!game.discount && <span className="core-store-off is-large">−{game.discount}%</span>}
-        {wasOf(game) && <span className="core-store-was is-large">{wasOf(game)}</span>}
-        {game.price && <span className="core-store-deal-now">{game.price === "Free" ? t("Free") : game.price}</span>}
-      </div>
-      {bestShop && <div className="core-store-muted core-store-deal-best">{t("Best price, {price} at {shop}", { price: bestShop.price, shop: bestShop.shop })}</div>}
-    </div>
-    {focused && <FocusLine />}
-  </div>;
+/** A deal slide's price: the cut, the price before it, and the sale price. */
+function DealPrice({ game }: { game: Game }) {
+  return <>
+    {!!game.discount && <span className="core-store-off is-large">−{game.discount}%</span>}
+    {wasOf(game) && <span className="core-store-was is-large">{wasOf(game)}</span>}
+    {game.price && <span className="core-store-deal-now">{game.price === "Free" ? t("Free") : game.price}</span>}
+  </>;
 }
 
 /** The focused game's name and facts under the shelves; tiles show no was-price, so it's here. */

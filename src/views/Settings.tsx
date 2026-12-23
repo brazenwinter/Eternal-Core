@@ -2,6 +2,7 @@ import { coreCategories, coreCategoryRoute, coreSettingsRows } from "../eternal/
 import { useCoreStreaming } from "../eternal/streaming/useCoreStreaming"; // Core 1.4.0
 import { useCoreMarks } from "../eternal/shell/marks";
 import { CoreSettings } from "../eternal/CoreSettings";
+import { CoreCategoryHeading, CoreCategoryLine, coreCategoryOrder, coreRowEnd } from "../eternal/settingsPolish"; // Core 2.4.0
 import { CORE_WIDGETS, CORE_WIDGET_TITLES } from "../eternal/controlCenter/ids"; // Core: Core's own widgets
 import { withCoreTitles } from "../eternal/controlCenter/titles"; // Core 2.0.0: the Player
 
@@ -15,7 +16,7 @@ import { AccountCard, type AccountAction } from "../components/AccountCard";
 import { ShellPowerConfirmation, SYSTEM_POWER_ACTIONS, type SystemPowerAction } from "../components/ShellPowerConfirmation";
 import { defaultSpotifyQuality, spotifyConnectQuality, spotifyConnectStatus, spotifyProfileStatus, type SpotifyQuality } from "../spotifyConnect";
 import { SpotifyProfileAccount } from "../components/SpotifyProfileAccount";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "motion/react";
 import { api, isTauri } from "../api";
 import { achievementLinks } from "../achievementLinks";
@@ -280,7 +281,7 @@ export function Settings({ active }: { active: boolean }) {
   const activeView = useStore((state) => state.view);
   const [category, setCategory] = useState<Category>(WHERE.category);
   // Core 1.4.0: Streaming in place of Gaming Mode (Aster mode keeps Aster's list); the guide follows what's shown.
-  const shownCategories = coreCategories(SHOWN_CATEGORIES, useCoreMarks());
+  const shownCategories = coreCategoryOrder(coreCategories(SHOWN_CATEGORIES, useCoreMarks())).map(({ category }) => category); // Core 2.4.0: in named groups
   const settingsGuide = SETTINGS_GUIDE.filter((step) => shownCategories.some(([id]) => id === step.category));
   useCoreStreaming(active, category);
   // Open the categories covered by the guide in sidebar order.
@@ -1271,13 +1272,13 @@ export function Settings({ active }: { active: boolean }) {
       <div className="settings-body" inert={!!flow}>
         {!accountsPage && <nav className="aster-settings-nav" aria-labelledby="aster-settings-title">
           <SetupScroll frameClassName="is-panel-list" className="aster-settings-categories raised-key-scope" label={t("Settings")} viewportRef={categoryList}>
-            {shownCategories.map(([id, label, icon]) => <button key={id} type="button" data-guide-target={"settings-" + id} className={`settings-cat raised-key${id === category ? " is-current" : ""}${id === category && zone === "categories" ? " is-focused" : ""}`}
+            {coreCategoryOrder(shownCategories).map(({ heading, category: [id, label, icon] }) => <Fragment key={id}><CoreCategoryHeading label={heading} /><button type="button" data-guide-target={"settings-" + id} className={`settings-cat raised-key${id === category ? " is-current" : ""}${id === category && zone === "categories" ? " is-focused" : ""}`}
               aria-current={id === category ? "true" : undefined} aria-controls="aster-settings-options"
               onFocus={() => chooseCategory(id)} onClick={() => chooseCategory(id)}>
               <span className="settings-cat-icon raised-key-icon" aria-hidden="true">{hasSettingsShortcut("category-" + id) ? <SettingsShortcutIcon id={"category-" + id} /> : <SettingsCategoryIcon name={icon} />}</span>
-              <span data-guide-label="">{t(label)}</span>
+              <span data-guide-label="">{t(label)}<CoreCategoryLine id={id} /></span>
               {id === "system" && update && <span className="settings-badge" role="img" aria-label={t("Update to Aster {version}", { version: update })} />}
-            </button>)}
+            </button></Fragment>)}
           </SetupScroll>
         </nav>}
         <SetupScroll frameClassName="is-panel-list aster-settings-panel" className="aster-settings-list" label={t(section[1])} viewportRef={list}>
@@ -1353,7 +1354,7 @@ export function Settings({ active }: { active: boolean }) {
                 {!(item.kind === "toggle" && item.markOnly) && <span><strong data-guide-label={item.id === "category-accounts" ? "" : undefined}>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>}
               </span>
               {item.kind === "toggle" ? <span aria-hidden="true" className={`switch${item.value ? " on" : ""}`}><span /></span>
-                : item.value && <span className="aster-row-value">{item.value}</span>}
+                : item.value ? <span className="aster-row-value">{item.value}</span> : coreRowEnd(item.kind, false)}
             </button>;
           })}
           </div>

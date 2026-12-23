@@ -1,67 +1,63 @@
-/* Core 2.3.0: the Apps tab in Core's look (CoreApps.tsx), from board T22Apps at 1920x1080 (1rem = 16px): the sections bar
-   at the top (icons, the focused section's name unfolding on a glass pill that glides like Orbit's), the hero at the left
-   (the section and place, the name at 104 px, Running in green, when it was last opened, the actions), the shelf of 168 px
-   square tiles with Core's ring and the short white line, a green line on a running app; "Found on this PC" under Recent.
-   The user's accent is the ring (his is teal), never a fixed crimson. */
-.core-apps { padding: 0 0 0 var(--pad-x, 6.5rem); }
-.core-apps-bar { position: absolute; left: var(--pad-x, 6.5rem); top: 7.25rem; z-index: 2; display: flex; align-items: center; gap: .625rem; }
-.core-apps-key { display: inline-flex; align-items: center; opacity: .72; }
-.core-apps-tabs { display: flex; align-items: center; gap: .25rem; }
-.core-apps-tab {
-  position: relative; display: inline-flex; align-items: center; gap: 0; height: 2.875rem; padding: 0 .8rem; border: 0; border-radius: .8125rem;
-  background: none; color: rgb(244 244 241 / .45); font: inherit; font-size: 1.25rem; font-weight: 620; white-space: nowrap; cursor: pointer;
-}
-.core-apps-tab.is-on { color: #f4f4f1; }
-.core-apps-pill {
-  position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: rgb(244 244 241 / .12);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-}
-.core-apps-pill::after { content: ""; position: absolute; left: 50%; bottom: -.5rem; width: 1.5rem; height: 3px; margin-left: -.75rem; border-radius: 2px; background: var(--accent, #E0314A); }
-.core-apps-tab-icon { display: grid; place-items: center; }
-.core-apps-tab-icon svg { width: 1.5rem; height: 1.5rem; }
-.core-apps-tab-name { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns .32s cubic-bezier(.16,1,.3,1), opacity .2s ease, margin .32s cubic-bezier(.16,1,.3,1); }
-.core-apps-tab-name > span { overflow: hidden; }
-.core-apps-tab.is-on .core-apps-tab-name { grid-template-columns: 1fr; opacity: 1; margin-left: .5625rem; }
-@media (prefers-reduced-motion: reduce) { .core-apps-tab-name { transition: none; } }
+/* Core's Apps page (CoreApps.tsx). History: 2.3.0 (T22Apps) a hero and two shelves, 2.4.0 the sections on the top bar,
+   2.5.0 (T24Apps) a centred grid with no hero. Core 3.0.0 (2.5.0 tour L8, board Tour25Apps, 1920x1080, 1rem = 16px):
+   back to the 2.0 to 2.2 stage that followed Aster. The focused app's own art is the backdrop and fades to the stars from
+   halfway down; its logo (up to 640 x 200) or its name at 96 px / 800 sits at the bottom left with one 22 px line under it;
+   one shelf of 184 px tiles, 24 px apart, the focused one first at the gutter and grown to 200 px, its bottom 100 px above
+   the screen's edge. The ring is the user's accent (--ui-focus-ring, set from his accent), never a fixed colour. */
+.core-apps.is-stage { padding: 0 0 0 var(--pad-x, 6.5rem); }
 
-.core-apps-hero { position: relative; margin-top: 10.625rem; max-width: 68.75rem; animation: rise .45s var(--ease) both; }
-.core-apps-place { font-size: .9375rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: rgb(244 244 241 / .7); }
-.core-apps-name { margin: .875rem 0 0; font-size: 6.5rem; font-weight: 800; letter-spacing: -.02em; line-height: 1; overflow-wrap: anywhere;
+/* The backdrop: Background.tsx draws an app's real hero art (no art: only the stars, data-core-bare). Here it fades to the
+   stars from 50% to 74% of the height, as on the board, and a soft shade from the left keeps the name readable. */
+:root:not(.core-aster-mode) .app.view-apps:not(.aster-light) .bg:not([data-core-bare]) .bg-layer {
+  -webkit-mask-image: linear-gradient(180deg, #000 50%, transparent 74%); mask-image: linear-gradient(180deg, #000 50%, transparent 74%);
+}
+.core-apps-shade { position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, rgb(0 0 0 / .7), rgb(0 0 0 / .15) 55%, transparent);
+  transition: opacity var(--core-dur-3, 320ms) var(--core-ease-std, cubic-bezier(.2,.8,.2,1)); }
+.core-apps.has-art .core-apps-shade { opacity: 1; }
+
+/* The hero: what's focused, at the bottom left. It rises in when focus changes, as Home's does. */
+.core-apps-hero { position: relative; z-index: 1; margin-top: auto; max-width: min(92rem, 86vw);
+  animation: rise var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1)) both; }
+.core-apps.has-art .core-apps-hero { text-shadow: 0 .125rem 1.5rem rgb(0 0 0 / .45); }
+.core-apps-name { margin: 0; font-size: 6rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.125; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.core-apps-logo { display: block; width: min(40rem, 70vw); height: auto; max-height: 9rem; object-fit: contain; object-position: left center; }
-.core-apps-meta { display: flex; align-items: center; gap: .875rem; margin-top: 1.375rem; font-size: 1.25rem; font-weight: 600; }
-.core-apps-running { display: inline-flex; align-items: center; gap: .625rem; color: #7BE3A8; }
-.core-apps-running i { width: .625rem; height: .625rem; border-radius: 50%; background: #4fd58b; box-shadow: 0 0 .5rem rgb(79 213 139 / .7); }
+.core-apps-logo { display: block; width: min(40rem, 70vw); height: auto; max-height: 12.5rem; object-fit: contain; object-position: left bottom; }
+.core-apps-logo img { max-height: 12.5rem; object-fit: contain; object-position: left bottom; }
+.core-apps-meta { display: flex; align-items: center; gap: .75rem; min-height: 1.875rem; margin-top: .625rem; font-size: 1.375rem; font-weight: 650; }
+.core-apps-running { display: inline-flex; align-items: center; gap: .75rem; color: #7BE3A6; }
+.core-apps-running i { width: .75rem; height: .75rem; border-radius: 50%; background: #4fd58b; box-shadow: 0 0 .625rem rgb(79 213 139 / .7); }
 .core-apps-quiet { color: rgb(244 244 241 / .72); }
-.core-apps-actions { display: flex; gap: .8125rem; margin-top: 1.75rem; }
-.core-apps-action { display: inline-flex; align-items: center; gap: .625rem; height: 3.25rem; padding: 0 1.25rem; border-radius: .875rem;
-  background: rgb(244 244 241 / .1); font-size: 1.125rem; font-weight: 700; }
-.core-apps-action.is-main { background: #f4f4f1; color: #0b0b0c; }
-.core-apps-search { margin: 1rem 0 0; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-apps-search { margin: 0 0 .75rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
 
-.core-apps-heading { display: flex; align-items: baseline; gap: .875rem; margin-top: auto; padding-top: 1.5rem; }
-.core-apps-heading.is-found { margin-top: 0; padding-top: 1.25rem; }
-.core-apps-heading b { font-size: 1.375rem; font-weight: 700; }
-.core-apps-heading span { font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .56); }
-.core-apps-shelf { position: relative; flex: none; height: 10.5rem; margin-top: .875rem; margin-bottom: 1rem; }
-.core-apps-shelf.is-found { height: 7.5rem; margin-bottom: 5.5rem; }
-.core-apps-shelf:last-of-type:not(.is-found) { margin-bottom: 5.5rem; }
-.core-apps-shelf.is-resting { opacity: .55; }
-.core-apps-slot { position: absolute; left: 0; top: 0; will-change: transform; }
+/* The shelf: one row, the focused tile first (CoreApps moves each slot with Aster's rail spring, transform only). No scroll
+   box, so nothing clips the focus glow. */
+.core-apps-shelf { position: relative; z-index: 1; flex: none; height: 12.5rem; margin: 3.125rem 0 6.25rem; }
+.core-apps-slot { position: absolute; left: 0; bottom: 0; width: 11.5rem; height: 11.5rem; transform-origin: 0% 100%; will-change: transform, opacity; }
 .core-apps-tile {
-  position: relative; display: grid; place-items: center; width: 10.5rem; height: 10.5rem; padding: 0; border: 0; border-radius: 1.125rem; overflow: hidden;
+  position: relative; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 1.1875rem; overflow: hidden;
   background: linear-gradient(150deg, var(--tile, #2b2b30), color-mix(in srgb, var(--tile, #2b2b30) 25%, #000) 80%); color: #fff; cursor: pointer;
+  transition: box-shadow var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1));
 }
-.core-apps-shelf.is-found .core-apps-tile { width: 7.5rem; height: 7.5rem; border-radius: .875rem; }
 .core-apps-tile.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
 .core-apps-tile-cover, .core-apps-tile-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .core-apps-tile-icon { width: 58%; height: 58%; }
 .core-apps-tile-icon img { width: 100%; height: 100%; object-fit: contain; }
 .core-apps-tile-letter { padding: 0 .5rem; font-size: 1.125rem; font-weight: 750; line-height: 1.1; text-align: center; }
-.core-apps-tile.is-add { background: rgb(244 244 241 / .06); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); }
+.core-apps-tile.is-add { background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
 .core-apps-tile.is-add.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
 .core-apps-tile-plus svg { width: 2.5rem; height: 2.5rem; }
-.core-apps-tile-badge { position: absolute; right: .625rem; top: .625rem; display: grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: 50%; background: rgb(0 0 0 / .6); }
-.core-apps-tile-badge svg { width: 1.25rem; height: 1.25rem; }
-.core-apps-tile-run { position: absolute; left: .75rem; right: .75rem; bottom: .5rem; height: 4px; border-radius: 999px; background: #4fd58b; box-shadow: 0 0 .5rem rgb(79 213 139 / .6); }
-.core-apps-line { position: absolute; left: 50%; bottom: 1rem; translate: -50% 0; width: 2.1875rem; height: 3px; border-radius: 999px; background: var(--core-focus-line, #fff); }
+.core-apps-tile-run { position: absolute; left: .875rem; right: .875rem; bottom: .625rem; height: 4px; border-radius: 999px; background: #4fd58b; box-shadow: 0 0 .5rem rgb(79 213 139 / .6); }
+.core-apps-line { position: absolute; left: 50%; bottom: 1.375rem; translate: -50% 0; width: 2.1875rem; height: 3px; border-radius: 999px; background: var(--core-focus-line, #fff); }
+
+/* "Found on this PC" (2.5.0's chip, now one dashed tile at the end of Recent): Start › Add an app shows the list. */
+.core-apps-tile.is-found { align-content: center; gap: .25rem; background: none; border: 2px dashed rgb(244 244 241 / .3); box-sizing: border-box; text-align: center; }
+.core-apps-tile.is-found.is-focused { border-color: transparent; }
+.core-apps-found-icon svg { width: 2.5rem; height: 2.5rem; color: rgb(244 244 241 / .8); }
+.core-apps-tile.is-found b { margin-top: .375rem; font-size: 1.25rem; font-weight: 700; }
+.core-apps-found-sub { font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .56); }
+
+/* Held stick: the shelf keeps up with fast repeats, as Aster's own tiles do. */
+html[data-fast-navigation] .core-apps-tile { transition-duration: 0s !important; }
+@media (prefers-reduced-motion: reduce) { .core-apps-hero { animation: none; } .core-apps-shade { transition: none; } }
+:root[data-animations-off] .core-apps-hero { animation: none; }

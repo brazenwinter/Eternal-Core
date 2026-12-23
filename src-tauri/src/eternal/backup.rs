@@ -11,7 +11,7 @@
 //! hand), and Core restores them on its own when its settings file is missing or can't be read at start.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
@@ -102,7 +102,7 @@ fn destination(folder: &str) -> (PathBuf, &'static str) {
     (local_root(), "pc")
 }
 
-fn is_secret_key(key: &str) -> bool {
+pub(crate) fn is_secret_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     lower.ends_with("key") || lower.ends_with("keys")
         || ["apikey", "token", "secret", "password", "cookie", "credential", "session"].iter().any(|word| lower.contains(word))
@@ -154,12 +154,22 @@ fn folder_bytes(path: &Path) -> u64 {
 
 /// Copies a folder (no links), stopping once `budget` bytes are used. Never removes anything.
 fn copy_tree(from: &Path, to: &Path, budget: &mut u64) -> std::io::Result<()> {
+    copy_tree_where(from, to, budget, Path::new(""), &|_: &Path| true)
+}
+
+/// Core 3.0.0: the same, leaving out the folders `keep` turns down (by their path inside the copied folder), such as the
+/// installed games beside 3DS saves.
+fn copy_tree_where(from: &Path, to: &Path, budget: &mut u64, inside: &Path, keep: &dyn Fn(&Path) -> bool) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)?.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_symlink() { continue; }
         let target = to.join(entry.file_name());
-        if kind.is_dir() { let _ = copy_tree(&entry.path(), &target, budget); continue; }
+        if kind.is_dir() {
+            let relative = inside.join(entry.file_name());
+            if keep(&relative) { let _ = copy_tree_where(&entry.path(), &target, budget, &relative, keep); }
+            continue;
+        }
         let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
         if size > *budget { continue; }
         // A file the emulator holds open is skipped, not fatal.
@@ -244,8 +254,34 @@ fn preferences_on_disk(dir: &Path) -> (String, u32) {
      eternal.get("backupKeep").and_then(Value::as_u64).unwrap_or(10) as u32)
 }
 
+/// Every restore point that holds settings, in both places (the chosen folder and this PC), newest first, with the path
+/// of its settings.json (settings_recovery.rs reads them when Core starts on blank settings).
+pub(crate) fn settings_points(dir: &Path) -> Vec<(Point, PathBuf)> {
+    let (folder, _) = preferences_on_disk(dir);
+    let (root, _) = destination(&folder);
+    let local = local_root();
+    let mut points: Vec<(Point, PathBuf)> = points_in(&root, "folder").into_iter().map(|point| { let path = root.join(&point.id).join(SETTINGS); (point, path) })
+        .chain(if root != local { points_in(&local, "pc") } else { Vec::new() }.into_iter().map(|point| { let path = local.join(&point.id).join(SETTINGS); (point, path) }))
+        .filter(|(point, path)| point.settings && path.is_file()).collect();
+    points.sort_by(|a, b| b.0.at.cmp(&a.0.at));
+    points
+}
+
+/// Core 2.4.0: a copy that looks reset is never kept over a good one (the newest latest-settings or restore point).
+fn looks_reset_next_to_kept(dir: &Path, settings: &Value) -> bool {
+    let read = |path: &Path| -> Option<Value> { serde_json::from_slice(&std::fs::read(path).ok()?).ok() };
+    let latest = read(&local_root().join(LATEST));
+    let point = settings_points(dir).into_iter().next().and_then(|(_, path)| read(&path));
+    [latest, point].iter().flatten().any(|kept| super::settings_recovery::worse_than(settings, kept))
+}
+
 fn settings_point(dir: &Path, kind: &str, version: &str, other: Option<&str>) -> Option<Point> {
     let settings = read_settings_file(dir).ok().flatten()?;
+    // Core 2.4.0: no point while Core is asking whether to put settings back, and never one of settings that look reset.
+    if super::settings_recovery::held() || looks_reset_next_to_kept(dir, &settings) {
+        crate::log::warn(&format!("[core] backup: not keeping settings ({kind}, {version}): they look reset next to the last good copy"));
+        return None;
+    }
     // Settings › System › Backup › "Core settings, with each release" (on unless turned off).
     if settings.pointer("/aster/eternal/backupSettings").and_then(Value::as_bool) == Some(false) { return None; }
     let (folder, keep) = preferences_on_disk(dir);
@@ -259,6 +295,7 @@ fn settings_point(dir: &Path, kind: &str, version: &str, other: Option<&str>) ->
         let mut budget = 64 * 1024 * 1024;
         let _ = copy_tree(&profiles, &point_dir.join("control-profiles"), &mut budget);
     }
+    super::pad_pictures::copy_into(&point_dir); // Core 3.0.0: his controller pictures (the one packed file) go with them
     let mut point = finish(&point_dir, point)?;
     point.place = place.into();
     prune(&root, keep);
@@ -278,52 +315,24 @@ pub fn before_load(dir: &Path, version: &str) {
     let local = local_root();
     let _ = std::fs::create_dir_all(&local);
     let latest = local.join(LATEST);
-    let user = dir.join("user.json");
-    let state = read_settings_file(dir);
-    match &state {
-        Ok(Some(settings)) => {
-            let kept: Option<Value> = std::fs::read(&latest).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-            if let Some(kept) = kept.filter(|kept| super::settings_guard::json_looks_reset(kept, settings)) {
-                // Core 2.0.0: valid but emptied (the 1.4.0 reset). Set the file aside and put the last good copy back;
-                // the reset copy never replaces the good one.
-                let aside = user.with_extension(format!("reset-{}.json", now()));
-                if std::fs::copy(&user, &aside).is_ok() {
-                    let mut data: Map<String, Value> = std::fs::read(&user).ok()
-                        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-                    data.insert("settings".into(), keep_secrets(kept, settings));
-                    if write_json(&user, &Value::Object(data)) {
-                        crate::log::warn("[core] backup: settings looked emptied; restored Core's last good copy");
-                        add_note("Your settings looked emptied, so I put back the last good copy I kept.".into());
-                    }
-                }
-            } else {
-                let fresh = std::fs::metadata(&latest).and_then(|meta| meta.modified()).ok()
-                    .and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() < 6 * 3600);
-                if !fresh {
-                    // Three rolling copies, newest first.
-                    let older = local.join("latest-settings.2.json");
-                    let old = local.join("latest-settings.1.json");
-                    let _ = std::fs::rename(&old, &older);
-                    let _ = std::fs::copy(&latest, &old);
-                    write_json(&latest, &portable(settings));
-                }
-            }
-        }
-        Ok(None) | Err(_) => {
-            let kept: Option<Value> = std::fs::read(&latest).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-            if let Some(settings) = kept {
-                if state.is_err() {
-                    // Kept aside exactly as Aster does with a file it can't read: nothing is lost.
-                    let aside = user.with_extension(format!("corrupt-{}.json", now()));
-                    let _ = std::fs::rename(&user, aside);
-                }
-                let mut data = Map::new();
-                data.insert("settings".into(), settings);
-                if write_json(&user, &Value::Object(data)) {
-                    crate::log::warn("[core] backup: settings were missing; restored from Core's last copy");
-                    add_note("Your settings went missing, so I put back the last copy I kept. Keys and sign-ins may need typing again.".into());
-                }
-            }
+    // Core 2.4.0: a missing, unreadable, blank or emptied file is dealt with first (settings_recovery.rs): a good copy
+    // goes back on its own, or Core holds saves and asks. The 2.0.0 restore-from-latest is part of that now.
+    super::settings_recovery::on_start(dir);
+    if let (Ok(Some(settings)), false) = (read_settings_file(dir), super::settings_recovery::held()) {
+        let kept: Option<Value> = std::fs::read(&latest).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let fresh = std::fs::metadata(&latest).and_then(|meta| meta.modified()).ok()
+            .and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() < 6 * 3600);
+        // Never rotate a copy that looks reset in over the good one.
+        let worse = kept.as_ref().is_some_and(|kept| super::settings_recovery::worse_than(&portable(&settings), kept));
+        if worse {
+            crate::log::warn("[core] backup: not keeping these settings as the latest copy: they look reset next to it");
+        } else if !fresh {
+            // Three rolling copies, newest first.
+            let older = local.join("latest-settings.2.json");
+            let old = local.join("latest-settings.1.json");
+            let _ = std::fs::rename(&old, &older);
+            let _ = std::fs::copy(&latest, &old);
+            write_json(&latest, &portable(&settings));
         }
     }
     let marker = local.join(LAST_VERSION);
@@ -407,13 +416,53 @@ fn emulator_folders(preset: &str) -> (&'static [&'static str], &'static [&'stati
         "mednafen" => (&["sav", "mcs"], &[]),
         "vita3k" => (&[r"ux0\user\00\savedata"], &[]),
         "flycast" => (&["data"], &[]),
+        // Core 3.0.0 (Vonn's emulation review, item 2): Switch, 3DS and Xbox 360 saves too. Eden and Azahar keep theirs in
+        // the portable `user` folder beside the program, Xenia in `content` (or Documents\Xenia when not portable).
+        "eden" => (&[r"user\nand\user\save"], &[]),
+        "azahar" => (&[r"user\sdmc\Nintendo 3DS", r"user\states"], &[]),
+        "xenia" => (&["content"], &[r"Xenia\content"]),
         _ => (&[], &[]),
     }
+}
+
+/// Core 3.0.0: where an emulator that isn't portable keeps its saves in roaming AppData.
+fn appdata_folders(preset: &str) -> &'static [&'static str] {
+    match preset {
+        "eden" => &[r"eden\nand\user\save"],
+        "azahar" => &[r"Azahar\sdmc\Nintendo 3DS", r"Azahar\states"],
+        _ => &[],
+    }
+}
+
+/// Core 3.0.0: what a copy leaves out, by the path inside a copied folder. 3DS: the installed games and their updates
+/// (each title's `content` folder) stay out, its `data` (the save) and extra data go in. Xbox 360: only saved games
+/// (content type 00000001) and the profile (00010000), not installed games, updates or downloadable content.
+fn keeps(preset: &str, relative: &Path) -> bool {
+    let parts: Vec<String> = relative.components().map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
+    match preset {
+        "azahar" => !(parts.last().is_some_and(|last| last == "content") && parts.iter().any(|part| part == "title")),
+        "xenia" => parts.len() != 3 || matches!(parts[2].as_str(), "00000001" | "00010000"),
+        _ => true,
+    }
+}
+
+/// Core 3.0.0: the original Xbox keeps every save inside its hard disk image, named in xemu's settings (`sys.files.hdd_path`,
+/// beside the program when portable, else in AppData). The image is copied whole.
+fn xemu_hdd(program: &Path) -> Option<PathBuf> {
+    let base = program.parent()?;
+    let portable = base.join("xemu.toml");
+    let settings = if portable.is_file() { portable } else { PathBuf::from(std::env::var_os("APPDATA")?).join(r"xemu\xemu\xemu.toml") };
+    let text = std::fs::read_to_string(settings).ok()?;
+    let document = text.parse::<toml_edit::DocumentMut>().ok()?;
+    let value = document.get("sys")?.get("files")?.get("hdd_path")?.as_str()?.trim().to_owned();
+    if value.is_empty() { return None; }
+    Some(base.join(value)).filter(|path| path.is_file())
 }
 
 fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> {
     let mut budget = EMULATOR_BUDGET;
     let documents = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Documents"));
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let mut done = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for place in emulators.iter().take(40) {
@@ -422,16 +471,37 @@ fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> 
         let program = PathBuf::from(&place.executable);
         let Some(base) = program.parent().filter(|_| program.is_absolute()) else { continue };
         let mut copied = false;
+        let keep = |relative: &Path| keeps(&place.preset, relative);
+        let target = point_dir.join("emulators").join(&place.preset);
         for relative in beside {
             let from = base.join(relative);
-            if from.is_dir() && copy_tree(&from, &point_dir.join("emulators").join(&place.preset).join("beside").join(relative), &mut budget).is_ok() { copied = true; }
+            if from.is_dir() && copy_tree_where(&from, &target.join("beside").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
         }
         if let Some(documents) = &documents {
             for relative in in_documents {
                 let from = documents.join(relative);
-                if from.is_dir() && copy_tree(&from, &point_dir.join("emulators").join(&place.preset).join("documents").join(relative), &mut budget).is_ok() { copied = true; }
+                if from.is_dir() && copy_tree_where(&from, &target.join("documents").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
             }
         }
+        if let Some(appdata) = &appdata {
+            for relative in appdata_folders(&place.preset) {
+                let from = appdata.join(relative);
+                if from.is_dir() && copy_tree_where(&from, &target.join("appdata").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
+            }
+        }
+        if place.preset == "xemu" {
+            if let Some((disk, name)) = xemu_hdd(&program).and_then(|disk| disk.file_name().map(|name| (disk.clone(), name.to_owned()))) {
+                let size = std::fs::metadata(&disk).map(|meta| meta.len()).unwrap_or(u64::MAX);
+                let into = target.join("hdd");
+                if size <= budget && std::fs::create_dir_all(&into).is_ok() && std::fs::copy(&disk, into.join(name)).is_ok() {
+                    budget -= size;
+                    copied = true;
+                } else {
+                    crate::log::warn(&format!("[core] backup: the Xbox hard disk image wasn't copied ({} MB, {} MB left in this point, or xemu has it open)", size / 1_048_576, budget / 1_048_576));
+                }
+            }
+        }
+        crate::log::info(&format!("[core] backup: {} saves {}", place.preset, if copied { "copied" } else { "not found" }));
         if copied { done.push(place.preset.clone()); }
     }
     done
@@ -453,6 +523,20 @@ fn restore_emulator(point_dir: &Path, place: &EmulatorPlace) -> Result<(), Strin
         for relative in in_documents {
             let from = source.join("documents").join(relative);
             if from.is_dir() { copy_tree(&from, &documents.join(relative), &mut budget).map_err(|_| "Couldn't put the saves back")?; }
+        }
+    }
+    // Core 3.0.0: AppData saves (Switch, 3DS) and the Xbox hard disk image.
+    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        for relative in appdata_folders(&place.preset) {
+            let from = source.join("appdata").join(relative);
+            if from.is_dir() { copy_tree(&from, &appdata.join(relative), &mut budget).map_err(|_| "Couldn't put the saves back")?; }
+        }
+    }
+    if place.preset == "xemu" {
+        let kept = std::fs::read_dir(source.join("hdd")).into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| path.is_file());
+        if let Some(kept) = kept {
+            let disk = xemu_hdd(&program).ok_or("xemu's hard disk image isn't set in its settings")?;
+            std::fs::copy(&kept, &disk).map_err(|_| "Couldn't put the Xbox hard disk back. Is xemu still open?")?;
         }
     }
     Ok(())
@@ -489,7 +573,15 @@ pub async fn create(app: AppHandle, request: Request) -> Result<Point, String> {
     let (dir, mut point) = new_point(&root, &kind, &version).map_err(|_| "Couldn't make the restore point".to_owned())?;
     if request.settings {
         let settings = app.state::<crate::store::AppState>().user.lock().unwrap().settings.clone();
-        if let Ok(value) = serde_json::to_value(&settings) { point.settings = write_json(&dir.join(SETTINGS), &portable(&value)); }
+        if let Ok(value) = serde_json::to_value(&settings) {
+            // Core 2.4.0: settings that look reset never go into a point (they'd push good points out).
+            let data = app.state::<crate::store::AppState>().dir().to_path_buf();
+            if super::settings_recovery::held() || looks_reset_next_to_kept(&data, &value) {
+                crate::log::warn(&format!("[core] backup: {kind} point made without settings: they look reset next to the last good copy"));
+            } else {
+                point.settings = write_json(&dir.join(SETTINGS), &portable(&value));
+            }
+        }
     }
     if request.saves {
         let saves = dir.join("saves");
@@ -550,6 +642,7 @@ pub async fn restore_settings(app: AppHandle, folder: String, id: String) -> Res
         return Err("Couldn't save the settings".into());
     }
     crate::log::info(&format!("[core] backup: settings restored from {id}"));
+    super::pad_pictures::restore_from(&dir); // Core 3.0.0: and his controller pictures, when this PC has none
     Ok(())
 }
 
@@ -599,6 +692,42 @@ mod tests {
     }
 
     #[test]
+    fn switch_3ds_xbox_and_xbox_360_saves_are_copied_without_installed_games() {
+        // Every emulator the plan names has somewhere to look.
+        for preset in ["eden", "azahar", "xenia"] { assert!(!emulator_folders(preset).0.is_empty(), "{preset}"); }
+        assert!(!appdata_folders("eden").is_empty() && !appdata_folders("azahar").is_empty());
+        // 3DS: a title's save data goes in, its installed content stays out.
+        assert!(keeps("azahar", Path::new(r"id0/id1/title/00040000/00055d00/data")));
+        assert!(!keeps("azahar", Path::new(r"id0/id1/title/00040000/00055d00/content")));
+        assert!(keeps("azahar", Path::new(r"id0/id1/extdata/00000000/00055d00")));
+        // Xbox 360: saved games and the profile, not installed games, updates or DLC.
+        assert!(keeps("xenia", Path::new("E03000001234ABCD/4D5307E6/00000001")));
+        assert!(keeps("xenia", Path::new("E03000001234ABCD/FFFE07D1/00010000")));
+        assert!(!keeps("xenia", Path::new("0000000000000000/4D5307E6/000B0000")));
+        assert!(!keeps("xenia", Path::new("0000000000000000/4D5307E6/00000002")));
+        assert!(keeps("xenia", Path::new("E03000001234ABCD/4D5307E6")));
+
+        let root = std::env::temp_dir().join(format!("core-backup-{}", std::process::id()));
+        let from = root.join("from");
+        std::fs::create_dir_all(from.join("id0/title/00040000/1/data")).unwrap();
+        std::fs::create_dir_all(from.join("id0/title/00040000/1/content")).unwrap();
+        std::fs::write(from.join("id0/title/00040000/1/data/save.bin"), b"save").unwrap();
+        std::fs::write(from.join("id0/title/00040000/1/content/game.app"), b"game").unwrap();
+        let mut budget = u64::MAX;
+        copy_tree_where(&from, &root.join("to"), &mut budget, Path::new(""), &|relative: &Path| keeps("azahar", relative)).unwrap();
+        assert!(root.join("to/id0/title/00040000/1/data/save.bin").is_file());
+        assert!(!root.join("to/id0/title/00040000/1/content").exists());
+
+        // The original Xbox: the hard disk image named in a portable xemu.toml.
+        let xemu = root.join("xemu");
+        std::fs::create_dir_all(&xemu).unwrap();
+        std::fs::write(xemu.join("xemu.toml"), "[sys.files]\nhdd_path = 'xbox_hdd.qcow2'\n").unwrap();
+        std::fs::write(xemu.join("xbox_hdd.qcow2"), b"disk").unwrap();
+        assert_eq!(xemu_hdd(&xemu.join("xemu.exe")), Some(xemu.join("xbox_hdd.qcow2")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn folders_are_full_paths_only() {
         assert!(valid_folder(r"\\serverv3\backups").is_some());
         assert!(valid_folder(r"D:\Backups").is_some());
@@ -606,17 +735,4 @@ mod tests {
         assert!(valid_folder(r"D:\a\..\b").is_none());
         assert!(valid_folder("").is_none());
     }
-}
-
-/// Core 2.0.0: the kept copy has no keys (portable); keep the key fields the current file still has.
-fn keep_secrets(mut kept: Value, current: &Value) -> Value {
-    if let (Some(kept), Some(current)) = (kept.as_object_mut(), current.as_object()) {
-        for (name, value) in current {
-            let lower = name.to_ascii_lowercase();
-            if (lower.contains("key") || lower.contains("token") || lower.contains("password")) && !kept.contains_key(name) {
-                kept.insert(name.clone(), value.clone());
-            }
-        }
-    }
-    kept
 }

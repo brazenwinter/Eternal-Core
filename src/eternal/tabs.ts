@@ -4,12 +4,15 @@
 
 /** The ids of Core's own tabs. They join Aster's BuiltinTab type (src/types.ts), so hiding, reordering and
  *  icons in Settings work for them like for Aster's own. */
-export type EternalTab = "club";
+export type EternalTab = "club" | "store";
 
 /** Each Core tab and the Aster tab it follows in the default order. */
 export const ETERNAL_TABS: { id: EternalTab; label: string; icon: string; after: string }[] = [
   // The Retro Games Club, right after Emulation (Vonn, 19 Dec). Icon: Aster's trophy cup.
   { id: "club", label: "Club", icon: "trophy", after: "emulation" },
+  // Core 2.5.0 (the 2.4.0 tour): the one Store, in place of Steam Store, Xbox Store and Game Pass (storefront/StoreTab.tsx).
+  // Icon: the Store's bag (storefront/icon.tsx draws "core-store").
+  { id: "store", label: "Store", icon: "core-store", after: "steam" },
 ];
 
 /** Adds Core's tabs to Aster's list of built-in tabs (in place), each after the tab it follows. */
@@ -38,7 +41,7 @@ export function placeNewEternalTabs<T extends { id: string }>(tabs: T[], order: 
 
 /** Orbit's zones, in order: thin hairlines split them; empty zones leave no hairline. */
 export type OrbitZone = "gaming" | "media" | "system";
-const MEDIA = new Set(["apps", "discord", "xboxstore", "gamepass", "steam", "music", "spotify", "youtubeMusic", "streaming", "news"]);
+const MEDIA = new Set(["apps", "discord", "xboxstore", "gamepass", "steam", "store", "music", "spotify", "youtubeMusic", "streaming", "news"]);
 
 /** The zone a destination sits in: Settings is System, the apps, chat, stores, music and cinema are Media & Social,
  *  everything else (Home, Jarvis, Library, Emulation, the Club, your own collections) is Gaming. */
@@ -55,4 +58,24 @@ export function zoneTabs<T extends { id: string }>(tabs: T[], asterMode?: boolea
   return tabs.map((tab, index) => ({ tab, index }))
     .sort((a, b) => ZONE_ORDER[orbitZone(a.tab.id)] - ZONE_ORDER[orbitZone(b.tab.id)] || a.index - b.index)
     .map(({ tab }) => tab);
+}
+
+// ---- The one Store (2.5.0) -------------------------------------------------------------------------------------------------
+
+/** The tabs the one Store replaces. Aster mode keeps them and leaves the Store out. */
+export const STORE_REPLACES = ["steam", "xboxstore", "gamepass"] as const;
+
+/** Core 2.5.0: in Core's look, the Store tab stands in for Steam Store, Xbox Store and Game Pass (Orbit, the top bar,
+ *  Settings' tab list); in Aster mode Aster's three tabs come back and the Store goes. */
+export function coreStoreTabs<T extends { id: string }>(tabs: T[], asterMode?: boolean): T[] {
+  const gone = new Set<string>(asterMode ? ["store"] : STORE_REPLACES);
+  return tabs.filter((tab) => !gone.has(tab.id));
+}
+
+/** A view the Store replaced (a saved view, a link from elsewhere): where it goes now, with the store to show. */
+export function storeViewFor(view: string, asterMode?: boolean): { view: "store"; store: "steam" | "xbox" } | null {
+  if (asterMode) return null;
+  if (view === "steam") return { view: "store", store: "steam" };
+  if (view === "xboxstore" || view === "gamepass") return { view: "store", store: "xbox" };
+  return null;
 }

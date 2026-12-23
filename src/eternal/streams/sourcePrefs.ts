@@ -9,6 +9,8 @@ import { stremioAddons } from "../../asterApi";
 import { useStore } from "../../store";
 import { getManifest, type Manifest } from "../../stremio";
 import { eternalSettings } from "../settings";
+import { useShowPrefs } from "./showPrefs";
+import { orderWithShow } from "./showRules";
 
 /** FlixStreams came in for Live TV (IPTV); for films and shows it goes last unless the owner moves it. */
 export const isIptvFirstAddon = (name: string | undefined) => !!name && /\bflix\s*streams?\b/i.test(name);
@@ -30,10 +32,12 @@ export function preferredSourceOrder(): string[] {
   return eternalSettings().streamSourceOrder;
 }
 
-/** The saved order, for components (re-renders when Settings changes it). */
-export function useSourceRanker() {
+/** The saved order, for components (re-renders when Settings changes it). 2.4.0: `show`, a show's own preferred add-on
+ *  (X's Options on the show, showPrefs.ts) goes first. */
+export function useSourceRanker(show?: string) {
   const order = useStore((s) => (s.settings?.aster?.eternal as { streamSourceOrder?: string[] } | undefined)?.streamSourceOrder) ?? EMPTY;
-  return useMemo(() => sourceRanker(order), [order]);
+  const own = useShowPrefs(show)?.source;
+  return useMemo(() => sourceRanker(orderWithShow(order, own)), [order, own]);
 }
 const EMPTY: string[] = [];
 

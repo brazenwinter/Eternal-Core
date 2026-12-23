@@ -16,6 +16,7 @@ import { PIP_STATE_EVENT, sendPipCommand, type PipState } from "../media/pip";
 import { suspendedGames } from "../resume/api";
 import { eternalSettings, setEternal, type EternalSettings } from "../settings";
 import { haConfigured } from "../system/homeAssistant";
+import { keepTalk } from "./talk";
 import { askWithFallback, assistantChoices, contextLine, HOME_WAIT_MS, isBuiltInAgent, pickJarvis, securityAsk, securityLine, type Answer, type HaAssistants, type HomeReply } from "./homeRules";
 
 const log = (message: string, level: "info" | "warn" = "info") => { try { api.log(level, `[core:jarvis] ${message}`); } catch { /* no log outside the app */ } };
@@ -163,7 +164,10 @@ export async function askJarvis(words: string, local: () => string): Promise<Ans
 
 /** Keeps the last exchange for the Jarvis widget (called by the hold-Y panel once the answer shows). */
 export function rememberExchange(asked: string, answer: Answer) {
-  useJarvisLast.setState({ last: { asked, answer: answer.text, from: answer.from, why: answer.why, at: Date.now() } });
+  const at = Date.now();
+  useJarvisLast.setState({ last: { asked, answer: answer.text, from: answer.from, why: answer.why, at } });
+  // Core 2.5.0: the hub's Talk keeps it too, in memory for this run only and never logged (talk.ts).
+  keepTalk({ asked, answer: answer.text, from: answer.from, at });
 }
 
 /** Whether a hold of Y goes to Jarvis at home (to show "One moment" while he thinks). */

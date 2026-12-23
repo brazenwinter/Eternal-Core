@@ -8,6 +8,7 @@ import { useHints } from "../../components/Hints";
 import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { forge, sizeText, type GameRef, type Phone } from "./api";
+import { SEC } from "../look/motion";
 
 const PRIORITY = Layer.modal + 3;
 
@@ -45,7 +46,7 @@ export function PhoneCode({ kind, game, onClose }: { kind: "mod" | "key"; game?:
     : status?.state === "error" ? (status.error ?? t("That didn't work."))
     : kind === "key" ? t("Scan with your phone, then paste your Nexus Mods API key there. Nothing to type on the TV.")
     : t("Scan with your phone, then pick the mod's file (zip, 7z or a ROM patch). Patreon, Discord, anywhere.");
-  return <motion.div className="core-forge-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
+  return <motion.div className="core-forge-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base }}>
     <section className="core-forge-dialog core-forge-phone" aria-label={kind === "key" ? t("Your Nexus Mods key") : t("A mod from your phone")}>
       <h2>{kind === "key" ? t("Your Nexus Mods key") : t("A mod from your phone")}</h2>
       <div className="core-forge-qr">{image ? <img src={image} alt="" /> : <span>{error ? "" : t("Opening…")}</span>}</div>

@@ -128,5 +128,7 @@ export function coreLibraryCollections<T extends CoreCollection>(list: T[], stor
 export function coreEmptyLine(id: string): string | undefined {
   if (id === VR_TAB) return "No VR games yet. Games that play in a headset gather here.";
   if (id === COMPLETE_TAB) return "Nothing complete yet. Finish one, or mark it complete on its page.";
+  // 3.0.0 (2.5.0 tour P1, Emulation left blank): an empty Installed tab says how games get here, not just "Nothing here".
+  if (id === "emulation:installed") return "No games on this PC yet. Pick one in All games to download it from RomM, or add your ROM folders in Settings › Emulation.";
   return undefined;
 }

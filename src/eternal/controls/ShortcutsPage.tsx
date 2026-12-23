@@ -1,48 +1,81 @@
-// Core 2.3.0: Settings › Controllers › Shortcuts (controls.md §3c, the Shortcuts panel on board T22ControlMap). View is only
-// the shortcut key: one row per shortcut, "[View + X]  Switch to your last game  In games: Off". A on a row: press the new
-// buttons (a five-second window, the buttons show as they're pressed, B cancels). X on a row: its options (Change the
-// buttons, In games on or off, Remove). Start: the page's menu (Add a shortcut, Back to Core's defaults). What a shortcut
-// can do is a fixed list (map.ts SHORTCUT_ACTIONS). A combination already in use asks before it replaces the other one;
-// single buttons, Home and the small pads' stand-ins can't be picked, and the page says why.
+// Core 3.0.0: Settings › Controllers › Shortcuts (board ScPage, his map signed off 22 Dec 2026 9:29 PM ET: "approved").
+// "Hold Home for a shortcut. What you press with it says which kind you want: buttons for Core, the sticks for the game."
+// Select is Jarvis. Three tabs, L1/R1 between them:
+//   Core    Home + a button. Each row says what it does and where it works ("Everywhere", or "Not in games"). A on a row
+//           picks its button (only Core's own buttons, so the kinds can't mix); X its options (Change, In games on or off,
+//           Remove); Start the page's menu (Add a shortcut, Back to Core's defaults). Home + L2/R2 (the volume), Select
+//           (Jarvis) and Home's own presses are shown, fixed.
+//   Games   Home + right stick for emulators, Home + left stick for PC games (fixed; boards ScStick and ScLeft).
+//   Check   Press any shortcut and see who heard it (ScInGame): Core once, or Steam too while its switch is on. Steam's and
+//           Game Bar's own Home buttons, which Core keeps off, and the clash check (map.ts shortcutClashes).
+// The house (Home + D-pad) waits for his lights and mouse mode (Home + R3) for Aster 1.1: neither shows yet.
 import { AnimatePresence } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
-import { PopupCard, SettingsPopup } from "../../components/SettingsPopup";
-import { useHints } from "../../components/Hints";
+import { SettingsPopup } from "../../components/SettingsPopup";
 import type { PanelRow } from "../../components/PanelList";
+import { isTauri } from "../../api";
 import { t } from "../../i18n";
-import { Layer, useInput } from "../../input";
+import { Layer } from "../../input";
 import { sound } from "../../sound";
+import { core } from "../coreApi";
 import { useEternal } from "../settings";
-import { COMBO_PROBLEM_WORDS, comboProblem, comboWords, defaultShortcuts, parseCombo, SHORTCUT_ACTIONS, type ChordButton, type ShortcutId } from "./map";
+import { BUTTON_WORDS, comboProblem, comboSlot, CORE_KIND_BUTTONS, defaultShortcuts, HOME_PRESSES, parseCombo, SHORTCUT_ACTIONS,
+  shortcutClashes, STICK_SHORTCUTS, type ChordButton, type ShortcutId } from "./map";
 import { OptionsSheet, type SheetRow } from "./OptionsSheet";
-import { saveShortcutTable, shortcutTable, useShortcutRecorder, type ShortcutTable } from "./shortcuts";
+import { useMeanings } from "./useMeanings";
+import { saveShortcutTable, shortcutTable, useShortcutCheck, type ShortcutTable } from "./shortcuts";
 import "./shortcuts-page.css";
 
-const RECORD_MS = 5000;
+type Tab = "core" | "games" | "check";
+const TABS: readonly { id: Tab; label: string }[] = [{ id: "core", label: "Core" }, { id: "games", label: "Games" }, { id: "check", label: "Check" }];
 const labelOf = (id: ShortcutId) => t(SHORTCUT_ACTIONS.find((action) => action.id === id)?.label ?? id);
+const ARROWS = { up: "↑", down: "↓", left: "←", right: "→" } as const;
 
-/** The buttons as small key caps, View first: [View] + [X]. */
-function Keys({ combo, held }: { combo?: string; held?: readonly ChordButton[] }) {
-  const chord = combo ? parseCombo(combo) : held ? { buttons: held, gesture: "tap" as const } : undefined;
-  if (!chord?.buttons.length) return <span className="core-sc-keys is-empty">{t("Waiting…")}</span>;
+/** What Rust says about Steam's and Game Bar's own Home buttons (home_keys.rs Status). */
+export type HomeKeys = { active: boolean; steamInstalled: boolean; steamRunning: boolean; steamChordsOff: boolean | null;
+  steamGuideFocusOff: boolean | null; gameBarOff: boolean | null; paused: boolean; waitingForSteam: boolean };
+
+/** The buttons as key caps: [Home] + [A], "Hold" before a held one. */
+function Keys({ buttons, held }: { buttons: readonly string[]; held?: boolean }) {
   return <span className="core-sc-keys">
-    {chord.buttons.map((button, n) => <span key={button} className="core-sc-key-wrap">{n > 0 && <span className="core-sc-plus">+</span>}
-      <span className="core-sc-key">{comboWords(button)}</span></span>)}
-    {chord.gesture !== "tap" && <span className="core-sc-held">{chord.gesture === "confirm" ? t("hold 1 s") : t("hold")}</span>}
+    {held && <span className="core-sc-held">{t("Hold")}</span>}
+    {buttons.map((button, n) => <span key={`${button}${n}`} className="core-sc-key-wrap">{n > 0 && <span className="core-sc-plus">+</span>}
+      <span className={`core-sc-key${button === "Home" ? " is-home" : ""}`}>{button}</span></span>)}
   </span>;
 }
+const word = (button: ChordButton) => BUTTON_WORDS[button] ?? button.toUpperCase();
+function ComboKeys({ combo }: { combo: string }) {
+  const chord = parseCombo(combo);
+  if (!chord) return <Keys buttons={[combo]} />;
+  return <Keys buttons={chord.buttons.map(word)} held={chord.gesture !== "tap"} />;
+}
 
-type Recording = { action: ShortcutId; replacing?: string; inGames: boolean };
+type Picking = { action: ShortcutId; replacing?: string; inGames: boolean; gesture?: "hold" | "confirm" };
 
 export function ShortcutsPage({ onClose }: { onClose: () => void }) {
   useEternal("shortcuts"); // redraws when the table changes
   const table = shortcutTable();
+  const [tab, setTab] = useState<Tab>("core");
   const [focus, setFocus] = useState<string>();
-  const [sheet, setSheet] = useState<"row" | "menu" | null>(null);
-  const [recording, setRecording] = useState<Recording | null>(null);
-  const [clash, setClash] = useState<{ combo: string; with: ShortcutId; recording: Recording } | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<"row" | "menu" | "pick" | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
+  const [clash, setClash] = useState<{ combo: string; with: ShortcutId; action: ShortcutId; inGames: boolean; replacing?: string } | null>(null);
+  const [keys, setKeys] = useState<HomeKeys | null>(null);
+  const heard = useShortcutCheck((state) => state.log);
+
+  // The Check tab listens while the page is open; Rust's Home status comes with it.
+  useEffect(() => {
+    useShortcutCheck.setState({ listening: true, log: [] });
+    let stop: (() => void) | undefined;
+    let gone = false;
+    if (isTauri) {
+      void core<HomeKeys>("home_keys_status").then((value) => { if (!gone) setKeys(value); }).catch(() => setKeys(null));
+      void import("@tauri-apps/api/event").then(({ listen }) => listen<HomeKeys>("core-home-keys", ({ payload }) => setKeys(payload)))
+        .then((off) => { if (gone) off(); else stop = off; });
+    }
+    return () => { gone = true; useShortcutCheck.setState({ listening: false }); stop?.(); };
+  }, []);
 
   const entries = Object.entries(table).sort(([, a], [, b]) =>
     SHORTCUT_ACTIONS.findIndex((x) => x.id === a.action) - SHORTCUT_ACTIONS.findIndex((x) => x.id === b.action));
@@ -50,125 +83,132 @@ export function ShortcutsPage({ onClose }: { onClose: () => void }) {
   const focused = focus?.startsWith("sc:") ? focus.slice(3) : undefined;
   const focusedEntry = focused ? table[focused] : undefined;
 
-  const place = (combo: string, rec: Recording, replace: boolean) => {
+  /** Puts `action` on `combo` (a 0.6 s and a 1 s hold of the same buttons share a place, map.ts comboSlot). */
+  const place = (combo: string, action: ShortcutId, inGames: boolean, replacing: string | undefined, replace: boolean) => {
+    if (comboProblem(combo)) { sound.edge(); return; }
     const next: ShortcutTable = { ...table };
-    if (rec.replacing && rec.replacing !== combo) delete next[rec.replacing];
-    const taken = next[combo];
-    if (taken && taken.action !== rec.action && !replace) { setClash({ combo, with: taken.action, recording: rec }); return; }
-    next[combo] = { action: rec.action, inGames: rec.inGames };
+    if (replacing && replacing !== combo) delete next[replacing];
+    const takenAt = Object.keys(next).find((key) => comboSlot(key) === comboSlot(combo));
+    const taken = takenAt ? next[takenAt] : undefined;
+    if (taken && taken.action !== action && !replace) { setClash({ combo, with: taken.action, action, inGames, replacing }); return; }
+    if (takenAt) delete next[takenAt];
+    next[combo] = { action, inGames };
     sound.success();
     save(next);
   };
+  const pick = (next: Picking) => { setPicking(next); setSheet("pick"); };
 
-  const start = (rec: Recording) => {
-    setProblem(null);
-    setRecording(rec);
-    useShortcutRecorder.setState({ listening: true, held: [], result: null });
-  };
-  const stop = () => { useShortcutRecorder.setState({ listening: false, held: [], result: null }); setRecording(null); };
-  useEffect(() => () => { useShortcutRecorder.setState({ listening: false, held: [], result: null }); }, []);
-
-  const rows: PanelRow[] = [
-    { id: "about", label: t("View is only the shortcut key"), readOnly: true,
-      detail: t("Hold View and press another button. Alone it does nothing, so it never fires by accident.") },
+  const where = (inGames: boolean) => inGames ? t("Everywhere") : t("Not in games");
+  const coreRows: PanelRow[] = [
     ...entries.map(([combo, entry], n): PanelRow => ({
-      id: `sc:${combo}`, sectionTitle: n === 0 ? t("Your shortcuts") : undefined,
-      leading: <Keys combo={combo} />, label: labelOf(entry.action),
-      detail: entry.action === "pip" ? t("In games: always") : entry.inGames ? t("In games: On · the game also sees these buttons") : t("In games: Off"),
-      run: () => start({ action: entry.action, replacing: combo, inGames: entry.inGames }),
+      id: `sc:${combo}`, sectionTitle: n === 0 ? t("Home + a button") : undefined,
+      leading: <ComboKeys combo={combo} />, label: labelOf(entry.action), detail: where(entry.inGames),
+      run: () => pick({ action: entry.action, replacing: combo, inGames: entry.inGames,
+        gesture: combo.endsWith("@hold") ? "hold" : combo.endsWith("@confirm") ? "confirm" : undefined }),
     })),
-    { id: "add", label: t("Add a shortcut"), sectionTitle: entries.length ? undefined : t("Your shortcuts"),
-      detail: t("Pick what it does, then press the buttons"),
+    { id: "fixed:volume", leading: <Keys buttons={["Home", "L2", "R2"]} />, label: t("Quieter or louder"), detail: t("Hold to keep going · Everywhere"), readOnly: true },
+    { id: "fixed:jarvis", sectionTitle: t("Jarvis"), leading: <Keys buttons={["Select"]} held />, label: t("Talk to Jarvis"),
+      detail: t("Hold it while you speak · Everywhere. A tap on Core's screens opens his page."), readOnly: true },
+    ...HOME_PRESSES.map((press, n): PanelRow => ({ id: `fixed:home:${n}`, sectionTitle: n === 0 ? t("Home on its own") : undefined,
+      leading: <Keys buttons={["Home"]} held={press.press.startsWith("Hold")} />, label: t(press.does), detail: t(press.press), readOnly: true })),
+    { id: "add", label: t("Add a shortcut"), sectionTitle: t("More"), detail: t("Pick what it does, then its button"),
       choice: { value: "", options: SHORTCUT_ACTIONS.map((action) => ({ id: action.id, label: t(action.label) })),
-        onSelect: (id) => start({ action: id as ShortcutId, inGames: false }), display: "" } },
-    { id: "spares", label: t("Back buttons"), readOnly: true,
-      detail: t("A Steam Controller's L4, L5, R4 and R5 and an 8BitDo's back buttons can be a shortcut on their own.") },
-    { id: "defaults", label: t("Back to Core's defaults"), detail: t("The seven shortcuts Core started with"),
+        onSelect: (id) => pick({ action: id as ShortcutId, inGames: SHORTCUT_ACTIONS.find((action) => action.id === id)?.inGames ?? true }), display: "" } },
+    { id: "defaults", label: t("Back to Core's defaults"), detail: t("The {n} shortcuts Core starts with", { n: Object.keys(defaultShortcuts()).length }),
       run: () => { sound.success(); save(null); } },
   ];
 
+  const gameRows: PanelRow[] = STICK_SHORTCUTS.map((item, n): PanelRow => ({
+    id: `stick:${item.id}`,
+    sectionTitle: n === 0 ? t("Emulators: right stick") : n === 4 ? t("PC games: left stick") : undefined,
+    leading: <Keys buttons={["Home", `${item.stick === "right" ? "R" : "L"} ${ARROWS[item.direction]}`]} />,
+    label: t(item.label),
+    detail: item.stick === "right" ? t("In emulators. The left stick there runs nothing.") : t("In PC games. The right stick there runs nothing."),
+    readOnly: true,
+  }));
+
+  const steamLine = !keys?.steamInstalled ? t("Steam isn't installed")
+    : keys.steamChordsOff ? t("Off: Steam's own Home buttons stay out of it")
+    : keys.steamRunning ? t("Still on. Home + a button waits, because Home + B held would close your game in Steam.")
+    : t("Still on. Core switches it off before Steam starts.");
+  const clashes = shortcutClashes(table, keys?.steamChordsOff === false);
+  const restartSteam = () => { sound.select(); void core<HomeKeys>("home_keys_restart_steam").then(setKeys).catch(() => sound.edge()); };
+  const checkRows: PanelRow[] = [
+    { id: "check:press", sectionTitle: t("Press any shortcut"), label: heard.length ? t("Core heard it once") : t("Waiting for a press"),
+      detail: heard.length ? t("Each one shows here with who heard it") : t("Hold Home and press a button, or a stick in a game"), readOnly: true },
+    ...heard.map((entry, n): PanelRow => ({ id: `check:heard:${entry.at}:${n}`, label: entry.what, readOnly: true,
+      detail: entry.also ?? (entry.where === "game" ? t("Over the game. Nothing else heard it.") : t("Nothing else heard it.")),
+      value: entry.also ? t("Shared") : t("Good") })),
+    keys?.waitingForSteam
+      ? { id: "check:steam", sectionTitle: t("Keeping everyone else off Home"), label: t("Steam's Home chords"), detail: steamLine,
+        value: t("Restart Steam quietly"), run: restartSteam }
+      : { id: "check:steam", sectionTitle: t("Keeping everyone else off Home"), label: t("Steam's Home chords"), detail: steamLine, readOnly: true },
+    { id: "check:guide", label: t("Guide button focuses Steam"), readOnly: true,
+      detail: keys?.steamGuideFocusOff ? t("Off: Home never brings Steam forward") : keys?.steamInstalled ? t("Still on, switched off with the chords") : t("Steam isn't installed") },
+    { id: "check:gamebar", label: t("Game Bar's Home button"), readOnly: true,
+      detail: keys?.gameBarOff == null ? t("Not on this PC") : keys.gameBarOff ? t("Off") : t("Still on. Core switches it off in Gaming Mode.") },
+    { id: "check:clashes", sectionTitle: t("Clash check"), label: clashes.length ? t("{n} clash(es)", { n: clashes.length }) : t("No clashes"),
+      detail: clashes.length ? clashes.slice(0, 3).join(" · ") : t("Every shortcut runs exactly once"), readOnly: true },
+  ];
+
+  const rows = tab === "core" ? coreRows : tab === "games" ? gameRows : checkRows;
+
+  // Picking a button: Home + one of Core's own buttons (what's on it now said beside it); a tap or a hold.
+  const pickRows: SheetRow[] = picking ? [
+    ...CORE_KIND_BUTTONS.map((button): SheetRow => {
+      const combo = `home+${button}${picking.gesture ? `@${picking.gesture}` : ""}`;
+      const taken = Object.entries(table).find(([key]) => comboSlot(key) === comboSlot(combo) && key !== picking.replacing)?.[1];
+      return { id: `pick:${button}`, label: `${t("Home")} + ${word(button)}`, detail: taken ? t("Now: {what}", { what: labelOf(taken.action) }) : t("Free"),
+        run: () => { const chosen = picking; setSheet(null); setPicking(null); place(combo, chosen.action, chosen.inGames, chosen.replacing, false); } };
+    }),
+    { id: "pick:gesture", label: picking.gesture ? t("Make it a tap") : t("Make it a hold"),
+      detail: picking.gesture ? t("A press of the two") : t("Held for a moment, beside the tap on the same button"),
+      run: () => setPicking({ ...picking, gesture: picking.gesture ? undefined : "hold" }) },
+  ] : [];
+
   const rowSheet: SheetRow[] = focused && focusedEntry ? [
-    { id: "change", label: t("Change the buttons"), detail: comboWords(focused), run: () => start({ action: focusedEntry.action, replacing: focused, inGames: focusedEntry.inGames }) },
-    ...(focusedEntry.action === "pip" ? [] : [{ id: "games", label: focusedEntry.inGames ? t("Turn off in games") : t("Turn on in games"),
-      detail: focusedEntry.inGames ? t("Games get these buttons to themselves") : t("The game also sees these buttons"),
+    { id: "change", label: t("Change the button"), detail: labelOf(focusedEntry.action),
+      run: () => pick({ action: focusedEntry.action, replacing: focused, inGames: focusedEntry.inGames }) },
+    ...(focusedEntry.action === "pip" ? [] : [{ id: "games", label: focusedEntry.inGames ? t("Not in games") : t("In games too"),
+      detail: focusedEntry.inGames ? t("Games keep these buttons to themselves") : t("Works over games as well"),
       run: () => save({ ...table, [focused]: { ...focusedEntry, inGames: !focusedEntry.inGames } }) }]),
     { id: "remove", label: t("Remove"), detail: labelOf(focusedEntry.action), danger: true,
       run: () => { const next = { ...table }; delete next[focused]; save(next); } },
   ] : [];
   const menuSheet: SheetRow[] = [
-    { id: "add", label: t("Add a shortcut"), detail: t("Picture in picture, Jarvis, a screenshot and more"),
-      run: () => setFocus("add") },
+    { id: "add", label: t("Add a shortcut"), detail: t("Picture in picture, Jarvis, a screenshot and more"), run: () => { setTab("core"); setFocus("add"); } },
     { id: "defaults", label: t("Back to Core's defaults"), detail: t("{n} shortcuts", { n: Object.keys(defaultShortcuts()).length }), run: () => save(null) },
   ];
 
-  const busy = !!recording || !!clash || !!sheet;
-  // X: the focused shortcut's options; Start: the page's menu.
-  useInput((action, repeat) => {
-    if (repeat) return action === "x" || action === "menu" ? "silent" : false;
-    if (action === "x") { if (rowSheet.length) { sound.open(); setSheet("row"); } else sound.edge(); return "silent"; }
-    if (action === "menu") { sound.open(); setSheet("menu"); return "silent"; }
-    return false;
+  const busy = !!clash || !!sheet;
+  // L1/R1 between the tabs; X the focused shortcut's options; Start the page's menu (the controls map's meanings).
+  useMeanings("screen", {
+    tabs: (side) => {
+      const at = TABS.findIndex((entry) => entry.id === tab);
+      const next = TABS[Math.min(TABS.length - 1, Math.max(0, at + (side > 0 ? 1 : -1)))];
+      if (next.id === tab) { sound.edge(); return "silent"; }
+      sound.move(); setTab(next.id); return "silent";
+    },
+    options: () => { if (rowSheet.length && tab === "core") { sound.open(); setSheet("row"); } else sound.edge(); return "silent"; },
+    more: () => { sound.open(); setSheet("menu"); return "silent"; },
   }, Layer.modal + 1, !busy);
 
+  const heading = <span className="core-sc-heading">{t("Shortcuts")}
+    <span className="core-sc-tabs" role="tablist">{TABS.map((entry) => <span key={entry.id} role="tab" aria-selected={entry.id === tab}
+      className={`core-sc-tab${entry.id === tab ? " is-active" : ""}`}>{t(entry.label)}</span>)}</span></span>;
+
   return <>
-    <SettingsPopup label={t("Shortcuts")} heading={t("Shortcuts")} intro={t("View plus a button")} rows={rows} onClose={onClose}
-      className="core-shortcuts-page" active={!busy} onFocusRow={setFocus}
-      extraHints={[["x", "Options"], ["menu", "Menu"]]} />
+    <SettingsPopup label={t("Shortcuts")} heading={heading} intro={t("Hold Home. Your other thumb picks the kind: buttons for Core, the sticks for the game. Select is Jarvis.")}
+      rows={rows} onClose={onClose} listKey={tab} className="core-shortcuts-page" active={!busy} onFocusRow={setFocus}
+      extraHints={[[["lb", "rb"], "Tabs"], ["x", "Options"], ["menu", "Menu"]]} />
     <OptionsSheet open={sheet === "row"} title="Options" subject={focusedEntry ? labelOf(focusedEntry.action) : undefined} rows={rowSheet}
       priority={Layer.modal + 3} onClose={() => setSheet(null)} />
     <OptionsSheet open={sheet === "menu"} title="Shortcuts" rows={menuSheet} priority={Layer.modal + 3} onClose={() => setSheet(null)} />
-    <AnimatePresence>{recording && <Recorder key="record" recording={recording} problem={problem} onProblem={setProblem}
-      onDone={(combo) => { const rec = recording; stop(); place(combo, rec, false); }} onCancel={stop} />}</AnimatePresence>
+    <OptionsSheet open={sheet === "pick"} title="Pick its button" subject={picking ? labelOf(picking.action) : undefined} rows={pickRows}
+      priority={Layer.modal + 3} onClose={() => { setSheet(null); setPicking(null); }} />
     <AnimatePresence>{clash && <ActionConfirmation key="clash" showCancel cancelLabel={t("Keep it")} priority={Layer.modal + 5}
-      title={t("Used by {what}", { what: labelOf(clash.with) })} description={t("Replace it with {what}?", { what: labelOf(clash.recording.action) })}
+      title={t("Used by {what}", { what: labelOf(clash.with) })} description={t("Replace it with {what}?", { what: labelOf(clash.action) })}
       confirmLabel={t("Replace")} close={() => setClash(null)}
-      confirm={() => { const c = clash; setClash(null); place(c.combo, c.recording, true); }} />}</AnimatePresence>
+      confirm={() => { const c = clash; setClash(null); place(c.combo, c.action, c.inGames, c.replacing, true); }} />}</AnimatePresence>
   </>;
-}
-
-/** "Press the buttons": five seconds; the buttons light up as they're pressed; B alone cancels. */
-function Recorder({ recording, problem, onProblem, onDone, onCancel }: { recording: Recording; problem: string | null;
-  onProblem: (words: string | null) => void; onDone: (combo: string) => void; onCancel: () => void }) {
-  const held = useShortcutRecorder((state) => state.held);
-  const result = useShortcutRecorder((state) => state.result);
-  const [left, setLeft] = useState(RECORD_MS);
-  const started = useRef(performance.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const remaining = RECORD_MS - (performance.now() - started.current);
-      if (remaining <= 0 && !useShortcutRecorder.getState().held.length) { window.clearInterval(timer); onCancel(); return; }
-      setLeft(Math.max(0, remaining));
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [onCancel]);
-  useEffect(() => {
-    if (!result) return;
-    const why = comboProblem(result.combo);
-    if (why) {
-      sound.edge();
-      onProblem(t(COMBO_PROBLEM_WORDS[why]));
-      started.current = performance.now();
-      useShortcutRecorder.setState({ listening: true, held: [], result: null });
-      return;
-    }
-    onDone(result.combo);
-  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A button pressed alone reaches here, not the recorder: B cancels; anything else is one button alone.
-  useInput((action, repeat) => {
-    if (repeat) return "silent";
-    if (action === "b") { onCancel(); return "silent"; }
-    if (action === "home") return false;
-    sound.edge();
-    onProblem(t(COMBO_PROBLEM_WORDS.single));
-    return "silent";
-  }, Layer.modal + 4);
-  useHints([["b", "Cancel"]], Layer.modal + 4);
-  return <PopupCard label={t("Press the buttons")} heading={t("Press the buttons")} intro={labelOf(recording.action)} onClose={onCancel}
-    className="core-shortcut-recorder">
-    <div className="core-sc-record">
-      <Keys held={held} />
-      <p className="core-sc-record-note">{problem ?? t("Hold View, then press a button. Hold them for a held shortcut.")}</p>
-      <span className="core-sc-record-time" aria-hidden="true"><b style={{ width: `${(left / RECORD_MS) * 100}%` }} /></span>
-    </div>
-  </PopupCard>;
 }

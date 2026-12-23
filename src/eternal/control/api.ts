@@ -1,5 +1,6 @@
 // Core Control's calls to Rust (src-tauri/src/eternal/control) and the shapes they answer with. Bindings are the
-// same short strings in both: `pad:a`, `pad:lt`, `stick:ls_up`, `key:<vk>`, `mouse:left|right|middle|x1|x2|wheel_up|wheel_down`, `none`.
+// same short strings in both: `pad:a`, `pad:lt`, `stick:ls_up`, `key:<vk>`, `mouse:left|right|middle|x1|x2|wheel_up|wheel_down`,
+// `core:panel|switcher|screenshot|record` (2.5.0), `none`.
 import { create } from "zustand";
 import { isTauri } from "../../api";
 import type { Game } from "../../types";
@@ -21,6 +22,8 @@ export type LivePad = { key: string; id: number; player: number; kind: Kind; nam
 export type ControlState = {
   driver: "vibeshine" | "vigem" | null; vibeshine: boolean; vigem: boolean; hidhide: boolean; steamXboxOff: boolean | null;
   showAll: boolean; game: string | null; gameName: string | null; hidden: boolean; notice: string | null; pads: LivePad[];
+  /** 2.5.0: HidHide refused, so the game sees the pad as it is; and the game is suspended (Quick Resume). */
+  hideFailed?: boolean; suspended?: boolean;
 };
 export type GameMode = { mode: Mode; chosen: Mode | null; reason: string | null };
 

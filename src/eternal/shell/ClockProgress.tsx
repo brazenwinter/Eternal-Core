@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { useCoreMarks } from "./marks";
 import { placeUnderClock, useDropState } from "./NoticeDrop";
 import { clockBar, type ClockBar } from "./clockProgressRules";
+import { fillStyle } from "../look/motion";
 
 const FADE_AFTER_MS = 2000;
 
@@ -39,7 +40,8 @@ export function CoreClockProgress() {
   const percent = Math.round(bar.fraction * 100);
   const name = bar.count > 1 ? t("{n} downloads", { n: bar.count }) : bar.title;
   return <span className="core-clock-progress" data-paused={bar.paused || undefined} data-ending={!live || undefined}
+    data-installing={live?.installing || undefined}
     data-label={activitiesOpen || undefined} role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-    <b style={{ width: `${bar.fraction * 100}%` }} />
+    <b style={fillStyle(bar.fraction)} />
   </span>;
 }

@@ -35,10 +35,9 @@ import { CORE_WIDGETS, widgetSpan } from "../eternal/controlCenter/ids"; // Core
 import { PinnedPerformance, usePerformanceHints } from "../eternal/controlCenter/performance"; // Core
 import { meaningOf } from "../eternal/controls/map"; // Core 2.3.0: the controls map
 
-import { LOSSLESS_ICON, useLosslessQuickItem } from "../eternal/lossless/lossless"; // Core: Lossless Scaling
 import { DESKTOP_ICON, useDesktopQuickItem } from "../eternal/desktop"; // Core 2.0.0: Show desktop / Minimize in the action row
 import { CORE_EMULATOR_ICONS, useCoreEmulatorMenuItems } from "../eternal/emulation/emulators"; // Core 1.4.0: emulator rows
-import { useCorePowerButton } from "../eternal/controlCenter/power"; // Core: press sleeps, hold powers off
+import { useCorePowerButton, useCoreRestartButton } from "../eternal/controlCenter/power"; // Core: press sleeps, hold powers off
 import { coreMarksOn } from "../eternal/shell/marks"; // Core
 import { CoreCardHeading } from "../eternal/controlCenter/heading"; // Core
 import { searchFromCenter, useWidgetReorderHold, widgetBusy, widgetInside } from "../eternal/controlCenter/controls"; // Core 2.0.0: hold A reorders, Y searches
@@ -46,6 +45,9 @@ import { ExtendedWidget, openWidgetFullPage, useWidgetStartHold } from "../etern
 import { beginWarpClose } from "../eternal/motion/warp"; // Core 2.1.0: Close game draws Warp's cover first
 import { turnWidgetPage, useWidgetHasPages } from "../eternal/controlCenter/pager"; // Core 2.0.0: the right stick turns one widget's pages
 import { coreActivityTitle } from "../eternal/controlCenter/titles"; // Core 2.1.0: Quick Resume / Now Playing
+import { takeWidgetFocus } from "../eternal/controlCenter/focusRequest"; // Core 2.5.0: open on the widget asked for
+import { SlotTitle, useSlotEntered } from "../eternal/controlCenter/slotTitle"; // Core 2.4.0: Quick Resume / Recently played follow the page; 2.5.0: A lifts its card
+import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.4.0: no hint line on the grid
 import { useCoreCloseGame } from "../eternal/controlCenter/closeGame"; // Core 2.1.0: Close game suspends when it can
 import { closeHints, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0: hold A on Close game closes fully
 
@@ -69,7 +71,6 @@ const ICONS: Record<string, React.ReactNode> = {
   quit: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />,
   volume: <><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" /><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" /></>,
   muted: <><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" /><path d="m16 9.5 5 5M21 9.5l-5 5" /></>,
-  "core-lossless": LOSSLESS_ICON, // Core: Lossless Scaling
   "core-desktop": DESKTOP_ICON, // Core 2.0.0: Show desktop / Minimize (src/eternal/desktop.tsx)
   ...CORE_EMULATOR_ICONS, // Core 1.4.0: Save state, Load state… (src/eternal/emulation/emulators.tsx)
   brightness: <><circle cx="12" cy="12" r="3.6" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" /></>,
@@ -250,6 +251,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const shownSession = useMemo(() => chooseActiveSession(running, sessionGames), [running, sessionGames]);
   // Core: tools (Lossless Scaling, Steam, launchers) are never what Resume or Close act on (src/eternal/utilities.ts).
   const closable = useMemo(() => running.filter((entry) => !isToolId(entry.id, sessionGames)), [running, sessionGames]);
+  const coreGrid = useCoreMarks(); // Core 2.4.0: the grid's hint line goes (his 2.3.0 tour), Aster mode keeps it
   const activityTitle = coreActivityTitle(!!shownSession, shownSession?.running.detected ? WIDGET_TITLES.activity : "Your game sessions"); // Core 2.1.0
   const selected = useStore((s) => s.detailsId ?? (s.view === "settings" ? null : s.selectedId));
   const install = useStore((s) => Object.values(s.installs)[0]);
@@ -312,6 +314,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   // Core (Vonn, 19 Dec): a widget's own buttons take focus only once A enters it; until then the D-pad
   // moves card to card. B leaves back to the card. News and Your games keep Aster's own A to browse.
   const [entered, setEntered] = useState<WidgetId | null>(null);
+  const slotEntered = useSlotEntered(); // Core 2.5.0: Quick Resume entered with A (slot.tsx)
   const [cardHasControls, setCardHasControls] = useState(false);
   const [zone, setZone] = useState<Zone>("widgets");
   const unavailable = widget && !enabledWidgets.includes(widget);
@@ -399,7 +402,6 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   useCloseReasonLog(closeTarget?.id ?? null, sessionGames); // Core: the log says what made Close appear
   const coreClose = useCoreCloseGame(closeTarget ?? null); // Core 2.1.0
   const closeYoutube = youtubeOpen && (!youtubeBackground || !closeTarget);
-  const coreLossless = useLosslessQuickItem(closeYoutube ? null : resumeGame); // Core: Lossless Scaling
   const coreEmulator = useCoreEmulatorMenuItems(closeYoutube ? null : resumeGame); // Core 1.4.0: the emulator's own actions
   const coreDesktop = useDesktopQuickItem(); // Core 2.0.0: Show desktop / Minimize (src/eternal/desktop.tsx)
   const items: (Item & { restore?: boolean; showMain?: boolean })[] = [
@@ -410,7 +412,6 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       // (2.8 s of refused attempts, then «Could not return to the game») only to close it right after.
       closeTarget ? [{ id: "close", label: coreClose?.label ?? (isGame(closeTarget) ? t("Close game") : t("Close app")), danger: true, confirm: true, restore: false,
         run: coreClose?.run ?? (() => closeRunning(closeTarget.id)) }] : []), // Core 2.1.0: suspends when it can (closeGame.ts)
-    ...coreLossless, // Core: src/eternal/lossless
     { id: "settings", label: t("Settings"), restore: false, showMain: true, run: () => useStore.setState({ view: "settings", detailsId: null }) },
     ...(install ? [{ id: "install", label: installLabel(install), restore: false, showMain: true, run: () => useStore.setState({ detailsId: install.id }) }] : []),
     ...(mode?.canSwitch ? [{
@@ -430,6 +431,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       ? zone : "actions";
   const pagedWidget = (id: WidgetId | undefined) => id === "news" || id === "activity"; // Core
   const corePower = useCorePowerButton(!widget && at === "actions" && items[i]?.id === "shutdown" && centerPresent, CENTER_PRIORITY + 1, (run) => leave(run)); // Core
+  const coreRestart = useCoreRestartButton(!widget && at === "actions" && items[i]?.id === "restart" && centerPresent, CENTER_PRIORITY + 1, (run) => leave(run)); // Core 2.4.0: hold 1 s
   const coreCloseOn = !!coreClose && !closeYoutube && !widget && at === "actions" && items[i]?.id === "close" && centerPresent; // Core 2.3.0
   const coreCloseHold = useHoldToCloseFully({ game: coreClose ? closeTarget : null, active: coreCloseOn, priority: CENTER_PRIORITY + 1,
     onTap: () => { const item = items[i]; if (item) activate(item); }, where: "the Control Center",
@@ -553,6 +555,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
 
   const activate = (item: (typeof items)[number]) => {
     if (item.id === "shutdown" && corePower.on) { corePower.click(); return; } // Core: a press sleeps, holding A powers off
+    if (item.id === "restart" && coreRestart.on) { coreRestart.click(); return; } // Core 2.4.0: Restart is a 1 s hold
     if (item.confirm && armed !== item.id) { setArmed(item.id); return; }
     if (closeYoutube && item.id === "close") {
       item.run();
@@ -569,6 +572,8 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     setPage(targetPage);
     setWidgetIndex(Math.max(0, id ? (previous[targetPage]?.indexOf(id) ?? 0) : 0));
   };
+  // Core 2.5.0: a screen that opened the Control Center for a reason lands on its widget (PiP from Stremio: the Player card).
+  useLayoutEffect(() => { const id = takeWidgetFocus(); if (id && fullOrder.includes(id as WidgetId)) restoreWidget(fullOrder, id as WidgetId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const choosePage = (next: number, entryIndex?: number) => {
     const target = pages[next];
     if (!target) return "edge" as const;
@@ -805,6 +810,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       : (focusedWidget === "weather" || focusedWidget === "notifications") && !coreMarksOn() ? widgetControlHints.slice(1) // Core 2.3.0: A expands them
       : [["a", "Expand"], ["b", "Close"]] as Hint[]),
   ] : items[i]?.id === "shutdown" && corePower.on ? [...pageHints, ["a", "Sleep"], ["a", "Hold to power off"], ["b", "Close"]] // Core
+    : items[i]?.id === "restart" && coreRestart.on ? [...pageHints, ["a", "Hold to restart"], ["b", "Close"]] // Core 2.4.0
     : coreCloseOn ? [...pageHints, ...closeHints(armed ? "Confirm" : "Close game"), ["b", "Close"]] // Core 2.3.0
     : [...pageHints, ["a", armed ? "Confirm" : "Select"], ["b", "Close"]];
   const hintReserve: Hint[][] = [
@@ -873,7 +879,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                   layout={!reducedMotion && draftOrder ? "position" : false}
                   animate={{ scale: !reducedMotion && draftOrder && n === wi ? 1.028 : 1, y: draftOrder && n === wi ? -lift : 0 }}
                   transition={{ layout: widgetMove, scale: widgetMove, y: widgetMove }}
-                  className={`cc-widget cc-widget-${id} ${at === "widgets" && n === wi && (draftOrder || (widgetFocus?.id === id && widgetFocus.part === "card")) ? "is-focused" : ""}${draftOrder && n === wi ? " is-picked" : ""}${paging && inside.id === id ? " is-inside" : ""}${entered === id || (paging && inside.id === id) ? " is-entered" : ""}${reorderHold.holding && !draftOrder && n === wi ? " core-reorder-holding" : ""}`}
+                  className={`cc-widget cc-widget-${id} ${at === "widgets" && n === wi && (draftOrder || (widgetFocus?.id === id && widgetFocus.part === "card")) ? "is-focused" : ""}${draftOrder && n === wi ? " is-picked" : ""}${paging && inside.id === id ? " is-inside" : ""}${entered === id || (paging && inside.id === id) || (id === "activity" && slotEntered) ? " is-entered" : ""}${reorderHold.holding && !draftOrder && n === wi ? " core-reorder-holding" : ""}`}
                   onFocus={(event) => {
                     if (draftOrder) return;
                     const control = event.target.dataset.ccWidgetControl;
@@ -900,7 +906,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                     if (!pagedWidget(id) && entered !== id && widgetControls(event.currentTarget).length) { setEntered(id); return; }
                     setWidget(id);
                   }}>
-                  {id !== "weather" && <header className="cc-card-heading"><h2>{t(id === "activity" ? activityTitle : WIDGET_TITLES[id])}</h2>
+                  {id !== "weather" && <header className="cc-card-heading"><h2>{id === "activity" ? <SlotTitle fallback={t(activityTitle)} /> : t(WIDGET_TITLES[id])}</h2>{/* Core 2.4.0: the title follows the page */}
                     <CoreCardHeading id={id} showAll={() => openQuickPage(null)} />{/* Core: Show all ›, the notices' count */}</header>}
                   <div className="cc-widget-controls" inert={!!draftOrder}>
                     <WidgetPreview recentId={recentId} selectRecent={setRecentId}
@@ -919,24 +925,25 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
           <div className="cc-control-band">
             {!widget && <div className="cc-row">
               {items.map((item, n) => <button type="button" key={item.id} data-guide-target={"cc-" + item.id}
-                className={`cc-item ${!widget && at === "actions" && n === i ? "is-focused" : ""} ${item.danger ? "danger" : ""} ${armed === item.id ? "is-armed" : ""}${item.id === "shutdown" && corePower.holding ? " core-power-holding" : ""}`}
-                aria-label={item.id === "shutdown" && corePower.on ? corePower.tooltip : item.label}
-                {...(item.id === "shutdown" && corePower.on ? corePower.pointer : {})}
+                className={`cc-item ${!widget && at === "actions" && n === i ? "is-focused" : ""} ${item.danger ? "danger" : ""} ${armed === item.id ? "is-armed" : ""}${item.id === "shutdown" && corePower.holding || item.id === "restart" && coreRestart.on && coreRestart.holding ? " core-power-holding" : ""}`}
+                aria-label={item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : item.label}
+                {...(item.id === "shutdown" && corePower.on ? corePower.pointer : item.id === "restart" && coreRestart.on ? coreRestart.pointer : {})}
                 onFocus={() => { setIndex(n); setZone("actions"); }}
                 onClick={() => { setWidget(null); setZone("actions"); setIndex(n); activate(item); }}>
                 <span className="cc-icon">{item.mode ? <ModeIcon mode={item.mode} /> : <Icon id={item.icon ?? item.id} />}</span>
-                <span className="cc-action-tooltip" aria-hidden="true">{item.id === "shutdown" && corePower.on ? corePower.tooltip : armed === item.id ? t("Press A again") : item.label}</span>
+                <span className="cc-action-tooltip" aria-hidden="true">{item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : armed === item.id ? t("Press A again") : item.label}</span>
                 {item.id === "shutdown" && corePower.on && corePower.ring}
+                {item.id === "restart" && coreRestart.on && coreRestart.ring}
                 {item.id === "close" && coreCloseOn && coreCloseHold.ring()}
               </button>)}
             </div>}
-            <HintBar singleLine reserve={widget ? undefined : hintReserve} />
+            {(widget || !coreGrid) && <HintBar singleLine reserve={widget ? undefined : hintReserve} />}{/* Core 2.4.0: no hint line on the grid */}
           </div>
         </footer>
       </CenterScene>
       </AnimatePresence>
       </motion.div>
-      {extended && !widget && <ExtendedWidget title={WIDGET_TITLES[extended.id]} from={extended.from} closing={extended.closing}
+      {extended && !widget && <ExtendedWidget id={extended.id} title={WIDGET_TITLES[extended.id]} from={extended.from} closing={extended.closing}
         reduced={!!reducedMotion} onClosed={() => { setExtended(null); focusWidget(); }}>{/* Core 2.0.0: Start on a widget */}
         <WidgetPageContent key={extended.id} id={extended.id} article={null} recentId={recentId} back={closeExtended} leave={leave}
           device={device} quickPage={null} extended />

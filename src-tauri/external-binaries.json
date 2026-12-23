@@ -69,5 +69,46 @@
     "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/58f85fae-b5f5-4443-9b8d-6d4cf627d6f6/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
     "size": 294302984,
     "sha256": "45769d66809a9652050f8a91ab5329881b65cc4123fe7c733841deefbef91bf6"
+  },
+  "sdl3": {
+    "version": "3.4.16",
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16-win32-x64.zip",
+    "size": 1163613,
+    "sha256": "4217944b4e51457af4a59c82d883f8443b3e65964b2acd8943484c492756c4b6",
+    "archive": "sdl3.zip",
+    "entry": "SDL3.dll",
+    "payload": "SDL3.dll",
+    "payload_sha256": "1f98969319302a100931f4385e5918a0bd53ab07773040682d22e7edb54858c0"
+  },
+  "gameinput": {
+    "version": "4.1.327",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.gameinput/4.1.327/microsoft.gameinput.4.1.327.nupkg",
+    "size": 6247789,
+    "sha256": "356bce505e679284497f78b72c675ae69b766562651fc6b35e05dcc454eccc95",
+    "archive": "gameinput.nupkg",
+    "entry": "redist/GameInputRedist.msi",
+    "payload": "GameInputRedist.msi"
+  },
+  "sherpa-onnx": {
+    "version": "2.0.4",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2",
+    "size": 8720908,
+    "sha256": "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050",
+    "entry": "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib/lib/",
+    "payload_dir": "src-tauri/resources/voice",
+    "payloads": {
+      "onnxruntime.dll": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
+      "onnxruntime.lib": "b9fc3cd678257d88a111b0773ede4bfceaf0fe95daab4379f2b2b37348a68781",
+      "onnxruntime_providers_shared.dll": "551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d",
+      "sherpa-onnx-c-api.dll": "31e8f5556639c8688dee865499f7684f40751bf4b7ffbc506bfdd5d1181991e4",
+      "sherpa-onnx-c-api.lib": "083bfed40e39b9ba9809c74a0d37101af0727875135624e3af8495a39e333cba"
+    }
+  },
+  "parakeet-tdt-0.6b-v3-int8": {
+    "version": "asr-models 2026-12-14",
+    "note": "Not bundled: downloaded on his PC after he presses Download; pinned in src-tauri/src/eternal/voice_model.rs",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+    "size": 488251891,
+    "sha256": "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"
   }
 }

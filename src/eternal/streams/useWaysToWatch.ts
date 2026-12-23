@@ -6,14 +6,14 @@ import { bestMatch, orderStreams, QUALITY_FILTERS, streamInfo, type QualityFilte
 import { useSourceRanker } from "./sourcePrefs";
 
 /** `all` and `provider`: the title's sources and Aster's source button (All sources or one add-on), as StreamingTab filters them. */
-export function useWaysToWatch(all: Stream[], provider: string, sourceId: string | undefined, locale: string, playable: (stream: Stream) => boolean) {
+export function useWaysToWatch(all: Stream[], provider: string, sourceId: string | undefined, locale: string, playable: (stream: Stream) => boolean, show?: string) {
   const streams = useMemo(() => provider && all.some((stream) => stream.provider === provider) ? all.filter((stream) => stream.provider === provider) : all,
     [all, provider]);
   const [quality, setQuality] = useState<QualityFilter>("best");
   useEffect(() => { setQuality("best"); }, [sourceId]);
   const infos = useMemo(() => streams.map((stream) => streamInfo(stream, locale)), [streams, locale]);
   // Core 2.0.0: Settings › Stremio › Preferred source puts its add-ons first (sourcePrefs.ts).
-  const ranker = useSourceRanker();
+  const ranker = useSourceRanker(show); // 2.4.0: the show's own preferred add-on first
   const rank = useMemo(() => streams.map((stream) => ranker(stream.provider)), [streams, ranker]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const best = useMemo(() => bestMatch(infos, streams.map(playable), rank), [infos, streams, rank]);

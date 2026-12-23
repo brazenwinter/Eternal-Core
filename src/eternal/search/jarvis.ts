@@ -6,6 +6,7 @@ import { isGame, useStore } from "../../store";
 import type { Game } from "../../types";
 import { hltbCached } from "../hltb";
 import { lengthQuery } from "../search";
+import { isTool } from "../utilities";
 
 export type JarvisAnswer = { text: string; game?: Game };
 
@@ -37,7 +38,7 @@ export function jarvisAnswer(query: string, games: Game[], total: number): Jarvi
     if (!short.length) return { text: t("Nothing installed under {hours} hours that I know of. HowLongToBeat hasn't timed everything yet.", { hours }) };
     return { text: t("{n} installed games run under {hours} hours: {names}.", { n: short.length, hours, names: list(short.slice(0, 3).map((game) => game.name)) }), game: short[0] };
   }
-  const game = games.find((entry) => isGame(entry) && !!entry.lastPlayed);
+  const game = games.find((entry) => isGame(entry) && !isTool(entry) && !!entry.lastPlayed); // 2.5.0: a tool is never "last played"
   if (game?.lastPlayed) {
     const played = game.playtimeMinutes >= 60 ? t("{n} hours", { n: Math.round(game.playtimeMinutes / 60) }) : t("{n} minutes", { n: Math.max(1, game.playtimeMinutes) });
     const achievements = game.achievements?.total ? t(", with {n} of {total} achievements", { n: game.achievements.unlocked, total: game.achievements.total }) : "";

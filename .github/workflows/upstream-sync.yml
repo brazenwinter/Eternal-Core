@@ -1,5 +1,14 @@
-# Keeps `main` an exact mirror of upstream Aster and opens a merge PR into `eternal`
-# for each new upstream release tag. See docs/eternal/UPSTREAM.md.
+# Keeps `main` an exact mirror of upstream Aster and, for each new Aster release, opens a draft PR into `eternal`
+# titled "Sort first: Aster <version>". See docs/eternal/UPSTREAM.md.
+#
+# Vonn's rule (22 Dec 2026): "Each change to aster should always be considered and put into 3 categories 1. Bring to
+# core as is 2. Merge with our current implementation for the best of both 3. Leave out of core, but consider for the
+# future if necessary". So the PR opens as a draft (a draft can't be merged) and stays one until
+# docs/eternal/aster-sorting/<version>.md on eternal is complete and signed off. This workflow never merges anything.
+#
+# A release whose diff holds no real code (only README, docs, markdown or images) is skipped and checked again next run;
+# nothing marks it done. When code arrives later, under the same tag (Aster moved it) or on Aster's main after the tag,
+# the draft is opened then, or its head is moved.
 name: Upstream sync
 
 on:
@@ -11,7 +20,11 @@ on:
   workflow_dispatch:
     inputs:
       mirror_only:
-        description: "Only update main; don't open a merge PR"
+        description: "Only update main; don't open or update a draft PR"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Change nothing; write what would happen in the run's summary (always on outside eternal)"
         type: boolean
         default: false
 
@@ -25,6 +38,8 @@ concurrency:
 
 env:
   UPSTREAM_URL: https://github.com/LoZazaMastro/Aster.git
+  # Only a run from eternal changes anything; a run dispatched on any other branch is a dry run.
+  DRY_RUN: ${{ (inputs.dry_run || github.ref != 'refs/heads/eternal') && 'true' || 'false' }}
 
 jobs:
   sync:
@@ -33,12 +48,17 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       pr: ${{ steps.release.outputs.pr }}
       conflicts: ${{ steps.release.outputs.conflicts }}
+      build: ${{ steps.release.outputs.build }}
     steps:
+      # The workflow's own ref (eternal on a schedule) supplies the scripts; eternal itself is always origin/eternal.
       - uses: actions/checkout@v5
         with:
-          ref: eternal
           fetch-depth: 0
           lfs: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
 
       - name: Fetch upstream
         run: |
@@ -52,6 +72,7 @@ jobs:
           # Upstream tags go in their own namespace so they never become tags in this repo.
           git fetch --no-tags upstream '+refs/tags/*:refs/upstream-tags/*'
           git fetch --no-tags origin main eternal
+          if [ "$DRY_RUN" = "true" ]; then echo "**Dry run**: nothing is pushed, opened or changed." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Mirror upstream main onto main
         run: |
@@ -60,8 +81,12 @@ jobs:
           trap 'sleep 1; echo "::error::$BASH_COMMAND -> $(tail -n 4 /tmp/step.err | tr "\n" " ")"' ERR
           if git merge-base --is-ancestor origin/main upstream/main; then
             if [ "$(git rev-parse origin/main)" != "$(git rev-parse upstream/main)" ]; then
-              git push origin refs/remotes/upstream/main:refs/heads/main
-              echo "main moved to $(git rev-parse --short upstream/main)" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "main would move to $(git rev-parse --short upstream/main)" >> "$GITHUB_STEP_SUMMARY"
+              else
+                git push origin refs/remotes/upstream/main:refs/heads/main
+                echo "main moved to $(git rev-parse --short upstream/main)" >> "$GITHUB_STEP_SUMMARY"
+              fi
             else
               echo "main already matches upstream" >> "$GITHUB_STEP_SUMMARY"
             fi
@@ -70,59 +95,153 @@ jobs:
             exit 1
           fi
 
-      - name: Open a merge PR for the newest upstream release
+      - name: Open or update the "Sort first" draft for the newest upstream release
         id: release
         if: ${{ github.event_name != 'push' && !inputs.mirror_only }}
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          tag=$(git for-each-ref --sort=-v:refname --format='%(refname:lstrip=2)' refs/upstream-tags | head -n1)
-          if [ -z "$tag" ]; then echo "No upstream tags yet." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          if git merge-base --is-ancestor "refs/upstream-tags/$tag^{commit}" origin/eternal; then
-            echo "Aster $tag is already merged into eternal." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          set -euo pipefail
+          # What to do comes from the checker (src/eternal/tools/asterSorting.mjs plan); this step only acts on it.
+          node src/eternal/tools/asterSorting.mjs plan --eternal origin/eternal --main refs/remotes/upstream/main \
+            --sorting-ref origin/eternal > plan.json
+          action=$(jq -r .action plan.json)
+          if [ "$action" != "pr" ]; then
+            jq -r .summary plan.json >> "$GITHUB_STEP_SUMMARY"
+            if [ "$action" = "skip" ]; then echo "::notice title=Aster $(jq -r .version plan.json)::$(jq -r .summary plan.json)"; fi
+            exit 0
           fi
-          branch="upstream/$tag"
-          existing=$(gh pr list --base eternal --head "$branch" --state open --json number --jq '.[0].number')
-          if [ -n "$existing" ]; then
-            echo "PR #$existing for Aster $tag is already open." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          tag=$(jq -r .version plan.json)
+          head=$(jq -r .head plan.json)
+          branch=$(jq -r .branch plan.json)
+          complete=$(jq -r .sorting.complete plan.json)
+          sorting="docs/eternal/aster-sorting/$tag.md"
+          if [ "$(jq -r .headKind plan.json)" = "tag" ]; then
+            kind="Aster's tag $tag"
+          else
+            kind="Aster's main: the $tag tag holds no real code, the code came after it"
           fi
 
-          # Try the merge here only to report conflicts; the PR head is the untouched upstream release.
-          git checkout -q -b trial origin/eternal
+          # Try the merge here only to report conflicts; the PR head is Aster's own commit, untouched.
+          git worktree add -q --detach /tmp/trial origin/eternal
           conflicts=""
-          if ! git merge --no-ff --no-commit "refs/upstream-tags/$tag^{commit}" >/dev/null 2>&1; then
-            conflicts=$(git diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/')
+          if ! git -C /tmp/trial merge --no-ff --no-commit "$head" >/dev/null 2>&1; then
+            conflicts=$(git -C /tmp/trial diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/')
           fi
-          git merge --abort 2>/dev/null || true
-          git checkout -q eternal
+          git -C /tmp/trial merge --abort 2>/dev/null || true
+          git worktree remove --force /tmp/trial
 
-          git push origin "refs/upstream-tags/$tag^{commit}:refs/heads/$branch"
+          # The head branch moves only when Aster's commit changed (a new release, a moved tag, or code on main).
+          current=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          moved=false
+          if [ "$current" != "$head" ]; then
+            moved=true
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Would point \`$branch\` at $(git rev-parse --short "$head") (was ${current:-nothing})." >> "$GITHUB_STEP_SUMMARY"
+            else
+              git push --force origin "$head:refs/heads/$branch"
+            fi
+          fi
 
+          pr_json=$(gh api "repos/$REPO/pulls?state=open&base=eternal&head=${REPO%%/*}:$branch" --jq '.[0] // empty')
+          [ -n "$pr_json" ] || pr_json='{}'
+          number=$(jq -r '.number // empty' <<<"$pr_json")
+          draft=$(jq -r '.draft // false' <<<"$pr_json")
+          node_id=$(jq -r '.node_id // empty' <<<"$pr_json")
+
+          # An open PR that isn't a draft goes back to draft while its sorting isn't complete. REST can't do this (its
+          # PATCH has no draft field), so it is GraphQL's convertPullRequestToDraft; if the token can't, the PR's body
+          # and this run's summary say so.
+          warning=""
+          if [ -n "$number" ] && [ "$draft" != "true" ] && [ "$complete" != "true" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Would turn PR #$number back into a draft." >> "$GITHUB_STEP_SUMMARY"
+            elif gh api graphql -f query='mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }' \
+                 -f id="$node_id" >/dev/null 2>&1; then
+              echo "PR #$number turned back into a draft: its sorting isn't complete." >> "$GITHUB_STEP_SUMMARY"
+            else
+              warning="**Warning: this PR is not a draft and couldn't be turned back into one. Don't merge it until \`$sorting\` is complete and signed off; the build check's sorting gate fails until then.**"
+              echo "::warning::PR #$number for Aster $tag can be merged but its sorting isn't complete, and it couldn't be turned back into a draft."
+              echo "$warning" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          files=$(jq '.files | length' plan.json)
           {
-            echo "Merges upstream **Aster $tag** into \`eternal\`."
+            echo "Brings upstream **Aster $tag** into \`eternal\`, once it is sorted."
+            echo
+            if [ -n "$warning" ]; then echo "$warning"; echo; fi
+            echo "Vonn's rule (22 Dec 2026): \"Each change to aster should always be considered and put into 3 categories 1. Bring to core as is 2. Merge with our current implementation for the best of both 3. Leave out of core, but consider for the future if necessary\""
+            echo
+            echo "### Sorting: \`$sorting\` on eternal"
+            if [ "$complete" = "true" ]; then
+              echo "Complete and signed off. A person marks this PR ready when the merge itself is ready."
+            else
+              echo "**Not mergeable yet.** This PR stays a draft until the sorting file is complete and signed off:"
+              jq -r '.sorting.problems[] | "- " + .' plan.json
+            fi
+            echo
+            echo "### What it holds"
+            echo "- Head: \`$branch\` = $(git rev-parse --short "$head") ($kind)."
+            echo "- Against $(jq -r .baseLabel plan.json), the Aster commit already in Core: $files files changed, $(jq '.code | length' plan.json) of them real code."
+            jq -r 'if (.between | length) > 0 then "- Also holds Aster " + (.between | join(", ")) + ": each needs its own sorting file." else empty end' plan.json
+            echo
+            echo "<details><summary>Every changed file (rows for the sorting file)</summary>"
+            echo
+            echo "| File | Category | Note |"
+            echo "|---|---|---|"
+            jq -r '.files[:300][] | "| `" + . + "` | ? | |"' plan.json
+            if [ "$files" -gt 300 ]; then
+              echo "| … | | the rest: \`node src/eternal/tools/asterSorting.mjs files $(jq -r .base plan.json) $head\` |"
+            fi
+            echo
+            echo "</details>"
             echo
             if [ -n "$conflicts" ]; then
               echo "### Conflicts to resolve"
               echo "$conflicts"
               echo
-              echo "Resolve locally (rerere on): \`git checkout eternal && git merge --no-ff upstream/$tag\`, then push \`eternal\`. This PR closes itself as merged."
+              echo "Once sorted, resolve locally (rerere on): \`git checkout eternal && git merge --no-ff origin/$branch\`, then push \`eternal\`. This PR closes itself as merged."
             else
-              echo "Merges cleanly. The Windows build check result is added below as a comment."
+              echo "Merges cleanly. The Windows build check's result is added below as a comment; its Aster sorting gate fails until the sorting is signed off."
             fi
             echo
-            echo "**Merge with \"Create a merge commit\" only.** Squash or rebase would break the next upstream merge."
+            echo "**Merge with \"Create a merge commit\" only.** Squash or rebase would break the next upstream merge. Never merge an unsorted or code-less release."
             echo
             echo "Before releasing: UI Tour on the TV, then the usual review. Routine: \`docs/eternal/UPSTREAM.md\`."
           } > pr-body.md
-          pr_url=$(gh pr create --base eternal --head "$branch" --title "Merge Aster $tag" --body-file pr-body.md)
-          echo "Opened $pr_url" >> "$GITHUB_STEP_SUMMARY"
+
+          title="Sort first: Aster $tag"
+          if [ "$DRY_RUN" = "true" ]; then
+            if [ -n "$number" ]; then what="update PR #$number to"; else what="open a draft PR"; fi
+            { echo; echo "Would $what \"$title\" with this body:"; echo; cat pr-body.md; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            pr_url=$(gh api -X POST "repos/$REPO/pulls" -f title="$title" -f head="$branch" -f base=eternal \
+              -F draft=true -F body=@pr-body.md --jq .html_url)
+            number=${pr_url##*/}
+            echo "Opened draft $pr_url" >> "$GITHUB_STEP_SUMMARY"
+            build=true
+          else
+            old_body=$(jq -r '.body // ""' <<<"$pr_json" | tr -d '\r')
+            if [ "$old_body" != "$(tr -d '\r' < pr-body.md)" ] || [ "$(jq -r .title <<<"$pr_json")" != "$title" ]; then
+              gh api -X PATCH "repos/$REPO/pulls/$number" -f title="$title" -F body=@pr-body.md >/dev/null
+              echo "Updated PR #$number." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "PR #$number for Aster $tag is already open and up to date." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            build=$moved
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "pr=${pr_url##*/}" >> "$GITHUB_OUTPUT"
-          [ -n "$conflicts" ] && echo "conflicts=true" >> "$GITHUB_OUTPUT" || echo "conflicts=false" >> "$GITHUB_OUTPUT"
+          echo "pr=$number" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [ -n "$conflicts" ]; then echo "conflicts=true" >> "$GITHUB_OUTPUT"; else echo "conflicts=false" >> "$GITHUB_OUTPUT"; fi
 
   build:
     needs: sync
-    if: ${{ needs.sync.outputs.tag != '' && needs.sync.outputs.conflicts == 'false' }}
+    if: ${{ needs.sync.outputs.build == 'true' && needs.sync.outputs.conflicts == 'false' }}
     uses: ./.github/workflows/build-check.yml
     with:
       merge_ref: upstream/${{ needs.sync.outputs.tag }}

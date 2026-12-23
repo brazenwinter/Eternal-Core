@@ -1,6 +1,7 @@
 // Core Control's profile in Core's own menus (2.1.0, tour review: "Settings should apply in UI and in game"): the
 // pure part, kept apart so it can be tested on its own (menuMap.test.mjs). uiRemap.ts loads the profiles and hands
 // these to Core's input layer. Plain TypeScript with only erasable types.
+import { padKind } from "../pads/identify.ts";
 
 /** What a profile needs here: its button bindings and its stick tuning. */
 export type MenuProfile = { bindings: Record<string, string>; sticks: Record<string, { inner?: number; outer?: number } | undefined> };
@@ -30,24 +31,11 @@ export function menuMap(profile: MenuProfile | null | undefined): Map<number, st
   return out;
 }
 
-/** Kind of controller from its USB ids and name, as Core Control's Rust (model.rs `kind_of`) reads it. */
+/** Kind of controller from its USB ids and name, as Core Control's Rust (model.rs `kind_of`) reads it. Core 2.4.0: both
+ *  read the one shared list (../pads/kinds.json); Steam's stand-in pad counts as a plain controller here. */
 export function kindOf(vendor: number | null | undefined, product: number | null | undefined, name: string | null | undefined): string {
-  const lower = (name ?? "").toLowerCase();
-  const v = vendor ?? 0, p = product ?? 0;
-  if (v === 0x054c && [0x0ce6, 0x0df2, 0x0e5f].includes(p)) return "dualsense";
-  if (v === 0x28de && p >= 0x1302 && p <= 0x1305) return "steam2026";
-  if (v === 0x28de && [0x1102, 0x1142, 0x1106].includes(p)) return "steam";
-  if (v === 0x057e && [0x0306, 0x0330].includes(p)) return "wiimote";
-  if (v === 0x2dc8 || lower.includes("8bitdo")) {
-    if (lower.includes("n64") || lower.includes(" 64")) return "n64";
-    if (lower.includes("gamecube") || lower.includes("ngc")) return "gamecube";
-    if (lower.includes("arcade") || lower.includes("leverless") || lower.includes("stick")) return "arcade";
-    if (lower.includes("pro 3") || lower.includes("pro3")) return "pro3";
-    return "generic";
-  }
-  if (v === 0x045e || lower.includes("xbox")) return "xbox";
-  if (lower.includes("dualsense")) return "dualsense";
-  return "generic";
+  const kind = padKind(vendor, product, name);
+  return kind === "steam-virtual" ? "generic" : kind;
 }
 
 const INNER = 6, OUTER = 98;

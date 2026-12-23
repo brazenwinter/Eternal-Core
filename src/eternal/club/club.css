@@ -12,7 +12,7 @@
 .core-club-card {
   position: relative; box-sizing: border-box; border-radius: var(--ui-radius-lg); corner-shape: var(--ui-corner);
   background: var(--ui-surface-1); border: 1px solid var(--ui-line); color: inherit; text-align: left; font: inherit;
-  transition: box-shadow var(--ui-dur-base) var(--ui-ease-out), background var(--ui-dur-base) var(--ui-ease-out);
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
 }
 :is(.core-club-card, .core-club-lb-row, .core-club-vote-row, .core-club-tile).is-focused {
   box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); background: var(--ui-surface-2);
@@ -185,7 +185,7 @@
   min-height: 0;
 }
 .core-club-tile { position: relative; display: flex; flex-direction: column; gap: .5rem; min-width: 0; background: none; border: 0; padding: 0; color: inherit; text-align: left; font: inherit; }
-.core-club-tile-cover { position: relative; display: block; border-radius: .75rem; transition: translate var(--ui-dur-base) var(--ui-ease-out), box-shadow var(--ui-dur-base) var(--ui-ease-out); }
+.core-club-tile-cover { position: relative; display: block; border-radius: .75rem; transition: translate var(--core-dur-2) var(--core-ease-out), box-shadow var(--core-dur-2) var(--core-ease-out); }
 .core-club-tile-art { width: 100%; height: 18.75rem; box-shadow: none; }
 .core-club-tile.is-focused { background: none; box-shadow: none; }
 .core-club-tile.is-focused .core-club-tile-cover { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); translate: 0 -4px; }
@@ -241,3 +241,31 @@
   .core-club-card, .core-club-tile-cover { transition: none; }
   .core-club-tile.is-focused .core-club-tile-cover { translate: none; }
 }
+
+/* 2.4.0 (Vonn's 2.3.0 tour, board T23Club): each art spot keeps its height and its width follows the picture once it has
+   loaded (Art adds .has-shape): the picture is as tall as the spot at its own shape and the spot is as wide as it, so nothing
+   is cropped and there are no black bars; the art sits on the spot's left edge. */
+.core-club-art.has-shape { display: flex; width: fit-content; max-width: 100%; justify-self: start; background: none; }
+.core-club-art.has-shape img { width: auto; height: 100%; max-width: 100%; object-fit: contain; background: none; }
+.core-club-lead-art.has-shape { align-self: flex-start; }
+.core-club-pickrow-art.has-shape { align-self: center; }
+.core-club-crown-cover { width: fit-content; max-width: 100%; }
+.core-club-crown-cover > .core-club-art.has-shape { width: fit-content; }
+
+/* 2.5.0 (2.4.0 tour: 2.4.0 freed only the width, so wide boxes shrank and tall ones were squeezed): each spot takes its
+   picture's own shape (--core-art-r, set by Art once it loads) inside the spot's largest box, --core-art-mw wide by
+   --core-art-mh tall, and the rows grow to fit. The art sits on the spot's left edge. */
+.core-club-art { --core-art-mw: 100%; --core-art-mh: 18.75rem; }
+.core-club-lead-art { --core-art-mh: 28rem; }
+.core-club-pickrow-art { --core-art-mw: 12rem; --core-art-mh: 8.5rem; }
+.core-club-tile-art { --core-art-mh: 18.75rem; }
+.core-club-vote-art { --core-art-mw: 4.5rem; --core-art-mh: 3.5rem; }
+.core-club-pick-art { --core-art-mw: 29.375rem; --core-art-mh: 40rem; }
+.core-club-crown-cover > .core-club-art { --core-art-mh: min(26.25rem, 40vh); }
+.core-club-art.has-shape { display: block; flex: none; justify-self: start; align-self: flex-start; background: none;
+  width: min(var(--core-art-mw), calc(var(--core-art-mh) * var(--core-art-r, .75))); max-width: 100%; height: auto; aspect-ratio: var(--core-art-r, .75); }
+.core-club-art.has-shape img { display: block; width: 100%; height: 100%; object-fit: contain; background: none; }
+.core-club-pickrow-art.has-shape { align-self: center; }
+.core-club-crown-cover { height: auto; }
+.core-club-now-rows { grid-template-rows: repeat(4, minmax(min-content, 1fr)); }
+.core-club-vote-row { grid-template-columns: auto minmax(0, 1fr) auto; }

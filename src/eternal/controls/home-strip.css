@@ -1,0 +1,8 @@
+/* Core 3.0.0: the Home strip (HomeStrip.tsx), on black, above the footer. Transform and opacity only. */
+.core-home-strip {
+  position: fixed; z-index: 92; left: 50%; bottom: 5.5rem; translate: -50% 0; display: flex; gap: 1.5rem; align-items: center;
+  padding: .7rem 1.25rem; border-radius: 999px; background: #000; border: 1px solid rgb(255 255 255 / .14);
+  color: rgb(255 255 255 / .78); font-size: .95rem; white-space: nowrap; pointer-events: none;
+}
+.core-home-strip-part b { color: #fff; font-weight: 600; margin-right: .45rem; }
+.core-home-strip-part.is-last { color: rgb(255 255 255 / .58); }

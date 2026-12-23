@@ -22,7 +22,7 @@
   gap: .5rem;
   border-radius: 999px;
   color: var(--core-ink-muted);
-  transition: color .16s ease, background-color .16s ease;
+  transition: color var(--core-dur-2) var(--core-ease-out), background-color var(--core-dur-2) var(--core-ease-out);
 }
 .core-pill.is-active {
   color: var(--core-ink);

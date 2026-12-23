@@ -1,7 +1,7 @@
 import { MUSIC_TAB_ALWAYS, SPOTIFY_HIDDEN } from "./eternal/services";
 import { CORE_WIDGETS, CORE_WIDGETS_1_4, CORE_WIDGETS_2_0 } from "./eternal/controlCenter/ids"; // Core: Core's widgets
 
-import { addEternalTabs, placeNewEternalTabs, zoneTabs } from "./eternal/tabs";
+import { addEternalTabs, coreStoreTabs, placeNewEternalTabs, zoneTabs } from "./eternal/tabs";
 import type { InterfaceMusicSettings } from "./interfaceMusic";
 import { api, isTauri } from "./api";
 import type { ServiceLinks } from "./serviceLinks";
@@ -104,7 +104,7 @@ export function tabOptions(settings: Settings | null, accounts: AccountsStatus |
     tabs.splice(tabs.findIndex((tab) => tab.id === "library") + 1, 0, emulation);
   }
   placeNewEternalTabs(tabs, order); // Core: a saved order from before a Core tab existed
-  return tabs;
+  return coreStoreTabs(tabs, prefs?.eternal?.asterMode); // Core 2.5.0: the one Store in place of Steam, Xbox Store and Game Pass
 }
 
 export function tabsFor(settings: Settings | null, accounts: AccountsStatus | null, links: ServiceLinks, emulated = false) {

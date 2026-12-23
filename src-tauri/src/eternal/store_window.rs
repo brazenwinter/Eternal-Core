@@ -1,26 +1,51 @@
 //! Steam's store page inside Core: the game's page in a full-screen Core window, signed in with the session
 //! of Core's own Steam sign-in (the same WebView profile), instead of the Steam client's desktop store.
 //! Escape (or the pad's B, routed like the sign-in windows) closes it. Steam's own page does the rest.
-//! Since Core 1.3.0 Buy goes to Steam's own store in Big Picture (buy.rs); this window serves the Wishlist
-//! button, and every step logs as "[core] store window" so a fallback to Steam says why.
-//! Core 1.4.0: it's also Buy › Steam's fallback when Core can't watch Big Picture, and Steam's "Activate a
-//! product" page (registerkey) with a key already filled in; Vonn ticks Steam's agreement and presses Continue
-//! himself. A key travels only in the page's address, which is never logged (only host and path are). When the
-//! window closes, "core-store-window-closed" tells the frontend Core has the screen back.
+//! Core 1.4.0: it's also Steam's "Activate a product" page (registerkey) with a key already filled in; Vonn ticks
+//! Steam's agreement and presses Continue himself. A key travels only in the page's address, which is never logged
+//! (only host and path are). When the window closes, "core-store-window-closed" tells the frontend Core has the
+//! screen back.
+//!
+//! Core 2.5.0 (the 2.4.0 tour, "We need to perfect buying games"): Buy › Steam opens here, never Big Picture (Steam
+//! stays in the background, his silent-Steam rule). The window opens on the game's, the DLC's or the bundle's page at
+//! its purchase area; Vonn confirms and pays on Steam's own page, Core never pays and never fills anything in.
+//! Steam's thank-you page offers `steam://install/<id>`: instead of dropping that link, Core takes it as "start the
+//! download", closes the window and tells the frontend ("core-store-install"), which starts Core's own silent download.
+//! Every step logs as "[core] buy: …" so the after-buy chain can be read from aster.log.
+//! Xbox Buy (2.5.0) opens xbox.com's page for the game here too, in the Xbox sign-in's own profile; Edge stays its
+//! fallback until it's been tried on his PC (buy.rs).
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 const LABEL: &str = "core-steam-store";
+const XBOX_LABEL: &str = "core-xbox-store";
 /// The label of the window open now. Each window gets a label of its own: a closed window keeps its label until
 /// Windows has torn it down, and a second press right after closing the first used to collide with it.
 static CURRENT: Mutex<Option<String>> = Mutex::new(None);
+static CURRENT_XBOX: Mutex<Option<String>> = Mutex::new(None);
 
 fn log(text: &str) { crate::log::info(&format!("[core] store window: {text}")); }
+fn buy_log(text: &str) { crate::log::info(&format!("[core] buy: {text}")); }
 
-fn page(appid: u32, wishlist: bool) -> Result<Url, String> {
-    let anchor = if wishlist { "#add_to_wishlist_area" } else { "#game_area_purchase" };
-    Url::parse(&format!("https://store.steampowered.com/app/{appid}/{anchor}")).map_err(|error| error.to_string())
+/// What the Steam window shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    /// A game's or a DLC's page, at its purchase area (Buy, or Get for a free game: Steam's "Add to library" sits there).
+    App(u32),
+    /// A package (a bundle such as "All DLC"), at its purchase area.
+    Sub(u32),
+    /// A game's page at its wishlist button.
+    Wishlist(u32),
+}
+
+fn page(target: Target) -> Result<Url, String> {
+    let address = match target {
+        Target::App(id) => format!("https://store.steampowered.com/app/{id}/#game_area_purchase"),
+        Target::Sub(id) => format!("https://store.steampowered.com/sub/{id}/#game_area_purchase"),
+        Target::Wishlist(id) => format!("https://store.steampowered.com/app/{id}/#add_to_wishlist_area"),
+    };
+    Url::parse(&address).map_err(|error| error.to_string())
 }
 
 /// Where the store window may go: Steam's own sites and https pages (payment providers at checkout).
@@ -29,15 +54,39 @@ fn allowed(url: &Url) -> bool {
     url.scheme() == "https" || url.scheme() == "about"
 }
 
+/// Core 2.5.0: Steam's own "Install" after paying (`steam://install/<id>`, also `steam://run/<id>` on some pages):
+/// the app id Core downloads itself. Anything else Steam's pages link to stays blocked.
+pub fn install_link(url: &Url) -> Option<u32> {
+    if url.scheme() != "steam" { return None; }
+    // steam://install/10 parses with host "install" and path "/10".
+    let host = url.host_str().unwrap_or_default();
+    let path = url.path().trim_matches('/');
+    let id = match host {
+        "install" | "run" => path.split('/').next()?,
+        "" => path.strip_prefix("install/").or_else(|| path.strip_prefix("run/"))?.split('/').next()?,
+        _ => return None,
+    };
+    id.parse::<u32>().ok().filter(|id| *id > 0)
+}
+
 /// Host and path only: a query can carry a session.
 fn where_(url: &Url) -> String {
     format!("{}{}", url.host_str().unwrap_or(url.scheme()), url.path())
 }
 
+/// The game's page (Wishlist), kept for the commands that already call it.
 pub fn open(app: &AppHandle, appid: u32, wishlist: bool) -> Result<(), String> {
-    log(&format!("opening app {appid}{}", if wishlist { " at its wishlist button" } else { "" }));
-    let result = page(appid, wishlist).and_then(|url| open_inner(app, url));
-    if let Err(error) = &result { crate::log::warn(&format!("[core] store window: couldn't open for app {appid}: {error}")); }
+    open_target(app, if wishlist { Target::Wishlist(appid) } else { Target::App(appid) })
+}
+
+pub fn open_target(app: &AppHandle, target: Target) -> Result<(), String> {
+    match target {
+        Target::App(id) => buy_log(&format!("steam window open for app {id}")),
+        Target::Sub(id) => buy_log(&format!("steam window open for package {id}")),
+        Target::Wishlist(id) => log(&format!("opening app {id} at its wishlist button")),
+    }
+    let result = page(target).and_then(|url| open_inner(app, url));
+    if let Err(error) = &result { crate::log::warn(&format!("[core] store window: couldn't open ({target:?}): {error}")); }
     result
 }
 
@@ -62,6 +111,15 @@ pub fn register_key(app: &AppHandle, key: Option<&str>) -> Result<(), String> {
     result
 }
 
+/// Closes the Steam store window, if one is open (after Steam's own Install, or once the purchase shows as owned).
+pub fn close(app: &AppHandle, why: &str) {
+    let current = CURRENT.lock().ok().and_then(|label| label.clone());
+    if let Some(window) = current.as_deref().and_then(|label| app.get_webview_window(label)) {
+        buy_log(&format!("closing the steam window ({why})"));
+        let _ = window.close();
+    }
+}
+
 fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     let current = CURRENT.lock().ok().and_then(|label| label.clone());
     if let Some(window) = current.as_deref().and_then(|label| app.get_webview_window(label)) {
@@ -82,10 +140,23 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     if crate::login_window::browser_args(app).is_none() { log("the main window's browser arguments weren't found; WebView2 may refuse the shared profile"); }
     if crate::eternal::window_lookup::main_window(app).is_none() { log("no main window to own the store window"); }
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .data_directory(crate::paths::get().main_webview().to_path_buf());
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::STEAM));
+    let taker = app.clone();
     let window = crate::login_window::configure(app, builder)
         .title("Steam Store · Core")
-        .on_navigation(|next| {
+        .on_navigation(move |next| {
+            // Core 2.5.0: Steam's Install after paying starts Core's own silent download instead.
+            if let Some(appid) = install_link(next) {
+                buy_log(&format!("steam's install link for app {appid}; Core starts the download itself"));
+                let _ = taker.emit("core-store-install", appid);
+                let closer = taker.clone();
+                // Not from inside the navigation callback: WebView2 doesn't like a window closing under it.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                    close(&closer, "steam asked to install");
+                });
+                return false;
+            }
             let ok = allowed(next);
             if !ok { log(&format!("kept a {}: link from leaving the window", next.scheme())); }
             ok
@@ -96,6 +167,7 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
             let at = where_(load.url());
             // Steam's sign-in page here means the window didn't get the session of Core's Steam sign-in.
             if load.url().path().starts_with("/login") { log(&format!("showing {at}: not signed in to Steam in Core's profile")); }
+            else if load.url().host_str() == Some("checkout.steampowered.com") { buy_log(&format!("steam checkout showing ({at})")); }
             else { log(&format!("showing {at}")); }
         })
         .build()
@@ -107,12 +179,60 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             if let Ok(mut current) = CURRENT.lock() { if current.as_deref() == Some(closed.as_str()) { *current = None; } }
-            // Core 1.4.0: Core has the screen back (Buy checks for a new game, offers to activate a key).
-            let _ = handle.emit("core-store-window-closed", ());
+            buy_log("steam window closed");
+            // Core has the screen back (Buy keeps checking what he owns, offers to activate a key, re-reads the wishlist).
+            let _ = handle.emit("core-store-window-closed", "steam");
         }
     });
     let _ = window.set_focus();
     log(&format!("opened ({label})"));
+    Ok(())
+}
+
+/// A Microsoft Store product id as xbox.com uses them (9NBLGGH4R315): letters and digits only.
+pub fn xbox_product(id: &str) -> Option<&str> {
+    let id = id.trim();
+    ((6..=20).contains(&id.len()) && id.chars().all(|ch| ch.is_ascii_alphanumeric())).then_some(id)
+}
+
+/// Core 2.5.0: xbox.com's page for a game in Core's window, signed in with the Xbox sign-in's own profile.
+pub fn open_xbox(app: &AppHandle, product: &str) -> Result<(), String> {
+    let product = xbox_product(product).ok_or("Not a Microsoft Store product")?;
+    let url = Url::parse(&format!("https://www.xbox.com/games/store/_/{product}")).map_err(|error| error.to_string())?;
+    buy_log(&format!("xbox window open for {product}"));
+    if let Some(window) = CURRENT_XBOX.lock().ok().and_then(|label| label.clone()).and_then(|label| app.get_webview_window(&label)) {
+        let _ = window.destroy();
+    }
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let label = format!("{XBOX_LABEL}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::XBOX));
+    let window = crate::login_window::configure(app, builder)
+        .title("Xbox Store · Core")
+        .on_navigation(|next| {
+            let ok = next.scheme() == "https" || next.scheme() == "about";
+            if !ok { log(&format!("kept a {}: link from leaving the xbox window", next.scheme())); }
+            ok
+        })
+        .on_page_load(|window, load| {
+            if load.event() != tauri::webview::PageLoadEvent::Finished { return; }
+            crate::login_window::apply_scrollbar(&window);
+            log(&format!("xbox showing {}", where_(load.url())));
+        })
+        .build()
+        .map_err(|error| format!("WebView2 couldn't make the window: {error}"))?;
+    crate::login_window::track(&window);
+    if let Ok(mut current) = CURRENT_XBOX.lock() { *current = Some(label.clone()); }
+    let handle = app.clone();
+    let closed = label.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            if let Ok(mut current) = CURRENT_XBOX.lock() { if current.as_deref() == Some(closed.as_str()) { *current = None; } }
+            buy_log("xbox window closed");
+            let _ = handle.emit("core-store-window-closed", "xbox");
+        }
+    });
+    let _ = window.set_focus();
     Ok(())
 }
 
@@ -124,22 +244,48 @@ pub fn note_fallback(reason: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn store_window_stays_on_the_web() {
-        assert!(super::allowed(&tauri::Url::parse("https://checkout.steampowered.com/checkout/").unwrap()));
-        assert!(!super::allowed(&tauri::Url::parse("steam://store/10").unwrap()));
-        assert_eq!(super::where_(&tauri::Url::parse("https://store.steampowered.com/login/?redir=x").unwrap()), "store.steampowered.com/login/");
-        assert_eq!(super::where_(&tauri::Url::parse("https://store.steampowered.com/account/registerkey?key=AAAAA-BBBBB-CCCCC").unwrap()),
+        assert!(allowed(&Url::parse("https://checkout.steampowered.com/checkout/").unwrap()));
+        assert!(!allowed(&Url::parse("steam://store/10").unwrap()));
+        assert_eq!(where_(&Url::parse("https://store.steampowered.com/login/?redir=x").unwrap()), "store.steampowered.com/login/");
+        assert_eq!(where_(&Url::parse("https://store.steampowered.com/account/registerkey?key=AAAAA-BBBBB-CCCCC").unwrap()),
             "store.steampowered.com/account/registerkey");
     }
 
     #[test]
+    fn steams_install_link_becomes_cores_download() {
+        assert_eq!(install_link(&Url::parse("steam://install/1145360").unwrap()), Some(1145360));
+        assert_eq!(install_link(&Url::parse("steam://run/10").unwrap()), Some(10));
+        assert_eq!(install_link(&Url::parse("steam://install/0").unwrap()), None);
+        assert_eq!(install_link(&Url::parse("steam://store/10").unwrap()), None);
+        assert_eq!(install_link(&Url::parse("steam://install/abc").unwrap()), None);
+        assert_eq!(install_link(&Url::parse("https://store.steampowered.com/install/10").unwrap()), None);
+    }
+
+    #[test]
+    fn buy_opens_the_purchase_area() {
+        assert_eq!(page(Target::App(10)).unwrap().as_str(), "https://store.steampowered.com/app/10/#game_area_purchase");
+        assert_eq!(page(Target::Sub(54029)).unwrap().as_str(), "https://store.steampowered.com/sub/54029/#game_area_purchase");
+        assert_eq!(page(Target::Wishlist(10)).unwrap().as_str(), "https://store.steampowered.com/app/10/#add_to_wishlist_area");
+    }
+
+    #[test]
+    fn only_product_ids_reach_xbox_com() {
+        assert_eq!(xbox_product("9NBLGGH4R315"), Some("9NBLGGH4R315"));
+        assert_eq!(xbox_product("9NBL/../x"), None);
+        assert_eq!(xbox_product("abc"), None);
+    }
+
+    #[test]
     fn only_key_shaped_text_reaches_the_address() {
-        assert!(super::key_shaped("AAAAA-BBBBB-CCCCC"));
-        assert!(super::key_shaped("AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"));
-        assert!(!super::key_shaped("AAAAA BBBBB CCCCC"));
-        assert!(!super::key_shaped("aaaaa-bbbbb-ccccc"));
-        assert!(!super::key_shaped("AAAAA-BBBBB-CCCCC&x=1"));
-        assert!(!super::key_shaped("https://example.com"));
+        assert!(key_shaped("AAAAA-BBBBB-CCCCC"));
+        assert!(key_shaped("AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"));
+        assert!(!key_shaped("AAAAA BBBBB CCCCC"));
+        assert!(!key_shaped("aaaaa-bbbbb-ccccc"));
+        assert!(!key_shaped("AAAAA-BBBBB-CCCCC&x=1"));
+        assert!(!key_shaped("https://example.com"));
     }
 }

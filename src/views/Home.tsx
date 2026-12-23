@@ -20,7 +20,7 @@ import { ease, railSpringAt, spring, useRem, useSettled } from "../motion";
 import { useHandler } from "../hooks";
 import { askCancel, closeRunning, gamePassGames, isGame, isPassTitle, openGameDetails, openGameMenu, refreshInstalledLibrary, setFocus, setSelected, sourceLabel, useStore } from "../store";
 import type { Game } from "../types";
-import { consoleAspect, useEmulationCoverAspects } from "../emulationCovers";
+import { tileAspect, useEmulationCoverAspects } from "../emulationCovers";
 import { useHeroGameInfo } from "../gameInfo";
 import { mergeGameMetadata } from "../components/GameMetadataEditor";
 import { markHomeHandoff, releaseDepartingHero } from "../heroHandoff";
@@ -30,6 +30,8 @@ import { installLabel, lastPlayed, playedTime } from "../util";
 import { HltbStat, useEternalHome } from "../eternal/home";
 import { HomeSuspendedTag, useSuspendedAt, useSuspendedIds } from "../eternal/home/suspended"; // Core 2.2.0
 import { corePicksDown } from "../eternal/motion/canon"; // Core
+import { coreContinueDown } from "../eternal/home/continueWatching"; // Core 2.4.0; 3.0.0: back to 2.4.0's peek and rise (review L3)
+import { CoreShelfLabel, useQuickResumeFirst } from "../eternal/home/shelfLabel"; // Core 2.4.0
 
 
 /** Card geometry in rem; mirrors .shelf .cover in CSS. */
@@ -87,7 +89,7 @@ function Hero({ game, running, zone, btn, armed, onPress }: { game: Game; runnin
         {game.tags?.includes("new") && <span className="hero-eyebrow-tag">{t("New")}</span>}
         {core.homeGenres && info?.genres?.slice(0, 3).map((g) => <span key={g} className="hero-eyebrow-tag">{g}</span>)}
         {running && !suspendedAt && <span className="live"><span className="live-dot" />{t("Running")}</span>}
-        {suspendedAt && <HomeSuspendedTag at={suspendedAt} />}
+        {suspendedAt && <HomeSuspendedTag at={suspendedAt} plain />}
       </motion.div>
       <motion.div className="hero-title" variants={item}>
         <Img srcs={game.art.logo} className="hero-logo" trim fallback={<GameName name={game.name} />} />
@@ -168,8 +170,8 @@ export function Home({ active }: { active: boolean }) {
   const installing = useStore((s) => Object.keys(s.installs).join());
   // Games on their way open the shelf, as tiles that fill up. Once a scan finds one in the
   // library, that copy takes its place.
-  const list = useCoreRailDownloads(useMemo(() => shelf(games, running, new Set(installing.split(",")), catalog, pins, sources, pinAdded, storeGames),
-    [games, running, installing, catalog, pins, sources, pinAdded, storeGames])); // Core 2.0.0: RomM and My sources downloads join the rail
+  const list = useQuickResumeFirst(useCoreRailDownloads(useMemo(() => shelf(games, running, new Set(installing.split(",")), catalog, pins, sources, pinAdded, storeGames),
+    [games, running, installing, catalog, pins, sources, pinAdded, storeGames])), suspendedIds); // Core 2.0.0: RomM and My sources downloads join the rail; 2.4.0: Quick Resume first
   const rem = useRem();
   const reduceMotion = useReducedMotion();
   const aspects = useEmulationCoverAspects(!square && games.some((game) => !!game.emulationPlatform));
@@ -348,7 +350,7 @@ export function Home({ active }: { active: boolean }) {
           setBtn(0);
           return setZone("hub");
         case "down":
-          return corePicksDown() || "edge"; // Core: Holiday picks (src/eternal/motion/canon.tsx)
+          return corePicksDown() || coreContinueDown() || "edge"; // Core: Holiday picks (src/eternal/motion/canon.tsx), then Continue watching (2.4.0; 3.0.0 review L3: 2.4.0's order again)
         case "a":
           if (!game) return openLibrary();
           // Core 2.3.0 (2.2.0 tour): a suspended game opens its page too (moon, "Suspended · 12 min ago", A Resume).
@@ -397,7 +399,7 @@ export function Home({ active }: { active: boolean }) {
   // Andrea (173): with vertical covers an emulated game keeps its console's box shape at the height of
   // the PC covers, so some cards are wider and some narrower; with square covers every card is square.
   const widthOf = (g: Game | null | undefined) => !square && g?.emulationPlatform
-    ? CARD_W * 1.5 * consoleAspect(aspects, g.emulationPlatform) : width;
+    ? CARD_W * 1.5 * tileAspect(aspects, g) : width; // Core 2.4.0: the art's own shape
   const starts: number[] = [];
   // One more place after the games: the library card.
   for (let i = 0, at = 0; i <= list.length; i++) {
@@ -457,6 +459,7 @@ export function Home({ active }: { active: boolean }) {
         }
       }}>
         <motion.div className="shelf-glow" animate={{ x: 0 }} transition={spring.rail} />
+        <CoreShelfLabel suspended={!!game && suspendedIds.has(game.id)} hub={zone === "hub"} />
         {list.map((g, i) => {
           const focused = i === c;
           // Only the edge of the previous card shows, dimmed, so the shelf shows it goes on that way.
@@ -479,7 +482,7 @@ export function Home({ active }: { active: boolean }) {
                 coreSuspended={suspendedIds.has(g.id)}
                 playingDot
                 className={focused ? "is-current" : ""}
-                aspect={!square && g.emulationPlatform ? consoleAspect(aspects, g.emulationPlatform) : undefined}
+                aspect={!square && g.emulationPlatform ? tileAspect(aspects, g) : undefined}
                 // A game without its box still shows its square cover inside the box's frame, as in Emulation.
                 shape={!square && g.emulationPlatform ? "original" : undefined}
                 lazy={i > 10}

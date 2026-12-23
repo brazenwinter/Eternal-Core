@@ -44,8 +44,12 @@ pub fn set_region(choice: &str) -> Result<(), String> {
 /// Core 2.1.0 (2.0.0 tour: "Core box art still horrible"): without a key, or when SteamGridDB has nothing, the free
 /// libretro box-art library's front box for the box art region (`thumbnails.libretro.com`), a whole, squarely cut scan
 /// with the console's own banner on it. The frontend tells the two apart by the address (src/eternal/game/boxArt.tsx).
+///
+/// Core 2.5.0 (2.4.0 tour, his yes to Question 2): the key is his own, typed into Core and kept in Windows' Credential
+/// Manager ("steamgriddb-key", vault.rs); Artwork's own key (Aster's settings) still counts when that one isn't set. The
+/// key is never logged.
 pub async fn clean(app: &AppHandle, title: &str, console: &str) -> Result<Option<String>, String> {
-    let key = app.state::<crate::store::AppState>().user.lock().map_err(|_| "busy")?.settings.steamgriddb_key.trim().to_owned();
+    let key = steamgriddb_key(app)?;
     if !key.is_empty() {
         let choices = crate::art::emulation_art_choices(&key, "cover", title, console).await;
         let found = choices.ok().and_then(|choices| choices.into_iter()
@@ -55,6 +59,12 @@ pub async fn clean(app: &AppHandle, title: &str, console: &str) -> Result<Option
         if found.is_some() { return Ok(found); }
     }
     Ok(libretro::front_box(title, console, &region()).await)
+}
+
+/// Core 2.5.0: Core's own SteamGridDB key (Credential Manager), else Artwork's. Empty when neither is set.
+fn steamgriddb_key(app: &AppHandle) -> Result<String, String> {
+    if let Some(key) = super::vault::get("steamgriddb-key").map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) { return Ok(key); }
+    Ok(app.state::<crate::store::AppState>().user.lock().map_err(|_| "busy")?.settings.steamgriddb_key.trim().to_owned())
 }
 
 mod libretro {
@@ -163,6 +173,8 @@ mod libretro {
         let mut score = 0;
         if tags.contains(region_tag) { score += 100; } else if tags.contains("world") { score += 60; }
         else if region_tag == "usa" && tags.contains("canada") { score += 40; }
+        // Core 2.4.0 (his yes to Q5): next, a Japanese box (CERO's small corner mark) before Europe's big rating square.
+        else if matches!(region_tag, "usa" | "world") && tags.contains("japan") { score += 30; }
         if !tags.contains("(rev") && !tags.contains("(v1.") { score += 10; }
         if !tags.contains("disc 2") && !tags.contains("disc 3") { score += 5; }
         Some(score)
@@ -493,9 +505,22 @@ mod tests {
     }
 
     #[test]
+    fn catalog_scans_put_small_rating_marks_before_big_ones() {
+        let usa = crate::emulation_metadata::region_order("usa").unwrap();
+        let at = |name: &str| usa.iter().position(|region| *region == name).unwrap_or(usa.len());
+        assert!(at("North America") < at("World") && at("World") < at("Japan") && at("Japan") < at("Germany"));
+        let world = crate::emulation_metadata::region_order("world").unwrap();
+        assert!(world.iter().position(|r| *r == "Japan") < world.iter().position(|r| *r == "Europe"));
+    }
+
+    #[test]
     fn libretro_names_match_by_title_and_region() {
         let want = libretro::plain("The Legend of Zelda: A Link to the Past");
         assert_eq!(want, libretro::plain("Legend of Zelda, The - A Link to the Past"));
+        // Core 2.4.0: without a US or World box, the Japanese one before Europe's (rating marks small before big).
+        let japan = libretro::score("Legend of Zelda, The - A Link to the Past (Japan)", &want, "usa");
+        let europe = libretro::score("Legend of Zelda, The - A Link to the Past (Germany)", &want, "usa");
+        assert!(japan > europe);
         let usa = libretro::score("Legend of Zelda, The - A Link to the Past (USA)", &want, "usa");
         let eur = libretro::score("Legend of Zelda, The - A Link to the Past (Europe)", &want, "usa");
         assert!(usa > eur);

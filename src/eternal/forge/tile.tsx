@@ -28,10 +28,10 @@ export function agoText(at: number | null | undefined): string {
 }
 
 /** Opens Forge on a game, on a tab. */
-export function openForge(game: Game, tab: ForgeTab = "installed") {
+export function openForge(game: Game, tab?: ForgeTab) {
   if (!forgeable(game)) { toast(t("Forge needs the game installed on this PC first."), "info"); return; }
   useStore.setState({ gameMenu: null });
-  useForgePage.setState({ game, tab });
+  useForgePage.setState({ game, tab: tab ?? "installed", asked: tab ?? null }); // 2.5.0: no tab asked for: Browse when it has no mods
 }
 
 export function ForgeTile({ game, focused }: { game: Game; focused: boolean }) {

@@ -27,18 +27,24 @@
 // "focus" with the buttons that can be pressed): 10 s back, Pause, 10 s on, Subtitles, Audio, Next, Corner, Full screen,
 // Close, the focused one in the accent with the short white line. After 10 s without a press they fade and only the
 // picture is left ("idle"); holding B fills a ring on Close ("ring").
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { playbackLanguageName } from "../../cinemaPlayback";
 import type { PipSource } from "./pipPlayer";
-import { matchTrack, nextAudio, nextSubtitle, trackState, type PipTrack } from "./pipTracks";
+import { firstSubtitleIn, matchTrack, nextAudio, nextSubtitle, subScaleFor, trackState, type PipTrack } from "./pipTracks";
 import { agreed, cropFromDetect, cropFromVideo, mpvCrop, NO_CROP, sameCrop, shapeOf, type Crop } from "./pipShape";
+import { creditsStart, nextCardFill, nextCardLine } from "../streams/nextUpRules"; // 2.4.0; 2.5.0 the Next card's words
+import { bigHintLine, XBOX_BIG_LABELS, type BigPadLabels } from "./pipBigRow"; // 3.0.0: the hint line from the pad in his hands
 import "./media.css";
+import { fillStyle } from "../look/motion";
 
 type Mpv = typeof import("tauri-plugin-libmpv-api");
 
 const describe = (crop: Crop) => `top ${(crop.top * 100).toFixed(1)}%, bottom ${(crop.bottom * 100).toFixed(1)}%, `
   + `left ${(crop.left * 100).toFixed(1)}%, right ${(crop.right * 100).toFixed(1)}%`;
+
+/** 3.0.0 (B7): a line in Core's log from this window, under [core:pip]. */
+const pipLog = (line: string) => void import("../../api").then(({ api: app }) => app.log("info", `[core:pip] ${line}`)).catch(() => {});
 
 async function tellShape(aspect: number | null, crop?: string) {
   if (!aspect && !crop) return;
@@ -59,9 +65,10 @@ function clock(seconds: number) {
 
 const CORNER_WORDS: Record<string, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
 
-type NextCard = { show: boolean; title: string; code: string; left: number; starting: boolean; failed?: boolean };
+/** 2.5.0: `total` is the countdown's length (5 s after a press of Next, 10 s at an episode's end); `pressed` a press began it. */
+type NextCard = { show: boolean; title: string; code: string; left: number; starting: boolean; failed?: boolean; total?: number; pressed?: boolean };
 type Command = { cmd: string; by?: number; level?: number; on?: boolean; accent?: string; button?: string; corner?: string; source?: PipSource;
-  ms?: number; enabled?: string[] } & Partial<NextCard>;
+  ms?: number; enabled?: string[]; pad?: BigPadLabels } & Partial<NextCard>;
 
 const nameOf = (lang: string) => { try { return playbackLanguageName(lang); } catch { return lang; } };
 const sameLanguage = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || nameOf(a).toLowerCase() === nameOf(b).toLowerCase();
@@ -84,7 +91,9 @@ function RowControl({ id, label, focus, lit, big, small, children }: {
 }) {
   const off = focus.enabled.length > 0 && !focus.enabled.includes(id);
   const cls = `core-pip-big-btn${big ? " is-play" : ""}${small ? " is-small" : ""}${focus.button === id ? " is-focus" : ""}${lit === id ? " is-lit" : ""}${off ? " is-off" : ""}`;
-  return <span className={cls} aria-label={label} aria-disabled={off || undefined} aria-current={focus.button === id || undefined}>{children}</span>;
+  // 3.0.0 (2.5.0 tour P1): each button's name sits under its icon (the row was icons only).
+  return <span className={cls} aria-label={label} aria-disabled={off || undefined} aria-current={focus.button === id || undefined}>{children}
+    <span className="core-pip-big-name" aria-hidden="true">{label}</span></span>;
 }
 
 export function PipWindow() {
@@ -98,16 +107,33 @@ export function PipWindow() {
   const [next, setNext] = useState<NextCard | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const mpv = useRef<Mpv | null>(null);
+  /** 3.0.0 (B7): the bars mpv's look found, and a way to cut them again (or keep them) when subtitles go on or off. */
+  const barsFound = useRef<{ crop: Crop; how: string } | null>(null);
+  const reapplyBars = useRef<(() => Promise<void>) | null>(null);
   const ended = useRef(false);
   const timers = useRef<{ lit?: number; corner?: number }>({});
   /** 2.2.0: the sleep's black over the picture (sleep.tsx), and its fade time. */
   const [dark, setDark] = useState<{ on: boolean; ms: number }>({ on: false, ms: 0 });
   /** 2.3.0: the row's focus and what can be pressed, the fade, the hold-B ring and a moment of the volume. */
   const [focus, setFocus] = useState<{ button: string; enabled: string[] }>({ button: "play", enabled: [] });
+  /** 3.0.0 (2.5.0 tour P1): the buttons' names on the controller in his hands, from Core's main window (PipBigInput.tsx). */
+  const [padLabels, setPadLabels] = useState<BigPadLabels>(XBOX_BIG_LABELS);
   const [idle, setIdle] = useState(false);
+  // 2.4.0 (2.3.0 tour, PiP): a thin progress line along the bottom edge, shown with the controls: in the corner while
+  // paused and for a few seconds after any press; it fades with them.
+  const [nudged, setNudged] = useState(0);
+  useEffect(() => {
+    if (!nudged) return;
+    const timer = window.setTimeout(() => setNudged(0), 4000);
+    return () => window.clearTimeout(timer);
+  }, [nudged]);
   const [ring, setRing] = useState<{ on: boolean; ms: number }>({ on: false, ms: 1000 });
   const [volumeShown, setVolumeShown] = useState(false);
   const volumeTimer = useRef(0);
+
+  // 3.0.0 (B7): subtitles Streaming's web player made in its page come as text; here they become this window's own tracks.
+  const vttUrls = useMemo(() => (source?.subtitles ?? []).map((sub) => sub.vtt ? URL.createObjectURL(new Blob([sub.vtt], { type: "text/vtt" })) : undefined), [source]);
+  useEffect(() => () => vttUrls.forEach((url) => url && URL.revokeObjectURL(url)), [vttUrls]);
 
   // Ask Core for the video once listening.
   useEffect(() => {
@@ -120,16 +146,26 @@ export function PipWindow() {
     return () => stop?.();
   }, []);
 
+  // 2.5.0: the window grows into the big view and back; the subtitles' floor follows its height.
+  useEffect(() => {
+    const fit = () => void mpv.current?.setProperty("sub-scale", String(subScaleFor(window.innerHeight * (window.devicePixelRatio || 1), window.screen.height * (window.devicePixelRatio || 1)))).catch(() => {});
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+
   // mpv for Streaming's films; once it plays, its shape, then cropdetect for baked-in bars.
   useEffect(() => {
     if (source?.kind !== "mpv") return;
     let alive = true;
     ended.current = false;
+    barsFound.current = null;
     void (async () => {
       const api = await import("tauri-plugin-libmpv-api");
       await mpvGone;
       if (!alive) return;
-      await api.init({ initialOptions: { "keep-open": "yes", hwdec: "auto-safe", "force-window": "yes", osc: "no", "input-default-bindings": "no" }, observedProperties: [] });
+      // 2.5.0 (his 2.4.0 tour): subtitles scale with the window, and never below a readable size (subScaleFor).
+      await api.init({ initialOptions: { "keep-open": "yes", hwdec: "auto-safe", "force-window": "yes", osc: "no", "input-default-bindings": "no",
+        "sub-scale-by-window": "yes", "sub-scale": String(subScaleFor(window.innerHeight * (window.devicePixelRatio || 1), window.screen.height * (window.devicePixelRatio || 1))) }, observedProperties: [] });
       if (!alive) { mpvGone = mpvGone.then(() => api.destroy()).catch(() => {}); return; }
       mpv.current = api;
       await api.setProperty("start", source.at > 0 ? String(Math.floor(source.at)) : "none").catch(() => {});
@@ -142,10 +178,14 @@ export function PipWindow() {
       for (let tries = 0; alive && tries < 40 && !(dw && dh); tries++) { await sleep(250); dw = await number("dwidth"); dh = await number("dheight"); }
       if (!alive || !dw || !dh) return;
       await tellShape(shapeOf(dw, dh));
-      // 2.2.0: the add-on subtitles Streaming had, and the subtitle and audio track chosen there.
-      for (const sub of source.subtitles ?? []) {
-        await api.command("sub-add", [sub.url, "auto", sub.title || sub.lang || "", sub.lang || ""]).catch(() => {});
+      // 2.2.0: the add-on subtitles Streaming had, and the subtitle and audio track chosen there. 3.0.0 (B7): each add is
+      // counted in the log, so a hand-over that loses them says where.
+      let added = 0;
+      const wanted = (source.subtitles ?? []).filter((sub) => !sub.vtt);
+      for (const sub of wanted) {
+        if (await api.command("sub-add", [sub.url, "auto", sub.title || sub.lang || "", sub.lang || ""]).then(() => true, () => false)) added++;
       }
+      if (wanted.length) pipLog(`window added ${added} of ${wanted.length} subtitles`);
       if (source.wish && live()) {
         const list = await api.getProperty<unknown>("track-list", "node").catch(() => null);
         const tracks = Array.isArray(list) ? list as PipTrack[] : [];
@@ -153,8 +193,12 @@ export function PipWindow() {
         if (audio) await api.setProperty("aid", String(audio.id)).catch(() => {});
         if (source.wish.sub === null) await api.setProperty("sid", "no").catch(() => {});
         else {
-          const sub = matchTrack(tracks, "sub", source.wish.sub, sameLanguage);
+          // 2.5.0: when Streaming's exact track isn't here, the first one in the same language (or his own) instead.
+          const exact = matchTrack(tracks, "sub", source.wish.sub, sameLanguage);
+          const sub = exact ?? (source.wish.sub !== undefined ? firstSubtitleIn(tracks, source.wish.sub?.lang || navigator.language.split("-")[0], sameLanguage) : undefined);
           if (sub) await api.setProperty("sid", String(sub.id)).catch(() => {});
+          pipLog(sub ? `window shows subtitles${sub.lang ? ` (${sub.lang})` : ""}` : source.wish.sub ? "window found no subtitle track to match Streaming's choice" : "window: subtitles off");
+          if (sub && !exact) void import("../../api").then(({ api: app }) => app.log("info", `Core pip: subtitles in ${sub.lang ?? "his language"} picked (Streaming's own track wasn't carried)`)).catch(() => {});
         }
       }
 
@@ -183,9 +227,17 @@ export function PipWindow() {
         if (live()) await api.setProperty("hwdec", "auto-safe").catch(() => {});
         return second;
       };
-      const apply = async (found: Crop, how: string) => {
+      // 3.0.0 (B7, "PIP subtitles don't work"): mpv draws text subtitles in the black bars when it can, and cutting the bars
+      // (video-crop, or panscan on older mpv, which scales past the window's edges) cut the lines off with them. While
+      // subtitles show, the bars stay; turning subtitles off (the Player's Subtitles button) cuts them again.
+      const subsShowing = async () => { const sid = await text("sid"); return !!sid && sid !== "no" && sid !== "false"; };
+      const apply = async (wanted: Crop, how: string) => {
         const [w, h] = await Promise.all([number("width"), number("height")]);
         if (!live() || !w || !h) return;
+        barsFound.current = { crop: wanted, how };
+        const keep = !sameCrop(wanted, NO_CROP, 0) && await subsShowing();
+        const found = keep ? NO_CROP : wanted;
+        if (keep) pipLog(`subtitles showing: the black bars stay so the text has room (${how})`);
         if (sameCrop(found, NO_CROP, 0)) {
           await api.setProperty("video-crop", "").catch(() => api.setProperty("panscan", 0).catch(() => {}));
         } else {
@@ -194,6 +246,7 @@ export function PipWindow() {
         }
         await tellShape(shapeOf(dw, dh, found), `${how}: ${describe(found)}`);
       };
+      reapplyBars.current = async () => { const was = barsFound.current; if (was && live()) await apply(was.crop, `${was.how}, subtitles changed`); };
       await sleep(2000);
       const first = await look(2.5);
       if (!live()) return;
@@ -260,10 +313,10 @@ export function PipWindow() {
     return { sub: sub ? { lang: sub.lang, title: sub.title } : tracks.some((track) => track.type === "sub") ? null : undefined,
       audio: audio ? { lang: audio.lang, title: audio.title } : undefined };
   };
-  const read = async (): Promise<{ position: number; duration: number; playing: boolean; ended: boolean; volume: number; url?: string;
+  const read = async (): Promise<{ position: number; duration: number; playing: boolean; ended: boolean; volume: number; url?: string; credits?: number;
     tracks?: { subtitles?: string | null; audio?: string }; wish?: ReturnType<typeof wishOf> }> => {
     const tracks = await tracksNow().catch((): PipTrack[] => []);
-    const extra = { url: source?.url, tracks: trackState(tracks, nameOf), wish: wishOf(tracks),
+    const extra = { url: source && "url" in source ? source.url : undefined, tracks: trackState(tracks, nameOf), wish: wishOf(tracks),
       audioCount: tracks.filter((track) => track.type === "audio").length };
     const player = video.current;
     if (player) return { position: player.currentTime, duration: player.duration || 0, playing: !player.paused, ended: player.ended,
@@ -272,8 +325,11 @@ export function PipWindow() {
     if (!api) return { ...status, ended: ended.current, ...extra };
     const text = async (name: string) => { try { return await api.getProperty<string | null>(name, "string"); } catch { return null; } };
     const [position, duration, pause, eof, volume] = await Promise.all([text("time-pos"), text("duration"), text("pause"), text("eof-reached"), text("volume")]);
+    // 2.4.0: the file's marked credits, so the next episode jumps early only there (streams/nextUpRules.ts).
+    const chapters = await api.getProperty<unknown>("chapter-list", "node").catch(() => null);
+    const credits = creditsStart(chapters, Number(duration) || status.duration);
     return { position: Number(position) || status.position, duration: Number(duration) || status.duration, playing: pause !== "yes", ended: eof === "yes",
-      volume: volume == null ? status.volume : Math.round(Number(volume) || 0), ...extra };
+      volume: volume == null ? status.volume : Math.round(Number(volume) || 0), credits, ...extra };
   };
 
   // Every half second, where it got to (a quarter second in the big view, for its seek bar).
@@ -294,6 +350,7 @@ export function PipWindow() {
       stop = await listen<Command>("core-pip-command", async ({ payload }) => {
         const player = video.current;
         const api = mpv.current;
+        if (!["focus", "idle", "ring", "report", "stop", "sleep", "wake", "pad"].includes(payload.cmd)) setNudged(Date.now());
         if (payload.cmd === "play-pause") {
           if (player) { if (player.paused) void player.play().catch(() => {}); else player.pause(); }
           else if (api) await api.command("cycle", ["pause"]).catch(() => {});
@@ -316,8 +373,11 @@ export function PipWindow() {
         } else if (payload.cmd === "big") {
           setBig(!!payload.on);
           if (payload.accent) setAccent(payload.accent);
+          if (payload.pad) setPadLabels(payload.pad);
           setIdle(false);
           setRing({ on: false, ms: 1000 });
+        } else if (payload.cmd === "pad" && payload.pad) {
+          setPadLabels(payload.pad);
         } else if (payload.cmd === "focus" && payload.button) {
           setFocus({ button: payload.button, enabled: payload.enabled ?? [] });
         } else if (payload.cmd === "idle") {
@@ -336,7 +396,7 @@ export function PipWindow() {
         } else if (payload.cmd === "next") {
           if (payload.accent) setAccent(payload.accent);
           setNext(payload.show ? { show: true, title: payload.title ?? "", code: payload.code ?? "", left: payload.left ?? 0, starting: !!payload.starting,
-            failed: !!payload.failed } : null);
+            failed: !!payload.failed, total: payload.total, pressed: !!payload.pressed } : null);
         } else if (payload.cmd === "swap" && payload.source) {
           // 2.1.0: the next episode, in the same window.
           ended.current = false;
@@ -351,8 +411,10 @@ export function PipWindow() {
           const tracks = await tracksNow().catch((): PipTrack[] => []);
           const to = payload.cmd === "sub-next" ? nextSubtitle(tracks) : nextAudio(tracks);
           if (to === undefined) return;
-          if (api) await api.setProperty(payload.cmd === "sub-next" ? "sid" : "aid", String(to)).catch(() => {});
-          else if (player && payload.cmd === "sub-next") {
+          if (api) {
+            await api.setProperty(payload.cmd === "sub-next" ? "sid" : "aid", String(to)).catch(() => {});
+            if (payload.cmd === "sub-next") await reapplyBars.current?.().catch(() => {});
+          } else if (player && payload.cmd === "sub-next") {
             [...player.textTracks].forEach((track, index) => { track.mode = index === to ? "showing" : "disabled"; });
           } else if (player) {
             const list = (player as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> }).audioTracks;
@@ -398,7 +460,7 @@ export function PipWindow() {
     : undefined) as CSSProperties | undefined;
   const share = status.duration > 0 ? Math.min(1, status.position / status.duration) : 0;
   const style = { "--core-pip-accent": accent } as CSSProperties;
-  return <div className={`core-pip${source.kind === "html" ? " is-html" : ""}${status.playing || big ? "" : " is-paused"}${big ? " is-big" : ""}`}
+  return <div className={`core-pip${source.kind === "html" || source.kind === "waiting" ? " is-html" : ""}${status.playing || big ? "" : " is-paused"}${big ? " is-big" : ""}`}
     style={style} aria-label={t("Picture in picture")}>
     {source.kind === "html" && <video key={source.url} ref={video} src={source.url} autoPlay playsInline style={videoStyle}
       onLoadedMetadata={(event) => {
@@ -408,20 +470,24 @@ export function PipWindow() {
       }}
       onPlaying={(event) => lookForBars(event.currentTarget)}
       onEnded={() => { ended.current = true; }}>
-      {(source.subtitles ?? []).map((sub, index) => <track key={sub.url} kind="subtitles" src={sub.url} srcLang={sub.lang} label={sub.title || sub.lang}
+      {(source.subtitles ?? []).map((sub, index) => <track key={sub.url} kind="subtitles" src={vttUrls[index] ?? sub.url} srcLang={sub.lang} label={sub.title || sub.lang}
         default={!!source.wish?.sub && index === (source.subtitles ?? []).findIndex((item) => item.lang === source.wish?.sub?.lang)} />)}
     </video>}
+    {source.kind === "waiting" && <div className="core-pip-waiting" role="status" aria-label={t("Getting the video ready")}>
+      {source.art && <img src={source.art} alt="" />}
+      <span className="core-pip-waiting-ring" aria-hidden="true" />
+    </div>}
     {big && <div className={`core-pip-big${idle ? " is-idle" : ""}`} role="group" aria-label={t("Video controls")}>
-      <div className="core-pip-big-hint">{t("◀ ▶ choose · Ⓐ press · LB RB 10 s · ▲ ▼ volume · Ⓑ to its corner · hold Ⓑ close")}</div>
+      <div className="core-pip-big-hint">{bigHintLine(padLabels, (phrase, vars) => t(phrase, vars))}</div>
       <div className="core-pip-big-shade" aria-hidden="true" />
       <div className="core-pip-big-seek">
         <span>{clock(status.position)}</span>
-        <div className="core-pip-big-bar"><b style={{ width: `${share * 100}%` }} /><i style={{ left: `${share * 100}%` }} /></div>
+        <div className="core-pip-big-bar" style={fillStyle(share)}><b /><i /></div>
         <span className="is-muted">{clock(status.duration)}</span>
       </div>
       {volumeShown && <div className="core-pip-big-level" role="status">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
-        <span className="core-pip-big-volume"><b style={{ width: `${status.volume}%` }} /></span>
+        <span className="core-pip-big-volume"><b style={fillStyle(status.volume / 100)} /></span>
       </div>}
       <div className="core-pip-big-row">
         <span className="core-pip-big-title">{source.title}</span>
@@ -467,8 +533,13 @@ export function PipWindow() {
     {next?.show && <div className="core-pip-next" role="status" aria-live="polite">
       <span className="core-pip-next-label">{t("Next episode")}</span>
       <strong className="core-pip-next-title">{next.code ? <span>{next.code}</span> : null}{next.title}</strong>
-      <span className="core-pip-next-line">{next.failed ? t("Couldn't start the next episode.") : next.starting ? t("Finding a way to watch it…") : t("Playing in {n} s", { n: next.left })}</span>
-      {!next.failed && <span className="core-pip-next-bar" aria-hidden="true"><span style={{ transform: `scaleX(${next.starting ? 1 : (10 - next.left) / 10})` }} /></span>}
+      {/* 2.5.0 (his 2.4.0 tour): "S22 · E6 · Playing in 5 s" while the sources load, then the episode starting; never
+          the old "finding" line (nextUpRules.ts). */}
+      <span className="core-pip-next-line">{nextCardLine(next, (key, vars) => t(key, vars))}</span>
+      {!next.failed && <span className="core-pip-next-bar" aria-hidden="true"><span style={{ transform: `scaleX(${nextCardFill(next)})` }} /></span>}
+    </div>}
+    {!big && status.duration > 0 && <div className={`core-pip-line${!status.playing || nudged ? " is-shown" : ""}`} aria-hidden="true">
+      <b style={{ width: `${share * 100}%` }} />
     </div>}
     <div className="core-pip-dark" aria-hidden="true" style={{ opacity: dark.on ? 1 : 0, transition: `opacity ${dark.on ? dark.ms : 0}ms ease` }} />
   </div>;

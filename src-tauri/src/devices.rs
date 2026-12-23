@@ -380,6 +380,9 @@ mod native {
                 steam_pad = true;
                 continue;
             }
+            // Core 2.4.0: Wii Remotes come from Core's own reader, one row per remote that answers (the DolphinBar
+            // always shows Windows four of them, empty slots too).
+            if crate::eternal::pads::identify(vendor, product, "").kind == "wiimote" { continue; }
             let wireless = raw.IsWireless().unwrap_or(false);
             let name = raw.DisplayName().map(|n| n.to_string()).unwrap_or_default();
             let controller = raw.cast::<IGameController>().ok();
@@ -422,13 +425,15 @@ mod native {
         }
         // Game controllers Windows Gaming Input does not report still show, from their HID interface.
         for (n, interface) in hid.iter().enumerate() {
-            if !interface.game || used[n] || found.iter().any(|c: &Controller| c.vendor_id == interface.vendor && c.product_id == interface.product) {
+            if !interface.game || used[n] || found.iter().any(|c: &Controller| c.vendor_id == interface.vendor && c.product_id == interface.product)
+                || crate::eternal::pads::identify(interface.vendor, interface.product, "").kind == "wiimote" {
                 continue;
             }
             let node = node_of(interface);
             found.push(Controller {
                 id: interface.id.clone(),
-                name: node.map(|b| b.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| interface.name.clone()),
+                name: if crate::eternal::steam_controller::is_valve_controller(interface.vendor, interface.product) { crate::eternal::steam_controller::name(interface.product).to_owned() }
+                    else { node.map(|b| b.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| interface.name.clone()) },
                 vendor_id: interface.vendor,
                 product_id: interface.product,
                 kind: controller_kind(&interface.name, false, false, false, false),
@@ -439,7 +444,8 @@ mod native {
         // Core 1.4.0: a Steam Controller on its puck shows Windows no game controller of its own, only Steam
         // Input's stand-in, which is skipped above. With both there, the Valve controller is listed by itself
         // (src/eternal/steam_controller.rs knows its ids): on the puck, Bluetooth or a cable.
-        if steam_pad {
+        // 2.4.0: also when Core's own reader (SDL 3.4) has it open, with no stand-in and Steam closed.
+        if steam_pad || crate::eternal::steam_controller::sdl_has_one() {
             for interface in &hid {
                 if !crate::eternal::steam_controller::is_valve_controller(interface.vendor, interface.product)
                     || found.iter().any(|c: &Controller| c.vendor_id == interface.vendor && c.product_id == interface.product) { continue; }

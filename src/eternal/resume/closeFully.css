@@ -15,5 +15,8 @@
 .details-actions .details-command[data-core-close-hold] { position: relative; --core-close-ring-x: calc(.95rem + .725rem); }
 /* The Control Center's footer: round the round button, as the power button's ring. */
 .cc-footer .cc-item > .core-close-ring-slot { width: calc(100% + .6rem); height: calc(100% + .6rem); }
-/* A row in a panel (Now Playing's Close game, Quick Resume's Close game fully): a ring at the row's right end. */
+/* A row in a panel (Now Playing's Close game, Quick Resume's Close game fully): Core 2.4.0 (T23Holds), round the row's own
+   icon, as on every Close button, no longer squeezed into the row's right end. */
+.core-xr-icon { position: relative; }
+.core-xr-icon > .core-close-ring-slot { width: 2.9rem; height: 2.9rem; }
 .core-xr-right > .core-close-ring-slot { position: relative; display: block; top: auto; left: auto; translate: none; width: 2rem; height: 2rem; }

@@ -1,0 +1,484 @@
+// Core 2.5.0: the Jarvis hub's Play section (board T24Jarvis), the 2.4.0 Jarvis tab inside the hub: the full picks with their
+// reasons, Something short and Finish one as filters (L2/R2), and Surprise me's die. Jarvis's line now shows in the hub's
+// header (JarvisTab.tsx), not in a bubble from the bar; the row it deals is the one the widget shares (picks.ts).
+//
+// Before 2.5.0: the Jarvis tab: Aster's For You tab (src/views/Tonight.tsx), renamed and given Jarvis's voice. Signed off by
+// Vonn on 19 Dec 2026 (Gemini's Jarvis tab v2): the bubble comes out of Jarvis's core in the bar (the cyan core
+// beside the Core mark, in the place For You's clock had), opens in 350 ms and closes in 250 ms (a 150 ms
+// crossfade with reduced motion); the lines come from Jarvis's bank (lines.ts) and never repeat; a Surprise me
+// tile ends the row. Recommendations stay Aster's own (src/tonight.ts), not AI.
+//
+// This is a Core copy of Tonight.tsx, used by one Core hook in src/App.tsx. When upstream changes Tonight.tsx,
+// port the change here by hand (docs/eternal/UPSTREAM.md). Unchanged pieces keep Aster's comments.
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { artEdge, preloadImages, prepareThumbnails, Priority } from "../../artLoader";
+import { Cover, coverPath, coverPreloadSrc } from "../../components/Cover";
+import { GameName } from "../../components/GameName";
+import { useHints, type Hint } from "../../components/Hints";
+import { Img } from "../../components/Img";
+import { AchievementsStat, Stat } from "../../components/Stat";
+import { api } from "../../api";
+import { t } from "../../i18n";
+import { Layer, useInput } from "../../input";
+import { ease } from "../../motion";
+import { isGame, launchFromDetails, openGameDetails, openGameMenu, setFocus, setSelected, useStore } from "../../store";
+import { mostPlayedGenre, tonightPicks, type TonightPick, type TonightReason } from "../../tonight";
+import type { Game } from "../../types";
+import { lastPlayed, playedTime, size } from "../../util";
+import { isEmulatedGame } from "../../views/libraryView";
+import { formatHours, hltbFor } from "../hltb";
+import { isTool } from "../utilities";
+import { situationOf } from "./api";
+import { JarvisCore } from "./marks";
+import { gameFacts, jarvisSpeak } from "./speak";
+import { playJarvisMoment, publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
+import { nothingLeftLine, shuffleReel, surprisePick, surprisePool } from "./surprise";
+import { Die, nextDieValue } from "./Die"; // 2.2.0: a real cube that tumbles (T21Jarvis)
+import { dayTurn, publishPicks } from "./picks";
+import { finishPicks, shortPicks } from "./surprise";
+import { useMeanings } from "../controls/useMeanings";
+import "../../views/tonight.css";
+import "./jarvis.css";
+import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
+import { CURVE, SEC } from "../look/motion";
+
+const TITLES: Record<TonightReason, () => string> = {
+  resume: () => t("You are playing it"),
+  leaving: () => t("Leaving Game Pass"),
+  almost: () => t("Almost at 100%"),
+  complete: () => t("To complete"),
+  unfinished: () => t("Left halfway"),
+  fresh: () => t("Just added"),
+  trending: () => t("Trending now"),
+  released: () => t("Just released"),
+  favorite: () => t("One of your favourites"),
+  genre: () => t("Your genre lately"),
+  backlog: () => t("Never started"),
+  classic: () => t("An old love"),
+};
+
+/** The small line over a pick: Aster's reason, or (Something short) about how long it takes. */
+function reasonOf(pick: TonightPick & { hours?: number }): string {
+  return pick.hours ? t("About {hours} to beat", { hours: formatHours(pick.hours) }) : TITLES[pick.reason]();
+}
+
+/** The words start once the bubble has nearly finished growing: four steps of the 45 ms between two words. */
+const BUBBLE_WORDS_AFTER = 4;
+/** Signed off: in 350 ms. */
+const BUBBLE_IN = .35;
+/** The time between two words as they appear (Aster's speech, ui-speech-word). */
+const WORD_MS = 45;
+/** Jarvis listens this long after a move before he settles (his comment usually comes first). */
+const LISTEN_MS = 1600;
+/** Seven of Aster's picks, then the Surprise me tile: eight across, as Aster's row. */
+const ROW = 7;
+/** The rail's id for the Surprise me tile. */
+const SURPRISE = "core:surprise";
+/** The reveal: how long each face of the die shows, slowing down, before it lands on the pick. */
+/** 2.1.0 (T20Jarvis): the die hops and tumbles three times in about 0.9 s, then settles on the pick. */
+const REEL_STEPS = [240, 240, 240, 180];
+
+/** How long the greeting stays before I start talking about the game in focus, if nobody moves first. */
+const GREETING_HOLD = 4200;
+/** The selection has to rest this long on a game before I say something about it: running along the row says nothing. */
+const COMMENT_SETTLE = 450;
+
+/** Where a game is going strong right now. */
+type Trend = "steam" | "pass" | "played";
+/** A title as the charts and the stores both spell it: letters and digits only. */
+const titleKey = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The one line that says why this game, built from what Aster knows about it. 1.4.0: hours played are left out
+ *  here; the stats row under it shows them, once (owner's tour). */
+function why({ game, reason, genre }: TonightPick, trend?: Trend): string {
+  const when = lastPlayed(game.lastPlayed);
+  const last = when ? t("last time: {when}", { when }) : "";
+  const share = t("{percent}% of the achievements are yours", { percent: Math.round(game.achievements?.percent ?? 0) });
+  const facts = reason === "almost" ? [share, last]
+    : reason === "complete" ? [share, last]
+    : reason === "fresh" ? [t("installed and not opened yet")]
+    : reason === "backlog" ? (game.installed ? [t("waiting on your disk"), game.sizeBytes && !isEmulatedGame(game) ? size(game.sizeBytes) : ""] : [t("in your library, not installed yet")])
+    : reason === "trending" ? [trend === "played" ? t("among the most played on Steam right now") : trend === "steam" ? t("among the best sellers on Steam") : t("among the most played on Game Pass")]
+    : reason === "released" ? [t("it came out not long ago")]
+    : reason === "leaving" ? [t("it leaves Game Pass soon")]
+    : reason === "genre" ? [genre, last]
+    : [last];
+  return facts.filter(Boolean).join(" · ");
+}
+
+/** The line under a Surprise me game: what it has been, from what Aster knows (hours played are in its stats row). */
+function surpriseWhy(game: Game): string {
+  const when = lastPlayed(game.lastPlayed);
+  return [game.playtimeMinutes > 0 ? "" : t("installed and not opened yet"),
+    when ? t("last time: {when}", { when }) : ""].filter(Boolean).join(" · ");
+}
+
+/** What Jarvis may say about a game on this page: everything but the hours played, which the stats row shows. */
+const tabFacts = (game: Game, extra?: Parameters<typeof gameFacts>[1]) => ({ ...gameFacts(game, extra), played: undefined });
+
+/** Hours played, achievements and size: the one place the page shows hours played. */
+function HeroStats({ game }: { game: Game }) {
+  return <div className="hero-stats">
+    {game.playtimeMinutes > 0 && <Stat value={playedTime(game.playtimeMinutes)} label={t("Played")} />}
+    {game.achievements && <AchievementsStat a={game.achievements} />}
+    {game.installed && !isEmulatedGame(game) && <Stat value={size(game.sizeBytes)} label={t("On disk")} />}
+  </div>;
+}
+
+/** The row for one turn of the page: games not seen yet while a full row of them is left, the whole library after that. */
+function deal(pool: Game[], seen: string[], now: number, turn: number, trending: ReadonlySet<string>) {
+  const genre = mostPlayedGenre(pool, now);
+  const fresh = tonightPicks(pool.filter((game) => !seen.includes(game.id)), now, turn, ROW, trending, genre);
+  return fresh.length >= ROW || !seen.length ? fresh : tonightPicks(pool, now, turn, ROW, trending, genre);
+}
+/** What X leaves behind: the games shown so far, or nothing once fewer than a full row would be left. */
+function turned(pool: Game[], seen: string[], picks: TonightPick[]) {
+  const passed = [...(picks.some(({ game }) => seen.includes(game.id)) ? [] : seen), ...picks.map(({ game }) => game.id)];
+  return pool.filter((game) => !passed.includes(game.id)).length >= ROW ? passed : [];
+}
+
+/** Surprise me's states (signed off): at rest, shuffling through a few covers, landed with Play and Pick again. */
+type Surprise = { stage: "rest" } | { stage: "shuffling"; reel: Game[]; step: number } | { stage: "landed"; game: Game; button: 0 | 1 };
+
+/** Play's filters (L2/R2): Aster's picks, then Something short and Finish one (the widget's two picks, as whole rows). */
+const FILTERS = [{ id: "all", label: "For you" }, { id: "short", label: "Something short" }, { id: "finish", label: "Finish one" }] as const;
+type Filter = typeof FILTERS[number]["id"];
+
+/** "What do I play now?": a handful of games from the library, each proposed for its own reason. `shown`: the hub is on
+ *  screen (the row is dealt and shared with the widget); `active`: Play is the section in front. */
+export function JarvisPlay({ active, shown = active }: { active: boolean; shown?: boolean }) {
+  const games = useStore((state) => state.games);
+  const steamTop = useStore((state) => state.steamStore?.shelves.find((shelf) => shelf.id === "top")?.games);
+  // What people are playing right now (Steam's public chart, asked at most once an hour): the web's viral games.
+  const [played, setPlayed] = useState<{ appId: number; name: string }[]>([]);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    api.steamTrending().then((list) => { if (live) setPlayed(list); }, () => {});
+    return () => { live = false; };
+  }, [active]);
+  // Andrea, 10 Dec (E55): «nella pagina per te usa sempre le cover quadrate», whatever the Settings choice.
+  const square = true;
+  const reduced = useReducedMotion();
+  // The day decides where each list starts, so tomorrow's evening differs from tonight's; X turns the page.
+  const [turn, setTurn] = useState(() => dayTurn()); // 2.5.0: his own midnight, as the widget (picks.ts)
+  const [filter, setFilter] = useState<Filter>("all");
+  const now = useMemo(() => Math.floor(Date.now() / 1000), [turn]);
+  // What X has already turned past: «Other ideas» brings other games until the library has gone round once.
+  const [seen, setSeen] = useState<string[]>([]);
+  // The whole library: every reason looks only at what is installed, except the games trending right now,
+  // which are proposed even when still to install (Andrea, 9 Dec; tonight.ts).
+  const pool = useMemo(() => games.filter((game) => !game.hidden && isGame(game) && !isTool(game)), [games]); // 1.4.0: no tools
+  // The library's games that the stores list at the top right now, and where.
+  const trends = useMemo(() => {
+    const top = new Set((steamTop ?? []).map((game) => game.steamAppId).filter(Boolean));
+    const playedIds = new Set(played.map((game) => game.appId));
+    // Games bought in another store are recognised by their title.
+    const playedNames = new Set(played.map((game) => titleKey(game.name)).filter((key) => key.length > 2));
+    const found = new Map<string, Trend>();
+    for (const game of pool) {
+      if ((game.steamAppId && playedIds.has(game.steamAppId)) || playedNames.has(titleKey(game.name))) found.set(game.id, "played");
+      else if (game.steamAppId && top.has(game.steamAppId)) found.set(game.id, "steam");
+      else if (game.tags?.includes("popular")) found.set(game.id, "pass");
+    }
+    return found;
+  }, [pool, steamTop, played]);
+  const trending = useMemo(() => new Set(trends.keys()), [trends]);
+  const dealt = useMemo(() => deal(pool, seen, now, turn, trending), [pool, seen, now, turn, trending]);
+  // 2.5.0: the row the widget shares (its opening line and "Play <game>"), only Aster's own picks.
+  useEffect(() => { if (shown && filter === "all") publishPicks(dealt.map((pick) => pick.game.id)); }, [shown, filter, dealt]);
+  const picks = useMemo(() => filter === "short" ? shortPicks(games, ROW) : filter === "finish" ? finishPicks(games, ROW) : dealt, [filter, games, dealt]);
+  // Core: Surprise me ends the row while there is an installed game to draw.
+  const canSurprise = useMemo(() => surprisePool(games).length > 0, [games]);
+  const [surprise, setSurprise] = useState<Surprise>({ stage: "rest" });
+  const [dieValue, setDieValue] = useState(5); // 2.2.0: the face toward you
+  const [rolls, setRolls] = useState(0);
+  const [wanted, setWanted] = useState<string | null>(null);
+  const [dir, setDir] = useState<"l" | "r">("r");
+  const onSurprise = canSurprise && (wanted === SURPRISE || !picks.length);
+  const found = picks.findIndex(({ game }) => game.id === wanted);
+  const at = onSurprise ? picks.length : found < 0 ? 0 : found;
+  const pick = onSurprise ? undefined : picks[at] as TonightPick | undefined;
+  const landed = surprise.stage === "landed" ? surprise.game : undefined;
+  const game = pick?.game ?? (onSurprise ? landed : undefined);
+
+  useEffect(() => {
+    if (!active) return;
+    setSelected(game?.id ?? null);
+    if (game) setFocus(game);
+  }, [active, game]);
+
+  // HowLongToBeat's times feed Jarvis's lines ("about 12 hours to beat"): asked once per game, then cached.
+  useEffect(() => {
+    if (!active) return;
+    for (const item of picks) void hltbFor(item.game);
+  }, [active, picks]);
+
+  // The covers of this row and of the next one are made ready ahead, at the size the Library already keeps:
+  // «Other ideas» then finds its covers decoded instead of asking for each as it appears.
+  const edge = artEdge.tile() || artEdge.cover();
+  const ahead = useMemo(() => deal(pool, turned(pool, seen, picks), now, turn + 1, trending), [pool, seen, picks, now, turn, trending]);
+  useEffect(() => {
+    const row = picks.map((item) => item.game);
+    const next = ahead.map((item) => item.game);
+    prepareThumbnails([...row, ...next].map((item) => ({ path: coverPath(item, square, true) ?? "", edge })), "tonight");
+    preloadImages(row.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.near, "tonight");
+    preloadImages(next.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.preload, "tonight");
+  }, [picks, ahead, square, edge]);
+
+  // First the greeting (Jarvis's time-of-day lines); then, once the selection rests on a game, what I think of
+  // that one. Opening the page again starts from a new greeting.
+  const [greeting, setGreeting] = useState<string | null>(null);
+  const [comment, setComment] = useState<string | null>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (active) { setGreeting(jarvisSpeak("time", { hour: new Date().getHours() })); return; }
+    moved.current = false;
+    setComment(null);
+    setGreeting(null);
+  }, [active]);
+  const trend = pick ? trends.get(pick.game.id) : undefined;
+  useEffect(() => {
+    if (!active || !pick) return;
+    const timer = window.setTimeout(() => setComment(jarvisSpeak(situationOf(pick.reason),
+      tabFacts(pick.game, { genre: pick.genre, trend }))), moved.current ? COMMENT_SETTLE : GREETING_HOLD);
+    return () => window.clearTimeout(timer);
+  }, [active, pick?.game.id, pick?.reason, trend]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Surprise me: a few covers go by, slowing down, then it lands on the pick and Jarvis says so.
+  const shuffle = useCallback((not?: string) => {
+    const chosen = surprisePick(games, not);
+    if (!chosen) { setComment(nothingLeftLine()); return; } // 2.2.0: says so when nothing is left to pick
+    setDieValue((showing) => nextDieValue(showing)); // 2.2.0: every roll lands on another face
+    setRolls((n) => n + 1);
+    if (reduced) return land(chosen);
+    setSurprise({ stage: "shuffling", reel: shuffleReel(games, chosen, REEL_STEPS.length), step: 0 });
+  }, [games, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onSurpriseNow = useRef(false);
+  onSurpriseNow.current = onSurprise;
+  const land = (chosen: Game) => {
+    setSurprise({ stage: "landed", game: chosen, button: 0 });
+    // Jarvis names the pick, unless the selection has already moved along the row.
+    if (onSurpriseNow.current) setComment(jarvisSpeak("surprise", tabFacts(chosen)));
+    // 1.4.0: he winks when Surprise me lands.
+    playJarvisMoment("wink");
+  };
+  useEffect(() => {
+    if (surprise.stage !== "shuffling") return;
+    const last = surprise.step >= surprise.reel.length - 1;
+    const timer = window.setTimeout(() => last ? land(surprise.reel[surprise.step])
+      : setSurprise({ ...surprise, step: surprise.step + 1 }), REEL_STEPS[Math.min(surprise.step, REEL_STEPS.length - 1)]);
+    return () => window.clearTimeout(timer);
+  }, [surprise]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (surprise.stage !== "shuffling") return;
+    // The die rolls (1.3.0) instead of the covers going by: only the game it lands on needs its cover now.
+    preloadImages(surprise.reel.slice(-1).map((item) => coverPreloadSrc(item, square, edge, true)), Priority.now, "tonight");
+  }, [surprise.stage === "shuffling" ? surprise.reel : null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The Control Center's Jarvis widget asked for Surprise me: the tab opens on the tile and runs it.
+  const surpriseAsked = useJarvisState((state) => state.surpriseAsked);
+  useEffect(() => {
+    if (!active || !surpriseAsked || !canSurprise) return;
+    useJarvisState.setState({ surpriseAsked: null });
+    moved.current = true;
+    setWanted(SURPRISE);
+    shuffle();
+  }, [active, surpriseAsked, canSurprise, shuffle]);
+
+  const voice = comment ?? greeting;
+
+  // Jarvis's mark (1.3.0): speaking while the bubble's words come in, listening while you choose or the die
+  // rolls, resting otherwise.
+  const [listening, setListening] = useState(false);
+  const listenTimer = useRef(0);
+  const listen = () => {
+    setListening(true);
+    window.clearTimeout(listenTimer.current);
+    listenTimer.current = window.setTimeout(() => setListening(false), LISTEN_MS);
+  };
+  useEffect(() => () => window.clearTimeout(listenTimer.current), []);
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => {
+    if (!active || !voice) return;
+    setSpeaking(true);
+    setListening(false);
+    const words = voice.trim().split(/\s+/).length;
+    const timer = window.setTimeout(() => setSpeaking(false), BUBBLE_IN * 1000 + (BUBBLE_WORDS_AFTER + words) * WORD_MS + 250);
+    return () => { window.clearTimeout(timer); setSpeaking(false); };
+  }, [active, voice]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // 1.4.0: thinking (a light round him) while the die rolls, his pick in the making.
+    setJarvisExpression(!active ? "rest" : surprise.stage === "shuffling" ? "thinking" : speaking ? "speaking" : listening ? "listening" : "rest");
+  }, [active, speaking, listening, surprise.stage]);
+  useEffect(() => () => setJarvisExpression("rest"), []);
+  // The widget shows what Jarvis says here.
+  useEffect(() => { if (active && voice) publishJarvisLine(voice); }, [active, voice]);
+
+  // 1.4.0: taking his pick pleases him (a quick flick of his mark).
+  const open = useCallback((item: Game) => { setWanted(item.id); playJarvisMoment("pleased"); openGameDetails(item); }, []);
+  const options = useCallback((item: Game) => { setWanted(item.id); openGameMenu(item); }, []);
+  const play = (item: Game) => { playJarvisMoment("pleased"); openGameDetails(item); void launchFromDetails(item); };
+  const [sheet, setSheet] = useState(false);
+  const otherIdeas = () => {
+    moved.current = true;
+    listen();
+    setWanted(null);
+    // Fewer than a full row left: the round starts again, so the row is never down to a game or two.
+    setSeen(turned(pool, seen, picks));
+    setTurn((value) => value + 1);
+  };
+
+  useInput((action) => {
+    if (!pick && !onSurprise) return false;
+    if (onSurprise && landed && (action === "left" || action === "right")) {
+      // Landed: Play and Pick again sit under the game; left from Play goes back along the row.
+      if (surprise.stage === "landed" && action === "right") return surprise.button === 0 ? setSurprise({ ...surprise, button: 1 }) : "edge";
+      if (surprise.stage === "landed" && surprise.button === 1) return setSurprise({ ...surprise, button: 0 });
+    }
+    if (action === "left" || action === "right") {
+      const index = at + (action === "left" ? -1 : 1);
+      const next = picks[index];
+      if (!next && !(canSurprise && index === picks.length)) return "edge";
+      moved.current = true;
+      listen();
+      setDir(action === "left" ? "l" : "r");
+      if (surprise.stage === "landed") setSurprise({ ...surprise, button: 0 });
+      return setWanted(next ? next.game.id : SURPRISE);
+    }
+    if (action === "up" || action === "down") return "edge";
+    if (onSurprise) {
+      if (action === "a") {
+        if (surprise.stage === "rest") return shuffle();
+        if (surprise.stage === "landed") return surprise.button === 0 ? play(surprise.game) : shuffle(surprise.game.id);
+        return "silent";
+      }
+    } else if (pick) {
+      if (action === "a") return open(pick.game);
+    }
+    return false;
+  }, Layer.view + 1, active && !sheet);
+  // Core 2.3.0 (the 22 Dec control rules): X opens Options (More ideas first, then the game's options), Start deals more
+  // ideas at once. 2.5.0: L2/R2 move between For you, Something short and Finish one.
+  useMeanings("screen", {
+    options: () => { setSheet(true); },
+    more: () => { if (filter === "all") otherIdeas(); },
+    subTabs: (side) => {
+      const at = FILTERS.findIndex((entry) => entry.id === filter);
+      const next = FILTERS[at + (side < 0 ? -1 : 1)];
+      if (!next) return "edge";
+      moved.current = true;
+      setWanted(null);
+      setFilter(next.id);
+    },
+  }, Layer.view + 1, active && !sheet);
+  const hints: Hint[] = onSurprise
+    ? surprise.stage === "landed"
+      ? [["a", surprise.button === 0 ? "Play" : "Roll again"], ["x", "Options"], ["menu", "More ideas"]]
+      : surprise.stage === "rest" ? [["a", "Roll"], ["x", "Options"], ["menu", "More ideas"]] : [["x", "Options"], ["menu", "More ideas"]]
+    : pick ? [["a", "Open"], ["x", "Options"], ["menu", "More ideas"]] : [];
+  useHints([...hints, [["lt", "rt"], "Filters"]], Layer.view + 1, active && !sheet);
+  const sheetGame = onSurprise ? landed : pick?.game;
+  const sheetRows: SheetRow[] = [
+    ...(filter === "all" ? [{ id: "ideas", label: t("More ideas"), sub: t("A new row of picks"), icon: SHEET_ICONS.refresh, run: () => { otherIdeas(); } }] : []),
+    ...FILTERS.map((entry) => ({ id: `filter:${entry.id}`, label: t(entry.label), icon: SHEET_ICONS.filter, chosen: entry.id === filter,
+      run: () => { setWanted(null); setFilter(entry.id); } })),
+    ...(sheetGame ? [{ id: "game", label: t("Game options"), sub: sheetGame.name, icon: SHEET_ICONS.sliders, chevron: true, run: () => options(sheetGame) }] : []),
+  ];
+  const sheetView = <OptionsSheet open={sheet && active} title={t("Options")} context={sheetGame?.name} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />;
+
+  if (!picks.length && !canSurprise) return <section className="tonight tonight-empty core-hub-play" aria-label={t("Play")}>
+    {sheetView}
+    <JarvisCore size="5.2rem" />
+    <h1>{t(filter === "short" ? "Nothing short that I know of yet" : filter === "finish" ? "Nothing close to finished yet" : "I have nothing to suggest yet")}</h1>
+    <p>{t(filter === "all" ? "Install a game or play one for a while: I will start from there." : "L2 and R2 change the filter.")}</p>
+  </section>;
+
+  // «Other ideas» deals a new row: the covers on the table slide away to the left one after the other, the new
+  // ones come in from the right the same way. Only transform and opacity move; with reduced motion they fade.
+  const card = {
+    in: { opacity: 0, x: reduced ? 0 : 56 },
+    rest: { opacity: 1, x: 0, transition: { duration: reduced ? SEC.base : SEC.move, ease: CURVE.out } },
+    out: { opacity: 0, x: reduced ? 0 : -40, transition: { duration: SEC.base, ease: CURVE.in } },
+  };
+  const reelGame = landed;
+  const heroKey = onSurprise ? `${SURPRISE}:${landed?.id ?? "waiting"}` : game?.id ?? "none";
+  return <section className="tonight core-jarvis-tab core-hub-play" aria-label={t("Play")} data-dir={dir}>
+    {sheetView}
+    <div className="core-hub-chips" role="tablist">
+      {FILTERS.map((entry) => <span key={entry.id} role="tab" aria-selected={entry.id === filter}
+        className={`core-pill is-filter core-hub-chip${entry.id === filter ? " is-active" : ""}`}>{t(entry.label)}</span>)}
+    </div>
+    <section className="tonight-hero">
+      {/* Only the lines about the game change with the selection: the outgoing ones fade under the incoming. */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={heroKey} className="tonight-pick" initial={{ opacity: 0, y: reduced ? 0 : 10 }} animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0 }} transition={{ duration: SEC.base, ease }}>
+          {/* 2.1.0 (T20Jarvis): "Surprise me" is said once, as the title on the die; after the roll, "The die picked". */}
+          {onSurprise ? <>
+            {landed && <p className="tonight-reason">{t("The die picked")}</p>}
+            {landed ? <>
+              <div className="hero-title"><Img srcs={landed.art.logo} className="hero-logo" trim fallback={<GameName name={landed.name} />} /></div>
+              <p className="tonight-why">{surpriseWhy(landed)}</p>
+              <HeroStats game={landed} />
+              <div className="hero-actions core-surprise-actions">
+                <button type="button" className={`btn btn-play${active && surprise.stage === "landed" && surprise.button === 0 ? " is-focused" : ""}`} onClick={() => play(landed)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>{t("Play")}
+                </button>
+                <button type="button" className={`btn btn-pill${active && surprise.stage === "landed" && surprise.button === 1 ? " is-focused" : ""}`} onClick={() => shuffle(landed.id)}>
+                  {t("Roll again")}
+                </button>
+              </div>
+            </> : <>
+              <div className="hero-title"><GameName name={t("Surprise me")} /></div>
+              <p className="tonight-why">{t("Any game you have installed and haven't played in a while.")}</p>
+              <div className="hero-actions core-surprise-actions">
+                <button type="button" className={`btn btn-play core-surprise-roll${active && surprise.stage === "rest" ? " is-focused" : ""}`}
+                  onClick={() => { setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
+                  <Die size="1.5rem" still value={dieValue} />{t("Roll")}
+                </button>
+              </div>
+            </>}
+          </> : pick && game && <>
+            <p className="tonight-reason">{reasonOf(pick)}</p>
+            <div className="hero-title"><Img srcs={game.art.logo} className="hero-logo" trim fallback={<GameName name={game.name} />} /></div>
+            <p className="tonight-why">{why(pick, trend)}</p>
+            <HeroStats game={game} />
+          </>}
+        </motion.div>
+      </AnimatePresence>
+    </section>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div key={turn} className="tonight-rail" role="list" initial="in" animate="rest" exit="out"
+        variants={{ rest: { transition: { staggerChildren: reduced ? 0 : .045 } }, out: { transition: { staggerChildren: reduced ? 0 : .022 } } }}>
+        {picks.map((item, index) => <div key={item.game.id} role="listitem" className={`tonight-slot${index === at && !onSurprise ? " is-current" : ""}`}>
+          <motion.div className="tonight-deal" variants={card}>
+            <Cover game={item.game} focused={active && index === at && !onSurprise} onClick={open} onOptions={options} artEdge={edge} alwaysSquare />
+            <span className="tonight-slot-reason">{reasonOf(item)}</span>
+          </motion.div>
+        </div>)}
+        {canSurprise && <div key={SURPRISE} role="listitem" className={`tonight-slot core-surprise-slot${onSurprise ? " is-current" : ""}`} data-stage={surprise.stage}>
+          <motion.div className="tonight-deal" variants={card}>
+            {reelGame
+              ? <span className="core-surprise-landed">
+                  <Cover key={reelGame.id} game={reelGame} focused={active && onSurprise && surprise.stage !== "landed"} artEdge={edge} alwaysSquare
+                    onClick={() => { setWanted(SURPRISE); if (surprise.stage === "landed") play(surprise.game); }} />
+                  <Die className="core-surprise-corner" still value={dieValue} />
+                </span>
+              : <div className={`cover library-card game-cover-square core-surprise-card${active && onSurprise ? " is-focused" : ""}`} data-ui-click=""
+                  onClick={() => { moved.current = true; setWanted(SURPRISE); if (surprise.stage === "rest") shuffle(); }}>
+                  <div className="cover-frame">
+                    <div className="library-card-inner">
+                      {/* The die alone; it hops and tumbles while it rolls, then the game it lands on takes the slot. */}
+                      {/* 2.2.0: one continuous tumble per roll, landing on a new face */}
+                      {surprise.stage === "shuffling" ? <Die key={`roll-${rolls}`} rolling value={dieValue} /> : <Die value={dieValue} />}
+                    </div>
+                  </div>
+                </div>}
+            <span className="tonight-slot-reason">{t("Roll the die")}</span>
+          </motion.div>
+        </div>}
+      </motion.div>
+    </AnimatePresence>
+  </section>;
+}

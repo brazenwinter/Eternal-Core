@@ -6,7 +6,8 @@ import { useSourceInstall } from "../eternal/home/rail";
 import { isTool } from "../eternal/utilities"; // Core: one rule for tools
 import { CoreInstallMark } from "../eternal/game/installMark"; // Core 2.0.0: the install mark and download ring
 import { useCoreMarks } from "../eternal/shell/marks";
-import { useCoreBoxArt } from "../eternal/game/boxArt"; // Core: box art option 2
+import { SuspendedBadge } from "../eternal/game/suspendedBadge"; // Core 2.5.0: Suspended, not Playing, in Quick Resume
+import { coreNoteArtRatio, useCoreBoxArt } from "../eternal/game/boxArt"; // Core: box art option 2; 2.4.0 the art's own shape
 import { memo, useRef, useState } from "react";
 import { isGame, isPassTitle, useStore } from "../store";
 import { t } from "../i18n";
@@ -81,7 +82,7 @@ function FittedCoverArt({ sources, game, lazy, edge, aspect, emulation }: {
     {fill && <img className="cover-image-fill" src={fill} decoding="async" alt="" draggable={false} aria-hidden="true" />}
     <Img srcs={sources} className={"cover-img cover-img-fitted" + (flush ? " is-flush" : "") + (cropped ? " is-cropped" : "")} lazy={lazy} cacheLocalCover tilePreview edge={edge}
       showLoading fallback={<CoverPlaceholder game={game} />}
-      onLoad={(src, { width, height }) => { if (height) setDimensions({ src, ratio: width / height }); }} />
+      onLoad={(src, { width, height }) => { if (height) { setDimensions({ src, ratio: width / height }); if (emulation) coreNoteArtRatio(game.id, width / height); } }} />
   </>;
 }
 
@@ -173,6 +174,7 @@ export const Cover = memo(function Cover({
   const coreMarks = useCoreMarks();
   const coreRunLine = coreMarks && playingDot && playing; // Core: Home draws the running game's line in green, no dot
   const coreSuspendLine = coreMarks && playingDot && coreSuspended && isGame(game) && !isTool(game); // Core 2.3.0: a red line in Quick Resume
+  const coreSuspendBadge = !playingDot && coreSuspended && isGame(game) && !isTool(game); // Core 2.5.0: Library and Emulation say Suspended
   // Core 2.0.0 (T15Library): just the download icon on a tile that isn't installed, its size beside it on focus, and
   // a ring with the percent while it downloads; nothing under the tile.
   const coreInstall = coreMarks && !search && !storeArtwork && !game.installed && installMark && !install;
@@ -208,7 +210,7 @@ export const Cover = memo(function Cover({
           <span className="cover-progress">
             <span style={{ width: `${install.percent}%` }} />
           </span>
-        ) : playing ? (
+        ) : coreSuspendBadge ? <SuspendedBadge /> : playing ? (
           coreRunLine ? null : playingDot ? <span className="cover-playing-dot live-dot" role="img" aria-label={t("Playing")} />
             : <span className="cover-badge">{t("Playing")}</span>
         ) : passBadge ? (bottomPassBadge || leavingWithPass ? null : passBadge) : storeArtwork && game.tags && !game.tags.includes("store") ? (

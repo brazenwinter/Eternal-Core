@@ -35,12 +35,14 @@ export function XPanel({ title, meta, extended = true, hints, priority, classNam
 }
 
 /** A value button: what it is (small), what's set (big). */
-export function ValueTile({ id, label, value, icon, focused, disabled, onPress, title, badge }: {
+export function ValueTile({ id, label, value, icon, focused, disabled, onPress, title, badge, span }: {
   id: string; label: string; value: string; icon?: ReactNode; focused: boolean; disabled?: boolean; onPress: () => void; title?: string;
   /** 2.3.0: a small mark in the tile's corner (the X that opens a tile's options). */
   badge?: ReactNode;
+  /** 3.0.0: the columns it spans on a six-part grid (Now Playing's extended view, cc22.ts tileSpans). */
+  span?: number;
 }) {
-  return <button type="button" tabIndex={-1} data-core-focus={id} disabled={disabled} title={title}
+  return <button type="button" tabIndex={-1} data-core-focus={id} disabled={disabled} title={title} style={span ? { gridColumn: `span ${span}` } : undefined}
     className={`core-vt${focused ? " is-focused" : ""}${disabled ? " is-disabled" : ""}`} onClick={onPress}>
     <span className="core-vt-label">{icon}{t(label)}</span>
     <span className="core-vt-value">{value}</span>

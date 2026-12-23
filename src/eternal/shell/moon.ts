@@ -3,6 +3,7 @@
 // glide to the ring's right or left end, Down runs along the front of the ring toward its lowest point, Up hops
 // over the top of the orb, and it settles with a small bounce.
 //
+// 2.5.0 (T24Logo): the same 32 px at rest; four big moments (coreMoment, below).
 // 1.4.0, the calmer logo (T13Logo): no trail of ghosts and no dark disc round the ball (CoreOrb.tsx); the ball
 // sways once along the front of the ring when the orb appears, then rests where it is until you move. Comet
 // touches are sparing: Play always sends one from the heart into the game, and landing on a new row sends one at
@@ -219,13 +220,16 @@ function focusedItem(): Element | null {
   return marked.at(-1) ?? null;
 }
 
+/** 2.5.0 (T24Logo): a moment's sparks are three times today's (24, 15 and 9 px at 1080p) with a longer tail. */
+export const SPARKS = { row: [8, 5, 3], moment: [24, 15, 9, 6, 4] } as const;
+
 function sparkFly(from: Point, to: Point, big: boolean) {
   const host = cometLayer();
   const dx = to.x - from.x, dy = to.y - from.y;
   // A gentle arc: the spark rises a little before it falls on the target.
   const lift = Math.min(80, Math.hypot(dx, dy) * .18);
-  const duration = Math.min(620, 320 + Math.hypot(dx, dy) * .25);
-  const sizes = [8, 5, 3];
+  const duration = Math.min(big ? 820 : 620, (big ? 420 : 320) + Math.hypot(dx, dy) * .25);
+  const sizes = big ? SPARKS.moment : SPARKS.row;
   const sparks = sizes.map((size, i) => {
     const spark = document.createElement("span");
     spark.className = "core-spark";
@@ -238,7 +242,7 @@ function sparkFly(from: Point, to: Point, big: boolean) {
       { transform: `translate(calc(${dx * .5}px - 50%), calc(${dy * .5 - lift}px - 50%))`, opacity: 1, offset: .45 },
       { transform: `translate(calc(${dx}px - 50%), calc(${dy}px - 50%))`, opacity: 1, offset: .92 },
       { transform: `translate(calc(${dx}px - 50%), calc(${dy}px - 50%))`, opacity: 0 },
-    ], { duration, delay: i * 60, easing: "cubic-bezier(.2, .6, .3, 1)", fill: "both" });
+    ], { duration, delay: i * (big ? 70 : 60), easing: "cubic-bezier(.2, .6, .3, 1)", fill: "both" });
     animation.finished.finally(() => spark.remove()).catch(() => {});
     return animation;
   });
@@ -304,13 +308,69 @@ export function coreNavigated(action: string, repeat = false) {
   if ((action === "up" || action === "down") && !repeat && !idle()) newRowSpark(centreOf(focusedItem()));
 }
 
-/** Play: a spark flies from the heart into the game, with a bigger star. */
+// ---- Moments (Core 2.5.0, 2.4.0 tour "The core logo animations are a bit too small to ever be noticed", board T24Logo,
+// signed off) --------------------------------------------------------------------------------------------------------
+// The orb keeps its 32 px at rest. For Play, a notice, Activities opening and Jarvis answering it grows about 1.6 times
+// over half a second with a soft crimson glow and settles back over the next half; the ball leaves its place along a
+// short arc on the front of the ring (always in view, never under the ring) and comes back; sparks three times today's
+// size, with a longer tail, fly from the heart to where the moment lands (the game, the card, the drop's corner) and
+// land as a star. No more often than today: these four events only, and never two within 1.2 s.
+
+export type MomentKind = "play" | "notice" | "activities" | "jarvis";
+export const MOMENT = { scale: 1.6, growMs: 500, settleMs: 500, arcDegrees: 70, gapMs: 1200 } as const;
+let lastMoment = -Infinity;
+
+/** The ball's short arc: along the front of the ring and back, from wherever it rests. Never from the top hop. */
+function momentArc() {
+  const found = parts();
+  if (!found) return;
+  const { ball, body } = found;
+  const from = placeOf(ball);
+  if (onTop(from)) return;
+  stopSway();
+  moves.forEach((animation) => animation.cancel());
+  moves = [];
+  const at = angleOf(from);
+  const to = at + MOMENT.arcDegrees <= 180 ? at + MOMENT.arcDegrees : at - MOMENT.arcDegrees;
+  const out = arc(at, to, 7);
+  const path = [from, ...out.slice(1), ...out.slice(0, -1).reverse()];
+  const total = MOMENT.growMs + MOMENT.settleMs;
+  const animation = ball.animate(keyframes(path), { duration: total, easing: "cubic-bezier(.3, .6, .3, 1)", fill: "forwards" });
+  moves.push(animation);
+  animation.finished.then(() => bounce(body), () => {});
+}
+
+/** A big moment on the top bar orb. `target` is where its sparks land (an element or a point); none, no sparks. */
+export function coreMoment(kind: MomentKind, target?: Element | Point | null) {
+  if (idle() || !svg) return;
+  const now = performance.now();
+  if (now - lastMoment < MOMENT.gapMs) return;
+  lastMoment = now;
+  const head = (svg.closest(".accented-aster-logo-head") as HTMLElement | null) ?? svg;
+  const rest = "drop-shadow(0 0 0 rgb(224 49 74 / 0)) drop-shadow(0 0 0 rgb(224 49 74 / 0))";
+  const glow = "drop-shadow(0 0 .5rem rgb(224 49 74 / .9)) drop-shadow(0 0 1.25rem rgb(224 49 74 / .45))";
+  const total = MOMENT.growMs + MOMENT.settleMs;
+  head.animate([
+    { transform: "scale(1)", filter: rest },
+    { transform: `scale(${MOMENT.scale})`, filter: glow, offset: MOMENT.growMs / total },
+    { transform: "scale(1)", filter: rest },
+  ], { duration: total, easing: "cubic-bezier(.3, .6, .3, 1)", composite: "add" });
+  head.setAttribute("data-moment", kind);
+  window.setTimeout(() => head.removeAttribute("data-moment"), total);
+  momentArc();
+  if (!target) return;
+  // The sparks leave as the orb nears its peak, from the heart.
+  window.setTimeout(() => {
+    if (idle()) return;
+    const from = orbPart(".co-heart");
+    const to = target instanceof Element ? centreOf(target) : target;
+    if (from && to) sparkFly(from, to, true);
+  }, MOMENT.growMs * .6);
+}
+
+/** Play: the moment, its sparks into the game you start. */
 function launchComet() {
-  if (idle()) return;
-  const from = orbPart(".co-heart");
-  if (!from) return;
-  const target = centreOf(focusedItem()) ?? { x: innerWidth / 2, y: innerHeight / 2 };
-  sparkFly(from, target, true);
+  coreMoment("play", centreOf(focusedItem()) ?? { x: innerWidth / 2, y: innerHeight / 2 });
 }
 
 export function watchMoon() {
@@ -325,4 +385,13 @@ export function watchMoon() {
     launching = id;
   });
   matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => { if (reducedMotion()) settleHome(); else scheduleSway(); });
+  // 2.5.0: Jarvis answering is a moment (jarvis/home.ts keeps the last exchange); loaded late, it's no part of the shell.
+  void import("../jarvis/home").then(({ useJarvisLast }) => {
+    let at = useJarvisLast.getState().last?.at ?? 0;
+    useJarvisLast.subscribe((state) => {
+      const next = state.last?.at ?? 0;
+      if (next && next !== at) coreMoment("jarvis", document.querySelector(".core-voice"));
+      at = next;
+    });
+  }).catch(() => {});
 }

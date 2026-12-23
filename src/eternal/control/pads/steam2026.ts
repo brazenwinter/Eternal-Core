@@ -7,12 +7,13 @@ import { steamController2026Back } from "./art/steam-controller-2026-back";
 
 export const pad: Pad = {
   kind: "steam2026", label: "Steam Controller (2026)", back: true, analog: true, rumble: true, sticks: ["ls", "rs"],
-  names: [["ls", "Left stick"], ["rs", "Right stick"], ...dpad, ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "LB"], ["rb", "RB"], ["lt", "LT"], ["rt", "RT"],
+  // Core 3.0.0: the names printed on his controller (L1, R1, L2, R2), not Xbox's. "⋯" is a button of its own (review B8).
+  names: [["ls", "Left stick"], ["rs", "Right stick"], ...dpad, ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "L1"], ["rb", "R1"], ["lt", "L2"], ["rt", "R2"],
     ["l3", "L3"], ["r3", "R3"], ["l4", "L4"], ["l5", "L5"], ["r4", "R4"], ["r5", "R5"], ["view", "View"], ["menu", "Menu"], ["misc2", "⋯"], ["home", "Steam"]],
   body: { front: "M58 30 Q320 5 582 30 Q630 40 632 120 Q634 200 580 200 Q540 200 520 160 L120 160 Q100 200 60 200 Q6 200 8 120 Q10 40 58 30Z",
     back: "M58 30 Q320 5 582 30 Q630 40 632 120 Q634 200 580 200 Q540 200 520 160 L120 160 Q100 200 60 200 Q6 200 8 120 Q10 40 58 30Z" },
-  parts: [{ id: "lt", shape: "trigger", x: 120, y: 18, w: 100, h: 18, label: "LT", view: "front" }, { id: "rt", shape: "trigger", x: 520, y: 18, w: 100, h: 18, label: "RT", view: "front" },
-    { id: "lb", shape: "trigger", x: 120, y: 42, w: 110, h: 16, label: "LB", view: "front" }, { id: "rb", shape: "trigger", x: 520, y: 42, w: 110, h: 16, label: "RB", view: "front" },
+  parts: [{ id: "lt", shape: "trigger", x: 120, y: 18, w: 100, h: 18, label: "L2", view: "front" }, { id: "rt", shape: "trigger", x: 520, y: 18, w: 100, h: 18, label: "R2", view: "front" },
+    { id: "lb", shape: "trigger", x: 120, y: 42, w: 110, h: 16, label: "L1", view: "front" }, { id: "rb", shape: "trigger", x: 520, y: 42, w: 110, h: 16, label: "R1", view: "front" },
     STICK("ls", 150, 85), STICK("rs", 490, 85), { id: "dpad", shape: "dpad", x: 70, y: 110, w: 44, view: "front" },
     { id: "trackpad-l", shape: "rect", x: 200, y: 130, w: 80, h: 60, label: "", view: "front" }, { id: "trackpad-r", shape: "rect", x: 440, y: 130, w: 80, h: 60, label: "", view: "front" },
     ...[["y", 570, 82], ["x", 552, 100], ["b", 588, 100], ["a", 570, 118]].map(([id, x, y]) => ({ id: id as string, shape: "circle" as const, x: x as number, y: y as number, w: 10, label: (id as string).toUpperCase(), view: "front" as const })),

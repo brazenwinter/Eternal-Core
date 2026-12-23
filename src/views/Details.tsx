@@ -3,8 +3,11 @@ import { CoreAchievementsStat, TimeToBeatStat, coreGameActions, timeToBeat, useH
 import { useCompletedOn } from "../eternal/game/complete";
 import { coreIconRow, useFiveTiles } from "../eternal/game/GameTiles"; // Core 2.1.0: 1.4.0's icon row with Forge and Controller
 import { coreSuspendedActions, SuspendedPageTag, useCoreSuspendedPage } from "../eternal/game/suspendedPage"; import { closeHints, closeWithQuickResume, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0
+import { LeftOffSheet, LeftOffTileText, leftOffWords, openShotOptions } from "../eternal/game/leftOff"; // Core 2.5.0: where you left off leads the trailers; 3.0.0: the row under the buttons is gone
+import { useLeftOffPicture } from "../eternal/resume/lastShot"; // Core 2.5.0: Quick Resume's picture
+import { downIntoLastRow } from "../eternal/game/pageRules"; // Core 3.0.0 (review B1): Down always reaches the trailers row
 import { gamePageOwnsInput } from "../eternal/shell/overPage"; import { useCoreOverPage } from "../eternal/shell/overPageHook"; // Core 2.2.0
-import { coreStoreActions, StorePriceCard, useStorePage } from "../eternal/storefront/details";
+import { coreStoreActions, CoreStoreStats, isSteamStoreGame, useStorePage } from "../eternal/storefront/details"; import { buyOnXbox } from "../eternal/storefront/data"; // Core 2.5.0
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
 import { CancelIcon } from "../components/ShortcutGlyph";
@@ -136,6 +139,7 @@ function ShotPicture({ item, gameId, title, present, focused, screenshot, fallba
   }, [gameId, item.url, language, present, focused, resolved, extracted, source]);
   return (
     <span ref={frame} className="shot-picture" data-ready={resolved ? "" : undefined}
+      data-loading={source && !resolved ? "" : undefined /* Core 3.0.0: the small ring while the picture loads (leftOff.css) */}
       data-poster-origin={resolved ? (source === extracted?.path ? "video" : "provider") : undefined}>
       {screenshot && <span className="shot-screenshot-fallback" aria-hidden="true">
         <Img srcs={[screenshot]} />
@@ -251,7 +255,7 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
   const romm = rommPageActions(game, install, { download: DOWNLOAD }, showAchievements, TROPHY);
   if (romm) return romm;
   // Core: Buy · from the cheapest price (the three ways to buy), Wishlist and DLC (src/eternal/storefront/details.tsx).
-  if (isStoreItem(game) && game.source === "steam" && game.steamAppId) return coreStoreActions(game);
+  if (isSteamStoreGame(game)) return coreStoreActions(game);
   const close = () => closeGameDetails(false);
   // A Microsoft Store game with no edition on the account: its Store page sells it.
   if (!install && isStoreItem(game) && game.source === "xbox" && !game.installed && !store.asking && store.offAccount) {
@@ -260,7 +264,7 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
       label: t("Buy"),
       primary: true,
       icon: BAG_ICON,
-      run: () => void api.openXboxStore(game.id.replace("msstore:", "")).catch((e) => toast(errorText(e), "warn")),
+      run: () => void buyOnXbox(game.id.replace("msstore:", "")), // Core 2.5.0: xbox.com in Core's window (src/eternal/storefront/data.ts)
     }];
   }
   if (install) {
@@ -306,7 +310,7 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
     if (!game.installed) {
       list[0] = { ...list[0], label: t("Install with Game Pass") };
       list.push({ id: "store", label: t("Buy"), icon: BAG_ICON,
-        run: () => void api.openXboxStore(game.id.replace("gamepass:", "")).catch((e) => toast(errorText(e), "warn")) });
+        run: () => void buyOnXbox(game.id.replace("gamepass:", "")) }); // Core 2.5.0: xbox.com in Core's window
     }
   } else if (game.source === "xbox" && !game.installed) {
     // The Store's editions: the one on the account installs (Game Pass included).
@@ -415,7 +419,7 @@ export function Details() {
   // Andrea, 14 Dec: «Togli l'opzione "Mostra la copertina nei dettagli del gioco"»: the cover is never shown here.
   const showCover = false;
   const showTrailers = useStore((s) => s.settings?.aster?.showDetailsTrailer !== false);
-  const squareCover = useStore((s) => s.settings?.aster?.gameCoverShape === "square" && s.view !== "steam" && s.view !== "xboxstore" && s.view !== "gamepass");
+  const squareCover = useStore((s) => s.settings?.aster?.gameCoverShape === "square" && s.view !== "steam" && s.view !== "xboxstore" && s.view !== "gamepass" && s.view !== "store"); // Core 2.5.0: the Store
   const running = useStore((s) => s.running);
   const closing = useStore((s) => !!s.detailsId && s.closing.includes(s.detailsId));
   const failedEmulator = useStore((s) => !!s.detailsId && s.failedEmulatorIds.includes(s.detailsId));
@@ -642,7 +646,11 @@ export function Details() {
   useScrollFocus(actionList, [detailsId, focusedAction, actions.length, actionLayout].join(":"), { axis: "x", enabled: focusedAction !== null });
   const videos = showTrailers ? gameTrailers(info, trailerPreference) : [];
   const screenshots = info?.screenshots ?? [];
-  const media: Media[] = [...videos.map((v) => ({ kind: "video" as const, ...v })), ...screenshots.map((url) => ({ kind: "image" as const, url }))];
+  // Core 2.5.0: Quick Resume's picture of where he left off is the first tile, in front of the primary trailer.
+  const coreLeftOff = useLeftOffPicture(coreFive && game && !isCatalog(game) && !isStoreItem(game) && game.kind !== "app" ? game.id : null, 960);
+  const coreLead = coreLeftOff ? 1 : 0;
+  const media: Media[] = [...(coreLeftOff ? [{ kind: "image" as const, url: coreLeftOff.src }] : []), // Core 2.5.0
+    ...videos.map((v) => ({ kind: "video" as const, ...v })), ...screenshots.map((url) => ({ kind: "image" as const, url }))];
   const shotIndex = shotId === null ? -1 : media.findIndex((item) => mediaKey(item) === shotId);
   const previousShot = lastShot.current;
   const si = shotIndex >= 0 ? shotIndex
@@ -720,8 +728,12 @@ export function Details() {
     };
     const actionsVisible = inView(actionList.current);
     const shotsVisible = inView(shots.current);
+    // Core 3.0.0 (review B1): the trailers row is the page's last row, so a Down that scrolls to the page's end (or is
+    // already there) steps into it even when it sits closer than 6% to the bottom. 2.5.0 left it 48 px clear and Down
+    // landed on nothing.
+    const lastRow = media.length > 0 && downIntoLastRow({ direction, zone, at, target, end });
     const next = direction > 0
-      ? shotsVisible ? "shots" : actionsVisible && zone === "actions" ? "actions" : "reading"
+      ? shotsVisible || lastRow ? "shots" : actionsVisible && zone === "actions" ? "actions" : "reading"
       : actionsVisible ? "actions" : shotsVisible && zone === "shots" ? "shots" : "reading";
     if (Math.abs(at - target) < 1 && next === zone) return "edge";
     setZone(next);
@@ -809,8 +821,14 @@ export function Details() {
         case "menu":
           return game ? openGameMenu(game) : "edge";
         case "y":
+          if (coreFive) return false; // Core 2.4.0: Y is search everywhere; the trailer choice is in the trailers row's X
           return trailerCandidate ? chooseTrailer(trailerCandidate) : "edge";
         case "x":
+          // Core 2.4.0: X is Options for what's focused, on every row: a card's own, the trailers row's, else the game's.
+          if (coreFive && zone === "shots" && game) {
+            const candidate = trailerCandidate;
+            return openShotOptions(() => void view(si), candidate ? () => chooseTrailer(candidate) : null, () => openGameMenu(game));
+          }
           if (coreFive && game) return openGameMenu(game); // Core 2.3.0: X is Options on the game page too (meaning: options)
           return "silent";
         case "lt":
@@ -829,7 +847,8 @@ export function Details() {
       : viewing
       ? [["dpad", "Browse"], ["b", "Back"]]
       : zone === "shots"
-        ? trailerCandidate ? [["a", "View"], ["y", "Set as primary trailer"], ["b", "Back"]] : [["a", "View"], ["b", "Back"]]
+        ? coreFive ? [["a", "View"], ["x", "Options"], ["b", "Back"]] // Core 2.4.0
+        : trailerCandidate ? [["a", "View"], ["y", "Set as primary trailer"], ["b", "Back"]] : [["a", "View"], ["b", "Back"]]
         : zone === "reading"
           ? [["b", "Back"]]
         : coreCloseFocused
@@ -901,13 +920,25 @@ export function Details() {
     if (!probeId) return;
     const timer = window.setTimeout(() => {
       const list = actionList.current;
-      if (!list) return;
+      // Core 3.0.0 (M4): a page that has already closed (or is leaving) isn't a fault: no line. Its style read empty
+      // values (opacity= transform=), which is what made 2.5.0's warning a false alarm.
+      if (!list || !list.isConnected) return;
       const style = getComputedStyle(list);
       if (Number(style.opacity) > .95 && list.childElementCount > 0) return;
-      let frames = 0;
-      const count = () => { frames++; if (frames < 60) requestAnimationFrame(count); };
+      const opacity = style.opacity, transform = style.transform, animation = `${style.animationName}/${style.animationPlayState}`;
+      // How the page is drawing right now, read over half a second from the frames' own times: frames a second and the
+      // longest gap. (2.5.0's frames_in_500ms counted callbacks capped at 60, which read as a frame rate and wasn't one.)
+      const times: number[] = [];
+      const count = (now: number) => { times.push(now); if (now - times[0] < 500) requestAnimationFrame(count); };
       requestAnimationFrame(count);
-      window.setTimeout(() => api.log("warn", `[ui] details page: commands not shown after 2 s, opacity=${style.opacity} transform=${style.transform} commands=${list.childElementCount} animation=${style.animationName}/${style.animationPlayState} frames_in_500ms=${frames} hidden=${document.hidden} focus=${document.hasFocus()}`), 500);
+      window.setTimeout(() => {
+        if (!list.isConnected) return;
+        const span = times.length > 1 ? times[times.length - 1] - times[0] : 0;
+        const fps = span > 0 ? Math.round(((times.length - 1) * 1000) / span) : 0;
+        let worst = 0;
+        for (let i = 1; i < times.length; i++) worst = Math.max(worst, times[i] - times[i - 1]);
+        api.log("warn", `[ui] details page: commands not shown after 2 s, opacity=${opacity} transform=${transform} commands=${list.childElementCount} animation=${animation} draw_fps=${fps} longest_gap_ms=${Math.round(worst)} hidden=${document.hidden} focus=${document.hasFocus()}`);
+      }, 600);
     }, 2000);
     return () => window.clearTimeout(timer);
   }, [probeId]);
@@ -948,13 +979,14 @@ export function Details() {
         </motion.div>
 
         {isStoreItem(game) && (game.price || info?.metacritic != null || info?.userScore != null) && <motion.div ref={storeRow} className="hero-stats" {...(sharing ? still : enter(0.16))}>
-          {storeGame.onAccount ? (
+          {isSteamStoreGame(game) ? <CoreStoreStats game={game} userScore={info?.userScore} />/* Core 2.5.0: prices as stats (src/eternal/storefront/details.tsx) */
+          : storeGame.onAccount ? (
             <Stat value={t("On your account")} label={sourceLabel(game)} />
           ) : (
             game.price && <Stat value={t(game.price)} label={game.discount ? t("Price · {percent}% off", { percent: game.discount }) : t("Price")} />
           )}
-          {info?.metacritic != null ? <Stat value={String(info.metacritic)} label={t("Critic score")} /> : null}
-          {info?.userScore != null ? <Stat value={String(info.userScore)} label={t("User score")} /> : null}
+          {!isSteamStoreGame(game) && info?.metacritic != null ? <Stat value={String(info.metacritic)} label={t("Critic score")} /> : null}
+          {!isSteamStoreGame(game) && info?.userScore != null ? <Stat value={String(info.userScore)} label={t("User score")} /> : null}
         </motion.div>}
         {/* Only stats with a value: a game never played or not on this PC has none to show as a dash. */}
         {!isCatalog(game) && !isStoreItem(game) && !install && (played > 0 || !!coreBeat || lastSession || (hasAchievements && game.achievements) || info?.metacritic != null || info?.userScore != null || (game.installed && !!game.sizeBytes && !isEmulatedGame(game)) || (isEmulatedGame(game) && !!releaseYear)) && <motion.div ref={statsRow} className="hero-stats" {...(sharing ? still : enter(0.16))}>
@@ -968,7 +1000,6 @@ export function Details() {
           {/* Andrea, 10 Dec: an emulated game shows its year of release instead of its size, a figure it always has. */}
           {isEmulatedGame(game) && releaseYear && <Stat value={releaseYear} label={t("Release year")} />}
         </motion.div>}
-        {isStoreItem(game) && game.source === "steam" && <StorePriceCard game={game} />}{/* Core: every price (src/eternal/storefront/details.tsx) */}
         {(install || (isCatalog(game) && game.sizeBytes)) && <motion.div className="hero-stats" {...(sharing ? still : enter(0.16))}>
           {install ? <InstallStat install={install} total={game.sizeBytes} /> : <Stat value={size(game.sizeBytes)} label={t("Download size")} />}
         </motion.div>}
@@ -1006,6 +1037,7 @@ export function Details() {
           ))}
         </motion.div>
 
+        <LeftOffSheet />{/* Core 2.4.0: the trailers row's X sheet; 3.0.0: the row of cards under the buttons is gone (review L2) */}
         {isCatalog(game) && game.tags?.includes("external") ? (
           <p className="details-note is-info">{t("This game installs through its publisher's launcher. The Xbox app can start the install.")}</p>
         ) : (
@@ -1059,13 +1091,14 @@ export function Details() {
               <button type="button"
                 key={mediaKey(item)}
                 data-media-kind={item.kind}
-                aria-label={item.kind === "video" ? item.title?.trim() || `${t("Trailers")} ${n + 1}` : `${t("Screenshots")} ${n - videos.length + 1}`}
+                aria-label={coreLeftOff && n === 0 ? Object.values(leftOffWords(coreLeftOff)).join(" · ") /* Core 2.5.0 */
+                  : item.kind === "video" ? item.title?.trim() || `${t("Trailers")} ${n - coreLead + 1}` : `${t("Screenshots")} ${n - coreLead - videos.length + 1}`}
                 onFocus={(event) => {
                   lastShotFocus.current = { node: event.currentTarget, scope: mediaScope };
                   setZone("shots");
                   setShotId(mediaKey(item));
                 }}
-                className={`shot ${zone === "shots" && n === si ? "is-focused" : ""}`}
+                className={`shot ${zone === "shots" && n === si ? "is-focused" : ""}${coreLeftOff && n === 0 ? " is-core-leftoff" : ""}`}
                 onClick={() => {
                   setZone("shots");
                   setShotId(mediaKey(item));
@@ -1074,8 +1107,8 @@ export function Details() {
               >
                 <ShotPicture key={`${game.id}|${associationRevision}|${item.url}|${item.kind === "video" ? item.thumb ?? "" : ""}`} item={item}
                   gameId={game.id} present={present} focused={zone === "shots" && n === si && !fullscreenOverlay}
-                  screenshot={item.kind === "video" ? screenshots[n] : undefined}
-                  title={item.kind === "video" ? item.title?.trim() || `${t("Trailers")} ${n + 1}` : ""}
+                  screenshot={item.kind === "video" ? screenshots[n - coreLead] : undefined}
+                  title={item.kind === "video" ? item.title?.trim() || `${t("Trailers")} ${n - coreLead + 1}` : ""}
                   fallbackTitle={item.kind === "video" && trailerIdentity(item.url) !== activeTrailerId} />
                 {item.kind === "video" && (
                   <span className="shot-play">
@@ -1084,6 +1117,7 @@ export function Details() {
                 )}
                 {item.kind === "video" && trailerIdentity(item.url) === activeTrailerId &&
                   <span className="shot-primary-trailer">{t("Primary trailer")}</span>}
+                {coreLeftOff && n === 0 && <LeftOffTileText picture={coreLeftOff} />}{/* Core 2.5.0 */}
               </button>
             ))}
           </div>

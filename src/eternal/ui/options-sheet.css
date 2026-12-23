@@ -41,3 +41,12 @@
   background: rgb(244 244 241 / .12); color: #f4f4f1; font-size: .875rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .core-sheet-note { flex: none; margin-top: .5rem; font-size: .875rem; font-weight: 600; line-height: 1.4; color: rgb(244 244 241 / .56); }
+
+/* 2.4.0: the Control Center's widgets use this sheet too (controlCenter/options.tsx). Drawn in the Control Center's own
+   window and over all of it; a choice in a list shows a radio, and "Showing" beside the one in use. */
+.core-sheet-layer.is-hosted { z-index: 2147482000; }
+.core-sheet-layer.is-hosted .core-sheet { bottom: auto; max-height: min(44rem, calc(100vh - 12rem)); }
+.core-sheet-icon.is-radio { background: none; }
+.core-sheet-radio { width: 1.375rem; height: 1.375rem; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(244 244 241 / .45); }
+.core-sheet-radio.is-on { box-shadow: inset 0 0 0 2px var(--ui-accent, #E0314A); background: radial-gradient(closest-side, var(--ui-accent, #E0314A) 55%, transparent 60%); }
+.core-sheet-showing { font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .72); white-space: nowrap; }

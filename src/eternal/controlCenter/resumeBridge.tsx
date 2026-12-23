@@ -16,6 +16,7 @@ import { create } from "zustand";
 import { t } from "../../i18n";
 import { closeRunning, launchFromDetails, resumeGameWindow, toast, useStore } from "../../store";
 import type { Game } from "../../types";
+import { settingNotSaved } from "../notices/problem";
 
 export type SuspendedGame = { id: string; title: string; suspendedAt: number; memoryBytes: number };
 type Verdict = { ok: boolean; reason?: string };
@@ -176,5 +177,5 @@ export const useNeverSuspend = (id: string) => useNever((state) => !!state.ids[i
 export async function setNeverSuspend(id: string, on: boolean) {
   const api = await loadApi();
   useNever.setState((state) => ({ ids: { ...state.ids, [id]: on } }));
-  if (api) await Promise.resolve(api.setNeverSuspend(id, on)).catch(() => toast(t("Could not save settings"), "warn"));
+  if (api) await Promise.resolve(api.setNeverSuspend(id, on)).catch((error) => settingNotSaved(t("Never suspend"), () => setNeverSuspend(id, on), error, "resume"));
 }

@@ -181,6 +181,19 @@ Two standing rules from Vonn (19 Dec 2026). They apply to every Core change.
      screen, Close; the focused one in the accent with the short white line), its controls fade after 10 s leaving only the
      picture, and holding B fills a ring on Close. Picture in picture over Home leaves Home whole. In Warp a playing song's
      card takes the video's place (880 × 300 smoked glass, cover left), fading out as the game starts unless Y keeps it.
+   - Music, 2.4.0 (2.3.0 tour, signed off 22 Dec, T23MusicHome/T23MusicLibrary/T23MusicPlayer): Home is rows only, no mood
+     chips (moods stay in Search › Explore): Speed dial first (214 px tiles), Quick picks as song cards three tall paged
+     sideways, Listen again and the rest. Focus moves by rows, each remembering its place, and the focused row sits a third
+     of the way down; the right stick scrolls. The Library is a sections column (Uploads first, each with its count) beside
+     the chosen section's whole list (66 px numbered song lines, A to Z with a letter strip, Shuffle and Play all over the
+     whole list). Search's ring is the round bar. Album, artist and playlist pages (no board: Aster's collection page in
+     Core's colours, the cover blurred behind, a big title, Play, Shuffle and Pin, the tracks, an artist's shelves). The
+     full player on Start: a 500 px cover, the song, the progress line and seven round buttons on the left; Up next (and
+     Lyrics when the song has them) in a gunmetal panel on the right. X is one sheet everywhere; Start with nothing playing
+     is the Music menu (Play from phone, Refresh library).
+     2.4.0 (the page player): when YouTube Music pauses because the account plays on another device, the player says so in
+     its notice line and its Play button reads "Resume here"; the Sound menu's player row reads "YouTube Music" while it
+     plays.
    - Control Center, 2.3.0 (2.2.0 tour, signed off 22 Dec, T22Controls/T22QuickResume/T22Player; widgets23.css): one rule
      for every widget. On a card the left stick and the D-pad only move between widgets, the right stick turns its pages,
      A enters (a card with nothing to press opens its extended view), X opens its options in one sheet from the right
@@ -191,9 +204,31 @@ Two standing rules from Vonn (19 Dec 2026). They apply to every Core change.
      switches: yours suspends first); its extended view is nine value tiles, 3 × 3, with the overlay's levels, corner, look
      and colour in the FPS overlay tile's X sheet. The Player is entered with A (focus on Pause), Speed dial puts the cover
      on the left and six pins 3 × 2 on the right. One FPS overlay switch: Off turns it off for the game in front too.
+   - Jarvis, 2.5.0 (the 2.4.0 tour, signed off 22 Dec, T24Jarvis): the Jarvis tab is a hub on the stars. At the top his
+     ringless mark, his current line in a charcoal bubble with a faint cyan hairline, and one pill, "Home is answering" (green)
+     or "Core on its own" (grey); no model named. L1/R1 Today · Home · Play · Talk as smoked-glass pills. Today: a briefing card
+     beside four value cards, then "Jarvis suggests" (four picks and Surprise me). Home: charcoal tiles four across, a lit icon
+     when on; locks, the garage and the alarm show state only with "A: confirm on your phone". Play: Aster's hero and rail with
+     For you, Something short and Finish one as filters. Talk: Hold Y to talk, Type a question, recent rows with "Home" or "TV"
+     and the time. The widget's buttons never shrink; its second page is six Home tiles three across.
 2. **Anything visually new is mocked up before it's built** (Claude's phone-viewable preview boards since 19 Dec). A new screen, component,
    badge, icon or animation gets a Gemini mock-up first; it's built only from the signed-off joint
    list (Vonn's tour notes, Claude's review and Gemini's mock-ups). Reusing an existing Aster
    component in its existing style doesn't need a mock-up.
 
 When a later decision adds an override, add it to the list above.
+
+## The page frame (3.0.0, review items M2, L1 and L2; board Tour25Bottom)
+
+One stylesheet, `src/eternal/look/frame.css`, kept after every page's own by `look/frame.ts` and scoped to Core's look
+(`:root:not(.core-aster-mode)`, so Aster mode keeps Aster's look), says where pages end and what fills them:
+- Pages are black. Content runs to the bottom: a fixed page ends 2.25rem up (`--core-page-bottom`), a scrolling list runs to
+  the edge, fades over the last 4rem only (`--core-page-mask`) and rests 3rem up at the end of its scroll. Aster's
+  `--ui-hintbar-height` is 2.25rem and `--aster-catalog-fade-height` 4rem in Core's look (setup keeps 5.5rem for its footer).
+- While the music strip shows, every page ends above it (`--core-page-strip`, from `--core-np-strip-room`).
+- Hints: the slim hint only, as text at the bottom right with no box.
+- No filled grey boxes on pages: black with a thin outline (`inset 0 0 0 1.5px rgb(244 244 241 / .14)`, `--core-frame-outline`)
+  or the focus ring marks a group; a focused group gets no lighter fill. The Control Center's widgets and the options sheets
+  stay cards; the drop, notices, the volume pill and the music strip float as black glass with the outline.
+- New pages use `.core-page`, `.core-page-scroll` and `.core-group` instead of drawing a frame of their own. A page redrawn
+  from a newer signed-off board (Apps, the Jarvis hub) keeps that board's own bottom.

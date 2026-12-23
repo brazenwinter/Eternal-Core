@@ -73,7 +73,7 @@
   position: fixed; z-index: 28; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 2.5rem;
   padding: 0 5.4rem 7.5rem; pointer-events: none;
   background: linear-gradient(0deg, rgb(0 0 0 / .9) 0%, transparent 100%);
-  opacity: 0; transition: opacity .3s ease;
+  opacity: 0; transition: opacity var(--core-dur-3) var(--core-ease-out);
 }
 .core-livetv-banner[data-shown] { opacity: 1; }
 .core-livetv-banner-main { flex: 1; min-width: 0; }
@@ -120,7 +120,7 @@
 .core-sports-row { padding-bottom: .4rem; }
 .core-sports-row-title {
   display: flex; align-items: center; gap: .6rem; margin: 0; font-size: 1.35rem; font-weight: 600; letter-spacing: -.015em;
-  color: var(--ink-3); transition: color .3s;
+  color: var(--ink-3); transition: color var(--core-dur-3) var(--core-ease-out);
 }
 .core-sports-row[data-active] .core-sports-row-title { color: var(--ink); }
 .core-sports-pin { width: 1em; height: 1em; color: var(--ui-accent); flex: none; }
@@ -132,7 +132,7 @@
   width: clamp(200px, 21rem, 380px); height: clamp(96px, 9.4rem, 170px); padding: 1rem 1.2rem 1.1rem; box-sizing: border-box;
   border: 0; border-radius: var(--ui-radius-lg, 18px); corner-shape: var(--ui-corner); text-align: left; color: var(--ink); font: inherit; cursor: pointer;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
-  transition: transform var(--ui-dur-move, .2s) var(--ui-ease-pop, ease-out), background-color .2s;
+  transition: transform var(--core-dur-3) var(--ui-ease-pop, ease-out), background-color var(--core-dur-2) var(--core-ease-out);
 }
 .core-sports-tile[data-live] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .core-sports-tile.is-focused {

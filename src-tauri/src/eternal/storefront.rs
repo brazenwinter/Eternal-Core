@@ -52,6 +52,8 @@ pub struct AllDlcDeal {
     pub name: String,
     pub price: Option<String>,
     pub cut: u32,
+    /// Core 2.5.0: the package's id, so Buy can open its own page (the DLC page's "All DLC" row).
+    pub package: u64,
 }
 
 #[derive(Clone, Serialize, Debug, PartialEq, Default)]
@@ -124,7 +126,7 @@ pub async fn dlc(appid: u32) -> Result<DlcInfo, String> {
             let details = get_json(client().get("https://store.steampowered.com/api/packagedetails").query(&[("packageids", package.to_string())])).await;
             let Some(found) = details.as_ref().and_then(|details| details.pointer(&format!("/{package}/data"))) else { continue };
             if covers(found, appid as u64, &dlc) {
-                info.all_dlc = Some(AllDlcDeal { name, price, cut });
+                info.all_dlc = Some(AllDlcDeal { name, price, cut, package });
                 break;
             }
         }

@@ -86,9 +86,10 @@ static BIG_PAD: std::sync::LazyLock<std::sync::Mutex<BigPad>> = std::sync::LazyL
 /// pad itself when Core is in front).
 pub(crate) fn pad(app: &AppHandle, chord: bool, buttons: impl FnOnce() -> u32) {
     if CHORD.swap(chord, Ordering::AcqRel) != chord && chord {
-        // Over an emulator with Core's shortcut scheme, View + Menu is Select + Start: Core's in-game menu has it.
-        if is_open() && !super::procs::core_in_front() && !crate::emulators::core_hotkeys::menu_chord_applies(app) {
-            crate::log::info("pip: View + Menu over the game");
+        // Core 3.0.0: Home + Start (guide.rs's home_pip). 2.5.0's View + Menu was an emulator's Select + Start, kept for Core's
+        // in-game menu there; Home + Start is never that, so it works over emulators too.
+        if is_open() && !super::procs::core_in_front() {
+            crate::log::info("pip: Home + Start over the game");
             let _ = app.emit_to("main", "core-pip-chord", ());
         }
     }
@@ -283,7 +284,9 @@ pub(crate) fn glide(app: &AppHandle, target: Rect, ms: u32) -> Result<(), String
 /// 2.1.0: onto a slot of a Core page (the Player card's), given in that page's CSS pixels with the page's own size,
 /// so the window lands on it whatever the page's zoom and the screen's DPI. `label` is the window the page is in: Core's
 /// main window, or the Control Center's own window over a game ("control-center").
-pub(crate) fn dock(app: &AppHandle, label: &str, rect: CssRect, view: CssSize, ms: u32) -> Result<(), String> {
+/// 3.0.0 (B7, Q1): with `open`, a window that isn't open yet is made right at that place (the Player card's slot, or the
+/// whole screen where a full-screen video was) instead of in its corner first.
+pub(crate) fn dock(app: &AppHandle, label: &str, rect: CssRect, view: CssSize, ms: u32, open: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{POINT, RECT};
@@ -306,10 +309,15 @@ pub(crate) fn dock(app: &AppHandle, label: &str, rect: CssRect, view: CssSize, m
             x: origin.x + (rect.x * sx).round() as i32, y: origin.y + (rect.y * sy).round() as i32,
             width: (rect.width * sx).round() as i32, height: (rect.height * sy).round() as i32,
         };
+        if open && !(is_open() && app.get_webview_window(LABEL).is_some()) {
+            if target.width < 32 || target.height < 18 { return Err("That's too small to show a video".into()); }
+            crate::log::info(&format!("[core:pip] window made at its place ({label}), {}x{}", target.width, target.height));
+            return open_at(app, target);
+        }
         glide(app, target, ms)
     }
     #[cfg(not(windows))]
-    { let _ = (app, label, rect, view, ms); Ok(()) }
+    { let _ = (app, label, rect, view, ms, open); Ok(()) }
 }
 
 /// A box on a page, in its CSS pixels.
