@@ -50,6 +50,13 @@ import { SlotTitle, useSlotEntered } from "../eternal/controlCenter/slotTitle"; 
 import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.4.0: no hint line on the grid
 import { useCoreCloseGame } from "../eternal/controlCenter/closeGame"; // Core 2.1.0: Close game suspends when it can
 import { closeHints, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0: hold A on Close game closes fully
+import { CoreReplyCard } from "../eternal/party/ReplyViews"; // Core 3.2.0 (M32Reply): opens on a spoken reply, Send in focus
+
+/** Core 3.2.0 (tour P6, the Control Center opened at 42-78 fps): how long the opening move runs (the rise, 360 ms) before
+ *  the panel's device readings may land (each one redraws the whole panel). */
+const CC_SETTLE_MS = 420;
+/** The last power reading, so the header has it from the first frame (as the volume already does). */
+let lastPower: Power | null = null;
 
 interface Item {
   id: string;
@@ -328,9 +335,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const showAudio = widget === "audio" || (!widget && widgets.includes("audio"))
     || widget === "sound" || (!widget && widgets.includes("sound")) // Core: the Audio widget
     || extended?.id === "audio" || extended?.id === "sound"; // Core 2.0.0: their extended view
-  const device = useDeviceControls(headerVisible, showAudio, hostDocument);
+  const device = useDeviceControls(headerVisible, showAudio, hostDocument, CC_SETTLE_MS); // Core 3.2.0 (P6): readings land after the rise
   const { quick } = device;
-  const [power, setPower] = useState<Power | null>(null);
+  const [power, setPowerState] = useState<Power | null>(lastPower);
+  const setPower: typeof setPowerState = (update) => setPowerState((current) => { const next = typeof update === "function" ? update(current) : update; if (next) lastPower = next; return next; });
   const mode = useRuntimeMode((state) => state.mode);
   const canQuit = canQuitAster(mode);
   const armed = armedId === "quit" && !canQuit ? null : armedId;
@@ -343,7 +351,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       const value = await api.powerStatus();
       if (current()) setPower((previous) => previous && previous.hasBattery === value.hasBattery
         && previous.charging === value.charging && previous.percent === value.percent ? previous : value);
-    });
+    }, CC_SETTLE_MS);
   }, [headerVisible, hostDocument]);
 
   const leaving = useRef(false);
@@ -832,15 +840,21 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       inert={!centerPresent || guiding} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       transition={{ duration: reducedMotion ? .12 : .24 }}
       onAnimationComplete={(target) => {
-        if (centerPresent && typeof target === "object" && !Array.isArray(target) && target.opacity === 1) {
+        // Core 3.2.0 (tour P6): with motion, the page behind is covered once the rise has landed (below), never mid-move.
+        if (reducedMotion && centerPresent && typeof target === "object" && !Array.isArray(target) && target.opacity === 1) {
           container.current?.setAttribute("data-covers-background", "");
         }
       }}>
       {/* Opens like a phone's notification shade, from below: the content rises while it fades in,
           and on closing it sinks back down while it fades out. The scrim only fades. */}
-      <motion.div className="cc-rise" initial={{ y: reducedMotion ? 0 : "6vh" }} animate={{ y: 0 }}
-        exit={{ y: reducedMotion ? 0 : "6vh", transition: { duration: .22, ease: [.4, 0, .9, .6] } }}
-        transition={{ duration: reducedMotion ? 0 : .36, ease: [.2, .8, .25, 1] }}>
+      {/* Core 3.2.0 (tour P6): the rise is a CSS transform animation (control-center.css), so it runs on the compositor
+          and a busy main thread can't stutter it; it leaves no transform behind once it has landed. */}
+      <div className={`cc-rise${reducedMotion ? "" : centerPresent ? " core-cc-rising" : " core-cc-sinking"}`}
+        onAnimationEnd={(event) => {
+          if (event.target === event.currentTarget && event.animationName === "core-cc-rise-in" && centerPresent) {
+            container.current?.setAttribute("data-covers-background", "");
+          }
+        }}>
       <AnimatePresence initial={false} mode="wait" custom={preference}>
       <CenterScene key={widget ?? "dashboard"} news={news} preference={preference}
         restoreFocus={() => { if (!widget && at === "widgets") focusWidget(); }}>
@@ -942,12 +956,13 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
         </footer>
       </CenterScene>
       </AnimatePresence>
-      </motion.div>
+      </div>
       {extended && !widget && <ExtendedWidget id={extended.id} title={WIDGET_TITLES[extended.id]} from={extended.from} closing={extended.closing}
         reduced={!!reducedMotion} onClosed={() => { setExtended(null); focusWidget(); }}>{/* Core 2.0.0: Start on a widget */}
         <WidgetPageContent key={extended.id} id={extended.id} article={null} recentId={recentId} back={closeExtended} leave={leave}
           device={device} quickPage={null} extended />
       </ExtendedWidget>}
+      <CoreReplyCard priority={CENTER_PRIORITY + 6} leave={leave} />{/* Core 3.2.0: Home, then A sends a spoken reply */}
     </motion.div>
     {guiding && <FirstVisitGuide hostDocument={hostDocument} priority={CENTER_PRIORITY + 1}
       steps={steps} index={step}

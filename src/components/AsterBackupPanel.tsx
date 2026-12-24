@@ -8,6 +8,8 @@ import { restoreSavedPreferences, toast } from "../store";
 import { FolderPicker } from "./FolderPicker";
 import { PanelList, type PanelRow } from "./PanelList";
 import "./aster-backup.css";
+import { inOneDrive } from "../eternal/system/folders"; // Core 3.2.0
+import { oneDriveRefused } from "../eternal/system/foldersLine";
 
 type Props = {
   restoreOnly?: boolean;
@@ -55,6 +57,8 @@ export function AsterBackupPanel({ restoreOnly = false, initialAction, initialBa
     if (!path) { if (initialAction) onClose(); return; }
     if (mode === "restore") {
       check(path);
+    } else if (inOneDrive(path)) {
+      setMessage(oneDriveRefused()); // Core 3.2.0: his rule, nothing is saved to OneDrive
     } else {
       run("Creating backup…", async () => {
         const info = await createAsterBackup(path);

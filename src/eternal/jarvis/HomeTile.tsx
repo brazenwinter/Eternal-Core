@@ -27,6 +27,13 @@ export const ICONS = {
   mic: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3ZM5 11a7 7 0 0 0 14 0M12 18v3",
   keys: "M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8",
   talk: "M4 5h16v11H9l-5 4z",
+  // Core 3.2.0 (board M32Jarvis): the three new Today cards and their briefing lines.
+  film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4",
+  trophy: "M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4",
+  bolt: "M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z",
+  check: "M4 12.5 9 17.5 20 6.5",
+  sun: "M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
+  warn: "M12 4 2.5 20h19L12 4ZM12 10v4.5M12 17.5h.01",
 } as const;
 
 export function Icon({ name }: { name: HubIcon }) {

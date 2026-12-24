@@ -70,3 +70,76 @@
   margin-left: -.75rem; border-radius: .125rem; background: var(--accent, #E0314A); }
 .core-voice-card .core-voice-hints { margin-top: 1.5rem; }
 @media (prefers-reduced-motion: reduce) { .core-voice-bars > i { transition: none; } }
+
+/* Core 3.2.0 (boards M32Natural and M32Motion, signed off 24 Dec): talking naturally. Sizes are the board's px at 1080p. */
+.core-voice-mark { position: relative; flex: none; display: block; }
+/* The ring round his mark: 4 s for him to answer. Two half rings turn away (transform only); it bursts when he speaks. */
+.core-voice-ring { position: absolute; inset: -.9375rem; pointer-events: none; animation: core-voice-ring-in 220ms var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) both; }
+.core-voice-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.core-voice-ring circle, .core-voice-ring path { fill: none; stroke-width: 4.5; stroke-linecap: round; }
+.core-voice-ring-track circle { stroke: rgb(63 208 224 / .16); }
+.core-voice-ring path { stroke: var(--core-jarvis-cyan, #3FD0E0); }
+.core-voice-ring-half { position: absolute; top: 0; width: 50%; height: 100%; overflow: hidden; }
+.core-voice-ring-half.is-right { left: 50%; }
+.core-voice-ring-half.is-left { left: 0; }
+.core-voice-ring-half > i { position: absolute; top: 0; width: 200%; height: 100%; transform-origin: 50% 50%; }
+.core-voice-ring-half.is-right > i { left: -100%; }
+.core-voice-ring-half.is-left > i { left: 0; }
+.core-voice-ring.is-running .core-voice-ring-half.is-right > i { animation: core-voice-drain 2s linear forwards; }
+.core-voice-ring.is-running .core-voice-ring-half.is-left > i { animation: core-voice-drain 2s linear 2s forwards; }
+.core-voice-ring.is-burst { animation: core-voice-burst 160ms var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)) forwards; }
+@keyframes core-voice-ring-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+@keyframes core-voice-drain { from { transform: rotate(0deg); } to { transform: rotate(180deg); } }
+@keyframes core-voice-burst { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(1.12); } }
+.core-voice-note.is-follow { color: #9be9f2; }
+
+/* Three close matches: the panel widens to hold three cards, his line beside his mark with no bubble. */
+.core-voice[data-phase="choose"] { width: min(62.5rem, calc(100vw - 8rem)); }
+.core-voice[data-phase="choose"] .core-voice-bubble { background: transparent; padding: .25rem 0 0; }
+.core-voice[data-phase="choose"] .core-voice-tail { display: none; }
+.core-voice[data-phase="choose"] .core-voice-line { font-size: 1.9375rem; font-weight: 650; }
+.core-voice-choices { margin-top: 1.5rem; display: grid; grid-template-columns: repeat(var(--core-count, 3), 18.5rem); gap: 1.25rem; }
+.core-voice-choice { position: relative; height: 14.75rem; border-radius: 1.625rem; overflow: visible;
+  animation: core-voice-deal 400ms var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) calc(80ms + var(--core-i, 0) * 70ms) backwards; }
+.core-voice-choice-art { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: linear-gradient(160deg, #2a2d33, #0d0e10); }
+.core-voice-choice-art > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-voice-choice-art::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60%; background: linear-gradient(180deg, transparent, rgb(0 0 0 / .78)); }
+.core-voice-choice-num { position: absolute; left: .875rem; top: .875rem; display: grid; place-items: center; width: 2.625rem; height: 2.625rem;
+  border-radius: 50%; background: rgb(0 0 0 / .66); font-size: 1.3125rem; font-weight: 700; }
+.core-voice-choice-text { position: absolute; left: 1.25rem; right: 1.25rem; bottom: 1.125rem; display: flex; flex-direction: column; gap: .25rem; }
+.core-voice-choice-text b { font-size: 1.25rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-voice-choice-text small { font-size: .9rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+/* The focused card: Core's ring and the short white line under it. */
+.core-voice-choice::before { content: ""; position: absolute; inset: -.3125rem; border-radius: 1.875rem; box-shadow: 0 0 0 .1875rem var(--accent, #E0314A);
+  opacity: 0; transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, ease-out); pointer-events: none; }
+.core-voice-choice::after { content: ""; position: absolute; left: 50%; bottom: -.9375rem; width: 1.5rem; height: .1875rem; margin-left: -.75rem;
+  border-radius: .125rem; background: #f4f4f1; opacity: 0; transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, ease-out); }
+.core-voice-choice.is-focused::before, .core-voice-choice.is-focused::after { opacity: 1; }
+/* Picked: it steps forward into the middle; the others drop away. 0.5 s in all. */
+.core-voice-choices.is-picked .core-voice-choice:not(.is-chosen) { opacity: 0; transform: translateY(1.875rem) scale(.9);
+  transition: opacity 120ms var(--core-ease-in, ease-in), transform 120ms var(--core-ease-in, ease-in); }
+.core-voice-choice.is-chosen { z-index: 1; animation: core-voice-step 500ms var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) forwards; }
+@keyframes core-voice-deal {
+  from { opacity: 0; transform: translateY(7.5rem) rotate(calc((var(--core-i, 0) - 1) * 3deg)) scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes core-voice-step {
+  0% { transform: none; }
+  20% { transform: scale(.97); }
+  100% { transform: translateX(calc(var(--core-shift, 0) * (100% + 1.25rem))) scale(1.12); }
+}
+/* With animations off, everything fades instead. */
+@media (prefers-reduced-motion: reduce) {
+  .core-voice-ring, .core-voice-ring.is-burst { animation: none; }
+  .core-voice-ring.is-running .core-voice-ring-half > i { animation: none; }
+  .core-voice-ring.is-running { animation: core-voice-fade 4s linear forwards; }
+  .core-voice-ring.is-burst { opacity: 0; transition: opacity 120ms linear; }
+  .core-voice-choice { animation: core-voice-fade-in 200ms linear backwards; }
+  .core-voice-choice.is-chosen { animation: none; }
+  .core-voice-choices.is-picked .core-voice-choice:not(.is-chosen) { transform: none; }
+}
+.core-voice.is-still .core-voice-ring, .core-voice.is-still .core-voice-ring-half > i { animation: none !important; }
+.core-voice.is-still .core-voice-ring.is-running { animation: core-voice-fade 4s linear forwards !important; }
+.core-voice.is-still .core-voice-choice { animation: core-voice-fade-in 200ms linear backwards !important; }
+@keyframes core-voice-fade { from { opacity: 1; } to { opacity: .15; } }
+@keyframes core-voice-fade-in { from { opacity: 0; } to { opacity: 1; } }

@@ -23,6 +23,13 @@
 //! one hears nothing; `report()` gives the tour report the mute state and the devices' names. The badge over games is the
 //! board's "Mic muted" pill (VoiceInGame): 160 × 46 at 1080p, 64 px in from the right and 56 px down. Log:
 //! `[core:mic] muted N capture devices`.
+//!
+//! Core 3.2.0 (board M32Mics, signed off 24 Dec): the DualSense rule became one order (mic_order.rs): the clip-on (DJI Mic 3's
+//! receiver) while it sends sound, then the DualSense on USB, then the usual mic; a mic he picks on Settings › Audio ›
+//! Microphones always wins. The same managing as before makes the first ready mic the default and puts his own default back
+//! when none is. A clip-on that goes quiet is skipped and a notice says so (`core-mic-switch`). The Microphones page reads the
+//! list (`core_mic_list`), sets the order and the pick (`core_mic_order`), draws his level while it's open (`core_mic_meter`,
+//! `core-mic-level` events, nothing kept) and plays three seconds of him back once (`core_mic_hear_yourself`, in memory only).
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -103,6 +110,11 @@ pub mod rules {
             },
             Switching::Managing { pad: managed, previous } => {
                 if !same(pad, Some(managed.as_str())) {
+                    // 3.2.0: another mic is first in the order now (the clip-on went quiet, or came back): straight to it,
+                    // keeping what goes back at the end.
+                    if let (Some(next), Some(true)) = (pad, enabled) {
+                        return (Switching::Managing { pad: next.to_owned(), previous: previous.clone() }, Step::Switch { pad: next.to_owned() });
+                    }
                     return (Switching::Idle, Step::Restore { roles: restore(previous, managed) });
                 }
                 if enabled == Some(false) {
@@ -296,10 +308,15 @@ pub fn status() -> MicStatus { with_state(|state| state.status.clone()) }
 fn look(app: &AppHandle) {
     let toggles_before = TOGGLES.load(Ordering::SeqCst);
     let Some(seen) = platform::snapshot() else { return };
+    // 3.2.0: a clip-on's receiver is listened to for a moment (every 4 s, only while one is in), then the order decides.
+    let named = seen.named();
+    let quiet_changes = super::mic_order::probe(&named);
     with_state(|state| {
         let toggled_since = TOGGLES.load(Ordering::SeqCst) != toggles_before;
-        let pad = seen.pad.as_ref().map(|(id, _)| id.as_str());
-        let (next, step) = rules::switch_step(&state.switching, pad, &seen.defaults, &state.before, &seen.available, state.enabled);
+        let (preferred, picked) = super::mic_order::choose(&named, state.enabled == Some(true));
+        let enabled = if picked { Some(true) } else { state.enabled };
+        let was_managing = match &state.switching { Switching::Managing { pad, .. } => Some(pad.clone()), _ => None };
+        let (next, step) = rules::switch_step(&state.switching, preferred.as_deref(), &seen.defaults, &state.before, &seen.available, enabled);
         state.switching = next;
         let mut defaults = seen.defaults.clone();
         match step {
@@ -309,8 +326,17 @@ fn look(app: &AppHandle) {
                 let name = seen.name_of(Some(&pad));
                 match platform::set_default(&pad, &[0, 1, 2]) {
                     Ok(()) => {
-                        crate::log::info(&format!("[core:mic] {name} plugged in: it's the default recording device now (was {was}); sound output untouched"));
+                        crate::log::info(&format!("[core:mic] {name} is first in the order: it's the default recording device now (was {was}); sound output untouched"));
                         defaults = [Some(pad.clone()), Some(pad.clone()), Some(pad.clone())];
+                        // 3.2.0: a clip-on went quiet (or came back) and another mic stepped in: one notice says so.
+                        if let Some(from) = was_managing.as_deref().filter(|from| !from.eq_ignore_ascii_case(&pad)) {
+                            let from_name = seen.name_of(Some(from));
+                            let quiet = quiet_changes.iter().find(|(changed, _)| *changed == from_name).map(|(_, off)| *off);
+                            let back = quiet_changes.iter().any(|(changed, off)| *changed == name && !*off);
+                            if quiet == Some(true) || back {
+                                let _ = app.emit("core-mic-switch", Switched { from: from_name, to: name.clone(), why: if back { "back" } else { "quiet" } });
+                            }
+                        }
                     }
                     Err(error) => {
                         crate::log::warn(&format!("[core:mic] {name} plugged in, but Windows refused to make it the default ({error}); leaving it"));
@@ -325,7 +351,7 @@ fn look(app: &AppHandle) {
                     if platform::set_default(id, &[role]).is_ok() { defaults[role] = Some(id.clone()); back.push(seen.name_of(Some(id))); }
                 }
                 back.dedup();
-                crate::log::info(&format!("[core:mic] the controller's mic {}: {}", if pad.is_some() { "is no longer managed" } else { "was unplugged" },
+                crate::log::info(&format!("[core:mic] the mic Core chose {}: {}", if preferred.is_some() { "is no longer managed" } else { "is gone or no longer first" },
                     if back.is_empty() { "nothing to put back, Windows' own default stays".to_owned() } else { format!("back to {}", back.join(" and ")) }));
             }
             Step::LetGo { picked } => crate::log::info(&format!("[core:mic] {} was picked by hand while the controller was in; leaving it until the controller is plugged in again",
@@ -474,6 +500,134 @@ pub async fn core_mic_use(id: String) -> Result<(), String> {
     }).await.map_err(|_| "Couldn't switch the microphone".to_owned())?
 }
 
+/// 3.2.0: the notice when another mic steps in ("Clip-on switched off · Using the DualSense now").
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Switched { from: String, to: String, why: &'static str }
+
+/// 3.2.0: one row of Settings › Audio › Microphones, in his order.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MicRow {
+    pub id: String,
+    pub name: String,
+    pub kind: super::mic_order::rules::Kind,
+    /// The default recording device: the one Jarvis listens on.
+    pub live: bool,
+    /// A clip-on that sends no sound (switched off).
+    pub silent: bool,
+    pub muted: bool,
+    pub picked: bool,
+    /// Its order entry ("dji", "dualsense", "id:<id>").
+    pub entry: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MicList { pub rows: Vec<MicRow>, pub muted: bool }
+
+/// 3.2.0: every recording device in his order, which one is live, which is his pick.
+#[tauri::command]
+pub async fn core_mic_list() -> MicList {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(seen) = platform::snapshot() else { return MicList { muted: is_muted(), ..MicList::default() } };
+        let named = seen.named();
+        let list = super::mic_order::candidates(&named);
+        let order = super::mic_order::order();
+        let picked = super::mic_order::picked();
+        let states = seen.mutes();
+        let rows = super::mic_order::rules::ranked(&list, &order).into_iter().map(|(candidate, _)| {
+            let name = seen.name_of(Some(&candidate.id));
+            MicRow {
+                live: rules::same(seen.defaults[0].as_deref(), Some(&candidate.id)),
+                muted: states.iter().any(|(id, state)| id.eq_ignore_ascii_case(&candidate.id) && *state == Some(true)),
+                picked: picked.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&candidate.id)),
+                entry: match candidate.kind { super::mic_order::rules::Kind::Dji => "dji".into(), super::mic_order::rules::Kind::Dualsense => "dualsense".into(),
+                    super::mic_order::rules::Kind::Other => format!("id:{}", candidate.id) },
+                id: candidate.id.clone(), name, kind: candidate.kind, silent: candidate.silent,
+            }
+        }).collect();
+        MicList { rows, muted: is_muted() }
+    }).await.unwrap_or_default()
+}
+
+/// 3.2.0: the page's order and hand-picked mic (kept in Core's settings by the page; Rust holds a copy).
+#[tauri::command]
+pub fn core_mic_order(order: Vec<String>, picked: Option<String>) { super::mic_order::set(order, picked); }
+
+static METER_UNTIL: AtomicU64 = AtomicU64::new(0);
+static METER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+
+/// 3.2.0: how loud he is, while the Microphones page is open: the live mic's level about 15 times a second (`core-mic-level`
+/// to the main page). The page renews it every few seconds; it stops 8 s after the last renewal, or at once with `on` false.
+/// The samples are measured and dropped.
+#[tauri::command]
+pub fn core_mic_meter(app: AppHandle, on: bool) {
+    if !on { METER_UNTIL.store(0, Ordering::SeqCst); return; }
+    METER_UNTIL.store(now_ms() + 8000, Ordering::SeqCst);
+    if METER_RUNNING.swap(true, Ordering::SeqCst) { return; }
+    let spawned = std::thread::Builder::new().name("Core mic level".into()).spawn(move || {
+        use super::voice_capture::{platform as capture, Meter};
+        let _com = capture::Com::join();
+        crate::log::info("[core:mic] the Microphones page shows the level");
+        while METER_UNTIL.load(Ordering::SeqCst) > now_ms() {
+            let device = status().device;
+            let Ok(mut mic) = capture::open() else { std::thread::sleep(Duration::from_millis(500)); continue };
+            let mut meter = Meter::default();
+            let mut chunk = Vec::with_capacity(2048);
+            while METER_UNTIL.load(Ordering::SeqCst) > now_ms() && status().device == device {
+                if mic.read(&mut chunk).is_err() { break; }
+                for level in meter.push(&chunk) { let _ = app.emit_to("main", "core-mic-level", level); }
+                for sample in chunk.iter_mut() { *sample = 0.0; }
+                chunk.clear();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+        METER_RUNNING.store(false, Ordering::SeqCst);
+        crate::log::info("[core:mic] the level stopped (the page closed)");
+    });
+    if spawned.is_err() { METER_RUNNING.store(false, Ordering::SeqCst); }
+}
+
+/// 3.2.0: three seconds of him, played back once by the page ("Hear yourself"): 16 kHz mono, 16-bit, base64, held in memory
+/// only and gone once played.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Heard { pub rate: u32, pub pcm: String }
+
+#[tauri::command]
+pub async fn core_mic_hear_yourself() -> Result<Heard, String> {
+    if is_muted() { return Err("Your mic is muted".into()); }
+    tauri::async_runtime::spawn_blocking(|| {
+        use base64::Engine as _;
+        use super::voice_capture::{platform as capture, RATE};
+        let _com = capture::Com::join();
+        let mut mic = capture::open().map_err(|_| "The mic wouldn't open".to_owned())?;
+        let mut samples: Vec<f32> = Vec::with_capacity(RATE as usize * 3);
+        let mut chunk = Vec::with_capacity(2048);
+        let began = std::time::Instant::now();
+        while samples.len() < RATE as usize * 3 && began.elapsed() < Duration::from_secs(5) {
+            if mic.read(&mut chunk).is_err() { break; }
+            samples.extend_from_slice(&chunk);
+            for sample in chunk.iter_mut() { *sample = 0.0; }
+            chunk.clear();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        drop(mic);
+        let mut bytes = Vec::with_capacity(samples.len() * 2);
+        for sample in samples.iter_mut() {
+            bytes.extend_from_slice(&((sample.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes());
+            *sample = 0.0;
+        }
+        let pcm = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        for byte in bytes.iter_mut() { *byte = 0; }
+        crate::log::info(&format!("[core:mic] hear yourself: {:.1} s, played back once and not kept", samples.len() as f32 / RATE as f32));
+        Ok(Heard { rate: RATE, pcm })
+    }).await.map_err(|_| "The mic wouldn't open".to_owned())?
+}
+
 /// The badge over games: shown while muted and another program's window is in front.
 fn badge(app: &AppHandle, show: bool) {
     if BADGE_SHOWN.load(Ordering::Relaxed) == show { return; }
@@ -542,6 +696,11 @@ mod platform {
         pub fn devices(&self) -> Vec<(String, String, Option<bool>)> {
             self.names.iter().map(|(id, name)| (id.clone(), name.clone(),
                 self.mutes.iter().find(|(known, _)| known == id).and_then(|(_, state)| *state))).collect()
+        }
+        /// 3.2.0: (id, name, is the DualSense) for every active recording device, as Windows lists them.
+        pub fn named(&self) -> Vec<(String, String, bool)> {
+            let pad = self.pad.as_ref().map(|(id, _)| id.as_str());
+            self.names.iter().map(|(id, name)| (id.clone(), name.clone(), rules::same(pad, Some(id)))).collect()
         }
         pub fn name_of(&self, id: Option<&str>) -> String {
             let Some(id) = id else { return "no microphone".into() };
@@ -714,6 +873,7 @@ mod platform {
         pub fn name_of(&self, _: Option<&str>) -> String { String::new() }
         pub fn mutes(&self) -> Vec<(String, Option<bool>)> { Vec::new() }
         pub fn devices(&self) -> Vec<(String, String, Option<bool>)> { Vec::new() }
+        pub fn named(&self) -> Vec<(String, String, bool)> { Vec::new() }
     }
     pub fn snapshot() -> Option<Snapshot> { None }
     pub fn set_default(_: &str, _: &[usize]) -> Result<(), String> { Err("not on this system".into()) }
@@ -779,6 +939,19 @@ mod tests {
         let (_, step) = switch_step(&state, Some("ds"), &roles("headset", "headset", "headset"), &roles("headset", "headset", "headset"),
             &all(&["usb", "headset", "ds"]), Some(true));
         assert_eq!(step, Step::Switch { pad: "ds".into() });
+    }
+
+    #[test]
+    fn another_mic_first_in_the_order_switches_straight_to_it() {
+        // 3.2.0: the clip-on went quiet, the DualSense steps in; what goes back at the end stays his own default.
+        let managing = Switching::Managing { pad: "dji".into(), previous: roles("usb", "usb", "usb") };
+        let (state, step) = switch_step(&managing, Some("ds"), &roles("dji", "dji", "dji"), &roles("dji", "dji", "dji"),
+            &all(&["usb", "dji", "ds"]), Some(true));
+        assert_eq!(step, Step::Switch { pad: "ds".into() });
+        assert_eq!(state, Switching::Managing { pad: "ds".into(), previous: roles("usb", "usb", "usb") });
+        // Nothing first any more: his own default back.
+        let (state, step) = switch_step(&state, None, &roles("ds", "ds", "ds"), &roles("ds", "ds", "ds"), &all(&["usb", "dji", "ds"]), Some(true));
+        assert_eq!((state, step), (Switching::Idle, Step::Restore { roles: roles("usb", "usb", "usb") }));
     }
 
     #[test]

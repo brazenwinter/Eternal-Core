@@ -9,13 +9,27 @@
 .core-starting-title { display: block; font-size: 4rem !important; font-weight: 800; line-height: 1.05; }
 .core-starting-name { margin-top: .75rem; font-size: 1.75rem; font-weight: 650; color: #f4f4f1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-starting-line { position: relative; margin-top: 2.125rem; width: 32.5rem; height: 3px; border-radius: 999px; background: rgb(244 244 241 / .16); overflow: hidden; }
+/* 3.2.0 (V3): the line fills a step at a time (scaleX, never width), in place of 2.1.0's endless sweep. */
 .core-starting-line > i {
-  position: absolute; top: 0; bottom: 0; left: 0; width: 38%; border-radius: 999px;
+  position: absolute; inset: 0; border-radius: 999px; transform-origin: left center;
   background: var(--ui-accent); box-shadow: 0 0 .625rem var(--ui-accent-glow);
-  animation: core-starting-sweep 1.8s var(--ui-ease-out, ease-in-out) infinite;
+  transition: transform var(--core-dur-4) var(--core-ease-out);
 }
-@keyframes core-starting-sweep { from { translate: -100% 0; } to { translate: 270% 0; } }
-.core-starting-word { margin-top: .875rem; font-size: .9375rem; font-weight: 650; letter-spacing: .24em; text-transform: uppercase; color: #9AA4AE; }
+.core-starting-step { margin-top: 1.25rem; font-size: 2.5rem; font-weight: 650; color: #f4f4f1; animation: core-starting-step var(--core-dur-3) var(--core-ease-out) backwards; }
+@keyframes core-starting-step { from { opacity: 0; transform: translate3d(0, .5rem, 0); } }
+.core-starting-steps { display: flex; gap: 2.5rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+.core-starting-steps li { display: inline-flex; align-items: center; gap: .625rem; font-size: 1.75rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-starting-steps li[data-state="now"] { color: #f4f4f1; }
+.core-starting-steps li[data-state="done"] { color: #4fd58b; }
+.core-starting-mark { position: relative; display: inline-block; width: 1.25rem; height: 1.25rem; border-radius: 50%; box-shadow: inset 0 0 0 2.5px rgb(244 244 241 / .35); }
+.core-starting-steps li[data-state="now"] .core-starting-mark { background: var(--ui-accent, #E0314A); box-shadow: none; animation: core-starting-breathe 1.6s var(--core-ease-std) infinite; }
+.core-starting-steps li[data-state="done"] .core-starting-mark { box-shadow: none; }
+.core-starting-steps li[data-state="done"] .core-starting-mark::after {
+  content: ""; position: absolute; left: .3rem; top: .1rem; width: .45rem; height: .8rem; border: solid #4fd58b; border-width: 0 3px 3px 0; transform: rotate(45deg);
+}
+@keyframes core-starting-breathe { 50% { opacity: .45; } }
+.core-starting-word { margin-top: 1rem; font-size: 1.125rem; font-weight: 600; color: #9AA4AE; }
+.core-starting-from { font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .58); }
 .core-starting-details { display: flex; gap: 2.5rem; margin: 1.5rem 0 0; font-variant-numeric: tabular-nums; }
 .core-starting-details dt { font-size: .9375rem; font-weight: 600; color: var(--ui-ink-3, #9AA4AE); }
 .core-starting-details dd { margin: .25rem 0 0; font-size: 1.5rem; font-weight: 650; }
@@ -25,5 +39,8 @@
 .core-starting-popcorn .cinema-popcorn { --cinema-popcorn-size: 4rem; }
 .core-starting-hint { display: inline-flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 600; color: var(--ui-ink-2, #c8c8c8); }
 @media (prefers-reduced-motion: reduce) {
-  .core-starting-line > i { animation: none; width: 100%; opacity: .7; }
+  .core-starting-line > i { transition: none; }
+  .core-starting-step, .core-starting-steps li[data-state="now"] .core-starting-mark { animation: none; }
 }
+:root[data-animations-off] :is(.core-starting-step, .core-starting-steps .core-starting-mark) { animation: none; }
+:root[data-animations-off] .core-starting-line > i { transition: none; }

@@ -9,7 +9,9 @@ import { securityAsk } from "../jarvis/homeRules.ts";
 // Number words and digits match both ways ("three" = "3", "twenty one" = "21", "twenty seventy seven" = "2077"), and so do
 // Roman numerals ("Final Fantasy VII" = "final fantasy seven"). Nothing here keeps or logs the words.
 
-export type LibraryEntry = { id: string; name: string; installed?: boolean; lastPlayed?: number | null; app?: boolean };
+export type LibraryEntry = { id: string; name: string; installed?: boolean; lastPlayed?: number | null; app?: boolean;
+  /** 3.2.0: minutes played, so the one he plays most comes first among close matches. */
+  playtime?: number };
 export type Library = {
   /** Every game and app he can open (hidden ones left out by the caller). */
   games: LibraryEntry[];
@@ -32,6 +34,8 @@ export type Command =
   | { kind: "screenshot" }
   | { kind: "search"; words: string }
   | { kind: "settings"; page: SettingsPage | null; label: string }
+  /** 3.2.0 (M32Natural): not sure of the name: up to three close matches, the one he plays most first. */
+  | { kind: "chooseGame"; options: LibraryEntry[] }
   /** Locks, doors, the garage, the alarm: never by voice; the guard line says the phone handles those. */
   | { kind: "refused" };
 
@@ -39,6 +43,7 @@ export type Command =
 export const COMMAND_LABELS: Record<Command["kind"], string> = {
   openGame: "open game", resumeGame: "resume game", closeGame: "close game (asks first)", music: "music", volume: "volume",
   mic: "mic", screenshot: "screenshot", search: "search", settings: "settings page", refused: "refused (security)",
+  chooseGame: "three close matches",
 };
 
 // ——— Words into a plain form ———
@@ -130,6 +135,71 @@ export function findGame<T extends { id: string; name: string; installed?: boole
   return best?.entry ?? null;
 }
 const rank = (entry: { installed?: boolean; lastPlayed?: number | null }) => (entry.installed ? 1e15 : 0) + (entry.lastPlayed ?? 0);
+
+// ——— 3.2.0: a misheard name (M32Natural's three close matches) ———
+
+/** Edits between two words (insert, delete, change one letter). */
+export function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** How alike two words sound on paper, 0..1. Numbers only match themselves ("3" is never "5"). */
+function wordLike(a: string, b: string): number {
+  if (a === b) return 1;
+  if (/^\d+$/.test(a) || /^\d+$/.test(b)) return 0;
+  return Math.max(0, 1 - editDistance(a, b) / Math.max(a.length, b.length));
+}
+
+/**
+ * How close a misheard name is to a title, 0..100, word by word ("amber reach" and "Ember Reach": 90). Every word said must
+ * be a third like one of the title's, and at least half of them nearly the same, or it's no match at all.
+ */
+export function fuzzyScore(spoken: string, title: string): number {
+  const said = nameTokens(spoken), name = nameTokens(title);
+  if (!said.length || !name.length) return 0;
+  let sum = 0;
+  let near = 0;
+  for (const word of said) {
+    const best = Math.max(...name.map((other) => wordLike(word, other)));
+    if (best < 0.34) return 0;
+    if (best >= 0.75) near++;
+    sum += best;
+  }
+  if (near * 2 < said.length) return 0;
+  return Math.round(100 * sum / Math.max(said.length, name.length));
+}
+
+/** Below this, a title isn't a close match. */
+const CLOSE_MATCH = 55;
+/** A real match this far ahead of the next one opens without asking. */
+const AHEAD = 12;
+
+/**
+ * The game a spoken name opens, or the close matches to choose from (up to `max`, the one he plays most first), or
+ * neither. Sure means: the same name (95 and up), or a real match well ahead of every other close one.
+ */
+export function closeMatches<T extends LibraryEntry>(spoken: string, list: T[], max = 3): { sure: T | null; options: T[] } {
+  const scored = list.map((entry) => {
+    const real = nameScore(spoken, entry.name);
+    return { entry, real, score: Math.max(real, fuzzyScore(spoken, entry.name)) };
+  }).filter((item) => item.real >= 40 || item.score >= CLOSE_MATCH)
+    .sort((a, b) => b.score - a.score || rank(b.entry) - rank(a.entry));
+  if (!scored.length) return { sure: null, options: [] };
+  const [top, next] = scored;
+  if (top.real >= 95 || (top.real >= 40 && (!next || top.score - next.score >= AHEAD))) return { sure: top.entry, options: [] };
+  const options = scored.slice(0, max).map((item) => item.entry)
+    .sort((a, b) => (b.playtime ?? 0) - (a.playtime ?? 0) || (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
+  return { sure: null, options };
+}
 
 // ——— Locks, the garage, the alarm: the same rule home's words go through (homeRules.ts), so one list decides. ———
 
@@ -248,8 +318,10 @@ export function matchCommand(words: string, library: Library): Command | null {
     const page = settingsPage(target);
     if (page) return page;
     if (/^(?:the )?(?:music|song|songs)$/.test(target)) return { kind: "music", action: "play" };
-    const found = findGame(target, library.games);
-    if (found) return { kind: "openGame", id: found.id, name: found.name, app: !!found.app };
+    // 3.2.0: sure of the name, it opens; not sure, the close matches to pick from (never just the nearest).
+    const { sure, options } = closeMatches(target, library.games);
+    if (sure) return { kind: "openGame", id: sure.id, name: sure.name, app: !!sure.app };
+    if (options.length) return { kind: "chooseGame", options };
     return null;
   }
   const page = /^(?:show|go to|take me to|show me) (.+)$/.exec(text);

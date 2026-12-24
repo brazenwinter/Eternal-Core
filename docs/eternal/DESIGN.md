@@ -1,6 +1,15 @@
 # Design rules for Core
 
-Two standing rules from Vonn (19 Dec 2026). They apply to every Core change.
+Standing rules from Vonn. They apply to every Core change. (Rules 1 and 2: 19 Dec 2026; rule 3: 24 Dec 2026.)
+
+**Rule 3 (24 Dec 2026, his words): "Nothing should ever be saved to OneDrive I don't use it".** Nothing Core writes for
+itself goes to a Windows known folder (Documents, Videos, Pictures, Music, Desktop), because OneDrive's folder backup can
+move those into OneDrive. Core's own files go under `%LOCALAPPDATA%\Core` (`src-tauri/src/eternal/core_folders.rs`:
+`root()`, `captures()`, `tour_reports()`, `profiles()`), and any path that runs through a OneDrive folder is refused, even
+one he picks (captures, backups: `chosen_ok()`, page side `src/eternal/system/folders.ts`). What Core saved in the old
+places is copied once, never moved or deleted, and the old places are still read. Emulators keep their data where they
+always have; Core only reads both Documents folders to find it (`emulator_documents()`). New code that writes a file asks
+core_folders where, never `document_dir()`, `video_dir()`, `FOLDERID_Documents`/`Videos`/`Pictures` or `%USERPROFILE%`.
 
 1. **Follow Aster's design language unless Vonn has said otherwise.** Layouts, components,
    motion and spacing stay as Aster has them. His overrides so far:

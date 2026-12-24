@@ -1,0 +1,22 @@
+/* Core 3.2.0, ask from anywhere (board M32Anywhere). */
+
+/* The notice under the clock: the phone glyph in Jarvis's light cyan (Aster mode keeps the theme's own colour). */
+:root:not(.core-aster-mode) .aster-toast-icon[data-icon="phone"] { color: #9be9f2; }
+
+/* Settings › Home Assistant › What home may ask: the board's glyph before each switch, the breadcrumb over the title. */
+.core-anywhere-glyph {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-right: .9rem;
+  color: rgb(244 244 241 / .72);
+}
+.core-anywhere-heading small {
+  display: block;
+  margin-bottom: .35rem;
+  font-size: .9rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  color: rgb(244 244 241 / .58);
+}
+.core-anywhere-page [data-guide-target="row-core-ha-ask-security"] { opacity: .72; }

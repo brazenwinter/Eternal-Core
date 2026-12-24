@@ -103,7 +103,8 @@ test("Stremio: the episode's Options sheet is complete, and the loading screen h
     assert.ok(episode.includes(`id: "${id}"`), `${id} is on the episode's sheet`);
   }
   assert.ok(sheet.includes("lead={episodeLead}"), "its picture, title and summary lead the sheet");
-  assert.match(read("../../views/StreamingTab.tsx"), /caption=\{core \? undefined : c\("Checking playback sources…"\)\}/);
+  // 3.2.0 (V3): Core's look draws no searching animation at all: Ways to watch opens in its final layout (WaysHero loading).
+  assert.match(read("../../views/StreamingTab.tsx"), /sourcesLoading && !core && <AsterSearching key="sources"/);
 });
 
 test("the FPS overlay hides the way it was shown, and Off closes it", () => {

@@ -16,7 +16,10 @@ function ListeningValue() {
   return <>{t(modelValue(model))}</>;
 }
 
-export function micRows() {
+/** Core 3.2.0 (M32Mics): the Microphones page (MicsPage.tsx). */
+export const MICS_FLOW = "core:mics";
+
+export function micRows(setFlow?: (flow: string) => void) {
   const listening = {
     kind: "button" as const, id: "core-voice-model", label: t("Core's own listening"),
     detail: t("Jarvis understands you on this PC, and nothing is sent to Microsoft. Core keeps no recording or transcript. Until it's downloaded, voice works as before."),
@@ -27,7 +30,10 @@ export function micRows() {
       else void refreshVoiceModel();
     },
   };
-  return [{ kind: "toggle" as const, id: "core-controller-mic", label: t("Use the controller's mic when plugged in"),
+  const page = { kind: "button" as const, id: "core-mics", label: t("Microphones"),
+    detail: t("Which mic is live, how loud you are, and which one wins"), run: () => setFlow?.(MICS_FLOW) };
+  return [...(setFlow ? [page as unknown as { kind: "toggle"; id: string; label: string; value: boolean; set: (value: boolean) => void }] : []),
+    { kind: "toggle" as const, id: "core-controller-mic", label: t("Use the controller's mic when plugged in"),
     detail: t("A DualSense plugged in by USB becomes the mic while it's in. A mic you pick yourself always wins."),
     value: eternalSettings().controllerMic, set: (controllerMic: boolean) => void setEternal({ controllerMic }) },
   // Settings renders a row's value as given (system/rows.tsx does the same); settingsRows.ts types it as text.

@@ -1,6 +1,6 @@
 // Core 3.0.0 (board M3Layouts): Layouts, from Core Control's Options. Three tabs with the same look (L1/R1): From Steam (your own
 // Steam layouts, read from this PC and checked against the controller in your hands; what it can't do is in amber and left out),
-// Files (send a profile out to Documents or a USB stick, or bring one in) and Yours (every profile you've made, by game).
+// Files (send a profile out to this PC (3.2.0: Core's own folder, never Documents or OneDrive) or a USB stick, or bring one in) and Yours (every profile you've made, by game).
 // Only your own: there's no community browser, as you decided. A copy, never a move: Steam's layout isn't changed.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";

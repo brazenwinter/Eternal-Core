@@ -35,6 +35,7 @@ import { useSaves } from "./saves/api";
 import { VERSIONS_FLOW } from "./emulation/emulatorVersions";
 import { versionState } from "./emulation/consoleModel"; // Core 3.1.0: saves, pairing, versions, PS2 card
 import { readinessRows } from "./emulation/readiness"; // Core 3.1.0: Consoles, ready or what each lacks
+import { lightsRows } from "./lights/lightsRows"; // Core 3.2.0 (board M32Lights)
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -237,6 +238,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     if (category === "streaming") out = streamingRows(all.gaming, setFlow);
   }
   if (category === "homeAssistant") out = [...out, ...(homeAssistantRows(setFlow) as unknown as R[])];
+  if (category === "homeAssistant") insert("core-ha-how", lightsRows(setFlow) as unknown as CoreRow[]); // Core 3.2.0: lights that follow the game, its own group
   if (category === "mcp") out = [...out, ...(mcpRows() as unknown as R[])]; // Core 1.4.0 (Eternal): Settings › MCP
   // Core 1.4.0: the Library's tabs in any order (libraryTabs.tsx).
   if (category === "library") out = [...out, ...([{ kind: "button", id: "core-library-tabs", label: t("Library tabs"),
@@ -278,7 +280,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   if (category === "cinema") insert("shoulder-seek", stremioNextRows(setFlow)); // Core 2.0.0: next episode, preferred source
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
   if (category === "video" && coreMarksOn()) out = [...out, ...(hdrRows() as unknown as R[])]; // 2.1.0: Keep HDR on
-  if (category === "audio") insert("system-microphone-volume", micRows()); // 2.5.0: the controller's mic
+  if (category === "audio") insert("system-microphone-volume", micRows(setFlow)); // 2.5.0: the controller's mic; 3.2.0: Microphones
   if (category === "accounts") {
     const itad = useCoreSecrets.getState().set.includes("itad-key");
     const ggdeals = useCoreSecrets.getState().set.includes("ggdeals-key"); // Core 1.3.0: key-site prices

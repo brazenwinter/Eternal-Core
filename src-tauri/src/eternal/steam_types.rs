@@ -68,6 +68,36 @@ pub fn is_tool_type(kind: &str) -> bool {
             | "series" | "episode" | "guide" | "comic" | "advertising")
 }
 
+/// Core 3.2.0 (tour C3): Steam apps that are never games, known without reading Steam's cache: Lossless Scaling
+/// (eternal/lossless.rs) and Steamworks' shared redistributables.
+const KNOWN_TOOLS: &[u32] = &[993090, 228980];
+/// Ids already handed to a background read, so each is read once.
+static ASKED: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+/// What each background read found (tool or not), kept for the run: CACHE is dropped whenever Steam rewrites appinfo.vdf,
+/// and ASKED never reads an id twice, so without this an id would count as a game for the rest of the run.
+static RESOLVED: Mutex<Option<HashMap<u32, bool>>> = Mutex::new(None);
+
+/// Core 3.2.0 (tour C3): whether a running item (`steam:<appid>`) is a Steam tool or application rather than a game, so
+/// things that pause "while a game runs" (the controllers' battery reading) don't pause for Lossless Scaling. Never reads
+/// the file on the caller's thread: an id not in the cache yet counts as a game this time and is read in the background.
+pub fn running_is_tool(id: &str) -> bool {
+    let Some(appid) = id.strip_prefix("steam:").and_then(|number| number.parse::<u32>().ok()) else { return false };
+    if KNOWN_TOOLS.contains(&appid) { return true; }
+    let cached = CACHE.lock().ok().and_then(|cache| cache.as_ref().and_then(|(_, known)| known.get(&appid).cloned()));
+    if let Some(kind) = cached { return is_tool_type(&kind); }
+    if let Some(tool) = RESOLVED.lock().ok().and_then(|resolved| resolved.as_ref().and_then(|map| map.get(&appid).copied())) { return tool; }
+    let fresh = ASKED.lock().map(|mut asked| asked.get_or_insert_with(HashSet::new).insert(appid)).unwrap_or(false);
+    if fresh {
+        let _ = std::thread::Builder::new().name("core-steam-type".into()).spawn(move || {
+            if let Some(kind) = types_for(&[appid]).get(&appid) {
+                let tool = is_tool_type(kind);
+                if let Ok(mut resolved) = RESOLVED.lock() { resolved.get_or_insert_with(HashMap::new).insert(appid, tool); }
+            }
+        });
+    }
+    false
+}
+
 fn read_types(path: &Path, wanted: &HashSet<u32>) -> Result<(u32, HashMap<u32, String>), String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     read_from(BufReader::with_capacity(256 * 1024, file), wanted)
@@ -217,6 +247,15 @@ fn u64_le<R: Read>(reader: &mut R) -> std::io::Result<u64> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn lossless_scaling_is_a_tool_not_a_game() {
+        // Tour C3: Lossless Scaling ran all session and paused the controllers' battery reading.
+        assert!(running_is_tool("steam:993090"));
+        assert!(!running_is_tool("app:core"), "only Steam ids");
+        assert!(!running_is_tool("custom:snes:1"));
+        assert!(!running_is_tool("steam:notanumber"));
+    }
 
     /// Binary key values for `appinfo { appid 1, common { name, type }, extended { a } }`, keys written by `key`.
     fn entry_vdf(name: &str, kind: &str, key: &mut dyn FnMut(&str) -> Vec<u8>) -> Vec<u8> {

@@ -126,3 +126,12 @@ watchIngame();
 // Core 3.1.0 (emulation item 1): after an emulated game stops its save goes up to RomM, when Saves follow you is on (saves/api.ts).
 import { watchSaves } from "./saves/api";
 watchSaves();
+// Core 3.2.0 (M32Party, M32Reply): Discord mutes him while he talks to Jarvis and gives it all back after; each friend's kept
+// volume; the conversation that last wrote to him, for "Reply …" (party/party.ts, party/reply.ts).
+import { watchParty } from "./party/party";
+import { watchReplies } from "./party/reply";
+watchParty();
+watchReplies();
+// Core 3.2.0 (board M32Lights): the room follows a game or a film through Home Assistant, lights and scenes only (lights/).
+import { watchLights } from "./lights/lights";
+watchLights();

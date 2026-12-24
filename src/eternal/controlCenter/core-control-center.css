@@ -320,15 +320,16 @@ html:not(.core-aster-mode) .cc-widget-music .core-music-source-label { display: 
 
 /* ---- Media (1.4.0, T14Media): the latest capture large, three more and the rest counted, Open Media ---- */
 .core-media { flex: 1; display: flex; flex-direction: column; gap: .75rem; min-height: 0; margin-top: .85rem; }
-.core-media-latest { position: relative; flex: 1 1 auto; min-height: 0; border-radius: .875rem; overflow: hidden; background: #1b1b1e; }
+/* 3.2.0 (C5, board Tour31Widgets): the latest capture keeps 16:9, with its caption as its own line under it (no gradient,
+   nothing written over the picture); it gives up height before the caption does on a short cell. */
+.core-media-latest { position: relative; flex: 0 1 auto; aspect-ratio: 16 / 9; min-height: 0; border-radius: .875rem; overflow: hidden; background: #1b1b1e; }
 .core-media-thumb { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: .75rem; background: #1b1b1e; color: rgb(244 244 241 / .5); }
 .core-media-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .core-media-thumb > .aster-icon { width: 1.6rem; height: 1.6rem; }
 .core-media-thumb.is-large { position: absolute; inset: 0; border-radius: 0; }
-.core-media-latest::after { content: ""; position: absolute; inset: auto 0 0; height: 5.6rem; background: linear-gradient(180deg, transparent, rgb(0 0 0 / .78)); pointer-events: none; }
-.core-media-caption { position: absolute; z-index: 1; left: .875rem; right: .875rem; bottom: .75rem; display: grid; gap: .125rem; min-width: 0; }
-.core-media-caption strong { font-size: 1.1875rem; font-weight: 700; color: #f4f4f1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-media-caption small { font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-media-caption { position: static; flex: none; display: grid; gap: .25rem; min-width: 0; margin-top: -.125rem; }
+.core-media-caption strong { font-size: 1.3125rem; font-weight: 700; color: #f4f4f1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-media-caption small { font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-media-source { position: absolute; left: .75rem; top: .75rem; padding: .2rem .55rem; border-radius: .45rem; background: rgb(0 0 0 / .55); color: #f4f4f1; font-size: .78rem; font-weight: 650; }
 .core-media-length { position: absolute; right: .4rem; bottom: .35rem; padding: .05rem .35rem; border-radius: .35rem; background: rgb(0 0 0 / .6); color: #f4f4f1; font-size: .72rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .core-media-more { flex: none; display: flex; gap: .75rem; height: 4rem; }

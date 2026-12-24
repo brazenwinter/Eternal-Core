@@ -27,6 +27,8 @@ import { GROUPS, localGames, music, settings, storeGames, watch, type Found, typ
 import { cancelListening, startListening, stopListening, useVoice } from "./voice";
 import "./core-search.css";
 import { SEC } from "../look/motion";
+import { isTool } from "../utilities";
+import { libraryChips, playedAgo, suggestedSearches, type EmptyGame } from "./emptyRules"; // 3.2.0 (S1)
 
 type Zone = "keys" | "bar" | "chips" | "results";
 const HOLD_MS = 600; // Core 2.3.0: the controls map's one hold length (map.ts HOLD_MS)
@@ -140,6 +142,12 @@ export function CoreSearch() {
   const empty = !query.trim();
   const recents = empty ? recentSearches() : [];
   const played = useMemo(() => empty ? recentlyPlayed(games).slice(0, 6).map((game): Found => ({ group: "games", key: `recent:${game.id}`, game, detail: t("Recently played") })) : [], [empty, games]);
+  // 3.2.0 (S1, board Tour31Search): before the first letter the screen fills with the library's parts and searches that find
+  // something, not a black void.
+  const chips = useMemo(() => empty ? libraryChips(games as EmptyGame[], (game) => isTool(game as Game),
+    { library: t("Your library"), installed: t("Installed"), emulation: t("Emulation"), apps: t("Apps") }) : [], [empty, games]);
+  const suggestions = useMemo(() => empty ? suggestedSearches(games as EmptyGame[], (text) => localGames(text).games.length > 0,
+    [t("something short"), t("under 10 hours")]) : [], [empty, games]);
 
   const close = () => { cancelListening(); useStore.setState({ overlay: null }); };
   const pick = (item: Found) => {
@@ -167,7 +175,7 @@ export function CoreSearch() {
   };
   const goToResults = () => {
     input.current?.blur();
-    if (!query.trim() && !played.length && !recents.length) { setZone("chips"); return true; }
+    if (!query.trim() && !played.length && !recents.length && !chips.length && !suggestions.length) { setZone("chips"); return true; }
     setZone("results");
     setFocusKey(null);
     return true;
@@ -279,6 +287,8 @@ export function CoreSearch() {
     const item = findItem(focusKey);
     if (action === "a") {
       if (focusKey?.startsWith("recent-search:")) { setQuery(focusKey.slice(14)); setZone("results"); setFocusKey(null); return; }
+      if (focusKey?.startsWith("suggest:")) { setQuery(focusKey.slice(8)); setGroup("all"); setZone("results"); setFocusKey(null); return; } // 3.2.0 (S1)
+      if (focusKey?.startsWith("lib:")) { const chip = chips.find((entry) => `lib:${entry.id}` === focusKey); if (chip) { close(); useStore.setState({ view: chip.view as never, detailsId: null }); } return; }
       if (focusKey === "jarvis") return answer?.game ? openGameDetails(answer.game) : "edge";
       if (focusKey === "top" && top) return pickTop(top);
       return item ? pick(item) : "silent";
@@ -349,16 +359,38 @@ export function CoreSearch() {
     return <div className="core-sr-grid">{list.slice(0, 60).map((item) => <Row key={item.key} found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>;
   };
 
-  const emptyView = () => <>
-    {recents.length > 0 && <section className="core-s-recents"><span className="core-cap">{t("Recent searches")}</span>
-      <div className="core-s-recent-row">{recents.map((text) => <button key={text} type="button" data-sk={`recent-search:${text}`}
-        className={`core-s-recent${focused(`recent-search:${text}`) ? " is-focused" : ""}`} onClick={() => setQuery(text)}>{text}</button>)}</div></section>}
-    {played.length > 0 && <section><span className="core-cap">{t("Recently played")}</span>
-      <div className="core-gt-row">{played.map((item) => <Tile key={item.key} found={item as Extract<Found, { game: Game }>} focused={focused(item.key)} onPick={() => pick(item)} />)}</div></section>}
-  </>;
+  // 3.2.0 (S1, board Tour31Search): before typing, Jump back in (real covers, the last one's line under them) beside the keys,
+  // then the library's parts as chips, suggested searches in Jarvis cyan, and recent searches. Every chip is a focus stop.
+  const emptyView = () => {
+    const covers = played.slice(0, 5).flatMap((item) => "game" in item ? [item] : []);
+    const first = covers[0]?.game;
+    return <>
+      {covers.length > 0 && <section className="core-s-jump">
+        <div className="core-s-jump-head"><span className="core-s-jump-title">{t("Jump back in")}</span><span className="core-s-jump-note">{t("Recently played")}</span></div>
+        <div className="core-s-covers">{covers.map((item) => <button key={item.key} type="button" data-sk={item.key}
+          className={`core-s-cover${focused(item.key) ? " is-focused" : ""}`} onClick={() => pick(item)}>
+          <Img srcs={item.game.art.cover.length ? item.game.art.cover : art(item.game)} lazy className="core-gt-img"
+            fallback={<span className="core-gt-initials">{initials(item.game.name)}</span>} />
+          <span className="core-s-cover-name">{item.game.name}</span>
+        </button>)}</div>
+        {first?.lastPlayed ? <span className="core-s-jump-line">{first.name} · {playedAgo(first.lastPlayed * (first.lastPlayed < 1e12 ? 1000 : 1), Date.now(),
+          { minutes: t("{n} min ago"), hours: t("{n} h ago"), yesterday: t("yesterday"), days: t("{n} days ago") })}</span> : null}
+      </section>}
+      {chips.length > 0 && <section className="core-s-block"><span className="core-s-block-title">{t("Your library")}</span>
+        <div className="core-s-chiprow">{chips.map((chip) => <button key={chip.id} type="button" data-sk={`lib:${chip.id}`}
+          className={`core-s-libchip${focused(`lib:${chip.id}`) ? " is-focused" : ""}`}>{chip.label}<span className="core-s-libchip-count">{chip.count.toLocaleString()}</span></button>)}</div></section>}
+      {suggestions.length > 0 && <section className="core-s-block"><span className="core-s-block-title">{t("Suggested searches")}<JarvisCore size="1.75rem" expression="rest" /></span>
+        <div className="core-s-chiprow">{suggestions.map((text) => <button key={text} type="button" data-sk={`suggest:${text}`}
+          className={`core-s-suggest${focused(`suggest:${text}`) ? " is-focused" : ""}`} onClick={() => setQuery(text)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>{text}</button>)}</div></section>}
+      {recents.length > 0 && <section className="core-s-recents"><span className="core-cap">{t("Recent searches")}</span>
+        <div className="core-s-recent-row">{recents.map((text) => <button key={text} type="button" data-sk={`recent-search:${text}`}
+          className={`core-s-recent${focused(`recent-search:${text}`) ? " is-focused" : ""}`} onClick={() => setQuery(text)}>{text}</button>)}</div></section>}
+    </>;
+  };
 
   const nothing = !empty && !busy && counts.all === 0;
-  return <AnimatePresence>{open && <motion.div key="core-search" className={`core-search${zone === "keys" && !voice.listening ? " is-typing" : ""}`} role="dialog" aria-modal="true" aria-label={t("Search")}
+  return <AnimatePresence>{open && <motion.div key="core-search" className={`core-search${zone === "keys" && !voice.listening ? " is-typing" : ""}${empty ? " is-empty" : ""}`} role="dialog" aria-modal="true" aria-label={t("Search")}
     initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base }}>
     <div className="core-s-bar">
       <AsterSearchField className={`core-s-field${zone === "bar" && barAt === 0 ? " is-focused" : ""}`} ref={input} value={voice.listening ? voice.words : query} maxLength={60}

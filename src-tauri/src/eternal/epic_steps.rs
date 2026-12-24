@@ -199,10 +199,73 @@ pub fn log_library(launcher: usize, core: usize, owned: Option<usize>) {
     crate::log::info(&format!("[core:epic] library: {launcher} installed by the Epic launcher, {core} installed by Core, {account}"));
 }
 
+// ---- Core 3.2.0 (3.1.0 tour L2: an "FTP" tile with no art in Library › Other stores) ----
+// Epic's account lists more than games: engines, add-ons, tools and other items with a catalogue entry. Such an item came
+// through as a tile with a name and no picture. Core keeps an item only when Epic files it as a game (or files it under no
+// category at all, so nothing is lost when Epic leaves the field out), and looks through more of Epic's picture kinds before
+// it gives a game no art. Each item left out, and each game still without art, is logged once a run by its title.
+
+static EPIC_LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The categories Epic files a catalogue item under (`categories[].path`), lower case.
+fn epic_categories(data: &Value) -> Vec<String> {
+    data.get("categories").and_then(Value::as_array).map(|list| list.iter()
+        .filter_map(|entry| entry.get("path").and_then(Value::as_str)).map(str::to_ascii_lowercase).collect()).unwrap_or_default()
+}
+
+/// Whether a catalogue item from the account is a game: Ok, or Err with the categories that say it isn't (for the log).
+/// No categories at all counts as a game. Epic's own games carry "games" (and often "games/edition/base").
+pub fn epic_item_is_game(data: &Value) -> Result<(), String> {
+    let paths = epic_categories(data);
+    if paths.is_empty() || paths.iter().any(|path| path == "games" || path.starts_with("games/")) { return Ok(()); }
+    Err(paths.join(", "))
+}
+
+/// The best picture Epic has for a game's tile: the tall box first (as before), then its other box and store pictures.
+pub fn epic_cover(data: &Value) -> Option<&str> {
+    const KINDS: [&str; 7] = ["DieselGameBoxTall", "OfferImageTall", "DieselGameBox", "DieselStoreFrontTall", "OfferImageWide",
+        "DieselStoreFrontWide", "Thumbnail"];
+    let images = data.get("keyImages").and_then(Value::as_array)?;
+    KINDS.iter().find_map(|kind| images.iter().find(|image| image.get("type").and_then(Value::as_str) == Some(*kind))
+        .and_then(|image| image.get("url")).and_then(Value::as_str).filter(|url| !url.trim().is_empty()))
+}
+
+fn log_once(key: String, line: impl FnOnce() -> String) {
+    let Ok(mut seen) = EPIC_LOGGED.lock() else { return };
+    if seen.iter().any(|known| *known == key) || seen.len() > 400 { return; }
+    seen.push(key);
+    crate::log::info(&line());
+}
+
+/// The log line for an account item that isn't a game, once per title a run.
+pub fn log_left_out(title: &str, categories: &str) {
+    log_once(format!("out:{title}"), || format!("[core:epic] library: left out \"{title}\" (not a game on Epic: {categories})"));
+}
+
+/// The log line for a game Epic gives no picture at all, once per title a run.
+pub fn log_no_art(title: &str) {
+    log_once(format!("art:{title}"), || format!("[core:epic] library: no picture from Epic for \"{title}\""));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_games_stay_and_the_picture_falls_back() {
+        let game = json!({"title": "Control", "categories": [{"path": "games"}, {"path": "games/edition/base"}, {"path": "applications"}],
+            "keyImages": [{"type": "DieselGameBox", "url": "https://cdn.example/wide.jpg"}]});
+        assert!(epic_item_is_game(&game).is_ok());
+        assert_eq!(epic_cover(&game), Some("https://cdn.example/wide.jpg"));
+        let tool = json!({"title": "FTP", "categories": [{"path": "engines"}, {"path": "applications"}], "keyImages": []});
+        assert_eq!(epic_item_is_game(&tool), Err("engines, applications".to_string()));
+        assert_eq!(epic_cover(&tool), None);
+        let bare = json!({"title": "Old Thing"});
+        assert!(epic_item_is_game(&bare).is_ok(), "no categories: kept, nothing lost");
+        let tall = json!({"keyImages": [{"type": "Thumbnail", "url": "https://cdn.example/t.jpg"}, {"type": "OfferImageTall", "url": "https://cdn.example/tall.jpg"}]});
+        assert_eq!(epic_cover(&tall), Some("https://cdn.example/tall.jpg"), "the tall box still wins");
+    }
 
     #[test]
     fn a_step_needs_its_name_and_an_epic_page() {

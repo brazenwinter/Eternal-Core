@@ -11,7 +11,7 @@
 import { api, isTauri } from "../../api";
 import { idleFor } from "../../input";
 import { useStore } from "../../store";
-import { measureMove, moveLine, type MoveKind } from "./motionLine";
+import { longFrameParts, measureMove, moveLine, type LongFrameEntry, type MoveKind, type MoveSample } from "./motionLine";
 
 export type { MoveKind } from "./motionLine";
 
@@ -68,17 +68,16 @@ export function traceMove(kind: MoveKind, options: Options = {}) {
   let frame = 0;
   let stopped = false;
   let longMs = 0;
-  let blame = "";
+  let long: ReturnType<typeof longFrameParts> | undefined;
   let observer: PerformanceObserver | undefined;
   try {
     const Observer = (view as Window & { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver;
     if (Observer?.supportedEntryTypes?.includes("long-animation-frame")) {
       observer = new Observer((list) => {
-        for (const entry of list.getEntries() as (PerformanceEntry & { scripts?: { invoker?: string; sourceFunctionName?: string }[] })[]) {
+        for (const entry of list.getEntries() as unknown as LongFrameEntry[]) {
           if (entry.duration <= longMs) continue;
           longMs = entry.duration;
-          const script = entry.scripts?.slice().sort((a, b) => ((b as { duration?: number }).duration ?? 0) - ((a as { duration?: number }).duration ?? 0))[0];
-          blame = (script?.sourceFunctionName || script?.invoker || "").split("?")[0].slice(0, 60);
+          long = longFrameParts(entry); // 3.2.0 (tour P6): script vs rendering vs forced layout, and where
         }
       });
       observer.observe({ type: "long-animation-frame", buffered: false });
@@ -95,7 +94,7 @@ export function traceMove(kind: MoveKind, options: Options = {}) {
     if (el && !animated && look(el) === before) return;
     const sample = measureMove(kind, page, asked, pressed, frames, options.what);
     if (!sample) return;
-    if (longMs > 0) { sample.longMs = longMs; if (blame) sample.blame = blame; }
+    if (longMs > 0 && long) Object.assign(sample, long satisfies Partial<MoveSample>);
     api.log("info", moveLine(sample));
   };
   const tick = (now: number) => {

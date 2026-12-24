@@ -147,19 +147,55 @@
 :root:not(.core-aster-mode) .core-search .core-s-chip.core-pill.is-active::after { content: none; }
 :root:not(.core-aster-mode) .core-search .core-s-chip.core-pill.is-active.is-focused { box-shadow: inset 0 0 0 2px var(--core-s-cyan), 0 0 0 3px var(--ui-accent, #E0314A); }
 :root:not(.core-aster-mode) .core-search .core-cnt { background: transparent; box-shadow: inset 0 0 0 1px rgb(244 244 241 / .22); }
-/* Typing: the keys on the left (104 to 816 px at 1080p), a hairline, the results from 896 px to the right edge. */
-:root:not(.core-aster-mode) .core-search.is-typing .core-s-results { left: 56rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); }
+/* Typing: the keys on the left (104 to 716 px at 1080p, 3.2.0), a hairline, the results from 772 px to the right edge. */
+:root:not(.core-aster-mode) .core-search.is-typing .core-s-results { left: 48.25rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); }
 :root:not(.core-aster-mode) .core-search.is-typing::before {
-  content: ""; position: absolute; left: 53.5rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); width: 1.5px; background: rgb(244 244 241 / .1);
+  content: ""; position: absolute; left: 46.5rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); width: 1.5px; background: rgb(244 244 241 / .1);
   animation: core-tab-in var(--core-dur-2) var(--core-ease-out) both;
 }
 .core-s-live { display: flex; align-items: baseline; gap: .75rem; min-width: 0; }
 .core-s-live-title { font-size: 1.5rem; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-s-live-note { flex: none; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .58); }
-/* The dock: 712 px wide, 18rem from the top, keys 64 x 56 px with 8 px between them, black with a thin outline; the focused
-   key keeps the accent ring. No fade band and no footer room under it. */
-:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock {
-  inset: 18rem auto auto var(--pad-x, 6.5rem); width: 44.5rem; padding: 0; justify-items: stretch; background: #000;
+/* The dock (3.1.0: 712 px wide with 56 px keys): black with a thin outline, the focused key in the accent ring. No fade band
+   and no footer room under it. */
+/* 3.2.0 (S2, board Tour31Search): the same keys as every other box (eternal/keyboard/keyboard.css: 54 px keys, 612 px),
+   docked here under the group chips. */
+:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock,
+:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock[data-core-kb] {
+  position: fixed; inset: 18.125rem auto auto var(--pad-x, 6.5rem); padding: 0; justify-items: stretch; background: #000;
 }
 :root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock::before { content: none; }
-:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock .osk.aster-osk { width: 100%; margin: 0; --osk-key-height: 3.5rem; --osk-gap: .5rem; }
+
+/* 3.2.0 (3.1.0 tour S1, board Tour31Search, "most of the screen is just black"): before the first letter the screen is full.
+   Beside the keys, Jump back in: five real covers (186 x 268 px at 1080p) with the last game's line under them; under the
+   keys, the library's parts as chips, suggested searches in Jarvis cyan, then recent searches. The results area spans the
+   page while nothing is typed, so these can run under the keyboard. */
+:root:not(.core-aster-mode) .core-search.is-typing.is-empty .core-s-results { left: var(--pad-x, 6.5rem); gap: 2.25rem; }
+:root:not(.core-aster-mode) .core-search.is-typing.is-empty::before { content: none; }
+.core-s-jump { display: grid; gap: .875rem; min-width: 0; }
+.core-search.is-typing .core-s-jump { margin-left: 41.75rem; min-height: 21.5rem; }
+.core-s-jump-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.core-s-jump-title, .core-s-block-title { display: inline-flex; align-items: center; gap: .75rem; font-size: 1.625rem; font-weight: 700; }
+.core-s-jump-note, .core-s-jump-line { font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .5); }
+.core-s-covers { display: flex; gap: .875rem; }
+.core-s-cover { position: relative; flex: none; width: 11.625rem; height: 16.75rem; border: 0; border-radius: .75rem; padding: 0; overflow: hidden;
+  background: #0b0b0c; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .1); color: #f4f4f1; font: inherit; cursor: pointer; }
+.core-s-cover .core-gt-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-s-cover-name { position: absolute; left: .625rem; right: .625rem; bottom: .625rem; z-index: 2; font-size: .9375rem; font-weight: 700; text-align: left;
+  text-shadow: 0 1px .5rem rgb(0 0 0 / .9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0;
+  transition: opacity var(--core-dur-2) var(--core-ease-out); }
+.core-s-cover.is-focused .core-s-cover-name { opacity: 1; }
+.core-s-block { display: grid; gap: 1rem; }
+.core-s-chiprow { display: flex; flex-wrap: wrap; gap: .875rem; }
+.core-s-libchip, .core-s-suggest { position: relative; display: inline-flex; align-items: center; gap: .75rem; height: 3.25rem; padding: 0 1.5rem;
+  border: 0; border-radius: 999px; font: inherit; font-size: 1.25rem; font-weight: 650; cursor: pointer; }
+.core-s-libchip { background: rgb(244 244 241 / .08); color: #f4f4f1; }
+.core-s-libchip-count { font-variant-numeric: tabular-nums; color: rgb(244 244 241 / .62); }
+.core-s-suggest { background: rgb(63 208 224 / .1); color: #bff3f9; box-shadow: inset 0 0 0 1.5px rgb(63 208 224 / .45); }
+.core-s-suggest svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: var(--core-s-cyan, #3FD0E0); stroke-width: 2.2; stroke-linecap: round; }
+:is(.core-s-cover, .core-s-libchip, .core-s-suggest).is-focused { box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+:is(.core-s-cover, .core-s-libchip, .core-s-suggest)::after {
+  content: ""; position: absolute; left: 50%; bottom: .45rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
+  height: var(--core-focus-line-height, 3px); border-radius: 999px; background: #fff; opacity: 0; pointer-events: none; z-index: 3;
+}
+:is(.core-s-cover, .core-s-libchip, .core-s-suggest).is-focused::after { opacity: 1; }

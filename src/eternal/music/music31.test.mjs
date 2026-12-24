@@ -69,9 +69,10 @@ test("U2: the sheet keeps its rows while it is open (the page under it isn't act
 test("U3: the lit line is the last one started; the sweep runs across its length, a long gap counts at most eight seconds", () => {
   const lines = [{ text: "a", startMs: 1000, endMs: 3000 }, { text: "b c", startMs: 3000, endMs: 40_000 }, { text: "d", startMs: 40_000, endMs: 42_000 }];
   assert.deepEqual([0, 999, 1000, 2999, 3000, 39_999, 50_000].map((ms) => lineAt(lines, ms)), [-1, -1, 0, 0, 1, 1, 2]);
-  assert.equal(sweepAt(lines[0], 2000), 0.5);
+  // 3.2.0 (M3): the sweep runs over the time the words take to sing, so it finishes and holds through a long gap.
+  assert.ok(sweepAt(lines[0], 1000) > 0 && sweepAt(lines[0], 1000) < 0.5, "starts a breath before the line");
   assert.equal(sweepAt(lines[1], 3000 + 8000), 1);
-  assert.equal(sweepAt(lines[1], 3000 + 4000), 0.5);
+  assert.equal(sweepAt(lines[1], 3000 + 2000), 1, "two short words are sung long before the next line");
   assert.equal(sweepAt(undefined, 10), 0);
   const words = wordSpans("Paper wings across");
   assert.deepEqual(words.filter((word) => word.word.trim()).map((word) => word.word), ["Paper", "wings", "across"]);
@@ -103,4 +104,29 @@ test("U4: Up next marks where the radio takes over", () => {
   assert.match(player, /Radio continues/);
   assert.match(player, /radioStarts=\{!!song\.radio && !shown\[index - 1\]\?\.radio\}/);
   assert.match(read("./playerEngine.ts"), /entry\.radio \? \{ radio: true \}/);
+});
+
+test("3.2.0 (M3): syllables share the sweep, stamped words light on time, plain lyrics scroll with the song", async () => {
+  const { syllables, sweepAt: sweep, wordSpans: spans, plainScrollAt, sungSpan } = await import("./lyricsTiming.ts");
+  assert.deepEqual(["a", "paper", "beautiful", "time", "2017", "!!"].map(syllables), [1, 2, 3, 1, 4, 0]);
+  const parts = spans("I remember").filter((part) => part.word.trim());
+  assert.ok(parts[1].to - parts[1].from > parts[0].to - parts[0].from, "a three-syllable word takes longer");
+  const long = { text: "one two three four five six seven eight nine ten", startMs: 0, endMs: 60_000 };
+  assert.ok(sungSpan(long) < 6000, "a long gap doesn't stretch the sweep");
+  const stamped = { text: "Hello bright world", startMs: 10_000, endMs: 13_000,
+    words: [{ text: "Hello", startMs: 10_000 }, { text: "bright", startMs: 10_800 }, { text: "world", startMs: 11_500 }] };
+  const words = spans(stamped.text).filter((part) => part.word.trim());
+  assert.equal(sweep(stamped, 9_990), 0);
+  assert.ok(sweep(stamped, 10_900) >= words[1].from && sweep(stamped, 10_900) < words[2].from, "the second word, not the third");
+  assert.equal(sweep(stamped, 11_600), 1);
+  assert.equal(plainScrollAt(0, 200), 0);
+  assert.equal(plainScrollAt(200, 200), 1);
+  const middle = plainScrollAt(100, 200);
+  assert.ok(middle > 0.4 && middle < 0.6);
+  assert.equal(plainScrollAt(50, 0), 0);
+  // Plain lyrics scroll on both lyrics screens, and say they aren't timed.
+  const player = read("./FullPlayer.tsx");
+  assert.match(player, /usePlainScroll\(fullBox/);
+  assert.match(player, /usePlainScroll\(lyricsBox/);
+  assert.match(player, /Not timed/);
 });

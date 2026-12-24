@@ -27,10 +27,12 @@ export const useJarvisLast = create<{ last: JarvisExchange | null }>(() => ({ la
 /** A follow-up within this time continues the same conversation at home. */
 const FOLLOW_UP_MS = 5 * 60_000;
 
-type Reply = { speech: string; conversationId: string | null; failed: boolean; ms: number };
+type Reply = { speech: string; conversationId: string | null; failed: boolean; ms: number; asksBack?: boolean };
 type Saved = NonNullable<EternalSettings["haJarvis"]>;
 
 let conversation: { id: string; at: number } | null = null;
+/** 3.2.0: home's last answer asked something back (Home Assistant's continue_conversation). */
+let askedBack = false;
 let lastGuard: string | null = null;
 let discovering: Promise<Saved | null> | null = null;
 let discoveredAt = 0;
@@ -127,6 +129,7 @@ export async function askJarvis(words: string, local: () => string): Promise<Ans
     lastGuard = securityLine(lastGuard);
     return { text: lastGuard, from: "guard" };
   }
+  askedBack = false;
   if (!isTauri || !haConfigured()) return askWithFallback(null, local, 0);
   sendPipCommand("report"); // picture in picture says what it shows, for the screen line
   const started = Date.now();
@@ -147,6 +150,7 @@ export async function askJarvis(words: string, local: () => string): Promise<Ans
       return { fail: "down" };
     }
     if (reply.conversationId) conversation = { id: reply.conversationId, at: Date.now() };
+    askedBack = !reply.failed && reply.asksBack === true;
     if (reply.failed) {
       log(`home's assistant answered with an error after ${reply.ms} ms`, "warn");
       // The assistant may have gone (renamed, removed): look again for next time.
@@ -169,6 +173,9 @@ export function rememberExchange(asked: string, answer: Answer) {
   // Core 2.5.0: the hub's Talk keeps it too, in memory for this run only and never logged (talk.ts).
   keepTalk({ asked, answer: answer.text, from: answer.from, at });
 }
+
+/** Core 3.2.0 (M32Natural): whether home's last answer waits for his answer (the panel keeps the mic open for four seconds). */
+export function homeAsksBack(): boolean { return askedBack; }
 
 /** Whether a hold of Y goes to Jarvis at home (to show "One moment" while he thinks). */
 export function homeAnswers(): boolean { return isTauri && haConfigured(); }

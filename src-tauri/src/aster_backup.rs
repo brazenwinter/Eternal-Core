@@ -536,6 +536,11 @@ fn discover(state: &AppState, documents: Option<PathBuf>) -> Option<BackupInfo> 
 
 #[tauri::command]
 pub async fn create_aster_backup(app: AppHandle, destination: PathBuf) -> Result<BackupInfo, String> {
+    // Core 3.2.0, his rule "Nothing should ever be saved to OneDrive": also a OneDrive moved under another name.
+    if crate::eternal::core_folders::is_onedrive(&destination) {
+        crate::log::info("[core:folders] backups: a destination in OneDrive was refused; nothing written");
+        return Err("That folder is in OneDrive. Core keeps its files on this PC.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || create(app.state::<AppState>().inner(), &destination))
         .await.map_err(|_| CREATE_ERROR)?
 }

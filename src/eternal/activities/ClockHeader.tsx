@@ -86,7 +86,9 @@ function copyClock(source: HTMLElement, host: HTMLElement) {
 }
 
 /** 2.5.0: the drop's header. The bar's clock, same size and place, then one small line. */
-export function DropClockHead() {
+/** 3.2.0 (Tour31Activities): the drop draws its header in two parts, the clock's copy on the plate ("clock") and the lines
+ *  under it at the top of the surface that unrolls ("lines"); "all" is both, as before. */
+export function DropClockHead({ part = "all" }: { part?: "all" | "clock" | "lines" } = {}) {
   const host = useRef<HTMLDivElement>(null);
   const now = useNow(30_000);
   const showWeather = useStore((state) => state.settings?.aster?.showClockWeather !== false);
@@ -109,8 +111,8 @@ export function DropClockHead() {
   }, []);
 
   const parts = [!showDate ? lines.date : null, showWeather && weather ? t(weatherConditionName(weather.code)) : null].filter(Boolean);
-  return <header className="core-drophead" aria-label={`${lines.time}, ${lines.date}`}>
-    <div className="core-drophead-room"><div className="core-drophead-clock" ref={host} aria-hidden="true" /></div>
+  const room = <div className="core-drophead-room"><div className="core-drophead-clock" ref={host} aria-hidden="true" /></div>;
+  const below = <>
     <div className="core-drophead-line">
       {parts.length > 0 && <span className="core-drophead-words">{parts.join(" · ")}</span>}
     </div>
@@ -119,5 +121,8 @@ export function DropClockHead() {
     <div className="core-drophead-canon"><CanonCountdownLine /></div>
     <BatteryChips where="drop" />{/* Core 3.1.0 (A3, board Tour30Battery): a chip per controller under the clock */}
     {volume && <div className="core-drophead-volume" role="img" aria-label={t("Volume {n}", { n: volume.level })}><VolumeMeter level={volume.level} /></div>}
-  </header>;
+  </>;
+  if (part === "clock") return <header className="core-drophead is-clock" aria-label={`${lines.time}, ${lines.date}`}>{room}</header>;
+  if (part === "lines") return <div className="core-drophead is-lines">{below}</div>;
+  return <header className="core-drophead" aria-label={`${lines.time}, ${lines.date}`}>{room}{below}</header>;
 }

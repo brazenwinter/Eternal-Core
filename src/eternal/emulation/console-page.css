@@ -158,3 +158,19 @@
 @keyframes core-emu-down { 0% { transform: translateY(-2px); opacity: .6; } 60% { transform: translateY(2px); opacity: 1; } 100% { transform: translateY(-2px); opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { .core-emu-state.is-updating svg { animation: none; } }
 .core-emu-value[data-reduced] .core-emu-state svg { animation: none; }
+
+/* Core 3.2.0 (tour E3, board Tour31Cores): a console that isn't ready has one button where "Ready to play" would be,
+   "Set up Super Nintendo", an amber pill (62 px tall, 18 px corners) focused first; its reason beside it in plain words. */
+.core-console-setup-row { display: flex; align-items: center; gap: 1.5rem; margin: 2.25rem 0 0; animation: core-console-land var(--core-dur-3, 400ms) var(--core-ease-out) both; animation-delay: var(--core-land, 0ms); }
+.core-console-setup { all: unset; position: relative; display: inline-flex; align-items: center; gap: .875rem; height: 3.875rem; padding: 0 1.5rem 0 1.375rem;
+  box-sizing: border-box; border-radius: 1.125rem; background: rgb(245 184 75 / .12); box-shadow: inset 0 0 0 1.5px rgb(245 184 75 / .5);
+  font-size: 1.4375rem; font-weight: 650; color: #f4f4f1; cursor: pointer; white-space: nowrap;
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-out), box-shadow var(--core-dur-2, 200ms) var(--core-ease-out); }
+.core-console-setup > svg { width: 1.75rem; height: 1.75rem; color: #f2b24a; flex: none; }
+.core-console-setup.is-focused { transform: translateY(-2px); box-shadow: inset 0 0 0 1.5px rgb(245 184 75 / .5), var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.25rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-console-setup.is-focused::after { content: ""; position: absolute; left: 50%; bottom: -.6rem; width: 2.125rem; height: 3px; margin-left: -1.0625rem;
+  border-radius: 3px; background: var(--core-focus-line, #fff); }
+.core-console-setup.is-busy > svg { animation: core-setup-breathe 1.6s var(--core-ease-std, ease-in-out) infinite; }
+@keyframes core-setup-breathe { 50% { opacity: .45; } }
+.core-console-setup-line { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .55); }
+@media (prefers-reduced-motion: reduce) { .core-console-setup.is-busy > svg { animation: none; } .core-console-setup-row { animation-name: core-fade-in; } }

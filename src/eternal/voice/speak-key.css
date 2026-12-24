@@ -1,0 +1,22 @@
+/* Core 3.2.0 (board M32Speak, signed off 24 Dec): the Speak key on Core's keyboard, in Jarvis's cyan. */
+.aster-osk .osk-actions .osk-key.speak { color: var(--osk-key-ink, #f4f4f1); background: #000; box-shadow: inset 0 0 0 1.6px rgb(63 208 224 / .55); }
+.aster-osk .osk-actions .osk-key.speak.is-focused { box-shadow: inset 0 0 0 1.6px rgb(63 208 224 / .9); }
+.core-speak-face { display: inline-flex; align-items: center; justify-content: center; gap: .55em; }
+.core-speak-face > svg { width: 1.35em; height: 1.35em; flex: none; color: #9be9f2; }
+.aster-osk .osk-key.speak.is-focused .core-speak-face > svg { color: currentColor; }
+/* Listening: the key fills cyan with his level. */
+.aster-osk .osk-actions .osk-key.speak.is-live { background: rgb(63 208 224 / .16); box-shadow: inset 0 0 0 1.6px #3FD0E0; color: #3FD0E0; }
+.core-speak-bars { display: inline-flex; align-items: center; justify-content: center; gap: .3em; height: 50%; }
+.core-speak-bars > i { width: .3em; height: 100%; border-radius: .2em; background: #3FD0E0; transform: scaleY(var(--core-fill, .14));
+  transition: transform 70ms linear; }
+/* Under the keyboard while it listens: on which mic, and how it stops. Floats, so nothing moves. */
+.osk.aster-osk { position: relative; }
+.core-speak-line { position: absolute; left: 0; top: calc(100% + 1.25rem); display: flex; flex-direction: column; gap: .4rem; pointer-events: none;
+  animation: core-speak-line-in var(--core-dur-2, 200ms) var(--core-ease-out, ease-out) both; }
+.core-speak-line-main { font-size: 1.3125rem; font-weight: 650; color: #9be9f2; }
+.core-speak-line-sub { font-size: 1.1875rem; font-weight: 550; color: rgb(244 244 241 / .56); }
+@keyframes core-speak-line-in { from { opacity: 0; transform: translateY(-.5rem); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .core-speak-bars > i { transition: none; }
+  .core-speak-line { animation: none; }
+}

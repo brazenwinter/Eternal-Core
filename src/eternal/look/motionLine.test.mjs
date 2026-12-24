@@ -136,3 +136,33 @@ test("M3: no Core stylesheet animates a layout property (transform and opacity o
   }
   assert.deepEqual(found, [], "a transition on a layout property re-lays out the page every frame: move it with transform (motion.css)");
 });
+
+// 3.2.0 (tour P6): a long frame says what it was made of, so a stall can be told apart (script, rendering, forced layout).
+import { longFrameParts } from "./motionLine.ts";
+
+test("a long frame splits into its longest script, its rendering and any forced layout, with where the script is", () => {
+  const parts = longFrameParts({
+    startTime: 1000, duration: 230, renderStart: 1180, styleAndLayoutStart: 1185,
+    scripts: [
+      { duration: 20, invoker: "MessagePort.onmessage" },
+      { duration: 150, invoker: "FrameRequestCallback", sourceFunctionName: "D", sourceURL: "http://tauri.localhost/assets/index-abc.js?x=1", sourceCharPosition: 123456.4, forcedStyleAndLayoutDuration: 40 },
+    ],
+  });
+  assert.equal(parts.longMs, 230);
+  assert.equal(parts.scriptMs, 150);
+  assert.equal(parts.renderMs, 50);
+  assert.equal(parts.forcedMs, 40);
+  assert.equal(parts.src, "index-abc.js:123456", "a minified one-letter name gives the file and character instead");
+  assert.equal(parts.blame, "D");
+  const line = moveLine({ ...measureMove("controlCenter", "home", 0, 0, [5, 15, 240, 250]), ...parts });
+  assert.match(line, / long_ms=230 blame=D script_ms=150 render_ms=50 forced_ms=40 src=index-abc.js:123456$/);
+});
+
+test("a long frame with no script time is rendering alone", () => {
+  const parts = longFrameParts({ startTime: 0, duration: 180, renderStart: 2, scripts: [] });
+  assert.equal(parts.scriptMs, undefined);
+  assert.equal(parts.renderMs, 178);
+  assert.equal(parts.src, undefined);
+  const line = moveLine({ ...measureMove("page", "emulation", 0, 0, [0, 180, 190]), ...parts });
+  assert.match(line, / long_ms=180 render_ms=178$/);
+});

@@ -19,9 +19,20 @@ html.aster-control-center-window, html.aster-control-center-window body,
 .game-veil.is-on { opacity: 1; visibility: visible; transition: none; }
 /* A launch has its own curtain underneath: the veil does not fade over it. */
 .game-veil.is-cut { transition: none; }
-/* Once the center is opaque, skip painting the covered views and hero until its exit fade. */
+/* Once the center is opaque, skip painting the covered views and hero until its exit fade.
+   Core 3.2.0 (tour P6): visibility, not content-visibility. A view hidden with content-visibility stops its style and
+   layout, so whatever changed under the Control Center (the clock, a row, a trailer) was all redone in one long frame
+   the moment the panel began to close; hidden this way it stays up to date and only needs painting. */
 .app:is(:has(> .cc-fullscreen[data-covers-background]), :has(> .game-veil.is-on):has(> .cc-fullscreen))
-  > .aster-scene:not([data-dashboard-preview]) > :is(.bg, .view) { content-visibility: hidden; }
+  > .aster-scene:not([data-dashboard-preview]) > :is(.bg, .view) { visibility: hidden; }
+
+/* Core 3.2.0 (tour P6): the shade's rise and sink, as CSS transform animations on the compositor (they were motion's
+   JavaScript "y", which a busy main thread stuttered). Fill backwards on the way in, so no transform stays once it has
+   landed (a kept transform would put the panel's top band under the extended view). Reduce Motion: no movement. */
+@keyframes core-cc-rise-in { from { transform: translate3d(0, 6vh, 0); } }
+@keyframes core-cc-rise-out { to { transform: translate3d(0, 6vh, 0); } }
+.cc-rise.core-cc-rising { animation: core-cc-rise-in .36s cubic-bezier(.2, .8, .25, 1) backwards; }
+.cc-rise.core-cc-sinking { animation: core-cc-rise-out .22s cubic-bezier(.4, 0, .9, .6) forwards; }
 
 .cc-fullscreen .cc {
   transition: none; /* Motion owns the slide, including interrupted exits. */

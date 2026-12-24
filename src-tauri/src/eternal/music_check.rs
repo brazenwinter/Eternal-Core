@@ -83,9 +83,18 @@ pub(crate) async fn music_self_check(app: AppHandle, quiet: bool) -> Result<Valu
         .take(3).map(|item| json!({ "id": item["id"], "title": item["title"], "upload": false })).collect();
     let upload = first_song(&lists, true);
     if !quiet {
-        for (id, title) in [("song", "A song plays"), ("next", "Next"), ("gap", "Gap between songs"), ("hidden", "Plays while hidden"), ("upload", "An upload plays")] {
+        for (id, title) in [("song", "A song plays"), ("gap", "Gap between songs"), ("hidden", "Plays while hidden"), ("upload", "An upload plays")] {
             step(&mut steps, id, "skip", title, "skipped while music plays; run it again when it's quiet".into(), None);
         }
+        // 3.2.0 (M1): Next was skipped on every tour, the one button that never worked. It now runs on the music
+        // playing, silently: to the next song and back to the same moment.
+        if !crate::eternal::ytm_player::page_plays() {
+            step(&mut steps, "next", "skip", "Next", "skipped: the music playing isn't on YouTube Music's own player; run it again when it's quiet".into(), None);
+        } else { match crate::eternal::ytm_player::check_next_live(&app).await {
+            Ok((ms, back)) => step(&mut steps, "next", if ms < 1000 && back { "ok" } else { "warn" }, "Next",
+                format!("press to sound {ms} ms (target under 1 s), on the music playing{}", if back { ", then back to it" } else { "; it didn't get back to the song" }), Some(ms)),
+            Err(reason) => step(&mut steps, "next", "bad", "Next", format!("on the music playing: {reason}"), None),
+        } }
     } else {
         let saved = crate::eternal::ytm_player::check_begin(&app);
         match songs.len() {

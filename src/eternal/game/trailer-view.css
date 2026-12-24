@@ -1,0 +1,44 @@
+/* Core 3.2.0 (3.1.0 tour G1, board Tour31Trailer): the game page faded into its trailer (trailerView.tsx). While
+   html.core-trailer-view is set, the page, the top bar and the hints fade out over 0.8 s and the shade over the trailer
+   lifts; a press brings them back in 0.3 s. At 1080p: the logo 104 px from the left with its foot 120 px up (40 px tall),
+   "Press any button" under it in 22 px, a soft dark rise behind them, and a 6 px line along the bottom for how far the
+   trailer has run. Opacity and transform only. The 60 s screensaver (.app.is-ambient) keeps its own rules. Aster mode:
+   nothing here runs (the component isn't mounted). */
+/* Coming back: for a moment after a press (html.core-trailer-back), everything returns in 0.3 s; outside these two moments
+   each piece keeps its own transitions (the screensaver's 1.6 s ones included). */
+:root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) .details-page,
+:root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) > .aster-scene > .topbar,
+:root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) .core-slim-hint,
+:root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) > .hintbar,
+:root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) .bg.bg-page > .bg-shade {
+  transition: opacity .3s var(--core-ease-out, ease-out);
+}
+:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .details-page { opacity: 0; pointer-events: none; transition-duration: .8s; }
+:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) > .aster-scene > .topbar,
+:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .core-slim-hint,
+:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) > .hintbar { opacity: 0 !important; pointer-events: none; transition: opacity .8s var(--core-ease-out, ease-out); }
+:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .bg.bg-page > .bg-shade { opacity: 0; transition-duration: .8s; }
+
+.core-trailer-view {
+  position: fixed; inset: 0; z-index: 24; pointer-events: none; opacity: 0;
+  transition: opacity .3s var(--core-ease-out, ease-out);
+}
+.core-trailer-view.is-on { opacity: 1; transition-duration: .8s; transition-delay: .2s; }
+.core-trailer-view::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 35%; background: linear-gradient(0deg, rgb(0 0 0 / .7), transparent); }
+.core-trailer-view-mark {
+  position: absolute; left: var(--pad-x, 6.5rem); bottom: 4.5rem; display: grid; justify-items: start; gap: .9rem;
+  transform: translateY(.75rem); transition: transform .8s var(--core-ease-out, ease-out);
+}
+.core-trailer-view.is-on .core-trailer-view-mark { transform: none; }
+.core-trailer-view.is-still .core-trailer-view-mark { transform: none; transition: none; }
+.core-trailer-view-logo { display: block; max-height: 2.5rem; max-width: 22rem; width: auto; object-fit: contain; object-position: left center;
+  filter: drop-shadow(0 .125rem .75rem rgb(0 0 0 / .6)); }
+.core-trailer-view-name { font-size: 1.75rem; font-weight: 750; color: #f4f4f1; text-shadow: 0 1px .75rem rgb(0 0 0 / .8); }
+.core-trailer-view-press { font-size: 1.375rem; font-weight: 600; color: rgb(244 244 241 / .74); text-shadow: 0 1px .75rem rgb(0 0 0 / .8); }
+.core-trailer-view-line { position: absolute; left: 0; right: 0; bottom: 0; height: .375rem; background: rgb(255 255 255 / .12); overflow: hidden; }
+.core-trailer-view-line > i { position: absolute; inset: 0; background: rgb(255 255 255 / .55); transform-origin: left center; transform: scaleX(var(--core-trailer-at, 0));
+  transition: transform .5s linear; }
+@media (prefers-reduced-motion: reduce) {
+  .core-trailer-view-mark { transform: none; transition: none; }
+  .core-trailer-view-line > i { transition: none; }
+}

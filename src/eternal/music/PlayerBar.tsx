@@ -5,15 +5,44 @@
 // 3.1.0 (3.0.0 tour U5, "Bottom bar could be a bit prettier"; board Tour30Strip): a floating card instead of a band
 // across the screen (bar.css): black glass with the frame's outline, the progress line inside it, a white Play, Up next
 // named with its cover. Start for the full player is in the hint row, so the bar no longer spells it out.
-import type { CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import { api } from "../../api";
 import { t } from "../../i18n";
+import { barLayoutLine, type BarLayout } from "./barLayout";
+import { usePlayerChipAwayWhile } from "./chip/chipAway";
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from "./icons";
 import { player, usePlayer } from "./player";
 import { Art, useFocusProps } from "./ui";
 import "./bar.css";
 
+/** 3.2.0 (M2): the card's last measured layout, for the tour report's Music row. */
+export let lastBarLayout: BarLayout | null = null;
+
+/** 3.2.0 (M2): where the card, the page and the list end, measured once the card has drawn. */
+function measure(card: HTMLElement): BarLayout {
+  const box = (element: Element | null) => { const rect = element?.getBoundingClientRect(); return rect ? { top: rect.top, bottom: rect.bottom } : null; };
+  const page = card.closest("main");
+  const list = page?.querySelector<HTMLElement>(".cm-scroll") ?? null;
+  return { card: box(card), page: box(page), list: list ? { height: list.clientHeight, content: list.scrollHeight } : null, screen: window.innerHeight };
+}
+
 export function PlayerBar({ active }: { active: boolean }) {
   const { current, queue, episode } = usePlayer(active);
+  const card = useRef<HTMLDivElement>(null);
+  const shown = !!current;
+  // 3.2.0 (M2): one layout line when the card first shows on the Music page (and again each time it comes back).
+  useEffect(() => {
+    if (!shown) return;
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
+      if (!card.current) return;
+      lastBarLayout = measure(card.current);
+      api.log("info", `[core:music] ${barLayoutLine(lastBarLayout)}`);
+    }); });
+    return () => cancelAnimationFrame(frame);
+  }, [shown]);
+  // 3.2.0 (P1 with M2): while this card shows, the top bar's music chip stays away, so the music never shows twice (the
+  // Music tab is also left out by name in chipRules.ts; this covers any other place the card is drawn).
+  usePlayerChipAwayWhile("music-bar", shown && active);
   if (!current) return null;
   const at = current.duration > 0 ? Math.min(1, Math.max(0, current.position / current.duration)) : 0;
   const next = queue[0];
@@ -21,7 +50,7 @@ export function PlayerBar({ active }: { active: boolean }) {
   // or a song on its way takes its place for a moment. Up next is named at the right with its cover.
   const line = current.notice ? current.notice : current.state === "loading" ? t("Getting it ready…")
     : barLine(current.artist ?? (episode ? t("Podcast") : null), current.position, current.duration);
-  return <div className="cm-playerbar is-card" role="region" aria-label={t("Player")}>
+  return <div ref={card} className="cm-playerbar is-card" role="region" aria-label={t("Player")}>
     <span className="cm-playerbar-now">
       <Art src={current.art} className="cm-playerbar-art" title={current.art ? undefined : current.title} />
       <span className="cm-playerbar-copy"><strong className="cm-ell">{current.title}</strong>{line && <small className="cm-ell">{line}</small>}</span>

@@ -83,7 +83,7 @@ export function ActivitiesPage({ active }: { active: boolean }) {
     ...(model.actionable.length ? [{ id: "update-all", label: t("Update all"), detail: t("{n} waiting", { n: model.actionable.length }),
       run: () => { setMore(false); model.updateAll(); } }] : []),
     { id: "tour-report", label: reportSaving ? t("Saving a tour report…") : t("Save a tour report"),
-      detail: t("Logs and checks in one file in Documents, accounts and keys taken out"),
+      detail: t("Logs and checks in one file on this PC, accounts and keys taken out"),
       run: () => { setMore(false); sound.success(); void saveTourReport(); } },
   ];
 

@@ -225,84 +225,75 @@
   top: var(--core-drop-head-top, 1.125rem); left: var(--core-drop-left, auto); width: var(--core-drop-width, 29.375rem);
   max-height: calc(100vh - var(--core-drop-head-top, 1.125rem) - var(--core-drop-bottom, 6.25rem));
   border-radius: 1.5rem; -webkit-backdrop-filter: none; backdrop-filter: none;
-  /* 3.1.0 (M4): the box's fill and its edge (shadow and outline) are layers of their own (below), so the unroll reveals
-     the fill while the edge fades in whole, never cut. The box itself clips nothing any more. */
   background: none; box-shadow: none; overflow: visible;
-  --core-drop-bg: rgb(24 27 31 / .97);
-  --core-drop-edge: 0 1.875rem 5rem rgb(0 0 0 / .6), inset 0 0 0 1.5px rgb(244 244 241 / .14);
-  /* How much of the box shows at the first frame: the clock and the box's edge round it. */
-  --core-drop-headclip: calc(var(--core-clock-bottom, 4.75rem) - var(--core-drop-head-top, 1.125rem) + 1.125rem);
+  /* 3.2.0 (Tour31Activities): 2.5.0's gunmetal glass, opaque, so the box can be seen from its first frame on a black page. */
+  --core-drop-bg: #181B1F;
+  --core-drop-line: rgb(244 244 241 / .15);
+  --core-drop-shadow: 0 1.875rem 4.375rem rgb(0 0 0 / .6);
+  /* The header plate: from the box's top to the clock's foot (the clock sits on it). */
+  --core-drop-room: calc(var(--core-clock-bottom, 4.75rem) - var(--core-drop-head-top, 1.125rem));
+  /* The board's timing: 0.3 s down on a soft out curve, rows 30 ms apart; 0.22 s back up on the in curve. */
+  --core-drop-open: 300ms;
+  --core-drop-close: 220ms;
+  --core-drop-ease-open: cubic-bezier(.22, .8, .24, 1);
 }
-.core-activity-drop::before, .core-activity-drop::after {
-  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
-}
-.core-activity-drop::before { background: var(--core-drop-bg); --core-unroll-from: calc(var(--core-drop-headclip) + 1.5rem); }
-.core-activity-drop::after { box-shadow: var(--core-drop-edge); }
 
-/* 3.1.0 (3.0.0 tour M4, "stripping animation made it look bad on open"; board Tour30Motion). 3.0.0 wiped the whole box
-   with a hard clip, so for 320 ms a flat black strip came down with its outline drawn only down the sides, rows sliced
-   at the edge, and the shadow popped in at the end. Now, on the motion tokens:
-   - the fill unrolls from the clock with a soft 1.5rem leading edge (a mask moved by --core-unroll), on the out curve;
-   - the list unrolls the same way inside it;
-   - the rows drop in from just above, 30 ms apart from 100 ms (150 ms at most), and their outlines come in after;
-   - the box's shadow and outline fade in whole once 60% of the unroll is done.
-   Closing: rows and the edge fade in 120 ms, then the fill rolls back up to the clock (240 ms, in curve) and the clock's
-   copy fades as the bar's own clock comes back (CoreActivities.tsx CLOCK_BACK_MS). Reduce Motion: it appears and goes.
-   The mask is set by the animation itself (fill backwards), so nothing stays masked once the drop has settled, and the
-   rows' focus glow is never cut. CoreActivities.tsx keeps .is-opening only while the entrance runs. */
-@property --core-unroll { syntax: "<length-percentage>"; inherits: false; initial-value: 200%; }
-@keyframes core-drop-unroll {
-  from {
-    --core-unroll: var(--core-unroll-from, 0px);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-  }
-  to {
-    --core-unroll: calc(100% + 1.5rem);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-  }
+/* 3.2.0 (3.1.0 tour P5, "stripping animation made it look bad on open, bug still there"; board Tour31Activities, redrawn).
+   3.1.0 unrolled a black fill on a black page with a moving mask, and held the shadow and outline back until 60% of the
+   way: rows floated with no card round them and the edges popped in late; a mask-image animation can also step in
+   WebView2. Now, transform and opacity only, from the first frame:
+   - the header plate (gunmetal, rounded top, outline on top and sides) lights round the clock in 40 ms;
+   - the part under it is a surface that slides down from under the plate in a fixed window, carrying its own outline and
+     shadow on its moving bottom edge, so the box visibly grows from the clock;
+   - its content slides up by the same amount inside it, so the rows stay put and only the edge moves; each row fades
+     and rises 8 px, 30 ms apart from the press;
+   Closing: rows fade (120 ms) as the surface slides back up under the plate (220 ms), then the plate fades as the bar's
+   clock comes back. Reduce Motion: it appears and goes. The window clips only while a move runs (.is-opening,
+   .is-closing), so focus rings and later rows are never cut. */
+.core-drop-plate {
+  position: absolute; left: 0; right: 0; top: 0; height: var(--core-drop-room); z-index: 0; pointer-events: none;
+  border-radius: 1.5rem 1.5rem 0 0; background: var(--core-drop-bg);
+  box-shadow: inset 0 1.5px 0 var(--core-drop-line), inset 1.5px 0 0 var(--core-drop-line), inset -1.5px 0 0 var(--core-drop-line);
 }
-@keyframes core-drop-rollup {
-  from {
-    --core-unroll: calc(100% + 1.5rem);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-  }
-  to {
-    --core-unroll: var(--core-unroll-from, 0px);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
-  }
+.core-activity-drop > .core-drophead.is-clock { z-index: 1; }
+.core-drop-window {
+  position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 0;
+  /* Room round the surface for its shadow while the window clips: 60 px each side, 90 px below (no change to layout). */
+  margin: 0 -3.75rem -5.625rem; padding: 0 3.75rem 5.625rem; pointer-events: none;
 }
-/* The whole box fades only at the very end of a close, as the clock under it comes back (0-78%: the first 280 ms of 360). */
-@keyframes core-drop-close { 0%, 78% { opacity: 1; } 100% { opacity: 0; } }
-.core-activity-drop.is-opening::before,
-.core-activity-drop.is-opening > .core-drop-body { animation: core-drop-unroll var(--core-dur-3) var(--core-ease-out) backwards; }
-.core-activity-drop.is-opening::after { animation: core-fade-in var(--core-dur-2) var(--core-ease-out) calc(var(--core-dur-3) * .6) backwards; }
-.core-activity-drop.is-opening :is(.core-activity-list > *, .core-drop-quiet) {
-  animation: core-rise-in var(--core-dur-3) var(--core-ease-out) 100ms backwards;
+.core-drop-roll {
+  position: relative; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
+  border-radius: 0 0 1.5rem 1.5rem; background: var(--core-drop-bg);
+  box-shadow: inset 0 -1.5px 0 var(--core-drop-line), inset 1.5px 0 0 var(--core-drop-line), inset -1.5px 0 0 var(--core-drop-line), var(--core-drop-shadow);
 }
-.core-activity-drop.is-opening .core-activity-list > :nth-child(2) { animation-delay: calc(100ms + var(--core-stagger)); }
-.core-activity-drop.is-opening .core-activity-list > :nth-child(3) { animation-delay: calc(100ms + var(--core-stagger) * 2); }
-.core-activity-drop.is-opening .core-activity-list > :nth-child(4) { animation-delay: calc(100ms + var(--core-stagger) * 3); }
-.core-activity-drop.is-opening .core-activity-list > :nth-child(5) { animation-delay: calc(100ms + var(--core-stagger) * 4); }
-.core-activity-drop.is-opening .core-activity-list > :nth-child(n+6) { animation-delay: calc(100ms + var(--core-stagger) * 5); }
-/* Each row's outline (frame.css's hairline) is a layer of its own here, so it can come in after the row, not with it. */
-:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:not(.is-new):not(.is-focused):not(:focus-visible) { box-shadow: none; }
-:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:not(.is-new)::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: var(--core-frame-outline);
+.core-drop-unroll { display: flex; flex-direction: column; min-height: 0; }
+.core-activity-drop:is(.is-opening, .is-closing) :is(.core-drop-window, .core-drop-roll) { overflow: hidden; }
+.core-activity-drop:is(.is-opening, .is-closing) :is(.core-drop-roll, .core-drop-unroll, .core-drop-plate) { will-change: transform, opacity; }
+@keyframes core-drop-down { from { transform: translate3d(0, -100%, 0); } }
+@keyframes core-drop-down-in { from { transform: translate3d(0, 100%, 0); } }
+@keyframes core-drop-up { to { transform: translate3d(0, -100%, 0); } }
+@keyframes core-drop-up-in { to { transform: translate3d(0, 100%, 0); } }
+@keyframes core-drop-row-in { from { opacity: 0; translate: 0 calc(.5rem * var(--core-travel)); } }
+@keyframes core-drop-plate-in { from { opacity: 0; } }
+.core-activity-drop.is-opening .core-drop-plate { animation: core-drop-plate-in 40ms linear backwards; }
+.core-activity-drop.is-opening .core-drop-roll { animation: core-drop-down var(--core-drop-open) var(--core-drop-ease-open) backwards; }
+.core-activity-drop.is-opening .core-drop-unroll { animation: core-drop-down-in var(--core-drop-open) var(--core-drop-ease-open) backwards; }
+.core-activity-drop.is-opening :is(.core-drophead.is-lines, .core-drop-progress, .core-drop-quiet, .core-activity-more) {
+  animation: core-fade-in var(--core-dur-1) var(--core-ease-out) backwards;
 }
-:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:is(.is-focused, :focus-visible)::after { opacity: 0; }
-.core-activity-drop.is-opening .core-activity-row::after { animation: core-fade-in var(--core-dur-2) var(--core-ease-out) calc(var(--core-dur-3) * .6 + 100ms) backwards; }
-.core-activity-drop.is-closing {
-  pointer-events: none;
-  animation: core-drop-close calc(var(--core-dur-1) + var(--core-dur-3) * .75) linear forwards;
-}
-.core-activity-drop.is-closing :is(.core-activity-list > *, .core-drop-quiet), .core-activity-drop.is-closing::after {
+.core-activity-drop.is-opening .core-activity-list > .activity-row-frame { animation: core-drop-row-in 180ms var(--core-drop-ease-open) backwards; }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(2) { animation-delay: var(--core-stagger); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(3) { animation-delay: calc(var(--core-stagger) * 2); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(4) { animation-delay: calc(var(--core-stagger) * 3); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(5) { animation-delay: calc(var(--core-stagger) * 4); }
+/* The whole box fades only at the very end of a close, as the clock under it comes back (from 180 ms of 250). */
+@keyframes core-drop-close { 0%, 72% { opacity: 1; } 100% { opacity: 0; } }
+.core-activity-drop.is-closing { pointer-events: none; animation: core-drop-close 250ms linear forwards; }
+.core-activity-drop.is-closing .core-drop-roll { animation: core-drop-up var(--core-drop-close) var(--core-ease-in) forwards; }
+.core-activity-drop.is-closing .core-drop-unroll { animation: core-drop-up-in var(--core-drop-close) var(--core-ease-in) forwards; }
+.core-activity-drop.is-closing :is(.core-activity-list > *, .core-drop-quiet, .core-drophead.is-lines, .core-drop-progress) {
   animation: core-fade-out var(--core-dur-1) var(--core-ease-in) forwards;
 }
-.core-activity-drop.is-closing::before { animation: core-drop-rollup calc(var(--core-dur-3) * .75) var(--core-ease-in) var(--core-dur-1) both; }
 :root[data-core-clock-open]:not(.core-aster-mode) :is(.topbar, .cc-fullscreen) .topbar-clock { opacity: 0; transition: none; }
 .topbar .topbar-clock, .cc-fullscreen .topbar-clock { transition: none; }
 /* The header: the clock's copy exactly where the bar's clock is, then one small line, then the volume while it changes. */
@@ -337,16 +328,24 @@
 .core-activity-drop .core-drop-body { padding: .75rem .875rem .875rem; gap: .5rem; }
 .core-activity-drop .core-activity-list { gap: .5rem; }
 .core-activity-drop .activity-row-frame { padding-block: 0; }
-.core-activity-drop .core-activity-row { min-height: 5.25rem; padding: 0 1rem 0 .75rem; gap: .875rem; border-radius: 1rem; background: rgb(35 40 46 / .9); }
+.core-activity-drop .core-activity-row { min-height: 5.25rem; padding: 0 1rem 0 .75rem; gap: .875rem; border-radius: 1rem; background: rgb(35 40 46 / .92); }
+/* 3.2.0 (Tour31Activities): the cards stay raised on the box, the focused one a touch lighter under its ring. */
+.core-activity-drop .core-activity-row:not(.is-new):is(.is-focused, :focus-visible) { background: #2d333a; }
 .core-activity-drop .core-activity-row .activity-art { width: 3.5rem; height: 3.5rem; border-radius: .75rem; }
 .core-activity-drop .activity-title { font-size: 1.125rem; }
 .core-activity-drop :is(.activity-row-detail, .activity-speed) { font-size: .875rem; }
 .core-activity-drop .core-activity-row .batch-dialog-bar { left: 5.125rem; right: 1rem; bottom: .625rem; }
 .core-activity-drop .core-activity-more.is-one-line { padding: 0 .625rem; height: 1.75rem; }
+/* 3.2.0 (final check against the approved board Tour31Activities, 24 Dec): titles 19 px and their second line 15 px, the
+   text 16 px after the art, the time level with the title at the row's top right, the Christmas line 15 px. */
+.core-activity-drop .core-activity-row { gap: 1rem; }
+.core-activity-drop .activity-title { font-size: 1.1875rem; }
+.core-activity-drop :is(.activity-row-detail, .activity-speed) { font-size: .9375rem; }
+.core-activity-drop .core-activity-row > .core-activity-when { align-self: flex-start; margin-top: 1.0625rem; }
+.core-activity-drop .core-drophead-canon .core-clockhead-canon { font-size: .9375rem; }
 @media (prefers-reduced-motion: reduce) { .core-activity-drop.is-opening, .core-activity-drop.is-closing { animation: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .core-activity-drop:is(.is-opening, .is-closing) *, .core-activity-drop:is(.is-opening, .is-closing) *::after,
-  .core-activity-drop:is(.is-opening, .is-closing)::before, .core-activity-drop:is(.is-opening, .is-closing)::after { animation: none; }
+  .core-activity-drop:is(.is-opening, .is-closing) * { animation: none; }
 }
 
 /* Notices (2.5.0): Core's own card, the box's width, its right edge on the box's, 12 px under the clock. */

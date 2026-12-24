@@ -12,6 +12,7 @@ import { coreStoreActions, CoreStoreStats, isSteamStoreGame, useStorePage } from
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
 import { usePlayCheck, withPlayCheck } from "../eternal/emulation/readiness"; // Core 3.1.0 (emulation item 4)
+import { CoreTrailerView } from "../eternal/game/trailerView"; // Core 3.2.0 (G1): the page fades into its trailer
 import { CancelIcon } from "../components/ShortcutGlyph";
 import { activityOrigin, type ActivityOrigin } from "../activityFlights";
 import { AnimatePresence, motion, useIsPresent, usePresence, useReducedMotion } from "motion/react";
@@ -967,6 +968,7 @@ export function Details() {
   return (
     <motion.div className={sharing ? "details" : "details aster-screen-enter"} key={game.id} data-fullscreen-overlay={fullscreenOverlay || undefined}
       exit={backHome.current ? { opacity: 1 } : { opacity: 0, transition: { duration: .26, ease: [.4, 0, 1, 1] } }} inert={!present}>
+      <CoreTrailerView game={game} allowed={open && coreButtons && !fullscreenOverlay && !choosing && !pickingEdition && !uninstalling && !askingInstall && !coreSuspendedAt} />{/* Core 3.2.0 (G1) */}
       <div className="details-page" ref={page} data-details-zone={zone} data-has-media={media.length > 0 || undefined} inert={fullscreenOverlay}>
       <div className="details-body" ref={body}>
         <motion.div ref={eyebrow} className="details-eyebrow" {...(sharing ? still : enter(0.05))}>

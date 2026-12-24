@@ -1,6 +1,8 @@
 //! Buy (Core 1.3.0, reworked in 1.4.0 and 2.1.0): the ways to pay for a Steam store game, each on the seller's own
 //! page. Core never fills in payment details and never signs in anywhere.
 //!
+//! - Core 3.2.0 (T1): Core's own shop address goes through shop_check.rs first: the search page where the shop answers it this
+//!   build, else the shop's home page and a line in Core ("… wouldn't open its search, so here's its home page").
 //! - "Cheapest • <shop>": an official shop that sells Steam keys (itad.rs, keyshops.rs). Core 2.1.0 opens
 //!   IsThereAnyDeal's own deal link in its own Edge app window, opened and adopted like a website on the Apps tab
 //!   (launcher::open_site_window). Core 3.1.0 (T1): without that link, the shop's own search page for the game from
@@ -55,8 +57,9 @@ fn ggdeals_search(title: Option<&str>) -> String {
     url.to_string()
 }
 
-/// The address Edge opens for the chosen way, and the shop's name for the log.
-fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) -> Option<(String, String)> {
+/// The address Edge opens for the chosen way, the shop's name for the log, and whether it is Core's own address from its
+/// shop list (Core 3.2.0: those go through the shop check; IsThereAnyDeal's deal links are opened as given).
+fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) -> Option<(String, String, bool)> {
     match shop {
         Shop::Store => {
             // The shop Buy showed, or the cheapest one Core knows.
@@ -67,15 +70,15 @@ fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) ->
                 None => itad.first().map(|deal| deal.shop.clone()).or_else(|| cheap.first().map(|deal| deal.shop.clone()))?,
             };
             let named = |list: &[super::itad::Deal]| list.iter().find(|deal| deal.shop.eq_ignore_ascii_case(&name)).and_then(|deal| deal.url.clone());
-            if let Some(url) = named(&itad).filter(|url| itad_link(url, &name)) { return Some((url, name)); }
+            if let Some(url) = named(&itad).filter(|url| itad_link(url, &name)) { return Some((url, name, false)); }
             // Core 3.1.0 (T1): CheapShark is for prices only. Its redirect was refused by Cloudflare on the 3.0.0 tour
             // ("Access denied" for Fanatical), so Core opens the shop's own page from its own shop list instead.
             super::keyshops::steam_key_store(&name)?;
-            super::keyshops::shop_search(&name, title).map(|url| (url, name))
+            super::keyshops::shop_search(&name, title).map(|url| (url, name, true))
         }
         Shop::Keys => {
             let page = super::ggdeals::kept(appid).and_then(|prices| prices.url).filter(|url| ggdeals_page(url));
-            Some((page.unwrap_or_else(|| ggdeals_search(title)), "gg.deals".to_string()))
+            Some((page.unwrap_or_else(|| ggdeals_search(title)), "gg.deals".to_string(), false))
         }
     }
 }
@@ -83,10 +86,24 @@ fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) ->
 pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<String>, title: Option<String>) -> Result<(), String> {
     let name: Option<String> = name.map(|name| name.chars().take(40).collect());
     let title: Option<String> = title.map(|title| title.chars().take(120).collect());
-    let (url, shown) = shop_url(appid, &shop, name.as_deref(), title.as_deref()).ok_or("Core has no page for that shop yet")?;
+    let (mut url, shown, own) = shop_url(appid, &shop, name.as_deref(), title.as_deref()).ok_or("Core has no page for that shop yet")?;
+    // Core 3.2.0 (T1): Core's own address for a shop (not IsThereAnyDeal's link) goes through the shop check: the search page
+    // where the shop answers it, else its home page with a line in Core.
+    if shop == Shop::Store && own {
+        if let Some((checked, line)) = super::shop_check::pick(&app, &shown, title.as_deref()).await {
+            url = checked;
+            if let Some(line) = line {
+                crate::log::info(&format!("[core:store] buy: {shown} refused its search this build; opening its home page"));
+                use tauri::Emitter;
+                let _ = app.emit_to("main", "core-buy-note", line);
+            }
+        }
+    }
     let id = format!("core-buy:{}:{appid}", if shop == Shop::Keys { "keys" } else { "store" });
     let host = tauri::Url::parse(&url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
-    crate::log::info(&format!("[core] buy: {} page for app {appid} ({shown}, {host}) in Edge", if shop == Shop::Keys { "gg.deals" } else { "store" }));
+    // Core 3.2.0 (T1): the path too (never the query), so the log shows which address was opened.
+    let path = tauri::Url::parse(&url).ok().map(|url| url.path().to_owned()).unwrap_or_default();
+    crate::log::info(&format!("[core] buy: {} page for app {appid} ({shown}, {host}{path}) in Edge", if shop == Shop::Keys { "gg.deals" } else { "store" }));
     if shop == Shop::Store && super::keyshops::shop_page(&url, &shown) {
         crate::log::info(&format!("[core] buy: opened {host} (shop's own page)"));
     }

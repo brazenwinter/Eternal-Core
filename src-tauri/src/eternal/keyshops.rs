@@ -65,6 +65,60 @@ const SHOP_HOMES: &[(&str, &str, &str, &str)] = &[
     ("macgamestore", "MacGameStore", "macgamestore.com", "https://www.macgamestore.com/"),
 ];
 
+/// Core 3.2.0 (T1): more search addresses a shop has used, tried in order after the one above when the shop check
+/// (shop_check.rs) finds that one refused. Green Man Gaming answered 406 to `/search?query=` on the 3.1.0 tour.
+const SEARCH_ALTERNATES: &[(&str, &[&str])] = &[
+    ("greenmangaming", &["https://www.greenmangaming.com/search/?query={q}", "https://www.greenmangaming.com/search/{q}/"]),
+];
+
+/// Core 3.2.0: the table's key for a shop ("Green Man Gaming" → "greenmangaming").
+pub fn plain_key(shop: &str) -> Option<String> { home_of(shop).map(|(key, ..)| (*key).to_owned()) }
+
+/// Core 3.2.0: Core's name for a shop in its table.
+pub fn shown_name(shop: &str) -> Option<&'static str> { home_of(shop).map(|(_, shown, ..)| *shown) }
+
+/// Core 3.2.0: every shop in the table, for the check once per build.
+pub fn all_keys() -> Vec<&'static str> { SHOP_HOMES.iter().map(|(key, ..)| *key).collect() }
+
+/// Every search address Core knows for a shop, in the order tried.
+fn searches_of(key: &str) -> Vec<&'static str> {
+    let Some((_, _, _, search)) = SHOP_HOMES.iter().find(|(k, ..)| *k == key) else { return Vec::new() };
+    if !search.contains("{q}") { return Vec::new(); }
+    let mut out = vec![*search];
+    if let Some((_, more)) = SEARCH_ALTERNATES.iter().find(|(k, _)| *k == key) { out.extend(more.iter().copied()); }
+    out
+}
+
+fn fill(search: &str, title: &str) -> String { search.replace("{q}", &urlencoding(title, search.contains("/{q}"))) }
+
+fn clean_title(title: Option<&str>) -> String {
+    let title: String = title.unwrap_or_default().replace(['\u{2122}', '\u{00AE}', '\u{00A9}'], "").split_whitespace().collect::<Vec<_>>().join(" ");
+    title.chars().take(80).collect()
+}
+
+/// Core 3.2.0 (T1): what the shop check loads for a shop: its search addresses for the probe game, and its home page.
+pub fn check_addresses(key: &str, probe: &str) -> Option<(Vec<String>, String)> {
+    let (_, _, domain, search) = SHOP_HOMES.iter().find(|(k, ..)| *k == key)?;
+    let home = if search.contains("{q}") { format!("https://www.{domain}/") } else { (*search).to_owned() };
+    Some((searches_of(key).iter().map(|search| fill(search, probe)).collect(), home))
+}
+
+/// Core 3.2.0 (T1): the shop's n-th search address for a game (the one the check found working).
+pub fn search_at(shop: &str, n: usize, title: Option<&str>) -> Option<String> {
+    let (key, ..) = home_of(shop)?;
+    let search = *searches_of(key).get(n)?;
+    let title = clean_title(title);
+    let url = if title.is_empty() { return home_page(shop) } else { fill(search, &title) };
+    shop_page(&url, shop).then_some(url)
+}
+
+/// Core 3.2.0 (T1): the shop's home page (where its search was refused).
+pub fn home_page(shop: &str) -> Option<String> {
+    let (_, _, domain, search) = home_of(shop)?;
+    let url = if search.contains("{q}") { format!("https://www.{domain}/") } else { (*search).to_owned() };
+    shop_page(&url, shop).then_some(url)
+}
+
 fn home_of(shop: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
     let name = plain(shop);
     if name.is_empty() { return None; }
@@ -144,5 +198,23 @@ mod tests {
         assert_eq!(shop_search("IndieGala", Some("A & B")).as_deref(), Some("https://www.indiegala.com/search/A%20%26%20B"));
         assert_eq!(shop_search("Newegg", Some("x")).as_deref(), Some("https://www.newegg.com/"));
         assert_eq!(shop_search("Unknown Shop", Some("x")), None);
+    }
+
+    #[test]
+    fn the_shop_check_tries_each_search_address_then_the_home_page() {
+        let (searches, home) = check_addresses("greenmangaming", "Portal 2").unwrap();
+        assert_eq!(searches, vec!["https://www.greenmangaming.com/search?query=Portal+2", "https://www.greenmangaming.com/search/?query=Portal+2",
+            "https://www.greenmangaming.com/search/Portal%202/"]);
+        assert_eq!(home, "https://www.greenmangaming.com/");
+        let (searches, home) = check_addresses("newegg", "Portal 2").unwrap();
+        assert!(searches.is_empty());
+        assert_eq!(home, "https://www.newegg.com/");
+        assert_eq!(search_at("Green Man Gaming", 1, Some("Portal 2")).as_deref(), Some("https://www.greenmangaming.com/search/?query=Portal+2"));
+        assert_eq!(search_at("Green Man Gaming", 9, Some("Portal 2")), None);
+        assert_eq!(home_page("Green Man Gaming").as_deref(), Some("https://www.greenmangaming.com/"));
+        assert_eq!(home_page("GamesPlanet").as_deref(), Some("https://www.gamesplanet.com/"));
+        assert_eq!(plain_key("Green Man Gaming").as_deref(), Some("greenmangaming"));
+        assert_eq!(shown_name("GreenManGaming"), Some("Green Man Gaming"));
+        assert!(all_keys().contains(&"fanatical"));
     }
 }

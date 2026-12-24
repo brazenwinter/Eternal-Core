@@ -1,5 +1,6 @@
 // Core 3.1.0 (review A6, "X on the Steam Controller opens Steam's keyboard"): the words for Settings › Controllers'
 // "Steam's Desktop layout" row, from Rust's status (src-tauri/src/eternal/steam_desktop.rs). Pure, so node tests read it.
+// Core 3.2.0 (3.1.0 tour P3): Steam's own default layout is quieted too, at a quiet moment Core picks (steam_quiet.rs).
 
 export type SteamDesktopStatus = {
   steamInstalled: boolean;
@@ -38,15 +39,16 @@ export function steamDesktopRow(status: SteamDesktopStatus | null): SteamDesktop
   const said = bound.length ? `${bound.join(", ")} when no game is open` : "";
   if (status.quiet) return {
     detail: "Quiet while Gaming Mode is on: X and Y do nothing in Steam's Desktop layout",
-    description: "Your own layout comes back when Gaming Mode is off. The trackpads and the mouse stay as you set them.",
+    description: "Steam's layout comes back when Gaming Mode is off. The trackpads and the mouse stay as they were.",
     value: "Check", restart: false };
+  // Core 3.2.0 (P3): Core quiets his layout, or Steam's own default when he has none, at the next quiet moment.
   if (status.waitingForSteam) return {
-    detail: `${said}. Core quiets it once Steam closes`,
-    description: "Restart Steam quietly to do it now: it starts again in the background, its window stays away. Your layout is copied first and comes back when Gaming Mode is off.",
+    detail: `${said}. Core quiets ${status.source === "steam" ? "Steam's default layout" : "your layout"} at the next quiet moment`,
+    description: "Steam takes it only while closed: before it starts, or in a quiet restart in the background with nothing running. Press once and Core does that by itself from now on. The file is copied first and comes back when Gaming Mode is off.",
     value: "Restart Steam quietly", restart: true };
   if (status.source === "steam" && bound.length) return {
     detail: `${said} (Steam's own Desktop layout)`,
-    description: `${UNBIND_STEPS} Core changes only a layout you saved yourself, never Steam's own.`,
+    description: `Core quiets it while Gaming Mode is on. ${UNBIND_STEPS}`,
     value: "Check", restart: false };
   if (bound.length) return { detail: said, description: UNBIND_STEPS, value: "Check", restart: false };
   return { detail: "No face button opens anything in Steam", description: "Steam's Desktop layout drives the Steam Controller when no game is open.", value: "Check", restart: false };

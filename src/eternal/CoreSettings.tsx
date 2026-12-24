@@ -30,6 +30,10 @@ import { STEAMGRID_FLOW, SteamGridKeyFlow } from "./game/steamGridKey"; // Core 
 import { PAIR_FLOW, PairFlow } from "./saves/rows"; // Core 3.1.0: RomM pairing by code
 import { refreshSaves } from "./saves/api"; // Core 3.1.0
 import { EmulatorVersions, VERSIONS_FLOW } from "./emulation/emulatorVersions"; // Core 3.1.0 (board M31Updates)
+import { MicsPage } from "./system/MicsPage"; // Core 3.2.0 (board M32Mics)
+import { MICS_FLOW } from "./system/micRows";
+import { AnimatePresence } from "motion/react";
+import { LIGHTS_FLOW, LightsPage } from "./lights/LightsPage"; // Core 3.2.0: Settings › Home Assistant › Lights that follow the game
 
 export const CORE_FLOWS = ["core:itad-key", "core:ggdeals-key", "core:romm-url", "core:romm-username", "core:romm-password", "core:club-name",
   "core:livetv-playlist", "core:livetv-guide",
@@ -61,7 +65,9 @@ export function CoreSettings({ category, flow, active, onClose }: { category: st
   if (flow === STEAMGRID_FLOW) return <SteamGridKeyFlow onClose={onClose} />; // Core 2.5.0: Box art's SteamGridDB key
   if (flow === VERSIONS_FLOW) return <EmulatorVersions onClose={onClose} />; // Core 3.1.0: emulator versions you can take back
   if (flow === PAIR_FLOW) return <PairFlow onClose={onClose} />; // Core 3.1.0: the 8 digits from RomM's page
+  if (flow === MICS_FLOW) return <MicsPage onClose={onClose} />; // Core 3.2.0: Settings › Audio › Microphones
   if (flow?.startsWith("core:emulation:")) return <><CoreSourceFlow flow={flow} onClose={onClose} /><CoreEmulatorFlow flow={flow} onClose={onClose} /></>;
+  if (flow === LIGHTS_FLOW) return <AnimatePresence><LightsPage key="lights" onClose={onClose} /></AnimatePresence>; // Core 3.2.0 (board M32Lights)
   if (flow?.startsWith("core:sys:") || flow?.startsWith("core:ha-")) return <SystemFlow flow={flow} onClose={onClose} />;
   if (flow === "core:media:folder") return <CaptureFolderFlow onClose={onClose} />; // Core 1.4.0
   if (flow && isLiveTvFlow(flow)) return <LiveTvFlow flow={flow} onClose={onClose} />; // Core 2.0.0: Live TV's providers

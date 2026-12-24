@@ -29,14 +29,16 @@ import { eternalSettings, useEternal } from "../settings";
 import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
 import { isRommServerGame, useRommLibrary } from "../romm/rommLibrary";
 import { quiet } from "../notices/problem";
+import { coreLog } from "../downloads/log";
 import { refreshSaves, useSaves } from "../saves/api";
 import { staggerMs, tabDirection } from "../look/motion";
-import { consoleShortName } from "./consoleShort";
+import { consoleShortName, consoleTitle } from "./consoleShort";
 import {
   collectionChips, consoleColors, continueGames, countLine, headRows, hoursWords, pickGames, showsEmptyCard, whenWords,
   type HeadRow, type PageGame, type RommCollection, type ServerRom,
 } from "./consoleModel";
-import { refreshReadiness, useReadiness } from "./readiness";
+import { fixConsole, refreshReadiness, useReadiness } from "./readiness";
+import { coreTargetFor, setupLine } from "./coreSetupRules"; // Core 3.2.0 (tour E3)
 import { ConsoleOptions } from "./consoleOptions";
 import "./console-page.css";
 
@@ -56,6 +58,14 @@ type PageState = {
 export const useConsolePage = create<PageState>(() => ({ pick: {}, showAll: {}, head: null, collections: null, collectionsAt: 0, shown: null, options: null }));
 
 const log = (line: string) => quiet("emulation", line);
+
+/** Core 3.2.0 (tour E1): the grid's scroll element, one for the page and its bloom. Library hands each layout its own ref
+ *  object (Library.tsx: justified rows or columns) and swaps them between consoles; a child's layout effect runs before the
+ *  parent's new ref is attached, so the page lost its padding on GameCube and Wii. The page finds its scroll as its own
+ *  parent instead (it is always `.grid-scroll`'s first child) and shares that one element here. */
+export const useConsoleScroll = create<{ el: HTMLElement | null }>(() => ({ el: null }));
+/** Each console's head logged once per run, so the next tour proves the padding was set. */
+const headLogged = new Set<string>();
 
 /** The console's server games (one per RomM file), for matching games and collections. */
 function serverRoms(console: string): ServerRom[] {
@@ -153,8 +163,9 @@ function CardArt({ game }: { game: Game }) {
 export function CoreConsoleBloom({ console, scroller }: { console: string | undefined; scroller: RefObject<HTMLElement | null> }) {
   const on = useCoreMarks();
   const layer = useRef<HTMLDivElement>(null);
+  const shared = useConsoleScroll((state) => state.el); // Core 3.2.0 (tour E1): the same element the page pads
   useEffect(() => {
-    const box = scroller.current;
+    const box = shared ?? scroller.current;
     const bloom = layer.current;
     if (!box || !bloom) return;
     let frame = 0;
@@ -163,7 +174,7 @@ export function CoreConsoleBloom({ console, scroller }: { console: string | unde
     paint();
     box.addEventListener("scroll", onScroll, { passive: true });
     return () => { box.removeEventListener("scroll", onScroll); cancelAnimationFrame(frame); };
-  }, [scroller, console]);
+  }, [shared, scroller, console]);
   if (!on || !console) return null;
   const [light, deep] = consoleColors(console);
   return <div ref={layer} className="core-console-bloom" aria-hidden="true">
@@ -175,13 +186,16 @@ export function CoreConsoleBloom({ console, scroller }: { console: string | unde
  * The page's top part, drawn inside the grid's scroll. `index`: the tab's place on the bar (which side R1 came from),
  * `active`: the tab is on screen and nothing is over it. Its games are the tab's before its chip (consoleGames).
  */
-export function CoreConsolePage({ console, index, active, scroller }: {
-  console: string | undefined; index: number; active: boolean; scroller: RefObject<HTMLDivElement | null>;
+export function CoreConsolePage({ console, index, active }: {
+  /** `scroller`: Library's ref, kept for its call; the page reads its own parent (tour E1). */
+  console: string | undefined; index: number; active: boolean; scroller?: RefObject<HTMLDivElement | null>;
 }) {
   const on = useCoreMarks() && !!console;
   const games = consoleGames(console);
   const reduced = useReducedMotionSetting();
   const box = useRef<HTMLDivElement>(null);
+  /** Core 3.2.0 (tour E1): the grid's scroll, found as the page's own parent. */
+  const scrollOf = () => box.current?.parentElement ?? null;
   const { pick, showAll, head, collections, options } = useConsolePage();
   const readiness = useReadiness((state) => state.list?.find((entry) => entry.console === console));
   useRommLibrary((state) => state.games.length);
@@ -207,7 +221,10 @@ export function CoreConsolePage({ console, index, active, scroller }: {
   const chips = useMemo(() => collectionChips(all, server, collections ?? []), [all, server, collections]);
   const empty = !!console && showsEmptyCard(all, !!showAll[console]);
   const noGames = !!console && all.length === 0;
-  const rows = useMemo(() => headRows(recent.length, chips.length, empty || noGames), [recent.length, chips.length, empty, noGames]);
+  // Core 3.2.0 (tour E3): a console that isn't ready has one button, "Set up <console>", first and focused first.
+  const fixable = !!readiness && readiness.state !== "ready";
+  const busy = useReadiness((state) => !!state.busy && (state.busy === console || state.busy === readiness?.emulator));
+  const rows = useMemo(() => headRows(recent.length, chips.length, empty || noGames, fixable), [recent.length, chips.length, empty, noGames, fixable]);
   const chosenChip = Math.max(0, chips.findIndex((chip) => chip.id === (console ? pick[console] ?? null : null)));
 
   // The page on screen, for Library's Up; a new console opens on Continue playing (or its first row).
@@ -218,35 +235,47 @@ export function CoreConsolePage({ console, index, active, scroller }: {
   useEffect(() => {
     if (!on || !console) return;
     refreshPage();
-    // Opens on what he was playing; with nothing to continue, the first row there is (or the grid, when there's none).
-    useConsolePage.setState({ head: { row: "continue", col: 0 } });
+    // Opens on its set-up button when it isn't ready (3.2.0), else on what he was playing; with nothing to continue, the
+    // first row there is (or the grid, when there's none).
+    useConsolePage.setState({ head: { row: "setup", col: 0 } });
   }, [on, console]);
   useEffect(() => () => useConsolePage.setState({ shown: null, head: null }), []);
 
   // The top part's height is the grid's top padding (libraryRows.ts reads it), so the games start under it.
+  // Core 3.2.0 (tour E1): keyed on the console, not on Library's ref object, and measured on the element the page sits in.
   useLayoutEffect(() => {
-    const scroll = scroller.current;
     const part = box.current;
-    if (!scroll) return;
-    if (!on || !part) { scroll.removeAttribute("data-core-console"); scroll.style.removeProperty("--core-console-head"); return; }
+    const scroll = part?.parentElement ?? null;
+    if (!on || !part || !scroll || !console) return;
     scroll.setAttribute("data-core-console", "");
+    useConsoleScroll.setState({ el: scroll });
     const size = () => scroll.style.setProperty("--core-console-head", `${part.offsetHeight}px`);
     size();
+    if (!headLogged.has(console)) {
+      headLogged.add(console);
+      coreLog("info", `[core:console] ${console}: head ${part.offsetHeight}px, grid padding set`);
+    }
     const observer = new ResizeObserver(size);
     observer.observe(part);
-    return () => { observer.disconnect(); scroll.removeAttribute("data-core-console"); scroll.style.removeProperty("--core-console-head"); };
-  }, [on, scroller]);
+    return () => {
+      observer.disconnect();
+      scroll.removeAttribute("data-core-console");
+      scroll.style.removeProperty("--core-console-head");
+      if (useConsoleScroll.getState().el === scroll) useConsoleScroll.setState({ el: null });
+    };
+  }, [on, console]);
 
   const focus = active && on && !options ? head : null;
   const row = focus && rows.length ? (rows.includes(focus.row) ? focus.row : rows[0]) : undefined;
   const col = row && focus ? (focus.row === row ? focus.col : row === "chips" ? chosenChip : 0) : 0;
   // Back at the top when the top part takes the focus.
   useEffect(() => {
-    if (!row || !scroller.current) return;
-    scroller.current.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    const scroll = scrollOf();
+    if (!row || !scroll) return;
+    scroll.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
   }, [!!row]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const root = scroller.current?.closest(".library");
+    const root = scrollOf()?.closest(".library");
     root?.toggleAttribute("data-core-head", !!row);
     root?.toggleAttribute("data-core-console-empty", on && (empty || noGames));
     return () => { root?.removeAttribute("data-core-head"); root?.removeAttribute("data-core-console-empty"); };
@@ -254,7 +283,7 @@ export function CoreConsolePage({ console, index, active, scroller }: {
   /** Down out of the top part: the grid's first row comes into view, the top part scrolls up as far as it needs. */
   const toGrid = () => {
     useConsolePage.setState({ head: null });
-    const scroll = scroller.current;
+    const scroll = scrollOf();
     const part = box.current;
     const tile = scroll?.querySelector<HTMLElement>(".library-windowed-grid > *");
     if (scroll && part) {
@@ -279,6 +308,10 @@ export function CoreConsolePage({ console, index, active, scroller }: {
   };
   const select = () => {
     if (!row || !console) return;
+    if (row === "setup") {
+      if (readiness && !busy) fixConsole(readiness);
+      return;
+    }
     if (row === "continue") {
       const game = recent[col];
       if (!game) return;
@@ -303,12 +336,12 @@ export function CoreConsolePage({ console, index, active, scroller }: {
   }, Layer.view + 1, !!row);
   useMeanings("screen", { select: () => { select(); return "silent"; }, options: () => { if (console) useConsolePage.setState({ options: console }); return "silent"; } },
     Layer.view + 1, !!row);
-  const hints: Hint[] = [["a", row === "continue" ? "Play" : row === "empty" ? (noGames ? "Console options" : "Show all") : "Select"],
+  const hints: Hint[] = [["a", row === "setup" ? "Set up" : row === "continue" ? "Play" : row === "empty" ? (noGames ? "Console options" : "Show all") : "Select"],
     ["x", "Console options"], [["lb", "rb"], "Consoles"]];
   useHints(hints, Layer.view + 1, !!row);
 
   if (!on || !console) return null;
-  const name = emulationConsoleName(console).replace(/^(Nintendo|Sony|SEGA|Microsoft) /, "");
+  const name = consoleTitle(console, readiness?.name, emulationConsoleName(console)); // Core 3.2.0 (tour E2): the catalog's name
   const ready = readiness?.state === "ready";
   const focused = (which: HeadRow, n: number) => row === which && col === n;
   const motion = reduced ? "fade" : entry.kind;
@@ -322,8 +355,15 @@ export function CoreConsolePage({ console, index, active, scroller }: {
     <h2 className="core-console-name" title={t(emulationConsoleName(console))}>{t(name === console ? consoleShortName(console, name) : name)}</h2>
     <div className="core-console-sub">
       <span>{t(countLine(serverCount, here))}</span>
-      {readiness && <span className={`core-console-ready${ready ? "" : " is-missing"}`}>{ready ? CHECK : ALERT}{t(ready ? "Ready to play" : readiness.line)}</span>}
+      {readiness && ready && <span className="core-console-ready">{CHECK}{t("Ready to play")}</span>}
     </div>
+    {readiness && !ready && <div className="core-console-setup-row" style={at(0)}>
+      <button type="button" className={`core-console-setup${focused("setup", 0) ? " is-focused" : ""}${busy ? " is-busy" : ""}`}
+        onClick={() => { useConsolePage.setState({ head: { row: "setup", col: 0 } }); if (!busy) fixConsole(readiness); }}>
+        {ALERT}<span>{t(busy ? "Setting up {console}…" : readiness.state === "bios" ? "Get {console}'s system files" : "Set up {console}", { console: t(name) })}</span>
+      </button>
+      <span className="core-console-setup-line">{t(setupLine(readiness.state, readiness.emulator, !!coreTargetFor(console, readiness.emulator)) || readiness.line)}</span>
+    </div>}
     {recent.length > 0 && <section className="core-console-section">
       <h3>{t("Continue playing")}</h3>
       <div className="core-console-cards">

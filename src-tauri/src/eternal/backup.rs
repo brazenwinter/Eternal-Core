@@ -95,7 +95,8 @@ fn valid_folder(text: &str) -> Option<PathBuf> {
 
 /// Where new points go: the chosen folder when it's reachable, else this PC.
 fn destination(folder: &str) -> (PathBuf, &'static str) {
-    if let Some(chosen) = valid_folder(folder).filter(|path| path.is_dir()) {
+    // 3.2.0, his rule "Nothing should ever be saved to OneDrive": a chosen folder in OneDrive isn't used; points stay on this PC.
+    if let Some(chosen) = valid_folder(folder).filter(|path| path.is_dir() && crate::eternal::core_folders::chosen_ok("backups", path)) {
         let root = chosen.join(FOLDER);
         if std::fs::create_dir_all(&root).is_ok() { return (root, "folder"); }
     }
@@ -217,7 +218,8 @@ fn points_in(root: &Path, place: &str) -> Vec<Point> {
 fn prune(root: &Path, keep: u32) {
     let keep = keep.clamp(3, 100) as usize;
     // Core 3.1.0: the point made before the first save sync is kept for good (his rule); it never counts or goes.
-    for old in points_in(root, "").into_iter().filter(|point| point.kind != BEFORE_SYNC).skip(keep) {
+    // Core 3.2.0 (tour E5): so is the one made before moving an emulator from EmuDeck to Core's own copy.
+    for old in points_in(root, "").into_iter().filter(|point| point.kind != BEFORE_SYNC && point.kind != BEFORE_MOVE).skip(keep) {
         let dir = root.join(&old.id);
         if read_point(&dir, "").is_some() {
             match std::fs::remove_dir_all(&dir) {
@@ -405,7 +407,7 @@ fn game_name(name: &str) -> bool {
 // ——— Emulator save folders ———
 
 /// Where each emulator keeps saves and states, beside its program (portable installs) or in Documents.
-fn emulator_folders(preset: &str) -> (&'static [&'static str], &'static [&'static str]) {
+pub(crate) fn emulator_folders(preset: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match preset {
         "retroarch" => (&["saves", "states"], &[]),
         "dolphin" => (&[r"User\GC", r"User\Wii\title", r"User\StateSaves"], &[r"Dolphin Emulator\GC", r"Dolphin Emulator\Wii\title", r"Dolphin Emulator\StateSaves"]),
@@ -427,7 +429,7 @@ fn emulator_folders(preset: &str) -> (&'static [&'static str], &'static [&'stati
 }
 
 /// Core 3.0.0: where an emulator that isn't portable keeps its saves in roaming AppData.
-fn appdata_folders(preset: &str) -> &'static [&'static str] {
+pub(crate) fn appdata_folders(preset: &str) -> &'static [&'static str] {
     match preset {
         "eden" => &[r"eden\nand\user\save"],
         "azahar" => &[r"Azahar\sdmc\Nintendo 3DS", r"Azahar\states"],
@@ -438,7 +440,7 @@ fn appdata_folders(preset: &str) -> &'static [&'static str] {
 /// Core 3.0.0: what a copy leaves out, by the path inside a copied folder. 3DS: the installed games and their updates
 /// (each title's `content` folder) stay out, its `data` (the save) and extra data go in. Xbox 360: only saved games
 /// (content type 00000001) and the profile (00010000), not installed games, updates or downloadable content.
-fn keeps(preset: &str, relative: &Path) -> bool {
+pub(crate) fn keeps(preset: &str, relative: &Path) -> bool {
     let parts: Vec<String> = relative.components().map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
     match preset {
         "azahar" => !(parts.last().is_some_and(|last| last == "content") && parts.iter().any(|part| part == "title")),
@@ -449,7 +451,7 @@ fn keeps(preset: &str, relative: &Path) -> bool {
 
 /// Core 3.0.0: the original Xbox keeps every save inside its hard disk image, named in xemu's settings (`sys.files.hdd_path`,
 /// beside the program when portable, else in AppData). The image is copied whole.
-fn xemu_hdd(program: &Path) -> Option<PathBuf> {
+pub(crate) fn xemu_hdd(program: &Path) -> Option<PathBuf> {
     let base = program.parent()?;
     let portable = base.join("xemu.toml");
     let settings = if portable.is_file() { portable } else { PathBuf::from(std::env::var_os("APPDATA")?).join(r"xemu\xemu\xemu.toml") };
@@ -462,7 +464,6 @@ fn xemu_hdd(program: &Path) -> Option<PathBuf> {
 
 fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> {
     let mut budget = EMULATOR_BUDGET;
-    let documents = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Documents"));
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let mut done = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -471,6 +472,9 @@ fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> 
         let (beside, in_documents) = emulator_folders(&place.preset);
         let program = PathBuf::from(&place.executable);
         let Some(base) = program.parent().filter(|_| program.is_absolute()) else { continue };
+        // 3.2.0: the Documents folder that holds this emulator's data (Windows' known folder, which OneDrive may have moved,
+        // or %USERPROFILE%\Documents), not always the second.
+        let documents = if in_documents.is_empty() { None } else { crate::eternal::core_folders::emulator_documents(&place.preset, in_documents) };
         let mut copied = false;
         let keep = |relative: &Path| keeps(&place.preset, relative);
         let target = point_dir.join("emulators").join(&place.preset);
@@ -513,7 +517,9 @@ fn restore_emulator(point_dir: &Path, place: &EmulatorPlace) -> Result<(), Strin
     let (beside, in_documents) = emulator_folders(&place.preset);
     let program = PathBuf::from(&place.executable);
     let base = program.parent().filter(|_| program.is_absolute()).ok_or("That emulator isn't on this PC")?;
-    let documents = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Documents"));
+    // 3.2.0: back where the emulator keeps it now (the Documents folder that holds its data, else where Windows says
+    // Documents is, which is where the emulator looks). Where the emulator keeps its data isn't changed.
+    let documents = if in_documents.is_empty() { None } else { crate::eternal::core_folders::emulator_documents(&place.preset, in_documents) };
     let mut budget = u64::MAX;
     let source = point_dir.join("emulators").join(&place.preset);
     for relative in beside {
@@ -627,6 +633,24 @@ pub fn keep_before_sync(version: &str, folder: &str, emulators: &[EmulatorPlace]
     let mut point = finish(&dir, point).ok_or("Couldn't finish the restore point")?;
     point.place = place.into();
     crate::log::info(&format!("[core:saves] restore point {} made before the first sync ({} emulators), kept for good", point.id, point.emulators.len()));
+    Ok(point)
+}
+
+/// Core 3.2.0 (tour E5): the kind of the restore point made before Core copies an emulator's saves and settings from
+/// EmuDeck's copy (or any copy Core doesn't own) into its own. Kept for good, like the one before the first sync.
+pub const BEFORE_MOVE: &str = "before-move";
+
+/// Core 3.2.0 (tour E5): a restore point of the copy being left (`from`) and of Core's own copy (`into`, in `core-copy`),
+/// made before anything is copied. Blocking: call it off the main thread. Nothing is moved or deleted.
+pub fn keep_before_move(version: &str, folder: &str, from: &EmulatorPlace, into: &EmulatorPlace) -> Result<Point, String> {
+    let (root, place) = destination(folder);
+    let (dir, mut point) = new_point(&root, BEFORE_MOVE, version).map_err(|_| "Couldn't make the restore point".to_owned())?;
+    point.emulators = copy_emulators(&dir, std::slice::from_ref(from));
+    let _ = copy_emulators(&dir.join("core-copy"), std::slice::from_ref(into));
+    let mut point = finish(&dir, point).ok_or("Couldn't finish the restore point")?;
+    point.place = place.into();
+    crate::log::info(&format!("[core:move] restore point {} made before moving {} ({} emulators with saves), kept for good",
+        point.id, from.preset, point.emulators.len()));
     Ok(point)
 }
 

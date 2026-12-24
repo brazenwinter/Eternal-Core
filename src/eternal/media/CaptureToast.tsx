@@ -19,6 +19,7 @@ import { useReducedMotionSetting } from "../shell/marks";
 import { placeUnderClock } from "../shell/NoticeDrop";
 import { clipTime, useCapture } from "./capture";
 import { shutterSound } from "./shutter";
+import { PhoneOffer, phoneOffered } from "../phone/offer"; // Core 3.2.0 (M32Phone): "Home, then X to your phone"
 import "./media.css";
 import { SEC } from "../look/motion";
 
@@ -69,6 +70,7 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
   const fade = reduced ? { initial: false, animate: { opacity: 1 }, exit: { opacity: 0, transition: { duration: 0 } } }
     : { initial: { opacity: 0, y: -12 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -8 }, transition: { duration: SEC.base } };
   const clip = toast?.kind === "clip" ? toast : null;
+  const offer = !!saved && !!toast?.path && phoneOffered();
   const chip = since ? "rec" : saving !== null ? "saving" : clip ? `clip-${clip.id}` : null;
   return <div className="core-capture-layer" aria-live="polite">
     <Shutter overlay={!interactive} reduced={!!reduced} />
@@ -82,7 +84,7 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
           <i className="core-rec-dot is-still" aria-hidden="true" />
           <span className="core-rec-time">{clipTime(saving)}</span>
           <span className="core-rec-hint">{t("Saving…")}</span>
-        </span> : clip ? <span className="core-rec-saved">
+        </span> : clip ? <span className={`core-rec-saved${offer ? " has-phone" : ""}`}>
           <span className="core-rec-saved-thumb">
             {clip.path && <video src={localVideo(clip.path)} muted preload="metadata" />}
             <span>{clipTime(clip.seconds ?? 0)}</span>
@@ -92,11 +94,12 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
             <span className="core-capture-sub">{[clip.game, t("in Media")].filter(Boolean).join(" · ")}</span>
           </span>
           {interactive && onOpen && <span className="core-capture-open"><Glyph b="y" />{t("Open")}</span>}
+          {offer && <PhoneOffer />}
         </span> : null}
       </motion.div>}
     </AnimatePresence>
     <AnimatePresence>
-      {toast && toast.kind !== "clip" && <motion.div key={toast.id} className={`core-capture-toast${toast.kind === "failed" ? " is-failed" : ""}`} role="status" {...fade}>
+      {toast && toast.kind !== "clip" && <motion.div key={toast.id} className={`core-capture-toast${toast.kind === "failed" ? " is-failed" : ""}${offer ? " has-phone" : ""}`} role="status" {...fade}>
         {toast.kind === "shot" && toast.path ? <img className="core-capture-thumb" src={thumbSrc(toast.path, 512)} alt="" />
           : <span className="core-capture-thumb is-empty" aria-hidden="true" />}
         <span className="core-capture-text">
@@ -104,6 +107,7 @@ export function CaptureToast({ interactive, onOpen }: { interactive: boolean; on
           {detail && <span className="core-capture-sub">{detail}</span>}
         </span>
         {saved && interactive && onOpen && <span className="core-capture-open"><Glyph b="y" />{t("Open")}</span>}
+        {offer && <PhoneOffer />}
       </motion.div>}
     </AnimatePresence>
   </div>;

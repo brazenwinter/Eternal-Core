@@ -60,7 +60,7 @@ pub(crate) fn target(settings: &crate::store::Settings, platform: &str, file_nam
     let extension = Path::new(file_name).extension().and_then(|ext| ext.to_str()).unwrap_or_default();
     let set_up = set_up_for(settings, console);
     let named = |profile: &Profile| (profile.preset.clone(), if profile.name.trim().is_empty() { profile.preset.clone() } else { profile.name.clone() });
-    let Some(first) = set_up.first() else { return Target::NeedsEmulator(console.default_emulator) };
+    let Some(first) = set_up.first() else { return Target::NeedsEmulator(installer_preset(console.default_emulator)) };
     match set_up.iter().find(|profile| profile.kind == "rpcs3" || profile.reads_format(extension)) {
         Some(profile) => { let (preset, name) = named(profile); Target::NoFolder(preset, name) }
         None => { let (preset, name) = named(first); Target::CantOpen(preset, name) }
@@ -70,7 +70,7 @@ pub(crate) fn target(settings: &crate::store::Settings, platform: &str, file_nam
 /// The emulators set up (their program on this PC) that play a console: one chosen for it, else the console's usual
 /// emulator or an alternative, else RetroArch with the console's core.
 fn set_up_for(settings: &crate::store::Settings, console: &crate::emulation_catalog::Console) -> Vec<Profile> {
-    settings.aster.as_ref().and_then(|aster| aster.get("emulatorProfiles"))
+    let mut list = settings.aster.as_ref().and_then(|aster| aster.get("emulatorProfiles"))
         .and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(|value| {
             let profile: Profile = serde_json::from_value(value.clone()).ok()?;
             if profile.executable.is_empty() || !Path::new(&profile.executable).is_file() { return None; }
@@ -81,7 +81,33 @@ fn set_up_for(settings: &crate::store::Settings, console: &crate::emulation_cata
                     || (preset == "retroarch" && has_retroarch_core(&profile, console.id)),
             };
             fits.then_some(profile)
-        }).collect()
+        }).collect::<Vec<_>>();
+    // Core 3.2.0 (tour E3/E5): the one that plays first. A RetroArch without this console's core comes after one that has
+    // it, and Core's own checked copy before a copy Core doesn't own (EmuDeck's), so setting a console up with Core's
+    // copy is what its games use. Otherwise the order he saved them in.
+    list.sort_by_key(|profile| (u8::from(profile.preset == "retroarch" && !has_retroarch_core(profile, console.id)), u8::from(!cores_own(profile))));
+    list
+}
+
+/// Core 3.2.0 (tour E5): Core's own checked copy of an emulator: its program sits directly in Core's
+/// `Emulators\<preset>` folder (emulator_portable.rs `directory()`), where Core's installer puts it.
+pub(crate) fn cores_own_copy(preset: &str, executable: &str) -> bool {
+    let root = crate::emulator_portable::directory().join(preset);
+    let (Ok(root), Ok(program)) = (root.canonicalize(), Path::new(executable).canonicalize()) else { return false };
+    program.parent() == Some(root.as_path())
+}
+
+fn cores_own(profile: &Profile) -> bool { cores_own_copy(&profile.preset, &profile.executable) }
+
+/// Core 3.2.0 (tour E4): a console's usual emulator as Core's installer names it. The catalog says "xenia-canary" for
+/// Xbox 360, but Core's checked package is "xenia" (Xenia Canary itself); it says "mupen64plus" for the N64, which has
+/// no checked package, while RetroArch's checked cores pack holds mupen64plus_next. Anything else is already a preset.
+pub(crate) fn installer_preset(default_emulator: &'static str) -> &'static str {
+    match default_emulator {
+        "xenia-canary" => "xenia",
+        "mupen64plus" => "retroarch",
+        other => other,
+    }
 }
 
 /// Core 3.1.0 (item 3): the emulator set up for a console, as (preset, program), for placing updates and DLC.
@@ -115,11 +141,13 @@ pub(crate) fn lack(settings: &crate::store::Settings, platform: &str) -> Option<
             bios_folder: profile.bios_folder, arguments: profile.arguments, core });
     }
     // RetroArch set up, but without this console's core: the core is what's missing, not an emulator.
+    // Core 3.2.0 (tour E4): the usual emulator as Core's installer names it (Xenia Canary, RetroArch's N64 core).
+    let usual = installer_preset(console.default_emulator);
     let retroarch = saved_profiles(settings).into_iter().any(|profile| profile.preset == "retroarch" && Path::new(&profile.executable).is_file());
-    if retroarch && console.default_emulator == "retroarch" {
+    if retroarch && usual == "retroarch" {
         if let Some(core) = crate::emulator_portable::retroarch_core_name(console.id) { return Some(Lack::Core(core.to_string())); }
     }
-    Some(Lack::Emulator(console.default_emulator))
+    Some(Lack::Emulator(usual))
 }
 
 /// Core 3.1.0 (item 4): what one library game launches with, for the game page's Play check: its file, its console and
@@ -160,4 +188,23 @@ pub(crate) fn disc_paths(setup: &GameSetup) -> Vec<PathBuf> {
             .map(|line| parent.join(line)).collect();
     }
     numbered_discs(&setup.rom, &setup.formats).into_iter().map(|disc| PathBuf::from(disc.path)).collect()
+}
+
+#[cfg(test)]
+mod core_setup_tests {
+    use super::installer_preset;
+
+    #[test]
+    fn usual_emulators_map_to_core_installer_presets() {
+        // Tour E4: Xbox 360 and N64 could not be set up because their catalog names had no package.
+        assert_eq!(installer_preset("xenia-canary"), "xenia");
+        assert_eq!(installer_preset("mupen64plus"), "retroarch");
+        assert_eq!(installer_preset("dolphin"), "dolphin");
+        assert_eq!(installer_preset("retroarch"), "retroarch");
+        for console in crate::emulation_catalog::CONSOLES.iter().filter(|console| console.id != "fixture-system") {
+            let preset = installer_preset(console.default_emulator);
+            assert!(matches!(preset, "flycast" | "xemu" | "ppsspp" | "xenia" | "pcsx2" | "rpcs3" | "retroarch" | "dolphin" | "cemu"
+                | "azahar" | "eden" | "vita3k" | "duckstation" | "mednafen" | "shadps4" | "mame"), "{} has no checked package: {preset}", console.id);
+        }
+    }
 }

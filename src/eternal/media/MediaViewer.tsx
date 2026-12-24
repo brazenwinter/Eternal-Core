@@ -13,6 +13,8 @@ import type { Capture } from "./captures";
 import { localVideo } from "./CaptureToast";
 import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
 import { SEC } from "../look/motion";
+import { openSendToPhone } from "../phone/state"; // Core 3.2.0 (M32Phone): the viewer's X › Send to your phone
+import { phoneItem, PHONE_ICON } from "../phone/items";
 
 const PRIORITY = Layer.overlay + 2;
 
@@ -59,6 +61,8 @@ export function MediaViewer({ list, index, onIndex, onShare, onClose, active }: 
       <span className="core-media-viewer-count">{t("{n} of {total}", { n: index + 1, total: list.length })}</span>
     </div>
     <OptionsSheet open={sheet && active} context={item.game ?? t("Capture")} onClose={() => setSheet(false)}
-      sections={[{ rows: [{ id: "share", label: t("Share"), sub: t("Copies the file, ready to paste"), icon: SHEET_ICONS.share, run: () => onShare(item) }] }]} />
+      sections={[{ rows: [{ id: "share", label: t("Share"), sub: t("Copies the file, ready to paste"), icon: SHEET_ICONS.share, run: () => onShare(item) },
+        { id: "phone", label: t("Send to your phone"), sub: t("Scan a code, and it's on your phone"), icon: PHONE_ICON,
+          run: () => openSendToPhone([phoneItem(item, item.kind === "clip" ? time.length || null : null)], { from: "viewer", pool: list.map((entry) => phoneItem(entry)) }) }] }]} />
   </motion.div>;
 }

@@ -30,7 +30,7 @@ function controller() {
     setDevice() {}, claimPad() {}, updatePadOwnership() {}, browserPadProfile, genericPad,
     corePipChord() {}, coreCaptureButton() {}, // Core 1.4.0: picture in picture and capture (src/eternal/media)
     lastPadPress: 0, lastKeyboardOrPointerAt: 0, recentNativeInput: null, recentBrowserInput: null,
-    deferredBrowserInput: null, browserClaim: null, onKey() {}, onMouseSide() {}, markActivity() {},
+    deferredBrowserInput: null, browserClaim: null, onKey() {}, onMouseSide() {}, markActivity() {}, noteRawPad() {}, // Core 3.2.0: rawIdleFor's pad reader
     installMouseIdle() {}, lastInput: 0,
   });
   return {

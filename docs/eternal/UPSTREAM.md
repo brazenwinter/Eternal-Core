@@ -585,6 +585,56 @@ Added in 3.1.0 (saves, pairing, emulator versions, build/3.1-saves), each marked
 - `src-tauri/src/emulator_portable.rs`: `INSTALL` and `replace_installed` are `pub(crate)`; `replace_installed` hands the
   previous version to `eternal::emu_keep::keep_previous` instead of recycling it; `update_in_background` asks
   `emu_keep::may_update` before an update and tells `emu_keep::updated` after one.
+Added in 3.2.0 (Jarvis in a party, spoken Discord replies, build/3.2-party), each marked `Core 3.2.0`:
+
+- `src-tauri/src/discord_api.js`: `localVolume` / `inputDeviceName` / `withVolumes` (each friend's own volume and the call's mic
+  name in the voice read: `users[].volume`, `userVolumes`, `inputDevice`), and two ops in `run`'s switch: `voice-self-mute`
+  (a set, never a toggle) and `voice-user-volume` (the client's own `setLocalVolume`).
+- `src-tauri/src/discord_account.rs`: the two ops in `api_request` (and their test lines).
+- `src/discordData.ts`: the two ops in `DiscordApiOp`; `volume` on `DiscordVoiceUser`; `userVolumes`, `inputDevice` on
+  `DiscordVoiceState`.
+- `src/components/DiscordWidget.tsx`: `Stop.side` (left/right on a friend's volume), `CorePartyRows` in place of the call's
+  list of names while Core's look is on, and a "Volume" hint on such a row.
+- `src/components/QuickMenu.tsx`: `<CoreReplyCard … />` after the extended widget (a spoken reply waiting for its press).
+
+Added in 3.2.0 (ask from anywhere, build/3.2-anywhere), marked `Core 3.2.0`:
+
+- `src/components/AsterIcon.tsx`: one path, `paths.phone`, after `paths.folderMusic` (the phone on the notice that says home
+  asked for something; `brand: "phone"` in `notify`).
+
+Added in 3.2.0 (tour fixes, pages, build/3.2-tpages), each marked `Core 3.2.0`:
+
+- `src/components/TopBar.tsx`: one import and `{core && <PlayerChip />}` in the status cluster just before the clock (P1:
+  the music player's chip, `eternal/music/chip/`).
+- `src/views/Details.tsx` (G1): one import and one line, `<CoreTrailerView ... />` just before `.details-page` (the page
+  fades into its trailer, `eternal/game/trailerView.tsx`).
+- `src/components/InlineKeyboard.tsx` (S2): one import and `useCoreKeyboardDock(panel, field, search, suspended)` after
+  `useTextEntry` (Core's small keyboard docked under its field, `eternal/keyboard/dock.ts`; data attributes only).
+- `src/components/TextPrompt.tsx` (S2): two optional props, `search` (forwarded to InlineKeyboard) and `onInput` (told of
+  each change, for live results); `setValue` wraps the state setter to call it.
+- `src/views/Settings.tsx` (S2): `coreMarksOn` imported; `searchBefore` ref; the search prompt passes `search` and `onInput`
+  in Core's look (results follow as you type) and B on an empty box puts the last search back.
+- `src-tauri/src/external_stores.rs` (L2): in `epic_library`, items Epic doesn't file as games are left out and the cover
+  comes from `eternal::epic_steps::epic_cover` (more of Epic's picture kinds); both logged once.
+
+Added in 3.2.0 (media tour fixes, build/3.2-tmedia), each marked `Core 3.2.0`:
+
+- `src/views/StreamingTab.tsx`: `playWay(index)` (a way picked by hand gets 20 s, then the ways after it, ready ones
+  first, through `playChosen` from `useNextEpisode`); WaysHero's Play calls it; `AsterSearching` only in Aster's look
+  (Core's opens Ways to watch in its final layout, `loading` on WaysHero, V3); X on a way opens Core's `WayOptions` in
+  Core's look, Aster's `StreamFullDetails` otherwise (V1).
+- `src/views/MpvPlayback.tsx`: `runningFrom` and `revealRunning()`: once the clock has run 1.5 s (`clockHasRun`) the stream
+  shows instead of failing at 35 s (as Aster 1.2's revealRunning; drop ours for theirs when 1.2 merges, V2).
+- `src/views/CinemaPlayer.tsx`: in `NativePlayback`, the same 1.5 s clock check calls `showFrame` (V2).
+- `src/views/CinemaLoadingScreen.tsx`: passes `phase={phase}` to `CoreStarting` (the starting screen names its step, V3).
+
+Added in 3.2.0 (final check, build/3.2-join), each marked `Core 3.2.0`:
+
+- `src/input.ts`: `rawIdleFor()` and `noteRawPad(pad)` (any press at all: every pad button and stick leaving the middle, from
+  both pad sources, through `eternal/controls/rawPress.ts`; any key at the top of `onKey`; a mouse click or the wheel in
+  `point`). Ways to watch's countdown reads it; `idleFor` is unchanged.
+- `src/views/StreamingTab.tsx`: `armAsk`, counted up on each ask to watch and added to the countdown's key, so a stopped
+  countdown never starts again on coming back, and a new ask always does.
 
 ## Known limits
 
@@ -1278,3 +1328,42 @@ Added in 3.1.0 (consoles and PS4, build/3.1-consoles), each marked `Core 3.1.0`:
   (`shadPS4.exe`, ps4), and `discover` adds shadPS4's own game folders.
 - `src-tauri/src/emulator_portable.rs`: the `shadps4` package (v.0.21.0, pinned), `shadps4` in PORTABLE, its data folder
   `user`, and its GitHub release asset (`shadps4-win64-sdl-*.zip`).
+
+Added in 3.2.0 (voice, build/3.2-voice), each marked `Core 3.2.0`:
+
+- `src/components/Keyboard.tsx` (new hotspot): one import from `eternal/voice/SpeakKey`; in `useKeyboard`, `useSpeakKey(...)`
+  and the action row through `withSpeakKey(...)` (the Speak key by Space, board M32Speak; the row is exactly Aster's when the
+  key doesn't show: passwords, codes, sign-ins, an external editor, outside the app); `"speak"` in `Special` and its `press`
+  case; A while it listens stops it; the key's face (`SpeakKeyFace`) and the line under the keyboard (`SpeakLine`).
+  `actionColumns` takes any row of widths.
+
+Added in 3.2.0 (his rule "Nothing should ever be saved to OneDrive", join), marked `Core 3.2.0`:
+
+- `src-tauri/src/emulator_bios.rs`: Mesen2's Documents folder is looked up through `eternal::core_folders::in_emulator_documents`
+  (Windows' known Documents folder or `%USERPROFILE%\Documents`, whichever holds Mesen2's folder) before Aster's own
+  `%USERPROFILE%\Documents\Mesen2`. One line.
+- `src/components/AsterBackupPanel.tsx`: one import from `eternal/system/folders` and one branch in `choose`: a backup
+  destination in OneDrive is refused with a line, nothing written.
+- `src-tauri/src/aster_backup.rs` (3.2.0 review): `create_aster_backup` refuses a destination in OneDrive before anything is
+  written (`core_folders::is_onedrive`, which also knows OneDrive moved under another name).
+
+Added in 3.2.0 (tour fixes, motion: build/3.2-tmotion), each marked `Core 3.2.0`:
+
+- `src/components/QuickMenu.tsx`: the shade's rise is a plain `div.cc-rise` with the class `core-cc-rising` or
+  `core-cc-sinking` (CSS animations in control-center.css) in place of motion's `y`; `data-covers-background` is set when
+  `core-cc-rise-in` ends (with Reduce Motion, when the scrim's fade ends, as before); `CC_SETTLE_MS` (420) passed to
+  `useDeviceControls` and the power poll; `lastPower` seeds the header's power reading.
+- `src/control-center.css`: the two `core-cc-rise-*` keyframes and their classes; the covered views use `visibility: hidden`
+  in place of `content-visibility: hidden` (tour P6).
+- `src/useDeviceControls.ts` (new hotspot): `lastAudio` seeds the audio reading as `lastQuick` already seeds the volume;
+  `pollDeviceStatus(host, read, firstAfterMs = 0)` and `useDeviceControls(..., settleMs = 0)` can hold the first reading
+  until an opening move has finished. Defaults keep Aster's behaviour.
+
+Added in 3.2.0 (tour fixes, build/3.2-temu), each marked `Core 3.2.0`:
+
+- `src-tauri/src/pad_battery.rs`: `paused()` leaves out a running Steam tool (`eternal::steam_types::running_is_tool`), so
+  Lossless Scaling no longer pauses the controllers' battery reading. One line in the `.any(...)`.
+- `src-tauri/src/emulator_portable.rs`: `Package::executable()` (a `pub(crate)` getter for the program's file name, read by
+  `eternal/emu_move.rs`).
+- `src/views/Library.tsx` is NOT touched: the console page finds its scroll as its own parent (E1), so the ref swap between
+  the justified and column layouts no longer matters to it.

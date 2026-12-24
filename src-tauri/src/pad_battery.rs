@@ -253,7 +253,8 @@ mod probe {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .iter()
-            .any(|item| !item.id.starts_with("app:"));
+            // Core 3.2.0 (tour C3): a Steam tool (Lossless Scaling) isn't a game, so it doesn't pause the reading.
+            .any(|item| !item.id.starts_with("app:") && !crate::eternal::steam_types::running_is_tool(&item.id));
         has_game
             || crate::launch_curtain::covering_main()
             || crate::launcher::foreground_is_tracked_game(unsafe {

@@ -30,10 +30,13 @@ function useLatest<T>(send: (value: T) => Promise<void>) {
 
 /** The last reading, so the panel opens with its volume and brightness already in place. */
 let lastQuick: Quick | null = null;
+/** Core 3.2.0 (tour P6): the last audio device reading too, so a Control Center that opens again starts with it and the
+ *  first reply, when nothing changed, doesn't redraw the whole panel in the middle of its opening move. */
+let lastAudio: AudioEndpoints | null = null;
 
 /** Follow the document that owns the panel, including the in-game popup. Ignore late replies
  * after refocusing, changing page, or retrying a stalled read. Hardware keys also change levels. */
-export function pollDeviceStatus(host: Document, read: (current: () => boolean) => Promise<void>) {
+export function pollDeviceStatus(host: Document, read: (current: () => boolean) => Promise<void>, firstAfterMs = 0) {
   let generation = 0;
   let pendingSince: number | undefined;
   const invalidate = () => { generation++; pendingSince = undefined; };
@@ -52,9 +55,11 @@ export function pollDeviceStatus(host: Document, read: (current: () => boolean) 
   view?.addEventListener("blur", invalidate);
   view?.addEventListener("focus", refresh);
   host.addEventListener("visibilitychange", refresh);
-  refresh();
+  // Core 3.2.0 (tour P6): a caller can let its opening move finish before the first reading lands (it shows the last one).
+  const first = firstAfterMs > 0 ? window.setTimeout(refresh, firstAfterMs) : (refresh(), 0);
   return () => {
     invalidate();
+    window.clearTimeout(first);
     window.clearInterval(timer);
     view?.removeEventListener("blur", invalidate);
     view?.removeEventListener("focus", refresh);
@@ -62,7 +67,7 @@ export function pollDeviceStatus(host: Document, read: (current: () => boolean) 
   };
 }
 
-export function useDeviceControls(active = true, includeAudio = true, host = document) {
+export function useDeviceControls(active = true, includeAudio = true, host = document, settleMs = 0) {
   const [quick, setQuickState] = useState<Quick | null>(lastQuick);
   const setQuick: typeof setQuickState = (update) => setQuickState((current) => {
     const next = typeof update === "function" ? update(current) : update;
@@ -72,7 +77,12 @@ export function useDeviceControls(active = true, includeAudio = true, host = doc
       && current.wifi?.name === next.wifi?.name && current.wifi?.signal === next.wifi?.signal) return current;
     return next;
   });
-  const [audio, setAudio] = useState<AudioEndpoints | null>(null);
+  const [audio, setAudioState] = useState<AudioEndpoints | null>(lastAudio);
+  const setAudio: typeof setAudioState = (update) => setAudioState((current) => {
+    const next = typeof update === "function" ? update(current) : update;
+    if (next) lastAudio = next;
+    return next;
+  });
   const changingAudio = useRef(false);
   const audioRevision = useRef(0);
   const brightnessRevision = useRef(0);
@@ -96,8 +106,8 @@ export function useDeviceControls(active = true, includeAudio = true, host = doc
       if (!current() || audioReading !== audioRevision.current || audioBusy()) return;
       const brightnessIsCurrent = !adjustingBrightness && brightnessReading === brightnessRevision.current && !brightnessChange.busy.current;
       setQuick((previous) => brightnessIsCurrent ? value : { ...value, brightness: previous?.brightness });
-    });
-  }, [active, host, brightnessChange.busy, microphoneChange.busy, volumeChange.busy]);
+    }, settleMs);
+  }, [active, host, settleMs, brightnessChange.busy, microphoneChange.busy, volumeChange.busy]);
 
   useEffect(() => {
     if (!active || !includeAudio) return;
@@ -109,8 +119,8 @@ export function useDeviceControls(active = true, includeAudio = true, host = doc
       if (!current() || revision !== audioRevision.current || audioBusy()) return;
       // The IPC snapshot includes the ordered lists of devices and spatial formats.
       setAudio((previous) => previous && JSON.stringify(previous) === JSON.stringify(value) ? previous : value);
-    });
-  }, [active, host, includeAudio, microphoneChange.busy, volumeChange.busy]);
+    }, settleMs);
+  }, [active, host, includeAudio, settleMs, microphoneChange.busy, volumeChange.busy]);
 
   const setLevel = (channel: Channel, requested: number, relative = false) => {
     const current = channel === "brightness"

@@ -1,0 +1,27 @@
+/* Core 3.2.0 (3.1.0 tour L1, IMG_9589: "All stores" and the first tile both look focused and overlap). The store filter in
+   Library › Other stores is Aster's FilterRibbon in its page look, where the chosen chip draws the focus ring itself and
+   grows to Aster's 4.2rem title size, taller than its rail, so its ring touched the first row. Here it takes Core's small
+   pill filter, the Store's own (storefront.css, button.filter[data-core-pill]): every chip the same 1.6rem size, the chosen
+   one a glass pill with the short bar under it, the ring only on real focus, and room under the rail before the grid.
+   Restyled in CSS only (Aster 1.2's FilterRibbon merges as it comes). Aster mode keeps Aster's chips. */
+:root:not(.core-aster-mode) .core-store-filter .filter-rail { height: 3.5rem; gap: .75rem; }
+:root:not(.core-aster-mode) .core-store-filter .filter-track { align-items: center; gap: .5rem; overflow: visible; }
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter {
+  position: relative; align-items: center; height: 2.75rem; padding: 0 1rem; border-radius: 999px; corner-shape: round;
+  font-size: 1.6rem; font-weight: 650; letter-spacing: -.015em; color: var(--core-ink-muted, rgb(244 244 241 / .45));
+}
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter .source-icon,
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter.is-active .source-icon { width: 1.3rem; height: 1.3rem; }
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter.is-active {
+  color: var(--core-ink, #f4f4f1); background: var(--core-glass, rgb(244 244 241 / .12)); box-shadow: none;
+}
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter.is-active::after {
+  content: ""; position: absolute; left: 50%; bottom: .18rem; width: 1.625rem; height: .1875rem; border-radius: 999px;
+  background: var(--ui-accent, var(--core-crimson, #E0314A)); translate: -50% 0;
+}
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter:is(.is-focused, :focus-visible) {
+  color: var(--core-ink, #f4f4f1); box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); outline: none;
+}
+:root:not(.core-aster-mode) .core-store-filter .filter-rail button.filter .filter-count { font-size: 1.1rem; }
+/* Room under the pills, so a focused first tile's ring never meets them. */
+:root:not(.core-aster-mode) .library-head > .core-store-filter { margin-bottom: 1.25rem; }

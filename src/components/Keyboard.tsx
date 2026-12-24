@@ -8,6 +8,7 @@ import { Layer, useInputDevice, type Action, type PadPhase, type Result } from "
 import type { Hint } from "./Hints";
 import { FirstVisitGuide, useFirstVisit, type GuideStep } from "./FirstVisitGuide";
 import "./keyboard.css";
+import { SpeakKeyFace, SpeakLine, useSpeakKey, withSpeakKey } from "../eternal/voice/SpeakKey"; // Core 3.2.0: the Speak key (M32Speak)
 
 // Tabler paths from our shortcut catalog, without loading the entire picker for typing.
 const SHIFT_OFF = ["M9 20v-8h-3.586a1 1 0 0 1 -.707 -1.707l6.586 -6.586a1 1 0 0 1 1.414 0l6.586 6.586a1 1 0 0 1 -.707 1.707h-3.586v8a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1"];
@@ -52,12 +53,12 @@ const MULTILINE_KEYS = [
   ACTION_KEYS[0], ACTION_KEYS[1], { ...ACTION_KEYS[2], width: 2 }, ACTION_KEYS[3],
   { id: "newline", label: "New line", width: 1 }, { ...ACTION_KEYS[4], label: "Done" },
 ] as const;
-type Special = (typeof MULTILINE_KEYS)[number]["id"];
+type Special = (typeof MULTILINE_KEYS)[number]["id"] | "speak";
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 type VariantKey = { row: number; col: number; keys: string[] };
 // LT is here for its release: held, it types capitals; let go, the keyboard is lowercase again.
 export const repeatKeyboardButton = (action: Action) => action === "a" || action === "x" || action === "lb" || action === "rb" || action === "lt";
-const actionColumns = (actions: typeof ACTION_KEYS | typeof MULTILINE_KEYS) => actions.flatMap((key, index) => Array<number>(key.width).fill(index));
+const actionColumns = (actions: readonly { width: number }[]) => actions.flatMap((key, index) => Array<number>(key.width).fill(index));
 const singleLineColumns = actionColumns(ACTION_KEYS);
 const multiLineColumns = actionColumns(MULTILINE_KEYS);
 const previousCharacter = (value: string, position: number) => Array.from(value.slice(0, position)).at(-1)?.length ?? 0;
@@ -107,8 +108,10 @@ export function useKeyboard({
   const locale = useStore((state) => state.settings?.language) || language();
   const keys = symbols ? SYMBOLS : keyboardRows(locale);
   const bottom = row === keys.length;
-  const actions = multiline ? MULTILINE_KEYS : ACTION_KEYS;
-  const columns = multiline ? multiLineColumns : singleLineColumns;
+  // Core 3.2.0 (M32Speak): the Speak key by Space, never on a password or sign-in field (src/eternal/voice/SpeakKey.tsx).
+  const speak = useSpeakKey({ field, value, onChange, maxLength, external: !!external });
+  const actions = withSpeakKey<{ id: string; label: string; width: number }>(multiline ? MULTILINE_KEYS : ACTION_KEYS, speak.shown);
+  const columns = speak.shown ? actionColumns(actions) : multiline ? multiLineColumns : singleLineColumns;
   const centerColumn = (index: number) => columns.indexOf(index) + Math.floor((actions[index].width - 1) / 2);
 
   useLayoutEffect(() => {
@@ -201,6 +204,7 @@ export function useKeyboard({
       case "back": edit("", true); return;
       case "newline": edit("\n"); return;
       case "done": onDone(); return;
+      case "speak": speak.start(); return; // Core 3.2.0
       default: edit(upper ? key.toUpperCase() : key);
     }
   };
@@ -250,6 +254,8 @@ export function useKeyboard({
         setRow(row + 1);
         return;
       case "a": {
+        // Core 3.2.0: while the Speak key listens, A stops it (whatever key is focused).
+        if (speak.live) { if (!repeat) speak.stop(); return "silent"; }
         if (repeat) {
           if (bottom && actions[columns[col]].id === "back") edit("", true);
           const key = pending.current;
@@ -344,17 +350,19 @@ export function useKeyboard({
           {actions.map(({ id, label, width }, index) => (
             <button type="button" key={id} data-action={id}
               style={{ gridColumn: `span ${width}` }}
-              className={"osk-key " + id + (active && !preview && bottom && columns[col] === index ? " is-focused" : "") + (pressed === id ? " is-pressed" : "")}
+              className={"osk-key " + id + (active && !preview && bottom && columns[col] === index ? " is-focused" : "") + (pressed === id ? " is-pressed" : "") + (id === "speak" && speak.live ? " is-live" : "")}
               aria-label={id === "shift" || id === "symbols" ? t(label) : undefined}
               aria-pressed={id === "shift" ? upper : id === "symbols" ? symbols : undefined}
               onClick={() => { setRow(keys.length); setCol(centerColumn(index)); press(id); }}>
               {id === "shift" ? <svg viewBox="0 0 24 24" fill={upper ? "currentColor" : "none"} stroke={upper ? "none" : "currentColor"}
                 strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 {(capsLock ? SHIFT_LOCK : shiftHeld ? SHIFT_ON : SHIFT_OFF).map(d => <path key={d} d={d} />)}
-              </svg> : id === "symbols" ? (symbols ? "ABC" : "#+=") : t(id === "done" && external ? "Done" : label)}
+              </svg> : id === "speak" ? <SpeakKeyFace live={speak.live} muted={speak.muted} />
+                : id === "symbols" ? (symbols ? "ABC" : "#+=") : t(id === "done" && external ? "Done" : label)}
             </button>
           ))}
         </div>
+        {speak.shown && <SpeakLine live={speak.live} note={speak.note} />}
       </div>
     );
   };

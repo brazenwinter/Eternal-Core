@@ -19,7 +19,7 @@ export type { VoiceEngine, VoicePhase, VoiceReason, VoiceState } from "./voiceSt
 
 export const useVoice = create<VoiceState>(() => ({
   listening: false, words: "", final: "", error: null,
-  phase: "idle", level: 0, mic: null, engine: null, reason: null, detail: null,
+  phase: "idle", level: 0, mic: null, engine: null, reason: null, detail: null, speaking: false,
 }));
 
 let unlisten: (() => void) | undefined;
@@ -53,17 +53,24 @@ async function listenOnce() {
   unlisten = await listen<VoiceEvent>("core-voice", ({ payload }) => apply(payload), { target: "main" });
 }
 
+/** What may start listening (only for Core's log). 3.2.0: "follow" (after a question of Jarvis's), "key" (the Speak key on
+ *  Core's keyboard), "reply" (a spoken Discord reply, the party slice). */
+export type ListenSource = "y" | "view" | "search" | "follow" | "key" | "reply";
+/** 3.2.0: how a request with no button ends (Rust's voice.rs `Auto`): "follow" gives him 4 s to start and ends once he
+ *  stops; "dictate" ends when he stops talking. Without it, the request lasts until `stopListening`. */
+export type ListenAuto = "follow" | "dictate";
+
 /** Starts listening; `done` gets the words once he lets go (`stopListening`). `source` is only for Core's log. */
-export async function startListening(done: (text: string) => void, source: "y" | "view" | "search" = "y") {
+export async function startListening(done: (text: string) => void, source: ListenSource = "y", auto?: ListenAuto) {
   if (!isTauri || useVoice.getState().listening) return;
   onDone = done;
-  useVoice.setState({ listening: true, words: "", final: "", error: null, phase: "preparing", level: 0, reason: null, detail: null });
+  useVoice.setState({ listening: true, words: "", final: "", error: null, phase: "preparing", level: 0, reason: null, detail: null, speaking: false });
   // Core's own music waits while he speaks (other apps are lowered by Rust); nothing to do if something takes it over.
   releaseHold();
   hold = claimGameThemePreview(() => { hold = null; });
   await listenOnce();
   try {
-    await core("voice_start", { source });
+    await core("voice_start", auto ? { source, auto } : { source });
   } catch (error) {
     const message = String(error).replace(/^Error:\s*/, "");
     // The "done" event (with its reason) normally arrives first; this also covers a start that never reached Rust.
@@ -84,7 +91,7 @@ export function cancelListening() {
   onDone = undefined;
   if (useVoice.getState().listening) void core("voice_cancel").catch(quiet("voice", "listening wasn't cancelled"));
   releaseHold();
-  useVoice.setState({ listening: false, words: "", final: "", phase: "idle", level: 0 });
+  useVoice.setState({ listening: false, words: "", final: "", phase: "idle", level: 0, speaking: false });
 }
 
 /** Core's own ears: the model's state (Rust's voice_model_state). */
@@ -102,3 +109,5 @@ export const downloadVoiceModel = () => core<void>("voice_model_download");
 export const cancelVoiceModel = () => core<void>("voice_model_cancel");
 /** Jarvis is answering aloud: other apps stay low meanwhile (Rust's duck.rs, reason "speaking"). */
 export const duckForSpeaking = (on: boolean) => core<void>("voice_duck", { on }).catch(quiet("voice", "other apps' sound didn't change for Jarvis"));
+/** 3.2.0: the TV stays low from Jarvis's question until the follow-up ends (no bob between his voice and the mic). */
+export const duckForFollow = (on: boolean) => core<void>("voice_duck", { on, reason: "follow" }).catch(quiet("voice", "other apps' sound didn't change for the follow-up"));

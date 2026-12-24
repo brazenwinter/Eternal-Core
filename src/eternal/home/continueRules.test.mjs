@@ -43,7 +43,7 @@ test("Continue watching is 2.4.0's again (3.0.0)", () => {
   const home = read("../../views/Home.tsx");
   assert.match(home, /return corePicksDown\(\) \|\| coreContinueDown\(\) \|\| "edge";/);
   const css = read("./continue.css");
-  assert.match(css, /\.core-cw-peek \{ position: fixed;[^}]*right: 4\.5rem; bottom: (?:1\.4rem|calc\(1\.4rem \+ var\(--core-np-strip-room, 0rem\)\));/);
+  assert.match(css, /\.core-cw-peek \{ position: fixed;[^}]*right: 4\.5rem; bottom: 1\.4rem;/); // 3.2.0 (P1): no room kept for music
   assert.match(css, /@keyframes core-cw-rise/);
   assert.match(css, /@keyframes core-cw-sink/);
   assert.doesNotMatch(css, /core-home-cw|--home-shelf-bottom/, "2.5.0's always-on layout stays gone");

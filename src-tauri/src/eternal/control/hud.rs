@@ -47,6 +47,24 @@ pub struct JarvisView {
     pub note: Option<String>,
     /// home when home answers.
     pub from: Option<String>,
+    /// 3.2.0 (M32Natural): the follow-up's ring: when the mic opened (epoch ms; 0 while it opens), None without one.
+    pub ring_at: Option<u64>,
+    /// 3.2.0: he answered (the ring bursts).
+    pub burst: bool,
+    /// Core 3.2.0 (M32Party, M32Reply): the party line under him, the card as friends hear him again, or a spoken reply waiting
+    /// for Home then A (src/eternal/party/hudView.ts). Only drawn, never acted on, here.
+    pub extra: Option<serde_json::Value>,
+}
+
+/// Core 3.2.0: the window's size for what it carries (board pixels at 1080p): the panel, the panel with the party line under it,
+/// a spoken reply, or the "Friends can hear you" card.
+pub fn jarvis_size(view: &JarvisView) -> (f64, f64) {
+    match view.extra.as_ref().and_then(|extra| extra.get("kind")).and_then(|kind| kind.as_str()) {
+        Some("party") => (932.0, 264.0),
+        Some("reply") => (812.0, 214.0),
+        Some("back") => (592.0, 144.0),
+        _ => (600.0, 168.0),
+    }
 }
 
 /// One loop's wishes from every player (mod.rs gathers them).
@@ -130,7 +148,7 @@ pub fn control_hud_jarvis(app: AppHandle, view: JarvisView) {
         crate::log::info(&format!("[core:jarvis] over the game: {}{}", if view.phase.is_empty() { "idle" } else { &view.phase }, if hidden && view.phase != "idle" { " (Core in front, not shown)" } else { "" }));
     }
     set_last(JARVIS, value.clone());
-    if hidden { platform::hide(&app, JARVIS); } else { platform::show(&app, JARVIS, Spot::TopLeft, (600.0, 168.0), value); }
+    if hidden { platform::hide(&app, JARVIS); } else { platform::show(&app, JARVIS, Spot::TopLeft, jarvis_size(&view), value); }
 }
 
 #[cfg(windows)]
@@ -236,5 +254,22 @@ mod tests {
         assert_eq!(frame.radial.as_ref().map(|radial| radial.under), Some(Some(0)));
         assert_eq!(frame.note.as_deref(), Some("Driving"));
         assert_eq!(tick_strength(2), (26_000, 26_000));
+    }
+
+    #[test]
+    fn the_jarvis_window_grows_for_the_party_line_and_a_spoken_reply() {
+        let mut view = JarvisView { phase: "listening".into(), ..Default::default() };
+        assert_eq!(jarvis_size(&view), (600.0, 168.0));
+        view.extra = Some(serde_json::json!({ "kind": "party" }));
+        assert_eq!(jarvis_size(&view), (932.0, 264.0));
+        view.extra = Some(serde_json::json!({ "kind": "reply" }));
+        assert_eq!(jarvis_size(&view), (812.0, 214.0));
+        view.extra = Some(serde_json::json!({ "kind": "back" }));
+        assert_eq!(jarvis_size(&view), (592.0, 144.0));
+        // What the page sends deserialises with the extra kept, and without it as before.
+        let parsed: JarvisView = serde_json::from_str(r#"{"phase":"reply","words":"","answer":"","note":null,"from":null,"extra":{"kind":"reply","to":"R"}}"#).unwrap();
+        assert_eq!(jarvis_size(&parsed), (812.0, 214.0));
+        let old: JarvisView = serde_json::from_str(r#"{"phase":"answer","words":"","answer":"Hi"}"#).unwrap();
+        assert!(old.extra.is_none());
     }
 }

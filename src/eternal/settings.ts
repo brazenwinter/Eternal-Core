@@ -116,7 +116,10 @@ export interface EternalSettings {
   /** Home Assistant: its address (the token lives in Credential Manager), what Core shares, what it may ask. */
   haUrl?: string;
   haShare?: Record<"playing" | "music" | "streaming" | "awake" | "controllers", boolean>;
-  haAllow?: Record<"movie" | "sleep" | "launch" | "micMute" | "volume" | "desktop", boolean>;
+  /** 3.2.0 (board M32Anywhere): media, volume and search joined; a key missing from an older save reads as on, as drawn.
+   *  Eternal fork: micMute (the microphone, not the output) and desktop (show_desktop / restore_core). */
+  haAllow?: Record<"movie" | "sleep" | "launch" | "micMute" | "desktop", boolean>
+    & Partial<Record<"media" | "volume" | "search", boolean>>;
   /** Core 2.0.0: entities the player controls from the Control Center's Entities widget (domain.object_id). */
   haEntities?: { entity: string; label: string }[];
   /** Core 1.4.0, capture: the capture button on (press: screenshot, hold: clip), and where captures go ("" =
@@ -261,6 +264,33 @@ export interface EternalSettings {
   /** Core 3.1.0 (M31Guitar): his guitar's whammy and tilt, for Guitar Hero II only (`gh2`) or every guitar game (`all`), and
    *  which of the two the page edits (`scope`). Read by Rust (eternal/guitar.rs) when Guitar Hero II starts. */
   guitar?: import("./control/guitar/guitarModel").GuitarSettings;
+  /** Core 3.2.0 (M32Mics): his order of mics ("dji", "dualsense", "id:<Windows id>"); empty: the clip-on, then the DualSense,
+   *  then the usual mic (src-tauri/src/eternal/mic_order.rs). */
+  micOrder?: string[];
+  /** Core 3.2.0 (M32Mics): "Always use this one": the Windows id of the mic he picked, which wins over the order. */
+  micPick?: string | null;
+  /** Core 3.2.0 (M32Party): turn friends down in a Discord call while he talks to Jarvis and while Jarvis answers (the
+   *  Discord card's switch in Control Center). On by default. */
+  partyTurnDown?: boolean;
+  /** Core 3.2.0 (M32Party): each friend's own volume as he last set it in Core (Discord user id → 0 to 200), put back once
+   *  per call when Discord's own copy differs (party/party.ts). */
+  partyVolumes?: Record<string, number>;
+  /** Core 3.2.0 (board M32Lights): Settings › Home Assistant › Lights that follow the game. A scene (or lights at one level) for
+   *  games and one for films, only after sunset unless `afterSunset` is off, the room back as it was at the end, one line on
+   *  the TV, and a game's own scene from its Options (game id → choice; null: no change for that game). lights/lightsRules.ts. */
+  homeLights?: import("./lights/lightsRules").LightsSettings;
+  /** Core 3.2.0 (3.1.0 tour P4, board Tour31Steam; his default "overlay fully off"): Settings › Library › Steam › Steam's
+   *  overlay. Off: Core keeps Steam's in-game overlay off while Gaming Mode is on (steam_quiet.rs). On: Steam's own value. */
+  steamOverlay?: boolean;
+  /** Core 3.2.0 (P3, P4): his yes once to quiet restarts: Core may restart Steam in the background, only with nothing running,
+   *  to give it Core's settings (set by his first press of "Restart Steam quietly"). */
+  steamQuietRestart?: boolean;
+  /** Core 3.2.0 (board M32Jarvis): Jarvis's Today cards he answered "Not this one" to (keys from jarvis/todayRules.ts), so he
+   *  never brings them up again. Newest last, at most 300. */
+  jarvisNotThis?: string[];
+  /** Core 3.2.0 (V1, Ways to watch X › Use this service first): the debrid service ("Real-Debrid" …) whose ways lead the list
+   *  and give the Best match; empty: every service the same. A name only. */
+  streamServiceFirst?: string;
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -333,7 +363,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   backupLastNight: "",
   haUrl: "",
   haShare: { playing: true, music: true, streaming: true, awake: true, controllers: true },
-  haAllow: { movie: true, sleep: true, launch: true, micMute: false, volume: false, desktop: false },
+  haAllow: { movie: true, sleep: true, launch: true, media: true, volume: true, search: true, micMute: false, desktop: false },
   haEntities: [],
   captureButton: true,
   captureFolder: "",
@@ -389,6 +419,15 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   saveSync: false,
   picture: {},
   guitar: {},
+  micOrder: [],
+  micPick: null,
+  partyTurnDown: true,
+  partyVolumes: {},
+  homeLights: {},
+  steamOverlay: false,
+  steamQuietRestart: false,
+  jarvisNotThis: [],
+  streamServiceFirst: "",
 };
 
 export function eternalSettings(): Required<EternalSettings> {

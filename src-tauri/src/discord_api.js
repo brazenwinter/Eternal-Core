@@ -443,6 +443,19 @@
       ?? call(engine, "getSettings")?.[key] ?? call(engine, "getState")?.settingsByContext?.default?.[key];
     if (Number.isFinite(value) && value >= 0 && value <= 100) return Math.round(value);
   }
+  // Core 3.2.0 (M32Party): each friend's own volume, the client's own per-user level (what Discord's "User Volume" sets),
+  // and the name of the microphone the call uses. Only what the client already holds; nothing is written here.
+  function localVolume(engine, id) {
+    const value = call(engine, "getLocalVolume", id, "default") ?? call(engine, "getLocalVolume", id);
+    if (Number.isFinite(value) && value >= 0 && value <= 200) return Math.round(value);
+  }
+  function inputDeviceName(engine) {
+    const id = call(engine, "getInputDeviceId");
+    const devices = call(engine, "getInputDevices");
+    const device = devices && typeof devices === "object" ? devices[id] ?? Object.values(devices).find(entry => entry?.id === id) : undefined;
+    const name = typeof device?.name === "string" ? device.name.trim().slice(0, 100) : "";
+    return name || undefined;
+  }
   function voiceRecipientNames(recipients, selfId) {
     return (recipients ?? []).map(recipient => typeof recipient === "string" ? userById(recipient) : recipient)
       .filter(user => user?.id && user.id !== selfId).map(user => nameOf(user, null)).filter(Boolean).join(", ");
@@ -470,9 +483,15 @@
       connecting, connectedSince: connected ? call(window.__asterDiscordCalls, "connectedSince", channelId, rtc) : undefined,
       inputVolume: audioLevel(engine, actions, true), outputVolume: audioLevel(engine, actions, false),
       muted: selfAudio(engine, "isSelfMute", "mute"), deafened: selfAudio(engine, "isSelfDeaf", "deaf"),
-      users: channelId ? voiceUsers(guild, channelId, answered?.states) : [],
+      users: channelId ? withVolumes(voiceUsers(guild, channelId, answered?.states), engine, self?.id) : [],
+      userVolumes: typeof audioActions()?.setLocalVolume === "function" && !!engine || undefined,
+      inputDevice: connected ? inputDeviceName(engine) : undefined,
       // The player's own account, from the client's user record: the page's panel does not always draw a picture Aster can read.
       self: self?.id ? { id: String(self.id), avatar: avatarOf(self, 128) } : undefined };
+  }
+  function withVolumes(users, engine, selfId) {
+    if (typeof audioActions()?.setLocalVolume !== "function" || !engine) return users;
+    return users.map(user => user.id === selfId ? user : { ...user, volume: localVolume(engine, user.id) });
   }
   // In a browser the client turns its audio on only at the first call (or the first press of the microphone
   // key), and until then it answers «muted» whatever the player chose. The choice itself is in the settings
@@ -825,6 +844,53 @@
             if (confirmed(current)) return current;
           }
         } catch { /* Never fall through to a second click on a late acknowledgement. */ }
+        throw fail("failed");
+      }
+      // Core 3.2.0 (M32Party): set, never toggle. "on" mutes him while he talks to Jarvis, "off" gives the mic back; a state
+      // already as asked is left alone, and a deafened player is never touched (unmuting would need undeafening).
+      case "voice-self-mute": {
+        const actions = audioActions();
+        const engine = store("MediaEngineStore");
+        const bound = call(window.__asterDiscordCalls, "answeredVoice")?.engine;
+        const want = value === "on";
+        const before = voiceState();
+        if (!actions || !engine || (bound && bound !== engine) || !before.channelId || before.connecting || typeof before.muted !== "boolean") throw fail("unavailable");
+        if (before.deafened || before.muted === want) return before;
+        const same = state => state.channelId === before.channelId && state.self?.id === before.self?.id;
+        try {
+          if (call(engine, "isEnabled") === false) {
+            await call(engine, "getMediaEngine")?.interact?.();
+            for (let i = 0; i < 8 && call(engine, "isEnabled") === false; i++) await sleep(60);
+            const awake = voiceState();
+            if (!same(awake)) throw fail("failed");
+            if (awake.muted === want || awake.deafened) return awake;
+          }
+          await actions.toggleSelfMute();
+          for (let i = 0; i < 14; i++) {
+            await sleep(75);
+            const current = voiceState();
+            if (!same(current)) break;
+            if (current.muted === want) return current;
+          }
+        } catch { /* One press only, never a second toggle on a late answer. */ }
+        throw fail("failed");
+      }
+      // Core 3.2.0 (M32Party): one friend's own volume (0 to 200, Discord's scale), only for someone in this call.
+      case "voice-user-volume": {
+        const actions = audioActions();
+        const engine = store("MediaEngineStore");
+        const before = voiceState();
+        const level = Number(value);
+        if (typeof actions?.setLocalVolume !== "function" || !engine || before.channelId !== channel || before.connecting
+          || message === before.self?.id || !before.users.some(user => user.id === message)) throw fail("unavailable");
+        if (localVolume(engine, message) === level) return { id: message, volume: level };
+        try {
+          await actions.setLocalVolume(message, level, "default");
+          for (let i = 0; i < 8; i++) {
+            if (i) await sleep(60);
+            if (localVolume(engine, message) === level) return { id: message, volume: level };
+          }
+        } catch { /* One attempt only. */ }
         throw fail("failed");
       }
       default: throw fail("invalid");

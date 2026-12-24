@@ -6,8 +6,9 @@
 // CheapShark (Core 2.3.0: IsThereAnyDeal's sign-ups are paused until 2027, so Core no longer asks for its key; a key
 // already stored still works and then comes first). Nothing else on the sheet: no sources, no fine print.
 // Each way opens the seller's own page, where Vonn pays (src-tauri/src/eternal/buy.rs). After a shop's window
-// closes, Core offers "Activate key ····-XXXX?" from the clipboard and opens Steam's own page with the key filled
-// in. Mounted once by CoreViews.
+// closes, Core offers "Activate this key?" from the clipboard and opens Steam's own page with the key filled
+// in. Mounted once by CoreViews. Core 3.2.0 (B2, board Tour31Shop): the key goes into Steam's field by script (never the page's
+// address), only its last four characters show here, and a refused key gets a plain reason on Steam's page (store_window.rs).
 // Core 2.5.0 (the 2.4.0 tour, board T24StoreGame): Steam's row opens Steam's page in Core's own store window (never Big
 // Picture) and says what really happens: "Pay on Steam's page. Core adds it and starts the download." A free game reads
 // Get and opens the same window at Steam's Add to library. The "Also on" line is gone (the page's stat row has the
@@ -27,7 +28,8 @@ import {
   activateOnSteam, buyAtShop, buyOnSteam, capsuleArt, currencySign, isFree, officialOffers, priceAmount, shownName, sourcesLine, useBuy, useStorePrices,
   wasOf, watchBuyReturns, type Offer,
 } from "./data";
-import { STEAM_GET_LINE, STEAM_SHEET_LINE } from "./storeRules";
+import { KEY_STEP, STEAM_GET_LINE, STEAM_SHEET_LINE, maskKey } from "./storeRules";
+import { watchSteamQuiet } from "../devices/steamQuiet"; // Core 3.2.0: Steam's quiet-restart and shop-check notices
 import { watchFreeGameReminders } from "./Exclusives";
 import "./storefront.css";
 
@@ -42,7 +44,7 @@ function FocusLine() {
 const OUT = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>;
 
 export function CoreBuy({ active }: { active: boolean }) {
-  useEffect(() => { watchBuyReturns(); watchFreeGameReminders(); }, []);
+  useEffect(() => { watchBuyReturns(); watchFreeGameReminders(); watchSteamQuiet(); }, []);
   const game = useBuy((s) => s.game);
   const activate = useBuy((s) => s.activate);
   if (game) return <BuySheet key={game.id} active={active} />;
@@ -233,7 +235,8 @@ function ActivatePrompt({ active }: { active: boolean }) {
     }).catch(() => {});
     return () => { live = false; };
   }, []);
-  const masked = key ? `····-${key.replace(/-/g, "").slice(-4)}` : null;
+  // Core 3.2.0 (B2, board Tour31Shop): every group dotted out but the last four characters.
+  const masked = key ? maskKey(key) : null;
   // Core 2.5.0: a key typed with Core's keyboard, for one that was never copied. Held only while the prompt is up.
   const [typing, setTyping] = useState(false);
   const close = () => { setKey(null); useBuy.setState({ activate: null }); };
@@ -249,7 +252,7 @@ function ActivatePrompt({ active }: { active: boolean }) {
   };
   // The buttons, left to right: Activate (or Open Activate a product), Type the key, Not now.
   const buttons = [
-    { id: "activate", label: masked ? t("Activate") : t("Open Activate a product"), run: () => activate() },
+    { id: "activate", label: masked ? t(KEY_STEP.go) : t("Open Activate a product"), run: () => activate() },
     { id: "type", label: t("Type the key"), run: () => setTyping(true) },
     { id: "close", label: t("Not now"), run: close },
   ];
@@ -269,17 +272,17 @@ function ActivatePrompt({ active }: { active: boolean }) {
     <div className="core-buy is-small" role="dialog" aria-modal="true" aria-label={t("Activate a product")}>
       <div className="core-buy-head">
         <div className="core-store-muted">{game.name}</div>
-        <h2>{masked ? t("Activate key {key}?", { key: masked }) : t("Got a key? Steam can take it from here.")}</h2>
+        <h2>{masked ? t(KEY_STEP.title) : t(KEY_STEP.noKeyTitle)}</h2>
       </div>
-      <p className="core-buy-sub">{masked
-        ? t("Steam's Activate a product opens with the key filled in. Tick Steam's agreement and press Continue; the game joins your library.")
-        : t("Type the key here, or open Steam's Activate a product and enter it there.")}</p>
+      {masked && <div className="core-buy-key" aria-label={t("Key ending {last}", { last: masked.slice(-4) })}>{masked}</div>}
+      <p className="core-buy-sub">{masked ? t(KEY_STEP.line) : t(KEY_STEP.noKeyLine)}</p>
       <div className="core-buy-buttons">
         {buttons.map((button, n) => <button key={button.id} type="button" className={`core-buy-button${n === focus ? " is-focused" : ""}`}
           onClick={() => (n === focus ? button.run() : setAt(n))}>
           {button.label}{n === focus && <FocusLine />}
         </button>)}
       </div>
+      {masked && <p className="core-buy-quiet core-buy-key-note">{t(KEY_STEP.found)}</p>}
     </div>
     {typing && <TextPrompt title={t("Steam key")} hint={t("Five groups of letters and numbers, like AAAAA-BBBBB-CCCCC")} initial=""
       maxLength={40} inputPriority={Layer.modal + 5} onDone={typed} />}

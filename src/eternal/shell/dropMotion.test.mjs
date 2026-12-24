@@ -13,39 +13,51 @@ const rule = (selector) => {
   return css.slice(at, css.indexOf("}", at));
 };
 
-test("M4: the box clips nothing; its fill and its edge are layers of their own", () => {
+test("P5 (Tour31Activities): the box can be seen from its first frame; the box itself clips nothing", () => {
   const box = rule(".core-activity-drop");
   assert.match(box, /background: none; box-shadow: none; overflow: visible;/);
-  assert.doesNotMatch(css, /\.core-activity-drop\.is-(opening|closing) \{ animation: core-drop-(unroll|rollup)/, "no clip on the whole box");
-  assert.doesNotMatch(css.slice(css.indexOf("@keyframes core-drop-unroll")), /clip-path/, "a soft edge, not a hard clip");
-  assert.match(css, /\.core-activity-drop::before \{ background: var\(--core-drop-bg\);/);
-  assert.match(css, /\.core-activity-drop::after \{ box-shadow: var\(--core-drop-edge\); \}/);
+  assert.match(box, /--core-drop-bg: #181B1F;/, "2.5.0's gunmetal glass, opaque, not black on black");
+  assert.match(css, /\.core-drop-plate \{[^}]*background: var\(--core-drop-bg\);/);
+  assert.match(css, /\.core-drop-roll \{[^}]*box-shadow: inset 0 -1\.5px 0 var\(--core-drop-line\)[^}]*var\(--core-drop-shadow\);/,
+    "the outline and the shadow ride the moving edge");
+  assert.doesNotMatch(css, /mask-image:|@property --core-unroll/, "no mask animation any more");
+  assert.doesNotMatch(css, /clip-path/);
   const frame = read("../look/frame.css");
-  assert.match(frame, /\.core-activity-drop \{ --core-drop-bg: rgb\(0 0 0 \/ \.9\); --core-drop-edge: [^}]*var\(--core-frame-outline\); \}/);
-  assert.doesNotMatch(frame, /\.core-activity-drop \{ background:/);
+  assert.doesNotMatch(frame, /\.core-activity-drop/, "frame.css no longer turns the drop or its cards black");
 });
 
-test("M4: the fill and the list unroll with a soft edge; the edge fades in whole after 60%; rows arrive 30 ms apart", () => {
-  assert.match(css, /@property --core-unroll \{ syntax: "<length-percentage>"; inherits: false; initial-value: 200%; \}/);
-  assert.match(css, /mask-image: linear-gradient\(to bottom, #000 calc\(var\(--core-unroll\) - 1\.5rem\), transparent var\(--core-unroll\)\);/);
-  assert.match(css, /\.core-activity-drop\.is-opening::before,\n\.core-activity-drop\.is-opening > \.core-drop-body \{ animation: core-drop-unroll var\(--core-dur-3\) var\(--core-ease-out\) backwards; \}/);
-  assert.match(css, /\.core-activity-drop\.is-opening::after \{ animation: core-fade-in var\(--core-dur-2\) var\(--core-ease-out\) calc\(var\(--core-dur-3\) \* \.6\) backwards; \}/);
-  assert.match(css, /animation: core-rise-in var\(--core-dur-3\) var\(--core-ease-out\) 100ms backwards;/);
-  for (let n = 2; n <= 5; n++) assert.match(css, new RegExp(`:nth-child\\(${n}\\) \\{ animation-delay: calc\\(100ms \\+ var\\(--core-stagger\\)${n > 2 ? ` \\* ${n - 1}` : ""}\\); \\}`));
-  assert.match(css, /:nth-child\(n\+6\) \{ animation-delay: calc\(100ms \+ var\(--core-stagger\) \* 5\); \}/, "150 ms at most");
-  assert.match(css, /\.core-activity-drop\.is-opening \.core-activity-row::after \{ animation: core-fade-in [^}]*calc\(var\(--core-dur-3\) \* \.6 \+ 100ms\) backwards; \}/,
-    "row outlines come in late");
-  assert.match(css, /prefers-reduced-motion: reduce\) \{\n  \.core-activity-drop:is\(\.is-opening, \.is-closing\) \*/, "Reduce Motion: it appears and goes");
+test("P5: transform and opacity only; the surface slides down while its content slides up; rows 30 ms apart from the press", () => {
+  const moves = css.slice(css.indexOf("@keyframes core-drop-down "), css.indexOf("@keyframes core-drop-close"));
+  for (const frames of moves.match(/@keyframes [^{]+\{[^@]*?\} \}/g) ?? []) assert.doesNotMatch(frames, /height|width|top:|clip|mask/, frames);
+  assert.match(css, /@keyframes core-drop-down \{ from \{ transform: translate3d\(0, -100%, 0\); \} \}/);
+  assert.match(css, /@keyframes core-drop-down-in \{ from \{ transform: translate3d\(0, 100%, 0\); \} \}/);
+  assert.match(css, /\.core-activity-drop\.is-opening \.core-drop-roll \{ animation: core-drop-down var\(--core-drop-open\) var\(--core-drop-ease-open\) backwards; \}/);
+  assert.match(css, /\.core-activity-drop\.is-opening \.core-drop-unroll \{ animation: core-drop-down-in var\(--core-drop-open\) var\(--core-drop-ease-open\) backwards; \}/);
+  assert.match(css, /--core-drop-open: 300ms;/);
+  assert.match(css, /--core-drop-close: 220ms;/);
+  assert.match(css, /\.core-activity-drop\.is-opening \.core-drop-plate \{ animation: core-drop-plate-in 40ms linear backwards; \}/);
+  assert.match(css, /\.core-activity-drop\.is-opening \.core-activity-list > \.activity-row-frame \{ animation: core-drop-row-in 180ms /);
+  for (let n = 2; n <= 5; n++) assert.match(css, new RegExp(`:nth-child\\(${n}\\) \\{ animation-delay: ${n > 2 ? `calc\\(var\\(--core-stagger\\) \\* ${n - 1}\\)` : "var\\(--core-stagger\\)"}; \\}`));
+  assert.match(css, /\.core-activity-drop:is\(\.is-opening, \.is-closing\) :is\(\.core-drop-window, \.core-drop-roll\) \{ overflow: hidden; \}/,
+    "it clips only while it moves, so focus rings are never cut");
+  assert.match(css, /prefers-reduced-motion: reduce\) \{\n  \.core-activity-drop:is\(\.is-opening, \.is-closing\) \* \{ animation: none; \}/, "Reduce Motion: it appears and goes");
+  const drop = read("./CoreActivities.tsx");
+  assert.match(drop, /<div className="core-drop-plate" aria-hidden="true" \/>\n      <DropClockHead part="clock" \/>\n      <div className="core-drop-window"><div className="core-drop-roll"><div className="core-drop-unroll">\n      <DropClockHead part="lines" \/>/);
 });
 
-test("M4: closing fades rows and edge first, then rolls up to the clock; the box's own fade ends it", () => {
-  assert.match(css, /\.core-activity-drop\.is-closing::before \{ animation: core-drop-rollup calc\(var\(--core-dur-3\) \* \.75\) var\(--core-ease-in\) var\(--core-dur-1\) both; \}/);
-  assert.match(css, /animation: core-drop-close calc\(var\(--core-dur-1\) \+ var\(--core-dur-3\) \* \.75\) linear forwards;/);
+test("P5: closing fades the rows as the surface slides back up under the plate; the box's own fade ends it", () => {
+  assert.match(css, /\.core-activity-drop\.is-closing \.core-drop-roll \{ animation: core-drop-up var\(--core-drop-close\) var\(--core-ease-in\) forwards; \}/);
+  assert.match(css, /\.core-activity-drop\.is-closing \{ pointer-events: none; animation: core-drop-close 250ms linear forwards; \}/);
   const drop = read("./CoreActivities.tsx");
   assert.match(drop, /event\.animationName === "core-drop-close"/, "a layer's or a row's animation doesn't end the close");
-  assert.match(drop, /const CLOCK_BACK_MS = 280;/);
+  assert.match(drop, /const CLOCK_BACK_MS = 180;/);
   assert.match(drop, /entering \? " is-opening" : ""/, ".is-opening only while the entrance runs");
   assert.doesNotMatch(drop, /<motion\.div className="core-drop-body"/, "the rows stagger instead of the body moving as one");
+});
+
+test("P5: 2.4.0's cards stay: raised gunmetal rows, the focused one lighter", () => {
+  assert.match(css, /\.core-activity-drop \.core-activity-row \{ min-height: 5\.25rem;[^}]*background: rgb\(35 40 46 \/ \.92\); \}/);
+  assert.match(css, /\.core-activity-drop \.core-activity-row:not\(\.is-new\):is\(\.is-focused, :focus-visible\) \{ background: #2d333a; \}/);
 });
 
 test("M5: the drop is in the [motion] probe, opening and closing", () => {
@@ -62,6 +74,29 @@ test("R3 with the drop open logs a close (3.0.0 logged it as another open, lifte
   const close = shell.indexOf('if (action === "r3" && !held && activitiesDropOpen())');
   assert.ok(close > 0);
   assert.ok(close < shell.indexOf("coreLiftNext(base)"), "it closes before anything is lifted");
-  assert.match(shell.slice(close, close + 200), /log\(`R3 → Activities closed\$\{done \? "" : ": not now"\}`\);\n    return;/);
+  assert.match(shell.slice(close, close + 400), /log\(`R3 → Activities closed\$\{done \? "" : ": not now"\}`\);\n    return;/);
   assert.match(shell, /document\.querySelector\("\.core-activity-drop:not\(\.is-closing\)"\)/);
+});
+
+test("3.2.0 (tour P5): R3 opens on the press; from Search one press opens and the next closes", () => {
+  const shell = read("../controls/shellButtons.ts");
+  assert.match(shell, /const early = action === "r3" && !activitiesDropOpen\(\);\n  if \(early\) void act\(action, false, from\);/,
+    "the drop opens as R3 goes down");
+  assert.match(shell, /tap: \(\) => \{ if \(!early\) void act\(action, false, from\); \}/, "the release doesn't open it a second time");
+  assert.match(shell, /hold: \(\) => \{ void act\(action, true, early \? whereFrom\(\) : from\); \}/, "a hold still opens all activities");
+  const search = shell.indexOf('useStore.getState().overlay === "search"');
+  assert.ok(search > 0 && search < shell.indexOf("coreLiftNext(base)"), "Search steps aside before the drop opens");
+  assert.match(shell, /activitiesIntent: "open"/);
+  assert.match(shell, /activitiesIntent: "close"/);
+  const drop = read("./CoreActivities.tsx");
+  assert.match(drop, /if \(intent === "open"\) \{ if \(!shown\)/, "an open never closes what is out");
+  assert.match(drop, /if \(intent === "close"\) \{ if \(opened\) close\(\); return; \}/);
+});
+
+test("P5, final check against the approved board: row text sizes, the gap after the art, the time at the top right", () => {
+  const final = css.slice(css.indexOf("/* 3.2.0 (final check against the approved board Tour31Activities"));
+  assert.match(final, /\.core-activity-drop \.activity-title \{ font-size: 1\.1875rem; \}/, "19 px titles");
+  assert.match(final, /\.core-activity-drop :is\(\.activity-row-detail, \.activity-speed\) \{ font-size: \.9375rem; \}/, "15 px second line");
+  assert.match(final, /\.core-activity-drop \.core-activity-row \{ gap: 1rem; \}/, "16 px after the 56 px art");
+  assert.match(final, /\.core-activity-drop \.core-activity-row > \.core-activity-when \{ align-self: flex-start;/);
 });

@@ -57,6 +57,9 @@ impl Take {
     pub fn peak(&self) -> f32 { self.peak }
     pub fn full(&self) -> bool { self.secs() >= CAP_SECS }
 
+    /// 3.2.0 (dictation): a copy of what's held so far, to work out the words at a pause. The caller wipes it once used.
+    pub fn snapshot(&self) -> Vec<f32> { self.samples.iter().copied().collect() }
+
     /// The samples, in order. The take is empty afterwards.
     pub fn into_samples(mut self) -> Vec<f32> { self.samples.drain(..).collect() }
 
@@ -216,10 +219,21 @@ pub mod platform {
     }
 
     /// Opens the default recording device (Windows' console default, the one mic.rs switches) and starts it.
-    pub fn open() -> Result<Mic, Failure> {
+    pub fn open() -> Result<Mic, Failure> { open_on(None) }
+
+    /// Core 3.2.0: opens a given recording device by its Windows id (the Microphones page's level, the silence check on a
+    /// clip-on's receiver), or the default with None.
+    pub fn open_on(id: Option<&str>) -> Result<Mic, Failure> {
         unsafe {
             let list: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(fail)?;
-            let device = list.GetDefaultAudioEndpoint(eCapture, eConsole).map_err(fail)?;
+            let device = match id {
+                Some(id) if !id.is_empty() && id.len() <= 1024 && !id.contains('\0') => {
+                    let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+                    list.GetDevice(windows::core::PCWSTR(wide.as_ptr())).map_err(fail)?
+                }
+                Some(_) => return Err(Failure { reason: OpenFailure::NoMic, code: 0x8007_0490 }),
+                None => list.GetDefaultAudioEndpoint(eCapture, eConsole).map_err(fail)?,
+            };
             let name = friendly_name(&device);
             // First choice: 16 kHz mono floats, converted by Windows (its own resampler is better than a box filter).
             let wanted = WAVEFORMATEX {
@@ -318,6 +332,7 @@ pub mod platform {
     pub struct Failure { pub reason: OpenFailure, pub code: u32 }
     pub struct Mic { pub name: Option<String> }
     pub fn open() -> Result<Mic, Failure> { Err(Failure { reason: OpenFailure::NoMic, code: 0 }) }
+    pub fn open_on(_: Option<&str>) -> Result<Mic, Failure> { Err(Failure { reason: OpenFailure::NoMic, code: 0 }) }
     impl Mic {
         pub fn read(&mut self, _: &mut Vec<f32>) -> Result<(), u32> { Err(0) }
         pub fn converted_by_windows(&self) -> bool { true }

@@ -41,3 +41,44 @@ test("the setting is on by default, beside Warp", () => {
   assert.match(source("../settings.ts"), /warpFadeMusic: true,/);
   assert.match(source("./settingsRows.ts"), /Fade music while a game launches/);
 });
+
+// Core 3.2.0 (tour P2): the fade runs from the game's first frame, not from Warp's start.
+import { launchEnded, launchHandedOff, launchMusicAction, WARP_FADE_SAFETY_MS } from "./warpMusicRules.ts";
+
+test("the music plays on through Warp and fades only once the game has drawn", () => {
+  assert.equal(launchMusicAction({ mode: "fade", handedOff: false, ended: false, elapsed: 0 }), "wait");
+  assert.equal(launchMusicAction({ mode: "fade", handedOff: false, ended: false, elapsed: 9_000 }), "wait");
+  assert.equal(launchMusicAction({ mode: "fade", handedOff: true, ended: false, elapsed: 10_208 }), "fade");
+  assert.equal(launchMusicAction({ mode: "keep", handedOff: true, ended: false, elapsed: 10_208 }), "back");
+  assert.equal(WARP_FADE_MS, 3000);
+});
+
+test("thirty seconds without a first frame fades it anyway; a launch that ends without the game gives it back", () => {
+  assert.equal(WARP_FADE_SAFETY_MS, 30_000);
+  assert.equal(launchMusicAction({ mode: "fade", handedOff: false, ended: false, elapsed: WARP_FADE_SAFETY_MS }), "fade");
+  assert.equal(launchMusicAction({ mode: "fade", handedOff: false, ended: true, elapsed: 4_000 }), "back");
+  assert.equal(launchMusicAction({ mode: "keep", handedOff: false, ended: false, elapsed: WARP_FADE_SAFETY_MS + 1 }), "back");
+});
+
+test("the hand-off is the curtain's reveal or the game's window, for this launch only", () => {
+  assert.ok(!launchHandedOff({ id: "g", phase: "starting" }, "g"));
+  assert.ok(launchHandedOff({ id: "g", phase: "starting", revealed: true }, "g"));
+  assert.ok(launchHandedOff({ id: "g", phase: "started" }, "g"));
+  assert.ok(!launchHandedOff({ id: "other", phase: "started" }, "g"));
+  assert.ok(launchEnded(null, "g"));
+  assert.ok(launchEnded({ id: "g", phase: "error" }, "g"));
+  assert.ok(launchEnded({ id: "g", phase: "timeout" }, "g"));
+  assert.ok(launchEnded({ id: "h", phase: "starting" }, "g"));
+  assert.ok(!launchEnded({ id: "g", phase: "starting" }, "g"));
+});
+
+test("the fade lives outside the launch screen and follows the store's revealed state", () => {
+  const card = source("./warpMusic.tsx");
+  const engine = source("./launchMusic.ts");
+  assert.doesNotMatch(card, /class Fader|music_preview_gain|\.start\(\)/, "the card no longer fades anything itself");
+  assert.match(card, /beginLaunchMusic\(/);
+  assert.match(engine, /useStore\.subscribe\(/);
+  assert.match(engine, /launchHandedOff\(/);
+  assert.match(engine, /WARP_FADE_SAFETY_MS/);
+  assert.doesNotMatch(source("../../components/LaunchScene.tsx"), /launchMusic/, "LaunchScene going away can't touch it");
+});

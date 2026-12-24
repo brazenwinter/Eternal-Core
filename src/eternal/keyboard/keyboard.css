@@ -1,0 +1,65 @@
+/* Core 3.2.0 (3.1.0 tour S2, board Tour31Search): Core's one small black keyboard, docked under its field (dock.ts sets
+   data-core-kb on InlineKeyboard's panel: "prompt", "field" or "search"). At 1080p: keys 54 px with 8 px between them, ten to
+   a row, 612 px wide; black keys with a thin outline, 11 px corners, the focused key in the accent ring, Search (a search
+   box's Enter) in Jarvis cyan. No footer room and no fade band: nothing kept for the footer Core removed in 1.4.0. Aster's
+   keyboard is restyled here, not rewritten (Aster 1.2 merges as it comes); Aster mode keeps Aster's. */
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb] {
+  --core-kb-width: 38.25rem;
+  inset: auto; width: var(--core-kb-width); padding: 0; gap: .75rem; justify-items: stretch; background: transparent;
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb]::before { content: none; }
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb] .osk.aster-osk {
+  width: var(--core-kb-width); margin: 0; --osk-key-height: 3.375rem; --osk-gap: .5rem;
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb] .aster-osk .osk-key { border-radius: .6875rem; font-size: 1.3125rem; font-weight: 600;
+  box-shadow: inset 0 0 0 1.4px var(--osk-key-line, rgb(244 244 241 / .2)); }
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb] .aster-osk .osk-cursor { border-radius: .6875rem; }
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb] .aster-osk .osk-actions .osk-key { font-size: 1.1875rem; font-weight: 650; }
+/* A search box's Enter is Search, in Jarvis cyan (his rule: search is Jarvis's colour). */
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb-find] .aster-osk .osk-actions .osk-key.done,
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="search"] .aster-osk .osk-actions .osk-key.done {
+  background: rgb(63 208 224 / .14); color: var(--core-jarvis-cyan, #3FD0E0); box-shadow: inset 0 0 0 1.4px rgb(63 208 224 / .6);
+}
+
+/* A field on the page: the keys sit just under it, on its left edge (dock.ts measures). */
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="field"] {
+  position: fixed; left: var(--core-kb-left, var(--pad-x, 6.5rem)); top: var(--core-kb-top, auto);
+  bottom: auto; right: auto; padding: .75rem; margin: -.75rem; border-radius: 1.25rem; background: #000;
+  box-shadow: 0 1.25rem 3.5rem rgb(0 0 0 / .6);
+}
+
+/* A prompt: its field across the top under the bar, the keys under it on the left, black behind both; the page shows on the
+   right (Settings' results follow as you type). */
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] {
+  position: fixed; top: 7rem; left: var(--pad-x, 6.5rem); right: var(--ui-gutter-end, 4.5rem); bottom: auto; width: auto;
+  grid-template-columns: var(--core-kb-width) minmax(0, 1fr); align-items: start; row-gap: 1.75rem;
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"]::after {
+  content: ""; position: absolute; z-index: -1; top: 0; bottom: -100vh; left: calc(-1 * var(--pad-x, 6.5rem)); width: calc(var(--pad-x, 6.5rem) + var(--core-kb-width) + 2.5rem);
+  background: #000; pointer-events: none;
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] > .aster-inline-field {
+  grid-column: 1 / -1; width: 100%; gap: .5rem; padding-bottom: .25rem; background: #000;
+  box-shadow: 0 0 0 100vmax #000; clip-path: inset(-8rem -100vmax 0 -100vmax);
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] > .osk { grid-column: 1; }
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] .aster-inline-field label {
+  font-size: 1.1875rem; font-weight: 650; color: rgb(244 244 241 / .56);
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] .aster-inline-field :is(input, textarea) {
+  min-height: 4.5rem; padding: 0 1.5rem; border: 0; border-radius: 1.375rem; background: #000; color: #f4f4f1;
+  font-size: 1.5625rem; font-weight: 600; box-shadow: inset 0 0 0 2px var(--ui-accent, #E0314A), 0 0 1.875rem var(--ui-accent-glow, rgb(224 49 74 / .18));
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] .aster-inline-field textarea { padding: 1rem 1.5rem; }
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"][data-core-kb-find] .aster-inline-field :is(input, textarea) {
+  box-shadow: inset 0 0 0 2px var(--core-jarvis-cyan, #3FD0E0), 0 0 1.875rem rgb(63 208 224 / .18); caret-color: var(--core-jarvis-cyan, #3FD0E0);
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard[data-core-kb="prompt"] .aster-inline-field p { font-size: 1rem; color: rgb(244 244 241 / .56); }
+
+/* Settings under a prompt: the page's big title steps aside for the field, the categories for the keys, and the rows (the
+   live results while searching) sit to the right of the keys. */
+:root.core-kb-prompt:not(.core-aster-mode) .aster-settings > .page-title,
+:root.core-kb-prompt:not(.core-aster-mode) .aster-settings .aster-settings-nav { visibility: hidden; }
+:root.core-kb-prompt:not(.core-aster-mode) .aster-settings .settings-body {
+  grid-template-columns: calc(var(--core-kb-width, 38.25rem) + 3.5rem - var(--settings-column-gap, 2.6rem)) minmax(0, 1fr); margin-top: 3.5rem;
+}

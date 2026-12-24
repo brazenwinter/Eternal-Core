@@ -216,11 +216,19 @@ test("a song the app's queue doesn't take in 4 s opens through its own page", ()
   assert.deepEqual(p.assigned, [`https://music.youtube.com/watch?v=${A}`]);
 });
 
-test("buttons are YouTube Music's own: the bar's Next, the player's volume, the queue's own choice", async () => {
+test("buttons are YouTube Music's own: Next picks in the app's queue, the player's volume, the queue's own choice", async () => {
   const p = page({ playing: A });
   p.queue.push(renderer(A, { selected: true }), renderer(B), renderer(C));
   p.driver.run("control", { action: "next" });
-  assert.deepEqual(p.clicks, ["next"]);
+  // 3.2.0 (M1): Next is the queue's own pick (as choosing a song in Up next), not the bar's button.
+  assert.deepEqual(p.clicks, []);
+  assert.equal(p.player.video, B);
+  p.timers.find((timer) => timer.ms === 2500).run();
+  assert.equal(p.driver.peek({}).step.result, "moved");
+  assert.equal(p.navigations.length, 0);
+  p.timers.length = 0;
+  p.player.video = A;
+  p.queue.forEach((item, at) => { item.playlistPanelVideoRenderer.selected = at === 0; });
   p.driver.run("control", { action: "volume", value: 35 });
   assert.equal(p.player.volume, 35);
   p.driver.run("control", { action: "pause" });
@@ -389,4 +397,52 @@ test("3.1.0 (U4): one song played alone gets its radio as Up next, marked as rad
   assert.deepEqual(last.queue.next.map((entry) => [entry.id, entry.radio]), [[`${B}#0`, true], [`${C}#0`, true], [`${D}#0`, true]]);
   assert.ok(p.posted.some((message) => message.kind === "radio" && message.seed === A && message.count === 3));
   assert.equal(p.driver.peek({}).radio.seed, A);
+});
+
+test("3.2.0 (M1): where Next and Previous go", () => {
+  const map = pure();
+  const items = [renderer(A), renderer(B, { selected: true }), renderer(C)];
+  assert.deepEqual(plain(map.stepPlan({ items, playingId: B, direction: 1, repeat: "off", time: 10, before: 0 })), { kind: "queue", at: 2, target: C });
+  assert.deepEqual(plain(map.stepPlan({ items, playingId: B, direction: -1, repeat: "off", time: 1, before: 0 })), { kind: "queue", at: 0, target: A });
+  // More than 3 s in, Previous starts the song again.
+  assert.equal(map.stepPlan({ items, playingId: B, direction: -1, repeat: "off", time: 12, before: 0 }).kind, "restart");
+  const last = [renderer(A), renderer(B), renderer(C, { selected: true })];
+  assert.equal(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "off", time: 1, before: 0 }).kind, "api");
+  assert.deepEqual(plain(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "all", time: 1, before: 0 })), { kind: "queue", at: 0, target: A });
+  const first = [renderer(A, { selected: true }), renderer(B)];
+  assert.equal(map.stepPlan({ items: first, playingId: A, direction: -1, repeat: "off", time: 1, before: 2 }).kind, "list");
+  assert.equal(map.stepPlan({ items: first, playingId: A, direction: -1, repeat: "off", time: 1, before: 0 }).kind, "restart");
+});
+
+test("3.2.0 (M1): a Next the queue doesn't start goes through navigation, and Up next comes back when nothing new plays", async () => {
+  const p = page({ playing: A, silent: true });
+  p.queue.push(renderer(A, { selected: true }), renderer(B), renderer(C));
+  // The owner's page: the queue's pick moves the selection but the old song plays on.
+  const original = p.player.getVideoData;
+  p.player.getVideoData = () => ({ video_id: A, title: "T", author: "Who" });
+  p.driver.run("control", { action: "next" });
+  assert.equal(p.player.video, B);
+  p.player.video = A;
+  p.timers.find((timer) => timer.ms === 2500).run();
+  // The queue is put back on the song playing, and B starts through YouTube Music's own navigation.
+  assert.deepEqual(p.queue.map((item) => item.playlistPanelVideoRenderer.selected), [true, false, false]);
+  assert.equal(p.navigations.at(-1).endpoint.watchEndpoint.videoId, B);
+  assert.equal(p.driver.peek({}).step.way, "navigation");
+  p.timers.find((timer) => timer.ms === 6000).run();
+  const read = p.driver.peek({ ring: true });
+  assert.equal(read.step.result, "stuck");
+  assert.ok(read.ring.some((line) => /next: didn't move/.test(line)));
+  assert.ok(read.ring.some((line) => /picking bbbbbbbbbbb in Up next didn't start it/.test(line)));
+  // Core's next read carries the real Up next again.
+  assert.deepEqual(read.queue.next.map((entry) => entry.id), [`${B}#0`, `${C}#0`]);
+  p.player.getVideoData = original;
+});
+
+test("3.2.0 (M1): Previous more than 3 s in starts the song again; nothing presses the bar", () => {
+  const p = page({ playing: B });
+  p.queue.push(renderer(A), renderer(B, { selected: true }));
+  p.driver.run("control", { action: "previous" });
+  assert.equal(p.player.seeked, 0);
+  assert.deepEqual(p.clicks, []);
+  assert.equal(p.driver.peek({}).step.result, "restarted");
 });

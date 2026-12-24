@@ -20,6 +20,7 @@ import { useRommLibrary } from "../romm/rommLibrary";
 import { shortConsole } from "../romm/rommLibrary";
 import { quiet } from "../notices/problem";
 import { consolesToCheck, playLabel, actionLabel, readySummary, type ReadyState } from "./readinessRules";
+import { openCoreMove, setUpConsole } from "./coreSetup"; // Core 3.2.0 (tour E3/E5)
 
 export type ConsoleReady = { console: string; name: string; state: ReadyState; line: string; emulator: string | null; profileId: string | null };
 export type PlayCheck = { blocking: boolean; note: string | null; line: string | null };
@@ -111,8 +112,15 @@ async function biosFromRomm(entry: ConsoleReady) {
 export function fixConsole(entry: ConsoleReady, setFlow?: (flow: string) => void) {
   const flow = setFlow ?? (() => openAsterSettings("emulation"));
   if (useReadiness.getState().busy) return;
-  if (entry.state === "emulator" && entry.emulator) void setUpEmulator(entry.emulator, flow);
-  else if (entry.state === "core") flow("emulationLibrarySetup");
+  // Core 3.2.0 (tour E3/E4): a missing emulator or core is one press with Core's own checked copy (coreSetup.ts); only an
+  // emulator Core has no checked copy of keeps the old route.
+  if (entry.state === "emulator" || entry.state === "core") {
+    void setUpConsole(entry).then((done) => {
+      if (done) return;
+      if (entry.state === "emulator" && entry.emulator) void setUpEmulator(entry.emulator, flow);
+      else flow("emulationLibrarySetup");
+    });
+  }
   else if (entry.state === "bios" && entry.console === "ps4") toast(t("Copy the firmware modules from your own PS4 into shadPS4's sys_modules folder. Core never downloads them."), "info");
   else if (entry.state === "bios") void biosFromRomm(entry);
 }
@@ -142,6 +150,9 @@ export function readinessRows(setFlow: (flow: string) => void): Row[] {
         run: () => fixConsole(entry, setFlow),
       };
     }),
+    // Core 3.2.0 (tour E5, board Tour31Cores): every console on Core's own checked copy, EmuDeck left as it is.
+    ...(profiles.length ? [{ kind: "button" as const, id: "core-move-emudeck", label: t("Move from EmuDeck to Core"),
+      detail: t("Core's own checked copy of each emulator. Your saves come along; EmuDeck stays as it is"), run: openCoreMove }] : []),
   ];
 }
 

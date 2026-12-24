@@ -2,8 +2,11 @@
 // music while a game launches', fades it out, and Y keeps it playing during a launch"). The pure rules, kept apart so node
 // tests load them as they are (warpMusicRules.test.mjs); warpMusic.tsx does the fading. Plain TypeScript, no imports.
 
-/** How long the music takes to fade out once Warp has started. */
+/** How long the music takes to fade out. Core 3.2.0 (tour P2, his words: "it's stopping before the game even starts"):
+ *  the fade starts at the game's first frame (the launch's "revealed" state), no longer when Warp starts. */
 export const WARP_FADE_MS = 3000;
+/** Core 3.2.0: if the game never takes the screen, the music still fades this long after Warp began. */
+export const WARP_FADE_SAFETY_MS = 30_000;
 /** How quickly it comes back when Y keeps it after all. */
 export const WARP_BACK_MS = 600;
 
@@ -38,4 +41,32 @@ export function warpMusicChip(mode: WarpMusicMode, stage: WarpMusicStage): strin
 /** The hint beside Y: what a press does now. */
 export function warpMusicHint(mode: WarpMusicMode): string {
   return mode === "fade" ? "Keep the music" : "Fade the music";
+}
+
+// ---- Core 3.2.0 (tour P2): when the fade runs ------------------------------------------------------------------
+
+/** The launch as the store has it, only the parts the music needs. */
+export type LaunchLook = { id: string; phase: "starting" | "started" | "timeout" | "error"; revealed?: boolean } | null;
+
+/** Whether the game has taken the screen: the curtain released at its first frame, or its window said it's ready. */
+export function launchHandedOff(launch: LaunchLook, id: string): boolean {
+  return !!launch && launch.id === id && (launch.phase === "started" || !!launch.revealed);
+}
+
+/** Whether this launch ended without the game: dropped, replaced by another, or failed. */
+export function launchEnded(launch: LaunchLook, id: string): boolean {
+  return !launch || launch.id !== id || launch.phase === "error" || launch.phase === "timeout";
+}
+
+/**
+ * What the music does now. "wait" leaves it as it is; "fade" fades it out (and pauses it at the end); "back" brings it
+ * back to full if it had begun to fade. Until the game's first frame it plays at full level; then it fades over
+ * WARP_FADE_MS while the game takes the screen. The safety net fades it anyway once WARP_FADE_SAFETY_MS have passed with
+ * no first frame. A launch that ends without the game gives it back.
+ */
+export function launchMusicAction(state: { mode: WarpMusicMode; handedOff: boolean; ended: boolean; elapsed: number }): "wait" | "fade" | "back" {
+  if (state.handedOff) return state.mode === "fade" ? "fade" : "back";
+  if (state.ended) return "back";
+  if (state.mode === "keep") return "back";
+  return state.elapsed >= WARP_FADE_SAFETY_MS ? "fade" : "wait";
 }

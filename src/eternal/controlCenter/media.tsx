@@ -78,6 +78,13 @@ function Thumb({ item, large = false }: { item: Capture; large?: boolean }) {
   </span>;
 }
 
+/** 3.2.0 (C5): the caption's name: the game (or, for Core's own, the Core page it shows), else where it came from. */
+function captionTitle(item: Capture) {
+  const game = item.game?.trim();
+  if (game) return game;
+  return item.source === "core" ? "Core" : item.source === "emulator" && item.emulator ? item.emulator : t(SOURCE[item.source] ?? "Capture");
+}
+
 export function MediaPreview({ active, leave, priority, opens = false }: { active: boolean; leave: Leave; priority: number; opens?: boolean }) {
   const list = useCaptures(active);
   // 2.3.0 (T22Controls): A on the card opens its extended view, as on every card with nothing to press (QuickMenu.tsx);
@@ -96,13 +103,15 @@ export function MediaPreview({ active, leave, priority, opens = false }: { activ
   const more = rest.slice(0, 3);
   const left = list.length - 1 - more.length;
   return <div className="core-media">
+    {/* 3.2.0 (C5, board Tour31Widgets): the caption is its own line under the 16:9 picture, never over it: the game, or the
+        Core page the screenshot shows, then "Screenshot · date". */}
     <div className="core-media-latest">
       <Thumb item={latest} large />
-      <span className="core-media-caption">
-        <strong>{latest.game || t("Capture")}</strong>
-        <small>{t(latest.kind === "clip" ? "Clip" : "Screenshot")} · {when(latest.at)}</small>
-      </span>
     </div>
+    <span className="core-media-caption">
+      <strong>{captionTitle(latest)}</strong>
+      <small>{t(latest.kind === "clip" ? "Clip" : "Screenshot")} · {when(latest.at)}</small>
+    </span>
     {more.length > 0 && <div className="core-media-more">
       {more.map((item) => <Thumb key={item.id} item={item} />)}
       {left > 0 && <span className="core-media-rest">+{left}</span>}

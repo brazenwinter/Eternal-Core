@@ -6,9 +6,16 @@
 //!   `binary_sensor.core_streaming`, `binary_sensor.core_awake`, `sensor.core_controller`, `binary_sensor.core_video`)
 //!   and `core_event` events (a game starting, a video starting, Core going to sleep);
 //! - what Home Assistant may ask of Core comes over Home Assistant's own WebSocket API: Core subscribes to the
-//!   `core_command` event and answers only the actions listed in `Command` (sleep, launch a game, toggle the mic
-//!   mute, set the output volume, show the desktop, bring Core back). Nothing else is read. Security actions
-//!   (locks, the garage, the alarm) don't exist here: Core can neither see nor send them.
+//!   `core_command` event and answers only the actions listed in `Command` (sleep, launch a game). Nothing else is
+//!   read. Security actions (locks, the garage, the alarm) don't exist here: Core never sends them.
+//! - Core 3.2.0, ask from anywhere (board M32Anywhere): the allowlist grows to open and resume games, play, pause and
+//!   skip, volume and mute, search and an answer to Core's own question ("Shall I suspend it first?"), each behind its own
+//!   switch in Settings › Home Assistant › What home may ask (the page decides; `command` only reads). An ask may carry a
+//!   short `id`; Core's answer goes back as a `core_event` of type `reply` with the same id, so Jarvis can say it on the
+//!   phone. A lock, the garage or the alarm, by action or in the words, reads as `refused`: Core answers "that one needs
+//!   your tap" and does nothing else.
+//! - Core 2.1.0 (Eternal fork): the fork's own asks stay — `mic_mute` (Core's microphone, not the output), `show_desktop`
+//!   and `restore_core`. 3.2.0 gives `mute` to the output, so the microphone gets its own action name here.
 //! - Core 2.5.0, the Jarvis hub: Core reads only what he labels "Core" (`hub`), may ask for a short list of services on
 //!   those (`home_call`), and on a lock, the garage or the alarm only asks Latveria's phone-confirm script (`home_confirm`).
 //!
@@ -29,7 +36,8 @@ const ENTITIES: [(&str, &str, &str); 6] = [
     ("sensor.core_controller", "Core controller", "mdi:controller"),
     ("binary_sensor.core_video", "Core video", "mdi:movie-open"),
 ];
-const EVENTS_OUT: [&str; 8] = ["game_started", "game_ended", "video_started", "video_ended", "music_started", "sleeping", "awake", "controller_connected"];
+const EVENTS_OUT: [&str; 9] = ["game_started", "game_ended", "video_started", "video_ended", "music_started", "sleeping", "awake", "controller_connected",
+    "reply"]; // 3.2.0: Core's answer to an ask from home (id, kind, result, text)
 const EVENT_IN: &str = "core_command";
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -43,20 +51,27 @@ pub struct Status { pub listening: bool, pub error: Option<String> }
 #[serde(rename_all = "camelCase")]
 pub struct Test { pub ms: u64, pub name: Option<String>, pub version: Option<String> }
 
-/// What Home Assistant may ask, and nothing more. `level` is only set for `volume` (0..100, clamped);
-/// the fields an action doesn't use are None and are left out of the event.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// What Home Assistant may ask, and nothing more. 3.2.0: `id` (the ask's own, echoed in the reply), `from` ("phone", or a
+/// room such as "kitchen"), `words` (search), `level` (volume 0 to 100), `step` (volume up or down, in points), `on`
+/// (mute), `media` (play, pause, toggle, next, previous), `yes` (the answer to Core's question). The Eternal fork adds
+/// `mic_mute`, `show_desktop` and `restore_core`, which carry none of these fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Command {
     pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub level: Option<u8>,
+    #[serde(default)] pub id: Option<String>,
+    #[serde(default)] pub from: Option<String>,
+    #[serde(default)] pub words: Option<String>,
+    #[serde(default)] pub level: Option<u8>,
+    #[serde(default)] pub step: Option<i8>,
+    #[serde(default)] pub on: Option<bool>,
+    #[serde(default)] pub media: Option<String>,
+    #[serde(default)] pub yes: Option<bool>,
 }
 
 /// The address as the player typed it: http or https, no sign-in in it, nothing after the host and port.
-fn base(address: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn base(address: &str) -> Result<reqwest::Url, String> {
     let text = address.trim();
     let text = if text.contains("://") { text.to_owned() } else { format!("http://{text}") };
     let mut url = reqwest::Url::parse(&text).map_err(|_| "That address doesn't look right".to_owned())?;
@@ -69,14 +84,14 @@ fn base(address: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
-fn token() -> Result<String, String> { super::vault::get(TOKEN).ok_or_else(|| "Add your access token first".to_owned()) }
+pub(crate) fn token() -> Result<String, String> { super::vault::get(TOKEN).ok_or_else(|| "Add your access token first".to_owned()) }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).connect_timeout(std::time::Duration::from_secs(5))
         .user_agent("Core (Home Assistant bridge)").build().unwrap_or_default()
 }
 
-fn refused(status: reqwest::StatusCode) -> String {
+pub(crate) fn refused(status: reqwest::StatusCode) -> String {
     match status.as_u16() {
         401 | 403 => "Home Assistant didn't accept the token".into(),
         404 => "That isn't Home Assistant's address".into(),
@@ -144,24 +159,88 @@ impl Truncate for serde_json::Map<String, Value> {
     }
 }
 
-/// Reads one `core_command` event's data into an action Core answers, or None.
+/// Actions that reach for a lock, the garage or the alarm. Core never does them; it answers "that one needs your tap".
+const SECURITY_ACTIONS: [&str; 14] = ["lock", "unlock", "open_garage", "close_garage", "garage", "arm", "arm_away", "arm_home", "arm_night",
+    "disarm", "alarm", "open_door", "door", "open_gate"];
+
+/// A short text from the event: no control characters, trimmed, at most `most` characters (None if empty or longer).
+fn text_field(data: &Value, key: &str, most: usize) -> Option<String> {
+    let text = data.get(key)?.as_str()?.trim();
+    (!text.is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control)).then(|| text.to_owned())
+}
+
+/// The ask's id, echoed in Core's reply: letters, digits, `-` and `_`, at most 40.
+fn ask_id(data: &Value) -> Option<String> {
+    let id = data.get("id")?.as_str()?.trim();
+    (!id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).then(|| id.to_owned())
+}
+
+/// Where he asked from: "phone", or a room ("kitchen", "living room"). Lower case letters and spaces, at most 20.
+fn ask_from(data: &Value) -> Option<String> {
+    let from = data.get("from")?.as_str()?.trim().to_ascii_lowercase();
+    (!from.is_empty() && from.len() <= 20 && from.chars().all(|c| c.is_ascii_lowercase() || c == ' ')).then_some(from)
+}
+
+/// Reads one `core_command` event's data into an action Core answers, or None. 3.2.0: an action Core doesn't know, from
+/// an ask that carries an id, reads as "unknown" so home hears an answer instead of waiting; a lock, the garage or the
+/// alarm reads as "refused", by its action or in its words.
 fn command(data: &Value) -> Option<Command> {
-    let action = data.get("action")?.as_str()?.trim();
-    match action {
-        "sleep" => Some(Command { action: "sleep".into(), game: None, level: None }),
-        "launch" => {
-            let game = data.get("game")?.as_str()?.trim();
-            (!game.is_empty() && game.len() <= 200 && !game.chars().any(char::is_control))
-                .then(|| Command { action: "launch".into(), game: Some(game.to_owned()), level: None })
+    let raw = data.get("action")?.as_str()?.trim().to_ascii_lowercase();
+    let id = ask_id(data);
+    let from = ask_from(data);
+    let base = |action: &str| Command { action: action.into(), id: id.clone(), from: from.clone(), ..Command::default() };
+    if SECURITY_ACTIONS.contains(&raw.as_str()) || raw.contains("lock") || raw.contains("garage") || raw.contains("alarm") {
+        return Some(base("refused"));
+    }
+    let named = |key: &str| text_field(data, key, 200);
+    let said_security = |text: &Option<String>| text.as_deref().is_some_and(security_ask);
+    match raw.as_str() {
+        "sleep" => Some(base("sleep")),
+        // Eternal fork: the microphone and the desktop are not output mute and not an ask from home about media.
+        // `mic_mute` toggles Core's own microphone through mic_state/mic_mute; the fork's old `mute` meant this, but
+        // upstream 3.2.0 gives `mute` to the output, so the microphone is named here. `show_desktop` steps Core aside,
+        // `restore_core` brings it back.
+        "mic_mute" | "show_desktop" | "restore_core" => Some(base(&raw)),
+        "launch" | "open" => {
+            let game = named("game")?;
+            if said_security(&Some(game.clone())) { return Some(base("refused")); }
+            Some(Command { game: Some(game), ..base("launch") })
         }
-        "mute" | "show_desktop" | "restore_core" => Some(Command { action: action.into(), game: None, level: None }),
-        // `volume` must carry a number: "volume" alone (or "volume": null/"loud") is ignored rather than
-        // guessing a level. The level is rounded, and anything outside 0..100 is clamped to the range.
+        "resume" => {
+            let game = named("game");
+            if said_security(&game) { return Some(base("refused")); }
+            Some(Command { game, ..base("resume") })
+        }
+        "media" | "play" | "pause" | "play_pause" | "toggle" | "next" | "previous" | "skip" => {
+            let wanted = if raw == "media" { text_field(data, "media", 20).or_else(|| text_field(data, "do", 20))?.to_ascii_lowercase() } else { raw.clone() };
+            let media = match wanted.as_str() {
+                "play" => "play", "pause" => "pause", "toggle" | "play_pause" => "toggle", "next" | "skip" => "next", "previous" | "back" => "previous",
+                _ => return id.is_some().then(|| base("unknown")),
+            };
+            Some(Command { media: Some(media.into()), ..base("media") })
+        }
         "volume" => {
-            let level = data.get("level")?.as_f64()?;
-            level.is_finite().then(|| Command { action: "volume".into(), game: None, level: Some(level.round().clamp(0.0, 100.0) as u8) })
+            let level = data.get("level").and_then(Value::as_f64).filter(|n| n.is_finite() && (0.0..=100.0).contains(n)).map(|n| n.round() as u8);
+            let step = match data.get("step") {
+                Some(Value::String(text)) if text.eq_ignore_ascii_case("up") => Some(10),
+                Some(Value::String(text)) if text.eq_ignore_ascii_case("down") => Some(-10),
+                Some(Value::Number(n)) => n.as_f64().filter(|n| n.is_finite()).map(|n| n.round().clamp(-50.0, 50.0) as i8).filter(|n| *n != 0),
+                _ => None,
+            };
+            if level.is_none() && step.is_none() { return id.is_some().then(|| base("unknown")); }
+            Some(Command { level, step: if level.is_some() { None } else { step }, ..base("volume") })
         }
-        _ => None,
+        "mute" | "unmute" => {
+            let on = if raw == "unmute" { false } else { data.get("on").and_then(Value::as_bool).unwrap_or(true) };
+            Some(Command { on: Some(on), ..base("mute") })
+        }
+        "search" => {
+            let words = named("words").or_else(|| named("query"))?;
+            if said_security(&Some(words.clone())) { return Some(base("refused")); }
+            Some(Command { words: Some(words), ..base("search") })
+        }
+        "answer" => Some(Command { yes: Some(data.get("yes").and_then(Value::as_bool)?), ..base("answer") }),
+        _ => id.is_some().then(|| base("unknown")),
     }
 }
 
@@ -239,7 +318,13 @@ pub struct Assistants { pub agents: Vec<Agent>, pub pipelines: Vec<Pipeline>, pu
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Reply { pub speech: String, pub conversation_id: Option<String>, pub failed: bool, pub ms: u64 }
+pub struct Reply { pub speech: String, pub conversation_id: Option<String>, pub failed: bool, pub ms: u64,
+    /// Core 3.2.0 (M32Natural): home's assistant asked something back and waits for the answer (Home Assistant's
+    /// `continue_conversation`), so Core keeps the mic open for four seconds after he speaks.
+    pub asks_back: bool }
+
+/// Core 3.2.0: whether Home Assistant says its assistant is waiting for an answer (`continue_conversation`, 2025.4 and later).
+fn asks_back(body: &Value) -> bool { body.get("continue_conversation").and_then(Value::as_bool).unwrap_or(false) }
 
 fn short(value: Option<&Value>, length: usize) -> Option<String> {
     let text: String = value?.as_str()?.chars().filter(|c| !c.is_control()).take(length).collect();
@@ -352,8 +437,9 @@ pub async fn ask(address: &str, words: &str, context: Option<&str>, agent: Optio
     let answer: Value = response.json().await.map_err(|_| "Home Assistant's answer didn't read".to_owned())?;
     let (speech, conversation_id, failed) = read_reply(&answer).ok_or("Home Assistant's answer didn't read")?;
     let ms = started.elapsed().as_millis() as u64;
-    crate::log::info(&format!("[core:jarvis] home answered in {ms} ms{}", if failed { " (an error)" } else { "" }));
-    Ok(Reply { speech, conversation_id, failed, ms })
+    let back = !failed && asks_back(&answer);
+    crate::log::info(&format!("[core:jarvis] home answered in {ms} ms{}{}", if failed { " (an error)" } else { "" }, if back { ", and asks back" } else { "" }));
+    Ok(Reply { speech, conversation_id, failed, ms, asks_back: back })
 }
 
 // ——— Jarvis's voice (Core 2.3.0, the owner's answer 22 Dec: "your home's voice, through Home Assistant") ———
@@ -936,12 +1022,14 @@ mod socket {
                 Some("event") => {
                     let event = message.get("event").cloned().unwrap_or(Value::Null);
                     if event.get("event_type").and_then(Value::as_str) != Some(EVENT_IN) { continue; }
+                    // 3.2.0: the kind only, never the game, the words or where it came from.
                     match event.get("data").and_then(command) {
                         Some(command) => {
-                            crate::log::info(&format!("[core] home assistant: asked to {}", command.action));
+                            crate::log::info(&format!("[core:anywhere] home asked: {}{}", command.action,
+                                if command.id.is_some() { " (waits for a reply)" } else { "" }));
                             let _ = app.emit("core-ha-command", command);
                         }
-                        None => crate::log::info("[core] home assistant: ignored a core_command Core doesn't answer"),
+                        None => crate::log::info("[core:anywhere] ignored a core_command Core doesn't answer"),
                     }
                 }
                 Some("idle") => {
@@ -961,27 +1049,55 @@ mod tests {
 
     #[test]
     fn only_listed_actions_are_answered() {
-        let plain = |action: &str| Some(Command { action: action.into(), game: None, level: None });
-        assert_eq!(command(&json!({"action": "sleep"})), plain("sleep"));
+        assert_eq!(command(&json!({"action": "sleep"})), Some(Command { action: "sleep".into(), ..Command::default() }));
         assert_eq!(command(&json!({"action": "launch", "game": "Starfield"})).and_then(|c| c.game), Some("Starfield".into()));
         assert_eq!(command(&json!({"action": "launch"})), None);
-        assert_eq!(command(&json!({"action": "unlock", "entity": "lock.front_door"})), None);
-        assert_eq!(command(&json!({"action": "open_garage"})), None);
-        // Core 2.1.0 (Eternal): the mic, the volume, the desktop and Core back in front.
-        assert_eq!(command(&json!({"action": "mute"})), plain("mute"));
-        assert_eq!(command(&json!({"action": "show_desktop"})), plain("show_desktop"));
-        assert_eq!(command(&json!({"action": "restore_core"})), plain("restore_core"));
-        // `volume` needs a level: a number 0..100, rounded and clamped; nothing guessed when it's missing.
-        assert_eq!(command(&json!({"action": "volume", "level": 30})).and_then(|c| c.level), Some(30));
-        assert_eq!(command(&json!({"action": "volume", "level": 30})).map(|c| c.action), Some("volume".into()));
-        assert_eq!(command(&json!({"action": "volume", "level": 150})).and_then(|c| c.level), Some(100));
-        assert_eq!(command(&json!({"action": "volume", "level": -5})).and_then(|c| c.level), Some(0));
+        // Nothing an unknown action from an ask without an id: ignored, as before.
+        assert_eq!(command(&json!({"action": "reboot"})), None);
+        assert_eq!(command(&json!({"action": "reboot", "id": "abc"})).map(|c| c.action), Some("unknown".into()));
+        // Eternal fork: the microphone, the desktop and Core back in front keep their own action names.
+        assert_eq!(command(&json!({"action": "mic_mute"})), Some(Command { action: "mic_mute".into(), ..Command::default() }));
+        assert_eq!(command(&json!({"action": "show_desktop"})).map(|c| c.action), Some("show_desktop".into()));
+        assert_eq!(command(&json!({"action": "restore_core"})).map(|c| c.action), Some("restore_core".into()));
+        // `mute` is the output in 3.2.0; the microphone is mic_mute.
+        assert_eq!(command(&json!({"action": "mute"})).and_then(|c| c.on), Some(true));
+        // The fork's volume kept a rounded, clamped level from a JSON number.
         assert_eq!(command(&json!({"action": "volume", "level": 42.6})).and_then(|c| c.level), Some(43));
         assert_eq!(command(&json!({"action": "volume", "level": "loud"})), None);
-        assert_eq!(command(&json!({"action": "volume", "level": null})), None);
-        assert_eq!(command(&json!({"action": "volume"})), None);
-        // An unknown action is still ignored, whatever else the event carries.
-        assert_eq!(command(&json!({"action": "format_disk", "level": 50, "game": "x"})), None);
+    }
+
+    #[test]
+    fn locks_the_garage_and_the_alarm_are_refused() {
+        for action in ["unlock", "lock", "open_garage", "close_garage", "arm_away", "disarm", "alarm", "Unlock_Front_Door", "garage_open", "lock.front_door"] {
+            assert_eq!(command(&json!({"action": action, "entity": "lock.front_door"})).map(|c| c.action), Some("refused".into()), "{action}");
+        }
+        assert_eq!(command(&json!({"action": "search", "words": "unlock the front door"})).map(|c| c.action), Some("refused".into()));
+        assert_eq!(command(&json!({"action": "launch", "game": "open the garage"})).map(|c| c.action), Some("refused".into()));
+        // A game whose name only sounds like it is still a game.
+        assert_eq!(command(&json!({"action": "open", "game": "Baldur's Gate 3"})).map(|c| c.action), Some("launch".into()));
+    }
+
+    #[test]
+    fn the_new_asks_read() {
+        let open = command(&json!({"action": "open", "game": "Neon Courier", "id": "01JABC-x_1", "from": "Kitchen"})).unwrap();
+        assert_eq!((open.action.as_str(), open.game.as_deref(), open.id.as_deref(), open.from.as_deref()), ("launch", Some("Neon Courier"), Some("01JABC-x_1"), Some("kitchen")));
+        assert_eq!(command(&json!({"action": "resume"})).map(|c| (c.action, c.game)), Some(("resume".into(), None)));
+        assert_eq!(command(&json!({"action": "pause"})).and_then(|c| c.media), Some("pause".into()));
+        assert_eq!(command(&json!({"action": "media", "media": "skip"})).and_then(|c| c.media), Some("next".into()));
+        assert_eq!(command(&json!({"action": "media", "media": "rewind"})), None);
+        assert_eq!(command(&json!({"action": "volume", "level": 30})).and_then(|c| c.level), Some(30));
+        assert_eq!(command(&json!({"action": "volume", "level": 300})), None);
+        assert_eq!(command(&json!({"action": "volume", "step": "down"})).and_then(|c| c.step), Some(-10));
+        assert_eq!(command(&json!({"action": "mute"})).and_then(|c| c.on), Some(true));
+        assert_eq!(command(&json!({"action": "unmute"})).and_then(|c| c.on), Some(false));
+        assert_eq!(command(&json!({"action": "search", "words": "Hades"})).and_then(|c| c.words), Some("Hades".into()));
+        assert_eq!(command(&json!({"action": "answer", "yes": true})).and_then(|c| c.yes), Some(true));
+        assert_eq!(command(&json!({"action": "answer"})), None);
+        // Ids and rooms that don't fit are dropped, not passed on.
+        let odd = command(&json!({"action": "sleep", "id": "a b", "from": "the kitchen!"})).unwrap();
+        assert_eq!((odd.id, odd.from), (None, None));
+        assert!(EVENTS_OUT.contains(&"reply"));
+
     }
 
     #[test]
@@ -1007,6 +1123,9 @@ mod tests {
         let reply = read_reply(&json!({"response": {"speech": {"plain": {"speech": "Sixty hours, sir."}}, "response_type": "query_answer"}, "conversation_id": "abc"}));
         assert_eq!(reply, Some((String::from("Sixty hours, sir."), Some(String::from("abc")), false)));
         let error = read_reply(&json!({"response": {"speech": {"plain": {"speech": "Sorry"}}, "response_type": "error"}}));
+        assert!(asks_back(&json!({"response": {}, "continue_conversation": true})), "3.2.0: home asks back");
+        assert!(!asks_back(&json!({"response": {}, "continue_conversation": false})));
+        assert!(!asks_back(&json!({"response": {}})), "older Home Assistant: no field, no follow-up from the flag");
         assert_eq!(error.map(|(_, _, failed)| failed), Some(true));
         assert!(agent_ok("conversation.latveria") && agent_ok("01JABCDEF") && !agent_ok("a b") && !agent_ok(""));
     }

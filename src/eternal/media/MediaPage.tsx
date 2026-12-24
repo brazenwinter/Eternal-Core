@@ -18,6 +18,8 @@ import { refreshCaptures, SOURCE_LABEL, useCaptureList, type Capture } from "./c
 import { localVideo } from "./CaptureToast";
 import { closeMediaPage, useMediaPage } from "./open";
 import { MediaViewer } from "./MediaViewer";
+import { openSendToPhone } from "../phone/state"; // Core 3.2.0 (M32Phone): Media › X › Send to your phone
+import { phoneItem } from "../phone/items";
 import "./media.css";
 import { SEC } from "../look/motion";
 
@@ -186,6 +188,10 @@ export function MediaPage({ active }: { active: boolean }) {
   const rowsToDraw = rows.map((row, r) => ({ row, r })).filter(({ r }) => tops[r] >= offset - TILE_REM * 2 && tops[r] <= offset + 72);
   const optionRows = current ? [
     { id: "share", label: t("Share"), detail: t("Copies the file, ready to paste"), run: () => { setOptions(false); void share(current); } },
+    { id: "phone", label: t("Send to your phone"), detail: t("Scan a code, and it's on your phone"), run: () => {
+      setOptions(false);
+      openSendToPhone([phoneItem(current, durations.get(current.path))], { from: "media", pool: flat.map((item) => phoneItem(item, durations.get(item.path))) });
+    } },
     ...(current.gameId ? [{ id: "game", label: t("Open the game"), run: () => {
       const found = useStore.getState().games.find((entry) => entry.id === current.gameId);
       setOptions(false);

@@ -16,6 +16,8 @@ import { t } from "../i18n";
 import { navigationScrollBehavior, useInput } from "../input";
 import { useStore } from "../store";
 import "./discord-widget.css";
+import { CorePartyRows } from "../eternal/party/PartyRows"; // Core 3.2.0 (M32Party): each friend's own volume
+import { useCoreMarks } from "../eternal/shell/marks"; // Core 3.2.0
 
 /* Discord in the Control Center, expanded: what matters while playing, on one board in the same frame
    as the other expanded widgets (Weather). Three cards side by side:
@@ -25,7 +27,7 @@ import "./discord-widget.css";
    · friends online, with what they are playing, written to with A.
    The board scrolls only in Aster's own scroller, and only when a card is longer than the frame. */
 
-type Stop = { key: string; hint?: string; run?: () => void };
+type Stop = { key: string; hint?: string; run?: () => void; side?: (direction: -1 | 1) => void }; // Core 3.2.0: side, left/right on a friend's volume
 type LeaveCenter = (action: () => void, restore?: boolean) => void;
 const NO_LINKS: import("../discord").DiscordLink[] = [];
 const VOICE: Record<VoiceControl, { icon: [DiscordIconName, DiscordIconName]; label: string }> = {
@@ -118,7 +120,8 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
 
   // ---- Focus stops, in three columns ----
   const stops: Record<string, Stop> = {};
-  const stop = (key: string, hint: string | undefined, run: () => void) => { stops[key] = { key, hint, run }; return key; };
+  const stop = (key: string, hint: string | undefined, run: () => void, side?: (direction: -1 | 1) => void) => { stops[key] = { key, hint, run, side }; return key; };
+  const coreMarks = useCoreMarks(); // Core 3.2.0
   const nav = (key: string, col: number) => ({ "data-dx-nav": key, "data-dx-col": col, tabIndex: -1,
     className: focus === key ? "is-focused" : undefined, onFocus: () => setFocus(key), onPointerDown: () => setFocus(key) });
   const element = (key: string) => panel.current?.querySelector<HTMLElement>(`[data-dx-nav="${CSS.escape(key)}"]`) ?? null;
@@ -214,6 +217,8 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
     const current = element(focus);
     if (!current) return "silent";
     if (action === "a") { stops[focus]?.run?.(); return; }
+    // Core 3.2.0 (M32Party): left and right change a friend's own volume.
+    if ((action === "left" || action === "right") && stops[focus]?.side) { stops[focus].side!(action === "left" ? -1 : 1); return "silent"; }
     if (action === "up" || action === "down" || action === "left" || action === "right") {
       const now = performance.now();
       const smooth = !repeat && now - lastMove.current >= 200;
@@ -244,13 +249,13 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
         <strong><DiscordIcon name="speaker" /><span>{callChannel || t("Voice call")}</span></strong>
         {callServer && <small>{callServer}</small>}
       </div>
-      <ul className="cc-dx-people" aria-label={t("In the call")}>
+      {coreMarks ? <CorePartyRows call={call} nav={nav} stop={stop} focus={focus} /> : <ul className="cc-dx-people" aria-label={t("In the call")}>
         {call.people.slice(0, 10).map(person => <li key={person.id} className={person.speaking ? "is-speaking" : undefined}>
           <DiscordAvatar name={person.name} src={person.avatar ?? (call.voice ? undefined : faces.get(person.name))} size="md" />
           <span className="cc-dx-row-copy"><strong>{person.name}</strong>{person.speaking && <small>{t("Talking")}</small>}</span>
         </li>)}
         {state.participants.length > 10 && <li className="cc-dx-more">{t("+{count} more", { count: state.participants.length - 10 })}</li>}
-      </ul>
+      </ul>}
       <div className="cc-dx-controls">{(["mic", "sound", "leave"] as VoiceControl[]).filter((id) => state.controls.includes(id)).map((id) => {
         const off = (id === "mic" && muted) || (id === "sound" && !!state.deafened);
         const hint = id === "mic" ? micHint : id === "sound" ? (state.deafened ? "Undeafen" : "Deafen") : "Disconnect voice";
@@ -313,6 +318,7 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
   const hint = stops[focus]?.hint;
   const hints: Hint[] = [];
   if (hint) hints.push(["a", hint]);
+  if (stops[focus]?.side) hints.push(["dpadx", "Volume"]); // Core 3.2.0
   hints.push(["b", "Back"], ["home", "Close"]);
   useHints(hints, priority, active);
 

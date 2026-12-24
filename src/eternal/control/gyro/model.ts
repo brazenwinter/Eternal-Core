@@ -201,4 +201,4 @@ export function layoutWhen(changed: number | null, now = Date.now()): string {
 // ——— Jarvis over a game ———
 
 /** Whether the voice panel's state is one the small panel over a game shows. */
-export const showsOverGame = (phase: string) => ["listening", "thinking", "answer", "command", "muted", "trouble"].includes(phase);
+export const showsOverGame = (phase: string) => ["listening", "thinking", "answer", "command", "muted", "trouble", "choose"].includes(phase); // 3.2.0: close matches

@@ -43,6 +43,9 @@ pub(crate) struct Package {
 }
 
 impl Package {
+    /// Core 3.2.0 (tour E5, eternal/emu_move.rs): the program's file name inside Core's own copy.
+    pub(crate) fn executable(&self) -> &'static str { self.executable }
+
     fn download_size(&self) -> u64 {
         self.source.bytes + if self.id == "retroarch" { RETROARCH_CORES.bytes } else { 0 }
     }

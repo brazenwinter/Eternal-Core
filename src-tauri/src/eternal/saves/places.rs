@@ -96,13 +96,14 @@ pub fn folders(kind: Kind, program: &Path, rom: &Path) -> Vec<PathBuf> {
         }
         Kind::DuckStation => {
             let mut list = vec![base.join("memcards")];
-            if let Some(home) = std::env::var_os("USERPROFILE") { list.push(PathBuf::from(home).join("Documents").join("DuckStation").join("memcards")); }
+            // 3.2.0: both Documents folders (Windows' known one, which OneDrive may have moved, and %USERPROFILE%\Documents).
+            list.extend(crate::eternal::core_folders::documents_candidates().into_iter().map(|documents| documents.join("DuckStation").join("memcards")));
             list.into_iter().filter(|dir| dir.is_dir()).collect()
         }
         Kind::BesideRom => rom.parent().map(Path::to_path_buf).into_iter().collect(),
         Kind::Dolphin => {
             let mut roots = vec![base.join("User").join("GC")];
-            if let Some(home) = std::env::var_os("USERPROFILE") { roots.push(PathBuf::from(home).join("Documents").join("Dolphin Emulator").join("GC")); }
+            roots.extend(crate::eternal::core_folders::documents_candidates().into_iter().map(|documents| documents.join("Dolphin Emulator").join("GC")));
             roots.into_iter().filter(|dir| dir.is_dir()).flat_map(|root| {
                 ["USA", "EUR", "JAP"].into_iter().flat_map(move |region| ["Card A", "Card B"].into_iter().map({
                     let root = root.clone();

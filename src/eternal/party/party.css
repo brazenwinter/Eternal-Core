@@ -1,0 +1,233 @@
+/* Core 3.2.0 (boards M32Party, M32Reply, M32Motion "In a call"). Sizes are the boards' px at 1080p (1rem = 16px) in Core's own
+   page; in the small window over a game they are board px of that window (--px, set per window below). Motion uses the shared
+   tokens (look/motion.css): transform and opacity only, travel times --core-travel so Reduce Motion keeps just the fades. */
+
+.core-party-icon { width: 100%; height: 100%; display: block; }
+
+/* ——— Friends can't hear you (under Jarvis, while he listens) ——— */
+.core-party-quiet {
+  display: flex; align-items: center; gap: 1.125rem; margin-top: 1rem; padding-top: 1rem;
+  border-top: 1.4px solid rgb(244 244 241 / .12); color: #FF8A9C;
+  animation: core-party-quiet-in var(--core-dur-3, 320ms) var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) both;
+}
+.core-party-quiet.is-calm { color: rgb(244 244 241 / .72); }
+.core-party-quiet-icon { flex: none; width: 2.5rem; height: 2.5rem; }
+.core-party-quiet-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.core-party-quiet-copy strong { font-size: 1.625rem; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-party-quiet-copy small { font-size: 1rem; font-weight: 600; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-party-quiet-volume { flex: none; width: 1.875rem; height: 1.875rem; color: rgb(244 244 241 / .58); }
+
+.core-party-faces { display: inline-flex; gap: .875rem; flex: none; }
+.core-party-face {
+  --i: 0; width: 2.875rem; height: 2.875rem; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: #23282E; color: #f4f4f1; font-size: 1.125rem; font-weight: 700; flex: none;
+}
+.core-party-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-party-face.is-talking { box-shadow: 0 0 0 .1875rem #4fd58b; }
+/* M32Motion: they shrink to 86% and dim to a third, one after another (50 ms apart), over 0.32 s... */
+.core-party-faces.is-quiet .core-party-face {
+  animation: core-party-shrink var(--core-dur-3, 320ms) var(--core-ease-std, cubic-bezier(.2, .8, .2, 1)) both;
+  animation-delay: calc(100ms + var(--i) * 50ms);
+}
+/* ...and spring back as Jarvis lets go. */
+.core-party-faces.is-back .core-party-face {
+  animation: core-party-spring 360ms var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) both;
+  animation-delay: calc(var(--i) * 50ms);
+}
+
+/* ——— Friends can hear you (as Jarvis is done) ——— */
+.core-party-back {
+  position: fixed; z-index: 61; top: 7.875rem; left: 6.5rem;
+  display: flex; align-items: center; gap: 1.75rem; width: 35rem; min-height: 7rem; box-sizing: border-box; padding: 1rem 1.875rem;
+  border-radius: 1.625rem; background: rgb(6 6 8 / .9); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .16), 0 1.25rem 3.75rem rgb(0 0 0 / .5);
+  color: #f4f4f1;
+}
+.core-party-back-icon {
+  flex: none; width: 3rem; height: 3rem; color: #4fd58b;
+  animation: core-party-rise var(--core-dur-3, 340ms) var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) both;
+}
+.core-party-back.is-warn .core-party-back-icon { color: #FF8A9C; }
+.core-party-back-copy { display: flex; flex-direction: column; gap: .25rem; min-width: 0; flex: 1;
+  animation: core-party-rise var(--core-dur-3, 340ms) var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) 40ms both; }
+.core-party-back-copy strong { font-size: 1.625rem; font-weight: 650; line-height: 1.25; }
+.core-party-back-copy small { font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+
+@keyframes core-party-quiet-in { from { opacity: 0; transform: translate3d(calc(-1.875rem * var(--core-travel, 1)), 0, 0); } }
+@keyframes core-party-shrink { from { opacity: 1; transform: scale(1); } to { opacity: .34; transform: scale(calc(1 - .14 * var(--core-travel, 1))); } }
+@keyframes core-party-spring { from { opacity: .34; transform: scale(calc(1 - .14 * var(--core-travel, 1))); } to { opacity: 1; transform: scale(1); } }
+@keyframes core-party-rise { from { opacity: 0; transform: translate3d(0, calc(1.625rem * var(--core-travel, 1)), 0); } }
+
+/* ——— Keys as the boards draw them ——— */
+.core-party-key {
+  display: inline-grid; place-items: center; min-width: 2.125rem; height: 2.125rem; box-sizing: border-box; padding: 0 .6rem;
+  border-radius: 1.0625rem; box-shadow: inset 0 0 0 1.7px rgb(244 244 241 / .7); font-size: 1.0625rem; font-weight: 700; color: #f4f4f1;
+}
+.core-party-key.is-wide { border-radius: .625rem; }
+
+/* ——— The draft over a game (window over the game; also the draft in Core's own page) ——— */
+.core-party-reply-hud { display: flex; flex-direction: column; min-width: 0; }
+.core-party-reply-to { font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-party-reply-text { font-size: 1.8125rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.core-party-reply-note { font-size: 1.0625rem; font-weight: 600; color: #3FD0E0; margin-top: .25rem; }
+.core-party-reply-rule { height: 1.4px; background: rgb(244 244 241 / .12); margin: .875rem 0 .75rem; }
+.core-party-reply-keys { display: flex; align-items: center; gap: .875rem; font-size: 1.1875rem; white-space: nowrap; }
+.core-party-reply-key { display: inline-flex; align-items: center; gap: .875rem; }
+.core-party-reply-key em { font-style: normal; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-party-reply-keys b { font-weight: 650; }
+.core-party-reply-keys small { font-size: inherit; font-weight: 550; color: rgb(244 244 241 / .58); margin-left: 1.25rem; overflow: hidden; text-overflow: ellipsis; }
+
+/* ——— The reply card (Control Center, and Core's page outside a game): M32Reply's second frame ——— */
+.core-party-card {
+  position: fixed; z-index: 70; right: 2.5rem; top: 8.75rem; width: 50.625rem; max-width: calc(100vw - 5rem); box-sizing: border-box;
+  padding: 2.125rem 2.75rem 2.5rem; border-radius: 2.125rem; background: #050506; color: #f4f4f1;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .16), 0 1.875rem 5.625rem rgb(0 0 0 / .7);
+  animation: core-party-card-in var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both;
+}
+.core-party-card.is-page { right: auto; left: 6.5rem; top: 7.875rem; width: 46rem; }
+.core-party-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.core-party-card-head h2 { margin: 0; font-size: 2.125rem; font-weight: 700; }
+.core-party-card-head span { font-size: 1.3125rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-party-card-to { margin-top: 1.5rem; font-size: 1.375rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-party-card-row { margin-top: .75rem; display: flex; align-items: flex-start; gap: 1.5rem; }
+.core-party-card-row .core-party-face { width: 3.75rem; height: 3.75rem; font-size: 1.5rem; }
+.core-party-bubble {
+  flex: 1; min-width: 0; padding: 1.25rem 1.75rem; border-radius: 1.5rem; box-shadow: inset 0 0 0 1.6px rgb(63 208 224 / .55);
+  font-size: 1.8125rem; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere;
+}
+.core-party-bubble.is-empty { color: rgb(244 244 241 / .58); }
+.core-party-bubble.is-listening { box-shadow: inset 0 0 0 1.6px #3FD0E0, 0 0 1.5rem rgb(63 208 224 / .25); }
+.core-party-card-note { margin-top: .875rem; font-size: 1.125rem; font-weight: 600; color: #3FD0E0; }
+.core-party-card-note.is-warn { color: #FF8A9C; }
+.core-party-buttons { margin-top: 2.125rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.core-party-button {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .75rem; height: 4.625rem; border-radius: 1.25rem;
+  background: #000; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); color: #f4f4f1; font-size: 1.375rem; font-weight: 650;
+  border: 0; font-family: inherit; cursor: pointer;
+  transition: background-color var(--core-dur-1, 120ms) var(--core-ease-out, ease-out), color var(--core-dur-1, 120ms) var(--core-ease-out, ease-out);
+}
+.core-party-button .core-party-icon { width: 1.625rem; height: 1.625rem; }
+.core-party-button.is-focused { background: #f4f4f1; color: #0b0b0c; box-shadow: 0 0 0 3px var(--core-focus, #E0314A), 0 0 1.5rem rgb(224 49 74 / .35); }
+.core-party-button.is-focused::after { content: ""; position: absolute; left: 1.25rem; bottom: .5rem; width: 2.125rem; height: 3px; border-radius: 3px; background: #fff; mix-blend-mode: difference; }
+.core-party-button:disabled { opacity: .45; }
+.core-party-card-hints { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-size: 1rem; font-weight: 650; color: rgb(244 244 241 / .56); }
+.core-party-card-hints > span { display: inline-flex; align-items: center; gap: .5rem; }
+.core-party-choices { margin-top: 1.25rem; display: flex; flex-direction: column; gap: .75rem; }
+.core-party-choice {
+  display: flex; align-items: center; gap: 1.25rem; padding: .875rem 1.25rem; border-radius: 1.125rem; border: 0; background: transparent;
+  color: #f4f4f1; font-family: inherit; text-align: left; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14);
+}
+.core-party-choice strong { font-size: 1.5rem; font-weight: 650; }
+.core-party-choice small { display: block; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-party-choice.is-focused { box-shadow: 0 0 0 3px var(--core-focus, #E0314A), 0 0 1.5rem rgb(224 49 74 / .35); }
+.core-party-sent { margin-top: 1.25rem; display: flex; align-items: center; gap: 1rem; color: #4fd58b; font-size: 1.5rem; font-weight: 650;
+  animation: core-party-rise var(--core-dur-3, 320ms) var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1)) both; }
+.core-party-sent .core-party-icon { width: 2rem; height: 2rem; }
+@keyframes core-party-card-in { from { opacity: 0; transform: translate3d(calc(2rem * var(--core-travel, 1)), 0, 0); } }
+.core-party-card.is-page { animation-name: core-party-card-down; }
+@keyframes core-party-card-down { from { opacity: 0; transform: translate3d(0, calc(-1rem * var(--core-travel, 1)), 0); } }
+
+/* ——— Each friend's own volume (the Discord card in Control Center) ——— */
+.core-party-call-head { display: flex; flex-direction: column; gap: .25rem; margin: .25rem 0 .5rem; }
+.core-party-call-head strong { font-size: 1.5rem; font-weight: 650; }
+.core-party-call-head small { font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-party-friends { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.core-party-friend {
+  position: relative; display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; column-gap: 1.25rem; row-gap: .75rem;
+  align-items: center; padding: 1rem 1.25rem; border-radius: 1.5rem; outline: none;
+}
+.core-party-friend + .core-party-friend::before { content: ""; position: absolute; left: 1rem; right: 1rem; top: 0; height: 1.4px; background: rgb(244 244 241 / .1); }
+.core-party-friend.is-focused { box-shadow: 0 0 0 3px var(--core-focus, #E0314A), 0 0 1.5rem rgb(224 49 74 / .35); }
+.core-party-friend.is-focused::before, .core-party-friend.is-focused + .core-party-friend::before { opacity: 0; }
+.core-party-friend .core-party-face { grid-row: span 2; width: 4.75rem; height: 4.75rem; font-size: 1.75rem; }
+.core-party-friend-name { display: flex; align-items: baseline; gap: 1rem; min-width: 0; font-size: 1.6875rem; font-weight: 650; }
+.core-party-friend-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-party-friend-name em { font-style: normal; font-size: 1.1875rem; font-weight: 600; color: #4fd58b; }
+.core-party-friend-level { font-size: 1.4375rem; font-weight: 650; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums; }
+.core-party-friend.is-focused .core-party-friend-level { color: #f4f4f1; }
+.core-party-friend-level.is-off { font-size: 1.0625rem; color: rgb(244 244 241 / .58); }
+.core-party-slider { grid-column: 2 / span 2; position: relative; height: .5625rem; border-radius: .28rem; background: rgb(244 244 241 / .16); }
+.core-party-slider i { position: absolute; inset: 0 auto 0 0; width: 100%; border-radius: inherit; background: #f4f4f1; transform-origin: left center;
+  transition: transform var(--core-dur-1, 120ms) var(--core-ease-out, ease-out); }
+.core-party-friend.is-focused .core-party-slider i { background: var(--core-focus, #E0314A); }
+.core-party-slider u { position: absolute; inset: 0; transition: transform var(--core-dur-1, 120ms) var(--core-ease-out, ease-out); }
+.core-party-slider b { position: absolute; left: 0; top: 50%; width: 1.375rem; height: 1.375rem; margin: -.6875rem 0 0 -.6875rem; border-radius: 50%; background: #fff; }
+.core-party-friend.is-focused .core-party-slider b { box-shadow: 0 0 0 .3125rem rgb(224 49 74 / .5); }
+.core-party-slider.is-off { opacity: .35; }
+.core-party-call-note { margin: .5rem 1.25rem 0; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-party-switch-row {
+  display: flex; align-items: center; gap: 1.25rem; width: 100%; padding: 1rem 1.25rem; margin-top: .5rem; border: 0; border-radius: 1.125rem;
+  background: transparent; color: #f4f4f1; font-family: inherit; text-align: left; box-shadow: none;
+}
+.core-party-switch-row.is-focused { box-shadow: 0 0 0 3px var(--core-focus, #E0314A), 0 0 1.5rem rgb(224 49 74 / .35); }
+.core-party-switch-row > .core-party-icon { width: 1.875rem; height: 1.875rem; color: rgb(244 244 241 / .72); flex: none; }
+.core-party-switch-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .125rem; }
+.core-party-switch-copy strong { font-size: 1.5rem; font-weight: 650; }
+.core-party-switch-copy small { font-size: 1.125rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-party-switch { flex: none; width: 3.5rem; height: 2rem; border-radius: 1rem; background: rgb(244 244 241 / .2); position: relative;
+  transition: background-color var(--core-dur-2, 200ms) var(--core-ease-std, ease); }
+.core-party-switch::after { content: ""; position: absolute; top: .25rem; left: .25rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #f4f4f1;
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-spring, cubic-bezier(.3, 1.25, .5, 1)); }
+.core-party-switch.is-on { background: #4fd58b; }
+.core-party-switch.is-on::after { transform: translateX(1.5rem); }
+
+/* ——— The small window over a game (Hud.tsx): board px of each window ——— */
+.core-hud-party, .core-hud-reply, .core-hud-back {
+  position: absolute; box-sizing: border-box; color: #f4f4f1;
+  animation: core-hud-in var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)) both;
+}
+/* Jarvis listening with the line under him: 900 × 232 inside a 932 × 264 window. */
+.core-hud-party {
+  --px: calc(100vh / 264); inset: calc(16 * var(--px)); padding: calc(22 * var(--px)) calc(26 * var(--px));
+  border-radius: calc(28 * var(--px)); background: rgb(6 6 8 / .92); box-shadow: inset 0 0 0 1.5px rgb(63 208 224 / .38);
+}
+.core-hud-party-top { display: flex; align-items: center; gap: calc(24 * var(--px)); height: calc(86 * var(--px)); }
+.core-hud-party .core-hud-mark { width: calc(86 * var(--px)); height: calc(86 * var(--px)); }
+.core-hud-party .core-hud-lines { gap: calc(4 * var(--px)); }
+.core-hud-party .core-hud-small { font-size: calc(19 * var(--px)); }
+.core-hud-party .core-hud-main { font-size: calc(31 * var(--px)); }
+.core-hud-party .core-hud-wave { height: calc(48 * var(--px)); gap: calc(8 * var(--px)); }
+.core-hud-party .core-hud-wave i { width: calc(9 * var(--px)); }
+.core-hud-party .core-party-quiet { margin-top: calc(18 * var(--px)); padding-top: calc(20 * var(--px)); gap: calc(18 * var(--px)); }
+.core-hud-party .core-party-quiet-icon { width: calc(40 * var(--px)); height: calc(40 * var(--px)); }
+.core-hud-party .core-party-quiet-copy strong { font-size: calc(26 * var(--px)); }
+.core-hud-party .core-party-quiet-copy small { font-size: calc(16 * var(--px)); }
+.core-hud-party .core-party-faces { gap: calc(14 * var(--px)); }
+.core-hud-party .core-party-face { width: calc(46 * var(--px)); height: calc(46 * var(--px)); font-size: calc(18 * var(--px)); }
+.core-hud-party .core-party-quiet-volume { width: calc(30 * var(--px)); height: calc(30 * var(--px)); }
+/* The spoken reply: 780 × 182 inside an 812 × 214 window. */
+.core-hud-reply {
+  --px: calc(100vh / 214); inset: calc(16 * var(--px)); display: flex; align-items: flex-start; gap: calc(22 * var(--px));
+  padding: calc(22 * var(--px)) calc(28 * var(--px)) calc(18 * var(--px)) calc(22 * var(--px));
+  border-radius: calc(26 * var(--px)); background: rgb(6 6 8 / .9); box-shadow: inset 0 0 0 1.5px rgb(63 208 224 / .38);
+}
+.core-hud-reply .core-hud-mark { width: calc(68 * var(--px)); height: calc(68 * var(--px)); }
+.core-hud-reply .core-party-reply-hud { flex: 1; }
+.core-hud-reply .core-party-reply-to { font-size: calc(17 * var(--px)); }
+.core-hud-reply .core-party-reply-text { font-size: calc(29 * var(--px)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-hud-reply .core-party-reply-note { font-size: calc(16 * var(--px)); }
+.core-hud-reply .core-party-reply-rule { margin: calc(12 * var(--px)) 0 calc(14 * var(--px)); }
+.core-hud-reply .core-party-reply-keys { font-size: calc(19 * var(--px)); gap: calc(14 * var(--px)); }
+.core-hud-reply .core-party-reply-key { gap: calc(14 * var(--px)); }
+.core-hud-reply .core-party-key { height: calc(34 * var(--px)); min-width: calc(34 * var(--px)); font-size: calc(17 * var(--px)); padding: 0 calc(10 * var(--px)); border-radius: calc(17 * var(--px)); }
+.core-hud-reply .core-party-key.is-wide { border-radius: calc(10 * var(--px)); }
+.core-hud-reply .core-party-reply-keys small { margin-left: calc(20 * var(--px)); }
+/* Friends can hear you: 560 × 112 inside a 592 × 144 window. */
+.core-hud-back { --px: calc(100vh / 144); inset: calc(16 * var(--px)); }
+.core-hud-back .core-party-back { position: absolute; inset: 0; width: auto; min-height: 0; padding: 0 calc(30 * var(--px)); gap: calc(28 * var(--px)); border-radius: calc(26 * var(--px)); }
+.core-hud-back .core-party-back-icon { width: calc(48 * var(--px)); height: calc(48 * var(--px)); }
+.core-hud-back .core-party-back-copy strong { font-size: calc(26 * var(--px)); }
+.core-hud-back .core-party-back-copy small { font-size: calc(19 * var(--px)); }
+.core-hud-back .core-party-face { width: calc(40 * var(--px)); height: calc(40 * var(--px)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .core-hud-party, .core-hud-reply, .core-hud-back { animation-duration: var(--core-dur-2, 200ms); }
+}
+
+/* Inside the voice panel the card is a line under Jarvis, not a card of its own. */
+.core-voice .core-party-back {
+  position: static; width: auto; min-height: 0; margin-top: 1rem; padding: 1rem 0 0; gap: 1.125rem;
+  background: none; box-shadow: none; border-radius: 0; border-top: 1.4px solid rgb(244 244 241 / .12);
+}
+.core-voice .core-party-back-icon { width: 2.5rem; height: 2.5rem; }
+.core-voice .core-party-back-copy strong { font-size: 1.375rem; }
+.core-voice .core-party-back-copy small { font-size: 1rem; }

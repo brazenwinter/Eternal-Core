@@ -57,5 +57,9 @@ export const profileExport = (id: string, place: string) => core<string>("contro
 export const profileFiles = (kind: Kind) => core<ProfileFileEntry[]>("control_profile_files", { kind });
 export const profileImport = (place: string, file: string, kind: Kind) => core<Profile>("control_profile_import", { place, file, kind });
 
-export type JarvisView = { phase: string; words: string; answer: string; note: string | null; from: string | null };
+export type JarvisView = { phase: string; words: string; answer: string; note: string | null; from: string | null;
+  /** 3.2.0 (M32Natural): the follow-up's ring: when the mic opened (epoch ms; 0 while it opens), null without one; `burst`: he answered. */
+  ringAt?: number | null; burst?: boolean;
+  /** Core 3.2.0 (M32Party, M32Reply): the party line or a spoken reply over the game (party/hudView.ts). */
+  extra?: import("../../party/hudView").HudExtra | null };
 export const hudJarvis = (view: JarvisView) => core<void>("control_hud_jarvis", { view });

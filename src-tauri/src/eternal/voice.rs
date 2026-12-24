@@ -15,6 +15,14 @@
 //! Privacy (his rule, no exceptions): what he says goes only to Core's page, in the event. No log line, file or report
 //! holds his words or his audio; the log carries counts and times only ("heard 1.8 s, recognised in 0.34 s (core)").
 //! The event contract with the panel is in docs/eternal/LAYOUT.md (Voice, 2.5.0).
+//!
+//! Core 3.2.0 (boards M32Natural and M32Speak, signed off 24 Dec): a request can also end by itself (`Auto`). After a
+//! question of Jarvis's own the mic stays open with no button ("follow": up to 4 s for him to start, then it ends once he
+//! stops talking); the Speak key on Core's keyboard dictates ("dictate": it ends when he stops talking, and Core's own ears
+//! show the words at each pause). The moment his voice starts, a "speaking" event goes out (the ring round Jarvis's mark
+//! bursts). A follow-up nobody answered ends with reason "silence" and nothing is recognised: silence is never a yes.
+//! Other parts of Core can follow whether the mic is open for Jarvis with `on_listening` / `listening_now` (the party
+//! slice mutes Discord meanwhile); events only, never words.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -85,6 +93,8 @@ enum Heard {
     Preparing { mic: Option<String>, turn: u64 },
     Ready { mic: Option<String>, engine: &'static str, turn: u64 },
     Level { level: f32, turn: u64 },
+    /// 3.2.0: his voice began (a request that ends by itself). Sent once.
+    Speaking { turn: u64 },
     Words { text: String, turn: u64 },
     Phrase { text: String, turn: u64 },
     Done { reason: Option<&'static str>, detail: Option<String>, engine: &'static str, turn: u64 },
@@ -99,6 +109,12 @@ struct Turn {
     cancel: AtomicBool,
     finished: AtomicBool,
     words_heard: AtomicBool,
+    /// 3.2.0: a request that ends by itself gave up (nobody spoke): nothing is recognised.
+    gave_up: AtomicBool,
+    /// 3.2.0: `on_listening` was told this request opened the mic.
+    told: AtomicBool,
+    /// 3.2.0: Core's ears are working out the words so far (dictation), the final pass waits for it.
+    interim: AtomicBool,
     pressed: Instant,
     stop_at: Mutex<Option<Instant>>,
     wake: (Mutex<()>, Condvar),
@@ -107,7 +123,8 @@ struct Turn {
 impl Turn {
     fn new(id: u64) -> Self {
         Self { id, stop: AtomicBool::new(false), cancel: AtomicBool::new(false), finished: AtomicBool::new(false),
-            words_heard: AtomicBool::new(false), pressed: Instant::now(), stop_at: Mutex::new(None), wake: (Mutex::new(()), Condvar::new()) }
+            words_heard: AtomicBool::new(false), gave_up: AtomicBool::new(false), told: AtomicBool::new(false),
+            interim: AtomicBool::new(false), pressed: Instant::now(), stop_at: Mutex::new(None), wake: (Mutex::new(()), Condvar::new()) }
     }
     fn stopped(&self) -> bool { self.stop.load(Ordering::SeqCst) }
     fn cancelled(&self) -> bool { self.cancel.load(Ordering::SeqCst) }
@@ -157,6 +174,93 @@ fn note_early_stop(cancel: bool) {
     // A cancel outranks a stop asked in the same moment.
     let cancel = cancel || early.as_ref().is_some_and(|(at, was)| *was && at.elapsed() <= EARLY_STOP_FRESH);
     *early = Some((Instant::now(), cancel));
+}
+
+/// Core 3.2.0: how a request that needs no button ends (M32Natural's follow-up, M32Speak's dictation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Auto {
+    /// Nobody spoke by then: it gives up (reason "silence", nothing recognised).
+    pub wait_ms: u64,
+    /// After his voice, this much quiet ends it.
+    pub quiet_ms: u64,
+    /// Never longer than this.
+    pub max_ms: u64,
+    /// Core's own ears show the words so far at each pause (dictation).
+    pub interim: bool,
+}
+
+/// After a question of Jarvis's own: four seconds to start answering (the ring round his mark), then he listens until the
+/// answer ends.
+pub const FOLLOW: Auto = Auto { wait_ms: 4000, quiet_ms: 700, max_ms: 12_000, interim: false };
+/// The Speak key: it stops when he stops talking (A stops it sooner).
+pub const DICTATE: Auto = Auto { wait_ms: 8000, quiet_ms: 1500, max_ms: 30_000, interim: true };
+
+impl Auto {
+    /// The page's names for them ("follow", "dictate"); anything else is a held request.
+    pub fn named(name: &str) -> Option<Auto> {
+        match name { "follow" => Some(FOLLOW), "dictate" => Some(DICTATE), _ => None }
+    }
+}
+
+/// His voice, on the level scale (`voice_capture::level_of`, 60 dB): about -35 dBFS. Two readings in a row (about 130 ms)
+/// count as speech, so a click or a knock doesn't.
+pub const SPEECH_LEVEL: f32 = 0.42;
+/// A pause this long in dictation shows the words so far.
+pub const PAUSE_MS: u64 = 450;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EarStep { Wait, Began, Pause, Stop, GiveUp }
+
+/// Decides, one level reading at a time, when a request with no button ends. Pure (tested below).
+#[derive(Clone, Debug)]
+pub struct Ears { auto: Auto, run: u8, speech_at: Option<u64>, last_loud: u64, paused: bool, ended: bool }
+
+impl Ears {
+    pub fn new(auto: Auto) -> Self { Self { auto, run: 0, speech_at: None, last_loud: 0, paused: false, ended: false } }
+    pub fn began(&self) -> bool { self.speech_at.is_some() }
+
+    /// One reading `ms` after the mic opened.
+    pub fn hear(&mut self, ms: u64, level: f32) -> EarStep {
+        if self.ended { return EarStep::Wait; }
+        let loud = level.is_finite() && level >= SPEECH_LEVEL;
+        self.run = if loud { self.run.saturating_add(1) } else { 0 };
+        if self.speech_at.is_none() {
+            if self.run >= 2 { self.speech_at = Some(ms); self.last_loud = ms; return EarStep::Began; }
+            if ms >= self.auto.wait_ms { self.ended = true; return EarStep::GiveUp; }
+            return EarStep::Wait;
+        }
+        if loud { self.last_loud = ms; self.paused = false; }
+        if ms >= self.auto.max_ms { self.ended = true; return EarStep::Stop; }
+        let quiet = ms.saturating_sub(self.last_loud);
+        if quiet >= self.auto.quiet_ms { self.ended = true; return EarStep::Stop; }
+        if self.auto.interim && quiet >= PAUSE_MS && !self.paused { self.paused = true; return EarStep::Pause; }
+        EarStep::Wait
+    }
+
+    /// Without a level to go by (Windows' service with no meter): only the clock and whether words came.
+    pub fn by_clock(&mut self, ms: u64, words: bool) -> EarStep {
+        if self.ended { return EarStep::Wait; }
+        if !words && ms >= self.auto.wait_ms { self.ended = true; return EarStep::GiveUp; }
+        if ms >= self.auto.max_ms { self.ended = true; return EarStep::Stop; }
+        EarStep::Wait
+    }
+}
+
+type Listener = Box<dyn Fn(bool) + Send + Sync>;
+static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
+
+/// Core 3.2.0, for other parts of Core (the party slice mutes him on Discord while he talks to Jarvis): `listener(true)`
+/// when a request opens the mic for Jarvis, `listener(false)` when it closes. Called on the voice threads: keep it quick.
+pub fn on_listening(listener: impl Fn(bool) + Send + Sync + 'static) {
+    LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(listener));
+}
+
+/// Core 3.2.0: whether Core's mic is open for Jarvis right now.
+pub fn listening_now() -> bool { current().is_some_and(|turn| turn.told.load(Ordering::SeqCst) && !turn.finished.load(Ordering::SeqCst)) }
+
+fn notify(open: bool) {
+    let listeners = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
+    for listener in listeners.iter() { listener(open); }
 }
 
 /// The voice check's numbers for this run (never words or audio).
@@ -228,8 +332,14 @@ fn finish(app: &AppHandle, turn: &Arc<Turn>, engine: Engine, reason: Option<Reas
         if reason.is_none() { s.ok += 1; }
     });
     tell(app, Heard::Done { reason: reason.map(Reason::as_str), detail, engine: engine.as_str(), turn: turn.id });
-    let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    if current.as_ref().is_some_and(|now| now.id == turn.id) { *current = None; }
+    let was_current = {
+        let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+        let was = current.as_ref().is_some_and(|now| now.id == turn.id);
+        if was { *current = None; }
+        was
+    };
+    // 3.2.0: the mic is closed for Jarvis (unless a newer request already opened it again).
+    if turn.told.swap(false, Ordering::SeqCst) && (was_current || current().is_none()) { notify(false); }
 }
 
 /// The TV comes back when this request's mic closes, unless a newer request is listening.
@@ -240,9 +350,9 @@ fn release_duck(turn: &Turn) {
 
 enum Started { Ready, Ended(Option<String>) }
 
-/// Starts listening (`source`: "y", "view" or "search", for the log). Returns once the mic is really open, or with the
-/// plain reason it can't listen; everything after that arrives as events.
-pub(crate) fn start(app: &AppHandle, source: &str) -> Result<(), String> {
+/// Starts listening (`source`: "y", "view", "search", "follow", "key"… for the log). Returns once the mic is really open, or
+/// with the plain reason it can't listen; everything after that arrives as events. 3.2.0: `auto` ends it by itself.
+pub(crate) fn start(app: &AppHandle, source: &str, auto: Option<Auto>) -> Result<(), String> {
     if let Some(earlier) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() { earlier.request_stop(true); }
     let id = TURNS.fetch_add(1, Ordering::SeqCst) + 1;
     let turn = Arc::new(Turn::new(id));
@@ -262,15 +372,18 @@ pub(crate) fn start(app: &AppHandle, source: &str) -> Result<(), String> {
         return Err("Your mic is muted".into());
     }
     let guess = mic.device;
-    crate::log::info(&format!("[core:voice] listening ({source}, {} engine)", engine.as_str()));
+    crate::log::info(&format!("[core:voice] listening ({source}, {} engine{})", engine.as_str(),
+        match auto { Some(a) if a == FOLLOW => ", ends by itself: follow-up", Some(_) => ", ends by itself: dictation", None => "" }));
     tell(app, Heard::Preparing { mic: guess.clone(), turn: id });
     duck::duck("listening");
+    turn.told.store(true, Ordering::SeqCst);
+    notify(true);
     let (started_tx, started_rx) = mpsc::channel::<Started>();
     let worker_app = app.clone();
     let worker = turn.clone();
     let spawned = std::thread::Builder::new().name("core-voice".into()).spawn(move || match engine {
-        Engine::Core => run_core(&worker_app, &worker, guess, started_tx),
-        Engine::Windows => run_windows(&worker_app, &worker, guess, started_tx),
+        Engine::Core => run_core(&worker_app, &worker, guess, started_tx, auto),
+        Engine::Windows => run_windows(&worker_app, &worker, guess, started_tx, auto),
     });
     if spawned.is_err() {
         finish(app, &turn, engine, Some(Reason::Engine), Some("Voice isn't available".into()));
@@ -305,8 +418,36 @@ fn open_detail(failure: OpenFailure, mic: Option<&str>) -> (Reason, String) {
 
 fn not_sending(name: Option<&str>) -> String { format!("{} is connected but not sending sound", name.unwrap_or("The mic")) }
 
+/// 3.2.0: what an `EarStep` does to the request: his voice began (the ring bursts), it ended, or nobody spoke.
+fn act(app: &AppHandle, turn: &Arc<Turn>, step: EarStep) {
+    match step {
+        EarStep::Began => tell(app, Heard::Speaking { turn: turn.id }),
+        EarStep::Stop => turn.request_stop(false),
+        EarStep::GiveUp => { turn.gave_up.store(true, Ordering::SeqCst); turn.request_stop(true); }
+        EarStep::Wait | EarStep::Pause => {}
+    }
+}
+
+/// 3.2.0 (dictation, Core's own ears): the words so far, worked out on another thread while the mic keeps listening, sent as
+/// "words". The samples are wiped once used; nothing is logged but that it ran.
+fn interim_words(app: &AppHandle, turn: &Arc<Turn>, mut samples: Vec<f32>) {
+    let app = app.clone();
+    let worker = turn.clone();
+    let spawned = std::thread::Builder::new().name("core-voice-words".into()).spawn(move || {
+        let turn = worker;
+        capture::normalise(&mut samples);
+        let result = model::recognise(&samples);
+        for sample in samples.iter_mut() { *sample = 0.0; }
+        if let Ok(text) = result {
+            if !text.is_empty() && !turn.cancelled() && !turn.finished.load(Ordering::SeqCst) { tell(&app, Heard::Words { text, turn: turn.id }); }
+        }
+        turn.interim.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() { turn.interim.store(false, Ordering::SeqCst); }
+}
+
 /// Core's own ears: record while held (with the pre-roll), recognise on release.
-fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: mpsc::Sender<Started>) {
+fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: mpsc::Sender<Started>, auto: Option<Auto>) {
     let _com = capture::platform::Com::join();
     model::warm_up();
     let mut mic = match capture::platform::open() {
@@ -337,10 +478,23 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
     let mut stop_seen: Option<Instant> = None;
     let mut lost = false;
     let mut capped = false;
+    // 3.2.0: a request with no button ends by itself (Ears), timed from the moment the mic opened.
+    let mut ears = auto.map(Ears::new);
+    let opened = Instant::now();
     loop {
         if mic.read(&mut chunk).is_err() { lost = true; }
-        for level in meter.push(&chunk) { tell(app, Heard::Level { level, turn: turn.id }); }
+        let levels = meter.push(&chunk);
         take.push(&chunk);
+        for level in levels {
+            tell(app, Heard::Level { level, turn: turn.id });
+            if let Some(ears) = ears.as_mut() {
+                let step = ears.hear(opened.elapsed().as_millis() as u64, level);
+                if step == EarStep::Pause && !turn.interim.swap(true, Ordering::SeqCst) {
+                    interim_words(app, turn, take.snapshot());
+                }
+                act(app, turn, step);
+            }
+        }
         for sample in chunk.iter_mut() { *sample = 0.0; }
         chunk.clear();
         if lost || turn.cancelled() { break; }
@@ -353,6 +507,13 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
     release_duck(turn);
     if capped { crate::log::info("[core:voice] held for 30 s: stopped at the cap"); }
     stats(|s| s.peak = Some(take.peak()));
+    if turn.gave_up.load(Ordering::SeqCst) {
+        // 3.2.0: nobody answered (or the TV was all it heard before he spoke): nothing is recognised.
+        take.wipe();
+        crate::log::info(&format!("[core:voice] no answer in {} s: let go, nothing recognised", auto.map(|a| a.wait_ms / 1000).unwrap_or(4)));
+        finish(app, turn, Engine::Core, Some(Reason::Silence), None);
+        return;
+    }
     if turn.cancelled() {
         take.wipe();
         finish(app, turn, Engine::Core, Some(Reason::Cancelled), None);
@@ -370,6 +531,9 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
         finish(app, turn, Engine::Core, Some(Reason::Silence), Some(not_sending(name.as_deref())));
         return;
     }
+    // 3.2.0: the words-so-far pass (dictation) finishes first, so its words never land after the final ones.
+    let waited = Instant::now();
+    while turn.interim.load(Ordering::SeqCst) && waited.elapsed() < Duration::from_secs(4) { std::thread::sleep(Duration::from_millis(20)); }
     let mut samples = take.into_samples();
     capture::normalise(&mut samples);
     let began = Instant::now();
@@ -400,7 +564,7 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
 enum Win { Ready, Failed(Reason, String), Finished(Option<Reason>) }
 
 /// Windows' own speech service (as in 2.4.0), with the mic metered alongside for the level and the silence check.
-fn run_windows(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: mpsc::Sender<Started>) {
+fn run_windows(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: mpsc::Sender<Started>, auto: Option<Auto>) {
     let _com = capture::platform::Com::join();
     let (win_tx, win_rx) = mpsc::channel::<Win>();
     let service_app = app.clone();
@@ -419,10 +583,13 @@ fn run_windows(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started
     let mut peak = 0.0f32;
     let mut chunk = Vec::with_capacity(4096);
     let mut ready = false;
+    let mut ears = auto.map(Ears::new);
+    let mut ready_at: Option<Instant> = None;
     let outcome = loop {
         match win_rx.recv_timeout(Duration::from_millis(15)) {
             Ok(Win::Ready) => {
                 ready = true;
+                ready_at = Some(Instant::now());
                 let ready_ms = turn.pressed.elapsed().as_millis() as u64;
                 stats(|s| { s.ready_ms = Some(ready_ms); s.mic = name.clone(); });
                 tell(app, Heard::Ready { mic: name.clone(), engine: Engine::Windows.as_str(), turn: turn.id });
@@ -450,13 +617,30 @@ fn run_windows(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started
         if let Some(mic) = meter_mic.as_mut() {
             if mic.read(&mut chunk).is_err() { meter_mic = None; }
             peak = chunk.iter().fold(peak, |peak, sample| peak.max(sample.abs()));
-            if ready { for level in meter.push(&chunk) { tell(app, Heard::Level { level, turn: turn.id }); } }
+            if ready {
+                for level in meter.push(&chunk) {
+                    tell(app, Heard::Level { level, turn: turn.id });
+                    if let (Some(ears), Some(at)) = (ears.as_mut(), ready_at) {
+                        let step = ears.hear(at.elapsed().as_millis() as u64, level);
+                        act(app, turn, step);
+                    }
+                }
+            }
             for sample in chunk.iter_mut() { *sample = 0.0; }
             chunk.clear();
+        } else if let (Some(ears), Some(at)) = (ears.as_mut(), ready_at) {
+            // No meter: the clock, and whether Windows heard words.
+            let step = ears.by_clock(at.elapsed().as_millis() as u64, turn.words_heard.load(Ordering::SeqCst));
+            act(app, turn, step);
         }
     };
     drop(meter_mic);
     if metered { stats(|s| s.peak = Some(peak)); }
+    if turn.gave_up.load(Ordering::SeqCst) {
+        crate::log::info("[core:voice] no answer: let go, nothing passed on (windows)");
+        finish(app, turn, Engine::Windows, Some(Reason::Silence), None);
+        return;
+    }
     if turn.cancelled() { finish(app, turn, Engine::Windows, Some(Reason::Cancelled), None); return; }
     let words = turn.words_heard.load(Ordering::SeqCst);
     let silent_mic = metered && peak < DIGITAL_SILENCE;
@@ -564,9 +748,13 @@ pub fn voice_model_cancel() { model::cancel(); }
 #[tauri::command]
 pub async fn voice_check() -> VoiceCheck { tauri::async_runtime::spawn_blocking(check).await.unwrap_or_default() }
 
-/// The page's "speaking" (Jarvis answering): other apps stay low while he speaks.
+/// The page's "speaking" (Jarvis answering): other apps stay low while he speaks. 3.2.0: `reason` "follow" holds the TV low
+/// from his question until the follow-up ends, so it doesn't bob up between his voice and the mic opening.
 #[tauri::command]
-pub fn voice_duck(on: bool) { if on { duck::duck("speaking"); } else { duck::unduck("speaking"); } }
+pub fn voice_duck(on: bool, reason: Option<String>) {
+    let reason = if reason.as_deref() == Some("follow") { "follow" } else { "speaking" };
+    if on { duck::duck(reason); } else { duck::unduck(reason); }
+}
 
 /// At start: where the engine's DLLs are, and levels a previous run left lowered.
 pub fn init(app: &AppHandle) {
@@ -671,6 +859,99 @@ mod tests {
         assert_eq!(words["kind"], "words");
         let phrase = serde_json::to_value(Heard::Phrase { text: "a".into(), turn: 1 }).unwrap();
         assert_eq!(phrase["kind"], "phrase");
+    }
+
+    #[test]
+    fn a_follow_up_nobody_answers_gives_up_at_four_seconds() {
+        let mut ears = Ears::new(FOLLOW);
+        let mut ms = 0;
+        let mut last = EarStep::Wait;
+        while ms <= 5000 { last = ears.hear(ms, 0.2); if last != EarStep::Wait { break; } ms += 66; }
+        assert_eq!(last, EarStep::GiveUp);
+        assert!((4000..4100).contains(&ms), "{ms}");
+        assert_eq!(ears.hear(ms + 66, 0.9), EarStep::Wait, "ended: nothing more");
+    }
+
+    #[test]
+    fn one_loud_reading_is_not_speech() {
+        let mut ears = Ears::new(FOLLOW);
+        assert_eq!(ears.hear(100, 0.9), EarStep::Wait);
+        assert_eq!(ears.hear(166, 0.1), EarStep::Wait);
+        assert!(!ears.began());
+        assert_eq!(ears.hear(232, 0.6), EarStep::Wait);
+        assert_eq!(ears.hear(298, 0.6), EarStep::Began, "two in a row");
+    }
+
+    #[test]
+    fn an_answer_ends_once_he_stops() {
+        let mut ears = Ears::new(FOLLOW);
+        assert_eq!(ears.hear(1000, 0.7), EarStep::Wait);
+        assert_eq!(ears.hear(1066, 0.7), EarStep::Began);
+        // Speaking past the four seconds is fine once he began.
+        let mut ms = 1066;
+        while ms < 4800 { ms += 66; assert_eq!(ears.hear(ms, if ms % 200 < 100 { 0.6 } else { 0.5 }), EarStep::Wait); }
+        // Quiet: 700 ms later it ends.
+        let mut end = None;
+        while end.is_none() { ms += 66; if ears.hear(ms, 0.1) == EarStep::Stop { end = Some(ms); } }
+        assert!(end.unwrap() - 4800 >= 700 && end.unwrap() - 4800 < 800);
+    }
+
+    #[test]
+    fn dictation_shows_words_at_a_pause_and_stops_after_a_longer_one() {
+        let mut ears = Ears::new(DICTATE);
+        ears.hear(0, 0.7);
+        assert_eq!(ears.hear(66, 0.7), EarStep::Began);
+        let mut steps = Vec::new();
+        let mut ms = 66;
+        while ms < 66 + 2000 { ms += 66; let step = ears.hear(ms, 0.1); if step != EarStep::Wait { steps.push((ms - 66, step)); } }
+        assert_eq!(steps.first().map(|s| s.1), Some(EarStep::Pause));
+        assert!(steps.first().unwrap().0 >= PAUSE_MS);
+        assert_eq!(steps.last().map(|s| s.1), Some(EarStep::Stop));
+        assert!(steps.last().unwrap().0 >= DICTATE.quiet_ms);
+    }
+
+    #[test]
+    fn it_never_runs_past_its_cap() {
+        let mut ears = Ears::new(FOLLOW);
+        ears.hear(0, 0.8);
+        ears.hear(66, 0.8);
+        let mut ms = 66;
+        let mut step = EarStep::Wait;
+        while step == EarStep::Wait && ms < 20_000 { ms += 66; step = ears.hear(ms, 0.8); }
+        assert_eq!(step, EarStep::Stop);
+        assert!(ms >= FOLLOW.max_ms && ms < FOLLOW.max_ms + 70);
+    }
+
+    #[test]
+    fn without_a_meter_the_clock_decides() {
+        let mut ears = Ears::new(FOLLOW);
+        assert_eq!(ears.by_clock(3900, false), EarStep::Wait);
+        assert_eq!(ears.by_clock(4000, false), EarStep::GiveUp);
+        let mut heard = Ears::new(FOLLOW);
+        assert_eq!(heard.by_clock(4000, true), EarStep::Wait);
+        assert_eq!(heard.by_clock(12_000, true), EarStep::Stop);
+        assert_eq!(Auto::named("follow"), Some(FOLLOW));
+        assert_eq!(Auto::named("dictate"), Some(DICTATE));
+        assert_eq!(Auto::named("y"), None);
+    }
+
+    #[test]
+    fn the_speaking_event_carries_no_words() {
+        let speaking = serde_json::to_value(Heard::Speaking { turn: 3 }).unwrap();
+        assert_eq!(speaking["kind"], "speaking");
+        assert_eq!(speaking.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn listeners_hear_the_mic_open_and_close() {
+        use std::sync::atomic::AtomicUsize;
+        static OPENED: AtomicUsize = AtomicUsize::new(0);
+        static CLOSED: AtomicUsize = AtomicUsize::new(0);
+        on_listening(|open| { if open { OPENED.fetch_add(1, Ordering::SeqCst); } else { CLOSED.fetch_add(1, Ordering::SeqCst); } });
+        notify(true);
+        notify(false);
+        assert!(OPENED.load(Ordering::SeqCst) >= 1);
+        assert!(CLOSED.load(Ordering::SeqCst) >= 1);
     }
 
     #[test]

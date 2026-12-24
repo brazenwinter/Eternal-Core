@@ -13,6 +13,14 @@
 //! estimate, said so in the release notes). Answers are kept on disk, one small file per song under
 //! `core-lyrics\` in Core's data folder (written through a temporary file and a rename; a "none" answer is asked again
 //! after a week). Only the song's title, artist, album and length leave the PC.
+//!
+//! Core 3.2.0 (3.1.0 tour M3: his fan upload "Lil Uzi Vert - No Script (Cannon) (2017)" from a channel found nothing,
+//! because Core asked LRCLIB with the whole video title and the channel's name): Core now tries a few readings of a
+//! title, the way a person would type it: "Artist - Song" split (and the other way round), brackets and years dropped,
+//! upload noise ("prod.", "leak", "HQ", "| …") cut, then LRCLIB's free-text search. A record with word stamps
+//! ("<mm:ss.xx>", enhanced LRC) keeps them, so those lines light each word on time; the stamps never show as text. A
+//! "none" answer is asked again after six hours, not a week, and answers kept before 3.2.0 that said "none" are asked
+//! afresh. The User-Agent names Core's version and its page, as LRCLIB asks.
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -20,22 +28,55 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const API: &str = "https://lrclib.net/api";
-/// A song LRCLIB had nothing for is asked again after this long.
-const RETRY_NONE: Duration = Duration::from_secs(7 * 24 * 3600);
-/// One line of lyrics: its words and when it starts and ends (ms from the song's start).
+/// A song LRCLIB had nothing for is asked again after this long (3.2.0: six hours, was a week).
+const RETRY_NONE: Duration = Duration::from_secs(6 * 3600);
+/// 3.2.0: the cache's version; a "none" kept by an older version is asked again (its search was poorer).
+const CACHE_VERSION: u64 = 2;
+/// At most this many LRCLIB requests for one song (the readings of its title, then the free-text search).
+const MAX_ASKS: usize = 7;
+/// One line of lyrics: its words and when it starts and ends (ms from the song's start). `words`: each word's own
+/// start, when the record stamps them (enhanced LRC); empty otherwise.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Line { pub text: String, pub start_ms: u64, pub end_ms: u64 }
+pub struct Line { pub text: String, pub start_ms: u64, pub end_ms: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")] pub words: Vec<Word> }
+/// 3.2.0: one stamped word of a line.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Word { pub text: String, pub start_ms: u64 }
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
-    .timeout(Duration::from_secs(10)).user_agent("Core (Eternal game shell)").build().unwrap_or_default());
+    .timeout(Duration::from_secs(10))
+    .user_agent(concat!("Core/", env!("CARGO_PKG_VERSION"), " (Eternal game shell; https://github.com/M2Eternity/Eternal-Core)"))
+    .build().unwrap_or_default());
+
+/// 3.2.0: a line's words with their own stamps ("<00:12.50>word"), the stamps taken out of the text. Words before
+/// the first stamp start with the line. Pure.
+pub(crate) fn stamped_words(text: &str, line_start: u64, offset: i64) -> (String, Vec<Word>) {
+    if !text.contains('<') { return (text.to_owned(), Vec::new()); }
+    let mut words: Vec<Word> = Vec::new();
+    let mut at = line_start;
+    let mut rest = text;
+    let mut stamped = false;
+    loop {
+        let (before, after) = match rest.find('<') { Some(open) => (&rest[..open], Some(&rest[open + 1..])), None => (rest, None) };
+        for word in before.split_whitespace() { words.push(Word { text: word.chars().take(60).collect(), start_ms: at }); }
+        let Some(after) = after else { break };
+        let Some(close) = after.find('>') else { break };
+        if let Some(ms) = stamp(&after[..close]) { at = (ms as i64 - offset).max(0) as u64; stamped = true; }
+        rest = &after[close + 1..];
+    }
+    let text = words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ");
+    if !stamped { return (text, Vec::new()); }
+    (text, words)
+}
 
 /// LRC text as timed lines, in time order. A line with several stamps counts once per stamp; tags such as [ar:…] and
 /// [offset:…] are read (the offset moves every line). Each line ends where the next begins; the last at `length_ms`
 /// (or five seconds on when the length isn't known). Pure.
 pub(crate) fn parse_lrc(text: &str, length_ms: Option<u64>) -> Vec<Line> {
     let mut offset: i64 = 0;
-    let mut stamped: Vec<(u64, String)> = Vec::new();
+    let mut stamped: Vec<(u64, String, Vec<Word>)> = Vec::new();
     for raw in text.lines() {
         let mut rest = raw.trim();
         let mut stamps: Vec<u64> = Vec::new();
@@ -47,14 +88,18 @@ pub(crate) fn parse_lrc(text: &str, length_ms: Option<u64>) -> Vec<Line> {
             rest = inner[close + 1..].trim_start();
         }
         let words: String = rest.trim().chars().filter(|c| !c.is_control()).take(300).collect();
-        for at in stamps { stamped.push(((at as i64 - offset).max(0) as u64, words.clone())); }
+        for at in stamps {
+            let start = (at as i64 - offset).max(0) as u64;
+            let (text, timed) = stamped_words(&words, start, offset);
+            stamped.push((start, text, timed));
+        }
     }
-    stamped.sort_by_key(|(at, _)| *at);
+    stamped.sort_by_key(|(at, _, _)| *at);
     let mut lines: Vec<Line> = Vec::with_capacity(stamped.len());
-    for (index, (start, words)) in stamped.iter().enumerate() {
-        let end = stamped.get(index + 1).map(|(next, _)| *next)
+    for (index, (start, words, timed)) in stamped.iter().enumerate() {
+        let end = stamped.get(index + 1).map(|(next, _, _)| *next)
             .unwrap_or_else(|| length_ms.filter(|length| *length > *start).unwrap_or(start + 5_000));
-        lines.push(Line { text: words.clone(), start_ms: *start, end_ms: end.max(*start) });
+        lines.push(Line { text: words.clone(), start_ms: *start, end_ms: end.max(*start), words: timed.clone() });
     }
     lines.truncate(600);
     lines
@@ -94,6 +139,67 @@ pub(crate) fn plain_title(title: &str) -> String {
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(" - Topic").trim().to_owned()
+}
+
+/// 3.2.0 (M3): a title without anything in brackets, a year, or what fan uploads add ("prod. by …", "leak", "HQ",
+/// "unreleased", "| more text", "ft. …"). Pure.
+pub(crate) fn bare_title(title: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0i32;
+    for c in title.chars() {
+        match c { '(' | '[' | '{' => depth += 1, ')' | ']' | '}' => depth = (depth - 1).max(0), _ if depth == 0 => out.push(c), _ => {} }
+    }
+    let cut = |text: &str, marks: &[&str]| -> String {
+        let lower = text.to_lowercase();
+        // Byte places line up only when lower-casing kept every letter's length.
+        if lower.len() != text.len() { return text.to_owned(); }
+        let end = marks.iter().filter_map(|mark| lower.find(mark)).min().unwrap_or(text.len());
+        text[..end].to_owned()
+    };
+    let out = cut(&out, &["|", " prod.", " prod ", " produced by", " ft.", " ft ", " feat.", " feat ", " featuring ", " lyrics", " lyric video", " official"]);
+    let noise = ["leak", "leaked", "unreleased", "hq", "hd", "cdq", "snippet"];
+    let words: Vec<&str> = out.split_whitespace()
+        .filter(|word| {
+            let plain = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            !(plain.len() == 4 && plain.chars().all(|c| c.is_ascii_digit()) && (plain.starts_with("19") || plain.starts_with("20")))
+                && !noise.contains(&plain.as_str())
+        })
+        .collect();
+    words.join(" ").trim_matches(|c: char| c == '-' || c == '–' || c == '—' || c == ':' || c.is_whitespace()).to_owned()
+}
+
+/// 3.2.0 (M3): the (song, artist) pairs to ask LRCLIB for, best first and without repeats: the title as it is with
+/// the artist line; "Artist - Song" split both ways; the bare title with the artist line. A channel name that the
+/// title already names isn't used as the artist. Pure.
+pub(crate) fn readings(title: &str, artist: &str) -> Vec<(String, String)> {
+    let artist = artist.trim().trim_end_matches(" - Topic").trim().to_owned();
+    let lead = first_artist(&artist);
+    let plain = plain_title(title);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |song: String, by: String| {
+        let song = song.trim().to_owned();
+        if song.is_empty() { return; }
+        let key = (song.to_lowercase(), by.to_lowercase());
+        if !out.iter().any(|(s, a)| (s.to_lowercase(), a.to_lowercase()) == key) { out.push((song, by)); }
+    };
+    let split = [" - ", " – ", " — ", " -- "].iter().find_map(|dash| plain.split_once(dash));
+    match split {
+        Some((left, right)) => {
+            let (left, right) = (left.trim(), right.trim());
+            // "Artist - Song", the common shape, first; its artist may be several ("A x B", "A & B").
+            add(bare_title(right), first_artist(&bare_title(left)));
+            add(plain.clone(), lead.clone());
+            add(bare_title(left), first_artist(&bare_title(right)));
+            add(bare_title(right), lead.clone());
+        }
+        None => {
+            add(plain.clone(), lead.clone());
+            if lead != artist { add(plain.clone(), artist.clone()); }
+            add(bare_title(&plain), lead.clone());
+        }
+    }
+    out.truncate(4);
+    out
 }
 
 /// The first artist of "A, B & C" / "A feat. B". Pure.
@@ -148,17 +254,23 @@ pub(crate) fn cache_key(id: Option<&str>, title: &str, artist: &str, length: Opt
 fn folder() -> PathBuf { crate::paths::get().data().join("core-lyrics") }
 fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 
+/// Whether a kept answer still stands: a found one always; a "none" for six hours, and only if this version kept it.
+/// Pure.
+pub(crate) fn still_good(saved: &Value, now: u64) -> bool {
+    if saved["answer"]["source"].is_string() { return true; }
+    saved["v"].as_u64().unwrap_or(1) >= CACHE_VERSION && now.saturating_sub(saved["at"].as_u64().unwrap_or(0)) <= RETRY_NONE.as_secs()
+}
+
 fn cached(key: &str) -> Option<Value> {
     let saved: Value = serde_json::from_slice(&std::fs::read(folder().join(format!("{key}.json"))).ok()?).ok()?;
-    let found = saved["answer"]["source"].is_string();
-    if !found && now_secs().saturating_sub(saved["at"].as_u64().unwrap_or(0)) > RETRY_NONE.as_secs() { return None; }
+    if !still_good(&saved, now_secs()) { return None; }
     Some(saved["answer"].clone())
 }
 
 fn keep(key: &str, answer: &Value) {
     let dir = folder();
     if std::fs::create_dir_all(&dir).is_err() { return; }
-    let body = json!({ "at": now_secs(), "answer": answer });
+    let body = json!({ "v": CACHE_VERSION, "at": now_secs(), "answer": answer });
     let path = dir.join(format!("{key}.json"));
     let temp = dir.join(format!("{key}.json.tmp"));
     if std::fs::write(&temp, body.to_string()).is_ok() && std::fs::rename(&temp, &path).is_err() { let _ = std::fs::remove_file(&temp); }
@@ -171,31 +283,50 @@ async fn get(path: &str, query: &[(&str, String)]) -> Result<Option<Value>, Stri
     response.json::<Value>().await.map(Some).map_err(|_| "LRCLIB's answer couldn't be read".to_string())
 }
 
-/// LRCLIB's record for a song: the exact lookup (title, artist, album, length), then a search by the plain title and
-/// first artist.
-async fn lookup(title: &str, artist: &str, album: Option<&str>, length: Option<f64>) -> Result<Option<Value>, String> {
-    let track = plain_title(title);
-    let lead = first_artist(artist);
-    if track.is_empty() { return Ok(None); }
+/// LRCLIB's record for a song: the exact lookup (title, artist, album, length) for the first reading of its title,
+/// then a search for each reading ([`readings`]), then LRCLIB's free-text search with the bare title. A search answer
+/// with timed lyrics ends it; a plain-only one is kept in case nothing timed turns up. At most [`MAX_ASKS`] requests.
+/// Returns the record and which reading found it (for the log).
+async fn lookup(title: &str, artist: &str, album: Option<&str>, length: Option<f64>) -> Result<(Option<Value>, String), String> {
+    let readings = readings(title, artist);
+    let Some((first, first_by)) = readings.first().cloned() else { return Ok((None, String::new())) };
+    let timed = |record: &Value| record["syncedLyrics"].as_str().is_some_and(|text| !text.trim().is_empty());
+    let mut asks = 0usize;
     if let Some(seconds) = length.filter(|seconds| *seconds > 0.) {
-        // The whole artist line first ("Earth, Wind & Fire" is one name), then its first name alone.
+        // The whole artist line first ("Earth, Wind & Fire" is one name), then the first reading's artist.
         let whole = artist.trim().trim_end_matches(" - Topic").to_owned();
         let mut names = vec![whole];
-        if !names.contains(&lead) { names.push(lead.clone()); }
-        for name in names.into_iter().filter(|name| !name.is_empty()) {
-            let mut query = vec![("track_name", track.clone()), ("artist_name", name), ("duration", format!("{}", seconds.round() as u64))];
+        if !names.contains(&first_by) { names.push(first_by.clone()); }
+        for name in names.into_iter().filter(|name| !name.is_empty()).take(2) {
+            let mut query = vec![("track_name", first.clone()), ("artist_name", name), ("duration", format!("{}", seconds.round() as u64))];
             if let Some(album) = album.filter(|album| !album.trim().is_empty()) { query.push(("album_name", album.to_owned())); }
+            asks += 1;
             if let Some(record) = get("get", &query).await? {
-                if record["syncedLyrics"].as_str().is_some_and(|text| !text.trim().is_empty()) || record["instrumental"].as_bool() == Some(true) {
-                    return Ok(Some(record));
-                }
+                if timed(&record) || record["instrumental"].as_bool() == Some(true) { return Ok((Some(record), "exact".into())); }
             }
         }
     }
-    let mut query = vec![("track_name", track)];
-    if !lead.is_empty() { query.push(("artist_name", lead)); }
-    let found = get("search", &query).await?.unwrap_or(Value::Null);
-    Ok(best_record(found.as_array().map(Vec::as_slice).unwrap_or_default(), length))
+    let mut plain_only: Option<(Value, String)> = None;
+    for (index, (song, by)) in readings.iter().enumerate() {
+        if asks >= MAX_ASKS - 1 { break; }
+        let mut query = vec![("track_name", song.clone())];
+        if !by.is_empty() { query.push(("artist_name", by.clone())); }
+        asks += 1;
+        let found = get("search", &query).await?.unwrap_or(Value::Null);
+        if let Some(record) = best_record(found.as_array().map(Vec::as_slice).unwrap_or_default(), length) {
+            if timed(&record) { return Ok((Some(record), format!("reading {}", index + 1))); }
+            if plain_only.is_none() { plain_only = Some((record, format!("reading {}", index + 1))); }
+        }
+    }
+    // LRCLIB's free-text search: the bare title with the artist the first reading found.
+    let words = format!("{} {}", bare_title(&first), first_by).trim().to_owned();
+    if asks < MAX_ASKS && !words.is_empty() {
+        let found = get("search", &[("q", words)]).await?.unwrap_or(Value::Null);
+        if let Some(record) = best_record(found.as_array().map(Vec::as_slice).unwrap_or_default(), length) {
+            if timed(&record) || plain_only.is_none() { return Ok((Some(record), "free text".into())); }
+        }
+    }
+    Ok(plain_only.map_or((None, String::new()), |(record, how)| (Some(record), how)))
 }
 
 /// Line-timed lyrics for a song from LRCLIB (cached on disk). `id`: its YouTube Music id when it has one (the cache's
@@ -218,10 +349,12 @@ pub(crate) async fn music_lyrics_timed(id: Option<String>, title: String, artist
     }
     let length_ms = length.map(|seconds| (seconds * 1000.) as u64);
     match lookup(&title, &artist, album.as_deref(), length).await {
-        Ok(record) => {
+        Ok((record, how)) => {
             let answer = answer_of(record.as_ref(), length_ms);
-            crate::log::info(&format!("[core:music] lyrics: {} (LRCLIB, {} lines, {label})", kind_of(&answer),
-                answer["lines"].as_array().map(Vec::len).unwrap_or(0).max(answer["plain"].as_array().map(Vec::len).unwrap_or(0))));
+            let stamped = answer["lines"].as_array().is_some_and(|lines| lines.iter().any(|line| line["words"].is_array()));
+            crate::log::info(&format!("[core:music] lyrics: {} (LRCLIB, {} lines{}{}, {label})", kind_of(&answer),
+                answer["lines"].as_array().map(Vec::len).unwrap_or(0).max(answer["plain"].as_array().map(Vec::len).unwrap_or(0)),
+                if how.is_empty() { String::new() } else { format!(", by {how}") }, if stamped { ", word stamps" } else { "" }));
             let to_keep = answer.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || keep(&key, &to_keep)).await;
             Ok(answer)
@@ -268,6 +401,41 @@ mod tests {
         assert_eq!(first_artist("A, B & C"), "A");
         assert_eq!(first_artist("Someone feat. Other"), "Someone");
         assert_eq!(first_artist("Band - Topic"), "Band");
+    }
+
+    #[test]
+    fn fan_uploads_are_read_the_way_a_person_would_type_them() {
+        // His 3.1.0 tour: "Lil Uzi Vert - No Script (Cannon) (2017)" from the channel "backwoods1600".
+        let found = readings("Lil Uzi Vert - No Script (Cannon) (2017)", "backwoods1600");
+        assert_eq!(found[0], ("No Script".to_owned(), "Lil Uzi Vert".to_owned()));
+        assert!(found.len() <= 4);
+        assert_eq!(bare_title("No Script (Cannon) (2017)"), "No Script");
+        assert_eq!(bare_title("Song Name [HQ] prod. by Someone | 2019 leak"), "Song Name");
+        assert_eq!(bare_title("Track 2016 Leak"), "Track");
+        // A catalogue song stays as it is first, with its first artist.
+        let catalogue = readings("Paper Wings (Official Video)", "Mira Vale & Kai");
+        assert_eq!(catalogue[0], ("Paper Wings".to_owned(), "Mira Vale".to_owned()));
+        assert!(readings("", "x").is_empty());
+    }
+
+    #[test]
+    fn word_stamps_light_words_on_time_and_never_show_as_text() {
+        let lines = parse_lrc("[00:10.00]<00:10.00>Hello <00:10.80>bright <00:11.50>world\n[00:13.00]plain line", Some(20_000));
+        assert_eq!(lines[0].text, "Hello bright world");
+        assert_eq!(lines[0].words.iter().map(|word| word.start_ms).collect::<Vec<_>>(), vec![10_000, 10_800, 11_500]);
+        assert!(lines[1].words.is_empty());
+        assert_eq!(stamped_words("no stamps here", 0, 0), ("no stamps here".to_owned(), Vec::new()));
+        let json = serde_json::to_value(&lines[1]).unwrap();
+        assert!(json.get("words").is_none());
+    }
+
+    #[test]
+    fn a_none_is_asked_again_after_six_hours_and_old_nones_at_once() {
+        let none = json!({ "source": null });
+        assert!(still_good(&json!({ "v": 2, "at": 1000, "answer": none }), 1000 + 3600));
+        assert!(!still_good(&json!({ "v": 2, "at": 1000, "answer": none }), 1000 + 7 * 3600));
+        assert!(!still_good(&json!({ "at": 1000, "answer": none }), 1000 + 60));
+        assert!(still_good(&json!({ "at": 1000, "answer": { "source": "LRCLIB" } }), 1000 + 400 * 24 * 3600));
     }
 
     #[test]

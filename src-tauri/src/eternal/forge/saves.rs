@@ -108,7 +108,7 @@ fn templates(appid: u32, name: &str) -> Vec<String> {
 fn known(folder: &str) -> Option<PathBuf> { std::env::var_os(folder).map(PathBuf::from) }
 
 /// A template with Ludusavi's placeholders filled in; None when one can't be.
-fn resolve(template: &str, game_dir: &Path) -> Option<String> {
+fn resolve(template: &str, game_dir: &Path, documents: Option<&Path>) -> Option<String> {
     let home = known("USERPROFILE")?;
     let mut text = template.replace('\\', "/");
     let pairs: Vec<(&str, PathBuf)> = vec![
@@ -118,7 +118,7 @@ fn resolve(template: &str, game_dir: &Path) -> Option<String> {
         ("<winAppData>", known("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"))),
         ("<winLocalAppData>", known("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local"))),
         ("<winLocalAppDataLow>", home.join("AppData/LocalLow")),
-        ("<winDocuments>", home.join("Documents")),
+        ("<winDocuments>", documents.map(Path::to_path_buf).unwrap_or_else(|| home.join("Documents"))),
         ("<winPublic>", known("PUBLIC").unwrap_or_else(|| PathBuf::from("C:/Users/Public"))),
         ("<winProgramData>", known("PROGRAMDATA").unwrap_or_else(|| PathBuf::from("C:/ProgramData"))),
         ("<winDir>", known("WINDIR").unwrap_or_else(|| PathBuf::from("C:/Windows"))),
@@ -181,9 +181,16 @@ fn expand(path: &str) -> Vec<PathBuf> {
 pub fn locations(appid: Option<u32>, name: &str, game_dir: &Path) -> Vec<PathBuf> {
     let Some(appid) = appid else { return Vec::new() };
     let mut out: Vec<PathBuf> = Vec::new();
+    // 3.2.0: <winDocuments> read in both Documents folders (Windows' known one, which OneDrive may have moved, where games
+    // save, and %USERPROFILE%\Documents); only paths that exist are kept, each once.
+    let mut documents: Vec<Option<PathBuf>> = crate::eternal::core_folders::documents_candidates().into_iter().map(Some).collect();
+    if documents.is_empty() { documents.push(None); }
     for template in templates(appid, name) {
-        let Some(resolved) = resolve(&template, game_dir) else { continue };
-        for path in expand(&resolved) { if !out.contains(&path) { out.push(path); } }
+        for place in &documents {
+            let Some(resolved) = resolve(&template, game_dir, place.as_deref()) else { continue };
+            for path in expand(&resolved) { if !out.contains(&path) { out.push(path); } }
+            if !template.contains("<winDocuments>") { break; }
+        }
     }
     out
 }

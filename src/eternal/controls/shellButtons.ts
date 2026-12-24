@@ -21,7 +21,7 @@ import { useMusic } from "../../music";
 import { useStore } from "../../store";
 import { pipBig, setBig } from "../media/pipPlayer";
 import { coreMarksOn } from "../shell/marks";
-import { pressOrHold } from "./hold";
+import { pressOrHold, pressWatched } from "./hold";
 import { closeControlCenter } from "./home";
 import { KEEPER_WORDS, shellButtonKeeper, type ShellKeeper } from "./map";
 import { openOverVideo } from "./overVideo";
@@ -131,9 +131,18 @@ async function act(action: "l3" | "r3", held: boolean, from: From) {
   // Core 3.1.0 (3.0.0 tour: "closing the drop with R3 is logged as an open"): R3 with the Activities drop open closes it,
   // and says so. It lifts nothing (3.0.0 lifted the next layer over the drop itself, "lifted over layer 43").
   if (action === "r3" && !held && activitiesDropOpen()) {
+    useCoreShell.setState({ activitiesIntent: "close" });
     const done = shell.r3.tap();
+    if (!done) useCoreShell.setState({ activitiesIntent: undefined });
     log(`R3 → Activities closed${done ? "" : ": not now"}`);
     return;
+  }
+  // Core 3.2.0 (tour P5, "bug still there"): from Search, R3 opened the drop over it, then the Search layer went and the
+  // drop with it, so the next R3 opened it again and only the third closed it (his log, 1798102652-656). Search steps
+  // aside first, as the Control Center does, so one press opens and the next closes.
+  if (action === "r3" && !held && useStore.getState().overlay === "search") {
+    useStore.setState({ overlay: null });
+    await until(() => useStore.getState().overlay !== "search" && shell.ready(), 600);
   }
   const overDrop = action === "r3" && !held && from.step === "cc"; // the drop opens over the Control Center
   if (from.step === "ccGame") {
@@ -157,8 +166,9 @@ async function act(action: "l3" | "r3", held: boolean, from: From) {
     log(`${line} (from ${from.name})`);
     return;
   }
+  if (action === "r3") useCoreShell.setState({ activitiesIntent: "open" });
   const done = shell[action].tap();
-  if (!done) coreLiftCancel();
+  if (!done) { coreLiftCancel(); if (action === "r3") useCoreShell.setState({ activitiesIntent: undefined }); }
   log(`${line} (from ${from.name})${lift}${done ? "" : ": not now"}`);
 }
 
@@ -173,10 +183,16 @@ export function shellButtons(action: "l3" | "r3", repeat: boolean, phase: "press
     return false;
   }
   if (repeat || phase === "release") return true;
+  if (pressWatched(action)) return true;
   const from = whereFrom();
+  // Core 3.2.0 (tour P5): R3 opens the drop on the press, not when the thumb comes up (3.1.0 began 150-167 ms late,
+  // press_ms in his Motion check). A hold still opens all activities: the drop is its first step, and the page takes
+  // over from it. With the drop open, R3 still waits for the release, so a hold there opens all of them instead.
+  const early = action === "r3" && !activitiesDropOpen();
+  if (early) void act(action, false, from);
   pressOrHold(action, origin, {
-    tap: () => { void act(action, false, from); },
-    hold: () => { void act(action, true, from); },
+    tap: () => { if (!early) void act(action, false, from); },
+    hold: () => { void act(action, true, early ? whereFrom() : from); },
     where: `${action.toUpperCase()} (shell)`,
   });
   return true;

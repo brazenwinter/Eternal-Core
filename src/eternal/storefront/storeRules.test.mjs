@@ -132,3 +132,21 @@ test("the owned check rests off the Store once every buying window has closed (3
   assert.equal(ownedPollGoes(false, true), true);
   assert.equal(ownedPollGoes(false, false), false);
 });
+
+test("the key prompt shows only the key's last four, and Steam's own page takes the key in its field (3.2.0, B2)", async () => {
+  const { maskKey, KEY_STEP } = await import("./storeRules.ts");
+  assert.equal(maskKey("AAAAA-BBBBB-C7QX4"), "\u2022\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022\u2022-\u20227QX4");
+  assert.equal(maskKey("aaaaa-bbbbb-ccccc-ddddd-e7qx4").split("-").length, 5);
+  assert.ok(!maskKey("AAAAA-BBBBB-CCCCC").includes("AAAAA"));
+  assert.equal(maskKey(""), "");
+  assert.match(KEY_STEP.line, /in its field/);
+  const { readFileSync } = await import("node:fs");
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const rust = read("../../../src-tauri/src/eternal/store_window.rs");
+  assert.ok(!/append_pair\("key"/.test(rust), "the key never goes in the page's address");
+  const js = read("../../../src-tauri/src/eternal/store_registerkey.js");
+  assert.ok(!/accept_ssa|register_btn|\.click\(\)/.test(js), "Core never ticks Steam's agreement or presses Continue");
+  assert.match(js, /Core won't try again/);
+  const sheet = read("./BuySheet.tsx");
+  assert.ok(!/console\.(log|info|warn)\([^)]*key/i.test(sheet), "the key is never logged");
+});

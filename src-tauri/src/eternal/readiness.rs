@@ -48,7 +48,7 @@ fn emulator_label(preset: &str) -> &str {
     match preset {
         "retroarch" => "RetroArch", "melonds" => "melonDS", "duckstation" => "DuckStation", "pcsx2" => "PCSX2", "rpcs3" => "RPCS3",
         "dolphin" => "Dolphin", "cemu" => "Cemu", "azahar" => "Azahar", "eden" => "Eden", "ppsspp" => "PPSSPP", "xemu" => "xemu",
-        "xenia" => "Xenia", "flycast" => "Flycast", "vita3k" => "Vita3K", "mgba" => "mGBA", "mesen" => "Mesen", "mednafen" => "Mednafen",
+        "xenia" => "Xenia Canary", "flycast" => "Flycast", "vita3k" => "Vita3K", "mgba" => "mGBA", "mesen" => "Mesen", "mednafen" => "Mednafen",
         "mame" => "MAME", "snes9x" => "Snes9x", "mupen64plus" => "Mupen64Plus", "shadps4" => "shadPS4", _ => preset,
     }
 }
@@ -59,7 +59,8 @@ pub(crate) fn verdict(lack: &Lack, gaps: &[BiosGap], romm: bool) -> (&'static st
     match lack {
         Lack::Emulator(preset) if preset.is_empty() => ("emulator", "No emulator set up yet".into()),
         Lack::Emulator(preset) => ("emulator", format!("Needs an emulator. A sets up {}", emulator_label(preset))),
-        Lack::Core(core) => ("core", format!("RetroArch needs its core for this console ({})", core.trim_end_matches(".dll"))),
+        // Core 3.2.0 (tour E3, board Tour31Cores): no core names on screen; the log line keeps the file's name.
+        Lack::Core(_) => ("core", "Its emulator core is missing. One press installs Core's checked copy".into()),
         Lack::Nothing { .. } => match gaps.first() {
             None => ("ready", "Ready".into()),
             Some((label, found)) => {
@@ -119,7 +120,10 @@ pub async fn consoles(app: &AppHandle, consoles: Vec<String>) -> Vec<ConsoleRead
             (Lack::Nothing { executable, .. }, "ps4") => ps4_verdict(executable),
             _ => verdict(&lacking, &gaps, romm),
         };
-        log_changed(found.id, &line);
+        match &lacking {
+            Lack::Core(core) => log_changed(found.id, &format!("{line} ({})", core.trim_end_matches(".dll"))),
+            _ => log_changed(found.id, &line),
+        }
         out.push(ConsoleReady {
             console: found.id.to_string(), name: found.name.to_string(), state, line,
             emulator: match &lacking { Lack::Emulator(preset) if !preset.is_empty() => Some(preset.to_string()), _ => None },
@@ -185,7 +189,8 @@ mod tests {
         assert_eq!(verdict(&Lack::Emulator("retroarch"), &[("SCPH-1001".into(), false)], true).0, "emulator");
         assert_eq!(verdict(&Lack::Emulator("melonds"), &[], false).1, "Needs an emulator. A sets up melonDS");
         assert_eq!(verdict(&Lack::Core("melondsds_libretro.dll".into()), &[], false),
-            ("core", "RetroArch needs its core for this console (melondsds_libretro)".to_string()));
+            ("core", "Its emulator core is missing. One press installs Core's checked copy".to_string()));
+        assert_eq!(verdict(&Lack::Emulator("xenia"), &[], false).1, "Needs an emulator. A sets up Xenia Canary");
         assert_eq!(verdict(&set_up(), &[], true), ("ready", "Ready".to_string()));
         assert_eq!(verdict(&set_up(), &[("PS1 BIOS".into(), false)], true).1, "Needs PS1 BIOS. A brings it from your RomM");
         assert_eq!(verdict(&set_up(), &[("PS1 BIOS".into(), true)], false).1, "PS1 BIOS is there, but it isn't the right file");

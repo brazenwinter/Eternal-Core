@@ -479,3 +479,29 @@ How to keep this list:
   example `unins000.exe`) starts a play session.
 - **Fix (Core 3.1.0):** a folder match skips uninstallers and cleaners (`is_cleaner`); exe names the game lists still match.
 - **Where:** src-tauri/src/launcher.rs, src-tauri/src/eternal/steam_uninstall.rs.
+
+## 45. Mesen2's firmware folder is wrong with OneDrive folder backup on (Core 3.2.0)
+- **What:** `emulator_bios.rs` `default_folder` builds Mesen2's folder from `%USERPROFILE%\Documents`, but Mesen2 (like
+  Dolphin, PCSX2 and DuckStation) uses the Documents folder Windows names (`FOLDERID_Documents`), which OneDrive's folder
+  backup moves to `%USERPROFILE%\OneDrive\Documents`.
+- **Fix:** ask `SHGetKnownFolderPath(FOLDERID_Documents)` first (the file already has `windows_known_directory`), fall back
+  to the profile path.
+- **Where:** src-tauri/src/emulator_bios.rs.
+
+## 46. The Control Center stutters as it opens and closes (Core 3.2.0, not yet proven on his PC)
+- **What:** the shade's rise is motion's JavaScript `y`, so any main-thread work while it opens shows as stutter; the page
+  behind is covered with `content-visibility: hidden` the moment the scrim's fade ends (mid-rise), which stops that page's
+  style and layout, so everything that changed under the panel is redone in one long frame as it starts to close; and the
+  audio and power readings start empty on every opening, so their first replies redraw the whole panel mid-move.
+- **Fix (Core 3.2.0):** the rise and sink as CSS transform animations (compositor, nothing left transformed afterwards); the
+  covered views use `visibility: hidden`, set once the rise has landed; the last audio and power readings seed the next
+  opening and the polls start 420 ms after it.
+- **Where:** src/components/QuickMenu.tsx, src/control-center.css, src/useDeviceControls.ts.
+
+## 47. A Steam tool counted as a running game pauses the controllers' battery reading (Core 3.2.0, tour C3)
+- **What:** `pad_battery.rs` `paused()` is true while any non-`app:` item is in `running`. A Steam tool started from Steam
+  (Lossless Scaling, app 993090) is tracked like a game, so a pad whose level only Windows knows (an Xbox pad over XInput)
+  shows no battery all session.
+- **Fix:** leave out Steam apps whose appinfo type is a tool or application (Core reads Steam's `appcache\appinfo.vdf`,
+  eternal/steam_types.rs `running_is_tool`), or don't track tools as sessions at all.
+- **Where:** src-tauri/src/pad_battery.rs.

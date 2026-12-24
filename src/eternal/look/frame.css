@@ -3,10 +3,9 @@
    - pages are black (the starfield shows through);
    - content runs to the bottom of the screen: a fixed page ends 36 px up (2.25rem at 1080p, 24 CSS px at 1280x720), a
      scrolling list runs to the edge and fades out over the last 4rem only, and rests 48 px up at the end of its scroll;
-   - while the music strip shows (--core-np-strip-room on :root, set by music/strip/NowPlayingStrip.tsx) the frame carries
-     its room into each page. Since 3.1.0 (A2) the strip is a slim line in the hint row and that room is 1rem: lists run
-     to the edge and fade under it; what sits at the bottom left (Home's shelf, the Store's focus line, Media's info line)
-     rises to --core-np-strip-top, the top of the line;
+   - pages reserve nothing for music: since 3.2.0 (3.1.0 tour P1, board Tour31Player) the player is a chip in the top bar
+     beside the clock (music/chip/PlayerChip.tsx), so --core-page-strip is 0 and the hand-made lifts for 3.1.0's line at the
+     foot (Home's shelf, the Store's focus line, Media's info line, Continue watching) are gone;
    - one way to show hints: the slim hint (footer/SlimHint.tsx), as text floating over the fade, with no box behind it;
    - no filled grey boxes: a thin outline or the focus ring marks a group. The Control Center's widgets and the options
      sheets stay cards (they float over other screens); the drop, notices, the volume pill and the music strip float too,
@@ -23,7 +22,7 @@
   --core-page-gap: 2.25rem;                    /* where a fixed page ends: 36 px at 1080p */
   --core-page-end: 3rem;                       /* where a scrolled list rests at its end: 48 px */
   --core-page-fade: 4rem;                      /* the fade at the foot of a scrolling list */
-  --core-page-strip: var(--core-np-strip-room, 0rem);
+  --core-page-strip: 0rem;                     /* 3.2.0 (P1): the music player sits in the top bar; pages keep their foot */
   --core-page-bottom: max(var(--core-page-gap), var(--core-page-strip));
   --core-page-mask: linear-gradient(180deg, #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
   --core-frame-line: rgb(244 244 241 / .14);
@@ -61,7 +60,7 @@
 
 /* ===== L1: where every page ends ===== */
 
-/* The strip's room is carried into each page below (strip.css no longer pads .view). */
+/* 3.2.0 (P1): nothing on the page makes room for music any more (the chip is in the top bar). */
 
 /* Aster's tab pages (Discord, Music tabs and full player, the sign-in pages, panels): 5.75rem became the frame's bottom.
    The exceptions sit in :where() so the page rules that set their own place still win: Music's player bar keeps its 7rem
@@ -79,9 +78,8 @@
 
 /* Home without Continue watching: the shelf sits 44 px up (was 6.8rem) and the hero comes down with it, the same 22.2rem
    above the shelf as before. 2.5.0's Continue watching layout (.core-home-cw on the root) keeps its own. */
-/* 3.1.0 (A2, board Tour30Strip): while the music line shows, the shelf sits just above it (44 px up becomes 92 px), the
-   one page that moves for it, because its shelf is pinned to the bottom. */
-:root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: max(calc(var(--core-page-bottom) + .5rem), var(--core-np-strip-top, 0rem)); }
+/* 3.2.0 (P1): the shelf no longer rises for music (3.1.0's line at the foot is now the top bar's chip). */
+:root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: calc(var(--core-page-bottom) + .5rem); }
 :root:not(.core-aster-mode):not(.core-home-cw) .home:not(.has-square-shelf) .hero { bottom: calc(var(--home-shelf-bottom) + 22.2rem); }
 
 /* Library and Emulation: the cards run to the edge and fade over the last 4rem only (was 8rem up to 4.5rem). */
@@ -120,7 +118,7 @@
   scroll-padding-bottom: calc(var(--core-page-fade) + 2.5rem + var(--core-page-strip)); mask-image: var(--core-page-mask);
 }
 :root:not(.core-aster-mode) .core-store-focus {
-  bottom: max(1.125rem, var(--core-np-strip-top, 0rem)); right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;
+  bottom: 1.125rem; right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;
   text-shadow: 0 1px .75rem rgb(0 0 0 / .9);
 }
 :root:not(.core-aster-mode) .core-store-panel { bottom: var(--core-page-bottom); }
@@ -139,8 +137,8 @@
 
 /* Media: the tiles end above a slimmer info line at the foot (was body 7.5rem, a 6rem grey band); the viewer's bar floats
    just above the hints (was 5.5rem). */
-:root:not(.core-aster-mode) .core-media-body { bottom: calc(var(--core-np-strip-top, var(--core-page-strip)) + 5.25rem); }
-:root:not(.core-aster-mode) .core-media-info { bottom: var(--core-np-strip-top, var(--core-page-strip)); height: 4.5rem; }
+:root:not(.core-aster-mode) .core-media-body { bottom: 5.25rem; }
+:root:not(.core-aster-mode) .core-media-info { bottom: 0; height: 4.5rem; }
 :root:not(.core-aster-mode) .core-media-viewer-bar { bottom: calc(var(--core-page-bottom) + 2.25rem); }
 
 /* Activities, Quick Resume and Achievements pages: the frame's bottom (was 5.5rem); their lists run to the edge. */
@@ -174,8 +172,7 @@
   .cm-continue-card, .cm-card, .cm-chip, .cm-explore-tile, .cm-cards .cm-row, .core-ytm-signin-card,
   .core-ach-page .core-ach-row:not(.is-ultra, .is-mastery), .core-ach-tier,
   .core-source-hit,
-  .core-activities-page .core-activity-row:not(.is-new),
-  .core-activity-drop .core-activity-row:not(.is-new)
+  .core-activities-page .core-activity-row:not(.is-new)
 ):not(.is-focused):not(:focus-visible) {
   background: transparent; border-color: transparent; box-shadow: var(--core-frame-outline);
 }
@@ -189,8 +186,7 @@
   .cm-continue-card, .cm-card, .cm-chip, .cm-explore-tile, .cm-cards .cm-row, .core-ytm-signin-card,
   .core-ach-page .core-ach-row:not(.is-ultra, .is-mastery), .core-ach-tier,
   .core-source-hit,
-  .core-activities-page .core-activity-row:not(.is-new),
-  .core-activity-drop .core-activity-row:not(.is-new)
+  .core-activities-page .core-activity-row:not(.is-new)
 ):is(.is-focused, :focus-visible) { background: transparent; border-color: transparent; }
 /* A chosen one (the controller in use) shows by a brighter outline, now that there's no lighter fill. */
 :root:not(.core-aster-mode) .core-ctl-padchip.is-on:not(.is-focused) { box-shadow: var(--core-frame-outline-on); }
@@ -245,12 +241,12 @@
 
 /* ===== What floats over every page: dark glass in black ===== */
 /* The drop, a notice, the volume pill: black glass with the outline, readable over a game, never the gunmetal slab. No
-   blur on the drop (it unrolls with a clip, and a blur under a moving clip costs frames). 3.1.0 (M4): the drop's fill and
-   edge are layers of its own (core-activities.css), so they're given here as values. */
-:root:not(.core-aster-mode) .core-activity-drop { --core-drop-bg: rgb(0 0 0 / .9); --core-drop-edge: 0 1.875rem 5rem rgb(0 0 0 / .6), var(--core-frame-outline); }
+   blur on the drop (it unrolls with a clip, and a blur under a moving clip costs frames). 3.2.0 (3.1.0 tour P5, board
+   Tour31Activities): the drop is the exception: black on black hid the box while it moved, so it keeps 2.5.0's opaque
+   gunmetal glass with its own outline and raised cards (core-activities.css). */
 :root:not(.core-aster-mode) .core-notice-card { background: var(--core-float-bg); box-shadow: var(--core-float-shadow), var(--core-frame-outline); }
 :root:not(.core-aster-mode) .core-volume-pill { background: var(--core-float-bg); box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45), var(--core-frame-outline); }
-/* The music strip (3.1.0, A2): a line of text in the hint row, with no glass at all (music/strip/strip.css). */
+/* The music player (3.2.0, P1): a chip in the top bar with its own quiet glass (music/chip/chip.css), not on the page. */
 /* The photo viewer's bar floats over the picture. */
 :root:not(.core-aster-mode) .core-media-viewer-bar { background: rgb(0 0 0 / .6); box-shadow: var(--core-frame-outline); }
 

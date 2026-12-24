@@ -18,6 +18,7 @@ import { CinemaOptions, type CinemaOptionSection } from "./CinemaOptions";
 import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
 import { creditsStart } from "../eternal/streams/nextUpRules"; // Core 2.4.0: early only at marked credits
 import { streamSeeThrough, usePipHoldsStream } from "../eternal/streams/pipHome"; // Core 2.3.0
+import { clockHasRun } from "../eternal/streams/wayRules"; // Core 3.2.0 (V2): show a stream once its clock has run 1.5 s
 
 /**
  * Stremio playback through libmpv, drawn by mpv under a transparent WebView: every container and codec,
@@ -182,6 +183,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
     let clockAdvanced = false;
     let clockSteps = 0;
     let lastClockProbe = 0;
+    let runningFrom: number | undefined; // Core 3.2.0 (V2)
     let checking = false;
     let checkAgain = false;
     const stops: (() => void)[] = [];
@@ -229,6 +231,19 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       setStarted(true);
       report("presented");
       api.log("info", `Cinema mpv first playback frame (${videoPresented ? "picture" : "audio only"})`);
+    };
+    // Core 3.2.0 (V2, as Aster 1.2's revealRunning): the clock has run 1.5 s, so the stream plays: it shows now rather than
+    // waiting for mpv to say a picture is up (a dead link still fails at the deadline).
+    const revealRunning = () => {
+      if (!alive || startedRef.current) return;
+      setVideoOut(true);
+      startedRef.current = true;
+      window.clearTimeout(deadline);
+      window.clearTimeout(localWatch);
+      window.clearTimeout(resumeWatch);
+      setStarted(true);
+      report("presented-running");
+      api.log("info", "[core:streams] the stream's clock ran 1.5 s, so Core shows it");
     };
     const retryResume = async () => {
       if (!alive || startedRef.current || resumeRetried) return;
@@ -281,7 +296,9 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
             if (clockSteps >= 2 && !clockAdvanced) {
               clockAdvanced = true;
               advancedAt = performance.now();
+              runningFrom = value; // Core 3.2.0 (V2)
             }
+            if (!seeking && clockHasRun(runningFrom, value)) revealRunning(); // Core 3.2.0 (V2): Aster 1.2's revealRunning
             const now = performance.now();
             if (step > 0 && clockAdvanced && !seeking && now - lastClockProbe >= 250) {
               lastClockProbe = now;

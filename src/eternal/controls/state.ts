@@ -14,6 +14,9 @@ type Shell = {
   activities: number;
   /** Core 3.1.0: the drop-down is open now (CoreActivities reports it), so the log can tell an R3 that closes it. */
   dropOpen?: boolean;
+  /** Core 3.2.0 (tour P5): what the last R3 meant, decided by the shell from what is on screen, so a press never counts
+   *  as a second open (3.1.0, from Search: the drop thought it was open while nothing showed). Taken once. */
+  activitiesIntent?: "open" | "close";
   /** 2.3.0: the search group to open on (the screen's own results first); taken once by Core's search when it opens. */
   searchFirst?: SearchFirst;
 };

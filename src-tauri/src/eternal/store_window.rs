@@ -12,6 +12,11 @@
 //! Steam's thank-you page offers `steam://install/<id>`: instead of dropping that link, Core takes it as "start the
 //! download", closes the window and tells the frontend ("core-store-install"), which starts Core's own silent download.
 //! Every step logs as "[core] buy: …" so the after-buy chain can be read from aster.log.
+//! Core 3.2.0 (3.1.0 tour B2, board Tour31Shop's key step): the key no longer travels in the page's address (that address
+//! was likely kept in the window's history on disk). Core opens Activate a product plainly and fills Steam's "Product code"
+//! field by script (store_registerkey.js) once the page has loaded. The key is held in memory only until it is filled (or
+//! the window closes), never logged, never kept. Core never ticks Steam's agreement and never presses Continue; a refused
+//! key gets a plain reason over Steam's page that stays until he presses OK, and Core never tries again by itself.
 //! Xbox Buy (2.5.0) opens xbox.com's page for the game here too, in the Xbox sign-in's own profile; Edge stays its
 //! fallback until it's been tried on his PC (buy.rs).
 
@@ -24,6 +29,25 @@ const XBOX_LABEL: &str = "core-xbox-store";
 /// Windows has torn it down, and a second press right after closing the first used to collide with it.
 static CURRENT: Mutex<Option<String>> = Mutex::new(None);
 static CURRENT_XBOX: Mutex<Option<String>> = Mutex::new(None);
+/// Core 3.2.0 (B2): the key waiting for Steam's Activate page to load, in memory only; taken (cleared) as it is filled.
+static PENDING_KEY: Mutex<Option<String>> = Mutex::new(None);
+
+/// Pure: the fill script for Steam's Activate page with the key in it. None unless the key is key-shaped (letters, digits and
+/// dashes only), so nothing else can ever reach the page's script.
+pub fn fill_script(key: Option<&str>) -> Option<String> {
+    let key = key.unwrap_or_default();
+    if !key.is_empty() && !key_shaped(key) { return None; }
+    Some(include_str!("store_registerkey.js").replace("__CORE_KEY__", key))
+}
+
+/// Pure: Steam's answer as the page script left it, in the log's words (never the key).
+pub fn key_answer_line(state: &serde_json::Value) -> Option<String> {
+    match state["answer"].as_str()? {
+        "refused" => Some(format!("steam refused the key ({}); Core's reason stays up until OK, no retry", state["reason"].as_str().unwrap_or("other"))),
+        "taken" => Some("steam took the key".into()),
+        _ => None,
+    }
+}
 
 fn log(text: &str) { crate::log::info(&format!("[core] store window: {text}")); }
 fn buy_log(text: &str) { crate::log::info(&format!("[core] buy: {text}")); }
@@ -98,17 +122,51 @@ pub fn key_shaped(key: &str) -> bool {
         && key.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-')
 }
 
-/// Steam's "Activate a product" page in this window, with the key filled in when there is one.
+/// Steam's "Activate a product" page in this window. Core 3.2.0 (B2): a key is filled into Steam's field once the page has
+/// loaded, never put in the address.
 pub fn register_key(app: &AppHandle, key: Option<&str>) -> Result<(), String> {
-    let mut url = Url::parse("https://store.steampowered.com/account/registerkey").map_err(|error| error.to_string())?;
+    let url = Url::parse("https://store.steampowered.com/account/registerkey").map_err(|error| error.to_string())?;
     if let Some(key) = key {
         if !key_shaped(key) { return Err("That doesn't look like a Steam key".into()); }
-        url.query_pairs_mut().append_pair("key", key);
     }
-    log(&format!("opening Activate a product{}", if key.is_some() { " with a key filled in" } else { "" }));
+    if let Ok(mut pending) = PENDING_KEY.lock() { *pending = key.map(str::to_owned); }
+    log(&format!("opening Activate a product{}", if key.is_some() { "; Core fills Steam's field once it loads" } else { "" }));
     let result = open_inner(app, url);
     if let Err(error) = &result { crate::log::warn(&format!("[core] store window: couldn't open Activate a product: {error}")); }
     result
+}
+
+/// Core 3.2.0 (B2): Steam's Activate page has loaded: the waiting key goes into Steam's field (taken from memory as it goes),
+/// then Steam's answer is watched for the log. Never the key in a log line.
+fn fill_key(window: &tauri::WebviewWindow) {
+    let key = PENDING_KEY.lock().ok().and_then(|mut pending| pending.take());
+    let Some(script) = fill_script(key.as_deref()) else { log("the key wasn't key-shaped, so nothing was filled"); return };
+    drop(key);
+    match window.eval(&script) {
+        Ok(()) => buy_log("Activate a product: Core filled Steam's field; the agreement and Continue are his"),
+        Err(error) => { crate::log::warn(&format!("[core] buy: Activate a product: the field couldn't be filled ({error})")); return; }
+    }
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut said: Option<String> = None;
+        // Up to ten minutes: he may take his time over the agreement.
+        for _ in 0..400 {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let Ok(url) = window.url() else { break };
+            if !url.path().starts_with("/account/registerkey") { break; }
+            let (send, mut recv) = tokio::sync::mpsc::channel(1);
+            if window.eval_with_callback("JSON.stringify(window.__coreKeyState || null)", move |answer| { let _ = send.try_send(answer); }).is_err() { break; }
+            let Ok(Some(answer)) = tokio::time::timeout(std::time::Duration::from_secs(3), recv.recv()).await else { continue };
+            // The callback gets the JSON text of the expression's value: a JSON string holding the state's JSON.
+            let state: serde_json::Value = serde_json::from_str::<String>(&answer).ok().and_then(|text| serde_json::from_str(&text).ok())
+                .or_else(|| serde_json::from_str(&answer).ok()).unwrap_or(serde_json::Value::Null);
+            if let Some(line) = key_answer_line(&state) {
+                if said.as_deref() != Some(line.as_str()) { buy_log(&line); }
+                if state["answer"] == "taken" { break; }
+                said = Some(line);
+            }
+        }
+    });
 }
 
 /// Closes the Steam store window, if one is open (after Steam's own Install, or once the purchase shows as owned).
@@ -171,6 +229,7 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
             if load.url().path().starts_with("/login") { log(&format!("showing {at}: not signed in to Steam in Core's profile")); }
             else if load.url().path().starts_with("/agecheck/") { log(&format!("showing {at}: Steam's age check; d-pad moves day, month and year, he picks the date")); }
             else if load.url().host_str() == Some("checkout.steampowered.com") { buy_log(&format!("steam checkout showing ({at})")); }
+            else if load.url().path().starts_with("/account/registerkey") { log(&format!("showing {at}")); fill_key(&window); }
             else { log(&format!("showing {at}")); }
         })
         .build()
@@ -182,6 +241,7 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             if let Ok(mut current) = CURRENT.lock() { if current.as_deref() == Some(closed.as_str()) { *current = None; } }
+            if let Ok(mut pending) = PENDING_KEY.lock() { *pending = None; } // Core 3.2.0 (B2): a key never outlives its window
             buy_log("steam window closed");
             // Core has the screen back (Buy keeps checking what he owns, offers to activate a key, re-reads the wishlist).
             let _ = handle.emit("core-store-window-closed", "steam");
@@ -290,5 +350,19 @@ mod tests {
         assert!(!key_shaped("aaaaa-bbbbb-ccccc"));
         assert!(!key_shaped("AAAAA-BBBBB-CCCCC&x=1"));
         assert!(!key_shaped("https://example.com"));
+    }
+
+    #[test]
+    fn the_key_goes_into_steams_field_never_the_address() {
+        let script = fill_script(Some("AAAAA-BBBBB-CCCCC")).unwrap();
+        assert!(script.contains("const key = \"AAAAA-BBBBB-CCCCC\";"));
+        assert!(!script.contains("__CORE_KEY__"));
+        assert!(fill_script(Some("AAAAA\";alert(1)//")).is_none());
+        assert!(fill_script(None).unwrap().contains("const key = \"\";"));
+        // Core never ticks Steam's agreement or presses Continue.
+        assert!(!script.contains("accept_ssa") && !script.contains("register_btn") && !script.contains(".click()"));
+        assert_eq!(key_answer_line(&serde_json::json!({ "answer": "refused", "reason": "already-used" })).as_deref(),
+            Some("steam refused the key (already-used); Core's reason stays up until OK, no retry"));
+        assert_eq!(key_answer_line(&serde_json::json!({ "step": "filled" })), None);
     }
 }

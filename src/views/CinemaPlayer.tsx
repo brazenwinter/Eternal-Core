@@ -25,6 +25,7 @@ import { MpvPlayback } from "./MpvPlayback";
 import { CinemaLoadingError, CinemaLoadingScreen, type LoadingSample } from "./CinemaLoadingScreen";
 import { CinemaOptions, type CinemaOption, type CinemaOptionSection } from "./CinemaOptions";
 import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
+import { clockHasRun } from "../eternal/streams/wayRules"; // Core 3.2.0 (V2)
 
 export type CinemaArtwork = { background?: string; poster?: string; logo?: string; local?: { background?: string; poster?: string; logo?: string } | null };
 export type CinemaPlaying = { id: string; name: string; url: string; at: number; subtitles: Subtitle[]; youtube?: string;
@@ -423,6 +424,19 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
     });
     return () => element.cancelVideoFrameCallback(callback);
   }, [attempt]);
+  // Core 3.2.0 (V2, as Aster 1.2's showIfRunning): once the video's clock has run 1.5 s it plays, so it shows, even if no
+  // frame callback has said so yet.
+  useEffect(() => {
+    if (firstFrame || failure) return;
+    let from: number | undefined;
+    const timer = window.setInterval(() => {
+      const element = video.current;
+      if (!element || element.paused || element.seeking || failed.current) return;
+      if (from === undefined) { if (element.currentTime > 0) from = element.currentTime; return; }
+      if (clockHasRun(from, element.currentTime)) { window.clearInterval(timer); api.log("info", "[core:streams] the video's clock ran 1.5 s, so Core shows it"); showFrame(); }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [attempt, firstFrame, failure]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (firstFrame || failure) return;
     const deadline = window.setTimeout(() => conversionAt != null ? recoverConversion("timeout") : fail("timeout"), conversionAt != null ? data.torrentJobId ? 175_000 : 35_000 : data.torrentJobId ? 90_000 : 35_000);

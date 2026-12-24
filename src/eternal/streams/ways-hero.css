@@ -4,44 +4,98 @@
 .core-ways-hero { display: grid; grid-template-columns: minmax(0, calc(46vh * 16 / 9)) minmax(18rem, 1fr); gap: 2.5rem; align-items: start; margin-top: 1rem; }
 .core-ways-picture { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 46vh; border-radius: 1.25rem; overflow: hidden; background: #101319; box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6); }
 .core-ways-still, .core-ways-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.core-ways-side { min-width: 0; max-width: 49.25rem; }
-.core-ways-lead { display: flex; flex-direction: column; align-items: flex-start; gap: .375rem; }
+/* Core 3.2.0 (3.1.0 tour V1 and V3, board Tour31Ways at 1920x1080, 1rem = 16 px; redrawn, waiting for his OK). The column
+   beside the picture: a full-width white Play best match (96 px), its quality, label and size, one quiet line; then Other
+   ways to watch with its count, the quality chips (L2 and R2), four 64 px gunmetal rows and how many more. While the
+   add-ons answer, the same layout shimmers (V3): no lone spinner. Only transform and opacity move. */
+.core-ways-side { min-width: 0; max-width: 51rem; }
+/* 3.2.0 (final check against the approved board Tour31Ways, 24 Dec): 48 px between the picture and the column, and the
+   picture edged with a thin light line (no drop shadow on the black page). */
+.core-ways-hero { gap: 3rem; }
+.core-ways-picture { box-shadow: 0 0 0 1px rgb(244 244 241 / .1); }
+.core-ways-lead { display: flex; flex-direction: column; align-items: stretch; }
 .core-ways-play {
-  position: relative; display: inline-flex; align-items: center; gap: 1rem; height: 4.75rem; padding: 0 1.875rem 0 1.375rem; margin-bottom: .75rem;
-  border: 0; border-radius: 1.125rem; background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 1.5625rem; font-weight: 750; white-space: nowrap;
+  position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 6rem; padding: 0 1.875rem; overflow: hidden;
+  border: 0; border-radius: 1.375rem; background: #f4f4f1; color: #0b0b0c; font: inherit; font-size: 2rem; font-weight: 700; white-space: nowrap;
   transition: box-shadow var(--core-dur-2) var(--core-ease-out);
 }
-.core-ways-play > svg:not(.core-ways-ring) { width: 1.625rem; height: 1.625rem; }
+.core-ways-play-face { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 1.25rem; transition: opacity var(--core-dur-3) var(--core-ease-out); }
+.core-ways-play-face > svg:not(.core-ways-ring) { width: 1.875rem; height: 1.875rem; }
+.core-ways-play.is-waiting { background: #d9d9d4; }
+.core-ways-play.is-waiting .core-ways-play-face { opacity: .55; }
+/* V3: the shimmer, a soft light crossing the waiting button (transform only); still with Reduce Motion or animations off. */
+.core-ways-play.is-waiting::after {
+  content: ""; position: absolute; inset: 0; width: 60%; pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .55) 50%, transparent 80%);
+  transform: translateX(-120%); animation: core-ways-shimmer 1.8s var(--core-ease-std) infinite;
+}
+@keyframes core-ways-shimmer { 0% { transform: translateX(-120%); } 60%, 100% { transform: translateX(220%); } }
 .core-ways-ring { width: 2.375rem; height: 2.375rem; flex: none; }
 .core-ways-ring-fill { stroke: var(--accent, #E0314A); transition: stroke-dashoffset .1s linear; }
-.core-ways-count { min-width: 9.5rem; font-size: 1.1875rem; font-weight: 650; color: rgb(11 11 12 / .55); font-variant-numeric: tabular-nums; }
 .core-ways-play.is-focused, .core-ways-play:focus-visible { outline: none; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
-.core-ways-play:disabled { opacity: .55; }
+.core-ways-play:disabled:not(.is-waiting) { opacity: .55; }
 .core-ways-line {
-  position: absolute; left: 50%; bottom: -.875rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem); height: 3px;
-  border-radius: 999px; background: var(--core-focus-line, #fff);
+  position: absolute; left: 50%; bottom: .5rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem); height: 3px;
+  border-radius: 999px; background: #0b0b0c; opacity: .55;
 }
-.core-ways-plain { font-size: 1.25rem; font-weight: 650; color: #f4f4f1; }
-.core-ways-what { font-weight: 600; color: rgb(244 244 241 / .72); }
-.core-ways-note { display: inline-flex; align-items: center; gap: .375rem; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .56); }
-@media (prefers-reduced-motion: reduce) { .core-ways-ring-fill { transition: none; } }
-.core-ways-others { margin-top: 2.125rem; }
+.core-ways-best { display: flex; align-items: baseline; gap: 1.375rem; margin: 1.125rem 0 0; font-size: 1.5rem; font-weight: 650; color: rgb(244 244 241 / .72); }
+.core-ways-best strong { font-size: 1.625rem; font-weight: 700; color: #f4f4f1; }
+.core-ways-best.is-waiting { font-size: 1.625rem; color: rgb(244 244 241 / .72); }
+.core-ways-sub { margin: .625rem 0 0; font-size: 1.1875rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-ways-ready { display: inline-flex; align-items: center; gap: .625rem; font-size: 1.5rem; font-weight: 650; color: #F5B84B; white-space: nowrap; }
+.core-ways-ready[data-ready] { color: #f4f4f1; }
+.core-ways-ready > svg { width: 1.65rem; height: 1.65rem; flex: none; color: #F5B84B; }
+.core-ways-ready[data-ready] > svg { color: #4fd58b; }
+.core-ways-size { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .core-ways-ring-fill { transition: none; } .core-ways-play.is-waiting::after { animation: none; opacity: .35; transform: none; width: 100%; } }
+:root[data-animations-off] .core-ways-play.is-waiting::after { animation: none; opacity: .35; transform: none; width: 100%; }
+.core-ways-others { margin-top: 2.25rem; }
 /* The episode's heading on this page: a smaller logo and title, so the whole page fits the screen. */
 .app:not(.aster-light) .cinema-page[data-core-watch] .cinema-title-episode .cinema-title-name { --cinema-logo-height: min(7.5vh, 5.5rem); }
 .app:not(.aster-light) .cinema-page[data-core-watch] .cinema-title-episode .cinema-episode-title { font-size: 2rem; letter-spacing: -.01em; }
-.core-ways-others h3 { margin: 0; font-size: 1.375rem; font-weight: 700; }
-.core-ways-list { display: grid; gap: .5rem; margin-top: .875rem; }
-.core-ways-other {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; align-items: center; height: 3.75rem; padding: 0 .625rem 0 1.25rem;
-  border: 0; border-radius: .875rem; background: rgb(244 244 241 / .055); color: var(--ui-ink-1, #f4f4f1); font: inherit; text-align: left;
-  transition: box-shadow var(--core-dur-2) var(--core-ease-out), background var(--core-dur-2) var(--core-ease-out);
+.core-ways-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.core-ways-head h3 { margin: 0; font-size: 1.75rem; font-weight: 700; }
+.core-ways-head > span { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .58); font-variant-numeric: tabular-nums; }
+.core-ways-chips { display: flex; align-items: center; gap: .5rem; margin-top: 1.25rem; }
+.core-ways-chip {
+  position: relative; display: inline-flex; align-items: center; height: 2.875rem; padding: 0 1.25rem; border-radius: .9375rem;
+  font-size: 1.375rem; font-weight: 600; color: rgb(244 244 241 / .58); white-space: nowrap; font-variant-numeric: tabular-nums;
+  transition: color var(--core-dur-2) var(--core-ease-out);
 }
-.core-ways-other.is-focused, .core-ways-other:focus-visible { outline: none; background: #1b1b1e; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
-.core-ways-other:disabled { opacity: .5; }
-.core-ways-other.is-more { grid-template-columns: 1fr; height: 3.25rem; background: transparent; }
-.core-ways-other-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.25rem; }
-.core-ways-other-label strong { font-weight: 700; }
-.core-ways-other-label span { font-weight: 600; color: var(--ui-ink-2, rgb(244 244 241 / .72)); }
-.core-ways-other.is-more .core-ways-other-label { font-size: 1rem; font-weight: 600; color: var(--ui-ink-3, rgb(244 244 241 / .52)); }
-.core-ways-other-play { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: rgb(244 244 241 / .08); }
-.core-ways-other-play svg { width: 1.125rem; height: 1.125rem; }
+.core-ways-chip::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgb(244 244 241 / .13); opacity: 0; transition: opacity var(--core-dur-2) var(--core-ease-out); }
+.core-ways-chip::after {
+  content: ""; position: absolute; left: 50%; bottom: -.5rem; width: 2.125rem; height: 4px; margin-left: -1.0625rem; border-radius: 2px;
+  background: var(--ui-accent, #E0314A); opacity: 0; transform: scaleX(.4); transition: opacity var(--core-dur-2) var(--core-ease-out), transform var(--core-dur-2) var(--core-ease-out);
+}
+.core-ways-chip.is-on { color: #f4f4f1; font-weight: 650; }
+.core-ways-chip.is-on::before, .core-ways-chip.is-on::after { opacity: 1; transform: none; }
+.core-ways-chip.is-empty { opacity: .45; }
+/* Four rows in view (64 px, 8 px apart); the window follows the focus. */
+.core-ways-list { display: grid; gap: .5rem; margin-top: 1.375rem; max-height: calc(4 * 4rem + 3 * .5rem + .5rem); padding: .25rem; margin-inline: -.25rem; overflow: hidden; }
+.core-ways-row {
+  position: relative; display: flex; align-items: center; gap: 1rem; height: 4rem; padding: 0 1.5rem; flex: none;
+  border: 0; border-radius: 1rem; background: #23282E; color: #f4f4f1; font: inherit; text-align: left;
+  transition: box-shadow var(--core-dur-2) var(--core-ease-out);
+}
+.core-ways-row.is-focused, .core-ways-row:focus-visible { outline: none; box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-ways-row:disabled { opacity: .5; }
+.core-ways-tag { display: inline-flex; align-items: center; height: 1.75rem; padding: 0 .6875rem; border-radius: .5rem; background: rgb(224 49 74 / .2); color: #FF8A9C; font-size: 1rem; font-weight: 700; }
+/* 3.2.0 (his yes, 24 Dec): the HDR tag, the Best match tag's shape in a neutral, quieter grey; also on Play best match's line. */
+.core-ways-tag.is-hdr { background: rgb(244 244 241 / .1); color: rgb(244 244 241 / .78); }
+.core-ways-best .core-ways-tag { align-self: center; }
+.core-ways-row-size { margin-left: auto; font-size: 1.5rem; font-weight: 650; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums; }
+.core-ways-row.is-skeleton { background: rgb(35 40 46 / .55); }
+.core-ways-row.is-skeleton > i { display: block; height: 1.375rem; width: 13.75rem; border-radius: .5rem; background: rgb(244 244 241 / .08); }
+.core-ways-row.is-skeleton > i + i { width: 6rem; margin-left: auto; background: rgb(244 244 241 / .06); }
+.core-ways-more { margin: .75rem 0 0 .25rem; font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+/* The ways land: the column's words fade in once (opacity only). */
+.core-ways-hero:not(.is-loading) .core-ways-best, .core-ways-hero:not(.is-loading) .core-ways-list { animation: core-ways-arrive var(--core-dur-3) var(--core-ease-out) backwards; }
+@keyframes core-ways-arrive { from { opacity: 0; } }
+:root.core-anim-hold .core-ways-hero .core-ways-best, :root.core-anim-hold .core-ways-hero .core-ways-list { animation: none; }
+/* X on a way (WayOptions.tsx): its facts in three columns over the sheet's rows. */
+.core-way-sheet { display: grid; gap: .5rem; padding-bottom: 1.125rem; margin-bottom: .5rem; box-shadow: inset 0 -1.2px 0 rgb(244 244 241 / .1); }
+.core-way-sheet-ready .core-ways-ready { font-size: 1.375rem; }
+.core-way-sheet-size { margin: 0; font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-way-sheet-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem .75rem; margin: 1rem 0 0; }
+.core-way-sheet-facts dt { font-size: 1.0625rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-way-sheet-facts dd { margin: .375rem 0 0; font-size: 1.25rem; font-weight: 650; color: #f4f4f1; overflow-wrap: anywhere; }

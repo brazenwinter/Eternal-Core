@@ -21,6 +21,10 @@ import { getStreams, getSubtitles, type Manifest, type Meta, type Stream, type S
 import { useEternal } from "../settings";
 import type { UpNext } from "./NextEpisodeCard";
 import { bingeGroupOf, episodeCode, isReleased, nextCandidates, NEXT_TRIES, START_GRACE_MS, TORRENT_GRACE_MS } from "./nextUp";
+import { streamInfo } from "./streamInfo";
+import { HAND_GRACE_MS, pickWords } from "./wayRules";
+import { setStartingWay } from "./startingWay";
+import { qualityWord } from "./WaysHero";
 import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext, type PipSeries } from "./pipNext";
 import { episodeOrder } from "../media/pipEpisodes";
 import { useSourceRanker } from "./sourcePrefs";
@@ -56,7 +60,24 @@ export type NextHost = {
 
 type Fetched = { streams: Stream[]; subtitles: Subtitle[] };
 /** `best`: the page's own Best match (2.2.0), not the next episode. */
-type Chain = { video?: Video; back: Back; candidates: Stream[]; subtitles: Subtitle[]; index: number; attempt?: string; timer?: number; best?: boolean };
+/** `hand` (3.2.0, V2): a way he picked himself; it gets 20 s to show a picture, then the next way is tried. `tried`: when
+ *  the source being tried was opened, and its words for the log. */
+type Chain = { video?: Video; back: Back; candidates: Stream[]; subtitles: Subtitle[]; index: number; attempt?: string; timer?: number; best?: boolean;
+  hand?: boolean; tried?: { at: number; words: string } };
+
+/** 3.2.0 (V2): a way in the log's words (quality · add-on · service · cached|uncached|unknown); names only, never an address. */
+function wayWords(stream: Stream) {
+  const info = streamInfo(stream, language());
+  return pickWords({ quality: qualityWord(info), provider: stream.provider, service: info.service, readiness: info.readiness, uncachedMarked: info.uncachedMarked });
+}
+/** 3.2.0 (V2): one line when a tried way ends: its first picture, or why Core gave up on it. */
+function triedLine(chain: Chain, outcome: string) {
+  if (!chain.tried) return;
+  const seconds = Math.round((performance.now() - chain.tried.at) / 100) / 10;
+  api.log(outcome === "started" ? "info" : "warn", `[core:streams] picked ${chain.tried.words} → ${outcome === "started"
+    ? `first frame in ${Math.round(seconds * 1000)} ms` : `gave up after ${seconds} s (${outcome})`}`);
+  chain.tried = undefined;
+}
 
 const FETCH_CAP_MS = 12_000;
 const NOTES = [
@@ -116,15 +137,15 @@ export function useNextEpisodePlayback(host: NextHost) {
       current.attempt = undefined;
       current.index++;
       const { candidates, video, back, subtitles } = current;
-      const what = current.best ? "best match" : "next episode";
-      if (current.index >= candidates.length && current.best) {
+      const what = current.hand ? "way picked" : current.best ? "best match" : "next episode";
+      if (current.index >= candidates.length && (current.best || current.hand)) {
         api.log("warn", `Core best match: none of ${candidates.length} sources started`);
         toast(t("None of these would start by itself. Pick one here."), "warn", "stremio");
         stop();
         hostRef.current.stayOnSources(back);
         return;
       }
-      if (current.index >= candidates.length || !video && !current.best) {
+      if (current.index >= candidates.length || !video && !current.best && !current.hand) {
         api.log("warn", `Core next episode: none of ${candidates.length} sources started`);
         toast(t("None of the ways to watch the next episode would start. Pick one here."), "warn", "stremio");
         stop();
@@ -136,11 +157,17 @@ export function useNextEpisodePlayback(host: NextHost) {
       const source = stream.provider || t("another add-on");
       // Names only: an add-on's address can hold a key.
       api.log("info", `Core ${what}: source ${current.index + 1} of ${candidates.length} (${stream.provider ?? "add-on"})`);
-      if (current.index > 0) toast(t(NOTES[Math.min(current.index, NOTES.length) - 1], { source }), "info", "stremio");
+      if (current.index > 0) toast(current.hand ? t("That one didn't start in 20 s. Trying the next way.")
+        : t(NOTES[Math.min(current.index, NOTES.length) - 1], { source }), "info", "stremio");
+      current.tried = { at: performance.now(), words: wayWords(stream) };
+      // 3.2.0 (V3): the starting screen names the step it waits on (the debrid service, the people sharing it, the link).
+      const opened = streamInfo(stream, language());
+      setStartingWay({ service: opened.service, readiness: opened.readiness, torrent: !!stream.infoHash, provider: stream.provider,
+        nextAfter: !!current.hand && current.index + 1 < candidates.length });
       const mine = token.current;
       const index = current.index;
       hostRef.current.pick(stream, { video, back, subtitles,
-        onFail: () => { if (token.current === mine && chain.current?.index === index) tryNext(); } });
+        onFail: () => { if (token.current === mine && chain.current?.index === index) { triedLine(current, "it couldn't open"); tryNext(); } } });
     };
 
     const playNext = (video?: Video) => {
@@ -171,15 +198,18 @@ export function useNextEpisodePlayback(host: NextHost) {
       /** The player opened a source of the chain: it must show a picture in time. */
       playerStarted(url: string, torrent: boolean) {
         const current = chain.current;
-        if (!current) return;
+        // 3.2.0 (V3): a player opened outside a chain (Continue watching, a direct pick) has no way of the chain's to name:
+        // the starting screen must not show the last chain's service, add-on or "next way at 20 s".
+        if (!current) { setStartingWay(null); return; }
         clearTimer();
         current.attempt = url;
         const index = current.index;
         current.timer = window.setTimeout(() => {
           if (chain.current !== current || current.index !== index) return;
-          api.log("warn", `Core ${current.best ? "best match" : "next episode"}: no picture in time from source ${index + 1}`);
+          api.log("warn", `Core ${current.hand ? "way picked" : current.best ? "best match" : "next episode"}: no picture in time from source ${index + 1}`);
+          triedLine(current, "no picture in time");
           tryNext();
-        }, torrent ? TORRENT_GRACE_MS : START_GRACE_MS);
+        }, current.hand ? HAND_GRACE_MS : torrent ? TORRENT_GRACE_MS : START_GRACE_MS);
       },
       /** The first picture is up: the chain is done. */
       started(url: string) {
@@ -187,15 +217,16 @@ export function useNextEpisodePlayback(host: NextHost) {
         if (!current || current.attempt !== url) return;
         lastPick.current = current.candidates[current.index];
         clearTimer();
+        triedLine(current, "started");
         chain.current = null;
-        if (current.best) return; // 2.2.0: the page's own pick; the next episode's look-ahead and picture in picture are untouched
+        if (current.best || current.hand) return; // 2.2.0: the page's own pick; the next episode's look-ahead and picture in picture are untouched
         prefetch.current = null;
         nextEpisodeStarted(url); // Core 2.1.0: picture in picture takes it over when it waits for it
       },
       /** The player gave up on a stream. Only the one being tried counts. */
       failed(url: string) {
         const current = chain.current;
-        if (current && current.attempt === url) tryNext();
+        if (current && current.attempt === url) { triedLine(current, "the player couldn't play it"); tryNext(); }
       },
       stop,
       playNext,
@@ -204,6 +235,13 @@ export function useNextEpisodePlayback(host: NextHost) {
         stop();
         const rest = nextCandidates(streams, undefined, hostRef.current.playable, rankerRef.current, language()).filter((stream) => stream !== best);
         chain.current = { video, back, candidates: [best, ...rest].slice(0, NEXT_TRIES), subtitles, index: -1, best: true };
+        tryNext();
+      },
+      /** 3.2.0 (V2): a way he picked (`ways[0]`), with the ways after it to try if it shows no picture in 20 s. */
+      playChosen(ways: Stream[], video: Video | undefined, back: Back, subtitles: Subtitle[]) {
+        stop();
+        if (!ways.length) return;
+        chain.current = { video, back, candidates: ways.slice(0, NEXT_TRIES), subtitles, index: -1, hand: true };
         tryNext();
       },
       prepare(video: Video) { if (hostRef.current.addons.length) void fetchFor(video); },

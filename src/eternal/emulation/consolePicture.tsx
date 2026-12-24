@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "motion/react";
 import { thumbSrc } from "../../artLoader";
 import { emulationConsoleName } from "../../components/EmulationConsoleMark";
+import { consoleTitle } from "./consoleShort";
+import { useReadiness } from "./readiness";
 import { useHints } from "../../components/Hints";
 import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
@@ -47,7 +49,8 @@ export function ConsolePicture({ console, onClose }: { console: string; onClose:
   const [focus, setFocus] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const [ask, setAsk] = useState(false);
   const scope = { console };
-  const name = emulationConsoleName(console).replace(/^(Nintendo|Sony|SEGA|Microsoft) /, "");
+  const readyName = useReadiness((state) => state.list?.find((item) => item.console === console)?.name);
+  const name = consoleTitle(console, readyName, emulationConsoleName(console)); // Core 3.2.0 (tour E2)
   const look = lookOf(console, effectiveValue(picture, "look", scope));
   // His own game: the console's most recently played one with a wide picture.
   const shot = useMemo(() => games.filter((game) => game.emulationPlatform === console && game.installed)

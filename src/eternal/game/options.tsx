@@ -36,6 +36,7 @@ import { openQuickResumePage } from "../resume/open";
 import { useWalkthroughRow } from "./leftOff"; // 3.0.0: Walkthrough left the page for this sheet
 import { askUninstall } from "./uninstallAsk"; // 3.1.0 (L2): Core's own confirm for a Steam uninstall
 import { openSavesFor } from "../saves/screens"; // 3.1.0 (board M31Saves): Options › Saves on an emulated game's page
+import { useLightsOptionItem } from "../lights/lightsRows"; // 3.2.0 (board M32Lights)
 import "./options.css";
 import { CURVE, SEC } from "../look/motion";
 
@@ -104,6 +105,7 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   const running = useStore((state) => state.running.some((entry) => entry.id === game.id));
   const suspended = useIsSuspended(game.id); // Core 2.4.0
   const walkthrough = useWalkthroughRow(inLibrary ? game : null); // 3.0.0 (review L2)
+  const lights = useLightsOptionItem(inLibrary ? game : null); // 3.2.0 (board M32Lights): the game's own scene
   const none = { first: [], last: [], top: [], mods: [], end: [], sheet: false };
   if (game.kind === "app" || game.site || isSteamUtility(game)) return none;
   const rom = isEmulatedGame(game);
@@ -118,6 +120,7 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
     ...(steam ? [{ id: "core-dlc", label: t("DLC"), icon: DLC, sub: t("Add-ons you own, and the rest"), chevron: true, run: () => openCoreGamePage("dlc", game) }] : []),
     // 3.0.0 (2.5.0 tour, review L2, board Tour25GameView): Walkthrough, once he has watched one, beside DLC and Forge.
     ...(walkthrough ? [{ ...walkthrough, run: () => { close(); walkthrough.run(); } }] : []),
+    ...(lights ? [lights] : []), // 3.2.0 (board M32Lights): "One game its own scene? Its Options have one."
     // 3.1.0 (board M31Saves): every save this game has made, where each came from, and one hold to go back.
     ...(rom && inLibrary ? [{ id: "core-saves", label: t("Saves"), icon: SAVES, sub: t("Every save, and going back to one"), chevron: true,
       run: () => { close(); openSavesFor(game); } }] : []),

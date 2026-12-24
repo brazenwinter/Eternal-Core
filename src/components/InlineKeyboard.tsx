@@ -7,6 +7,7 @@ import { Layer, useInput, useTextEntry } from "../input";
 import { useHints } from "./Hints";
 import { focusKeyboardField, repeatKeyboardButton, useKeyboard, useKeyboardHints } from "./Keyboard";
 import "./inline-keyboard.css";
+import { useCoreKeyboardDock } from "../eternal/keyboard/dock"; // Core 3.2.0 (S2): one small keyboard, docked under its field
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 type Props = {
@@ -58,6 +59,7 @@ export function InlineKeyboard({
   };
   const kb = useKeyboard({ field, value, onChange, onDone: confirm, onExitUp, multiline, maxLength });
   useTextEntry(passHome);
+  useCoreKeyboardDock(panel, field, search, suspended); // Core 3.2.0 (S2): before the dock is measured below
   const initialized = useRef(false);
   const variant = useRef(false);
   variant.current = kb.choosingVariant;

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Stream } from "../../stremio";
 import { bestMatch, orderStreams, QUALITY_FILTERS, streamInfo, type QualityFilter } from "./streamInfo";
 import { useSourceRanker } from "./sourcePrefs";
+import { useEternal } from "../settings";
 
 /** `all` and `provider`: the title's sources and Aster's source button (All sources or one add-on), as StreamingTab filters them. */
 export function useWaysToWatch(all: Stream[], provider: string, sourceId: string | undefined, locale: string, playable: (stream: Stream) => boolean, show?: string) {
@@ -14,7 +15,10 @@ export function useWaysToWatch(all: Stream[], provider: string, sourceId: string
   const infos = useMemo(() => streams.map((stream) => streamInfo(stream, locale)), [streams, locale]);
   // Core 2.0.0: Settings › Stremio › Preferred source puts its add-ons first (sourcePrefs.ts).
   const ranker = useSourceRanker(show); // 2.4.0: the show's own preferred add-on first
-  const rank = useMemo(() => streams.map((stream) => ranker(stream.provider)), [streams, ranker]);
+  // 3.2.0 (V1): X › Use this service first: that debrid service's ways come before every add-on's order.
+  const serviceFirst = useEternal("streamServiceFirst");
+  const rank = useMemo(() => streams.map((stream, index) => ranker(stream.provider) - (serviceFirst && infos[index]?.service === serviceFirst ? 1000 : 0)),
+    [streams, ranker, serviceFirst, infos]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const best = useMemo(() => bestMatch(infos, streams.map(playable), rank), [infos, streams, rank]);
   const order = useMemo(() => orderStreams(infos, quality, best, rank), [infos, quality, best, rank]);

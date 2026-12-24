@@ -8,6 +8,11 @@
 // - frames, dur_ms, fps: frames drawn from the first frame to the last, and the frame rate over that time.
 // - hz: the screen's refresh rate, read from the shortest steady frame gap (120 on his TV).
 // - worst_ms: the longest gap between two frames during the move; over_17ms / over_25ms count the gaps past those.
+// - long_ms, blame: the longest long-animation-frame report during the move and what ran in it.
+// - 3.2.0 (tour P6, "needs a named build"): with it, script_ms (the longest script in that frame), render_ms (its style,
+//   layout and paint), forced_ms (style and layout a script forced) and src (where the longest script is: its function's
+//   name, or file:character in the minified build, which the matching source map turns into a line), so the next run
+//   tells whether a stall is script, rendering, or a forced layout, and where.
 // Leaf file (no imports), so node's tests read it as it is (src/eternal/look/motionLine.test.ts).
 
 /** 3.1.0 (M5): "drop" is the Activities drop opening or closing (what=open|close). */
@@ -31,7 +36,40 @@ export type MoveSample = {
   /** The longest long-animation-frame report during the move, and what ran in it, when the browser gave one. */
   longMs?: number;
   blame?: string;
+  /** 3.2.0: the longest script in that long frame, the frame's rendering (style, layout, paint), the style and layout
+   *  scripts forced, and where the longest script lives. */
+  scriptMs?: number;
+  renderMs?: number;
+  forcedMs?: number;
+  src?: string;
 };
+
+/** A long-animation-frame entry, only the parts the probe reads (PerformanceLongAnimationFrameTiming). */
+export type LongFrameEntry = {
+  startTime: number; duration: number; renderStart?: number; styleAndLayoutStart?: number;
+  scripts?: readonly { duration?: number; invoker?: string; sourceFunctionName?: string; sourceURL?: string; sourceCharPosition?: number;
+    forcedStyleAndLayoutDuration?: number }[];
+};
+
+/** 3.2.0 (tour P6): what one long frame was made of. */
+export function longFrameParts(entry: LongFrameEntry): Pick<MoveSample, "longMs" | "blame" | "scriptMs" | "renderMs" | "forcedMs" | "src"> {
+  const scripts = [...(entry.scripts ?? [])].sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0));
+  const top = scripts[0];
+  const end = entry.startTime + entry.duration;
+  const renderMs = entry.renderStart && entry.renderStart > 0 ? Math.max(0, end - entry.renderStart) : 0;
+  const forcedMs = scripts.reduce((sum, script) => sum + (script.forcedStyleAndLayoutDuration ?? 0), 0);
+  const file = (top?.sourceURL ?? "").split("?")[0].split("#")[0].split("/").pop() ?? "";
+  const named = top?.sourceFunctionName && top.sourceFunctionName.length > 2 ? top.sourceFunctionName : "";
+  const src = named || (file ? `${file}:${Math.max(0, Math.round(top?.sourceCharPosition ?? 0))}` : "");
+  return {
+    longMs: entry.duration,
+    blame: (top?.sourceFunctionName || top?.invoker || "").split("?")[0].slice(0, 60) || undefined,
+    scriptMs: top ? Math.round(top.duration ?? 0) : undefined,
+    renderMs: Math.round(renderMs),
+    forcedMs: Math.round(forcedMs),
+    src: src ? src.slice(0, 60) : undefined,
+  };
+}
 
 /** Frames needed before a move is worth a line: fewer means nothing moved (or the page wasn't drawing). */
 export const MIN_FRAMES = 3;
@@ -89,5 +127,9 @@ export function moveLine(sample: MoveSample): string {
   ];
   if (sample.longMs) parts.push(`long_ms=${Math.round(sample.longMs)}`);
   if (sample.blame) parts.push(`blame=${cleanPage(sample.blame)}`);
+  if (sample.longMs && sample.scriptMs !== undefined) parts.push(`script_ms=${Math.round(sample.scriptMs)}`);
+  if (sample.longMs && sample.renderMs !== undefined) parts.push(`render_ms=${Math.round(sample.renderMs)}`);
+  if (sample.longMs && sample.forcedMs) parts.push(`forced_ms=${Math.round(sample.forcedMs)}`);
+  if (sample.longMs && sample.src) parts.push(`src=${cleanPage(sample.src)}`);
   return `[motion] ${parts.join(" ")}`;
 }

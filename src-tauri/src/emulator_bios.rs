@@ -1170,7 +1170,9 @@ fn default_folder(preset: &str, executable: &str) -> Option<(PathBuf, FolderKind
             if parent.join("settings.json").is_file() {
                 parent
             } else {
-                in_documents("Documents/Mesen2")?
+                // Core 3.2.0: Mesen2 uses the Documents folder Windows names (OneDrive may have moved it), which isn't always
+                // %USERPROFILE%\Documents: the one that holds Mesen2's folder.
+                crate::eternal::core_folders::in_emulator_documents("Mesen2", "Mesen2").or_else(|| in_documents("Documents/Mesen2"))?
             }
         }
         _ => return None,

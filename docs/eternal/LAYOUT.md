@@ -53,6 +53,7 @@ First used by the Club tab (1.2.0), after Emulation.
 | Installer | Aster Setup | Core Setup, `Core-Setup.exe`, Program Files\Core (text rebranded at build time) |
 | Version | Aster's | Core's own, from 1.0.0 (VERSIONING.md) |
 | Data folder | `%LOCALAPPDATA%\Aster` | unchanged, shared with upstream Aster |
+| Core's own files | (none) | `%LOCALAPPDATA%\Core` (Captures, Tour reports, Profiles, Club, Saves, Control, …); never a known folder or OneDrive (DESIGN.md rule 3, `core_folders.rs`) |
 
 The data folder and the two named mutexes
 (`LoZazaMastro.Aster.SignInLauncher`, `LoZazaMastro.Aster.WindowsUpdateInstall`) still match
@@ -183,7 +184,8 @@ game: LB/RB too, `b-down`/`b-cancel` for the ring, hold B one second) feed `pipB
 Streaming's player behind Home, `pipHome.ts`'s `usePipHoldsStream` turns mpv's see-through off and
 `html.core-pip-holds-stream` hides the portalled player. Warp's music card is `src/eternal/motion/warpMusic.tsx` (rules in
 `warpMusicRules.ts`), mounted in CoreWarpLaunch; Settings › General › Fade music while a game launches
-(`eternal.warpFadeMusic`, on).
+(`eternal.warpFadeMusic`, on). Since 3.2.0 the fade itself is `launchMusic.ts`, driven by the store (see "Motion in 3.2.0's
+tour fixes").
 
 ## Restart with a suspended game (2.2.0)
 
@@ -464,7 +466,7 @@ uploads and YouTube Music episodes, with YouTube Music's own queue as Up next.
 ## Tour report, the controller's mic and mic mute (2.5.0, build/2.5-sys)
 
 - **Tour report** (`src-tauri/src/eternal/tour_report.rs`, command `core_tour_report`; page side `src/eternal/system/tourReport.ts`):
-  Settings › Health › Save a tour report, and Start (More) on the Activities page. One zip in `Documents\Core tour reports\`
+  Settings › Health › Save a tour report, and Start (More) on the Activities page. One zip in `%LOCALAPPDATA%\Core\Tour reports\` (before 3.2.0: `Documents\Core tour reports\`, copied over once and kept)
   named `Core <version> tour report <date> <hh-mm-ss>.zip`: aster.log, aster.old.log / aster-*.log, control-center-input.log,
   `self-checks.json` and `.txt` (the Health page's rows, which the page runs and sends; Windows' own health reads; the Downloads
   check; the Music self-check's last full run, or a light run that plays nothing), and `about this report.txt`. Every text
@@ -563,9 +565,8 @@ the song. Core now reads the page instead of waiting for it to speak.
   page | through its own message)`. The page counts its posts (`sent`, `failedPosts`, `postError`).
 - **Self-check** (Settings › Health › Music): "Page driver installed" (`check_driver`) and "Page messages reach Core"
   (`check_messages`, a ping; red names the broken half, `messages_verdict`); the backup is checked on its own.
-- **Strip** (`src/eternal/music/strip/`): `NowPlayingStrip` (mounted in CoreViews) at the bottom left of every page while
-  something plays and 10 min after a pause, never a focus stop; rules in `stripRules.ts` (tested). `html.core-strip-on`
-  pads the active view's bottom. The play/pause shortcut calls `musicPlayPause()` (player.ts); `usePlayerPulse` lights
+- **Strip** (2.5.0 to 3.1.0; since 3.2.0 the top bar's chip, `src/eternal/music/chip/`, see "Pages in 3.2.0"): shows
+  while something plays and 10 min after a pause, never a focus stop; rules in `chipRules.ts` (tested). The play/pause shortcut calls `musicPlayPause()` (player.ts); `usePlayerPulse` lights
   the strip after a press.
 - **Screens**: Full player with no lyrics shows a plain "Up next" heading (no lone tab); the visualiser re-reads the
   player 450 ms after a press (MusicStageHost); Search has "Moods and genres" once (the row ends with "All moods and
@@ -740,7 +741,8 @@ Boards M3Gyro, M3GyroFeel, M3Pads, M3Trackpads, M3Radial, M3Sets, M3Press, M3Lay
   and adds what they send. The profile keeps them as `gyro`, `pads`, `presses`, `sets` and `rumble.feel` (model.rs, sanitized).
 - Layouts and files: `layouts.rs` reads your own Steam layouts (Steam Controller Configs and Steam Cloud's 241100 folder; the
   account folder's number is never logged or shown), converts them for the controller in your hands (KeyValues parser, tested)
-  and saves profiles as `<name>, <controller>.core-profile.json` in Documents\Core\Profiles or `Core Profiles` on a USB stick.
+  and saves profiles as `<name>, <controller>.core-profile.json` in `%LOCALAPPDATA%\Core\Profiles` ("This PC"; before 3.2.0 Documents\Core\Profiles, copied over once and still read) or
+  `Core Profiles` on a USB stick.
 - Over the game: `hud.rs` opens two click-through windows that never take focus, `core-hud-jarvis` (top left: the voice
   panel's state, mirrored by src/eternal/control/gyro/jarvisHud.ts from VoicePanel.tsx's `useTalk`) and `core-hud-pad` (the
   radial menu at the bottom right, a set's or a pick's name under the clock). Page: index.html?overlay=core-hud&role=…
@@ -992,3 +994,360 @@ newer one without asking, backs up before the first sync, and syncs nothing unti
   `savesModel.test.mjs`). The options sheet (SavesSheet) keeps the first send of a game and the pairing offers.
 - Where they open: Settings › Emulation › Saves and › Handhelds (rows in saves/rows.tsx), Connect to RomM (the RomM group's row),
   a ROM's Options › Saves (game/options.tsx).
+
+## Ask from anywhere in 3.2.0 (build/3.2-anywhere, board M32Anywhere)
+
+Jarvis on his phone or in the kitchen asks Core through Home Assistant, and the TV does it.
+- **Rust** (`home_assistant.rs` `command`): the `core_command` allowlist is sleep, launch/open, resume, media (play, pause,
+  toggle, next, previous; also as their own actions), volume (`level` 0 to 100 or `step` up/down), mute/unmute, search and
+  answer (`yes`). Each may carry `id` (letters, digits, `-`, `_`; echoed in the reply) and `from` ("phone", or a room).
+  A lock, the garage or the alarm, by action name or in the words (`security_ask`), reads as `refused`; an unknown action
+  with an id reads as `unknown`, so home hears an answer. `reply` joined `EVENTS_OUT`. Log: `[core:anywhere] home asked:
+  <kind>`, never the game, words or room.
+- **Front end** (`src/eternal/anywhere/`): `anywhereRules.ts` (pure, `anywhereRules.test.mjs`) decides: the switch for each
+  kind, the notice's "Asked from your phone" line, what opening means now (`planOpen`: open, resume, already, ask, askVideo,
+  not installed, can't suspend, not found), the two-minute question, the lines Core says (they turn, `vary`) and the log
+  line. `anywhere.ts` does it: `answerHome` (called from `system/homeAssistant.ts`), one notice under the clock with
+  `brand: "phone"` (then it goes), the game opening 0.4 s after the notice (M32Motion), and every answer back through
+  `ha_fire` as `core_event` type `reply` `{ id, kind, result, text }` for Jarvis to say on the phone.
+- **A game running**: the TV isn't touched; the reply is "X is running. Shall I suspend it first?" and only an `answer`
+  with `yes` that fits the waiting question (same id or none, under two minutes, the same game still in front) suspends it
+  and opens the other. A game that can't be suspended is left running and said so; a spoken yes never closes one. A film
+  playing full screen asks too ("Stop it and open X?"); yes pauses it.
+- **Play, pause and skip**: picture in picture first (`core:pip-command`, Next = next episode), then the full-screen player
+  (mpv `pause`), then the music engine (YouTube Music, files, podcasts). Nothing playing: says so.
+- **Settings** › Home Assistant › What home may ask (`WhatHomeMayAsk.tsx`, flow `core:ha-may-ask`): six switches as drawn
+  (`haAllow`: launch, media, volume, search, movie, sleep; a key missing from an older save reads as on) and the fixed line
+  "Locks, garage, alarm: only on your phone". X: all on / all off. Movie mode also gates the `video_started`/`video_ended`
+  events now, as it did the entity.
+- **Latveria**: `homeassistant/packages/core_anywhere.yaml` (M2ljay/Eternal-Latveria PR) holds the scripts Jarvis calls.
+
+## Voice in 3.2.0 (build/3.2-voice; boards M32Natural, M32Speak, M32Mics and M32Motion's two voice moments)
+
+The voice slice owns the listening engine; the party and anywhere slices use its hooks (below). What he says is never kept:
+no transcript on disk, no words in any log line; `[core:voice]` / `[core:mic]` log events only.
+
+- **Requests that end by themselves** (`voice.rs`): `voice_start { source, auto }` with `auto` "follow" (`FOLLOW`: 4 s for him
+  to start, then until 0.7 s of quiet, 12 s at most) or "dictate" (`DICTATE`: until 1.5 s of quiet, 30 s at most, Core's own ears
+  show the words so far at each 0.45 s pause on a helper thread). `Ears` (pure, tested) reads the level: two readings at
+  `SPEECH_LEVEL` or louder in a row are his voice (event `speaking`, the ring bursts); nobody speaking in time gives up with
+  reason "silence" and nothing is recognised (silence is never a yes). Without a level meter (Windows' service) the clock decides.
+  `voice_duck { on, reason: "follow" }` holds the TV low from Jarvis's question until the follow-up ends.
+- **Hooks for other slices**: front end `src/eternal/voice/listen.ts`: `listenOnce({ source, auto, onWords?, onSpeaking? })`
+  (resolves `{ text, reason }`), `stopNow()`, `cancelNow()`, `isListening()`, `onListeningChange(listener)` (the party slice
+  mutes Discord while it's true). Rust: `voice::on_listening(|open| …)` and `voice::listening_now()`. Sources for the log:
+  "y", "view", "search", "follow", "key", "reply".
+- **Talking naturally** (`controls/VoicePanel.tsx`, rules `voice/follow.ts` + `follow.test.mjs`): a question of his own keeps
+  the mic open after he has finished speaking: home's assistant asking back (`home_assistant.rs` reads Home Assistant's
+  `continue_conversation` into `Reply.asks_back`; `jarvis/home.ts` `homeAsksBack()`), or a line ending in "?"; Core's own
+  "Suspend <game> and open <game>?" when a game is running (suspend only, `resume/api.ts suspendGame`; a game that can't be
+  suspended is left as it is, never closed); "Which one, sir?". The ring round his mark (`FollowRing`, two half rings turning
+  away, transform only; with animations off it fades) empties over 4 s and bursts when he speaks. Yes or A, no or B, silence lets
+  it go ("I'll leave it, sir.", never the same line twice running), anything else is a new request; home's question gets his
+  answer back in the same conversation. `NEEDS_A` (close, buy, delete, send) never take a spoken yes; closing still waits for A.
+- **Three close matches** (`voice/commands.ts` `closeMatches`, `fuzzyScore`, command `chooseGame`): sure of a name, it opens;
+  not sure, up to three cards, the one he plays most first (`playtime`, then last played), dealt one, two, three
+  (`ChoiceCards`, M32Motion: 400 ms pop, 70 ms apart), "the first one", a number, a name or A picks; the picked card steps
+  forward into the middle (0.5 s), then it opens (asking first if a game runs; not installed opens its page).
+- **Over a game**: `control/gyro/jarvisHud.ts` mirrors the ring (`ringAt`, `burst`; Rust `control/hud.rs` `JarvisView`) and the
+  close matches as one line into the panel over the game (`Hud.tsx` `HudRing`). A and B are left to the game: the panel acts on
+  them only while Core's window has the focus.
+- **The Speak key** (`voice/SpeakKey.tsx`, rules `voice/speakRules.ts` + `speakRules.test.mjs`; Aster's `components/Keyboard.tsx`
+  gains the small hook in UPSTREAM.md): a key by Space in Jarvis's cyan; dictation goes into the field at the cursor (the words
+  so far replace the last ones; maxLength kept); "Listening on the DualSense / Stop talking and it stops. A stops it sooner."
+  under the keyboard; muted, the key says so and how to unmute. Never on a password, code or sign-in: type password/email/tel/
+  number, autocomplete for passwords, usernames and one-time codes, numeric input, field names and labels about passwords, PINs,
+  keys and sign-ins, a dialog that mentions Windows' Credential Manager, or `data-core-secret`.
+- **Microphones** (Settings › Audio › Microphones, `system/MicsPage.tsx`, words `system/micsRules.ts` + `micsRules.test.mjs`,
+  page side `system/mics.ts`): every mic in his order, the live one with its level, the "In use" panel with how loud he is,
+  Hear yourself (three seconds, in memory only, played once), Always use this one, Change the order (hold A and move it, or the
+  options sheet). Rust: `mic_order.rs` (pure rules: the clip-on while it sends sound, then the DualSense, then the usual mic;
+  his pick wins; a clip-on's receiver is listened to for 0.4 s every 4 s only while it's plugged in, skipped after two silent
+  looks) feeding mic.rs's managing (it now switches straight from one mic to the next, keeping his own default to put back).
+  Commands: `core_mic_list`, `core_mic_order { order, picked }` (settings `eternal.micOrder`, `eternal.micPick`, told by
+  MicLayer before the switch is turned on), `core_mic_meter { on }` (event `core-mic-level`, renewed every 4 s, stops 8 s after
+  the last renewal), `core_mic_hear_yourself`. Event `core-mic-switch` gives the notice "Clip-on switched off · Using the
+  DualSense now".
+
+## Party in 3.2.0: Jarvis in a party, each friend's volume, spoken Discord replies (build/3.2-party)
+
+Boards M32Party, M32Reply and M32Motion's "In a call" (signed off 24 Dec). Everything lives in `src/eternal/party/`.
+- **Friends can't hear you** (`party.ts`, rules in `partyRules.ts`): while Jarvis has him (the mic open, home thinking, Jarvis
+  speaking: `jarvisBusy` over `useVoice`, `useTalk`, `useJarvisSpeaking`) and he's in a Discord call, Discord mutes him and, while
+  the Discord card's "Turn friends down for Jarvis" is on (`eternal.partyTurnDown`), the call's volume drops to 30% of his. When
+  Jarvis is done (0.9 s settle, so a follow-up question keeps it), both come back: only what Core took (`shouldUnmute`,
+  `shouldRestoreVolume`), at the latest after 90 s (`CAP_MS`), with three tries for the mic; a page-storage marker
+  (`core.party.restore`) puts things right after a crash or at the next call. Muted before? He stays muted. The mute is a set in
+  Core's Discord page (`discord_api.js` `voice-self-mute`), never the toggle, so a lost answer can't flip it. Two mics (Discord's own
+  pick differs from Jarvis's mic, clearly): nothing is muted (`separateMics`).
+- **Xbox party**: only looked at. When the Xbox app or Game Bar is capturing the mic (`mic_state`), Jarvis's line says "Your Xbox
+  party can still hear you" and the log names the program. Nothing is muted there: which program carries the party needs his PC.
+- **Each friend's volume** (`PartyRows.tsx`, in Aster's expanded Discord board through one hook in `DiscordWidget.tsx`): left/right
+  5 at a time; the client's own per-user volume (`discord_api.js` `voice-user-volume`, `setLocalVolume`), kept in
+  `eternal.partyVolumes` and put back once per call when Discord's copy differs. No such call in the page: "Can't set here".
+- **Spoken replies** (`reply.ts`, `ReplyViews.tsx`): `takeSpokenReply` (one line in `VoicePanel.tsx`'s `answer()`) turns "Tell Rhea
+  …", "Reply …", "Tell them …" into a draft for one conversation (his DMs and friends from `discordSnapshot()`, or the conversation
+  of the last `aster-discord-message`, id and name only). Two friends with that name: he picks. Over a game the draft shows in the
+  window over the game (`hudView.ts` → `jarvisHud.ts` → `Hud.tsx`, sized by `hud.rs` `jarvis_size`) and Home opens the Control
+  Center on `CoreReplyCard` (one line in `QuickMenu.tsx`) with Send in focus: A sends. In Core, `ReplyPanel` (CoreViews): A sends.
+  B, a minute untouched or silence never send (`pressSends`). Say it again uses today's dictation (`search/voice.ts`
+  `startListening`, hold A or six seconds after a tap); Change it opens Core's keyboard in Core.
+- **The line and the card** (`PartyParts.tsx`, `PartyLine.tsx` in the voice panel, `PartyBack.tsx`, `party.css`): friends shrink to
+  86% and dim to a third one after another, then spring back; "Friends can't hear you" slides in, "Friends can hear you" rises in
+  green. Reduce Motion keeps the fades.
+- Logs: `[core:party] …` only (what happened: muted, back, a reply drafted, sent or left), never what he said, a message or a name.
+
+## Home in 3.2.0: lights that follow the game, and Today's three new cards (build/3.2-home; boards M32Lights, M32Jarvis, M32Motion)
+
+- **Lights** (`src/eternal/lights/`, Rust `src-tauri/src/eternal/home_lights.rs`): the room changes when a game or a film starts and
+  comes back when it ends. It listens to the events Core already fires for Home Assistant (`system/homeAssistant.ts` `fire`, now with
+  `onCoreEvent` listeners): `game_started`/`game_ended`, `video_started`/`video_ended`. A game wins over a film; one game to the next
+  leaves the room as it is (`lightsRules.ts` `roomStep`). The choice is a scene or some lights at one level (`LightChoice`), for games
+  and for films, or a game's own from its Options (`lightsRows.tsx` `useLightsOptionItem`, a row in `game/options.tsx`).
+  Settings live in `eternal.homeLights` (`lightsPrefs`).
+- **Only lights and scenes**: every service call goes through `home_lights.rs` `call`, which asks `allowed` first: `light.turn_on`,
+  `light.turn_off`, `scene.turn_on`, each only on entities of its own domain. Locks, covers (the garage), alarms, scripts and every
+  other domain are refused and logged (`refused light.x (only lights and scenes)`). Tests on both sides guard it.
+- **After sunset**: `sun.sun` (below_horizon), else the sun's height from Home Assistant's own latitude and longitude (`sun_altitude`,
+  tested against New York's sunset), else the page's clock (6 PM to 6 AM). Settings › Lights › Only after sunset turns it off.
+- **The room back as it was**: Rust reads every light before the change and 2.5 s after it (the lights it touched: the scene's own
+  list plus any that changed). At the end, each light that still looks as Core left it goes back (`restore_call`: on/off,
+  brightness, colour temperature or colour); one he changed by hand is left alone (`split_back`). Nothing is written to disk.
+  "When it ends: Leave them as they are" only forgets.
+- **Motion** (M32Motion "The room follows"): every call carries `transition: 1`, so the lights take a full second each way; the
+  page's drawing of the room crossfades its three looks over the same second (opacity only, `lights.css` `--core-lights-dur`).
+- **The line on the TV**: one notice as the room changes (the scene's name, "The lights followed Ember Reach", three wordings in
+  turn, an amber bulb); nothing when it comes back. Settings › Lights › Say it on the TV.
+- **The page** (`LightsPage.tsx`, flow `core:lights`, a row in Settings › Home Assistant under its own Lights group): the room on
+  the left, six rows on the right; A picks (a sheet of Home Assistant's scenes, or its lights with a level that steps down by press),
+  X is Options with Try it first (the change once for four seconds, then back) and Look again. With no scenes and no lights at home
+  (his house today): the board's empty state, "No scenes at home yet", with Look again.
+- Commands: `ha_lights_read`, `ha_lights_start {choice, kind, onlyDark, clockDark}`, `ha_lights_end {restore}`, `ha_lights_following`.
+  Logs: `[core:home] lights: …` (the choice's name, how many lights, how long; never the token).
+- **Today's three new cards** (`jarvis/todayCards.tsx`, pure rules `jarvis/todayRules.ts`): Watch next (Stremio's Continue watching
+  as Home reads it, `home/continueRules.ts`), Close to finishing (HowLongToBeat's main story against his play time: at most two
+  hours or a quarter left, played in the last 90 days, not complete; a bar of how far he's played and trophies to go) and Your PC
+  needs (the Health page's problems with their one-press fixes, and a game drive under 10 % or 40 GB free; "Nothing at all" in
+  green when all is well, once Health has run). They come first; the weather, the car and the rest fill the fourth place. Each
+  adds its line to the briefing, now headed by the part of his day. A on Watch next plays it in Streaming, on Close to finishing
+  opens the game, on Your PC needs opens "What your PC needs" (each problem with its fix, then All good: drives, backups,
+  controllers). X on a card is its Options (the card's name as the title) with **Not this one**: the key goes into
+  `eternal.jarvisNotThis` (newest last, at most 300) and that suggestion never comes back. Logs: `[core:home] jarvis today: …`,
+  kinds and counts only.
+
+## Phone in 3.2.0: Send to your phone (build/3.2-phone)
+
+Board M32Phone and M32Motion's "Point your phone at it" (signed off 24 Dec; his choice: files go to the phone over the home
+Wi-Fi only, nothing is uploaded).
+
+- Rust: `src-tauri/src/eternal/phone_send.rs`. `phone_send_start(paths)` keeps only captures the Media page lists
+  (`captures::known_paths`), picks this PC's home network address (`adapters()`: GetIpAddrTable + GetIfEntry + GetBestInterface;
+  `pick()`: the way out's adapter when it is Ethernet or Wi-Fi with a private IPv4 address and no VPN, else the first such adapter
+  that is no VPN and no virtual machine's; Tailscale's 100.64/10 and public addresses never), binds a random port on that address
+  only, and answers only phones on the same subnet (`same_network`). The address is `http://<ip>:<port>/<token>/`, a 128-bit
+  token in the path: one file is served there straight (Content-Disposition attachment, Range requests answered), several get a
+  black page listing them (`/<token>/<n>` each). No listing, nothing else reachable. The page closes when every byte of every file
+  has reached the phone (`Coverage`), after ten minutes, or on `phone_send_stop`. `phone_send_status` for the panel. Log lines
+  `[core:phone]`: events only (opened, a phone asked, file n sent in ms, refused, run out, closed), never the token, the address or
+  a path.
+- Front end, `src/eternal/phone/`: `SendToPhone.tsx` (the panel, mounted once in CoreViews: the code drawn in eight lines that
+  slide in 36 ms apart and wipe away 24 ms apart to the tick when the file lands, then the panel closes; X "Several at once" is
+  an OptionsSheet of his captures; B closes and the code dies; A makes a new code after it ran out or failed), `state.ts` (who
+  opened it, the Rust calls, the capture notice's Home + X), `words.ts` (every line, pure and node-tested in `phone.test.mjs`),
+  `offer.tsx` ("Home, then X to your phone" on the capture notice, main and overlay windows), `items.tsx`, `phone.css`.
+- Where it opens: Media › X › Send to your phone, the viewer's X sheet, and the capture notice: Home + X while the notice shows
+  (and 1.5 s after) sends that capture instead of running his Home + X shortcut (controls/shortcuts.ts `takeShortcutWhileShown`,
+  a small hook). Over a game Core comes forward for the panel (`guide_show_main`) and goes back to the game when it closes.
+- No phone, no network: "This PC isn't on your home network" in place of the code. After 25 s with no phone, a line under the
+  code says the phone must be on this Wi-Fi and that Windows may ask once to let Core through (its firewall prompt).
+
+## Never OneDrive in 3.2.0 (his standing rule, 24 Dec: "Nothing should ever be saved to OneDrive I don't use it")
+
+- **Where Core's own files go** (`src-tauri/src/eternal/core_folders.rs`): `root()` is `%LOCALAPPDATA%\Core` (then Windows'
+  Local AppData folder, then a `Core` folder at the root of the drive Core runs from), chosen once per run, never a path in
+  OneDrive (a folder named `OneDrive`, `OneDrive - …`, `OneDrive-…`, or inside `%OneDrive%`, `%OneDriveConsumer%`,
+  `%OneDriveCommercial%`). Why there: it's where Core already keeps Club, Saves, RomM, Control and Quick Resume data; Local
+  AppData is never moved by OneDrive's folder backup; it has no `.aster-root` marker, so uninstalling never wipes it.
+  - Captures: `Captures\` (capture.rs `folder()`: the folder he picked unless it's in OneDrive, else this). Game Bar's
+    `Videos\Captures` is Windows' folder; Core still reads it in place (captures.rs) but no longer saves there. A picked
+    folder that turned out to be in OneDrive is still read. Captures aren't copied (they'd show twice in Media).
+  - Tour reports: `Tour reports\` (tour_report.rs). Profiles: `Profiles\` (control/layouts.rs place "documents", shown as
+    "This PC"; the old Documents\Core\Profiles is listed as `old:N`, a file already copied shows once).
+  - Backups: a chosen folder in OneDrive is passed over (points stay in `%LOCALAPPDATA%\Aster\Core Backups`).
+- **Copied once** (`start()`, at Core's start, off the main thread): `Documents\Core tour reports` and
+  `Documents\Core\Profiles`, from either Documents folder, into the new folders; never over a file already there, never
+  moving or deleting; noted in `%LOCALAPPDATA%\Core\folders-copied.json` (a copy with a file it couldn't read is tried
+  again next start).
+- **Emulators** (their data stays where it is): `documents_candidates()` is Windows' known Documents folder (which
+  OneDrive may have moved; it's where Dolphin, PCSX2, DuckStation, PPSSPP, Xenia and Mesen2 look) then
+  `%USERPROFILE%\Documents`; `emulator_documents(name, relatives)` picks the one that holds the emulator's data (else the
+  known one). Used by backup.rs (copy and restore), ps2_card.rs, romm_files.rs (Xenia content), saves/places.rs
+  (DuckStation and Dolphin cards, both read), captures.rs (emulator screenshots, both read), emulator_hotkeys.rs (first
+  settings file found), forge/saves.rs (`<winDocuments>` in both) and emulator_bios.rs (Mesen2; Aster file, UPSTREAM.md).
+  Notes on moving each emulator's data local: the 3.1 tour review's `causes/onedrive-emulators.md`.
+- **Page**: `src/eternal/system/folders.ts` `inOneDrive()` refuses a OneDrive folder in Where captures go and Where backups
+  go; test `folders.test.mjs`. Rust tests in core_folders.rs (a OneDrive-looking path is refused, the root never is one,
+  the Documents folder with the data wins, copying never overwrites or deletes).
+- **Log**: `[core:folders]` lines say where Core's own files go, which Documents folder each emulator is read from, a
+  picked folder refused, and each old place copied (paths only).
+
+
+## Pages in 3.2.0: the tour fixes (build/3.2-tpages; review31 P1, G1, S1, S2, J1, L1, L2; boards Tour31Player, Tour31Trailer, Tour31Search)
+
+- **The music player in the top bar** (P1, `src/eternal/music/chip/`): `PlayerChip` is mounted in `TopBar.tsx` just before
+  the clock (Core's look only). Rules in `chipRules.ts` (shown, lit, folds, the words after the title; `chip.test.mjs`).
+  It folds to its cover when the page's tab row (`.topbar .section-ribbon-outlet .filter-track`) overflows, and opens
+  again only when the row would fit with it full; a new song shows its title beside a folded chip for 4 s. Hidden in a
+  game, full-screen video, the big picture in picture, Warp/boot/sleep/screensaver, the Control Center, the visualiser,
+  while Activities' drop is open, while the game page shows its trailer, on the Music tab, and whenever a page holds it
+  away: `chipAway.ts` (`usePlayerChipAwayWhile("music-bar", shown)` is the hook for the Music page's pinned bar, M2).
+  Pages reserve nothing: `--core-page-strip` is 0 in frame.css and the 3.1.0 lifts (Home's shelf, the Store's focus
+  line, Media's info line, Continue watching) are gone. Log: `[core:music] chip: in the top bar at ...`.
+- **The game page fades into its trailer** (G1, `src/eternal/game/trailerView.tsx`, one line in `Details.tsx`): rules in
+  `trailerViewRules.ts`, state in `trailerViewState.ts` (read by the chip). After 8 s idle with the background trailer on
+  screen (`.bg .bg-trailer-layer.is-shown` or the YouTube backdrop), `html.core-trailer-view` fades the page, top bar and
+  hints over 0.8 s and lifts the shade; `html.core-trailer-back` brings them back in 0.3 s. A `Layer.modal` input layer
+  takes the first press, its release and repeats (1.2 s at most). Sound through `claimTrailerAudio` (none while music
+  plays). Not on a running or suspended game's page, over Options/sheets/pickers, while typing, or in the screensaver.
+  Log: `[core:game] trailer view on/off (game, why)`.
+- **One keyboard** (S2, `src/eternal/keyboard/`): `useCoreKeyboardDock` (called from `InlineKeyboard.tsx`) marks the panel
+  `data-core-kb="prompt" | "field" | "search"`; `keyboard.css` gives every one 54 px black keys (612 px), no footer room;
+  a field's keys dock under it (`dockRules.ts dockUnder`), a prompt's field runs across the top with the keys under it on
+  the left (`html.core-kb-prompt` moves Settings' rows to the right of the keys). `TextPrompt` takes `search` and
+  `onInput`; Settings' search shows results live. Log: `[core:keyboard] prompt|field|search: keys at ...`.
+- **Search before typing** (S1, `CoreSearch.tsx`, rules in `search/emptyRules.ts`): Jump back in (five covers), the
+  library's parts as chips (open their tab), suggested searches that find something, recent searches; all focus stops.
+- **J1** (jarvis/hub.css): the Talk pane keeps the panes' clip with its margin. **L1** (`library-stores.css`): the
+  Other stores filter takes the Store's small pills. **L2** (Rust, `epic_steps.rs`): Epic items not filed as games are left
+  out, more picture kinds tried; `[core:epic] library: left out "..."` / `no picture from Epic for "..."`.
+
+## Motion in 3.2.0's tour fixes (build/3.2-tmotion; tour items P2, P5, P6)
+
+- **Launch music (P2):** `src/eternal/motion/launchMusic.ts` owns a launch's song from the moment Warp's card begins it
+  (`beginLaunchMusic`). It lives outside Aster's LaunchScene and follows `useStore.launching`: the song plays at its own
+  level until the game's first frame (`revealed`, from game-curtain-released, or phase `started`), then fades over 3 s
+  (`WARP_FADE_MS`) and pauses; 30 s after Warp began with no first frame it fades anyway (`WARP_FADE_SAFETY_MS`); a launch
+  that ends without the game gives it back. Y on Warp (`pressLaunchMusicY`) still turns it round for one launch. The rules
+  are `launchMusicAction` and friends in `warpMusicRules.ts`. Log: `[core:warp] music: ...` (plays on until the first
+  frame, the game drew, no first frame in 30 s, the launch ended without the game).
+- **Activities (P5):** R3 opens the drop on the press (`controls/shellButtons.ts`, `early`); a hold still opens all
+  activities, and with the drop open R3 still waits for its release so a hold can open them all. Each R3 sets
+  `useCoreShell.activitiesIntent` ("open" or "close", from what is on screen) and CoreActivities obeys it rather than
+  toggling. From Search, Search steps aside first. The drop's look (board Tour31Activities, held in its own commit):
+  `.core-drop-plate` round the clock, `.core-drop-window` > `.core-drop-roll` (the gunmetal surface, its outline and
+  shadow on the moving edge) > `.core-drop-unroll` (the content, sliding up as much); `DropClockHead part="clock" |
+  "lines"`. Timing is the board's: 300 ms down, rows 30 ms apart, 220 ms up, transform and opacity only.
+- **Stutter (P6):** the [motion] line now splits its longest frame: `script_ms`, `render_ms`, `forced_ms` and `src` (the
+  function, or file:character in the minified build) beside `long_ms` and `blame` (`longFrameParts` in motionLine.ts). The
+  Control Center's rise is a CSS transform animation (`core-cc-rising`), the page behind it is hidden with `visibility`
+  once the rise has landed, and its device readings start from the last ones and land 420 ms after it opens. The
+  Emulation page no longer re-publishes an unchanged RomM list on every visit, and matches server tiles against the
+  library without a pass per tile. Library scrolling is left for the Aster 1.2 merge.
+
+## Steam in 3.2.0: X stays Core's, Steam stays quiet, shops that refuse search, the key step (build/3.2-tsteam; tour fixes P3, P4, T1, T2, B2)
+
+- **P3, X on the Steam Controller (steam_desktop.rs).** Core now finds the Desktop layout Steam really uses: his saved one
+  (`Steam Controller Configs\<account>\config\` folder with "desktop", or the Desktop entry of a `configset_controller_*.vdf`),
+  else Steam's own defaults per controller type (`controller_base\desktop*.vdf`, `controller_base\templates\*desktop*.vdf`, any
+  template a configset names). Each place looked at is logged once a run with what X, Y, A and B do (`[core:steam-desktop]`;
+  folder and file name only, never the account number). Core's quiet layout (face buttons bound to Steam actions taken out,
+  everything else as it was) goes into whichever is in use, with the same backup and put-back rules as 3.1.0; a Steam update that
+  replaces a default becomes the new backup and is quieted again.
+- **The quiet moment (steam_quiet.rs, new).** Everything Core changes in Steam's files (the Desktop layout, the Home chords of
+  home_keys.rs, the overlay) is written only while Steam is closed: at Core's start before Steam is up, or a quiet restart Core
+  makes when Gaming Mode is on, something is owed, his yes once (`eternal.steamQuietRestart`, set by his first press of "Restart
+  Steam quietly"), no game running or suspended (steam_remote's own test), no download Core drives and nothing written in
+  `steamapps\downloading` for two minutes. One automatic try per run; the page shows a notice (`core-steam-quiet`). Steam starts
+  again with `-silent`. Logged as `[core:steam-quiet]`. The tour report's Self-checks has a "Steam is quiet" section (layout,
+  chords, overlay, in-game notifications, pop-ups hidden, last quiet moment) plus "where Core looked".
+- **P4, overlay and pop-ups.** His default (24 Dec): Steam's overlay fully off while Gaming Mode is on
+  (`UserLocalConfigStore › system › EnableGameOverlay` "0" in every account's localconfig.vdf; what it was kept in
+  `%LOCALAPPDATA%\Core\Shortcuts\steam-quiet.json`, put back when Gaming Mode is off, the switch is turned on or Core is removed).
+  In-game notifications go with it (the overlay draws them). Settings › Library › Steam › "Steam's overlay" (`eternal.steamOverlay`)
+  brings it back; "Steam stays quiet" shows what's owed and offers the restart. steam_silent.rs hides Steam's notification toasts
+  ("notificationtoasts…" windows) and its Special Offers / news pop-ups wherever they show (counted, logged once per kind a run);
+  a game's launch questions, CD keys, product activation and agreements are never hidden.
+- **T1, shops (shop_check.rs, new; keyshops.rs).** Once per build (about 4 minutes after start) and at the press for a shop not yet
+  checked, a hidden Core window with its own empty profile loads each shop's search address for "Portal 2", then its home page, and
+  keeps WebView2's HTTP status (NavigationCompleted). Green Man Gaming has two more search addresses to try after `/search?query=`.
+  Buy opens the first search address that answered, else the home page with a notice ("… wouldn't open its search, so here's its
+  home page"). `%LOCALAPPDATA%\Core\shop-check.json`; one log line `[core:store] shop check: …` with statuses only; Buy's log line
+  now names the path opened (never the query). Nothing on a shop page is read, typed or clicked; a bot check counts as refused.
+- **T2, Deal of the day.** `.core-deal-stage` and `.core-deal-card` take `--core-store-deal-h` (sized from the screen) on Featured
+  and on the other stores' pages; one log line when Featured first draws (`[core:store] featured: deal Npx, tiles Npx, shelves
+  fully shown N`).
+- **B2, the key step (store_window.rs, store_registerkey.js, BuySheet.tsx).** Steam's Activate page opens without the key in its
+  address; once it loads, Core fills the "Product code" field by script (the key is in memory only until then, cleared when the
+  window closes, never logged). Core never ticks Steam's agreement or presses Continue. A refused key gets Core's panel over Steam's
+  page with a plain reason (already used, already owned, too many tries, region, needs the base game, not valid; else Steam's own
+  words) that stays until OK; Core never tries again. The prompt shows only the key's last four ("•••••-•••••-7QX4") and says
+  "Found on your clipboard after the shop closed. Core keeps no copy." Steam's answer is logged as a reason code only.
+
+## Media in 3.2.0: music, lyrics, Ways to watch, the Media widget (build/3.2-tmedia; tour items M1 to M4, V1 to V3, C5)
+
+- **Next and Previous** (`src-tauri/src/eternal/ytm_player.js` `step()`, pure `stepPlan()`): they no longer click YouTube
+  Music's own buttons. They pick the next or previous song in the page's queue the way choosing from Up next does
+  (`SET_INDEX`), check after 2.5 s, else play the list again from that song by address and check after 6 s more, else put
+  the queue back and say it's stuck. Previous more than 3 s in restarts the song. `ytm_player.rs` logs which way each
+  press went once (`[core:music] next: queue …`), re-reads the page 3 s after a press and logs the page's last lines when
+  nothing new plays. The music self-check runs Next live even while music plays (then Previous and a seek back).
+- **Music card** (`src/eternal/music/bar.css`): the music page's card is fixed to the screen's foot
+  (`--cm-bar-bottom`), the list scrolls above it. `PlayerBar.tsx` logs `[core:music] bar: …` (where the card sits and
+  whether it covers the list, `barLayout.ts`), and the tour report carries it as the `music-bar` row.
+- **Lyrics** (`src-tauri/src/eternal/lyrics.rs`): LRCLIB is asked several readings of a song (`readings()`: channel and
+  upload noise stripped, "Artist - Title" uploads split both ways, then a free-text search), at most 7 asks; word stamps
+  in enhanced LRC are kept (`Line.words`); "no lyrics" is kept 6 h, not a week (cache version 2). Page side
+  (`lyricsTiming.ts`): the word sweep uses word stamps when there are some, else syllable counts; plain lyrics scroll
+  slowly with the song (`plainScroll.ts`, paused 8 s after he scrolls).
+- **Ways to watch** (board Tour31Ways, redrawn; `src/eternal/streams/WaysHero.tsx`, `ways-hero.css`, `WayOptions.tsx`):
+  opens straight in its final layout (Play best match shimmers while ways are found). The lead shows the best match's
+  picture, quality, "Ready now" or "Has to download first" and size. Under it "Other ways to watch", grouped by quality
+  (`QUALITY_GROUPS` in `wayRules.ts`) on L2/R2 chips with counts, ready ones first. X opens the sheet with service,
+  picture, sound, language, subtitles and release group, and Play this way / Download this way / Use this service first
+  (setting `streamServiceFirst`, ranks that service's ways first).
+- **Debrid links** (`wayRules.ts` `wayFacts`, `streamInfo.ts`): a debrid link that is marked uncached, or not marked
+  cached, is "Has to download first", never Starts fast, and ranks after ready ones. A way picked by hand gets 20 s
+  (`HAND_GRACE_MS`), then the next way starts with a toast. Each pick is logged (`[core:streams] picked … → first frame
+  in N ms | gave up after N s`). As Aster 1.2: a stream shows once its clock has run 1.5 s (`clockHasRun`, MpvPlayback
+  and CinemaPlayer) instead of failing at 35 s.
+- **Starting screen** (`Starting.tsx`, `startingWay.ts`): names the step it waits on (finding the way, the service
+  getting it ready, the first picture), three step marks and a fill line; after 10 s "Taking longer than usual · the next
+  way starts at 20 s".
+- **Media widget** (`src/eternal/controlCenter/media.tsx`): the latest capture is a 16:9 picture with its caption on its
+  own line under it, naming the game or the Core page it was taken on (`capturePage.ts`; capture.rs stores the page with
+  each Core capture, `index_name`).
+
+## Emulation tour fixes in 3.2.0 (build/3.2-temu; his 3.1.0 tour E1 to E5, F1, C1 to C4; boards Tour31Cores, Tour31Widgets)
+
+- **E1 console page header** (`src/eternal/emulation/consolePage.tsx`): the page finds the grid's scroll as its own parent
+  (it is always `.grid-scroll`'s first child) and pads it in a layout effect keyed on `[on, console]`, never on Library's
+  ref object (Library swaps two refs between its justified and column layouts, and a child's layout effect runs before the
+  parent's new ref is attached). The bloom reads the same element (`useConsoleScroll`). Logged once per console:
+  `[core:console] <console>: head <px>, grid padding set`. Library.tsx is untouched.
+- **E2 names** (`consoleShort.ts` `consoleTitle`): the catalog's names (readiness carries them), a copy as the fallback.
+- **E3 "Set up <console>"**: the readiness line on the console page is one focusable button, first and focused first
+  (`headRows(..., setup)`). It and the Consoles rows in Settings run `coreSetup.ts` `setUpConsole`: Core's own checked copy
+  (installed with Core's pinned package; RetroArch brings its checked cores pack), the saves of a copy he already had for it
+  copied in first (`emu_move_copy`), the console's emulator pointed at Core's copy with its program path set explicitly
+  (`coreMovedFrom` keeps the old path in the profile), system files from his RomM. EmuDeck's copy is never touched. An
+  emulator Core has no checked copy of keeps the old route. Readiness's line for a missing core names no core (the log does).
+- **E4**: `romm_target.rs` `installer_preset` maps `xenia-canary` to Core's `xenia` (Xenia Canary) and `mupen64plus` to
+  RetroArch with its checked `mupen64plus_next` core; `set_up_for` puts a RetroArch with the console's core, then Core's own
+  copy (`cores_own_copy`), first.
+- **E5 Move from EmuDeck to Core** (`MoveFromEmuDeck.tsx`, `coreSetup.ts`, `src-tauri/src/eternal/emu_move.rs`; Settings ›
+  Emulation › Move from EmuDeck to Core): one row per saved emulator that isn't Core's own, with a switch; Start moving runs
+  them one after another, each in Activities. Per emulator: a restore point first (`backup.rs` `keep_before_move`, kind
+  `before-move`, kept for good), then saves and save states (backup.rs's folders; beside, Documents or AppData; RetroArch's
+  own `savefile_directory`) and settings that name no EmuDeck folder (controller setups, per-game settings, RetroArch's
+  sort choices) are copied, never over a newer file, each checked by size and SHA-256; the original Xbox's disk image is
+  copied and named in Core's xemu.toml; Core's Xenia is made portable. Then system files from RomM and the switch. Any file
+  that doesn't check out stops that console before the switch. The emulators must be closed. Only emulators with a pinned
+  package move (the same list in Rust and `coreSetupRules.ts` `CHECKED`, tested).
+- **F1** (`core_folders.rs` `documents_where`): one log line at start and a "Documents:" line in the tour report's
+  self-checks: where Windows' Documents is, whether it is in OneDrive, and `%USERPROFILE%\Documents` when it differs.
+  Nothing moves (F2 waits for his yes).
+- **C1 to C4 Core Control widget** (`control/ControlWidget.tsx`, `widgetLines.ts`, board Tour31Widgets): one pad per page;
+  the drawing larger on a floor shadow, a press lights it while the card has the focus (live reading only then); the short
+  name from kinds.json; battery percent with the connection, a dim outline when unknown; "Game sees: …" or, on a pad that
+  isn't player 1, "A makes it player 1" (A does it). The profile sits in the card's heading (`heading.tsx`). Page dots keep
+  the shared 14 px. C3: `pad_battery.rs` `paused()` leaves out Steam tools (`steam_types.rs` `running_is_tool`).

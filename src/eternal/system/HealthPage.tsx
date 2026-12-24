@@ -69,13 +69,14 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
     }));
   }
   list.push(...musicRows);
-  // Core 2.5.0: one zip in Documents\Core tour reports (logs and these checks, scrubbed); Core sends it nowhere.
+  // Core 2.5.0: one zip (logs and these checks, scrubbed); Core sends it nowhere. 3.2.0: in Core's own folder on this PC
+  // (%LOCALAPPDATA%\Core\Tour reports), never Documents, which OneDrive may hold (his rule).
   list.push({ id: "core-health-tour-report", sectionTitle: t("Tour report"),
     label: report.saving ? t("Saving a tour report…") : t("Save a tour report"),
     detail: report.saving ? t("The logs and every check here, with accounts, tokens and keys taken out. About a minute.")
       : report.failed ? t("It didn't save: {reason}", { reason: report.failed })
       : report.saved ? t("Saved to {path}", { path: report.saved })
-      : t("The logs and every check here in one file in Documents, with accounts, tokens and keys taken out. Core sends it nowhere."),
+      : t("The logs and every check here in one file on this PC, with accounts, tokens and keys taken out. Core sends it nowhere."),
     value: report.saving ? t("Working…") : <PanelRowAction label={t("Save")} />, run: () => void saveTourReport() });
   list.push({ id: "core-health-notices", label: t("Tell me in Activities"), sectionTitle: t("Notices"),
     detail: t("Once a day per problem, never while a game or a stream is running."),

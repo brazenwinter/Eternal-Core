@@ -114,6 +114,8 @@ brands.launchbox = "M23.1,6.41L12,0L0.9,6.41v11.18L12,24l11.1,-6.41V6.41zM12,1.2
 // Tabler «Star (Filled)», the Nintendo source in the artwork filters (Andrea, 11 Dec).
 brands.starFilled = "M8.243 7.34l-6.38 .925l-.113 .023a1 1 0 0 0 -.44 1.684l4.622 4.499l-1.09 6.355l-.013 .11a1 1 0 0 0 1.464 .944l5.706 -3l5.693 3l.1 .046a1 1 0 0 0 1.352 -1.1l-1.091 -6.355l4.624 -4.5l.078 -.085a1 1 0 0 0 -.633 -1.62l-6.38 -.926l-2.852 -5.78a1 1 0 0 0 -1.794 0l-2.853 5.78z";
 paths.folderMusic ="M3 7h7l2 2h9v11H3ZM9 17c0 1-2 1-2 0s2-1 2 0Zm0 0v-5l6-1v4m0 0c0 1-2 1-2 0s2-1 2 0Z";
+// Core 3.2.0 (board M32Anywhere): the phone on the notice that says home asked for something ("Asked from your phone").
+paths.phone = "M9 2.5h6a2.8 2.8 0 0 1 2.8 2.8v13.4a2.8 2.8 0 0 1-2.8 2.8H9a2.8 2.8 0 0 1-2.8-2.8V5.3A2.8 2.8 0 0 1 9 2.5zM10.5 18.5h3";
 
 export function AsterIcon({ name, viewBox = "0 0 24 24" }: { name: string; viewBox?: string }) {
   const brand = brands[name];

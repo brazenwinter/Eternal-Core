@@ -12,6 +12,7 @@ import type { DiscordEntry, DiscordMessage, DiscordProfile } from "./discord";
 export type DiscordApiOp = "guilds" | "channels" | "events" | "messages" | "send" | "edit" | "delete" | "react" | "unreact" | "pin" | "unpin" | "unread"
   | "pins" | "threads" | "notify" | "notify-set" | "search" | "members" | "profile" | "author-profile" | "author-friend" | "author-dm" | "friend-activity" | "voice" | "voice-join" | "voice-leave" | "voice-mute" | "voice-deaf"
   | "voice-input-volume" | "voice-output-volume"
+  | "voice-self-mute" | "voice-user-volume" // Core 3.2.0 (M32Party, src/eternal/party/)
   | "call-start" | "call-accept" | "call-decline";
 export type DiscordApiArgs = { guild?: string | null; channel?: string | null; message?: string | null; text?: string | null; value?: string | null };
 /** Why a read failed: shown to the player as a sentence, see discordErrorText. */
@@ -71,7 +72,9 @@ export function discordErrorText(code: DiscordApiError | undefined) {
 }
 
 // ---- What the reads return ----
-export type DiscordVoiceUser = { id: string; name: string; avatar?: string; muted?: boolean; deafened?: boolean; video?: boolean; streaming?: boolean; speaking?: boolean };
+export type DiscordVoiceUser = { id: string; name: string; avatar?: string; muted?: boolean; deafened?: boolean; video?: boolean; streaming?: boolean; speaking?: boolean;
+  /** Core 3.2.0 (M32Party): this friend's own volume in the client, 0 to 200 (100 is as they come). */
+  volume?: number };
 export type DiscordChannels = { guild: string; channels: DiscordEntry[] };
 export type DiscordMessages = { guild: string | null; channel: string; messages: DiscordMessage[]; canSend: boolean; canCall: boolean; typingUsers?: string[]; more?: boolean };
 export type DiscordMemberGroup = { id: string; name?: string; count: number };
@@ -86,6 +89,8 @@ export type DiscordSearch = { total: number; messages: DiscordMessage[] };
 export type DiscordVoiceState = { available: boolean; channelId: string | null; guildId: string | null; channelName?: string; guildName?: string; connecting?: boolean;
   muted?: boolean; deafened?: boolean; users: DiscordVoiceUser[];
   inputVolume?: number; outputVolume?: number; connectedSince?: number;
+  /** Core 3.2.0 (M32Party): whether the client can set each friend's own volume, and the mic the call uses. */
+  userVolumes?: boolean; inputDevice?: string;
   /** The signed-in account as the client's own user record has it. */
   self?: { id: string; avatar?: string } };
 export type DiscordApiProfile = Omit<DiscordProfile, "activity"> & { activity?: DiscordActivity };

@@ -1,0 +1,79 @@
+/* Core 3.2.0, Settings › Home Assistant › Lights that follow the game (board M32Lights). Sizes are the board's px at 1080p in
+   rem (1rem = 16px). Black over the starfield; rows are settings rows (a hairline, no box), focus is the accent ring with the
+   short white line. The room's looks crossfade over a full second each way, opacity only (M32Motion "The room follows":
+   "Lights take a full second each way, so it never feels like a switch"); with animations off it's the same fade. */
+.core-lights-page { position: fixed; inset: 0; z-index: 900; background: #000; color: #f4f4f1; overflow: hidden; --core-lights-dur: 1s; }
+.core-lights-page > .core-starfield { position: absolute; inset: 0; }
+.core-lights-frame { position: absolute; top: 7.75rem; left: 6.5rem; right: 4.5rem; bottom: var(--core-page-bottom, 2.25rem); display: flex; flex-direction: column; min-height: 0; }
+.core-lights-crumb { font-size: 1.1875rem; font-weight: 650; color: rgb(244 244 241 / .58); letter-spacing: .01em; }
+.core-lights-title { margin: .125rem 0 0; font-size: 3.375rem; font-weight: 700; line-height: 1.25; }
+.core-lights-icon { width: 1.875rem; height: 1.875rem; flex: none; color: rgb(244 244 241 / .72); }
+
+.core-lights-body { margin-top: 2.25rem; display: grid; grid-template-columns: 50rem minmax(0, 1fr); gap: 3.5rem; min-height: 0; }
+
+/* The room */
+.core-lights-left { display: flex; flex-direction: column; min-width: 0; }
+.core-lights-room { position: relative; width: 50rem; height: 31.25rem; border-radius: 1.5rem; overflow: hidden; background: #070709;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-lights-glow, .core-lights-screen > span { position: absolute; opacity: 0; transition: opacity var(--core-lights-dur) var(--core-ease-std, cubic-bezier(.2, .8, .2, 1)); }
+.core-lights-glow { inset: 0; }
+.core-lights-glow.is-after { background: radial-gradient(26% 44% at 6% 56%, rgb(255 217 160 / .59), transparent 100%), radial-gradient(26% 44% at 94% 56%, rgb(255 217 160 / .59), transparent 100%),
+  radial-gradient(52% 62% at 50% 40%, rgb(255 217 160 / .51), transparent 100%); }
+.core-lights-glow.is-game { background: radial-gradient(26% 44% at 6% 56%, rgb(217 122 47 / .53), transparent 100%), radial-gradient(26% 44% at 94% 56%, rgb(217 122 47 / .53), transparent 100%),
+  radial-gradient(52% 62% at 50% 40%, rgb(217 122 47 / .46), transparent 100%); }
+.core-lights-glow.is-film { background: radial-gradient(26% 44% at 6% 56%, rgb(58 106 224 / .13), transparent 100%), radial-gradient(26% 44% at 94% 56%, rgb(58 106 224 / .13), transparent 100%),
+  radial-gradient(52% 62% at 50% 40%, rgb(58 106 224 / .11), transparent 100%); }
+.core-lights-room-draw { position: absolute; inset: 0; width: 100%; height: 100%; }
+.core-lights-shade { fill: rgb(255 217 160 / .5); transition: opacity var(--core-lights-dur) var(--core-ease-std, ease); }
+.core-lights-room[data-look="game"] .core-lights-shade { opacity: .9; }
+.core-lights-room[data-look="film"] .core-lights-shade { opacity: .25; }
+.core-lights-screen { position: absolute; left: 25.8%; top: 25.3%; width: 48.4%; height: 42.4%; border-radius: .25rem; overflow: hidden; background: #050506; }
+.core-lights-screen > span { inset: 0; }
+.core-lights-screen > .is-after { background: radial-gradient(60% 80% at 70% 10%, #8a4a1f, #000 75%); }
+.core-lights-screen > .is-game { background: linear-gradient(135deg, #d97a2f, #3a1206); }
+.core-lights-screen > .is-film { background: radial-gradient(70% 80% at 40% 40%, #2c5580, #0a1726); }
+.core-lights-room[data-look="after"] :is(.core-lights-glow, .core-lights-screen > span).is-after,
+.core-lights-room[data-look="game"] :is(.core-lights-glow, .core-lights-screen > span).is-game,
+.core-lights-room[data-look="film"] :is(.core-lights-glow, .core-lights-screen > span).is-film { opacity: 1; }
+
+.core-lights-now { margin-top: 1.625rem; font-size: 1.5rem; font-weight: 650; }
+.core-lights-detail { margin-top: .5rem; font-size: 1.25rem; font-weight: 550; line-height: 1.35; color: rgb(244 244 241 / .58); }
+.core-lights-legend { margin-top: 1.25rem; display: flex; gap: 2.5rem; font-size: 1.3125rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-lights-legend > span { display: inline-flex; align-items: center; gap: .625rem; transition: color var(--core-dur-2, 200ms) var(--core-ease-out, ease); }
+.core-lights-legend > span.is-on { color: #f4f4f1; }
+.core-lights-legend i { width: .875rem; height: .875rem; border-radius: 50%; }
+.core-lights-legend .is-game i { background: #d97a2f; }
+.core-lights-legend .is-film i { background: #3a6ae0; }
+.core-lights-legend .is-after i { background: #ffd9a0; }
+
+/* The rows */
+.core-lights-rows { display: flex; flex-direction: column; gap: .625rem; min-width: 0; }
+.core-lights-row { position: relative; display: flex; align-items: center; gap: 1.25rem; height: 5.875rem; padding: 0 1.375rem; border: 0; border-radius: 1.125rem;
+  background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.core-lights-row:not(.is-focused)::before { content: ""; position: absolute; left: .375rem; right: .375rem; bottom: -.3125rem; height: 1.4px; background: rgb(244 244 241 / .11); }
+.core-lights-row.is-focused { box-shadow: var(--core-frame-ring, 0 0 0 3px var(--ui-focus-color, var(--ui-accent, #E0314A))); }
+.core-lights-row.is-focused::after { content: ""; position: absolute; left: 1.25rem; bottom: .3rem; width: 2.125rem; height: 3px; border-radius: 3px; background: #fff;
+  animation: core-lights-line var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
+@keyframes core-lights-line { from { opacity: 0; transform: scaleX(.4); } to { opacity: 1; transform: none; } }
+.core-lights-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: .25rem; }
+.core-lights-row-text b { font-size: 1.625rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-lights-row-text small { font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-lights-row-value { flex: none; max-width: 50%; font-size: 1.375rem; font-weight: 650; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-lights-chev { flex: none; display: inline-flex; color: rgb(244 244 241 / .72); }
+.core-lights-chev svg { width: 1.5rem; height: 1.5rem; }
+.core-lights-row .switch { flex: none; }
+.core-lights-note { margin: 1rem 0 0 1.375rem; font-size: 1.0625rem; font-weight: 550; color: rgb(244 244 241 / .5); }
+
+/* Until he has lights (the board's "With no lights yet"): centred on the page. */
+.core-lights-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding-bottom: 6rem; }
+.core-lights-empty-ring { display: grid; place-items: center; width: 7.5rem; height: 7.5rem; border-radius: 50%; box-shadow: inset 0 0 0 2.5px rgb(244 244 241 / .4); }
+.core-lights-empty-ring .core-lights-icon { width: 3.75rem; height: 3.75rem; }
+.core-lights-empty h2 { margin: 2.5rem 0 1.25rem; font-size: 2.75rem; font-weight: 700; }
+.core-lights-empty p { margin: 0 0 .5rem; font-size: 1.625rem; font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-lights-again { position: relative; margin-top: 3rem; min-width: 15rem; height: 4.125rem; padding: 0 2rem; border: 0; border-radius: 1.125rem; background: #f4f4f1; color: #0b0b0c;
+  font: inherit; font-size: 1.4375rem; font-weight: 650; cursor: pointer; }
+.core-lights-again.is-focused { box-shadow: 0 0 0 3px #000, 0 0 0 6px var(--ui-focus-color, var(--ui-accent, #E0314A)); }
+
+/* Aster mode: Aster's own background, no Core line under the focused row. */
+:root.core-aster-mode .core-lights-page { background: var(--ui-bg, #111214); }
+:root.core-aster-mode .core-lights-row.is-focused::after { display: none; }

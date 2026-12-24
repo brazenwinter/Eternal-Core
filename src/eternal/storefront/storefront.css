@@ -189,6 +189,12 @@
 }
 .core-buy-name { font-size: 1.375rem; font-weight: 650; }
 .core-buy-sub { margin: .25rem 0 0; font-size: 1.03rem; line-height: 1.4; color: var(--ui-ink-2); }
+/* Core 3.2.0 (B2, board Tour31Shop's key step): the key with only its last four characters drawn, on a quiet band. */
+.core-buy-key {
+  display: inline-block; margin: .75rem 0 .25rem; padding: .625rem 1rem; border-radius: 1rem; background: rgb(244 244 241 / .06);
+  font: 700 1.5rem/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .08em; color: var(--ui-ink-1, #f4f4f1);
+}
+.core-buy-key-note { margin: 1rem 0 0; font-size: .95rem; }
 .core-buy-alt { margin-top: .5rem; font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .56); }
 .core-buy-price { font-size: 1.875rem; font-weight: 700; color: #FF5A6E; text-align: right; line-height: 1.1; }
 .core-buy-under { margin-top: .375rem; font-size: .875rem; font-weight: 600; color: var(--ui-ink-3); text-align: right; }
@@ -318,6 +324,14 @@
   --core-store-deal-h: clamp(20rem, calc(var(--core-store-cap-h) * 2.29), 30rem);
 }
 :root:not(.core-aster-mode) .core-store.is-featured .core-store-deal { height: var(--core-store-deal-h); }
+/* Core 3.2.0 (3.1.0 tour T2, "the space the footer left"): the Deal of the day carousel (3.0.0 L9) kept fixed heights, so only
+   the shelf tiles followed the screen. Its stage and card take the same room-sized height now, on every store's page. */
+:root:not(.core-aster-mode) .core-shop-other { --core-store-room: calc(100vh - 11.375rem - var(--core-page-fade, 4rem) - var(--core-page-strip, 0rem));
+  --core-store-deal-h: clamp(20rem, calc((var(--core-store-room) - 10.8rem) / 4.29 * 2.29), 30rem); }
+:root:not(.core-aster-mode) .core-store.is-featured .core-deal-stage,
+:root:not(.core-aster-mode) .core-shop-other .core-deal-stage { height: var(--core-store-deal-h); }
+:root:not(.core-aster-mode) .core-store.is-featured .core-deal-card,
+:root:not(.core-aster-mode) .core-shop-other .core-deal-card { height: calc(var(--core-store-deal-h) - .125rem); }
 :root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-cap,
 :root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-more { height: var(--core-store-cap-h); }
 :root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-cap { width: calc(var(--core-store-cap-h) * 2.1429); }

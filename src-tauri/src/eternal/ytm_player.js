@@ -268,6 +268,26 @@
     }
     return { steps: [] };
   }
+  /** 3.2.0 (M1, "next song not working"): where Next or Previous goes. The bar's own Next button did nothing on the
+   *  owner's PC and nothing checked it, so both now take the path choosing a song in Up next takes (it works there):
+   *  "queue" picks item `at` (`target`) in the app's own queue, then checks it started. "restart": Previous more than
+   *  3 s into a song (or with nothing before it) starts it again. "list": Previous from the first song of Up next goes
+   *  to the song before it in Core's list. "api": no song to pick (the end of Up next), so the player's own Next. */
+  function stepPlan({ items, playingId, direction, repeat, time, before }) {
+    const selected = selectedIndex(items, playingId);
+    const pick = (at) => {
+      const renderer = rendererOf(items[at]);
+      return renderer?.videoId ? { kind: "queue", at, target: renderer.videoId } : null;
+    };
+    if (direction < 0) {
+      if (Number(time) > 3) return { kind: "restart" };
+      if (selected > 0) return pick(selected - 1) ?? { kind: "api" };
+      return Number(before) > 0 ? { kind: "list" } : { kind: "restart" };
+    }
+    if (selected >= 0 && selected + 1 < items.length) return pick(selected + 1) ?? { kind: "api" };
+    if (selected >= 0 && repeat === "all" && items.length > 1) return pick(0) ?? { kind: "api" };
+    return { kind: "api" };
+  }
   /** The queue store's action that puts YouTube Music's own items for some songs at `index`. */
   const addAction = (contents, index, nextId) => ({ type: "ADD_ITEMS",
     payload: { nextQueueItemId: Number(nextId) || 0, index, items: contents, shuffleEnabled: false, shouldAssignIds: true } });
@@ -281,7 +301,7 @@
     return Math.max(0, Math.round(nowAt - end));
   }
 
-  const map = { rendererOf, selectedIndex, entryOf, entriesOf, queueOf, locate, repeatOf, stateOf, nowOf, queueSteps, addAction, gapOf,
+  const map = { rendererOf, selectedIndex, entryOf, entriesOf, queueOf, locate, repeatOf, stateOf, nowOf, queueSteps, stepPlan, addAction, gapOf,
     idsOf, twins, startOf, reloadDue, coverOf, mediaArtOf, radioDue, radioIds, twinEntryOf, ELSEWHERE_LINE, AD_LINE };
   root.__coreYtmMap = map;
 
@@ -346,7 +366,8 @@
     if (!missingStore) { missingStore = true; say("YouTube Music's queue store wasn't found; Up next is the app's own list"); }
     return false;
   }
-  /** One of the player bar's own buttons (next-button, previous-button, shuffle, repeat), pressed as a click would. */
+  /** One of the player bar's own buttons (shuffle, repeat; Next and Previous only as a last resort), pressed as a
+   *  click would. */
   function barPress(name) {
     const button = bar()?.querySelector?.(`.${name}`);
     if (!button) return false;
@@ -364,6 +385,8 @@
     pressAt: Number(kept.pressAt) || 0, silent: null, sig: "", qsig: "", ad: false, elsewhere: false, last: null, ended: null, tickAt: 0, filling: false,
     // 3.1.0 (U4): the songs Core added as radio after a list, and the song whose radio was added last.
     radio: new Set(Array.isArray(kept.radio) ? kept.radio.filter((id) => ID.test(id)) : []), seeded: ID.test(kept.seeded ?? "") ? kept.seeded : null, radioing: false, radioLast: null,
+    // 3.2.0 (M1): the last Next or Previous (which way it went, from and to, and how it ended), for Core's reads.
+    step: null, stepToken: 0,
   };
   function keep() {
     try {
@@ -608,18 +631,85 @@
     buttons[buttons.length - 1]?.click?.();
     if (S.elsewhere) { S.elsewhere = false; post({ kind: "elsewhere", on: false }); }
   }
-  function previous() {
+  /** The songs of Up next from item `at` on, then the rest of Core's list (each with whether it is an upload). */
+  function songsFrom(all, at) {
+    return [...all.slice(Math.max(0, at)).map(rendererOf).filter(Boolean).map((renderer) => ({ id: renderer.videoId,
+      upload: renderer.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType === UPLOAD })),
+    ...S.tail.map((id) => ({ id }))];
+  }
+  /** The queue's selected item back on the song that really plays (a pick that didn't start leaves it one ahead). */
+  function restoreIndex(from) {
+    const all = items();
+    const at = all.findIndex((item) => rendererOf(item)?.videoId === from);
+    if (at >= 0 && selectedIndex(all, null) !== at) dispatch({ type: "SET_INDEX", payload: at });
+  }
+  /** 3.2.0 (M1): Next (1) and Previous (-1), checked. A pick in the queue gets 2.5 s, then the song starts through
+   *  YouTube Music's own navigation (as a pick in Up next that didn't start does); if after that nothing new plays,
+   *  the queue goes back to the song playing and Core is sent the real Up next. Every way and ending is written down
+   *  (the ring, so a read carries it, and a message where those reach Core). */
+  function step(direction) {
     const player = movie();
     const all = items();
-    const selected = selectedIndex(all, playingId());
-    if (Number(player?.getCurrentTime?.() ?? 0) > 3 || selected > 0 || !S.before.length) {
-      if (!barPress("previous-button")) player?.previousVideo?.();
+    const from = playingId();
+    const what = direction > 0 ? "next" : "previous";
+    const plan = stepPlan({ items: all, playingId: from, direction, repeat: repeatNow(), time: player?.getCurrentTime?.() ?? 0, before: S.before.length });
+    const mine = ++S.stepToken;
+    S.step = { what, way: plan.kind, from, to: plan.target ?? null, at: now(), result: null };
+    const moved = (target) => { const id = playingId(); return !!id && id !== from && (!target || id === target || twins(items(), target, id)); };
+    const done = (result, line) => { if (S.step && mine === S.stepToken) { S.step.result = result; say(`${what}: ${line}`); keep(); } };
+    if (plan.kind === "restart") { player?.seekTo?.(0, true); done("restarted", "started the song again"); return; }
+    if (plan.kind === "list") {
+      // The first song of Up next, started from the middle of a list: the song before it in that list.
+      const selected = selectedIndex(all, from);
+      const list = [...S.before.map((id) => ({ id })), ...songsFrom(all, selected < 0 ? 0 : selected)];
+      playList({ list, index: S.before.length - 1, token: S.token });
+      done("asked", `the song before this one in Core's list (${S.want ?? "?"}), through YouTube Music's own navigation`);
       return;
     }
-    // The first song of Up next, started from the middle of a list: the song before it in that list.
-    const upNext = all.slice(selected < 0 ? 0 : selected).map(rendererOf).filter(Boolean).map((renderer) => ({ id: renderer.videoId }));
-    const list = [...S.before.map((id) => ({ id })), ...upNext, ...S.tail.map((id) => ({ id }))];
-    playList({ list, index: S.before.length - 1, token: S.token });
+    if (plan.kind === "api") {
+      if (direction > 0) player?.nextVideo?.(); else player?.previousVideo?.();
+      setTimeout(() => {
+        if (mine !== S.stepToken) return;
+        if (moved(null)) { done("moved", `by the player's own button, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`); return; }
+        if (!barPress(direction > 0 ? "next-button" : "previous-button")) { done("stuck", `didn't move (end of Up next; still ${from ?? "none"})`); publish(true); return; }
+        setTimeout(() => {
+          if (mine !== S.stepToken) return;
+          if (moved(null)) done("moved", `by the bar's button, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`);
+          else { done("stuck", `didn't move (end of Up next; still ${from ?? "none"})`); publish(true); }
+        }, 2500);
+      }, 2500);
+      return;
+    }
+    // "queue": the same pick choosing a song in Up next makes.
+    const { at, target } = plan;
+    dispatch({ type: "SET_INDEX", payload: at });
+    setTimeout(() => {
+      if (mine !== S.stepToken) return;
+      if (moved(target)) { done("moved", `by queue, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`); return; }
+      // The pick didn't start it: the queue back on the song playing, then the song through the app's own navigation
+      // (its 4 s fallback opens the song's own address, as for any start).
+      restoreIndex(from);
+      S.step.way = "navigation";
+      say(`${what}: picking ${target} in Up next didn't start it (player state ${code()}, playing ${playingId() ?? "none"}); trying YouTube Music's own navigation`);
+      const now0 = items();
+      const selected = selectedIndex(now0, playingId());
+      const ahead = direction > 0 ? songsFrom(now0, selected + 1) : songsFrom(now0, Math.max(0, selected - 1));
+      const listed = ahead.findIndex((song) => song.id === target);
+      const list = listed > 0 ? ahead.slice(listed) : ahead.length && ahead[0].id === target ? ahead : [{ id: target }, ...ahead];
+      const before = from ? [...S.before, from] : [...S.before];
+      playList({ list: direction > 0 ? [...before.map((id) => ({ id })), ...list] : list, index: direction > 0 ? before.length : 0, token: S.token });
+      setTimeout(() => {
+        if (mine !== S.stepToken) return;
+        if (moved(target)) { done("moved", `by navigation, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`); return; }
+        if (playingId() === from) {
+          // Nothing new plays: Up next as it really is, for Core's screens too.
+          S.want = null; S.wantItem = null;
+          restoreIndex(from);
+          done("stuck", `didn't move (player state ${code()}, still ${from ?? "none"}); Up next put back`);
+          publish(true);
+        } else done("moved", `${from ?? "none"} → ${playingId() ?? "none"} (not the song asked for, ${target})`);
+      }, 6000);
+    }, 2500);
   }
   function shuffleTo(on) {
     if (on && !S.shuffle) {
@@ -653,8 +743,8 @@
       case "play": S.held = false; S.stopped = false; takeBack(); player?.playVideo?.(); break;
       case "pause": S.held = true; player?.pauseVideo?.(); break;
       case "toggle": return control({ action: playingNow() && !S.elsewhere ? "pause" : "play" });
-      case "next": S.held = false; S.pressAt = now(); if (!barPress("next-button")) player?.nextVideo?.(); break;
-      case "previous": S.held = false; S.pressAt = now(); previous(); break;
+      case "next": S.held = false; S.pressAt = now(); step(1); break;
+      case "previous": S.held = false; S.pressAt = now(); step(-1); break;
       case "seek": player?.seekTo?.(Math.max(0, Number(value) || 0), true); break;
       case "volume": {
         const level = Math.round(Math.min(100, Math.max(0, Number(value) || 0)));
@@ -846,7 +936,7 @@
         ticks: S.tickAt > 0 && now() - S.tickAt < 3500, sent: P.sent, failedPosts: P.failed, postError: P.error, reloads: P.reloads,
         token: S.token, held: !!S.held, stopped: !!S.stopped, started: S.started, failed: S.failed, way: S.way,
         now: nowValue, qsig, ...(qsig !== String(args?.qsig ?? "") ? { queue } : {}), ...(args?.ring ? { ring: P.ring.slice(-30) } : {}),
-        radio: S.radioLast ?? null,
+        radio: S.radioLast ?? null, step: S.step,
       };
     },
   };

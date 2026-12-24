@@ -50,8 +50,10 @@ import { shortcutTable } from "../controls/shortcuts";
 import { CONFIRM_MS } from "../controls/map";
 import { openDownloadsCheck } from "../downloads/check"; // Core 2.4.0
 import { quiet, reportProblem } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
-import { refreshSteamDesktop, restartSteamForDesktop, useSteamDesktop } from "../controls/steamDesktop"; // Core 3.1.0 (A6)
+import { refreshSteamDesktop, useSteamDesktop } from "../controls/steamDesktop"; // Core 3.1.0 (A6); 3.2.0: restarts via steamQuiet
 import { steamDesktopRow } from "../controls/steamDesktopWords.ts";
+import { refreshSteamQuiet, restartSteamQuietly, setSteamOverlay, useSteamQuiet } from "./steamQuiet"; // Core 3.2.0 (P3, P4)
+import { overlayRowDetail, steamQuietRow } from "./steamQuietWords.ts";
 import { useSaves } from "../saves/api"; // Core 3.1.0: Settings › Emulation's save, pairing and version rows
 
 
@@ -140,7 +142,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
     void refreshSteamDesktop(); // Core 3.1.0 (A6)
     return () => { live = false; window.clearTimeout(timer); };
   }, [controllers]);
-  useEffect(() => { if (active && category === "gaming") void refreshSteamTools(); }, [active, category]);
+  useEffect(() => { if (active && category === "gaming") { void refreshSteamTools(); void refreshSteamQuiet(); } }, [active, category]);
   useEffect(() => controllers ? watchControl() : undefined, [controllers]); // Core 2.0.0: Core Control's players and drivers
   useEffect(() => { if (active && category === "system") void refreshAmdDriver(); }, [active, category]); // 1.3.0: in System
   // Subscriptions only: a change re-renders Settings, whose rows read these stores.
@@ -150,6 +152,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useWiimote((s) => s.remotes);
   useSteamTools((s) => s.state);
   useSteamDesktop((s) => s.status); // Core 3.1.0 (A6)
+  useSteamQuiet((s) => s.status); // Core 3.2.0 (P3, P4)
   useAmdDriver((s) => s.driver);
   useStore((s) => s.settings?.aster?.eternal);
   useMotionSettings(active, category); // 1.4.0: the LG TV's rows (motion/settingsRows.ts)
@@ -319,7 +322,7 @@ function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
   const desktop = steamDesktopRow(useSteamDesktop.getState().status);
   if (desktop) rows.push({ kind: "button", id: "core-steam-desktop", label: t("Steam Controller outside games"),
     detail: t(desktop.detail), description: t(desktop.description), value: t(desktop.value),
-    run: () => { void (desktop.restart ? restartSteamForDesktop() : refreshSteamDesktop()); } });
+    run: () => { void (desktop.restart ? restartSteamQuietly() : refreshSteamDesktop()); } });
   rows.push(
     { kind: "group", label: t("Buttons and feel") },
     buttonsRow(prefs),
@@ -411,6 +414,23 @@ function steamRows(): DeviceRow[] {
     // Core 2.4.0 (2.3.0 tour, plan item 1): every step from this PC to Steam, read only until a Try.
     { kind: "button", id: "core-steam-downloads-check", label: t("Check downloads"), value: t("Check"),
       detail: t("Every step from this PC to Steam, each with a tick or a cross"), run: () => openDownloadsCheck() },
+    ...steamQuietRows(),
+  ];
+}
+
+/** Core 3.2.0 (3.1.0 tour P3, P4, board Tour31Steam): Steam stays quiet (X, Home, overlay, pop-ups), and the overlay switch
+ *  (his default: fully off). Changes reach Steam only while it's closed: before it starts, or in a quiet restart with nothing
+ *  running, after his yes once (src-tauri/src/eternal/steam_quiet.rs). */
+function steamQuietRows(): DeviceRow[] {
+  const status = useSteamQuiet.getState().status;
+  const quietRow = steamQuietRow(status);
+  if (!quietRow) return [];
+  const overlay = eternalSettings().steamOverlay === true;
+  return [
+    { kind: "button", id: "core-steam-quiet", label: t("Steam stays quiet"), detail: t(quietRow.detail), description: t(quietRow.description),
+      value: t(quietRow.value), run: () => { void (quietRow.restart ? restartSteamQuietly() : refreshSteamQuiet()); } },
+    { kind: "toggle", id: "core-steam-overlay", label: t("Steam's overlay"), detail: t(overlayRowDetail(overlay)),
+      value: overlay, set: (on) => { void setSteamOverlay(on); } },
   ];
 }
 

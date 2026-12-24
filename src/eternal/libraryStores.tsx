@@ -5,6 +5,7 @@ import { GamePassMark } from "../components/GamePassMark";
 import { SourceIcon } from "../components/Glyph";
 import { t } from "../i18n";
 import { ALL_STORES, coreStoreChoices, OTHER_STORES, useCoreStoreFilter } from "./library";
+import "./library-stores.css"; // 3.2.0 (L1): Core's small pill filter
 
 /** The ribbon, shown only while Other stores is the collection on screen. */
 export function CoreStoreFilter({ filter, showCounts }: { filter: { id: string }; showCounts: boolean }) {

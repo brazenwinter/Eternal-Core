@@ -4,6 +4,7 @@
 // is only shown in the full details (X). Everything here is read from the add-on's own text.
 import type { Stream, Subtitle } from "../../stremio";
 import { cinemaStreamDetails, mediaLanguageTag } from "../../views/cinemaStreamDetails";
+import { groupOf, hdrTagOf, identityOf, wayFacts, type HdrTag, type QualityGroup, type Readiness } from "./wayRules";
 
 export type Speed = "fast" | "pause" | "slow";
 export type QualityFilter = "best" | "4k" | "1080p" | "720p";
@@ -37,6 +38,18 @@ export type StreamInfo = {
   languages: string[];
   provider?: string;
   fileName?: string;
+  /** 3.2.0 (V2): plays at once ("ready") or has to download first; only ready ways can be the Best match. */
+  readiness: Readiness;
+  /** 3.2.0: the add-on marked it as one its debrid service still has to fetch. */
+  uncachedMarked: boolean;
+  /** 3.2.0 (V1): the debrid service it comes through ("Real-Debrid" …), its release group, its quality chip, and
+   *  what makes two ways the same file (Ways to watch shows one of each). */
+  service?: string;
+  releaseGroup?: string;
+  group: QualityGroup;
+  identity: string;
+  /** 3.2.0: "Dolby Vision" or "HDR10" when the add-on's words say so (wayRules.ts hdrTagOf): the one tag a row adds. */
+  hdrTag?: HdrTag;
 };
 
 const SPEED_FAST = 50;
@@ -112,18 +125,23 @@ export function streamInfo(stream: Stream, locale: string): StreamInfo {
   const size = sizeBytes ? formatSize(sizeBytes, locale) : details.size;
   const seeders = seedersOf(stream, text);
   // Debrid add-ons mark what they have ready ([RD+], ⚡, "Instant"); a plain http link plays straight away too.
-  const cached = /\[(?:RD|AD|PM|TB|DL|OC|ED|PK|EN|ST)\+\]|⚡|\binstant\b|\bcached\b/iu.test(text);
+  // 3.2.0 (V2): but a debrid link it still has to fetch is https as well: marked uncached, or a debrid link with no mark,
+  // it "has to download first" (wayRules.ts), is never "fast" and never the Best match.
   const direct = !stream.infoHash && !!stream.url && /^https?:/i.test(stream.url);
-  const instant = cached || direct;
-  const speed: Speed | undefined = instant ? "fast" : seeders === undefined ? undefined
-    : seeders >= SPEED_FAST ? "fast" : seeders >= SPEED_PAUSE ? "pause" : "slow";
+  const facts = wayFacts({ text, direct, torrent: !!stream.infoHash, fileName: fileName ?? details.name });
+  const instant = facts.readiness === "ready" && (direct || !stream.infoHash);
+  const speed: Speed | undefined = instant ? "fast" : facts.uncachedMarked || (direct && facts.service) ? "slow"
+    : seeders === undefined ? undefined : seeders >= SPEED_FAST ? "fast" : seeders >= SPEED_PAUSE ? "pause" : "slow";
   const pill = height === undefined ? undefined : height >= 2160 ? (height > 2160 ? "8K" : hdr ? "4K HDR" : "4K")
     : height >= 1440 ? "1440p" : height >= 1080 ? "1080p" : height >= 720 ? "720p" : "SD";
   const languages = details.languages.length
     ? details.languages.map(({ label }) => label.charAt(0).toLocaleUpperCase(locale) + label.slice(1))
     : details.language ? [details.language] : [];
   return { height, pill, dolbyVision, hdr10Plus, hdr10, hlg, picture, videoCodec, channels, atmos, audioCodec, sound, size, sizeBytes,
-    seeders, instant, speed, languages, provider: stream.provider, fileName: fileName ?? details.name };
+    seeders, instant, speed, languages, provider: stream.provider, fileName: fileName ?? details.name,
+    readiness: facts.readiness, uncachedMarked: facts.uncachedMarked, service: facts.service, releaseGroup: facts.group, group: groupOf(height),
+    identity: identityOf({ infoHash: stream.infoHash, fileIdx: stream.fileIdx, url: stream.url, fileName: fileName ?? details.name, sizeBytes }),
+    hdrTag: hdrTagOf(text) };
 }
 
 /** What the LG C9 shows best: up to 4K, Dolby Vision and HDR10 (HDR10+ plays as its HDR10 base). */
@@ -157,7 +175,10 @@ export function orderStreams(infos: StreamInfo[], filter: QualityFilter, best: n
     const height = infos[index].height;
     return filter === "best" || (filter === "4k" ? (height ?? 0) >= 2160 : filter === "1080p" ? height === 1080 || height === 1440 : height === 720);
   });
+  // 3.2.0 (V2): ready ways before those that have to download first, whatever their picture.
+  const later = (index: number) => Number(infos[index].readiness !== "ready");
   return indexes.sort((a, b) => Number(b === best) - Number(a === best)
+    || later(a) - later(b)
     || place(a) - place(b)
     || pictureScore(infos[b]) - pictureScore(infos[a])
     || speedRank(infos[b].speed) - speedRank(infos[a].speed)

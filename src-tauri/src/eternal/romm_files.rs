@@ -439,7 +439,8 @@ fn copy_tree(from: &Path, to: &Path, budget: &mut usize) -> std::io::Result<()> 
 fn xenia_content(executable: &Path) -> Option<PathBuf> {
     let root = executable.parent()?;
     if root.join("portable.txt").is_file() { return Some(root.join("content")); }
-    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Documents").join("Xenia").join("content"))
+    // 3.2.0: the Documents folder Xenia really uses (Windows' known one, which OneDrive may have moved, or %USERPROFILE%\Documents).
+    crate::eternal::core_folders::emulator_documents("Xenia", &[r"Xenia\content"]).map(|documents| documents.join("Xenia").join("content"))
 }
 
 /// Cemu's mlc01: its settings' mlc_path, a portable folder, beside the program, else roaming AppData.

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { keepSoundAwake, pointerFeedback, prepareControlFeedback, setCueHook, sound, soundRevision } from "./sound";
 import { showPointerRipple } from "./pointerRipple";
 import { coreNavigated } from "./eternal/shell/moon"; // Core
+import { newPress, padSignature } from "./eternal/controls/rawPress"; // Core 3.2.0: any press at all (rawIdleFor)
 import { coreCaptureButton, corePipChord } from "./eternal/media/inputHooks"; // Core 1.4.0: capture button; picture in picture (Ctrl + Shift + P; 3.0.0: the pad's is Home + Start, read in Rust)
 import { homeIntroPlaying } from "./homeIntro";
 import { focusedLevel, horizontalRepeater, type HorizontalMove } from "./rightStick";
@@ -190,6 +191,16 @@ let wake: () => boolean = () => false;
 
 /** Milliseconds since the player last did anything: buttons, keys, touch, mouse. */
 export const idleFor = () => Date.now() - lastInput;
+/** Core 3.2.0 (Ways to watch's countdown): like idleFor, but counting every press of anything at all, whatever it did or
+ *  whichever screen took it: any pad button or stick moved (rawPress.ts), any key, a mouse click or wheel. */
+let lastRawInput = 0;
+const rawPads = new Map<number, number>();
+export const rawIdleFor = () => Date.now() - Math.max(lastInput, lastRawInput);
+function noteRawPad(pad: { index: number; buttons: readonly ({ pressed?: boolean } | undefined)[]; axes: readonly number[] }) {
+  const now = padSignature(pad.buttons, pad.axes);
+  if (newPress(rawPads.get(pad.index) ?? 0, now)) lastRawInput = Date.now();
+  rawPads.set(pad.index, now);
+}
 
 const markActivity = () => {
   lastInput = Date.now();
@@ -979,6 +990,7 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
   let guidePadStillConnected = false;
   for (const pad of browserPads) {
     if (!pad?.connected) continue;
+    noteRawPad(pad); // Core 3.2.0
     if (nativeNavigation.length && pad.mapping === "standard") {
       const [, , x = 0, y = 0] = pad.axes;
       if (x*x + y*y > .04 && (!browserTilt || x*x + y*y > browserTilt.x**2 + browserTilt.y**2)) browserTilt = { x, y };
@@ -1000,6 +1012,7 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
   for (const pad of gamepads) {
     if (!pad?.connected) continue;
     connected.add(pad.index);
+    if (pad.index < 0) noteRawPad(pad); // Core 3.2.0: SDL's pads (the browser's were noted above)
     // Andrea, 14 Dec: on a DualSense or DualShock 4 the navigation menu opens with a press of the touchpad
     // (button 17), not with Share.
     const touchpad = !!pad.buttons[17]?.pressed;
@@ -1456,6 +1469,7 @@ function padSendsKeys() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (e.isTrusted) lastRawInput = Date.now(); // Core 3.2.0: any key at all (rawIdleFor)
   // Some mouse drivers report the side buttons as Browser Back/Forward keys instead.
   if (e.key === "BrowserBack" || e.key === "BrowserForward") {
     e.preventDefault();
@@ -1562,6 +1576,7 @@ function installMouseIdle(window: Window, signal: AbortSignal) {
   let nudgedAt = 0;
   const point = (event: PointerEvent | WheelEvent) => {
     if (!event.isTrusted) return;
+    if (event.type === "pointerdown" || event.type === "wheel") lastRawInput = Date.now(); // Core 3.2.0: a click or the wheel (rawIdleFor)
     // The Home composing itself after setup takes no input: the mouse doesn't even take the focus over.
     if (homeIntroPlaying()) return;
     if ("pointerType" in event && event.pointerType !== "mouse") {

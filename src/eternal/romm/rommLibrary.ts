@@ -120,7 +120,11 @@ export function refreshRommLibrary(fresh = false): Promise<void> {
     if (!ready()) { publish([]); return; }
     useRommLibrary.setState({ loading: true });
     try {
-      publish(await core<ServerGame[]>("romm_games", { address: eternalSettings().rommUrl, refresh: fresh }));
+      const list = await core<ServerGame[]>("romm_games", { address: eternalSettings().rommUrl, refresh: fresh });
+      // Core 3.2.0 (tour P6, the Emulation page took 237 ms to show): every visit asked the server again and re-published
+      // the same list, which rebuilt every tile, replaced the store's whole storeGames and redrew the page. Unchanged, it
+      // now stops here.
+      if (publishedKey(list) !== lastPublished || !useRommLibrary.getState().tiles.length) publish(list);
       useRommLibrary.setState({ error: null });
     } catch (error) {
       useRommLibrary.setState({ error: errorText(error) });
@@ -131,7 +135,12 @@ export function refreshRommLibrary(fresh = false): Promise<void> {
   return refreshing;
 }
 
+/** What the last publish was made from (the server's list and his Version choices), to skip a publish that changes nothing. */
+let lastPublished = "";
+const publishedKey = (games: ServerGame[]) => `${JSON.stringify(games)}|${JSON.stringify(eternalSettings().rommVersions ?? {})}`;
+
 function publish(games: ServerGame[]) {
+  lastPublished = publishedKey(games);
   const previous = new Map(useRommLibrary.getState().tiles.map((tile) => [tile.id, tile]));
   // Every server game has a tile; it hides in useRommServerTiles once the library has the game to play
   // (1.2.0 hid it as soon as the file was in Core's folder, before Aster had listed it).
@@ -221,14 +230,19 @@ export function useRommServerTiles(enabled: boolean, active: boolean, emulated: 
     // 2.4.0: names compared the forgiving way too ("Pokémon Black Version" and "Pokemon - Black (USA)"), against every
     // version of the game, so a copy on this PC hides the server's tile whichever region it is.
     const local = new Set(ready.flatMap((game) => [game.emulationPlatform + "|" + titleKey(game.name), game.emulationPlatform + "|" + sameGameKey(game.name)]));
-    const launches = ready.map(launchText);
+    // Core 3.2.0 (tour P6): one search over every launch line at once, and the server's games by id, in place of a pass
+    // over every library game for every tile (tiles × games each time the page drew). The lines are joined with a
+    // newline, which a JSON-escaped file name can't hold, so a match never spans two lines: the answers are the same.
+    const launches = ready.map(launchText).join("\n");
+    const launched = (name: string) => ready.length > 0 && launches.includes(JSON.stringify(name.toLowerCase()).slice(1, -1));
+    const byId = new Map(games.map((game) => [PREFIX + game.id, game]));
     const onPc = (file: ServerGame) => local.has(file.console + "|" + titleKey(file.name)) || local.has(file.console + "|" + titleKey(file.fileName))
       || local.has(file.console + "|" + sameGameKey(file.name)) || local.has(file.console + "|" + sameGameKey(file.fileName))
-      || launches.some((text) => text.includes(JSON.stringify(file.fileName.toLowerCase()).slice(1, -1)));
+      || launched(file.fileName);
     return tiles.filter((tile) => {
       const file = placed[romOf(tile)];
-      if (file && launches.some((text) => text.includes(JSON.stringify(file.toLowerCase()).slice(1, -1)))) return false;
-      const own = games.find((game) => PREFIX + game.id === tile.id);
+      if (file && launched(file)) return false;
+      const own = byId.get(tile.id);
       const all = versions[tile.id]?.files ?? (own ? [own] : []);
       return !all.some(onPc) && !local.has(tile.emulationPlatform + "|" + titleKey(tile.name));
     });

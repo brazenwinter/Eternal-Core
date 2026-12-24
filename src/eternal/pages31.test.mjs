@@ -37,8 +37,36 @@ test("E1: on box art the install mark is a small chip on the art's edge", () => 
   assert.match(css, /\.core-install-mark\.is-edge \{\n  left: 0; bottom: 0; height: 1\.5rem;[^}]*border-radius: 0 \.625rem 0 0;/);
 });
 
-test("V2: the searching orb while Ways to watch loads is about 8rem in Core's look", () => {
-  assert.match(read("../views/StreamingTab.tsx"), /<AsterSearching key="sources"[^>]*size=\{core \? "8rem" : undefined\}/);
+// 3.2.0 (3.1.0 tour V3, board Tour31Ways): no orb at all in Core's look; Ways to watch opens in its final layout, shimmering.
+test("V3: Ways to watch opens in its final layout while the add-ons answer, no searching orb in Core's look", () => {
+  const tab = read("../views/StreamingTab.tsx");
+  assert.match(tab, /sourcesLoading && !core && <AsterSearching key="sources"/);
+  assert.match(tab, /\(streams\.length > 0 \|\| sourcesLoading\) && core && current && <WaysHero/);
+  assert.match(tab, /loading=\{sourcesLoading && !streams\.length\}/);
+  const hero = read("./streams/WaysHero.tsx");
+  assert.match(hero, /t\("Asking your add-ons"\)/);
+  assert.match(hero, /is-skeleton/);
+  const css = read("./streams/ways-hero.css");
+  assert.match(css, /\.core-ways-play\.is-waiting::after \{[^}]*animation: core-ways-shimmer/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /data-animations-off/);
+  // V1: rows say only ready or not and the size; L2/R2 switch the quality chips through the controls map.
+  assert.match(hero, /subTabs: \(side\)/);
+  assert.match(hero, /t\("Ready now"\)/);
+  assert.match(hero, /t\("Has to download first"\)/);
+  assert.match(read("./streams/WayOptions.tsx"), /t\("Use this service first"\)/);
+  // 3.2.0 (his yes, 24 Dec): the one addition, a quiet HDR tag on a row and on Play best match's line.
+  assert.match(hero, /<strong>\{qualityWord\(lead\.info\)\}<\/strong><HdrTag info=\{lead\.info\} \/>/);
+  assert.match(hero, /t\("Best match"\)\}<\/span>\}\n\s*<HdrTag info=\{way\.info\} \/>/);
+  assert.match(css, /\.core-ways-tag\.is-hdr \{ background: rgb\(244 244 241 \/ \.1\)/);
+  // Final check against the approved board: the first frame already rings Play best match on an episode's page and lights
+  // the chip it opens on; 48 px between the picture and the column, the picture edged with a thin line.
+  assert.match(hero, /const leadFocused = loading \? ringWhileWaiting && active : /);
+  assert.match(hero, /className=\{`core-ways-chip\$\{id === group \? " is-on" : ""\}/);
+  assert.match(tab, /ringWhileWaiting=\{route === "sources"\}/);
+  assert.match(css, /\.core-ways-hero \{ gap: 3rem; \}/);
+  // The starting screen names the step it waits on.
+  assert.match(read("./streams/Starting.tsx"), /startingSteps\(way/);
 });
 
 test("R1: no search box beside GameBanana; a search is one quiet line, cleared from X's sheet", () => {
@@ -73,9 +101,10 @@ test("S1: search is solid black, the keyboard docks on the left under the field,
   assert.match(search, /className="core-s-live"/);
   const css = read("./search/core-search.css");
   assert.match(css, /:root:not\(\.core-aster-mode\) \.core-search \{ background: #000; \}/);
-  assert.match(css, /\.aster-inline-keyboard\.core-s-dock \{\n  inset: 18rem auto auto var\(--pad-x, 6\.5rem\); width: 44\.5rem; padding: 0;/);
+  // 3.2.0 (S2, board Tour31Search): the same 612 px keyboard as every box, docked under the group chips.
+  assert.match(css, /\.aster-inline-keyboard\.core-s-dock\[data-core-kb\] \{\n  position: fixed; inset: 18\.125rem auto auto var\(--pad-x, 6\.5rem\); padding: 0;/);
   assert.match(css, /\.aster-inline-keyboard\.core-s-dock::before \{ content: none; \}/);
-  assert.match(css, /\.core-search\.is-typing \.core-s-results \{ left: 56rem; top: 18rem;/);
+  assert.match(css, /\.core-search\.is-typing \.core-s-results \{ left: 48\.25rem; top: 18rem;/);
   assert.match(css, /\.core-s-chip\.core-pill\.is-active::after \{ content: none; \}/);
   const keyboard = read("../components/inline-keyboard.css");
   assert.match(keyboard, /:root:not\(\.core-aster-mode\) \.aster-inline-keyboard \{ padding-bottom: var\(--core-page-gap, 2\.25rem\); \}/);

@@ -8,6 +8,7 @@ import { openAsterSettings } from "../../settingsRoute";
 import { toast, useStore } from "../../store";
 import { OptionsSheet, SHEET_ICONS, sheetIcon, type SheetRow } from "../ui/OptionsSheet";
 import { emulationConsoleName } from "../../components/EmulationConsoleMark";
+import { consoleTitle } from "./consoleShort";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { useSaves } from "../saves/api";
 import { startTabMove } from "./tabs";
@@ -40,7 +41,7 @@ export function ConsoleOptions({ console, onClose }: { console: string; onClose:
   const profiles = useStore((state) => state.settings?.aster?.emulatorProfiles ?? []);
   const [page, setPage] = useState(false);
   const [ask, setAsk] = useState(false);
-  const name = emulationConsoleName(console).replace(/^(Nintendo|Sony|SEGA|Microsoft) /, "");
+  const name = consoleTitle(console, entry?.name, emulationConsoleName(console)); // Core 3.2.0 (tour E2)
   const profile = entry?.profileId ? profiles.find((item) => item.id === entry.profileId) : undefined;
   const preset = profile?.preset ?? entry?.emulator ?? undefined;
   const emulatorName = profile?.name || emulatorPresets.find((item) => item.id === preset)?.name || t("Not set up");

@@ -50,6 +50,10 @@ import { forgetTalk, useTalkList } from "./talk";
 import { speakHome } from "./voice";
 import "./jarvis.css";
 import "./hub.css";
+import { PcNeedsSheet, useNewTodayCards, type BriefLine, type TodayCard } from "./todayCards"; // Core 3.2.0 (board M32Jarvis)
+import { dayPart } from "./todayRules";
+
+type SheetHead = { title: string; context: string };
 import { CURVE, SEC, useTabDirection } from "../look/motion";
 
 /** A follow-up within this time continues the same conversation at home (home.ts keeps it); later, the old question is quoted. */
@@ -152,7 +156,8 @@ function SectionBar({ section }: { section: HubSection }) {
 
 // ---- Today -------------------------------------------------------------------------------------------------------------
 
-type Card = { id: string; label: string; value: string; detail: string; icon: HubIcon; run?: () => void };
+// 3.2.0 (board M32Jarvis): a card can carry art, a progress bar, a tone and its own Options (todayCards.tsx).
+type Card = TodayCard;
 
 // The store's reads, kept while Core runs (Rust keeps the lists longer): the wishlist and Epic's free games.
 type Free = { title: string; ends?: string | null };
@@ -191,15 +196,17 @@ const dayName = (iso?: string | null) => {
 };
 const gb = (bytes: number) => bytes >= 1e9 ? `${Math.round(bytes / 1e9)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
-function useTodayCards(active: boolean, go: (section: HubSection) => void): { cards: Card[]; briefing: string[] } {
+function useTodayCards(active: boolean, go: (section: HubSection) => void, openPc: () => void): { cards: Card[]; briefing: BriefLine[] } {
+  const fresh3 = useNewTodayCards(active, openPc); // 3.2.0 (board M32Jarvis): Watch next, Close to finishing, Your PC needs
   const hub = useHomeHub((state) => state.hub);
   const installs = useStore((state) => state.installs);
   const games = useStore((state) => state.games);
   const suspended = useSuspendedGames();
   const { sale, free } = useStoreBits(active);
   return useMemo(() => {
-    const all: Card[] = [];
-    const lines: string[] = [];
+    // 3.2.0: the three new cards come first; the weather, the car, downloads and the rest fill in after them.
+    const all: Card[] = [...fresh3.cards];
+    const lines: BriefLine[] = [...fresh3.lines];
     const weather = hub?.weather;
     if (weather) all.push({ id: "weather", label: t("Weather"), icon: "weather", run: () => go("home"),
       value: weather.temperature != null ? `${Math.round(weather.temperature)}${weather.unit ?? "°"}` : weather.state.replace(/-/g, " "),
@@ -214,26 +221,26 @@ function useTodayCards(active: boolean, go: (section: HubSection) => void): { ca
         : first.state === "downloading" ? t("Downloading · {n}%", { n: Math.round(first.percent) }) : t("Waiting to start");
       all.push({ id: "downloads", label: t("Downloads"), icon: "download", value: name,
         detail: moving.length > 1 ? `${doing} · ${t("{n} more", { n: moving.length - 1 })}` : doing, run: openActivitiesPage });
-      if (first.state === "installing" && suspended.length) lines.push(t("{name} finishes installing once your suspended games close.", { name }));
+      if (first.state === "installing" && suspended.length) lines.push({ icon: "download", text: t("{name} finishes installing once your suspended games close.", { name }) });
     }
     if (suspended.length) {
       const memory = suspended.reduce((sum, game) => sum + (game.memoryBytes || 0), 0);
       all.push({ id: "suspended", label: t("Suspended"), icon: "moon", value: suspended.length === 1 ? suspended[0].title : t("{n} games", { n: suspended.length }),
         detail: [suspended.length > 1 ? suspended.map((game) => game.title).slice(0, 2).join(", ") : t("Where you left it"), memory ? gb(memory) : ""].filter(Boolean).join(" · "),
         run: () => { const game = games.find((item) => item.id === suspendedGames()[0]?.id); if (game) openGameDetails(game); } });
-      lines.push(suspended.length === 1 ? t("{name} is waiting where you left it.", { name: suspended[0].title })
-        : t("{n} games are suspended, using {size}.", { n: suspended.length, size: gb(memory) }));
+      lines.push({ icon: "moon", text: suspended.length === 1 ? t("{name} is waiting where you left it.", { name: suspended[0].title })
+        : t("{n} games are suspended, using {size}.", { n: suspended.length, size: gb(memory) }) });
     }
     if (sale.length) {
       const top = sale[0];
       all.push({ id: "wishlist", label: t("Wishlist"), icon: "tag", value: sale.length === 1 ? t("1 on sale") : t("{n} on sale", { n: sale.length }),
         detail: `${top.name} −${Math.round(top.discount ?? 0)}%`, run: () => openGameDetails(top) });
-      lines.push(t("{name} is {n}% off.", { name: top.name, n: Math.round(top.discount ?? 0) }));
+      lines.push({ icon: "tag", text: t("{name} is {n}% off.", { name: top.name, n: Math.round(top.discount ?? 0) }) });
     }
     if (free.length) {
       const until = dayName(free[0].ends);
       all.push({ id: "epic", label: t("Free on Epic"), icon: "gift", value: free[0].title, detail: until ? t("Free until {day}", { day: until }) : t("Free this week") });
-      lines.push(until ? t("{name} is free on Epic until {day}.", { name: free[0].title, day: until }) : t("{name} is free on Epic this week.", { name: free[0].title }));
+      lines.push({ icon: "gift", text: until ? t("{name} is free on Epic until {day}.", { name: free[0].title, day: until }) : t("{name} is free on Epic this week.", { name: free[0].title }) });
     }
     const now = Date.now() / 1000;
     const fresh = games.filter((game) => !game.hidden && !isTool(game) && !game.playtimeMinutes && (game.installedAt ?? game.addedAt ?? 0) > now - 7 * 86_400)
@@ -244,40 +251,49 @@ function useTodayCards(active: boolean, go: (section: HubSection) => void): { ca
     }
     // Four cards beside the briefing; what doesn't fit is said in the briefing.
     const cards = all.slice(0, 4);
-    if (!lines.length) lines.push(t("Nothing waiting on you, sir. A quiet one."));
+    if (!lines.length) lines.push({ icon: "spark", text: t("Nothing waiting on you, sir. A quiet one.") });
     return { cards, briefing: lines.slice(0, 4) };
-  }, [hub, installs, games, suspended, sale, free]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hub, installs, games, suspended, sale, free, fresh3]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-function TodaySection({ active, go, rows }: { active: boolean; go: (section: HubSection) => void; rows: (list: SheetRow[]) => void }) {
+function TodaySection({ active, go, rows }: { active: boolean; go: (section: HubSection) => void; rows: (list: SheetRow[], head?: SheetHead) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const games = useStore((state) => state.games);
-  const { cards, briefing } = useTodayCards(active, go);
+  const [pcOpen, setPcOpen] = useState(false); // 3.2.0: A on Your PC needs
+  useEffect(() => { if (!active) setPcOpen(false); }, [active]);
+  const { cards, briefing } = useTodayCards(active, go, () => setPcOpen(true));
   // Three to five of today's picks (the same row as Play and the widget), then Surprise me.
   const picks = useMemo(() => todayPicks(games, 4), [games]);
   const surprise = () => { useJarvisState.setState({ surpriseAsked: Date.now() }); go("play"); };
-  const [focused] = useHubFocus(box, active, (id) => {
+  const [focused] = useHubFocus(box, active && !pcOpen, (id) => {
     if (id === "surprise") return surprise();
     if (id.startsWith("pick:")) { const game = games.find((item) => item.id === id.slice(5)); if (game) openGameDetails(game); return; }
     cards.find((card) => `card:${card.id}` === id)?.run?.();
   });
-  rows([{ id: "refresh", label: t("Read the house again"), icon: SHEET_ICONS.refresh, run: () => { void refreshHub(true); } }]);
-  const focus = (id: string) => active && focused === id ? " is-focused" : "";
+  // 3.2.0 (board M32Jarvis): X on a new card is that card's Options (Play, What's left, Not this one), titled with it.
+  const card = cards.find((item) => `card:${item.id}` === focused);
+  const refresh: SheetRow = { id: "refresh", label: t("Read the house again"), icon: SHEET_ICONS.refresh, run: () => { void refreshHub(true); } };
+  if (card?.sheet) rows(card.sheet.rows, { title: card.sheet.title, context: card.sheet.context });
+  else rows([refresh]);
+  const focus = (id: string) => active && !pcOpen && focused === id ? " is-focused" : "";
   // 3.0.0 (2.5.0 tour L7, Tour25Jarvis): the tab fills the page like Play. The briefing (45%) and the value cards (55%) grow into
   // the space, then five picks with their art run down to 48 px from the bottom. No cards: the briefing spans the page.
   const layout = todayCardsLayout(cards.length);
   return <div ref={box} className="core-hub-today">
     <div className={`core-hub-brief-row is-${layout}`}>
       <section className="core-hub-card core-hub-briefing">
-        <h3 className="core-hub-cap">{t("Briefing")}</h3>
-        <ul>{briefing.map((line) => <li key={line}><Icon name="spark" /><span>{line}</span></li>)}</ul>
+        <h3 className="core-hub-cap is-day"><Icon name={new Date().getHours() >= 23 || new Date().getHours() < 5 ? "moon" : "sun"} />{t(dayPart(new Date().getHours()))}</h3>
+        <ul>{briefing.map((line) => <li key={line.text} className={line.tone ? `is-${line.tone}` : undefined}><Icon name={line.icon} /><span>{line.text}</span></li>)}</ul>
       </section>
       {layout !== "none" && <div className={`core-hub-cards is-${layout}`}>
-        {cards.map((card) => <button key={card.id} type="button" data-hub-item={`card:${card.id}`} className={`core-hub-card core-hub-value${focus(`card:${card.id}`)}`}
+        {cards.map((card) => <button key={card.id} type="button" data-hub-item={`card:${card.id}`}
+          className={`core-hub-card core-hub-value${card.art?.length ? " has-art" : ""}${card.bar != null ? " has-bar" : ""}${card.tone ? ` is-${card.tone}` : ""}${focus(`card:${card.id}`)}`}
           onClick={card.run}>
+          {!!card.art?.length && <span className="core-hub-value-art" aria-hidden="true"><Img srcs={card.art} /></span>}
           <span className="core-hub-cap"><Icon name={card.icon} />{card.label}</span>
           <strong>{card.value}</strong>
           {card.detail && <small>{card.detail}</small>}
+          {card.bar != null && <span className="core-hub-value-bar" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, Math.max(0, card.bar))})` }} /></span>}
         </button>)}
       </div>}
     </div>
@@ -297,6 +313,7 @@ function TodaySection({ active, go, rows }: { active: boolean; go: (section: Hub
         <span className="core-hub-pick-text"><b>{t("Surprise me")}</b><small>{t("Roll the die")}</small></span>
       </button>
     </div>
+    <PcNeedsSheet open={active && pcOpen} onClose={() => setPcOpen(false)} />
   </div>;
 }
 
@@ -488,7 +505,8 @@ export function JarvisTab({ active }: { active: boolean }) {
     return () => window.clearInterval(timer);
   }, [active, configured]);
   const sectionRows = useRef<SheetRow[]>([]);
-  const setRows = (list: SheetRow[]) => { sectionRows.current = list; };
+  const sectionHead = useRef<SheetHead | null>(null); // 3.2.0: a Today card's own Options carry its name
+  const setRows = (list: SheetRow[], head?: SheetHead) => { sectionRows.current = list; sectionHead.current = head ?? null; };
   const free = active && !sheet && !typing;
   useMeanings("screen", {
     tabs: (side) => { setSection((current) => nextSection(current, side)); },
@@ -496,7 +514,7 @@ export function JarvisTab({ active }: { active: boolean }) {
   }, Layer.view, free);
   const hints: Hint[] = [[["lb", "rb"], "Sections"], ["a", "Select"], ["x", "Options"]];
   useHints(hints, Layer.view, free && section !== "play");
-  const rows: SheetRow[] = [
+  const rows: SheetRow[] = sectionHead.current ? sectionRows.current : [
     ...sectionRows.current,
     { id: "settings", label: t("Jarvis settings"), sub: t("Who answers, his voice, the house"), icon: SHEET_ICONS.sliders, chevron: true, run: openJarvisSettings },
     ...(section !== "talk" ? [{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
@@ -520,6 +538,7 @@ export function JarvisTab({ active }: { active: boolean }) {
       <div className="core-hub-play-wrap" hidden={section !== "play"}><JarvisPlay active={active && section === "play"} shown={active} /></div>
       {section === "talk" && <TalkSection active={active && !sheet} rows={setRows} typing={typing} setTyping={setTyping} />}
     </div>
-    <OptionsSheet open={sheet && active} title={t("Options")} context={t(HUB_LABELS[section])} sections={[{ rows }]} onClose={() => setSheet(false)} />
+    <OptionsSheet open={sheet && active} title={sectionHead.current?.title ?? t("Options")} context={sectionHead.current?.context ?? t(HUB_LABELS[section])}
+      sections={[{ rows }]} onClose={() => setSheet(false)} />
   </main>;
 }

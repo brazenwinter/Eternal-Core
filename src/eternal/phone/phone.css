@@ -1,0 +1,82 @@
+/* Core 3.2.0, Send to your phone (board M32Phone; motion M32Motion "Point your phone at it"). Sizes from the board at
+   1920x1080 (1rem = 16px): the panel is 720px wide at the right, the code 460px, 130px from the panel's left edge.
+   Transform and opacity only; under Reduce Motion --core-travel is 0, so every move becomes a fade. */
+
+/* Under Aster's hint bar (z-index 60), which then sits at the panel's foot as the board draws it; over every page. */
+.core-phone-layer { position: fixed; inset: 0; z-index: 58; pointer-events: auto; color: #f4f4f1; }
+.core-phone-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .34); }
+.core-phone-panel {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 45rem; box-sizing: border-box; background: #050506;
+  box-shadow: inset 1.5px 0 0 rgb(244 244 241 / .14), -2.5rem 0 5.625rem rgb(0 0 0 / .7);
+}
+.core-phone-title { position: absolute; left: 3.5rem; top: 4.375rem; margin: 0; font-size: 2.25rem; font-weight: 700; line-height: 1.15; }
+.core-phone-lead {
+  position: absolute; left: 3.5rem; top: 7.625rem; margin: 0; font-size: 1.375rem; font-weight: 550; color: rgb(244 244 241 / .72);
+  transition: opacity var(--core-dur-2) var(--core-ease-in);
+}
+.core-phone-lead.is-gone { opacity: 0; }
+
+/* The code: one white card, drawn as eight lines that each slide in 36 ms after the one above. */
+.core-phone-stage { position: absolute; left: 8.125rem; top: 12.25rem; width: 28.75rem; height: 28.75rem; }
+.core-phone-code { position: absolute; inset: 0; }
+.core-phone-strip {
+  position: absolute; inset: 0;
+  clip-path: inset(calc(var(--i) * 100% / var(--strips)) 0 calc((var(--strips) - 1 - var(--i)) * 100% / var(--strips)) 0);
+  animation: core-phone-write 300ms var(--core-ease-out) backwards; animation-delay: calc(var(--i) * 36ms);
+}
+.core-phone-card { position: absolute; inset: 0; border-radius: 2rem; background: #f4f4f1; }
+.core-phone-card svg { position: absolute; inset: 7%; width: 86%; height: 86%; }
+.core-phone-card path { fill: #0b0b0c; }
+/* When the file lands (or the time runs out) the lines wipe away the other way, 24 ms apart. */
+.core-phone-code.is-landed .core-phone-strip { animation: core-phone-wipe var(--core-dur-2) var(--core-ease-in) forwards; animation-delay: calc(var(--i) * 24ms); }
+@keyframes core-phone-write { from { opacity: 0; transform: translate3d(calc(2.7rem * var(--core-travel)), 0, 0); } }
+@keyframes core-phone-wipe { to { opacity: 0; transform: translate3d(calc(-2.7rem * var(--core-travel)), 0, 0); } }
+
+/* While the page opens (a moment): the card's place, breathing once. */
+.core-phone-opening { position: absolute; inset: 0; border-radius: 2rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .16);
+  animation: core-fade-in var(--core-dur-3) var(--core-ease-out) both; }
+/* The phone is downloading: a thin line under the code fills. */
+.core-phone-progress { position: absolute; left: 0; right: 0; bottom: -1.25rem; height: .25rem; border-radius: 999px; background: rgb(244 244 241 / .16); overflow: hidden;
+  animation: core-fade-in var(--core-dur-2) var(--core-ease-out) both; }
+.core-phone-progress i { position: absolute; inset: 0; border-radius: inherit; background: #f4f4f1; transform-origin: left center; transition: transform var(--core-dur-3) var(--core-ease-std); }
+
+/* Where the code was: the tick ("It's on your phone"), or why there is no code. */
+.core-phone-end { position: absolute; left: 0; right: 0; top: 18.75rem; display: grid; justify-items: center; text-align: center; }
+.core-phone-ring {
+  display: grid; place-items: center; width: 13.75rem; height: 13.75rem; border-radius: 50%; box-shadow: inset 0 0 0 6px #4fd58b; color: #4fd58b;
+  animation: core-phone-tick var(--core-dur-4) var(--core-ease-pop) backwards; animation-delay: 320ms;
+}
+.core-phone-ring svg { width: 7.5rem; height: 7.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.core-phone-end strong { margin-top: 2.875rem; font-size: 2.125rem; font-weight: 700; animation: core-phone-words 340ms var(--core-ease-out) backwards; animation-delay: 460ms; }
+.core-phone-end > span:last-child { margin-top: .75rem; max-width: 34rem; font-size: 1.375rem; font-weight: 550; color: rgb(244 244 241 / .72);
+  animation: core-phone-words 340ms var(--core-ease-out) backwards; animation-delay: 520ms; }
+.core-phone-end:not(.is-done) .core-phone-ring { box-shadow: inset 0 0 0 4px rgb(244 244 241 / .28); color: rgb(244 244 241 / .72); }
+.core-phone-end:not(.is-done) .core-phone-ring svg { width: 5.5rem; height: 5.5rem; }
+/* Nothing to wipe away (no code was made): no waiting for it. */
+.core-phone-end.is-plain :is(.core-phone-ring, strong, span) { animation-delay: 0ms; }
+@keyframes core-phone-tick { from { opacity: 0; transform: scale(calc(1 - .4 * var(--core-travel))); } }
+@keyframes core-phone-words { from { opacity: 0; transform: translate3d(0, calc(1.5rem * var(--core-travel)), 0); } }
+
+/* Under the code: what it is, then the board's three promises. */
+.core-phone-about { position: absolute; left: 3.5rem; right: 3.5rem; top: 43.25rem; display: grid; justify-items: center; gap: .5rem; text-align: center;
+  transition: opacity var(--core-dur-2) var(--core-ease-std); }
+.core-phone-about.is-quiet { opacity: 0; }
+.core-phone-name { max-width: 100%; font-size: 1.625rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-phone-meta { font-size: 1.3125rem; font-weight: 550; color: rgb(244 244 241 / .58); font-variant-numeric: tabular-nums; }
+.core-phone-hint { max-width: 34rem; margin-top: .25rem; font-size: 1.0625rem; font-weight: 600; line-height: 1.35; color: var(--ui-accent, #9be9f2);
+  animation: core-phone-words var(--core-dur-3) var(--core-ease-out) both; }
+.core-phone-promises { position: absolute; left: 7.25rem; right: 3rem; top: 50rem; margin: 0; padding: 0; list-style: none; display: grid; gap: 1.25rem; }
+.core-phone-promises li { display: flex; align-items: center; gap: 1.25rem; font-size: 1.3125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-phone-promises svg { flex: none; width: 1.75rem; height: 1.75rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.core-phone-promises li.is-first svg { color: var(--ui-accent, #9be9f2); }
+
+/* While a game or video holds the animations (shell/hold.ts), nothing here replays. */
+:root.core-anim-hold :is(.core-phone-strip, .core-phone-ring, .core-phone-end strong, .core-phone-end > span:last-child) { animation-duration: 1ms; animation-delay: 0ms; }
+
+/* The capture notice's offer (board M32Phone, "Right after a capture"): a hairline, then "Home, then X to your phone". */
+.core-capture-toast.has-phone, .core-rec-saved.has-phone { flex-wrap: wrap; row-gap: .75rem; }
+.core-phone-offer {
+  flex: 0 0 100%; display: flex; align-items: center; gap: .5rem; padding-top: .75rem; box-shadow: inset 0 1.4px 0 rgb(244 244 241 / .11);
+  font-size: 1.1875rem; font-weight: 650; color: #f4f4f1;
+}
+.core-phone-offer > span:first-child { font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .58); }

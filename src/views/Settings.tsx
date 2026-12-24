@@ -1,6 +1,6 @@
 import { coreCategories, coreCategoryRoute, coreSettingsRows } from "../eternal/settingsRows";
 import { useCoreStreaming } from "../eternal/streaming/useCoreStreaming"; // Core 1.4.0
-import { useCoreMarks } from "../eternal/shell/marks";
+import { coreMarksOn, useCoreMarks } from "../eternal/shell/marks";
 import { CoreSettings } from "../eternal/CoreSettings";
 import { CoreCategoryHeading, CoreCategoryLine, coreCategoryOrder, coreRowEnd } from "../eternal/settingsPolish"; // Core 2.4.0
 import { CORE_WIDGETS, CORE_WIDGET_TITLES } from "../eternal/controlCenter/ids"; // Core: Core's own widgets
@@ -319,6 +319,7 @@ export function Settings({ active }: { active: boolean }) {
   };
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [searchPrompt, setSearchPrompt] = useState(false);
+  const searchBefore = useRef<string | null>(null); // Core 3.2.0 (S2): live results while typing; B on an empty box puts these back
   const [openChoice, setOpenChoice] = useState<string | null>(null);
   const [choiceFocus, setChoiceFocus] = useState("");
   const [flow, updateFlow] = useState<Flow>(null);
@@ -1241,7 +1242,7 @@ export function Settings({ active }: { active: boolean }) {
       setZone("categories");
     }}
     onBack={() => { if (searchQuery !== null) { setSearchQuery(null); setRowId(null); return true; } return returnFromSettings(); }}
-    onSearch={() => setSearchPrompt(true)} searching={searchQuery !== null}
+    onSearch={() => { searchBefore.current = searchQuery; setSearchPrompt(true); }} searching={searchQuery !== null}
     onPreview={zone === "rows" && searchQuery === null && selected?.id === "ambient"
       ? () => previewScreensaver(() => setPreviewFocusPending(true)) : undefined}>
     <SettingsVolumeInput slider={active ? slider : undefined} onClose={() => setEditingVolume(null)} />
@@ -1261,10 +1262,11 @@ export function Settings({ active }: { active: boolean }) {
     <main className="settings aster-settings" data-automatic-accent={(prefs?.accent ?? DEFAULT_ACCENT) === ""} aria-labelledby="aster-settings-title">
       <h1 className="page-title" id="aster-settings-title">{t(accountsPage ? "Accounts" : "Settings")}</h1>
       {searchPrompt && <TextPrompt title={t("Search settings")} hint={t("Settings")} initial={searchQuery ?? ""} maxLength={60}
+        search={coreMarksOn()} onInput={coreMarksOn() ? (value) => { setSearchQuery(value.trim() || null); setRowId(null); } : undefined /* Core 3.2.0 (S2): live results beside the keys */}
         onDone={(value) => {
           setSearchPrompt(false);
           const query = value?.trim();
-          if (!query || query === searchQuery) return;
+          if (!query) { if (coreMarksOn()) setSearchQuery(searchBefore.current); return; } // Core 3.2.0: nothing typed puts the last search back
           setSearchQuery(query);
           setRowId(null);
           setZone("rows");

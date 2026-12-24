@@ -6,6 +6,7 @@ import { useNextEpisodePlayback, type NextPick } from "../eternal/streams/useNex
 import { sortByPreference, useSourceRanker } from "../eternal/streams/sourcePrefs";
 import { StreamFullDetails, WaysToWatchRow } from "../eternal/streams/WaysToWatch";
 import { WaysHero } from "../eternal/streams/WaysHero";
+import { WayOptions } from "../eternal/streams/WayOptions"; // Core 3.2.0 (V1)
 import { TitleOptions } from "../eternal/streams/TitleOptions"; // Core 2.3.0: Start on a title opens Options, downloads first
 import { TitleSheet } from "../eternal/streams/TitleSheet"; // Core 2.4.0: X on a whole show or film
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../eternal/ui/OptionsSheet"; // Core 2.3.0
@@ -1048,8 +1049,10 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   /** A: an episode's own page of playback sources. The list's scroll is kept for B. Core 2.2.0: `watch` when he
    *  asked to watch it, which lets its Best match count down and play by itself (streams/autoplay.ts). */
   const [autoArm, setAutoArm] = useState<string | null>(null);
+  const [armAsk, setArmAsk] = useState(0); // Core 3.2.0: each ask to watch is its own countdown (a stopped one never restarts)
   const selectEpisode = (video: Video, watch = false) => {
     setAutoArm(watch && current ? playingId(current.meta, video) : null);
+    if (watch) setArmAsk((n) => n + 1);
     if (route === "detail" && current) detailScroll.current[`detail:${cinemaId(current)}`] = viewport.current?.scrollTop ?? 0;
     setSeason(seasonOf(video));
     setEpisode(video);
@@ -1872,12 +1875,21 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   // the next best way as the next episode does (streams/autoplay.ts). Core's look only; never back from the player.
   const bestStream = ways.best >= 0 ? visibleStreams[ways.best] : undefined;
   const onWays = route === "sources" || route === "detail" && !isSeries;
-  const countdown = useBestMatchAutoplay(core && active && tabShown && onWays && !!sourceId && autoArm === sourceId ? autoArm : null,
+  const countdown = useBestMatchAutoplay(core && active && tabShown && onWays && !!sourceId && autoArm === sourceId ? `${autoArm}#${armAsk}` : null,
     !!bestStream && opensInPlayer(bestStream), !sourcesLoading, () => {
       const best = ways.best >= 0 ? visibleStreams[ways.best] : undefined;
       if (!best || !opensInPlayer(best)) return;
       nextUp.playBest(visibleStreams, best, route === "sources" ? episode ?? undefined : undefined, route === "sources" ? "sources" : "detail", subtitles);
     });
+  // Core 3.2.0 (V2): a way picked by hand gets 20 s to show a picture, then the ways after it (ready ones first) are tried;
+  // every pick and how it ended goes to the log (streams/useNextEpisode.ts).
+  const playWay = (index: number) => {
+    const chosen = visibleStreams[index];
+    if (!chosen || !opensInPlayer(chosen)) { if (chosen) pickStream(chosen); return; }
+    const after = ways.order.filter((other) => other !== index && opensInPlayer(visibleStreams[other])).map((other) => visibleStreams[other]);
+    nextUp.picked(chosen);
+    nextUp.playChosen([chosen, ...after], route === "sources" ? episode ?? undefined : undefined, route === "sources" ? "sources" : "detail", subtitles);
+  };
   const detailMeta = route === "detail" || route === "sources" ? current?.meta : undefined;
   // The add-on's credits stay in their slots as faces and extra names arrive.
   const extras = useTitleExtras(route === "detail" ? current?.meta.id : undefined, active, current?.meta.type === "movie");
@@ -2031,7 +2043,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     if (isSeries) { if (episode) selectEpisode(episode, true); return; }
     const stream = ways.best >= 0 ? visibleStreams[ways.best] : undefined;
     if (stream && isPlayable(stream)) return pickStream(stream);
-    if (sourcesLoading && sourceId) setAutoArm(sourceId); // Core 2.2.0: plays by itself once a way turns up
+    if (sourcesLoading && sourceId) { setAutoArm(sourceId); setArmAsk((n) => n + 1); } // Core 2.2.0: plays by itself once a way turns up
     toast(t(sourcesLoading ? "Still finding a way to watch it." : "No way to watch this one yet."), "info", "stremio");
   };
   // Core 2.4.0: X's Options on a whole show or film (streams/TitleSheet.tsx). Playing from a tile opens the title's page
@@ -2100,16 +2112,17 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const WaysRow = core ? CoreWayRow : WaysToWatchRow; // Core 1.4.0: the whole row plays, the icon at its right downloads
   const sourceSection = (route === "detail" && !isSeries || route === "sources") && sourceId && <section className="cinema-source-results" aria-label={t("Ways to watch")}>
     {!core && <h2>{t("Ways to watch")}</h2>}{/* Core 2.2.0: Play best match already says it */}
-    <AnimatePresence>{sourcesLoading && <AsterSearching key="sources" className="cinema-searching" caption={core ? undefined : c("Checking playback sources…")} size={core ? "8rem" : undefined} />}</AnimatePresence>{/* Core 2.5.0: the animation alone; 3.1.0 (V2): about 8rem, not 4.2 */}
+    <AnimatePresence>{sourcesLoading && !core && <AsterSearching key="sources" className="cinema-searching" caption={c("Checking playback sources…")} />}</AnimatePresence>{/* Core 3.2.0 (V3): Core's look opens Ways to watch in its final layout instead (WaysHero loading) */}
     {sourcesError && <div className="cinema-source-error">
       <p role="alert">{c("Could not load playback sources")}</p>
       <div className="cinema-tools">{button("retry-sources", c("Retry"), () => setSourceResult(undefined))}</div>
     </div>}
     {/* Core 2.1.0: led by the picture, Play best match, the other ways in plain words (src/eternal/streams/WaysHero.tsx). */}
-    {streams.length > 0 && core && current && <WaysHero focused={focused} onFocus={remember} bestIndex={ways.best} countdown={countdown}
+    {(streams.length > 0 || sourcesLoading) && core && current && <WaysHero focused={focused} onFocus={remember} bestIndex={ways.best} countdown={countdown}
+      loading={sourcesLoading && !streams.length} active={active && !modal} ringWhileWaiting={route === "sources"}
       picture={(pixels) => [route === "sources" && selectedEpisode ? safeMediaUrl(selectedEpisode.thumbnail) : undefined, stremioArtwork(current.meta.background, "background", pixels)]}
       ways={ways.order.map((index) => ({ index, focusId: "stream:" + (sourceId ?? "") + ":" + activeProvider + ":" + index + ":watch", info: ways.infos[index],
-        playable: isPlayable(visibleStreams[index]), play: () => pickStream(visibleStreams[index]) }))} />}
+        playable: isPlayable(visibleStreams[index]), play: () => playWay(index) }))} />}
     {streams.length > 0 && !core && <div className="cinema-tools core-way-filters">
       {QUALITY_FILTERS.map(({ id, label }) => button(`quality:${id}`, t(label), () => ways.setQuality(id), ways.quality === id))}
       {sourceNames.length > 1 && <span className="core-way-gap" aria-hidden="true" />}
@@ -2415,7 +2428,11 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
         : section === "library" && itemFromFocus && isSaved(itemFromFocus) ? [{ id: "remove-library", label: c("Remove from library"), detail: itemFromFocus.meta.name, danger: true, run: () => saveItem(itemFromFocus) }]
         : []} />}{/* Core 1.4.0: removing lives in Options */}
     </AnimatePresence>
-    {wayStream && wayDetails !== undefined && <StreamFullDetails info={ways.infos[wayDetails]} subtitles={subtitleNames(wayStream, subtitles, language())}
+    {core && wayStream && wayDetails !== undefined && <WayOptions open info={ways.infos[wayDetails]} subtitles={subtitleNames(wayStream, subtitles, language())}
+      play={isPlayable(wayStream) ? () => playWay(wayDetails) : undefined}
+      download={supportedTorrent(wayStream) || (cinemaDownloadsAvailable && !!directLink(wayStream)) ? () => download(wayStream, undefined) : undefined}
+      onClose={() => setWayDetails(undefined)} />}{/* Core 3.2.0 (V1): X on a way, the one sheet */}
+    {!core && wayStream && wayDetails !== undefined && <StreamFullDetails info={ways.infos[wayDetails]} subtitles={subtitleNames(wayStream, subtitles, language())}
       watch={isPlayable(wayStream) ? () => pickStream(wayStream) : undefined}
       download={supportedTorrent(wayStream) || (cinemaDownloadsAvailable && !!directLink(wayStream)) ? () => download(wayStream, undefined) : undefined}
       onClose={() => setWayDetails(undefined)} />}{/* Core: Full details */}

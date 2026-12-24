@@ -25,7 +25,7 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// What the page shows: "Saved to <path>".
 #[derive(Serialize, Clone, Debug)]
@@ -36,7 +36,6 @@ pub struct TourReport {
     pub scrubbed: usize,
 }
 
-const FOLDER: &str = "Core tour reports";
 /// A log bigger than this is cut to its last part (the newest lines matter most).
 const MAX_FILE_BYTES: usize = 24 * 1024 * 1024;
 
@@ -550,6 +549,9 @@ fn checks_text(checks: &Value) -> String {
     if let Some(map) = checks["windows"].as_object() {
         for (key, value) in map { lines.push(format!("  {key}: {value}")); }
     }
+    if let Some(documents) = checks["documents"].as_str().filter(|line| !line.is_empty()) {
+        lines.push(format!("  Documents: {documents}")); // Core 3.2.0 (tour F1)
+    }
     lines.push(String::new());
     lines.push("Downloads check:".into());
     for line in checks["downloads"]["lines"].as_array().into_iter().flatten() {
@@ -563,6 +565,21 @@ fn checks_text(checks: &Value) -> String {
         lines.push(format!("  [{}] {}: {}", step["state"].as_str().unwrap_or("?"), step["title"].as_str().unwrap_or(""), step["detail"].as_str().unwrap_or("")));
     }
     if let Some(error) = checks["music"]["error"].as_str() { lines.push(format!("  (didn't run: {error})")); }
+    // Core 3.2.0 (P3, P4, T1): Steam is quiet, and what each shop answered this build.
+    if checks.get("steamQuiet").is_some() {
+        lines.push(String::new());
+        lines.push("Steam is quiet (layout, chords, overlay, notifications):".into());
+        for line in checks["steamQuiet"]["lines"].as_array().into_iter().flatten() {
+            let mark = match line["ok"].as_bool() { Some(true) => "ok", Some(false) => "FAILED", None => "-" };
+            lines.push(format!("  [{mark}] {}: {}", line["label"].as_str().unwrap_or(""), line["detail"].as_str().unwrap_or("")));
+        }
+        for line in checks["steamQuiet"]["search"].as_array().into_iter().flatten() { lines.push(format!("  where Core looked: {}", line.as_str().unwrap_or(""))); }
+    }
+    if let Some(shops) = checks.get("shops").and_then(Value::as_array) {
+        lines.push(String::new());
+        lines.push("Shop check (search and home page, this build):".into());
+        for line in shops { lines.push(format!("  {}", line.as_str().unwrap_or(""))); }
+    }
     if checks.get("voice").is_some() {
         lines.push(String::new());
         lines.extend(voice_text(&checks["voice"]));
@@ -594,8 +611,16 @@ async fn self_checks(app: &AppHandle, health: Option<Value>, music: Option<Value
     })).collect::<Vec<_>>()).unwrap_or_default();
     let mic = tauri::async_runtime::spawn_blocking(super::mic::report).await.unwrap_or_default();
     let voice = voice_block(voice.as_ref(), &mic);
+    let steam_quiet = match tokio::time::timeout(Duration::from_secs(20), super::steam_quiet::self_check(app.clone())).await {
+        Ok(value) => value,
+        Err(_) => json!({ "lines": [{ "label": "Steam is quiet", "ok": null, "detail": "no answer in 20 s" }] }),
+    };
+    let shops = super::shop_check::report_lines(app);
+    // Core 3.2.0 (tour F1): where Windows' Documents really is, and whether it's in OneDrive.
+    let documents = tauri::async_runtime::spawn_blocking(super::core_folders::documents_where).await.unwrap_or_default();
     json!({ "saved": saved, "version": app.package_info().version.to_string(), "health": health, "windows": windows,
-        "downloads": downloads, "music": music, "voice": voice })
+        "downloads": downloads, "music": music, "voice": voice, "steamQuiet": steam_quiet, "shops": shops,
+        "documents": documents })
 }
 
 fn write_zip(target: &Path, entries: &[(String, String)]) -> Result<(), String> {
@@ -626,12 +651,14 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
     let now = local_now();
     let saved = format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", now.0, now.1, now.2, now.3, now.4, now.5);
     let checks = self_checks(&app, health, music, voice, &saved).await;
-    let documents = app.path().document_dir().map_err(|_| "Couldn't find your Documents folder".to_owned())?;
-    let folder = documents.join(FOLDER);
+    // Core 3.2.0, his rule "Nothing should ever be saved to OneDrive": Core's own folder (%LOCALAPPDATA%\Core\Tour
+    // reports), never Documents, which OneDrive may hold. Reports already in Documents are copied over once (core_folders).
+    let folder = crate::eternal::core_folders::tour_reports().ok_or_else(|| "Couldn't find a folder on this PC for it".to_owned())?;
+    crate::log::info(&format!("[core:folders] tour report goes to {}", folder.display()));
     let version = app.package_info().version.to_string();
     let logs = crate::paths::get().logs().to_path_buf();
     let report = tauri::async_runtime::spawn_blocking(move || -> Result<TourReport, String> {
-        std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't make {FOLDER} in Documents ({error})"))?;
+        std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't make the {} folder ({error})", crate::eternal::core_folders::TOUR_REPORTS))?;
         let mut target = folder.join(report_name(&version, now));
         let mut copy = 2;
         while target.exists() && copy < 100 {

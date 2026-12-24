@@ -13,6 +13,7 @@ import { placeUnderClock, useDropState } from "../shell/NoticeDrop";
 import { hungLeft } from "../shell/dropRules";
 import { useReducedMotionSetting } from "../shell/marks";
 import { tellMicAuto, useMic, watchMic } from "./mic";
+import { tellMicOrder, watchMicSwitch } from "./mics"; // Core 3.2.0 (M32Mics)
 import { MicOffIcon } from "./micBadge";
 import "./mic.css";
 import { CURVE, SEC } from "../look/motion";
@@ -20,7 +21,11 @@ import { CURVE, SEC } from "../look/motion";
 export function MicLayer() {
   const muted = useMic((state) => state.muted);
   const auto = useEternal("controllerMic");
-  useEffect(() => { watchMic(); }, []);
+  const order = useEternal("micOrder");
+  const pick = useEternal("micPick");
+  useEffect(() => { watchMic(); watchMicSwitch(); }, []);
+  // 3.2.0: his order and his pick reach Rust before the switch is turned on, so the first choice is already his.
+  useEffect(() => { tellMicOrder(order, pick); }, [order, pick]);
   useEffect(() => { tellMicAuto(auto); }, [auto]);
   const dropOpen = useDropState((state) => state.activitiesOpen);
   const pageOpen = useActivitiesPage((state) => state.open);

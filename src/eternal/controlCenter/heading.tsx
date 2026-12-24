@@ -10,6 +10,13 @@ import { JarvisHeading } from "./jarvis";
 import { useNowPlayingGame } from "./nowPlaying";
 import { useStore } from "../../store";
 import { LEVELS, useFps, useOverlayLook } from "../perf/state";
+import { useControlHeading } from "../control/ControlWidget"; // Core 3.2.0
+
+/** Core 3.2.0 (board Tour31Widgets): "Profile: Default" beside Core Control's title, from the widget. */
+function ControlHeading() {
+  const profile = useControlHeading((state) => state.profile);
+  return profile ? <span className="core-card-heading-when">{t("Profile: {name}", { name: profile })}</span> : null;
+}
 
 const CHEVRON = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;
 
@@ -30,6 +37,7 @@ export function CoreCardHeading({ id, showAll }: { id: WidgetId; showAll: () => 
   if (id === "media") return <MediaHeading />;
   if (id === "performance") return <PerformanceHeading />;
   if (id === "jarvis") return <JarvisHeading />; // 2.4.0: "Home is answering" beside the one title
+  if (id === "control") return <ControlHeading />; // 3.2.0 (board Tour31Widgets): the profile in use
   if (id === "audio") return <span className="core-card-heading-extra">
     <button type="button" className="core-card-show-all" data-cc-widget-control="quick:all" onClick={showAll}>{t("Show all")}{CHEVRON}</button>
   </span>;

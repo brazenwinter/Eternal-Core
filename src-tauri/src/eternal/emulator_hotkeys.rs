@@ -87,7 +87,10 @@ fn config_file(app: &AppHandle, profile: &Profile) -> Option<PathBuf> {
     let binary = Path::new(&profile.executable);
     let folder = binary.parent()?.to_path_buf();
     let root = native_settings::configuration_root(profile, binary);
-    let documents = app.path().document_dir().ok();
+    // 3.2.0: both Documents folders (Windows' known one, which OneDrive may have moved, then %USERPROFILE%\Documents);
+    // the first settings file that exists is the one the emulator uses.
+    let documents = crate::eternal::core_folders::documents_candidates();
+    let _ = app;
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let args = || profile.arguments.iter().map(String::as_str);
@@ -95,8 +98,8 @@ fn config_file(app: &AppHandle, profile: &Profile) -> Option<PathBuf> {
         "retroarch" if !retroarch_uses_explicit_profile(args()) => first_existing(vec![folder.join("retroarch.cfg")]),
         "duckstation" => first_existing(match root {
             Some(root) => vec![root.join("settings.ini")],
-            None => [local.map(|dir| dir.join("DuckStation")), documents.map(|dir| dir.join("DuckStation"))]
-                .into_iter().flatten().map(|dir| dir.join("settings.ini")).collect(),
+            None => local.map(|dir| dir.join("DuckStation")).into_iter().chain(documents.iter().map(|dir| dir.join("DuckStation")))
+                .map(|dir| dir.join("settings.ini")).collect(),
         }),
         "pcsx2" => first_existing(match root {
             Some(root) => vec![root.join("inis").join("PCSX2.ini")],
@@ -108,8 +111,8 @@ fn config_file(app: &AppHandle, profile: &Profile) -> Option<PathBuf> {
         }),
         "dolphin" if !dolphin_uses_explicit_profile(args()) => first_existing(match root {
             Some(root) => vec![root.join("User").join("Config").join("Hotkeys.ini")],
-            None => [roaming.map(|dir| dir.join("Dolphin Emulator")), documents.map(|dir| dir.join("Dolphin Emulator"))]
-                .into_iter().flatten().map(|dir| dir.join("Config").join("Hotkeys.ini")).collect(),
+            None => roaming.map(|dir| dir.join("Dolphin Emulator")).into_iter().chain(documents.iter().map(|dir| dir.join("Dolphin Emulator")))
+                .map(|dir| dir.join("Config").join("Hotkeys.ini")).collect(),
         }),
         _ => None,
     }

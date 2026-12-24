@@ -230,3 +230,27 @@ export function onScreen(length: number, focus: number, shown = 6): [number, num
   const start = Math.max(0, Math.min(focus - 1, length - shown));
   return [start, Math.min(length, start + shown)];
 }
+
+// ---- Core 3.2.0 (3.1.0 tour B2, board Tour31Shop's key step): the key prompt ----
+
+/** The key as the prompt shows it: every group dotted out but the last four characters ("•••••-•••••-7QX4" for
+ *  AAAAA-BBBBB-C7QX4). Only those four are ever drawn; the key itself is never kept or logged. */
+export function maskKey(key: string): string {
+  const groups = key.trim().toUpperCase().split("-").filter(Boolean);
+  if (!groups.length) return "";
+  const last = groups[groups.length - 1];
+  const tail = last.slice(-4);
+  const lastShown = "\u2022".repeat(Math.max(0, last.length - tail.length)) + tail;
+  return [...groups.slice(0, -1).map((group) => "\u2022".repeat(group.length)), lastShown].join("-");
+}
+
+/** The words on the key prompt (board Tour31Shop). Core opens Steam's Activate page with the key in its field; he accepts
+ *  Steam's agreement and presses Continue there. */
+export const KEY_STEP = {
+  title: "Activate this key?",
+  noKeyTitle: "Got a key? Steam can take it from here.",
+  line: "Core opens Steam's Activate page with the key in its field. You accept Steam's agreement there.",
+  noKeyLine: "Type the key here, or open Steam's Activate page and enter it there.",
+  found: "Found on your clipboard after the shop closed. Core keeps no copy.",
+  go: "Activate on Steam",
+} as const;

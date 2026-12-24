@@ -92,9 +92,11 @@ export function showsEmptyCard(games: readonly PageGame[], showAll: boolean): bo
 }
 
 /** Where the focus can be on the page's top part, top to bottom. */
-export type HeadRow = "continue" | "chips" | "empty";
-export function headRows(continueCount: number, chipCount: number, empty: boolean): HeadRow[] {
+export type HeadRow = "setup" | "continue" | "chips" | "empty";
+/** Core 3.2.0 (tour E3, board Tour31Cores): `setup`, a console that isn't ready gets its one button first, focused first. */
+export function headRows(continueCount: number, chipCount: number, empty: boolean, setup = false): HeadRow[] {
   const rows: HeadRow[] = [];
+  if (setup) rows.push("setup");
   if (continueCount) rows.push("continue");
   if (empty) rows.push("empty");
   else if (chipCount > 1) rows.push("chips");

@@ -116,7 +116,10 @@
 .core-hub-btn.is-big { height: 3.875rem; padding: 0 1.875rem; font-size: max(13px, 1.3125rem); }
 
 /* Talk: two big ways in, then Recent to the bottom. */
-.core-hub-talk { display: flex; flex-direction: column; overflow: hidden; }
+/* 3.2.0 (3.1.0 tour J1, "Talk focus outline missing top and left"): no overflow: hidden here. It came later than the
+   panes' clip above and won, and overflow-clip-margin does nothing with hidden, so the ring and glow of the "Hold Select
+   to talk" card at the top-left corner were cut on those two sides. The pane keeps the shared clip with its 1.5rem margin. */
+.core-hub-talk { display: flex; flex-direction: column; }
 .core-hub-talk-actions { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
 .core-hub-way { position: relative; display: flex; align-items: center; gap: 1.625rem; height: 9.375rem; padding: 0 2.125rem; border-radius: 1.125rem;
   background: none; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); color: inherit; text-align: left; min-width: 0; }
@@ -169,3 +172,28 @@
   animation: core-tab-in var(--core-dur-3) var(--core-ease-out) both;
 }
 .core-hub-holdy-key { display: inline-grid; place-items: center; height: 1.5rem; }
+
+/* Core 3.2.0 (board M32Jarvis, "Jarvis › Today, with three new cards"): every value card as the board draws it. The caption at the
+   top in Jarvis's cyan (amber when the PC needs something, green when it needs nothing), the name and one line at the bottom;
+   Watch next and Close to finishing carry their art behind, darkened toward the text, and Close to finishing a thin bar of how
+   far he's played. The page frame's rule holds: an outline on black, no filled box; the art is the card's picture, not a box. */
+.core-hub-value { justify-content: flex-end; gap: .55rem; overflow: hidden; isolation: isolate; padding: 1.625rem; }
+.core-hub-value > .core-hub-cap { position: absolute; left: 1.625rem; top: 1.625rem; right: 1.625rem; gap: .6rem; font-size: max(11px, 1.125rem);
+  font-weight: 650; letter-spacing: 0; text-transform: none; color: #9be9f2; }
+.core-hub-value > .core-hub-cap .core-hub-icon { width: 1.5rem; height: 1.5rem; }
+.core-hub-value.is-warn > .core-hub-cap { color: #F5B84B; }
+.core-hub-value.is-ok > .core-hub-cap { color: #6EE7B7; }
+.core-hub-value strong { font-size: max(16px, 1.875rem); font-weight: 700; letter-spacing: -.01em; line-height: 1.15; }
+.core-hub-value small { font-size: max(11px, 1.1875rem); font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-hub-value.has-bar small { padding-right: 11rem; }
+.core-hub-value-art { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; }
+.core-hub-value-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.core-hub-value-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(0 0 0 / .86), rgb(0 0 0 / .35)); }
+.core-hub-value-bar { position: absolute; right: 1.625rem; bottom: 2.125rem; width: 9.375rem; height: 6px; border-radius: 3px; overflow: hidden; background: rgb(244 244 241 / .2); }
+.core-hub-value-bar > i { display: block; height: 100%; background: #fff; border-radius: inherit; transform-origin: left center;
+  transition: transform var(--core-dur-4, 600ms) var(--core-ease-out, ease); }
+/* The heading over the briefing: the part of his day, with the sun (or the moon late at night), in Jarvis's cyan. */
+.core-hub-briefing > .core-hub-cap.is-day { gap: .6rem; font-size: max(11px, 1.125rem); font-weight: 650; letter-spacing: 0; text-transform: none; color: #9be9f2; }
+.core-hub-briefing > .core-hub-cap.is-day .core-hub-icon { width: 1.5rem; height: 1.5rem; }
+.core-hub-briefing li.is-warn > .core-hub-icon { color: #F5B84B; }
+@media (prefers-reduced-motion: reduce) { .core-hub-value-bar > i { transition: none; } }

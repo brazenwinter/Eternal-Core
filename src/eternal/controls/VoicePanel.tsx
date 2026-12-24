@@ -18,9 +18,17 @@
 // always waits for A. Every line Core says is spoken in home's voice when home can be reached. The first hold of Y while
 // Core's own ears could be downloaded shows the one-time card (Download / Not now). The rules are ../voice/panelRules.ts.
 // Nothing here logs or keeps his words; commands done on the PC aren't added to Talk's memory.
+// Core 3.2.0 (board M32Natural, signed off 24 Dec, "Lock in and build"): after a question of Jarvis's own (home's assistant
+// asks back, Core's "Suspend Ember Reach and open it?", "Which one, sir?") the mic stays open for four seconds with no
+// button, once he has stopped talking (he never hears himself) and with the TV still low: a ring round his mark empties over
+// the four seconds and bursts the moment he answers (`beginFollow`). Yes or A, no or B; silence lets it go ("I'll leave it,
+// sir."), never a yes; anything else goes on as a new request. A spoken yes never closes, buys, deletes or sends. A name he
+// isn't sure of shows up to three close matches, dealt one, two, three, the one he plays most first; "the first one" or A
+// picks and the card steps forward. Over a game the panel over the game shows the ring too, and no button is taken from the
+// game (A and B count only while Core is in front). The rules are ../voice/follow.ts.
 import { AnimatePresence, motion } from "motion/react";
 import { create } from "zustand";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, isTauri } from "../../api";
 import { Glyph } from "../../components/Glyph";
 import { t } from "../../i18n";
@@ -31,20 +39,23 @@ import { gameById, gamesRunning, isGame, launch, launchFromDetails, openGameDeta
 import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { JarvisCore } from "../jarvis/marks";
-import { askJarvis, homeAnswers, rememberExchange } from "../jarvis/home";
+import { askJarvis, homeAnswers, homeAsksBack, rememberExchange } from "../jarvis/home";
 import { fallbackLine, freshLine, securityAsk, STILL_THINKING_LINES, STILL_THINKING_MS, type Answer } from "../jarvis/homeRules";
 import { speakHome, speakLine, stopSpeaking, useJarvisSpeaking } from "../jarvis/voice";
 import { player } from "../music/player";
 import { playerHasSomething } from "../music/playerEngine";
-import { closeGame, resumeGame, suspendedGames } from "../resume/api";
+import { closeGame, resumeGame, suspendGame, suspendedGames } from "../resume/api";
 import { jarvisAnswer } from "../search/jarvis";
 import { localGames } from "../search/sources";
-import { cancelListening, startListening, stopListening, useVoice } from "../search/voice";
+import { cancelListening, duckForFollow, startListening, stopListening, useVoice } from "../search/voice";
+import { listenOnce } from "../voice/listen";
+import { asksBack, cardLine, declinedLine, leaveLine, noneOfThese, ordinal, PICK_MS, spokenYesCan, yesNo } from "../voice/follow";
+import { thumbSrc } from "../../artLoader";
 import { eternalSettings, setEternal } from "../settings";
 import { useReducedMotionSetting } from "../shell/marks";
 import { toggleMicMute, useMic } from "../system/mic";
 import { MicOffIcon } from "../system/micBadge";
-import { COMMAND_LABELS, matchCommand, OPEN_AFTER_MS, volumeAfter, type Command, type Library } from "../voice/commands";
+import { closeMatches, COMMAND_LABELS, matchCommand, OPEN_AFTER_MS, volumeAfter, type Command, type Library, type LibraryEntry } from "../voice/commands";
 import { chooseMicDevice, downloadVoiceModel, micDevices, refreshVoiceModel, useVoiceModel } from "../voice/model";
 import { cardSizeLine, endChoice, levelBars, listeningHead, listeningLine, mutedHint, otherMic, otherMicLabel, shortMicName, shownPhase,
   startChoice, type VoicePhase, type VoiceReason } from "../voice/panelRules";
@@ -54,11 +65,20 @@ import { shortcutTable, useHandPad } from "./shortcuts";
 import { selectName } from "./padButtons"; // Core 3.1.0 (X2): Select in the pad's own word
 import "./voice-panel.css";
 import { CURVE, SEC, fillStyle } from "../look/motion";
+import { claimSwitch, releaseSwitch } from "../anywhere/switching"; // Core 3.2.0 join: one suspend-and-open at a time (TV or phone)
+import { takeSpokenReply } from "../party/reply"; // Core 3.2.0 (M32Reply): a spoken Discord reply
+import { PartyLine } from "../party/PartyLine"; // Core 3.2.0 (M32Party): "Friends can't hear you" under him
 
-type Phase = "idle" | "listening" | "thinking" | "answer" | "command" | "muted" | "trouble" | "firstTime";
+type Phase = "idle" | "listening" | "thinking" | "answer" | "command" | "muted" | "trouble" | "firstTime" | "choose";
 /** Who holds the press: Y (default), View (Select-for-Jarvis, the controls part), or A after "Unmute and talk". */
 type Source = "y" | "view" | "a";
-type Pending = { kind: "open" | "resume"; id: string; name: string; app: boolean } | { kind: "close"; id: string; name: string };
+type Pending = { kind: "open" | "resume"; id: string; name: string; app: boolean } | { kind: "close"; id: string; name: string }
+  /** 3.2.0: a game is running: suspend it (never close), then open this one. */
+  | { kind: "switch"; id: string; name: string; from: string; fromName: string };
+/** 3.2.0: the mic open after a question of his. `at`: when it truly opened (the ring empties from there); `burst`: he answered. */
+type Follow = { target: "home" | "pending" | "choose"; at: number | null; burst: boolean };
+/** 3.2.0: one close-match card. */
+type Choice = { id: string; name: string; sub: string; installed: boolean; app: boolean; art: string | null };
 /** from: who answered (home, Core itself, a guard line, or "pc" for something Core did on the PC); note: the plain line under it. */
 type Talk = {
   phase: Phase; words: string; answer: string; game?: Game; guard?: boolean; from?: Answer["from"] | "none" | "pc"; note?: string | null;
@@ -71,6 +91,12 @@ type Talk = {
   other?: { id: string; label: string } | null;
   /** The one-time card: 0 Download, 1 Not now. */
   focus?: 0 | 1;
+  /** 3.2.0: the mic open after a question of his. */
+  follow?: Follow | null;
+  /** 3.2.0: three close matches, the focused card and the one picked (stepping forward). */
+  choices?: Choice[];
+  pick?: number;
+  picked?: number | null;
 };
 // Core 3.0.0: exported for Jarvis over a game (control/gyro/jarvisHud.ts), which mirrors it in a small window over the game.
 export const useTalk = create<Talk>(() => ({ phase: "idle", words: "", answer: "", source: "y", started: false }));
@@ -162,12 +188,15 @@ function voiceLibrary(): Library {
   };
 }
 
-function answer(words: string) {
+function answer(words: string, toHome = false) {
+  // Core 3.2.0 (M32Reply): "Tell Rhea …" or "Reply …" becomes a Discord draft that waits for a press (party/reply.ts).
+  if (!toHome && takeSpokenReply(words)) { close(); return; }
   const run = ++asked;
   stopSpeaking();
   window.clearTimeout(stillTimer);
-  // 2.5.0: what Core can do itself is done on the PC first (never sent home, never kept in Talk).
-  const command = matchCommand(words, voiceLibrary());
+  // 2.5.0: what Core can do itself is done on the PC first (never sent home, never kept in Talk). 3.2.0: an answer to home's
+  // own question goes back to home as it is.
+  const command = toHome ? null : matchCommand(words, voiceLibrary());
   if (command) log(`[core:voice] command: ${COMMAND_LABELS[command.kind]} (matched on the PC)`);
   if (command && command.kind !== "refused") { runCommand(command, words); return; }
   const local = localReply(words);
@@ -200,11 +229,16 @@ function answer(words: string) {
     useTalk.setState({ phase: "answer", words, answer: text, game: reply.from === "guard" ? undefined : local.game,
       guard: reply.from === "guard", from: reply.from, note: note ? t(note) : null });
     rememberExchange(words, { ...reply, text });
-    hideLater(reply.from === "home" ? shownFor(reply.text) : ANSWER_MS);
+    // 3.2.0: home asked something back: once he's done speaking the mic stays open for the answer (the TV stays low between).
+    const question = reply.from === "home" && asksBack(text, homeAsksBack());
+    if (question) { window.clearTimeout(hideTimer); void duckForFollow(true); }
+    else hideLater(reply.from === "home" ? shownFor(reply.text) : ANSWER_MS);
     // Home's answer in home's voice, and since 2.5.0 Core's own answers too (the guard line, the TV's reply): the panel
     // stays while he speaks, then a few seconds more.
     void speakHome(text).then((said) => {
-      if (said && run === asked && useTalk.getState().phase === "answer") hideLater(4000);
+      if (run !== asked || useTalk.getState().phase !== "answer") { if (question) void duckForFollow(false); return; }
+      if (question) { beginFollow("home"); return; }
+      if (said) hideLater(4000);
     });
   });
 }
@@ -229,6 +263,18 @@ function runCommand(command: Command, words: string) {
         useTalk.setState({ phase: "answer", words, answer: line, game, guard: false, from: "pc", note: null, pending: undefined });
         hideLater(ANSWER_MS);
         say(line, 4000);
+        return;
+      }
+      // 3.2.0: a game is running: he's asked first (suspend, never close), and can answer out loud.
+      const front = command.kind === "openGame" && game && isGame(game) ? gamesRunning(useStore.getState()).map((entry) => entry.id)
+        .filter((id) => id !== command.id).at(-1) : undefined;
+      if (front) {
+        const fromName = gameById(front)?.name ?? t("the game");
+        const question = t("Suspend {running} and open {name}?", { running: fromName, name: command.name });
+        useTalk.setState({ phase: "command", words, answer: question, game: undefined, guard: false, from: "pc", note: null,
+          pending: { kind: "switch", id: command.id, name: command.name, from: front, fromName } });
+        window.clearTimeout(hideTimer);
+        askThenFollow(question, "pending", () => useTalk.getState().pending?.kind === "switch");
         return;
       }
       const line = command.kind === "resumeGame" ? t("Back to {name}.", { name: command.name }) : t("Opening {name}.", { name: command.name });
@@ -304,10 +350,141 @@ function runCommand(command: Command, words: string) {
       openAsterSettings(command.page ? command.page as SettingsCategory : undefined);
       return;
     }
+    case "chooseGame": {
+      // 3.2.0: not sure of the name: up to three close matches, the one he plays most first.
+      const choices = command.options.map(toChoice);
+      const line = choices.length > 1 ? t("Which one, sir?") : t("Is it this one, sir?");
+      useTalk.setState({ phase: "choose", words, answer: line, choices, pick: 0, picked: null, game: undefined, guard: false, from: "pc",
+        note: choices.length > 1 ? t("Say “the first one”, or pick it.") : t("Say yes, or pick it."), pending: undefined });
+      window.clearTimeout(hideTimer);
+      askThenFollow(line, "choose", () => useTalk.getState().phase === "choose");
+      return;
+    }
     case "refused": return; // askJarvis says the guard line
   }
 }
 // ——— end of commands
+
+// ——— 3.2.0: talking naturally (board M32Natural) ———
+
+let followRun = 0;
+let lastLeave: string | null = null;
+let lastDeclined: string | null = null;
+
+/** A card for one close match. */
+function toChoice(entry: LibraryEntry): Choice {
+  const game = gameById(entry.id);
+  const art = game ? game.art.hero?.[0] ?? game.art.cover?.[0] ?? null : null;
+  return { id: entry.id, name: entry.name, sub: t(cardLine(entry)), installed: entry.installed !== false, app: !!entry.app,
+    art: art ? thumbSrc(art, 512) : null };
+}
+
+/** Says Jarvis's own question (the TV stays low), then, once he has finished speaking, keeps the mic open for the answer. */
+function askThenFollow(question: string, target: Follow["target"], still: () => boolean) {
+  const run = listenRun;
+  void duckForFollow(true);
+  void speakLine(question).then(() => {
+    if (run !== listenRun || !still()) { void duckForFollow(false); return; }
+    beginFollow(target);
+  });
+}
+
+/** The mic stays open for four seconds with no button: "follow" in Rust ends it once he stops, or lets go if he never starts. */
+function beginFollow(target: Follow["target"]) {
+  if (!isTauri) { void duckForFollow(false); hideLater(ANSWER_MS); return; }
+  const run = ++followRun;
+  window.clearTimeout(hideTimer);
+  useTalk.setState({ follow: { target, at: null, burst: false } });
+  void duckForFollow(true);
+  log(`[core:voice] follow-up: listening up to 4 s for the answer (${target === "home" ? "home asked" : target === "choose" ? "close matches" : "Core asked"})`);
+  const watch = useVoice.subscribe((state, previous) => {
+    if (run !== followRun) { watch(); return; }
+    if (state.phase === "listening" && previous.phase !== "listening") useTalk.setState((now) => now.follow ? { follow: { ...now.follow, at: Date.now() } } : {});
+    if (state.speaking && !previous.speaking) useTalk.setState((now) => now.follow ? { follow: { ...now.follow, burst: true } } : {});
+  });
+  void listenOnce({ source: "follow", auto: "follow" }).then((heard) => {
+    watch();
+    if (run !== followRun) return;
+    endFollow(false);
+    if (heard.text) { followWords(target, heard.text); return; }
+    if (heard.reason === "silence") { letGo(); return; }
+    if (heard.reason !== "cancelled") { log(`[core:voice] follow-up ended: ${heard.reason}`); hideLater(NOTHING_MS); }
+  });
+}
+
+/** The follow-up is over (answered, let go, or a button): the ring goes and the TV comes back. */
+function endFollow(cancel: boolean) {
+  if (!useTalk.getState().follow && !cancel) { void duckForFollow(false); return; }
+  followRun++;
+  if (cancel && useVoice.getState().listening) cancelListening();
+  void duckForFollow(false);
+  useTalk.setState({ follow: null });
+}
+
+/** What he said after Jarvis's question. Only a plain yes acts as yes; anything else is a new request. */
+function followWords(target: Follow["target"], words: string) {
+  const said = yesNo(words);
+  if (target === "choose") {
+    const choices = useTalk.getState().choices ?? [];
+    const named = closeMatches(words, choices.map((choice) => ({ id: choice.id, name: choice.name }))).sure;
+    const index = ordinal(words, choices.length) ?? (said === "yes" && choices.length === 1 ? 0 : named ? choices.findIndex((choice) => choice.id === named.id) : null);
+    if (index !== null && index >= 0) { log(`[core:voice] close matches: card ${index + 1} picked (spoken)`); pickChoice(index); return; }
+    if (noneOfThese(words)) { declined(); return; }
+    answer(words);
+    return;
+  }
+  if (target === "pending") {
+    // A spoken yes never closes, buys, deletes or sends: only Core's switch question takes one.
+    const pending = useTalk.getState().pending;
+    if (said === "yes" && pending && spokenYesCan(pending.kind)) { log("[core:voice] follow-up: yes (spoken)"); runPending(); return; }
+    if (said === "yes") { log("[core:voice] follow-up: a spoken yes can't do that, A is needed"); return; }
+    if (said === "no") { declined(); return; }
+    answer(words);
+    return;
+  }
+  // Home asked: whatever he says goes back to home, the same conversation.
+  log("[core:voice] follow-up: the answer goes back to home");
+  answer(words, true);
+}
+
+/** Silence after his question: he lets it go. Never a yes. */
+function letGo() {
+  lastLeave = leaveLine(lastLeave);
+  log("[core:voice] follow-up: no answer in 4 s, let go");
+  useTalk.setState({ phase: "answer", answer: t(lastLeave), game: undefined, guard: false, from: "none", note: null, pending: undefined,
+    choices: undefined, picked: null });
+  hideLater(NOTHING_MS);
+  say(t(lastLeave));
+}
+
+/** No, B, or none of these. */
+function declined() {
+  endFollow(true);
+  lastDeclined = declinedLine(lastDeclined);
+  useTalk.setState({ phase: "answer", answer: t(lastDeclined), game: undefined, guard: false, from: "none", note: null, pending: undefined,
+    choices: undefined, picked: null });
+  hideLater(NOTHING_MS);
+  say(t(lastDeclined));
+}
+
+/** A close match picked: the card steps forward (0.5 s), then it opens (asking first if a game is running). */
+function pickChoice(index: number) {
+  const choice = useTalk.getState().choices?.[index];
+  if (!choice) return;
+  endFollow(true);
+  useTalk.setState({ pick: index, picked: index });
+  const run = listenRun;
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.setTimeout(() => {
+    if (run !== listenRun || useTalk.getState().picked !== index) return;
+    const game = gameById(choice.id);
+    if (game && isGame(game) && !game.installed) { close(); openGameDetails(game); return; }
+    const front = game && isGame(game) ? gamesRunning(useStore.getState()).map((entry) => entry.id).filter((id) => id !== choice.id).at(-1) : undefined;
+    if (front) { runCommand({ kind: "openGame", id: choice.id, name: choice.name, app: choice.app }, useTalk.getState().words); return; }
+    useTalk.setState({ pending: { kind: "open", id: choice.id, name: choice.name, app: choice.app } });
+    runPending();
+  }, reduced ? 120 : PICK_MS);
+}
 
 /** The game Core was asked to open, resume or close: opens now (A or the two seconds), or closes on A. */
 function runPending() {
@@ -318,6 +495,36 @@ function runPending() {
   close(pending.kind !== "close");
   if (pending.kind === "close") {
     void closeGame(pending.id, { fully: true }).catch(() => undefined);
+    return;
+  }
+  if (pending.kind === "switch") {
+    // 3.2.0 join: the phone may be answering the same question right now (anywhere/anywhere.ts asks through Home Assistant):
+    // one switch at a time (anywhere/switching.ts), so the game is never suspended twice or the new one launched twice.
+    const changed = () => done("", t("Things have changed since I asked, sir. I've left them as they are."), null);
+    if (!claimSwitch()) { log("[core:voice] a switch from the phone is under way: nothing suspended here", "warn"); changed(); return; }
+    // If the game asked about is no longer running, nothing is suspended here: with no game left running the one asked for
+    // opens, otherwise things have changed and he's told so.
+    const running = gamesRunning(useStore.getState()).map((entry) => entry.id);
+    if (!running.includes(pending.from)) {
+      const game = gameById(pending.id);
+      if (running.includes(pending.id)) { releaseSwitch(false); log("[core:voice] the game asked for is already running"); return; }
+      if (running.length || !game) { releaseSwitch(false); log("[core:voice] things changed since the question: nothing suspended", "warn"); changed(); return; }
+      openGameDetails(game);
+      void launchFromDetails(game).finally(() => releaseSwitch());
+      return;
+    }
+    // Suspended, never closed: a game that can't be suspended stays as it is and he's told why.
+    void suspendGame(pending.from).then(() => {
+      log("[core:voice] suspended the running game, opening the one asked for");
+      const game = gameById(pending.id);
+      if (!game) { releaseSwitch(); return; }
+      openGameDetails(game);
+      void launchFromDetails(game).finally(() => releaseSwitch());
+    }, () => {
+      releaseSwitch(false);
+      log("[core:voice] the running game couldn't be suspended: left as it is", "warn");
+      done("", t("{name} can't be suspended, sir, so I've left things as they are.", { name: pending.fromName }), null);
+    });
     return;
   }
   if (pending.kind === "resume") { void resumeGame(pending.id); return; }
@@ -352,6 +559,8 @@ function showFirstTime() {
  * (the controls part). A function still works for a press Core reads elsewhere (a shortcut over a game, the Wii Remote's 2).
  */
 export function startTalking(button: "y" | "view" | (() => boolean) = "y") {
+  // 3.2.0: holding Y during a follow-up asks something new.
+  if (useTalk.getState().follow) endFollow(true);
   if (useVoice.getState().listening) return;
   window.clearTimeout(hideTimer);
   window.clearTimeout(pendingTimer);
@@ -476,6 +685,7 @@ export function cancelTalking() {
 }
 
 function close(keepVoice = false) {
+  if (useTalk.getState().follow) endFollow(true);
   asked++;
   listenRun++;
   if (!keepVoice) stopSpeaking();
@@ -487,7 +697,7 @@ function close(keepVoice = false) {
   unwatchVoice?.();
   unwatchVoice = undefined;
   cancelListening();
-  useTalk.setState({ phase: "idle", pending: undefined });
+  useTalk.setState({ phase: "idle", pending: undefined, follow: null, choices: undefined, picked: null });
 }
 
 function chooseCard(download: boolean) {
@@ -557,6 +767,31 @@ function FirstTimeCard({ focus }: { focus: 0 | 1 }) {
   </div>;
 }
 
+/** 3.2.0 (M32Natural, M32Motion "He asks, you answer"): the ring round his mark that empties over the four seconds, as two half
+ *  rings turning away (transform only), and bursts the moment he answers. With animations off it fades instead. */
+function FollowRing({ follow }: { follow: Follow }) {
+  return <span key={follow.at ?? 0} className={`core-voice-ring${follow.at ? " is-running" : ""}${follow.burst ? " is-burst" : ""}`} aria-hidden="true">
+    <svg className="core-voice-ring-track" viewBox="0 0 120 120"><circle cx="60" cy="60" r="55" /></svg>
+    <span className="core-voice-ring-half is-right"><i><svg viewBox="0 0 120 120"><path d="M60 5a55 55 0 0 1 0 110" /></svg></i></span>
+    <span className="core-voice-ring-half is-left"><i><svg viewBox="0 0 120 120"><path d="M60 115a55 55 0 0 1 0 -110" /></svg></i></span>
+  </span>;
+}
+
+/** 3.2.0 (M32Natural, M32Motion "Three close matches"): up to three cards, dealt one, two, three; the picked one steps forward. */
+function ChoiceCards({ talk }: { talk: Talk }) {
+  const choices = talk.choices ?? [];
+  const picked = talk.picked ?? null;
+  return <div className={`core-voice-choices${picked != null ? " is-picked" : ""}`} style={{ "--core-count": choices.length } as CSSProperties}>
+    {choices.map((choice, index) => <div key={choice.id}
+      className={`core-voice-choice${index === (talk.pick ?? 0) && picked == null ? " is-focused" : ""}${picked === index ? " is-chosen" : ""}`}
+      style={{ "--core-i": index, "--core-shift": (choices.length - 1) / 2 - index } as CSSProperties}>
+      <span className="core-voice-choice-art">{choice.art ? <img src={choice.art} alt="" draggable={false} /> : null}</span>
+      <span className="core-voice-choice-num">{index + 1}</span>
+      <span className="core-voice-choice-text"><b>{choice.name}</b><small>{choice.sub}</small></span>
+    </div>)}
+  </div>;
+}
+
 export function VoicePanel() {
   const talk = useTalk();
   const words = useVoice((state) => state.words);
@@ -582,6 +817,26 @@ export function VoicePanel() {
       if (meaning === "back") { chooseCard(false); return; }
       return "silent";
     }
+    // 3.2.0: over a game, A and B belong to the game: a follow-up is answered out loud there (Core isn't in front).
+    if ((talk.follow || phase === "choose") && typeof document !== "undefined" && !document.hasFocus()) return false;
+    if (phase === "choose") {
+      const count = talk.choices?.length ?? 0;
+      if (talk.picked != null) return "silent";
+      if ((action === "left" || action === "right") && count) {
+        useTalk.setState({ pick: Math.max(0, Math.min(count - 1, (talk.pick ?? 0) + (action === "left" ? -1 : 1))) });
+        return;
+      }
+      if (meaning === "select") { log(`[core:voice] close matches: card ${(talk.pick ?? 0) + 1} picked (A)`); pickChoice(talk.pick ?? 0); return; }
+      if (meaning === "back") { log("[core:voice] close matches: none of these (B)"); declined(); return; }
+      if (meaning === "search") { pressOrHold(action, origin, { tap: () => close(), hold: () => { close(); startTalking(); } }); return "silent"; }
+      return "silent";
+    }
+    if (talk.follow && phase === "answer") {
+      // Home asked: A says yes (the word goes to home), B says no.
+      if (meaning === "select") { endFollow(true); log("[core:voice] follow-up: yes (A)"); answer("yes", true); return; }
+      if (meaning === "back") { log("[core:voice] follow-up: no (B)"); declined(); return; }
+    }
+    if (meaning === "back" && talk.phase === "command" && talk.pending?.kind === "switch") { log("[core:voice] follow-up: no (B)"); declined(); return; }
     if (meaning === "back") {
       if (phase === "command" && talk.pending) log("[core:voice] command cancelled with B");
       close();
@@ -633,12 +888,13 @@ export function VoicePanel() {
     : talk.phase === "trouble" ? <MicPill name={talk.mic} />
     : talk.from === "none" ? null
     : fromHome ? <span className="core-voice-pill is-home"><i aria-hidden="true" />{talk.phase === "thinking" ? t("Asking home") : t("Home is answering")}</span>
+    : talk.phase === "choose" ? <span className="core-voice-pill"><i aria-hidden="true" />{t("On this PC")}</span>
     : talk.from === "tv" || talk.from === "guard" || talk.from === "pc" ? <span className="core-voice-pill"><i aria-hidden="true" />{t("Answering here")}</span> : null;
   const dim = talk.phase === "muted" || talk.phase === "trouble";
-  const expression = listening ? (phase === "preparing" ? "thinking" : "listening") : talk.phase === "thinking" ? "thinking"
+  const expression = listening ? (phase === "preparing" ? "thinking" : "listening") : talk.follow?.at ? "listening" : talk.phase === "thinking" ? "thinking"
     : dim ? "rest" : speaking || !answered ? "speaking" : "rest";
   const head = listening ? t(listeningHead(phase, talk.source, selectName(handPad))) : talk.words ? `${t("You")} · “${talk.words}”` : "Jarvis";
-  const action = talk.phase === "command" ? (talk.pending?.kind === "close" ? t("Close") : t("Open now"))
+  const action = talk.phase === "command" ? (talk.pending?.kind === "close" ? t("Close") : talk.pending?.kind === "switch" ? t("Yes") : t("Open now"))
     : !answered ? null : talk.guard || talk.from === "none" ? null : talk.from === "pc" && !talk.game ? null
     : talk.game ? t("Open {name}", { name: talk.game.name }) : t("Search");
   return <AnimatePresence>{shown && <motion.div key="core-voice" className={`core-voice core-surface-glass${reduced ? " is-still" : ""}${talk.phase === "firstTime" ? " is-card" : ""}`}
@@ -651,7 +907,10 @@ export function VoicePanel() {
         {pill}
       </div>
       <div className="core-voice-body">
-        <JarvisCore size="5.375rem" expression={expression} className={dim ? "is-dim" : undefined} />
+        <span className="core-voice-mark">
+          <JarvisCore size="5.375rem" expression={expression} className={dim ? "is-dim" : undefined} />
+          {talk.follow && <FollowRing follow={talk.follow} />}
+        </span>
         {/* The bubble comes out of Jarvis's mark: its tail points at him, never at the Core logo. */}
         <div className="core-voice-bubble">
           <i className="core-voice-tail" aria-hidden="true" />
@@ -660,6 +919,7 @@ export function VoicePanel() {
             : <span className={`core-voice-line${talk.phase === "thinking" ? " is-waiting" : ""}${talk.answer.length > 140 ? " is-long" : ""}`}>{talk.answer}</span>}
           {listening && phase === "listening" && <LevelBars />}
           {!listening && talk.note && <span className="core-voice-note">{talk.note}</span>}
+          {talk.follow && talk.phase !== "choose" && <span className="core-voice-note is-follow">{t("Just answer. No button.")}</span>}
         </div>
       </div>
       {talk.phase === "muted" && <div className="core-voice-hints">
@@ -671,11 +931,20 @@ export function VoicePanel() {
         <span><Glyph b="x" />{t("Mic settings")}</span>
         <span><Glyph b="b" />{t("Close")}</span>
       </div>}
-      {answered && <div className="core-voice-hints">
+      {talk.phase === "choose" && <ChoiceCards talk={talk} />}
+      {talk.phase === "choose" && <div className="core-voice-hints">
+        <span><Glyph b="a" />{t("Open")}</span>
+        <span><Glyph b="b" />{t("None of these")}</span>
+      </div>}
+      {answered && talk.follow && talk.phase === "answer" ? <div className="core-voice-hints">
+        <span><Glyph b="a" />{t("Yes")}</span>
+        <span><Glyph b="b" />{t("No")}</span>
+      </div> : answered && <div className="core-voice-hints">
         {action && <span><Glyph b="a" />{action}</span>}
         <span><span className="core-voice-key">{t("Hold")} <Glyph b="y" /></span>{t("Ask again")}</span>
-        <span><Glyph b="b" />{talk.phase === "command" ? t("Cancel") : t("Close")}</span>
+        <span><Glyph b="b" />{talk.pending?.kind === "switch" ? t("No") : talk.phase === "command" ? t("Cancel") : t("Close")}</span>
       </div>}
+      <PartyLine />{/* Core 3.2.0 (M32Party) */}
     </>}
   </motion.div>}</AnimatePresence>;
 }

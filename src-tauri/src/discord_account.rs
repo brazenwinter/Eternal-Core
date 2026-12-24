@@ -585,6 +585,10 @@ fn api_request(op: &str, guild: Option<&str>, channel: Option<&str>, message: Op
         "voice-input-volume" | "voice-output-volume" => id(channel) && guild.is_none() && message.is_none() && text.is_none()
             && value.is_some_and(|s| s.len() <= 3 && s.parse::<u8>().is_ok_and(|v| v <= 100 && s == v.to_string())),
         "guilds" | "voice" | "voice-leave" | "voice-mute" | "voice-deaf" => true,
+        // Core 3.2.0 (M32Party): mute set (never a toggle) while he talks to Jarvis, and one friend's own volume (0 to 200).
+        "voice-self-mute" => guild.is_none() && channel.is_none() && message.is_none() && text.is_none() && matches!(value, Some("on" | "off")),
+        "voice-user-volume" => id(channel) && id(message) && guild.is_none() && text.is_none()
+            && value.is_some_and(|s| s.len() <= 3 && s.parse::<u8>().is_ok_and(|v| v <= 200 && s == v.to_string())),
         "channels" | "events" => id(guild),
         "voice-join" | "notify" | "members" | "threads" => id(guild) && id(channel),
         "notify-set" => id(guild) && id(channel) && matches!(value, Some("0" | "1" | "2" | "3" | "mute" | "unmute")),
@@ -856,6 +860,22 @@ mod tests {
             assert!(!api_request(op, None, c, None, Some("other"), Some("50")));
             assert!(!api_request(op, None, c, None, None, None));
         }
+        // Core 3.2.0 (M32Party)
+        assert!(api_request("voice-self-mute", None, None, None, None, Some("on")));
+        assert!(api_request("voice-self-mute", None, None, None, None, Some("off")));
+        for value in [None, Some(""), Some("toggle"), Some("ON")] {
+            assert!(!api_request("voice-self-mute", None, None, None, None, value));
+        }
+        assert!(!api_request("voice-self-mute", None, c, None, None, Some("on")));
+        for value in ["0", "72", "100", "200"] {
+            assert!(api_request("voice-user-volume", None, c, m, None, Some(value)));
+        }
+        for value in ["", "201", "256", "-1", "07", "1.5"] {
+            assert!(!api_request("voice-user-volume", None, c, m, None, Some(value)), "{value}");
+        }
+        assert!(!api_request("voice-user-volume", None, c, None, None, Some("50")));
+        assert!(!api_request("voice-user-volume", g, c, m, None, Some("50")));
+        assert!(!api_request("voice-user-volume", None, c, m, Some("x"), Some("50")));
         assert!(api_request("profile", None, c, None, None, None));
         assert!(!api_request("profile", g, c, None, None, None));
         assert!(!api_request("eval", g, c, None, None, None));

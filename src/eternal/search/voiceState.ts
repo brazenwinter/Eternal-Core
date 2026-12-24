@@ -20,12 +20,15 @@ export type VoiceState = {
   reason: VoiceReason | null;
   /** A plain line for the panel ("DJI Mic 3 is connected but not sending sound"); never his words. */
   detail: string | null;
+  /** Core 3.2.0: his voice began in a request that ends by itself (the ring round Jarvis's mark bursts). */
+  speaking: boolean;
 };
 
 export type VoiceEvent =
   | { kind: "preparing"; mic?: string | null; turn?: number }
   | { kind: "ready"; mic?: string | null; engine?: VoiceEngine; turn?: number }
   | { kind: "level"; level: number; turn?: number }
+  | { kind: "speaking"; turn?: number }
   | { kind: "words"; text: string; turn?: number }
   | { kind: "phrase"; text: string; turn?: number }
   | { kind: "done"; reason?: VoiceReason | null; detail?: string | null; engine?: VoiceEngine; text?: string; turn?: number };
@@ -36,13 +39,15 @@ const join = (...parts: string[]) => parts.filter(Boolean).join(" ");
 export function nextVoice(state: VoiceState, event: VoiceEvent): { state: Partial<VoiceState>; finished?: { text: string } } {
   switch (event.kind) {
     case "preparing":
-      return { state: { phase: "preparing", listening: true, mic: event.mic ?? state.mic, level: 0, reason: null, detail: null } };
+      return { state: { phase: "preparing", listening: true, mic: event.mic ?? state.mic, level: 0, reason: null, detail: null, speaking: false } };
     case "ready":
       return { state: { phase: "listening", mic: event.mic ?? state.mic, engine: event.engine ?? state.engine } };
     case "level": {
       const level = Number.isFinite(event.level) ? Math.max(0, Math.min(1, event.level)) : 0;
       return { state: { level } };
     }
+    case "speaking":
+      return { state: { speaking: true } };
     case "words":
       return { state: { words: join(state.final, event.text) } };
     case "phrase": {
@@ -53,7 +58,7 @@ export function nextVoice(state: VoiceState, event: VoiceEvent): { state: Partia
       const text = (state.final || state.words).trim();
       const reason = event.reason ?? (text ? null : "silence");
       return {
-        state: { listening: false, phase: "idle", level: 0, engine: event.engine ?? state.engine,
+        state: { listening: false, phase: "idle", level: 0, speaking: false, engine: event.engine ?? state.engine,
           reason: reason === "cancelled" ? "cancelled" : text ? null : reason, detail: text ? null : event.detail ?? null },
         finished: { text: reason === "cancelled" ? "" : text },
       };

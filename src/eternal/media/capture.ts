@@ -20,6 +20,7 @@ import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
 import { reportProblem } from "../notices/problem";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { capturePageLabel } from "./capturePage"; // Core 3.2.0 (C5)
 
 export type CaptureEvent = {
   kind: "shot" | "recording" | "saving" | "clip" | "failed" | "shutter";
@@ -107,10 +108,17 @@ function runningGameName(): string | null {
   return running ? state.games.find((game) => game.id === running.id)?.name ?? null : null;
 }
 
+/** 3.2.0 (C5): what Core shows, to name a screenshot of Core itself (the game whose page is open, else the page). */
+function corePage(): string {
+  const state = useStore.getState();
+  const details = state.detailsId ? state.games.find((game) => game.id === state.detailsId)?.name ?? null : null;
+  return capturePageLabel({ game: details, overlay: state.overlay, view: state.view });
+}
+
 let configured = "";
 function configure() {
   const prefs = eternalSettings();
-  const next = { enabled: prefs.captureButton, folder: prefs.captureFolder || null, game: runningGameName() };
+  const next = { enabled: prefs.captureButton, folder: prefs.captureFolder || null, game: runningGameName(), page: corePage() };
   const key = JSON.stringify(next);
   if (key === configured) return;
   configured = key;

@@ -21,10 +21,11 @@
 // the box is notice-narrow (470 px at 1080p) with its right edge on the notices' (the clock's plus 22 px); one small
 // line under the clock; five rows, then "N more · Hold R3 for all". Reduced motion: it appears and goes, no unroll.
 // Opening is one of the logo's big moments (moon.ts).
-// Core 3.1.0 (3.0.0 tour M4, "stripping animation made it look bad on open"; board Tour30Motion): the fill unrolls with
-// a soft edge, the rows drop in 30 ms apart, and the box's shadow and outline fade in whole once most of it is down
-// (core-activities.css). Closing: rows and edge fade, then it rolls back up to the clock. Both write a [motion] kind=drop
-// line on his PC (look/motionTrace.ts).
+// Core 3.1.0 (3.0.0 tour M4): a soft mask unroll; both moves write a [motion] kind=drop line on his PC (look/motionTrace.ts).
+// Core 3.2.0 (3.1.0 tour P5, board Tour31Activities, redrawn): 2.4.0's design kept (the clock heads the box, raised cards
+// with game art and a time on each row), seen from the first frame: a gunmetal plate lights round the clock and the surface
+// under it slides down carrying its outline and shadow on the moving edge, rows 30 ms apart; transform and opacity only.
+// R3 opens it on the press (controls/shellButtons.ts), and from Search one press opens and the next closes.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -55,7 +56,7 @@ import { useCoreShell } from "../controls/state";
 import { placeUnderClock, useDropState } from "./NoticeDrop";
 import { coreMoment } from "./moon";
 import "./core-activities.css";
-import { DUR, SEC, fillStyle } from "../look/motion";
+import { SEC, fillStyle } from "../look/motion";
 import { traceMove } from "../look/motionTrace";
 
 const priority = Layer.modal + 3;
@@ -64,14 +65,15 @@ const ease = [0.2, 0.8, 0.2, 1] as const;
 const DONE_WORDS_MS = 1400;
 /** 2.2.0 (T21Activities): five rows show; the rest is "3 more", and hold R3 opens all of it. */
 const VISIBLE_ROWS = 5;
-/** 2.5.0: how far into the roll-up the box has rolled back up to the clock, and the bar's clock shows again. 3.1.0 (M4):
- *  rows and edge fade (120 ms), then the fill rolls up (240 ms); it reaches the clock at about 280 ms of the 360. */
-const CLOCK_BACK_MS = 280;
-/** 3.1.0 (M4): how long the opening's moves run (the fill 320 ms, the last row from 250 ms for 320 ms); after it the box
- *  drops .is-opening, so rows that come into the five later (a move down, a new notice) simply appear. */
-const ENTER_MS = 250 + DUR.move + 30;
-/** The close's own length, and a little more: if its animationend never comes (a hidden window), it ends anyway. */
-const CLOSE_MS = DUR.fast + DUR.move * .75 + 120;
+/** 2.5.0: how far into the roll-up the box has rolled back up to the clock, and the bar's clock shows again. 3.2.0
+ *  (Tour31Activities): the surface slides up under the plate in 220 ms, then the plate fades from 180 ms to 250 ms. */
+const CLOCK_BACK_MS = 180;
+/** 3.2.0 (Tour31Activities): how long the opening's moves run (the surface 300 ms; the fifth row from 120 ms for 180 ms);
+ *  after it the box drops .is-opening, so rows that come into the five later (a move down, a new notice) simply appear,
+ *  and nothing is clipped. */
+const ENTER_MS = 300 + 30;
+/** The close's own length (250 ms), and a little more: if its animationend never comes (a hidden window), it ends anyway. */
+const CLOSE_MS = 250 + 120;
 const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing to report. Enjoy it while it lasts.", "Not a thing going on. I'll say when there is."];
 
 /** The time turns crimson for unseen notices and pulses for important ones (theme of the top bar's clock). */
@@ -182,11 +184,17 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
     else if (active) open();
     else waitingToOpen.current = performance.now(); // Orbit is folding away: open as soon as it has
   };
-  // The logo was pressed, or R3.
+  // The logo was pressed, or R3. 3.2.0 (tour P5): R3 says whether it opens or closes (the shell reads what is on screen),
+  // so an R3 never toggles the wrong way when this thought it was open while nothing showed (3.1.0, from Search).
   useEffect(() => {
     if (presses === lastPresses.current && r3 === lastR3.current) return;
+    const fromR3 = r3 !== lastR3.current;
     lastPresses.current = presses;
     lastR3.current = r3;
+    const intent = fromR3 ? useCoreShell.getState().activitiesIntent : undefined;
+    if (intent) useCoreShell.setState({ activitiesIntent: undefined });
+    if (intent === "open") { if (!shown) { if (active) open(); else waitingToOpen.current = performance.now(); } return; }
+    if (intent === "close") { if (opened) close(); return; }
     toggle();
   }); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -332,7 +340,12 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
         // The box's own fade ends the close (its layers' and rows' animations end here too, under other names).
         if (event.target === event.currentTarget && closing && event.animationName === "core-drop-close") { setDrawn(false); setClosing(false); }
       }}>
-      <DropClockHead />
+      {/* 3.2.0 (Tour31Activities): the plate lights round the clock; the surface under it slides down in a fixed window
+          carrying its own edge, while its content slides up as much, so only the edge moves (core-activities.css). */}
+      <div className="core-drop-plate" aria-hidden="true" />
+      <DropClockHead part="clock" />
+      <div className="core-drop-window"><div className="core-drop-roll"><div className="core-drop-unroll">
+      <DropClockHead part="lines" />
       <span className={`core-drop-progress${bar ? "" : " is-rule"}`} data-paused={bar?.paused || undefined} data-installing={bar?.installing || undefined}
         role={bar ? "progressbar" : "presentation"} aria-label={bar?.title}
         aria-valuemin={bar ? 0 : undefined} aria-valuemax={bar ? 100 : undefined} aria-valuenow={bar ? Math.round(bar.fraction * 100) : undefined}>
@@ -356,6 +369,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
           </div>}
         </div> : <p className="core-drop-quiet">{t(quiet)}</p>}
       </div>
+      </div></div></div>
     </section>}
     <OptionsSheet open={shown && sheet} title="Options" subject={selected ? rowLabel(selected) : undefined} rows={sheetRows}
       priority={priority + 1} onClose={() => setSheet(false)} />

@@ -38,7 +38,8 @@ test("V1: the loading popcorn is 2.5.0's again: 4rem, in the corner", () => {
   assert.match(css, /--cinema-popcorn-size: 4rem/);
   assert.doesNotMatch(css, /9rem/);
   const starting = read("../streams/Starting.tsx");
-  assert.match(starting, /<div className="core-starting-corner" aria-hidden="true">\n      <span className="core-starting-popcorn">/);
+  // 3.2.0 (V3, board Tour31Ways): the add-on's name sits beside it, to its left.
+  assert.match(starting, /<div className="core-starting-corner" aria-hidden="true">\n(?:.*core-starting-from.*\n)?      <span className="core-starting-popcorn">/);
 });
 
 test("Q1: Core opened over a video moves it into the Player card, A makes it full screen, closing Core grows it back", () => {

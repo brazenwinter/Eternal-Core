@@ -63,8 +63,8 @@ pub struct CaptureEvent {
     pub game_bar_too: bool,
 }
 
-struct Config { enabled: bool, folder: Option<PathBuf>, game: Option<String> }
-static CONFIG: LazyLock<Mutex<Config>> = LazyLock::new(|| Mutex::new(Config { enabled: true, folder: None, game: None }));
+struct Config { enabled: bool, folder: Option<PathBuf>, game: Option<String>, page: Option<String> }
+static CONFIG: LazyLock<Mutex<Config>> = LazyLock::new(|| Mutex::new(Config { enabled: true, folder: None, game: None, page: None }));
 
 fn config<T>(read: impl FnOnce(&mut Config) -> T) -> T {
     read(&mut CONFIG.lock().unwrap_or_else(|e| e.into_inner()))
@@ -72,7 +72,9 @@ fn config<T>(read: impl FnOnce(&mut Config) -> T) -> T {
 
 /// Settings from the page: the button on or off, the folder (None: Videos › Captures), and the name of the game
 /// Core is running (the window in front is called by it when it's the game).
-pub(crate) fn configure(enabled: bool, folder: Option<String>, game: Option<String>) {
+/// 3.2.0 (C5): `page`, what Core shows ("Aragami" on a game's page, "Core Search" …), names Core's own screenshots in
+/// the capture index (the Media widget's caption); the file itself is still called "Core …".
+pub(crate) fn configure(enabled: bool, folder: Option<String>, game: Option<String>, page: Option<String>) {
     // 2.1.0: a run that ended mid-clip left Game Bar's captures off: they go back on (once per run, off this thread).
     static RESTORED: std::sync::Once = std::sync::Once::new();
     RESTORED.call_once(|| { let _ = std::thread::Builder::new().name("core-gamebar-restore".into()).spawn(game_bar::restore_after_crash); });
@@ -80,7 +82,13 @@ pub(crate) fn configure(enabled: bool, folder: Option<String>, game: Option<Stri
         c.enabled = enabled;
         c.folder = folder.map(PathBuf::from).filter(|path| path.is_absolute());
         c.game = game.map(|name| name.chars().take(120).collect::<String>()).filter(|name| !name.trim().is_empty());
+        c.page = page.map(|name| name.chars().filter(|c| !c.is_control()).take(120).collect::<String>()).filter(|name| !name.trim().is_empty());
     });
+}
+
+/// 3.2.0 (C5): the name a capture keeps in Core's index: a capture of Core itself takes the page Core showed. Pure.
+pub(crate) fn index_name(game: &str, page: Option<&str>) -> String {
+    match page { Some(page) if game == "Core" => page.to_owned(), _ => game.to_owned() }
 }
 
 // ---- The button ---------------------------------------------------------------------------------------
@@ -192,10 +200,19 @@ pub(crate) fn videos_folder() -> Option<PathBuf> {
 #[cfg(not(windows))]
 pub(crate) fn videos_folder() -> Option<PathBuf> { None }
 
-/// Game Bar's folder, where Core's own captures go too unless another folder was chosen.
+/// Game Bar's folder (Windows writes there, not Core). Core read it and, before 3.2.0, saved its own captures there too;
+/// it's still read in place (captures.rs), so nothing made before disappears.
 pub(crate) fn game_bar_folder() -> Option<PathBuf> { videos_folder().map(|videos| videos.join("Captures")) }
 
-pub(crate) fn folder() -> Option<PathBuf> { config(|c| c.folder.clone()).or_else(game_bar_folder) }
+/// The folder he picked in Settings, as he picked it (still read for what was saved there before).
+pub(crate) fn chosen_folder() -> Option<PathBuf> { config(|c| c.folder.clone()) }
+
+/// Where Core's own captures go. Core 3.2.0, his rule "Nothing should ever be saved to OneDrive": the folder he picked
+/// when it isn't in OneDrive, else Core's own folder (%LOCALAPPDATA%\Core\Captures). Never Videos, which OneDrive's
+/// folder backup can move.
+pub(crate) fn folder() -> Option<PathBuf> {
+    chosen_folder().filter(|path| crate::eternal::core_folders::chosen_ok("captures", path)).or_else(crate::eternal::core_folders::captures)
+}
 
 /// "2026-12-20 21-12-03", local time, the way Game Bar names its files.
 #[cfg(windows)]
@@ -217,7 +234,7 @@ fn file_safe(name: &str) -> String {
 }
 
 fn next_path(game: &str, extension: &str) -> Result<PathBuf, String> {
-    let folder = folder().ok_or("There's no Videos folder to save into")?;
+    let folder = folder().ok_or("There's no folder on this PC to save into")?;
     std::fs::create_dir_all(&folder).map_err(|_| "Couldn't open the captures folder".to_owned())?;
     let base = format!("{} {}", file_safe(game), stamp());
     let mut path = folder.join(format!("{base}.{extension}"));
@@ -309,7 +326,7 @@ fn screenshot(app: &AppHandle, xbox: bool) {
     }
     match result {
         Ok(path) => {
-            remember(&path, &target.game);
+            remember(&path, &index_name(&target.game, config(|c| c.page.clone()).as_deref()));
             allow(app, &path);
             announce(app, CaptureEvent { kind: "shot", path: Some(path.to_string_lossy().into_owned()), game: Some(target.game),
                 over_game: target.over_game, game_bar_too: xbox && game_bar::captures_on(), ..Default::default() });
@@ -401,7 +418,7 @@ fn stop_clip(app: &AppHandle) {
         Ok(stats) if recording.path.is_file() && stats.frames > 0 && size >= EMPTY_CLIP => {
             if let Some(problem) = &stats.problem { crate::log::info(&format!("capture: the clip saved, after a problem: {problem}")); }
             crate::log::info(&format!("capture: clip saved, {} frames, {} KB, {}", stats.frames, size / 1024, stats.how));
-            remember(&recording.path, &recording.game);
+            remember(&recording.path, &index_name(&recording.game, config(|c| c.page.clone()).as_deref()));
             allow(app, &recording.path);
             announce(app, CaptureEvent { kind: "clip", path: Some(recording.path.to_string_lossy().into_owned()), game: Some(recording.game),
                 seconds: Some(seconds), over_game, ..Default::default() });
@@ -1211,5 +1228,13 @@ mod hold_tests {
     #[test]
     fn capture_hold_is_the_maps_hold() {
         assert_eq!(super::HOLD.as_millis(), 600);
+    }
+
+    /// 3.2.0 (C5): a capture of Core itself keeps the page Core showed; a game's keeps the game.
+    #[test]
+    fn core_captures_take_the_page_core_showed() {
+        assert_eq!(super::index_name("Core", Some("Core Search")), "Core Search");
+        assert_eq!(super::index_name("Core", None), "Core");
+        assert_eq!(super::index_name("Elden Ring", Some("Core Search")), "Elden Ring");
     }
 }

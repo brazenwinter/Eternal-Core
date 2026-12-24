@@ -77,13 +77,13 @@ test("Core draws its own card (Aster's banner stays for Aster mode), hung from t
 
 test("the Activities box: the clock is its header (no second big clock), five rows, R3 rolls it from the clock", () => {
   const activities = readFileSync(new URL("./CoreActivities.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(activities, /<DropClockHead \/>/);
+  assert.match(activities, /<DropClockHead part="clock" \/>/);
   assert.ok(!activities.includes('<ClockHeader size="drop"'), "2.4.0's big clock header is gone from the drop");
   assert.match(activities, /const VISIBLE_ROWS = 5;/);
   const css = readFileSync(new URL("./core-activities.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  // 3.1.0 (M4): the fill unrolls from the clock (its first frame shows the clock's room) with a soft edge.
-  assert.match(css, /\.core-activity-drop::before \{[^}]*--core-unroll-from: calc\(var\(--core-drop-headclip\) \+ 1\.5rem\)/);
-  assert.match(css, /@keyframes core-drop-unroll \{\n  from \{\n    --core-unroll: var\(--core-unroll-from, 0px\);/);
+  // 3.2.0 (Tour31Activities): the plate round the clock shows at the first frame; the surface slides down from under it.
+  assert.match(css, /--core-drop-room: calc\(var\(--core-clock-bottom, 4\.75rem\) - var\(--core-drop-head-top, 1\.125rem\)\);/);
+  assert.match(css, /\.core-drop-plate \{[^}]*height: var\(--core-drop-room\);/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{ \.core-activity-drop\.is-opening, \.core-activity-drop\.is-closing \{ animation: none; \} \}/);
 });
 

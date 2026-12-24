@@ -11,6 +11,10 @@
 //!   lets Steam's windows show for a short while. When Steam isn't running, such a link starts Steam with `-silent`
 //!   (all but steam://open/…, which asks for a window), so starting Steam never brings its Library up.
 //! - The windows Core hid are remembered, so A on "Steam needs you" brings exactly those back.
+//! - Core 3.2.0 (3.1.0 tour, P4: "Still getting steam notifications"): stray Steam pop-ups are hidden as they show, wherever
+//!   they show: Steam's notification toasts (its new client names those windows "notificationtoasts…") and its Special
+//!   Offers / news pop-ups. A game's launch questions, CD key and product activation windows and any agreement are never
+//!   hidden, whatever else their title says. Each kind is logged once a run.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -32,7 +36,7 @@ static INSTALLS: Mutex<Vec<Install>> = Mutex::new(Vec::new());
 
 /// What a hidden window was, for A on "Steam needs you".
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Main, Install(u32), SignIn }
+pub enum Kind { Main, Install(u32), SignIn, Toast, Popup }
 static HIDDEN: Mutex<Vec<(Kind, usize)>> = Mutex::new(Vec::new());
 
 fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
@@ -60,15 +64,33 @@ pub fn watch_install(appid: u32, name: &str) -> Watch {
     Watch(appid)
 }
 
+/// Core 3.2.0: a download Core drives is under way (steam_quiet.rs never restarts Steam then).
+pub fn driving_install() -> bool { INSTALLS.lock().map(|list| !list.is_empty()).unwrap_or(false) }
+
+static POPUPS: AtomicU32 = AtomicU32::new(0);
+/// Core 3.2.0: how many stray Steam pop-ups were hidden this run (the self-check's line).
+pub fn popups_hidden() -> u32 { POPUPS.load(Ordering::Relaxed) }
+
 /// Steam's windows for this download may show again (the player's press, or Core stopped following it).
 pub fn release(appid: u32) {
     if let Ok(mut list) = INSTALLS.lock() { list.retain(|install| install.appid != appid); }
+}
+
+/// Core 3.2.0 (P4): Steam pop-ups Core hides wherever they show (no download needed). None for every other title.
+fn stray(title: &str) -> Option<Kind> {
+    // Never: a game's launch questions, keys, product activation, agreements (his rule: those come through).
+    const KEEP: [&str; 10] = ["agreement", "eula", "license", "licence", "cd key", "cd-key", "product code", "activate", "launch", "terms"];
+    if KEEP.iter().any(|word| title.contains(word)) { return None; }
+    if title.starts_with("notificationtoast") || title.contains("notification toast") { return Some(Kind::Toast); }
+    if ["special offers", "steam - news", "what's new on steam"].iter().any(|words| title == *words || title.starts_with(words)) { return Some(Kind::Popup); }
+    None
 }
 
 /// What a Steam window is, from its title, or None for one Core leaves alone. `installs`: the downloads Core drives.
 fn classify(title: &str, owned: bool, installs: &[(u32, String)]) -> Option<Kind> {
     let title = title.trim().to_lowercase();
     if title.is_empty() { return None; }
+    if let Some(kind) = stray(&title) { return Some(kind); }
     // Steam titles its main window "Steam" in every language.
     if title == "steam" { return (!owned).then_some(Kind::Main); }
     if installs.is_empty() { return None; }
@@ -179,9 +201,16 @@ mod hook {
             if fresh { list.push((kind, hwnd as usize)); }
             fresh
         }).unwrap_or(false);
-        if fresh { crate::log::info(&format!("steam: {kind:?} window kept out of sight (nobody asked for it)")); }
-        // Core was in front before Steam took it: Core comes back. A game in front stays where it is.
-        if core_in_front {
+        if matches!(kind, Kind::Toast | Kind::Popup) {
+            // Logged once per kind a run; counted for the self-check.
+            static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            if fresh { POPUPS.fetch_add(1, Ordering::Relaxed); }
+            let first = SAID.lock().map(|mut said| { let key = format!("{kind:?}"); let new = !said.contains(&key); if new { said.push(key); } new }).unwrap_or(false);
+            if first { crate::log::info(&format!("[core:steam-quiet] a Steam {} kept out of sight (nobody asked for it; logged once a run)",
+                if kind == Kind::Toast { "notification toast" } else { "pop-up" })); }
+        } else if fresh { crate::log::info(&format!("steam: {kind:?} window kept out of sight (nobody asked for it)")); }
+        // Core was in front before Steam took it: Core comes back. A game in front stays where it is. A toast takes no focus.
+        if core_in_front && kind != Kind::Toast {
             if let Some(app) = APP.get() {
                 let app = app.clone();
                 std::thread::spawn(move || {
@@ -273,6 +302,21 @@ mod tests {
         assert_eq!(classify("Installieren – Portal 2", false, &driving), Some(Kind::Install(620)));
         assert_eq!(classify("Sign in to Steam", false, &driving), Some(Kind::SignIn));
         assert_eq!(classify("Properties", false, &driving), None);
+    }
+
+    #[test]
+    fn stray_popups_are_hidden_but_launch_questions_keys_and_agreements_come_through() {
+        let none: Vec<(u32, String)> = Vec::new();
+        assert_eq!(classify("notificationtoasts_21_desktop", false, &none), Some(Kind::Toast));
+        assert_eq!(classify("notificationtoasts_21_desktop", true, &none), Some(Kind::Toast));
+        assert_eq!(classify("Special Offers", false, &none), Some(Kind::Popup));
+        assert_eq!(classify("Steam - News", false, &none), Some(Kind::Popup));
+        assert_eq!(classify("Steam Subscriber Agreement", false, &none), None);
+        assert_eq!(classify("Product Activation", false, &none), None);
+        assert_eq!(classify("CD Key", false, &none), None);
+        assert_eq!(classify("Portal 2 - Launch Options", false, &none), None);
+        assert_eq!(classify("Steam - Choose launch option", true, &none), None);
+        assert!(!driving_install() || INSTALLS.lock().is_ok());
     }
 
     #[test]

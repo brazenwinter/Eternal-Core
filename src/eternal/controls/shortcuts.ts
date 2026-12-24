@@ -310,6 +310,12 @@ function moveToHome() {
 
 // ---- Wiring -------------------------------------------------------------------------------------------------------------
 
+/** Core 3.2.0: something on screen that answers a Home shortcut instead of his table, for as long as it shows (the capture
+ *  notice: "Home, then X to your phone", src/eternal/phone/state.ts). True: taken, the table's action doesn't run. */
+export type ShortcutTaker = (action: string, table: ShortcutTable, where: "core" | "game") => boolean;
+const takers: ShortcutTaker[] = [];
+export function takeShortcutWhileShown(taker: ShortcutTaker) { if (!takers.includes(taker)) takers.push(taker); }
+
 let wired = false;
 /** Called once (CoreControls): input.ts's Select hooks, and Rust's Home events. */
 export function watchShortcuts() {
@@ -343,7 +349,10 @@ export function watchShortcuts() {
         void import("./ShortcutList").then(({ toggleShortcutList }) => toggleShortcutList(payload.pad, payload.where === "core" ? "core" : "game"));
         return;
       }
-      if (KNOWN.has(payload.action)) void runShortcut(payload.action as ShortcutId, payload.where === "core" ? "core" : "game");
+      if (!KNOWN.has(payload.action)) return;
+      // Core 3.2.0: a notice may take a Home shortcut for the moment it shows (the capture notice's "Home, then X to your phone").
+      if (takers.some((take) => take(payload.action, shortcutTable(), payload.where === "core" ? "core" : "game"))) return;
+      void runShortcut(payload.action as ShortcutId, payload.where === "core" ? "core" : "game");
     });
     void listen<{ phase: string; show?: boolean; pad?: string | null }>("core-home", ({ payload }) => { noteHandPad(payload.pad); homeEvent(payload); });
     void listen<{ event: StickEvent; front: string | null }>("core-home-stick", ({ payload }) => {

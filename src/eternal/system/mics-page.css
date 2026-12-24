@@ -1,0 +1,66 @@
+/* Core 3.2.0 (board M32Mics, signed off 24 Dec): Settings › Audio › Microphones. Board px at 1080p (1rem = 16px). Black page,
+   the stars behind, no filled boxes (hairlines and the focus ring mark the rows); the "In use" panel is one outlined group. */
+.core-mics { position: fixed; inset: 0; z-index: 70; background: #000; color: var(--core-ink, #f4f4f1); overflow: hidden; }
+.core-mics-sky { position: absolute; inset: 0; z-index: 0; }
+.core-mics > :not(.core-mics-sky) { position: relative; z-index: 1; }
+.core-mics-head { position: absolute; left: 6.5rem; right: 4.5rem; top: 7.5rem; }
+.core-mics-crumb { display: block; font-size: 1.1875rem; font-weight: 650; color: rgb(244 244 241 / .42); }
+.core-mics-head h1 { margin: .25rem 0 0; font-size: 3.375rem; font-weight: 700; line-height: 1.15; }
+.core-mics-pill { position: absolute; right: 0; top: 2.75rem; display: inline-flex; align-items: center; gap: .6rem; height: 2.3rem; padding: 0 1.1rem;
+  border-radius: 999px; box-shadow: inset 0 0 0 1.4px rgb(244 244 241 / .18); font-size: 1.125rem; font-weight: 650; }
+.core-mics-pill > i { width: .56rem; height: .56rem; border-radius: 50%; background: #4fd58b; }
+.core-mics-pill.is-muted { background: rgb(224 49 74 / .16); box-shadow: inset 0 0 0 1.4px rgb(224 49 74 / .7); color: #FF8A9C; }
+.core-mics-pill > svg { width: 1.3rem; height: 1.3rem; }
+.core-mics-intro { position: absolute; left: 6.5rem; top: 14.875rem; margin: 0; font-size: 1.3125rem; font-weight: 600; color: rgb(244 244 241 / .7); }
+.core-mics-body { position: absolute; left: 6.5rem; right: 4.5rem; top: 18.25rem; bottom: var(--core-page-bottom, 2.25rem); display: flex; gap: 3.5rem; }
+.core-mics-list { flex: 0 1 70.625rem; min-width: 0; overflow: hidden; }
+.core-mics-row { position: relative; display: flex; align-items: center; gap: 1.5rem; height: 6.875rem; padding: 0 1.625rem 0 1.25rem; margin-bottom: .75rem;
+  border-radius: 1.25rem; }
+.core-mics-row::after { content: ""; position: absolute; left: .375rem; right: .375rem; bottom: -.4rem; height: 1.4px; background: rgb(244 244 241 / .11); }
+.core-mics-row.is-focused::after { display: none; }
+.core-mics-row.is-focused { box-shadow: 0 0 0 .1875rem var(--accent, #E0314A); }
+.core-mics-row.is-focused::before { content: ""; position: absolute; left: 50%; bottom: -.75rem; width: 1.5rem; height: .1875rem; margin-left: -.75rem;
+  border-radius: .125rem; background: #f4f4f1; }
+.core-mics-row.is-moving { transform: scale(1.02); box-shadow: 0 0 0 .1875rem var(--accent, #E0314A), 0 1.25rem 3rem rgb(0 0 0 / .6);
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-pop, ease-out); }
+.core-mics-num { width: 2.75rem; text-align: center; font-size: 1.625rem; font-weight: 700; color: rgb(244 244 241 / .42); }
+.core-mics-row.is-live .core-mics-num { color: #f4f4f1; }
+.core-mics-icon { display: grid; place-items: center; flex: none; width: 3.75rem; height: 3.75rem; border-radius: 50%;
+  box-shadow: inset 0 0 0 1.6px rgb(244 244 241 / .2); color: rgb(244 244 241 / .7); }
+.core-mics-row.is-live .core-mics-icon { box-shadow: inset 0 0 0 1.6px rgb(63 208 224 / .7); color: #9be9f2; }
+.core-mics-icon > svg { width: 2rem; height: 2rem; }
+.core-mics-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.core-mics-text b { font-size: 1.6875rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-mics-text small { font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .42); }
+.core-mics-state { flex: none; font-size: 1.3125rem; font-weight: 650; color: rgb(244 244 241 / .7); }
+.core-mics-state.is-in-use { color: #9be9f2; }
+.core-mics-state.is-switched-off { color: #F5B84B; }
+.core-mics-state.is-muted { color: #FF8A9C; }
+.core-mics-bars { display: inline-flex; align-items: center; gap: .3125rem; height: 2.75rem; }
+.core-mics-bars > i { width: .3125rem; height: 100%; border-radius: .2rem; background: #3FD0E0; transform: scaleY(var(--core-fill, .1)); transition: transform 70ms linear; }
+.core-mics-bars.is-dim > i { background: rgb(244 244 241 / .28); }
+.core-mics-sub { margin: 2rem 0 0; font-size: 1.6875rem; font-weight: 700; }
+.core-mics-subline { margin: .4rem 0 .75rem; font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .42); }
+.core-mics-row.is-other { height: 6rem; }
+.core-mics-empty { display: flex; flex-direction: column; gap: .5rem; padding: 2rem 1.25rem; }
+.core-mics-empty strong { font-size: 1.6875rem; font-weight: 650; }
+.core-mics-empty span { font-size: 1.25rem; color: rgb(244 244 241 / .55); }
+/* The "In use" panel: one outlined group. */
+.core-mics-aside { flex: 0 0 34.875rem; align-self: flex-start; display: flex; flex-direction: column; padding: 2.125rem 2.5rem 1.5rem; border-radius: 1.75rem;
+  box-shadow: var(--core-frame-outline, inset 0 0 0 1.5px rgb(244 244 241 / .14)); }
+.core-mics-aside-top { font-size: 1.1875rem; font-weight: 700; color: #6EE7B7; }
+.core-mics-aside-name { margin-top: .5rem; font-size: 2.25rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-mics-aside-line { margin-top: .4rem; font-size: 1.3125rem; font-weight: 550; color: rgb(244 244 241 / .7); }
+.core-mics-aside .core-mics-bars { height: 8.125rem; gap: .375rem; margin-top: 1.75rem; }
+.core-mics-aside .core-mics-bars > i { width: .375rem; }
+.core-mics-loud { display: flex; justify-content: space-between; margin-top: 1.5rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .42); }
+.core-mics-loud b { color: #6EE7B7; font-weight: 650; }
+.core-mics-actions { margin-top: 1rem; display: flex; flex-direction: column; }
+.core-mics-actions > span { display: grid; grid-template-columns: 2.25rem 1fr; column-gap: 1.25rem; padding: 1rem 0; border-top: 1.4px solid rgb(244 244 241 / .11); }
+.core-mics-actions svg { grid-row: span 2; width: 1.875rem; height: 1.875rem; color: rgb(244 244 241 / .7); align-self: center; }
+.core-mics-actions b { font-size: 1.4375rem; font-weight: 650; }
+.core-mics-actions small { font-size: 1.0625rem; font-weight: 550; color: rgb(244 244 241 / .42); }
+.core-mics-hints { position: absolute; right: 4.5rem; bottom: 1.75rem; display: flex; gap: 1.75rem; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .56); }
+.core-mics-hints > span { display: inline-flex; align-items: center; gap: .5rem; }
+.core-mics.is-still .core-mics-bars > i, .core-mics.is-still .core-mics-row.is-moving { transition: none; }
+@media (prefers-reduced-motion: reduce) { .core-mics-bars > i, .core-mics-row.is-moving { transition: none; } }

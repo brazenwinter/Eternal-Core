@@ -328,6 +328,10 @@ struct State {
     art_logged: String,
     /// 3.1.0 (U4): the song whose radio Core logged last.
     radio_logged: String,
+    /// 3.2.0 (M1): the way the page's last Next or Previous went ("queue", "navigation" …), as its reads say, and the
+    /// last step line written to the log (once each).
+    step_way: String,
+    step_logged: String,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -600,7 +604,8 @@ fn take_state(app: &AppHandle, mut state: std::sync::MutexGuard<'static, State>,
     if heard && how == BY_READ && id != state.press.as_ref().and_then(|press| press.from.clone()) { followed(&mut state); }
     let resolved = state.press.as_ref().filter(|press| !press.by_start).and_then(|press| {
         if heard && id.is_some() && id != press.from {
-            Some(Ok(press_line(press.at.elapsed().as_millis(), press.what, id.as_deref().unwrap_or_default(), how)))
+            let way = if press.what == "Up next" { String::new() } else { step_way_name(&state.step_way) };
+            Some(Ok(press_line(press.at.elapsed().as_millis(), press.what, id.as_deref().unwrap_or_default(), &joined(&[way.as_str(), how]))))
         } else if press.at.elapsed() > Duration::from_secs(60) {
             Some(Err(format!("[core:music] press to sound: no new song 60 s after the press ({})", press.what)))
         } else { None }
@@ -722,6 +727,55 @@ fn radio_heard(state: &mut State, radio: &Value) {
     state.radio_logged = seed;
 }
 
+/// 3.2.0 (M1): the page's way for a Next or Previous in the press line's words. Pure.
+pub(crate) fn step_way_name(way: &str) -> String {
+    match way { "queue" => "by queue", "navigation" => "by navigation", "api" => "by the player's own button", "list" => "from Core's list", _ => "" }.to_owned()
+}
+
+/// 3.2.0 (M1): the line for how the page's last Next or Previous ended, once per step (None: not ended, or already
+/// written). Pure.
+pub(crate) fn step_line(step: &Value, logged: &str) -> Option<(String, String)> {
+    let result = step["result"].as_str()?;
+    let key = format!("{}:{}:{}", step["at"].as_f64().unwrap_or(0.), step["what"].as_str().unwrap_or_default(), result);
+    if key == logged { return None; }
+    let id = |value: &Value| value.as_str().filter(|id| good_video(id)).unwrap_or("none").to_owned();
+    let what = step["what"].as_str().filter(|what| matches!(*what, "next" | "previous")).unwrap_or("next");
+    let line = match result {
+        "stuck" => format!("[core:music] {what}: didn't move ({} → {} asked, way {}); Up next put back", id(&step["from"]), id(&step["to"]), step_way_name(step["way"].as_str().unwrap_or_default())),
+        "restarted" => format!("[core:music] {what}: started the song again"),
+        _ => format!("[core:music] {what}: {}, {} → {}", step_way_name(step["way"].as_str().unwrap_or_default()), id(&step["from"]), id(&step["to"])),
+    };
+    Some((line, key))
+}
+
+/// 3.2.0 (M1): a Next or Previous that hasn't sounded in 3 s: Core reads the page with its last 30 lines (written to the
+/// log once), and asks for Up next afresh so the screens stop showing the song the press was going to.
+fn press_follow_up(app: &AppHandle, pressed: Instant) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let what = {
+            let mut state = lock();
+            let Some(press) = state.press.as_ref().filter(|press| press.at == pressed && !press.by_start) else { return };
+            let what = press.what;
+            state.qsig.clear();
+            what
+        };
+        let read = read_page(&app, true).await;
+        let Some(read) = read else {
+            crate::log::warn(&format!("[core:music] {}: no new song 3 s after the press, and the page didn't answer a read", what.to_lowercase()));
+            return;
+        };
+        crate::log::warn(&format!("[core:music] {}: no new song 3 s after the press (page: {}, playing {}, way {}); the page's lines follow",
+            what.to_lowercase(), player_state(read["code"].as_i64().unwrap_or(-2)), clip(&read["id"], 11),
+            step_way_name(read["step"]["way"].as_str().unwrap_or_default())));
+        for line in read["ring"].as_array().into_iter().flatten().filter_map(Value::as_str).rev().take(12).collect::<Vec<_>>().into_iter().rev() {
+            crate::log::info(&format!("[core:music] page (read): {}", line.chars().filter(|c| !c.is_control()).take(220).collect::<String>()));
+        }
+        apply_read(&app, &read);
+    });
+}
+
 /// One read of the page (None: no page, or it didn't answer in 3 s). `ring`: with the page's last 30 lines.
 async fn read_page(app: &AppHandle, ring: bool) -> Option<Value> {
     let window = app.get_webview_window(crate::eternal::ytm_page::LABEL)?;
@@ -761,6 +815,11 @@ fn apply_read(app: &AppHandle, read: &Value) {
     let queue = read.get("queue").cloned();
     let mut state = lock();
     radio_heard(&mut state, &read["radio"]);
+    if let Some(way) = read["step"]["way"].as_str() { state.step_way = way.chars().take(16).collect(); }
+    if let Some((line, key)) = step_line(&read["step"], &state.step_logged) {
+        if read["step"]["result"].as_str() == Some("stuck") { crate::log::warn(&line); } else { crate::log::info(&line); }
+        state.step_logged = key;
+    }
     // A song that really didn't start was stopped in the page: Core keeps showing it, paused, with its notice, until the
     // notice runs out (a read would otherwise blank the player under the line saying why).
     if read["now"].is_null() && state.notice.as_ref().is_some_and(|(_, until)| *until > Instant::now()) && !state.now.is_null() { return; }
@@ -997,7 +1056,10 @@ pub(crate) async fn change(app: &AppHandle, change: Option<Value>) -> Option<Res
             let target = if action == "next" && state.now["repeat"].as_str() != Some("one") {
                 state.queue["next"][0]["uri"].as_str().and_then(video_in)
             } else { None };
-            state.press = Some(Press::new(from, target, if action == "next" { "Next" } else { "Previous" }, false));
+            let press = Press::new(from, target, if action == "next" { "Next" } else { "Previous" }, false);
+            press_follow_up(app, press.at);
+            state.press = Some(press);
+            state.step_way.clear();
         }
         if !run(app, "control", json!({ "action": action })) { return Some(Err("youtube-music-content")); }
     }
@@ -1105,6 +1167,40 @@ pub(crate) async fn check_next(app: &AppHandle) -> Result<u128, String> {
     let played = tokio::time::timeout(Duration::from_secs(12), signal.wait_for(|signal| signal.playing.is_some() && signal.playing != from)).await
         .is_ok_and(|answer| answer.is_ok());
     if played { Ok(began.elapsed().as_millis()) } else { Err("no other song played within 12 s".into()) }
+}
+
+/// 3.2.0: YouTube Music's own player is the one playing (the self-check's live Next runs only then).
+pub(crate) fn page_plays() -> bool { !backup_in_use() && lock().playing }
+
+/// 3.2.0 (M1, the self-check skipped Next on every tour): Next while music plays, silently and behind the screens:
+/// from the song playing to the next one, then Previous back to it and the same moment in it. Ok: ms to the next song,
+/// and whether it got back.
+pub(crate) async fn check_next_live(app: &AppHandle) -> Result<(u128, bool), String> {
+    let (from, elapsed, upcoming) = {
+        let state = lock();
+        (state.now["videoId"].as_str().filter(|id| good_video(id)).map(str::to_owned), state.now["elapsed"].as_f64().unwrap_or(0.),
+            state.queue["next"].as_array().is_some_and(|next| !next.is_empty()))
+    };
+    let Some(from) = from else { return Err("nothing plays on YouTube Music's own player".into()) };
+    if !upcoming { return Err("Up next is empty, so there's nothing to move to".into()) }
+    lock().checking = true;
+    run(app, "control", json!({ "action": "silent", "value": true }));
+    let result = check_next(app).await;
+    let mut back = false;
+    if result.is_ok() {
+        let mut signal = SIGNAL.subscribe();
+        run(app, "control", json!({ "action": "previous" }));
+        back = tokio::time::timeout(Duration::from_secs(12), signal.wait_for(|signal| signal.playing.as_deref() == Some(from.as_str()))).await
+            .is_ok_and(|answer| answer.is_ok());
+        if back { run(app, "control", json!({ "action": "seek", "value": elapsed })); }
+    }
+    run(app, "control", json!({ "action": "silent", "value": false }));
+    lock().checking = false;
+    run(app, "publish", json!({}));
+    confirm_soon(app);
+    crate::log::info(&format!("[core:music] self-check: Next while music plays: {}; back to {from}: {}",
+        match &result { Ok(ms) => format!("next song after {ms} ms"), Err(reason) => reason.clone() }, if back { "yes" } else { "no" }));
+    result.map(|ms| (ms, back))
 }
 
 /// Lets the song playing run into the next from 4 s before its end; the gap between them (ms).
@@ -1333,6 +1429,20 @@ mod tests {
         let away = json!({ "videoId": "aaaaaaaaaaa", "playing": false, "elsewhere": true, "notice": "elsewhere" });
         let back = optimistic_now(&away, &queue, &json!({ "action": "toggle" }));
         assert_eq!((back["playing"].as_bool(), back["elsewhere"].as_bool(), back["notice"].is_null()), (Some(true), Some(false), true));
+    }
+
+    #[test]
+    fn next_and_previous_say_which_way_they_went_once() {
+        assert_eq!(step_way_name("queue"), "by queue");
+        assert_eq!(step_way_name("navigation"), "by navigation");
+        assert_eq!(step_way_name("odd"), "");
+        let step = json!({ "what": "next", "way": "navigation", "from": "aaaaaaaaaaa", "to": "bbbbbbbbbbb", "at": 5., "result": "stuck" });
+        let (line, key) = step_line(&step, "").unwrap();
+        assert!(line.contains("next: didn't move") && line.contains("by navigation"), "{line}");
+        assert!(step_line(&step, &key).is_none());
+        assert!(step_line(&json!({ "what": "next", "at": 5. }), "").is_none());
+        let moved = json!({ "what": "previous", "way": "queue", "from": "aaaaaaaaaaa", "to": "bbbbbbbbbbb", "at": 6., "result": "moved" });
+        assert_eq!(step_line(&moved, &key).unwrap().0, "[core:music] previous: by queue, aaaaaaaaaaa → bbbbbbbbbbb");
     }
 
     #[test]

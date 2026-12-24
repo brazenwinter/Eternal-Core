@@ -365,6 +365,24 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
       note: best && best.amount != null && (steamAmount == null || best.amount < steamAmount) ? t("Best price, {price} at {shop}", { price: best.price, shop: best.shop }) : null,
     };
   });
+  // Core 3.2.0 (3.1.0 tour T2): one line the first time Featured draws with its deal, so the log shows how the page used the
+  // room the footer left (the carousel now takes a height from the screen, not a fixed one).
+  const featuredLogged = useRef(false);
+  useEffect(() => {
+    if (featuredLogged.current || mode.id !== "featured" || !hasDeal || !shelves.length) return;
+    const page = body.current;
+    const frame = requestAnimationFrame(() => {
+      if (!page || featuredLogged.current) return;
+      const deal = page.querySelector<HTMLElement>(".core-deal-stage");
+      const tile = page.querySelector<HTMLElement>(".core-store-rail > .core-store-cap");
+      if (!deal) return;
+      featuredLogged.current = true;
+      const bottom = page.getBoundingClientRect().bottom;
+      const whole = [...page.querySelectorAll<HTMLElement>(".core-store-shelf")].filter((shelf) => shelf.getBoundingClientRect().bottom <= bottom).length;
+      api.log("info", `[core:store] featured: deal ${Math.round(deal.offsetHeight)}px, tiles ${tile ? Math.round(tile.offsetHeight) : 0}px, shelves fully shown ${whole}`);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mode.id, hasDeal, shelves.length]);
   return (
     <main className={`core-store${panel ? " has-panel" : ""}${mode.id === "featured" ? " is-featured" : ""}`} aria-label={t("Steam Store")}>
       <StorePills items={modes.map((entry) => ({ id: entry.id, label: entry.label }))} value={mode.id} onSelect={(id) => toMode(id as ModeId)} />

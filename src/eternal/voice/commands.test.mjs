@@ -117,3 +117,44 @@ test("mute me, a screenshot, search, Settings pages", () => {
 test("every kind has a log label, and the labels hold no words", () => {
   for (const label of Object.values(COMMAND_LABELS)) assert.match(label, /^[a-z ()]+$/);
 });
+
+// ——— Core 3.2.0 (M32Natural): three close matches when unsure of a name ———
+import { closeMatches, editDistance, fuzzyScore } from "./commands.ts";
+
+const near = [
+  { id: "a", name: "Ember Reach", installed: true, lastPlayed: 500, playtime: 2400 },
+  { id: "b", name: "Emberfall", installed: true, lastPlayed: 0, playtime: 0 },
+  { id: "c", name: "Amber Reef", installed: false, playtime: 30 },
+  { id: "d", name: "Quiet Orbit", installed: true, playtime: 9000 },
+];
+
+test("a misheard name offers close matches, never just the nearest", () => {
+  assert.equal(editDistance("amber", "ember"), 1);
+  assert.ok(fuzzyScore("amber reach", "Ember Reach") >= 85);
+  assert.ok(fuzzyScore("amber reach", "Amber Reef") >= 55);
+  assert.equal(fuzzyScore("persona three", "Persona 5 Royal"), 0, "a different number is never close");
+  const choice = matchCommand("open amber reach", { games: near });
+  assert.equal(choice?.kind, "chooseGame");
+  const ids = choice.options.map((entry) => entry.id);
+  assert.ok(ids.includes("a") && ids.includes("c"));
+  assert.ok(!ids.includes("d"));
+  // The one he plays most first.
+  assert.equal(ids[0], "a");
+  assert.ok(choice.options.length <= 3);
+});
+
+test("a sure name still opens at once", () => {
+  assert.deepEqual(matchCommand("open ember reach", { games: near }), { kind: "openGame", id: "a", name: "Ember Reach", app: false });
+  assert.equal(closeMatches("hades", games).sure?.id, "steam:1145360");
+  assert.equal(closeMatches("hades two", games).sure?.id, "steam:1145350");
+  assert.equal(closeMatches("zelda", games).sure, null);
+  assert.deepEqual(closeMatches("zelda", games).options, []);
+  assert.equal(COMMAND_LABELS.chooseGame, "three close matches");
+});
+
+test("two titles that both fit are a choice", () => {
+  const twins = [{ id: "p3r", name: "Persona 3 Reload", playtime: 10 }, { id: "p3p", name: "Persona 3 Portable", playtime: 900 }];
+  const choice = matchCommand("play persona three", { games: twins });
+  assert.equal(choice?.kind, "chooseGame");
+  assert.deepEqual(choice.options.map((entry) => entry.id), ["p3p", "p3r"]);
+});

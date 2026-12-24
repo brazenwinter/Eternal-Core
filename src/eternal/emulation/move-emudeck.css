@@ -1,0 +1,39 @@
+/* Core 3.2.0 (tour E5, board Tour31Cores, "Move from EmuDeck to Core"), at 1920 x 1080 with 1rem = 16 px. The save screens'
+   black page and frame (saves.css): two groups marked by a thin outline (no filled boxes), green ticks for what's copied,
+   a switch per console, Start moving and Not now at the foot. Transform and opacity only. */
+.core-mv-intro { margin: .75rem 0 0; font-size: 1.375rem; font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-mv-body { display: grid; grid-template-columns: 51.25rem 53.5rem; gap: 2.25rem; margin-top: 2.25rem; min-height: 0; }
+.core-mv-group { position: relative; min-height: 0; padding: 1.375rem 1.875rem 1.5rem; border-radius: 1.375rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .12);
+  animation: core-mv-in var(--core-dur-3, 400ms) var(--core-ease-out, ease-out) both; }
+.core-mv-consoles { animation-delay: 60ms; }
+@keyframes core-mv-in { from { opacity: 0; translate: 0 calc(1rem * var(--core-travel, 1)); } }
+.core-mv-group h2 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 1.125rem; font-size: 1.375rem; font-weight: 700; }
+.core-mv-group h2 > span { font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .5); }
+.core-mv-copied ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.125rem; }
+.core-mv-copied li, .core-mv-safe { display: flex; align-items: flex-start; gap: 1.25rem; }
+.core-mv-copied b, .core-mv-safe b { display: block; font-size: 1.4375rem; font-weight: 650; }
+.core-mv-copied small, .core-mv-safe small { display: block; margin-top: .25rem; font-size: 1.0625rem; font-weight: 550; color: rgb(244 244 241 / .5); }
+.core-mv-tick { flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin-top: .25rem; border-radius: 50%; background: rgb(79 213 139 / .16); color: #4fd58b; }
+.core-mv-tick svg { width: 1.375rem; height: 1.375rem; }
+.core-mv-safe { margin-top: 1.5rem; padding-top: 1.125rem; border-top: 1.2px solid rgb(244 244 241 / .1); }
+.core-mv-shield { flex: none; color: #4fd58b; }
+.core-mv-shield svg { width: 1.875rem; height: 1.875rem; }
+.core-mv-rows { display: grid; gap: .25rem; max-height: 30rem; overflow: hidden; }
+.core-mv-row { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; align-items: center; gap: 1.125rem; min-height: 4.25rem; padding: 0 .875rem;
+  box-sizing: border-box; cursor: pointer; }
+.core-mv-row.is-focused { transform: translateX(2px); }
+.core-mv-row.is-off { opacity: .55; }
+.core-mv-icon { display: grid; place-items: center; color: rgb(244 244 241 / .6); }
+.core-mv-icon svg { width: 1.75rem; height: 1.75rem; }
+.core-mv-text { min-width: 0; }
+.core-mv-text b { display: block; font-size: 1.3125rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-mv-text small { display: block; margin-top: .125rem; font-size: 1rem; font-weight: 550; color: rgb(244 244 241 / .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-mv-row.is-done small { color: #4fd58b; }
+.core-mv-row.is-failed small { color: #F5B84B; }
+.core-mv-foot { display: flex; align-items: center; gap: 1.25rem; margin-top: 2.25rem; }
+.core-mv-button { all: unset; display: inline-grid; place-items: center; height: 4.5rem; min-width: 13.75rem; padding: 0 2rem; box-sizing: border-box; border-radius: 1.125rem;
+  background: #23282E; font-size: 1.5625rem; font-weight: 650; color: #f4f4f1; cursor: pointer; }
+.core-mv-button.is-primary { min-width: 18.75rem; background: #f4f4f1; color: #0b0b0c; }
+.core-mv-button:disabled { opacity: .45; }
+.core-mv-foot-line { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .5); }
+@media (prefers-reduced-motion: reduce) { .core-mv-group { animation-name: core-fade-in; } }

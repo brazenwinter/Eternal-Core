@@ -171,7 +171,7 @@ export function CinemaLoadingScreen({ title, artwork, kind, phase, sample, jobId
   if (stream && coreLook) {
     return <CoreStarting title={title} image={image} artReady={artReady} logo={logo && logo !== failedLogo ? logo : null}
       logoReady={!!logo && (logoReady || artCache.has(logo))} onLogo={() => { if (logo) artCache.add(logo); setLogoReady(true); }}
-      onLogoFailed={() => setFailedLogo(logo ?? "")} reading={reading} leaving={leaving} continued={continued} />;
+      onLogoFailed={() => setFailedLogo(logo ?? "")} reading={reading} leaving={leaving} continued={continued} phase={phase} />;
   }
 
   return <div ref={root} className={`cinema-player-status is-opening is-${kind}${continued ? " is-continued" : ""}${leaving ? " is-leaving" : ""}`}

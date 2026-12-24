@@ -377,9 +377,13 @@ async fn epic_library(http: &Client, token: &str) -> Result<(Vec<Game>, bool), S
         let Some(data) = value.get(&item) else { return Ok(None) };
         if data.get("mainGameItem").is_some_and(|item| !item.is_null()) { return Ok(None); }
         let Some(title) = data.get("title").and_then(Value::as_str) else { return Ok(None) };
-        let cover = data.get("keyImages").and_then(Value::as_array).and_then(|images| images.iter()
-            .find(|image| matches!(image.get("type").and_then(Value::as_str), Some("DieselGameBoxTall" | "OfferImageTall")))
-            .and_then(|image| image.get("url")).and_then(Value::as_str));
+        // Core 3.2.0 (L2): only games, and more of Epic's pictures before a game goes without (eternal/epic_steps.rs).
+        if let Err(categories) = crate::eternal::epic_steps::epic_item_is_game(data) {
+            crate::eternal::epic_steps::log_left_out(title, &categories);
+            return Ok(None);
+        }
+        let cover = crate::eternal::epic_steps::epic_cover(data);
+        if cover.is_none() { crate::eternal::epic_steps::log_no_art(title); }
         Ok::<_, String>(entry("epic", app, title, cover))
     })).buffered(12).fold((Vec::new(), true), |(mut games, complete), result| async move {
         match result {

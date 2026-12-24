@@ -6,11 +6,12 @@
 // from Core: the Rust side answers the actions in Command (sleep, launch, mute, volume, show_desktop,
 // restore_core) (src-tauri/src/eternal/home_assistant.rs).
 // Core 2.2.0: holding Y asks Jarvis at home through the same address and token (src/eternal/jarvis/home.ts).
+// Core 3.2.0 (board M32Anywhere): home may ask for more (open and resume games, play/pause/skip, volume, search), each
+// behind its switch in Settings › Home Assistant › What home may ask; the asks are answered in ../anywhere/anywhere.ts.
 import { create } from "zustand";
 import { api, isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
-import { notify } from "../../notifications";
-import { gamesRunning, launchFromDetails, openGameDetails, isGame, useStore } from "../../store";
+import { gamesRunning, useStore } from "../../store";
 import { useMusic } from "../../music";
 import { useServiceLinks } from "../../serviceLinks";
 import { youtubeMusicPlayer } from "../../youtubeMusic";
@@ -18,6 +19,7 @@ import { core, useCoreSecrets } from "../coreApi";
 import { useCoreHold } from "../shell/hold";
 import { eternalSettings, useEternal } from "../settings";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { notify } from "../../notifications"; // Eternal fork: mic_mute / show_desktop asks report failures like the fork's old answer() did
 
 type Entity = "sensor.core_playing" | "sensor.core_music" | "binary_sensor.core_streaming" | "binary_sensor.core_awake" | "sensor.core_controller" | "binary_sensor.core_video";
 type Sent = { state: string; attributes: Record<string, string | number | boolean | null>; at: number };
@@ -67,8 +69,24 @@ async function publish(entity: Entity, state: string, attributes: Sent["attribut
   }
 }
 
-async function fire(kind: string, data: Record<string, string> = {}) {
+/** Core 3.2.0: Core's own events (a game or a film starting or ending), for whatever follows them in Core too (the lights,
+ *  lights/lights.ts). Called before Home Assistant is told; a listener never stops the event. */
+const coreEventListeners = new Set<(kind: string, data: Record<string, string>) => void>();
+export function onCoreEvent(listener: (kind: string, data: Record<string, string>) => void): () => void {
+  coreEventListeners.add(listener);
+  return () => { coreEventListeners.delete(listener); };
+}
+
+function tellCore(kind: string, data: Record<string, string>) {
+  for (const listener of coreEventListeners) { try { listener(kind, data); } catch (error) { console.warn("[core] core event listener", error); } }
+}
+
+/** `homeHears` false: only Core's own listeners hear it (3.2.0 join: What home may ask's Movie mode switch keeps a film from
+ *  home, but the lights' own switch still decides whether the room follows the film). */
+async function fire(kind: string, data: Record<string, string> = {}, homeHears = true) {
   if (!haConfigured()) return;
+  tellCore(kind, data);
+  if (!homeHears) return;
   await core("ha_fire", { address: eternalSettings().haUrl, kind, data }).catch(quiet("ha", "Home Assistant didn't get Core's event"));
 }
 
@@ -98,7 +116,8 @@ let video = false;
 function shareVideo() {
   const state = useStore.getState();
   const now = useCoreHold.getState().video || (state.youtubeSiteOpen && !state.youtubeSiteBackground);
-  if (now !== video) { video = now; void fire(now ? "video_started" : "video_ended"); }
+  // 3.2.0: movie mode is one of What home may ask's switches, so the events follow it as the entity does.
+  if (now !== video) { video = now; void fire(now ? "video_started" : "video_ended", {}, eternalSettings().haAllow.movie !== false); }
   void publish("binary_sensor.core_video", now ? "on" : "off");
 }
 
@@ -127,56 +146,57 @@ async function shareControllers() {
 }
 
 // ——— What Home Assistant may ask ———
+// Core 3.2.0: the asks are answered in ../anywhere/anywhere.ts (its switches, its notice, its reply to home).
+// Eternal fork: two asks that 3.2.0's anywhere layer doesn't cover stay here: `mic_mute` (Core's microphone, a toggle
+// through mic_state/mic_mute) and `show_desktop`/`restore_core`. 3.2.0 gave `mute` to the PC's output, so the fork's old
+// mic mute moved to its own action name rather than being dropped.
+type Command = import("../anywhere/anywhereRules").HomeCommand & { action: string };
 
-type Command = { action: "sleep" | "launch" | "mute" | "volume" | "show_desktop" | "restore_core"; game?: string | null; level?: number | null };
-
-const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Eternal fork: home may also toggle Core's microphone and step Core aside. Answered here, not in anywhere.ts. */
+async function answerFork(command: Command): Promise<boolean> {
+  const prefs = eternalSettings();
+  const kind = command.action;
+  if (kind !== "mic_mute" && kind !== "show_desktop" && kind !== "restore_core") return false;
+  // 3.2.0: an ask that carries an id gets an answer back, as the anywhere asks do; without one it stays silent.
+  const say = (result: string, text: string) => {
+    const address = eternalSettings().haUrl.trim();
+    if (!address || !command.id) return Promise.resolve();
+    const data: Record<string, string> = { kind, result, text: text.slice(0, 280), id: command.id };
+    return core("ha_fire", { address, kind: "reply", data }).catch(() => undefined);
+  };
+  if (kind === "mic_mute") {
+    if (!prefs.haAllow.micMute) return say("off", "That one's switched off in Core's settings, sir.").then(() => true);
+    const mic = await core<{ muted: boolean | null }>("mic_state").catch(() => null);
+    if (mic?.muted == null) {
+      void notify(t("Home Assistant asked to mute the microphone, but Core couldn't reach it."), "warn", "system");
+      return say("failed", "Core couldn't reach the microphone, sir.").then(() => true);
+    }
+    await core("mic_mute", { muted: !mic.muted }).catch((error) => notify(errorText(error), "warn", "system"));
+    return say(mic.muted ? "unmuted" : "muted", mic.muted ? "Microphone back on, sir." : "Microphone muted, sir.").then(() => true);
+  }
+  if (!prefs.haAllow.desktop) return say("off", "That one's switched off in Core's settings, sir.").then(() => true);
+  if (kind === "show_desktop") {
+    await core("desktop_show").catch((error) => notify(errorText(error), "warn", "system"));
+    return say("shown", "Showing the desktop, sir.").then(() => true);
+  }
+  await core("desktop_restore").catch((error) => notify(errorText(error), "warn", "system"));
+  return say("restored", "Core is back in front, sir.").then(() => true);
+}
 
 async function answer(command: Command) {
-  const prefs = eternalSettings();
-  const state = useStore.getState();
-  if (command.action === "sleep") {
-    if (!prefs.haAllow.sleep) return;
-    if (gamesRunning(state).length) return void notify(t("The house went to sleep. I stayed up: a game is running."), "info", "system");
-    await haGoingToSleep();
-    const { sleepPc } = await import("../controlCenter/power");
-    return void sleepPc().catch(quiet("ha", "the PC didn't go to sleep when Home Assistant asked"));
-  }
-  if (command.action === "launch" && command.game) {
-    if (!prefs.haAllow.launch) return;
-    const wanted = fold(command.game);
-    const games = state.games.filter(isGame);
-    const game = games.find((entry) => fold(entry.name) === wanted) ?? games.find((entry) => fold(entry.name).startsWith(wanted))
-      ?? games.find((entry) => fold(entry.name).includes(wanted));
-    if (!game) return void notify(t("Home Assistant asked for {game}, which isn't in your library.", { game: command.game }), "warn", "system");
-    if (gamesRunning(state).length) return void notify(t("Home Assistant asked for {game}. Close the game that's running first.", { game: game.name }), "info", "system");
-    openGameDetails(game);
-    await launchFromDetails(game);
-    return;
-  }
-  if (command.action === "mute") {
-    if (!prefs.haAllow.micMute) return;
-    const mic = await core<{ muted: boolean | null }>("mic_state").catch(() => null);
-    if (mic?.muted == null) return void notify(t("Home Assistant asked to mute the microphone, but Core couldn't reach it."), "warn", "system");
-    await core("mic_mute", { muted: !mic.muted }).catch((error) => notify(errorText(error), "warn", "system"));
-    return;
-  }
-  if (command.action === "volume" && typeof command.level === "number") {
-    if (!prefs.haAllow.volume) return;
-    const level = Math.max(0, Math.min(100, Math.round(command.level)));
-    // The PC's own output volume (the same call the Audio widget's volume slider makes).
-    await api.setVolume(level).catch((error) => notify(errorText(error), "warn", "system"));
-    return;
-  }
-  if (command.action === "show_desktop") {
-    if (!prefs.haAllow.desktop) return;
-    await core("desktop_show").catch((error) => notify(errorText(error), "warn", "system"));
-    return;
-  }
-  if (command.action === "restore_core") {
-    if (!prefs.haAllow.desktop) return;
-    await core("desktop_restore").catch((error) => notify(errorText(error), "warn", "system"));
-  }
+  if (await answerFork(command)) return;
+  const { answerHome } = await import("../anywhere/anywhere");
+  await answerHome(command);
+}
+
+/** Any of the asks on (the listener runs only then). 3.2.0's page decides the six; the fork's two are checked here too. */
+function anyAskOn(allow: Record<string, boolean | undefined>) {
+  if (allow.micMute || allow.desktop) return true;
+  return anyUpstreamAskOn(allow);
+}
+
+function anyUpstreamAskOn(allow: Record<string, boolean | undefined>) {
+  return ["sleep", "launch", "media", "volume", "search"].some((key) => allow[key] !== false);
 }
 
 // ——— Running the bridge ———
@@ -224,7 +244,7 @@ async function start() {
     if (now - tick > 3 * 60_000) { delete last["binary_sensor.core_awake"]; void publish("binary_sensor.core_awake", "on"); void fire("awake"); }
     tick = now;
   }, 60_000));
-  if (prefs.haAllow.sleep || prefs.haAllow.launch || prefs.haAllow.micMute || prefs.haAllow.volume || prefs.haAllow.desktop) {
+  if (anyAskOn(prefs.haAllow)) {
     const { listen } = await import("@tauri-apps/api/event");
     const off = await listen<Command>("core-ha-command", ({ payload }) => void answer(payload));
     if (runningFor !== key) { off(); return; }

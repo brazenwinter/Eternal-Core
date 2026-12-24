@@ -10,7 +10,8 @@ test("the player is a floating card: inset from both sides, 72 px up, black glas
   const css = read("./bar.css");
   assert.match(css, /--cm-bar-bottom: 4\.5rem; --cm-bar-height: 6\.25rem/);
   const card = css.slice(css.indexOf(".cm-playerbar.is-card {"), css.indexOf("}", css.indexOf(".cm-playerbar.is-card {")));
-  assert.match(card, /left: 0; right: calc\(var\(--pad-x, 6\.5rem\) - var\(--gutter, 4\.5rem\)\)/);
+  // 3.2.0 (M2): pinned to the screen, 104 px in from each side, 72 px up (it was placed inside the page).
+  assert.match(card, /position: fixed; left: var\(--pad-x, 6\.5rem\); right: var\(--pad-x, 6\.5rem\)/);
   assert.match(card, /border-radius: 1\.5rem/);
   assert.match(card, /background: rgb\(0 0 0 \/ \.72\)/);
   assert.match(card, /inset 0 0 0 1\.5px/);

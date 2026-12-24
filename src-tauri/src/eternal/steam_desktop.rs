@@ -2,21 +2,28 @@
 //! Controller with its Desktop layout, and that layout binds face buttons to Steam's own actions (X shows Steam's keyboard), not
 //! keys, so Core has nothing to filter (steam_echo.rs drops keys and clicks only).
 //!
-//! What Core does:
-//! - **Spots it** (`status`, read only): his saved Desktop layouts in `steamapps\common\Steam Controller Configs\<account>\config\`
-//!   (a folder whose name has "desktop" in it), else Steam's own default Desktop templates in `controller_base\templates`
-//!   (a file name with "desktop" in it), parsed with Core Control's KeyValues reader (control/layouts.rs). A face button whose
-//!   binding is a `controller_action` (Steam's own action) is named, and Settings › Controllers says how to unbind it in Steam.
-//! - **A quiet Desktop layout while Gaming Mode is on** (his choice): in his own saved Desktop layout file only, the face buttons
-//!   bound to Steam actions are taken out (an input Steam leaves out is unbound), so the trackpads, the mouse and everything else
-//!   stay as he set them. Done the way home_keys.rs treats localconfig.vdf: only while Steam is closed (Steam rewrites its files
-//!   as it closes and reads them as it starts), his file copied to `<file>.core-backup` first and that copy kept, a temp file and a
-//!   rename. When Gaming Mode is off or Core is removed, his file comes back from the copy, but only while the file is still
-//!   exactly what Core wrote: a change he (or Steam) made since stays his. What Core owes back is kept in
-//!   `%LOCALAPPDATA%\Core\Shortcuts\steam-desktop.json` (settings_guard's rules).
-//! - **What it leaves alone**: Steam's own templates (shared by every account and replaced by Steam's updates) are never written.
-//!   With no saved Desktop layout of his own, Core only says how to unbind X and Y in Steam. Steam's window is never brought up:
-//!   Steam is closed and started again only by his press ("Restart Steam quietly"), in the background, as for Home's switches.
+//! Core 3.2.0 (3.1.0 tour, P3: "X on the Steam Controller opens Steam's keyboard", back again). The log proved 3.1.0's quiet
+//! layout never went in: Core looked only for a Desktop layout he saved himself (he has none: Steam uses its built-in default)
+//! and for files named "desktop" in `controller_base\templates`, and it wrote only while Steam was closed, which never happens on
+//! his PC. Now:
+//! - **Spots it** (`status`, read only), in this order, and logs every place it looked (folder and file name, never the
+//!   account's number) with what X, Y, A and B do there:
+//!   1. his saved Desktop layouts in `steamapps\common\Steam Controller Configs\<account>\config\` (a folder whose name has
+//!      "desktop" in it, or one his `configset_controller_*.vdf` names as the Desktop entry);
+//!   2. else Steam's own default Desktop layouts, one per controller type: `controller_base\desktop*.vdf` (desktop.vdf,
+//!      desktop_neptune.vdf and the like), `controller_base\templates\*desktop*.vdf`, and any template a configset file
+//!      names for its Desktop entry.
+//!   Parsed with Core Control's KeyValues reader (control/layouts.rs). A face button whose binding is a `controller_action`
+//!   (Steam's own action) is named.
+//! - **Core's own quiet layout while Gaming Mode is on**: the layout in use (his, else Steam's default for each controller
+//!   type) with the face buttons bound to Steam actions taken out (an input Steam leaves out is unbound), so the trackpads, the
+//!   mouse and everything else stay as they are. The file is copied to `<file>.core-backup` first and that copy kept, then a
+//!   temp file and a rename. When Steam's own update replaces a default, the new one becomes the backup and is quieted again.
+//!   When Gaming Mode is off or Core is removed, the file comes back from the copy, but only while it is still exactly what
+//!   Core wrote. What Core owes back is kept in `%LOCALAPPDATA%\Core\Shortcuts\steam-desktop.json` (settings_guard's rules).
+//! - **When**: only while Steam is closed (Steam rewrites its files as it closes and reads them as it starts). steam_quiet.rs
+//!   picks the moment: Core's start before Steam is up, or a quiet restart with nothing running (never while a game runs),
+//!   after his yes once.
 //!
 //! Every step is logged with `[core:steam-desktop]`; the account folder's number is never logged.
 
@@ -220,16 +227,99 @@ fn his_desktop_files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Steam's own default Desktop templates (read only, never written).
-fn steam_desktop_templates(root: &Path) -> Vec<PathBuf> {
-    let Ok(files) = std::fs::read_dir(root.join("controller_base").join("templates")) else { return Vec::new() };
-    let mut out: Vec<PathBuf> = files.flatten().map(|f| f.path()).filter(|path| {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
-        name.ends_with(".vdf") && name.contains("desktop")
-    }).collect();
+/// Pure: whether a file in `controller_base` is one of Steam's default Desktop layouts ("desktop.vdf", "desktop_neptune.vdf",
+/// "controller_xboxone_desktop.vdf"…). Chords, Big Picture and guide layouts are not.
+pub fn desktop_default_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".vdf") && name.contains("desktop") && !name.ends_with(".core-backup") && !name.contains("core-tmp")
+}
+
+/// Pure: the Desktop entries a `configset_controller_<type>.vdf` names: (entry name, template file or "" when autosaved).
+pub fn configset_desktop_entries(text: &str) -> Vec<(String, String)> {
+    let Some(root) = parse(text) else { return Vec::new() };
+    let top = root.entries().first().map(|(_, node)| node).unwrap_or(&root);
+    top.entries().iter().filter(|(name, _)| name.to_ascii_lowercase().contains("desktop"))
+        .map(|(name, node)| (name.clone(), node.str("template").unwrap_or_default().to_owned())).collect()
+}
+
+/// Steam's own default Desktop layouts, one per controller type: `controller_base\desktop*.vdf`, the templates with
+/// "desktop" in their name, and any template a configset file names for its Desktop entry.
+fn steam_default_files(root: &Path) -> Vec<PathBuf> {
+    let base = root.join("controller_base");
+    let mut out: Vec<PathBuf> = Vec::new();
+    for folder in [base.clone(), base.join("templates")] {
+        let Ok(files) = std::fs::read_dir(&folder) else { continue };
+        for file in files.flatten() {
+            let path = file.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+            if path.is_file() && desktop_default_name(&name) && !out.contains(&path) { out.push(path); }
+        }
+    }
+    for (_, template) in configset_entries(root) {
+        if template.is_empty() || template.contains(['/', '\\']) || template.contains("..") { continue; }
+        for folder in [base.clone(), base.join("templates")] {
+            let path = folder.join(&template);
+            if path.is_file() && !out.contains(&path) { out.push(path); }
+        }
+    }
     out.sort();
     out.truncate(32);
     out
+}
+
+/// Every account's configset files' Desktop entries.
+fn configset_entries(root: &Path) -> Vec<(String, String)> {
+    let base = root.join("steamapps").join("common").join("Steam Controller Configs");
+    let mut out = Vec::new();
+    let Ok(accounts) = std::fs::read_dir(&base) else { return out };
+    for account in accounts.flatten() {
+        let Ok(files) = std::fs::read_dir(account.path().join("config")) else { continue };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().to_ascii_lowercase();
+            if !(name.starts_with("configset") && name.ends_with(".vdf")) { continue; }
+            if let Ok(text) = std::fs::read_to_string(file.path()) { out.extend(configset_desktop_entries(&text)); }
+        }
+    }
+    out
+}
+
+/// Pure: what each face button does in a layout, for the log ("X controller_action SHOW_KEYBOARD, A key_press RETURN").
+pub fn face_summary(text: &str) -> String {
+    let Some(root) = parse(text) else { return "can't be read".into() };
+    let mappings = root.get("controller_mappings").unwrap_or(&root);
+    let mut said: Vec<String> = Vec::new();
+    for (input, word) in [("button_x", "X"), ("button_y", "Y"), ("button_a", "A"), ("button_b", "B")] {
+        let first = mappings.all("group").filter_map(|group| group.get("inputs")?.get(input)).flat_map(bindings)
+            .next().map(|line| line.split(',').next().unwrap_or_default().trim().to_owned());
+        said.push(format!("{word} {}", first.unwrap_or_else(|| "nothing".into())));
+    }
+    said.join(", ")
+}
+
+/// The files of the Desktop layout in use now and where they came from: his ("his"), else Steam's defaults ("steam").
+fn in_use(root: &Path) -> (&'static str, Vec<PathBuf>) {
+    let his = his_desktop_files(root);
+    if !his.is_empty() { return ("his", his); }
+    ("steam", steam_default_files(root))
+}
+
+/// One line per place Core looked, for the log (Core 3.2.0, P3: the 3.1.0 log never named a path).
+pub fn search_lines() -> Vec<String> {
+    let Some(root) = steam_root() else { return vec!["Steam isn't installed".into()] };
+    let mut lines = Vec::new();
+    let his = his_desktop_files(&root);
+    let configsets = configset_entries(&root);
+    lines.push(format!("looked in Steam Controller Configs\\<account>\\config: {} saved Desktop layout(s) of yours; configset Desktop entries: {}",
+        his.len(), if configsets.is_empty() { "none".to_owned() } else { configsets.iter().map(|(name, template)|
+            if template.is_empty() { name.clone() } else { format!("{name} \u{2192} {template}") }).collect::<Vec<_>>().join(", ") }));
+    let defaults = steam_default_files(&root);
+    if defaults.is_empty() { lines.push("looked in controller_base and controller_base\\templates: no Desktop layout file found".into()); }
+    for path in his.iter().chain(defaults.iter()) {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        lines.push(format!("{}: {}", shown(path), face_summary(&text)));
+    }
+    lines.push(format!("in use: {}", if !his.is_empty() { "your saved Desktop layout" } else if !defaults.is_empty() { "Steam's own default Desktop layout" } else { "none found" }));
+    lines
 }
 
 fn owed_path() -> Option<PathBuf> {
@@ -271,10 +361,11 @@ fn shown(path: &Path) -> String {
 
 static BUSY: Mutex<()> = Mutex::new(());
 
-/// Quiet his saved Desktop layouts (Steam closed). Returns the log's lines.
+/// Quiet the Desktop layouts in use (his, else Steam's defaults; Steam closed). Returns the log's lines.
 fn quiet(owed: &mut Owed, root: &Path) -> Vec<String> {
     let mut said = Vec::new();
-    for path in his_desktop_files(root) {
+    let (source, files) = in_use(root);
+    for path in files {
         let file = path.to_string_lossy().into_owned();
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let known = owed.files.iter().position(|q| q.file == file);
@@ -302,7 +393,8 @@ fn quiet(owed: &mut Owed, root: &Path) -> Vec<String> {
         let record = Quieted { file, written: hash(&next) };
         match known { Some(at) => owed.files[at] = record, None => owed.files.push(record) }
         let words: Vec<String> = taken.iter().map(|b| format!("{} ({})", b.button, b.action)).collect();
-        said.push(format!("{}: quiet layout in place, {} unbound; backup kept as {}", shown(&path), words.join(", "),
+        said.push(format!("{}: Core's quiet layout in place ({}), {} unbound; backup kept as {}", shown(&path),
+            if source == "his" { "your layout" } else { "Steam's default" }, words.join(", "),
             backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
     }
     said
@@ -331,24 +423,20 @@ pub fn status() -> Status {
     let Some(root) = steam_root() else { return Status { source: "none".into(), ..Status::default() } };
     let running = crate::eternal::steam_tools::steam_running();
     let owed = load_owed();
-    let his = his_desktop_files(&root);
-    let (source, bound) = if !his.is_empty() {
-        let mut bound: Vec<Bound> = Vec::new();
-        for path in &his {
-            for b in std::fs::read_to_string(path).map(|text| steam_bound(&text)).unwrap_or_default() { if !bound.contains(&b) { bound.push(b); } }
-        }
-        ("his", bound)
-    } else {
-        let mut bound: Vec<Bound> = Vec::new();
-        for path in steam_desktop_templates(&root) {
-            for b in std::fs::read_to_string(&path).map(|text| steam_bound(&text)).unwrap_or_default() { if !bound.contains(&b) { bound.push(b); } }
-        }
-        (if bound.is_empty() { "none" } else { "steam" }, bound)
-    };
+    let (source, files) = in_use(&root);
+    let mut bound: Vec<Bound> = Vec::new();
+    let mut quiet = !owed.files.is_empty();
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        for b in steam_bound(&text) { if !bound.contains(&b) { bound.push(b); } }
+        let file = path.to_string_lossy();
+        if owed.files.iter().any(|q| q.file == file && q.written != hash(&text)) { quiet = false; }
+    }
+    let source = if files.is_empty() { "none" } else { source };
     let active = crate::gaming_mode::active();
     Status {
-        steam_installed: true, steam_running: running, active, quiet: !owed.files.is_empty(),
-        waiting_for_steam: active && running && source == "his" && !bound.is_empty(),
+        steam_installed: true, steam_running: running, active, quiet: quiet && bound.is_empty(),
+        waiting_for_steam: active && !bound.is_empty(),
         bound, source: source.into(),
     }
 }
@@ -358,6 +446,10 @@ pub fn status() -> Status {
 pub fn check(active: bool) {
     let Ok(_guard) = BUSY.try_lock() else { return };
     let Some(root) = steam_root() else { return };
+    static SEARCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SEARCHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        for line in search_lines() { crate::log::info(&format!("[core:steam-desktop] {line}")); }
+    }
     if crate::eternal::steam_tools::steam_running() { return; }
     let mut owed = load_owed();
     let before = owed.clone();
@@ -384,11 +476,12 @@ pub fn put_back() -> Vec<String> {
 #[tauri::command]
 pub async fn steam_desktop_status() -> Status {
     tauri::async_runtime::spawn_blocking(|| {
+        for line in search_lines() { crate::log::info(&format!("[core:steam-desktop] {line}")); }
         let now = status();
         let words: Vec<String> = now.bound.iter().map(|b| format!("{} {}", b.button, b.action)).collect();
         crate::log::info(&format!("[core:steam-desktop] status: {} layout, {} bound to Steam actions{}{}", now.source,
             if words.is_empty() { "nothing".into() } else { words.join(", ") }, if now.quiet { ", Core's quiet layout in place" } else { "" },
-            if now.waiting_for_steam { ", waiting for Steam to close" } else { "" }));
+            if now.waiting_for_steam { ", waiting for a quiet moment (Steam closed)" } else { "" }));
         now
     }).await.unwrap_or_default()
 }
@@ -449,5 +542,30 @@ mod tests {
         assert!(quiet_text("not a layout {").is_none());
         assert_ne!(hash("a"), hash("b"));
         assert_eq!(hash(LAYOUT), hash(&LAYOUT.to_owned()));
+    }
+
+    #[test]
+    fn steams_default_desktop_files_are_found_by_name() {
+        assert!(desktop_default_name("desktop.vdf"));
+        assert!(desktop_default_name("desktop_neptune.vdf"));
+        assert!(desktop_default_name("controller_xboxone_desktop.vdf"));
+        assert!(!desktop_default_name("chord_neptune.vdf"));
+        assert!(!desktop_default_name("bigpicture_neptune.vdf"));
+        assert!(!desktop_default_name("desktop_neptune.vdf.core-backup"));
+        assert!(!desktop_default_name("desktop_neptune.vdf.core-tmp"));
+    }
+
+    #[test]
+    fn a_configset_names_its_desktop_entry() {
+        let text = "\"controller_config\"\n{\n\t\"desktop\"\n\t{\n\t\t\"template\"\t\t\"desktop_triton.vdf\"\n\t}\n\t\"1091500\"\n\t{\n\t\t\"autosave\"\t\t\"1\"\n\t}\n}\n";
+        assert_eq!(configset_desktop_entries(text), vec![("desktop".to_owned(), "desktop_triton.vdf".to_owned())]);
+        assert!(configset_desktop_entries("not vdf {").is_empty());
+    }
+
+    #[test]
+    fn the_log_says_what_each_face_button_does() {
+        assert_eq!(face_summary(LAYOUT), "X controller_action SHOW_KEYBOARD, Y controller_action SCREENSHOT, A key_press RETURN, B nothing");
+        let (quiet, _) = quiet_text(LAYOUT).expect("changes");
+        assert_eq!(face_summary(&quiet), "X nothing, Y nothing, A key_press RETURN, B nothing");
     }
 }

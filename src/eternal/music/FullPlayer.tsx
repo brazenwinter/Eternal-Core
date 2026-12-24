@@ -39,6 +39,7 @@ import { Art, Row, useFocusProps, useMusicFocus } from "./ui";
 import { fillStyle } from "../look/motion";
 import { useSongLyrics } from "./lyricsSource"; // 3.1.0 (U3)
 import { TimedLyrics } from "./TimedLyrics";
+import { usePlainScroll } from "./plainScroll"; // 3.2.0 (M3)
 import { closeLyricsView, useLyricsView } from "./lyricsView";
 import "./core-music31.css";
 
@@ -168,6 +169,11 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
   }, Layer.view + 5, active && lyricsView);
   useMeanings("screen", { scroll: fullStick }, Layer.view + 5, active && lyricsView && !lyrics.synced);
   useMeanings("screen", { scroll: panel && shownTab === "lyrics" ? stick : () => "silent" }, Layer.view + 2, active);
+  // 3.2.0 (M3): plain lyrics scroll slowly with the song on both lyrics screens (the right stick still wins for 8 s).
+  const plainShown = lyrics.state === "ready" && !lyrics.synced;
+  const songPlaying = current?.state === "playing";
+  usePlainScroll(fullBox, lyricsView && plainShown, position, duration, songPlaying);
+  usePlainScroll(lyricsBox, panel && shownTab === "lyrics" && plainShown, position, duration, songPlaying);
 
   // X: the song playing (or the Up next song focused), Aster's visualiser, then Up next's own rows.
   const extra: SheetRow[] = [
@@ -225,7 +231,8 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
         <div className="cm-lyr-times"><span>{musicTimeLabel(position)}</span><span>{duration ? musicTimeLabel(duration) : ""}</span></div>
       </div>
       <div className="cm-lyr-words">
-        {lyrics.synced && <div className="cm-lyr-chips"><span>{t("Line-timed")}</span><span>{t("Word sweep estimated")}</span></div>}
+        {lyrics.synced && <div className="cm-lyr-chips"><span>{t("Line-timed")}</span><span>{t(lyrics.lines.some((line) => line.words?.length) ? "Words timed" : "Word sweep estimated")}</span></div>}
+        {!lyrics.synced && lyrics.state === "ready" && <div className="cm-lyr-chips"><span>{t("Not timed")}</span><span>{t("Scrolls with the song")}</span></div>}
         {lyrics.synced ? <TimedLyrics lines={lyrics.lines} position={position} playing={current.state === "playing"} source={lyrics.source} />
           : lyrics.state === "ready" ? <div className="cm-lyr-plain" ref={fullBox}>
             {lyrics.plain.map((line, index) => <p key={index}>{line || "\u00a0"}</p>)}

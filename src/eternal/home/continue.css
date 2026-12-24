@@ -19,11 +19,11 @@
 
 /* Continue watching: a peek at the bottom right, and a row that rises from the bottom like Holiday picks.
    3.0.0 (review L3): 2.4.0's again; 2.5.0's always-on row that lifted the shelf and hero is gone. Motion on Core's tokens. */
-.core-cw-peek { position: fixed; z-index: 24; right: 4.5rem; bottom: calc(1.4rem + var(--core-np-strip-room, 0rem)); display: flex; align-items: center; gap: .5rem;
+.core-cw-peek { position: fixed; z-index: 24; right: 4.5rem; bottom: 1.4rem; display: flex; align-items: center; gap: .5rem;
   font-size: .95rem; font-weight: 650; color: rgb(244 244 241 / .62); pointer-events: none; }
 .core-cw-peek-arrow { font-size: .8rem; }
 .app.is-ambient ~ .core-cw-peek, .app.is-ambient .core-cw-peek { opacity: 0; }
-.core-cw { position: fixed; z-index: 27; left: 0; right: 0; bottom: var(--core-np-strip-top, 0rem); padding: 1.6rem 4.5rem 1.4rem var(--pad-x, 6.5rem);
+.core-cw { position: fixed; z-index: 27; left: 0; right: 0; bottom: 0; padding: 1.6rem 4.5rem 1.4rem var(--pad-x, 6.5rem);
   background: linear-gradient(0deg, #000 0%, rgb(0 0 0 / .92) 70%, transparent 100%); animation: core-cw-rise var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
 .core-cw[data-reduced] { animation: core-cw-fade-in var(--core-dur-2, 200ms) ease both; }
 .core-cw.is-closing { animation: core-cw-sink var(--core-dur-3, 320ms) var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)) both; pointer-events: none; }

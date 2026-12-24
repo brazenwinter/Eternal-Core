@@ -24,14 +24,19 @@ type TextPromptProps = {
   inputPriority?: number;
   presentation?: "onboarding";
   portalHost?: HTMLElement;
+  /** Core 3.2.0 (S2): a search box (Jarvis cyan in Core's look; B keeps what was typed and runs it). */
+  search?: boolean;
+  /** Core 3.2.0 (S1/S2): told of every change while typing, so a page can show live results beside the keyboard. */
+  onInput?: (value: string) => void;
 };
 
 export function TextPrompt({ presentation, ...props }: TextPromptProps) {
   return presentation === "onboarding" ? <OnboardingTextPrompt {...props} /> : <InlineTextPrompt {...props} />;
 }
 
-function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, maxLength, passHome, inputPriority }: TextPromptProps) {
-  const [value, setValue] = useState(initial);
+function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, maxLength, passHome, inputPriority, search, onInput }: TextPromptProps) {
+  const [value, setValueOnly] = useState(initial);
+  const setValue = (next: string) => { setValueOnly(next); onInput?.(next); }; // Core 3.2.0: live results
   const input = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -46,7 +51,7 @@ function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, max
   };
   return <InlineKeyboard field={multiline ? textArea : input} value={value} onChange={setValue}
     restoreOnCancel={false} onConfirm={(text) => onDone(text.trim())} onCancel={() => onDone(null)}
-    multiline={multiline} maxLength={maxLength} passHome={passHome} inputPriority={inputPriority}>
+    multiline={multiline} maxLength={maxLength} passHome={passHome} inputPriority={inputPriority} search={search}>
     <div className="aster-inline-field">
       <label htmlFor={id}>{title}</label>
       <div className="aster-keyboard-input-wrap">
