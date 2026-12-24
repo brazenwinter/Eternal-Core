@@ -41,10 +41,11 @@ export function listeningLine(phase: "preparing" | "listening", words: string): 
   return said ? { text: said, waiting: false } : { text: "Go ahead, sir.", waiting: true };
 }
 
-/** The panel's head while listening: "Hold Y" (or "Hold View") while the mic opens, "Listening" once it's open. */
-export function listeningHead(phase: "preparing" | "listening", source: "y" | "view" | "a"): string {
+/** The panel's head while listening: "Hold Select" (in the pad's own word for it: "Hold touchpad" on a DualSense, "Hold −" on
+ *  the 8BitDo pads; Core 3.1.0, X2) while the mic opens, "Listening" once it's open. "Hold Y" stays for a talk Y started. */
+export function listeningHead(phase: "preparing" | "listening", source: "y" | "view" | "a", select = "Select"): string {
   if (phase === "listening") return "Listening";
-  return source === "view" ? "Hold View" : source === "a" ? "One moment" : "Hold Y";
+  return source === "view" ? `Hold ${select}` : source === "a" ? "One moment" : "Hold Y";
 }
 
 /** The level bars in the bubble: `count` heights (0..1) from the recent levels, newest on the right; silence stays flat. */

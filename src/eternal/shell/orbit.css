@@ -60,22 +60,36 @@
   background: var(--core-glass);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--core-dur-2) var(--core-ease-out);
+  transition: opacity var(--core-dur-1) var(--core-ease-in);
   will-change: transform;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
 }
-.section-navigation[data-core-glide] > .core-orbit-glide[data-ready] { opacity: 1; }
-.section-navigation[data-core-glide] > .core-orbit-glide::after {
-  content: "";
+/* 3.1.0 (M2): shown only once it has been placed on a tab with a real size (orbitGlide.ts sets data-placed), never at
+   0 x 0 in the row's corner. It fades in on the out curve and (M3, O7) out in 120 ms first as Orbit closes. */
+.section-navigation[data-core-glide] > .core-orbit-glide[data-ready][data-placed] { opacity: 1; transition: opacity var(--core-dur-2) var(--core-ease-out); }
+/* 3.1.0 (M3): the crimson line is its own element (the pill's stretch never smears it): 26 x 3 px, its foot 9 px under
+   the pill, centred on it by orbitGlide.ts (translate), trailing the pill by 40 ms and landing on the pop curve. On open
+   it draws in from its centre once the tab you're on has landed. */
+.section-navigation[data-core-glide] > .core-glide-line {
   position: absolute;
-  left: 50%;
-  bottom: -.5625rem;
+  left: 0;
+  top: 0;
   width: 1.625rem;
   height: .1875rem;
-  translate: -50% 0;
+  margin: .375rem 0 0 -.8125rem;
   border-radius: 999px;
   background: var(--core-crimson);
+  opacity: 0;
+  scale: 0 1;
+  pointer-events: none;
+  will-change: transform;
+  transition: opacity var(--core-dur-1) var(--core-ease-in), scale var(--core-dur-1) var(--core-ease-in);
+}
+.section-navigation[data-core-glide] > .core-glide-line[data-ready][data-placed] {
+  opacity: 1;
+  scale: 1 1;
+  transition: opacity var(--core-dur-2) var(--core-ease-out), scale var(--core-dur-2) var(--core-ease-pop);
 }
 .section-navigation[data-core-glide] > .tab.core-pill.is-active,
 .section-navigation[data-core-glide] > .tab.core-pill.is-active.is-focused[data-selection-ready] {
@@ -90,3 +104,9 @@
 :root:not(.core-aster-mode) .section-navigation > .tab[data-core-leaving] > .btn-label,
 :root:not(.core-aster-mode) .section-navigation > .tab[data-core-leaving] > .btn-label > span { overflow: visible; }
 :root:not(.core-aster-mode) .section-navigation > .tab[data-core-leaving] > .btn-label { transition: opacity var(--core-dur-1) var(--core-ease-in); }
+/* 3.1.0 (M3, 2.5.0's unfold on the compositor): the name you land on slides in .75rem and fades in over 320 ms on the out
+   curve, 60 ms after the press, while the tabs slide aside (flipRow). Reduce Motion keeps the fade (motion.css). */
+:root:not(.core-aster-mode) .section-navigation > .tab[data-show-name]:not([data-core-leaving]) > .btn-label > span {
+  animation: core-name-in var(--core-dur-3) var(--core-ease-out) 60ms backwards;
+}
+:root.core-anim-hold .section-navigation > .tab > .btn-label > span { animation: none; }

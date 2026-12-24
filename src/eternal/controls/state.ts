@@ -12,6 +12,8 @@ type Shell = {
   navigationBusy: boolean;
   /** R3 presses for the Activities drop-down (each one toggles it). */
   activities: number;
+  /** Core 3.1.0: the drop-down is open now (CoreActivities reports it), so the log can tell an R3 that closes it. */
+  dropOpen?: boolean;
   /** 2.3.0: the search group to open on (the screen's own results first); taken once by Core's search when it opens. */
   searchFirst?: SearchFirst;
 };

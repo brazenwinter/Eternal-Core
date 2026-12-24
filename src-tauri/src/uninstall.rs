@@ -51,11 +51,15 @@ fn remove_package(family: &str) -> Result<(), String> {
 
 /// Steam asks the player itself and does the removing; the game's manifest going away says it's
 /// done. It sits two folders above the game: steamapps/common/<game>.
-fn steam(app: &AppHandle, game: &Game) -> Result<(), String> {
+/// Core 3.1.0 (L2): only the fallback now (eternal/steam_uninstall.rs asks Steam in the background first); Steam's
+/// dialog is followed like a store's window, so the controller drives it.
+pub(crate) fn steam_dialog(app: &AppHandle, game: &Game) -> Result<(), String> {
     let dir = game.install_dir.as_deref().ok_or("Steam didn't say where this game is")?;
     let apps = Path::new(dir).parent().and_then(Path::parent).ok_or("Steam didn't say where this game is")?;
     let manifest = apps.join(format!("appmanifest_{}.acf", game.source_id));
     let before = crate::launcher::steam_dialogs(&mut System::new());
+    #[cfg(windows)]
+    crate::launcher::follow_client_window(app, &["steamwebhelper.exe", "steam.exe"], Duration::from_secs(20));
     crate::launcher::open_external(&format!("steam://uninstall/{}", game.source_id))?;
     let (app, id) = (app.clone(), game.id.clone());
     std::thread::spawn(move || {
@@ -160,7 +164,7 @@ pub fn start(app: &AppHandle, game: &Game) -> Result<(), String> {
             Ok(())
         }
         "xbox" => remove_package(&game.source_id).map(|_| gone(app, &game.id)),
-        "steam" => steam(app, game),
+        "steam" => crate::eternal::steam_uninstall::start(app, game), // Core 3.1.0 (L2): no Steam pop-up
         _ => Err("Aster can only uninstall Xbox and Steam games for now".into()),
     }
 }

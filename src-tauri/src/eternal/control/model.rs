@@ -38,7 +38,8 @@ pub fn xbox_bit(name: &str) -> Option<u16> {
 }
 
 /// The kinds of controller a default profile is kept for (spec: "one default per kind of controller").
-pub const KINDS: [&str; 10] = ["dualsense", "xbox", "steam", "steam2026", "pro3", "arcade", "n64", "gamecube", "wiimote", "generic"];
+/// Core 3.1.0: and the guitar (his CRKD Gibson), whose default moves you around Core's menus only.
+pub const KINDS: [&str; 11] = ["dualsense", "xbox", "steam", "steam2026", "pro3", "arcade", "n64", "gamecube", "wiimote", "guitar", "generic"];
 
 /// The kind of a pad, from its USB ids and the name SDL reports. Core 2.4.0: from the one shared list
 /// (src/eternal/pads/kinds.json through eternal::pads), so every screen names a pad the same way. Steam's stand-in pad
@@ -55,7 +56,7 @@ pub fn kind_label(kind: &str) -> &'static str {
     match kind {
         "dualsense" => "DualSense", "xbox" => "Xbox Series", "steam" => "Steam Controller", "steam2026" => "Steam Controller (2026)",
         "pro3" => "8BitDo Pro 3", "arcade" => "Leverless arcade", "n64" => "8BitDo N64", "gamecube" => "8BitDo GameCube",
-        "wiimote" => "Wii Remote", _ => "Controller",
+        "wiimote" => "Wii Remote", "guitar" => "CRKD Gibson guitar", _ => "Controller",
     }
 }
 

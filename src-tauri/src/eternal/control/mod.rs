@@ -184,6 +184,8 @@ struct Runtime {
     /// Core 3.0.0: game ids whose held Select goes to the game (M3Jarvis), and what the windows over the game last showed.
     select_games: Vec<String>,
     hud: hud::PadHud,
+    /// Core 3.1.0: the session's game reads the guitar itself (Guitar Hero II, Clone Hero, YARG), so the guitar isn't hidden.
+    guitar_game: bool,
 }
 
 fn hex(guid: &[u8; 16]) -> String { guid.iter().map(|byte| format!("{byte:02x}")).collect() }
@@ -229,6 +231,7 @@ fn refresh_settings(runtime: &mut Runtime, now: Instant) {
 /// Control game runs, back as it was otherwise (each change only while Steam is closed).
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
+    crate::eternal::guitar::init(app); // Core 3.1.0: the guitar typing keys (dial on 9) is noticed and told
     std::thread::Builder::new().name("Core Control start".into()).spawn(|| {
         // Never stuck hidden: Core clears its hide list each time it starts.
         hidhide::restore();
@@ -366,7 +369,12 @@ pub fn effective_mode(game: &GameRef) -> GameMode {
         Some(mode) => (mode.to_owned(), None),
         None => {
             let appid = steam_game.then(|| game.source_id.parse::<u32>().ok()).flatten();
-            if appid.and_then(steam::known) == Some(true) { ("steam".into(), Some("It uses Steam Input's own actions".into())) }
+            // Core 3.1.0 (Mark III plan, his guitar): Guitar Hero II, Clone Hero and YARG read the guitar themselves, so with a
+            // guitar connected Core Control wraps nothing (no virtual pad in its place, nothing hidden).
+            let guitar = crate::eternal::guitar::guitar_game(&game.name, game.emulation_platform.as_deref())
+                .filter(|_| crate::eternal::guitar::any_connected());
+            if let Some(guitar) = guitar { ("direct".into(), Some(guitar.reason().into())) }
+            else if appid.and_then(steam::known) == Some(true) { ("steam".into(), Some("It uses Steam Input's own actions".into())) }
             // Core 2.4.0: the leftover "until 2.1.0" rule that sent every Steam game to Steam Input while a Valve receiver was
             // plugged in is gone. Core Control is the default for Steam games too (his 20 Dec rule); Steam Input is a fallback
             // only for games that use Steam Input's own actions (above) or that he sets to it.
@@ -404,6 +412,8 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
         ACTIVE.store(true, Ordering::Release);
         runtime.notice = None;
         runtime.hide_failed = None;
+        // Core 3.1.0: in a guitar game the guitar is never hidden, even with Core Control chosen for it.
+        runtime.guitar_game = crate::eternal::guitar::guitar_game(&game.name, game.emulation_platform.as_deref()).is_some();
         if fresh {
             // A new session: players are given out again from the first press (2.5.0), and HidHide is asked afresh.
             runtime.players.clear();
@@ -426,10 +436,10 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
         std::thread::sleep(Duration::from_millis(20));
     }
     let sources: Vec<LivePad> = LIVE.lock().map(|live| live.pads.clone()).unwrap_or_default();
-    let hidden: HashSet<(u16, u16)> = RUNTIME.lock().map(|runtime| runtime.hidden.clone()).unwrap_or_default();
+    let (hidden, guitar_game) = RUNTIME.lock().map(|runtime| (runtime.hidden.clone(), runtime.guitar_game)).unwrap_or_default();
     // Hide what is connected now (outside the lock: HidHide's client takes a moment), then plug in a virtual pad
     // for each player before the game starts.
-    let ids: Vec<(u16, u16)> = sources.iter().filter(|pad| usable(pad.kind, pad.vendor)).map(|pad| (pad.vendor, pad.product))
+    let ids: Vec<(u16, u16)> = sources.iter().filter(|pad| hides(pad, guitar_game)).map(|pad| (pad.vendor, pad.product))
         .filter(|ids| !hidden.contains(ids)).collect::<HashSet<_>>().into_iter().collect();
     let result = if ids.is_empty() { Ok(hidhide::Hidden::default()) } else { hidhide::hide(&ids) };
     let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
@@ -438,7 +448,7 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
     took_hide(&mut runtime, &ids, result, now);
     // 2.5.0 (2.4.0 tour: "virtual Xbox pad for P1" and "for P2" with one player): one virtual pad now, for whichever pad is
     // picked up first, so a game that looks for pads only as it starts finds one. Another pad becomes P2 at its first press.
-    let any = sources.iter().any(|pad| usable(pad.kind, pad.vendor) && runtime.hidden.contains(&(pad.vendor, pad.product)));
+    let any = sources.iter().any(|pad| plays(pad) && runtime.hidden.contains(&(pad.vendor, pad.product)));
     if any {
         ensure_driver(&mut runtime, now);
         if runtime.players.is_empty() { runtime.players.push(Player::default()); }
@@ -505,6 +515,14 @@ fn in_use(pad: &LivePad) -> bool {
 /// mapped like any other pad now that SDL reads it; Steam's stand-in pad never reaches this list (guide.rs leaves it closed
 /// and virtual pads are left out of the samples).
 fn usable(kind: &str, _vendor: u16) -> bool { kind != "wiimote" }
+
+/// Core 3.1.0 (his guitar): pads Core Control hides from the game. The guitar too, so another game never sees it, except in a
+/// game that reads the guitar itself (Guitar Hero II, Clone Hero, YARG).
+fn hides(pad: &LivePad, guitar_game: bool) -> bool { usable(pad.kind, pad.vendor) && !(guitar_game && pad.kind == "guitar") }
+
+/// Core 3.1.0: pads that can become a player. Never the guitar: in other games it never becomes a player, and the guitar games
+/// read it themselves.
+fn plays(pad: &LivePad) -> bool { usable(pad.kind, pad.vendor) && pad.kind != "guitar" }
 
 fn ensure_driver(runtime: &mut Runtime, now: Instant) {
     if runtime.driver.is_none() && runtime.retry_after.is_none_or(|at| now >= at) {
@@ -609,7 +627,7 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
 
     // Pads that joined mid-game: hide them too (off the loop), then give them a virtual pad. One hide at a time, never while
     // the game's start is hiding, and after a failure only every ten seconds, three times a session.
-    let unhidden: Vec<(u16, u16)> = live.iter().filter(|pad| pad.player > 0 && usable(pad.kind, pad.vendor))
+    let unhidden: Vec<(u16, u16)> = live.iter().filter(|pad| pad.player > 0 && hides(pad, runtime.guitar_game))
         .map(|pad| (pad.vendor, pad.product)).filter(|ids| !runtime.hidden.contains(ids) && !runtime.unlisted.contains(ids))
         .collect::<HashSet<_>>().into_iter().collect();
     // A late Xbox 360 pad would look like ViGEm's own: leave it to the game rather than hide Core's pad.
@@ -642,7 +660,7 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     }
     ensure_driver(&mut runtime, now);
     let version = PROFILES.load(Ordering::Acquire);
-    let eligible: Vec<&LivePad> = live.iter().filter(|pad| pad.player > 0 && usable(pad.kind, pad.vendor) && runtime.hidden.contains(&(pad.vendor, pad.product))).collect();
+    let eligible: Vec<&LivePad> = live.iter().filter(|pad| pad.player > 0 && plays(pad) && runtime.hidden.contains(&(pad.vendor, pad.product))).collect();
     // 2.5.0: a pad becomes a player at its first press, in the order they're picked up, so a pad left on the desk (or a second
     // one charging) never becomes a second virtual pad the game sees. Whichever pad is picked up first takes P1's slot.
     for (slot, pad) in take_players(&mut runtime.players, &eligible) {
@@ -886,6 +904,20 @@ mod tests {
 
     fn pad(key: &str, buttons: u64, axes: [i16; 6]) -> LivePad {
         LivePad { key: key.into(), id: 0, player: 1, kind: "xbox", name: String::new(), vendor: 0x045e, product: 0x0b13, buttons, axes, motion: Default::default() }
+    }
+
+    #[test]
+    fn the_guitar_is_never_a_player_and_hidden_only_outside_guitar_games() {
+        let mut guitar = pad("guitar", 1, [0; 6]);
+        guitar.vendor = 0x0351; guitar.product = 0x2000; guitar.kind = "guitar";
+        let xbox = pad("xbox", 1, [0; 6]);
+        // Another game: the guitar is hidden from it, but never becomes a player, even with a fret held.
+        assert!(hides(&guitar, false) && !plays(&guitar));
+        let mut players = Vec::new();
+        assert!(take_players(&mut players, &[&xbox].into_iter().filter(|pad| plays(pad)).collect::<Vec<_>>()).len() == 1);
+        assert!(take_players(&mut players, &[&guitar].into_iter().filter(|pad| plays(pad)).collect::<Vec<_>>()).is_empty());
+        // Guitar Hero II, Clone Hero, YARG: the game reads the guitar, so it isn't hidden; other pads still are.
+        assert!(!hides(&guitar, true) && hides(&xbox, true) && plays(&xbox));
     }
 
     #[test]

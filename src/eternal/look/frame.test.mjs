@@ -68,7 +68,7 @@ test("Aster's footer band and catalogue fade are taken back; setup keeps its foo
 test("every page in the footer-band table ends at the frame", () => {
   const pages = {
     "tab pages (Discord, Music tabs and full player)": [".aster-tab-page", /bottom: var\(--core-page-bottom\)/],
-    "Home without Continue watching": [".home", /--home-shelf-bottom: calc\(var\(--core-page-bottom\)/],
+    "Home without Continue watching": [".home", /--home-shelf-bottom: max\(calc\(var\(--core-page-bottom\) \+ \.5rem\), var\(--core-np-strip-top, 0rem\)\)/],
     "Library and Emulation": [".library-viewport", /var\(--core-page-fade\)/],
     "Library grid": [".grid-scroll", /var\(--core-page-fade\)/],
     "Settings page": [".settings.aster-settings", /padding-bottom: 0/],
@@ -77,7 +77,7 @@ test("every page in the footer-band table ends at the frame", () => {
     "Store": [".core-store-body", /bottom: 0/],
     "Store side panel": [".core-store-panel", /bottom: var\(--core-page-bottom\)/],
     "Forge": [".core-forge-body", /bottom: var\(--core-page-bottom\)/],
-    "Media": [".core-media-body", /bottom: calc\(var\(--core-page-strip\)/],
+    "Media": [".core-media-body", /bottom: calc\(var\(--core-np-strip-top, var\(--core-page-strip\)\)/],
     "Media viewer bar": [".core-media-viewer-bar", /bottom: calc\(var\(--core-page-bottom\) \+ 2\.25rem\)/],
     "Activities, Quick Resume, Achievements pages": [".core-qr-main", /bottom: var\(--core-page-bottom\)/],
     "Core Control band": [".core-ctl-band", /bottom: var\(--core-page-bottom\)/],
@@ -140,9 +140,11 @@ test("the groups listed in the review go black with the outline; focus keeps the
 });
 
 test("what floats keeps a dark glass, in black", () => {
-  for (const float of [".core-activity-drop", ".core-notice-card", ".core-volume-pill", ".core-strip"]) {
+  // 3.1.0 (A2): the music strip is a line of text now, with no glass (strip.test.mjs).
+  for (const float of [".core-activity-drop", ".core-notice-card", ".core-volume-pill"]) {
     const b = all.filter(([sel]) => selectors(sel).some((s) => s.endsWith(float))).map(([, x]) => x).join("\n");
-    assert.match(b, /background: (rgb\(0 0 0 \/ \.\d+\)|var\(--core-float-bg\))/, float);
+    // 3.1.0 (M4): the drop's fill is a layer of its own, so frame.css gives it as --core-drop-bg.
+    assert.match(b, /(background|--core-drop-bg): (rgb\(0 0 0 \/ \.\d+\)|var\(--core-float-bg\))/, float);
     assert.match(b, /--core-frame-outline/, float);
   }
 });
@@ -158,9 +160,9 @@ test("the strip's room: every page carries it, the old padding on .view goes", (
   // Nothing pads .view for the strip any more (strip.css), so no rule has to take it back.
   assert.doesNotMatch(read("../music/strip/strip.css"), /\.view[^{]*\{[^}]*padding-bottom/);
   // The strip sets the room it needs on :root while it shows.
-  assert.match(read("../music/strip/NowPlayingStrip.tsx"), /setProperty\("--core-np-strip-room"/);
+  assert.match(read("../music/strip/NowPlayingStrip.tsx"), /setProperty\("--core-np-strip-room", STRIP_ROOM\)/);
   // The Store's focused-game line stays above the strip and clear of the hints.
-  assert.match(body(".core-store-focus"), /bottom: max\(1\.125rem, var\(--core-page-strip\)\)/);
+  assert.match(body(".core-store-focus"), /bottom: max\(1\.125rem, var\(--core-np-strip-top, 0rem\)\)/);
 });
 
 test("Club Past picks: one cover height per row, the ring on the picture", () => {

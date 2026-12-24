@@ -223,6 +223,14 @@ fn walk(
     report
 }
 
+/// Core 3.1.0: a PS4 game folder inside the scanned root (eternal/ps4.rs): its eboot.bin, title and PARAM.SFO.
+fn ps4_folder(path: &Path, root: &Path) -> Option<(PathBuf, String, Option<Vec<u8>>)> {
+    if !plain_path(path) { return None; }
+    let (eboot, name, sfo) = crate::eternal::ps4::folder_game(path)?;
+    let eboot = super::contained(&eboot, root)?;
+    Some((eboot, name, sfo))
+}
+
 fn ps3_game(path: &Path, root: &Path) -> Option<Rom> {
     if !path.join("PARAM.SFO").is_file() || !["PARAM.SFO", "USRDIR", "USRDIR/EBOOT.BIN"]
         .iter().all(|part| plain_path(&path.join(part)))
@@ -301,6 +309,10 @@ pub(super) fn scan(root: &Path, mesen_only: bool) -> (Vec<RomPlatform>, bool) {
             Visit::Directory(path) => {
                 if ps3_data_folder(path) { return true; }
                 if let Some(rom) = ps3_game(path, root) { (path, "ps3", "rpcs3", rom) }
+                // Core 3.1.0: a PS4 game folder (eternal/ps4.rs), before the Vita check: both hold eboot.bin and sce_sys.
+                else if let Some((eboot, name, _)) = ps4_folder(path, root) {
+                    (path.parent().unwrap_or(root), "ps4", "shadps4", Rom { path: display_path(&eboot), name })
+                }
                 else if let Some(game) = vita_folder_title(path, named) {
                     (path.parent().unwrap_or(root), "vita", "vita3k",
                         Rom { path: display_path(&path.join("eboot.bin")), name: game.name })
@@ -908,6 +920,10 @@ pub(crate) fn scan_catalog_root(
                     let found = RomCandidate::new(game.path, game.name, console_by_id("ps3"), Evidence::Signature, Vec::new());
                     // The game code from PARAM.SFO, as an ISO gets it (with_sfo): the folder's own name is not it.
                     match read_text(&dir.join("PARAM.SFO"), 65_536) { Some(sfo) => found.with_sfo(&sfo), None => found }
+                } else if let Some((eboot, name, sfo)) = ps4_folder(dir, root) {
+                    // Core 3.1.0: a PS4 game folder (eternal/ps4.rs), before the Vita check: both hold eboot.bin and sce_sys.
+                    let found = RomCandidate::new(display_path(&eboot), name, console_by_id("ps4"), Evidence::Signature, Vec::new());
+                    match sfo { Some(sfo) => found.with_sfo(&sfo), None => found }
                 } else if let Some(title) = vita_folder_title(dir, named) {
                     vita_candidate(&dir.join("eboot.bin"), title)
                 } else { return false; }

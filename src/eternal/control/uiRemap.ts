@@ -12,7 +12,7 @@ import type { NativePad } from "../../padProfiles";
 import { setProfileRemap } from "../devices/remap";
 import { eternalSettings } from "../settings";
 import { controlProfile, type Kind, type Profile } from "./api";
-import { kindOf, menuMap, menuSticks } from "./menuMap";
+import { keepsOwnButtons, kindOf, menuMap, menuSticks } from "./menuMap";
 
 type PadRef = { native?: NativePad; id?: string };
 
@@ -25,6 +25,7 @@ function padKind(pad: PadRef): string | null {
   if (pad.native) {
     if (pad.native.virtual || pad.native.model === "steam-virtual") return null; // Steam Input's own pad: Steam maps it
     const kind = kindOf(pad.native.vendorId, pad.native.productId, pad.native.name);
+    if (keepsOwnButtons(kind)) return null; // Core 3.1.0: the guitar's frets and strum keep their jobs (board M31Guitar)
     return kind === "generic" && pad.native.vendorId === 0x28de ? null : kind;
   }
   const id = pad.id ?? "";
@@ -32,6 +33,7 @@ function padKind(pad: PadRef): string | null {
   const product = /product:?\s*([0-9a-f]{4})/i.exec(id)?.[1];
   if (!vendor) return null;
   const kind = kindOf(parseInt(vendor, 16), product ? parseInt(product, 16) : null, id);
+  if (keepsOwnButtons(kind)) return null;
   return kind === "generic" && parseInt(vendor, 16) === 0x28de ? null : kind;
 }
 

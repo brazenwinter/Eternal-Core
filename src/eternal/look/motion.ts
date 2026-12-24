@@ -17,11 +17,14 @@ export const DUR = {
 } as const;
 export type MotionSpeed = keyof typeof DUR;
 
-/** Aster's three curves (tokens.css --ui-ease-out / -standard / -in), as cubic-bezier numbers. */
+/** Aster's three curves (tokens.css --ui-ease-out / -standard / -in), as cubic-bezier numbers, plus (3.1.0, M3) the two
+ *  landings: pop (Aster's --ui-ease-pop, one small overshoot) and spring (a soft overshoot after travel). */
 export const CURVE = {
   out: [0.16, 1, 0.3, 1],
   std: [0.2, 0.8, 0.2, 1],
   in: [0.4, 0, 1, 1],
+  pop: [0.34, 1.5, 0.64, 1],
+  spring: [0.3, 1.25, 0.5, 1],
 } as const;
 export type MotionCurve = keyof typeof CURVE;
 
@@ -30,6 +33,8 @@ export const EASE: Record<MotionCurve, string> = {
   out: "cubic-bezier(.16, 1, .3, 1)",
   std: "cubic-bezier(.2, .8, .2, 1)",
   in: "cubic-bezier(.4, 0, 1, 1)",
+  pop: "cubic-bezier(.34, 1.5, .64, 1)",
+  spring: "cubic-bezier(.3, 1.25, .5, 1)",
 };
 
 /** CSS variable names, matching motion.css. */
@@ -43,7 +48,20 @@ export const EASE_VAR: Record<MotionCurve, string> = {
   out: "var(--core-ease-out, cubic-bezier(.16, 1, .3, 1))",
   std: "var(--core-ease-std, cubic-bezier(.2, .8, .2, 1))",
   in: "var(--core-ease-in, cubic-bezier(.4, 0, 1, 1))",
+  pop: "var(--core-ease-pop, cubic-bezier(.34, 1.5, .64, 1))",
+  spring: "var(--core-ease-spring, cubic-bezier(.3, 1.25, .5, 1))",
 };
+
+/** 3.1.0 (M3): things that arrive together come one after another, 30 ms apart, 240 ms at most in all. */
+export const STAGGER = { step: 30, cap: 240 } as const;
+/** The delay of the `index`th thing to arrive, in ms (0 for the first). */
+export function staggerMs(index: number, step: number = STAGGER.step, cap: number = STAGGER.cap): number {
+  return Math.min(cap, Math.max(0, index) * step);
+}
+
+/** 3.1.0 (M3): the focus pop as a motion/react spring, the same numbers as src/motion.ts spring.pop (a touch of bounce).
+ *  Kept here as plain numbers so this file stays free of the app (node's tests read it). */
+export const SPRING_POP = { type: "spring", stiffness: 520, damping: 30 } as const;
 
 const MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 

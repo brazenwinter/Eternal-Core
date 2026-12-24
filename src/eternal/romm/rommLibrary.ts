@@ -21,7 +21,7 @@ import { emulatorPresets } from "../../emulator";
 import { errorText, t } from "../../i18n";
 import { refreshLibrary, toast, useStore } from "../../store";
 import type { Details, Game, InstallProgress } from "../../types";
-import { core, refreshCoreSecrets, useCoreSecrets } from "../coreApi";
+import { core, refreshCoreSecrets, rommSignedIn, useCoreSecrets } from "../coreApi";
 import { eternalSettings, useEternal } from "../settings";
 import { catalogIdOf, knownArt, knownExtraArt, requestArt } from "./rommArt";
 import { supplyCoreDetails } from "../game/detailsHook";
@@ -35,9 +35,13 @@ export type ServerGame = {
   backgrounds?: string[]; year: string | null; summary: string | null; downloaded: boolean;
   /** 2.4.0: RomM's database match ("igdb:1234"), the file's regions and revision (romm.rs), for one tile per game. */
   matchId?: string | null; regions?: string[]; revision?: string | null;
+  /** 3.1.0 (emulation item 3): RomM keeps it as several files (discs, tracks, a PS3 folder, updates, DLC), and how many. */
+  multi?: boolean; files?: number | null;
 };
 type Install = { id: number; console: string; state: "queued" | "downloading" | "done" | "error" | "canceled";
-  received: number; total: number | null; error: string | null; file: string | null };
+  received: number; total: number | null; error: string | null; file: string | null;
+  /** 3.1.0: its updates and DLC, placed for the emulator or waiting and why (romm_files.rs). */
+  note?: string | null };
 /** What the console's emulator lacks for a game (Rust `romm::Missing`). */
 type Missing = { kind: "emulator" | "format" | "folder"; emulator: string; name: string | null; extension: string; console: string };
 
@@ -59,7 +63,7 @@ export const useRommLibrary = create<{ games: ServerGame[]; tiles: Game[]; insta
 
 function ready() {
   const secrets = useCoreSecrets.getState().set;
-  return !!eternalSettings().rommUrl && secrets.includes("romm-username") && secrets.includes("romm-password");
+  return !!eternalSettings().rommUrl && rommSignedIn(secrets); // 3.1.0: or paired by code
 }
 
 function tileOf(game: ServerGame): Game {
@@ -367,7 +371,9 @@ async function settle(install: Install) {
     // Its page moves to the library's own game (Play).
     if (useStore.getState().detailsId === PREFIX + install.id) useStore.setState({ detailsId: found.id });
     await refreshRommLibrary();
-    return toast(t("{name} is ready to play", { name }), "good", "installs", found.id);
+    // 3.1.0: one line about its updates and DLC, when it has any (placed, or waiting and where).
+    if (install.note) rommLog(`install ${install.id}: ${install.note}`);
+    return toast(install.note ? `${t("{name} is ready to play", { name })}. ${install.note}` : t("{name} is ready to play", { name }), "good", "installs", found.id);
   }
   // The file is in place but Aster didn't list it: the tile stays (Install tries the scan again, no download).
   rommLog(`install ${install.id}: file in place, but the library didn't list it`);

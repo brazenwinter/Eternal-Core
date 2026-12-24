@@ -31,10 +31,14 @@ test("B7: subtitles are carried from both of Streaming's players and every hand-
   assert.match(window, /if \(payload\.cmd === "sub-next"\) await reapplyBars\.current\?\.\(\)/);
 });
 
-test("B7: the loading popcorn is about 9rem and centred", () => {
+// 3.1.0 (3.0.0 tour V1): B7 misread his note; the popcorn is back to 2.5.0's, 4rem tall in the bottom-right corner.
+test("V1: the loading popcorn is 2.5.0's again: 4rem, in the corner", () => {
   const css = read("../streams/starting.css");
-  assert.match(css, /\.core-starting-popcorn \{ position: absolute; left: 50%; top: 50%;[^}]*height: 9rem; transform: translate\(-50%, -50%\)/);
-  assert.match(css, /--cinema-popcorn-size: 9rem/);
+  assert.match(css, /\.core-starting-popcorn \{ display: block; width: 2\.6rem; height: 4rem; \}/);
+  assert.match(css, /--cinema-popcorn-size: 4rem/);
+  assert.doesNotMatch(css, /9rem/);
+  const starting = read("../streams/Starting.tsx");
+  assert.match(starting, /<div className="core-starting-corner" aria-hidden="true">\n      <span className="core-starting-popcorn">/);
 });
 
 test("Q1: Core opened over a video moves it into the Player card, A makes it full screen, closing Core grows it back", () => {

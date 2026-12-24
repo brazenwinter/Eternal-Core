@@ -49,6 +49,7 @@ import { reducedMotion } from "../motion/common";
 import { pipUpNext, waitForNextInPip } from "../streams/pipNext";
 import { setPipChordHandler } from "./inputHooks";
 import { carriableSubtitle, carrySubtitles } from "./pipTracks"; // 2.5.0
+import { mpvTrackList, type MpvGet } from "./mpvRead"; // 3.1.0 (F3)
 import { eternalSettings, setEternal } from "../settings";
 import { useCoreHold } from "../shell/hold";
 import { avoidBox, cornerFor, type Box, type Context } from "./pipPlace"; // Core 2.4.0
@@ -223,9 +224,10 @@ type MpvTrackNode = { type?: string; lang?: string; title?: string; selected?: b
 async function mpvTracks(): Promise<{ subtitles?: PipSubtitle[]; wish?: PipWish }> {
   try {
     const libmpv = await import("tauri-plugin-libmpv-api");
-    const list = await libmpv.getProperty<unknown>("track-list", "node");
-    if (!Array.isArray(list)) return {};
-    const tracks = list as MpvTrackNode[];
+    // 3.1.0 (F3): one property at a time; Aster's plugin refuses the one-call "node" read of track-list.
+    const get: MpvGet = (name, format) => libmpv.getProperty<unknown>(name, format);
+    const tracks = await mpvTrackList(get) as MpvTrackNode[];
+    if (!tracks.length) api.log("info", "[core:pip] Streaming's mpv lists no tracks (track-list/count read 0)");
     const carried = carrySubtitles(tracks);
     const sub = tracks.find((track) => track.type === "sub" && track.selected);
     // 3.0.0 (B7, his 2.5.0 log had no such line): the hand-over is always logged, 0 of 0 included.

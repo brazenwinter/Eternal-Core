@@ -225,3 +225,11 @@ test("no screen outside his exceptions handles L3 or R3 itself", () => {
   assert.deepEqual(found, [], "a screen binds L3 or R3 itself: Orbit and Activities come first on every screen (shellButtons.ts); " +
     "only his exceptions (map.ts SHELL_BUTTON_KEEPERS) may keep them");
 });
+
+test("an R3 that closes the Activities drop is logged as a close (3.0.0 tour)", () => {
+  const shellButtons = read("src/eternal/controls/shellButtons.ts");
+  assert.match(shellButtons, /dropOpen/);
+  assert.match(shellButtons, /R3 → Activities closed/);
+  const drop = read("src/eternal/shell/CoreActivities.tsx");
+  assert.match(drop, /useCoreShell\.setState\(\{ dropOpen: opened \}\)/, "the drop reports whether it's open");
+});

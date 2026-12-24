@@ -16,6 +16,7 @@ import { newProfile, saveProfile, useControl, watchControl, type Profile } from 
 import { bindingLabel, choiceGroups, choices, defaultBinding } from "./bindings";
 import { activeControls, isCoreOwned, nameOf, padFor } from "./controls";
 import { ControllerDrawing } from "./Drawing";
+import { PadIcon } from "../pads/PadIcon"; // Core 3.1.0: his small controller icons in the pad list
 import { useLivePads } from "./live";
 import { openControlPage, rememberWidgetPad } from "./open";
 import { RemapList, type ListItem } from "./RemapList";
@@ -288,7 +289,7 @@ export function ControlExtended({ back, priority, leave }: {
             const entryDef = padFor(entry.kind);
             const battery = batteryOf(entry, batteries);
             return <div key={entry.key} className={`core-ctlx-pad${entry.key === pad.key ? " is-shown" : ""}${focus.zone === "pads" && focus.index === n ? " is-focused" : ""}`}>
-              <span className="core-ctlx-mini"><ControllerDrawing pad={entryDef} width={52} height={34} /></span>
+              <span className="core-ctlx-mini"><PadIcon kind={entry.kind} /></span>
               <div className="core-ctlx-pad-copy">
                 <div className="core-ctlx-pad-name">{entry.player ? <span className={`core-ctlx-badge${entry.key === pad.key ? " is-on" : ""}`}>P{entry.player}</span> : null}{padTitle(entryDef, entry)}</div>
                 <div className="core-ctlx-pad-sub">{[connectionOf(entry, connections), battery.charging ? t("charging") : null].filter(Boolean).join(" · ") || "\u00a0"}</div>

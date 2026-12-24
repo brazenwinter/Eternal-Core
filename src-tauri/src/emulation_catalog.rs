@@ -538,6 +538,23 @@ pub(crate) const CONSOLES: &[Console] = &[
         bios: VITA_FIRMWARE,
         graphics: SCALED_WIDE,
     },
+    // Core 3.1.0 ("Add PS4 to 3.1.0"): PS4 games are folders (CUSA00001 with eboot.bin and sce_sys/param.sfo), found by
+    // eternal/ps4.rs, so no file extension names them. Its firmware modules are checked by Core (eternal/ps4.rs), not here.
+    Console {
+        id: "ps4",
+        name: "PlayStation 4",
+        manufacturer: "Sony",
+        year: Some(2013),
+        icon: "ps4",
+        aliases: &["sony playstation 4", "playstation4", "orbis"],
+        unique_extensions: &[],
+        shared_extensions: &[],
+        default_emulator: "shadps4",
+        alternatives: &[],
+        legacy_preset: Some("shadps4"),
+        bios: &[],
+        graphics: SCALED_WIDE,
+    },
     Console {
         id: "master-system",
         name: "Master System",

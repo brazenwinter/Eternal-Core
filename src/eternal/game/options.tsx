@@ -34,6 +34,8 @@ import { sheetBox } from "./sheetBox";
 import { useIsSuspended } from "../resume/api";
 import { openQuickResumePage } from "../resume/open";
 import { useWalkthroughRow } from "./leftOff"; // 3.0.0: Walkthrough left the page for this sheet
+import { askUninstall } from "./uninstallAsk"; // 3.1.0 (L2): Core's own confirm for a Steam uninstall
+import { openSavesFor } from "../saves/screens"; // 3.1.0 (board M31Saves): Options › Saves on an emulated game's page
 import "./options.css";
 import { CURVE, SEC } from "../look/motion";
 
@@ -48,6 +50,7 @@ const DLC = <path d="M9 4h4a1 1 0 0 1 1 1v1.5a1.5 1.5 0 0 0 3 0V5a1 1 0 0 1 1-1h
 const CHECK = <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></>;
 const TRASH = <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />;
 const MOON = <path d="M17 3.5A8.5 8.5 0 1 0 20.5 15 7 7 0 0 1 17 3.5z" />;
+const SAVES = <><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h9.4L19 7.1v11.4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5z" /><path d="M8 4v4.5h7V4M8.5 20v-5.5h7V20" /></>;
 const IMAGE = <><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.7" /><path d="m21 16-5-5-8.5 8.5" /></>;
 
 const GONE = ["{name} is in the Recycle Bin. Install brings it back from RomM.", "{name} is off this PC, in the Recycle Bin if you change your mind."];
@@ -115,6 +118,9 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
     ...(steam ? [{ id: "core-dlc", label: t("DLC"), icon: DLC, sub: t("Add-ons you own, and the rest"), chevron: true, run: () => openCoreGamePage("dlc", game) }] : []),
     // 3.0.0 (2.5.0 tour, review L2, board Tour25GameView): Walkthrough, once he has watched one, beside DLC and Forge.
     ...(walkthrough ? [{ ...walkthrough, run: () => { close(); walkthrough.run(); } }] : []),
+    // 3.1.0 (board M31Saves): every save this game has made, where each came from, and one hold to go back.
+    ...(rom && inLibrary ? [{ id: "core-saves", label: t("Saves"), icon: SAVES, sub: t("Every save, and going back to one"), chevron: true,
+      run: () => { close(); openSavesFor(game); } }] : []),
     ...(sheet ? [] : forgeRows), // Aster mode: Forge's rows with Core's first ones
     // Core 2.4.0: a suspended game's Options lead to every suspended game (Close all is there).
     ...(suspended ? [{ id: "core-quick-resume", label: t("Quick Resume"), icon: MOON, sub: t("Every suspended game, and Close all"), chevron: true,
@@ -154,8 +160,10 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
       label: armed === "uninstall" ? again : t("Uninstall"),
       sub: game.sizeBytes ? t("Frees {size}", { size: sizeText(game.sizeBytes) }) : t("Takes it off this PC"),
       run: () => {
-        // Steam's own small dialog asks for itself; everything else takes a second press.
-        if (game.source !== "steam" && armed !== "uninstall") return arm("uninstall");
+        // Core 3.1.0 (L2): a Steam game asks in Core (hold A 1 s with the ring), then Steam removes it in the background;
+        // everything else still takes a second press.
+        if (game.source === "steam") { clear(); close(); askUninstall(game); return; }
+        if (armed !== "uninstall") return arm("uninstall");
         clear();
         close();
         void uninstall(game);

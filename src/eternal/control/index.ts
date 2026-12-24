@@ -10,12 +10,14 @@ import { controlShowAll } from "./api";
 import { watchControlRoute } from "./open";
 import { watchMenuProfiles } from "./uiRemap";
 import { watchJarvisOverGame } from "./gyro/jarvisHud"; // Core 3.0.0: Jarvis over a game (board M3Jarvis)
+import { watchGuitarKeyboard } from "./guitar/keyboard"; // Core 3.1.0: the guitar's dial on 9
 
 export function watchCoreControl() {
   watchControlRoute();
   if (!isTauri) return;
   watchMenuProfiles();
   watchJarvisOverGame();
+  watchGuitarKeyboard();
   let sent: boolean | null = null;
   let buzz: boolean | null = null;
   const sync = () => {

@@ -13,9 +13,11 @@ import { isRommServerGame } from "../romm/rommLibrary";
 import { eternalSettings, setEternal } from "../settings";
 import "./emulation.css";
 import { DUR, EASE } from "../look/motion";
+import { consolePick } from "./consolePage"; // Core 3.1.0
+import { hasShadPs4 } from "./readiness";
 
 type TabSet = "emulation";
-type Tab = { id: string; label: string; games: Game[]; signIn: never[] | string[] };
+type Tab = { id: string; label: string; games: Game[]; signIn: never[] | string[]; console?: string };
 
 type MoveState = { set: TabSet | null; moving: string | null; draft: string[] | null; shown: Partial<Record<TabSet, string[]>> };
 export const useTabMove = create<MoveState>(() => ({ set: null, moving: null, draft: null, shown: {} }));
@@ -49,7 +51,12 @@ export function coreEmulationCollections<T extends Tab>(list: T[], emulated: Gam
     ?? { ...(all ?? list[0]), id: "emulation:fav", label: "Favorites", games: emulated.filter((game) => game.favorite), signIn: [] } as unknown as T;
   const installed = { ...(all ?? list[0]), id: "emulation:installed", label: "Installed",
     games: emulated.filter((game) => !isRommServerGame(game)), signIn: [] } as unknown as T;
-  const rest = list.filter((entry) => entry.id !== "emulation:all" && entry.id !== "emulation:fav");
+  // Core 3.1.0 (board M31Console): each console's tab shows what its page's chip picked (consolePage.tsx), and PS4
+  // has its tab, with its page's setup card, once shadPS4 is set up and before Core finds its first game.
+  const rest = list.filter((entry) => entry.id !== "emulation:all" && entry.id !== "emulation:fav")
+    .map((entry) => entry.console ? { ...entry, games: consolePick(entry.console, entry.games) } : entry);
+  if (!rest.some((entry) => entry.console === "ps4") && hasShadPs4())
+    rest.push({ ...(all ?? list[0]), id: "emulation:ps4", label: "Sony PlayStation 4", console: "ps4", games: consolePick("ps4", []), signIn: [] } as unknown as T);
   const natural = [...(all ? [all] : []), favorites, installed, ...rest];
   return arrange(natural, draft ?? orderTabs(natural.map((entry) => entry.id), savedOrder("emulation")));
 }

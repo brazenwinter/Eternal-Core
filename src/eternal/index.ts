@@ -123,3 +123,6 @@ watchMotionTrace();
 // Core 3.0.0: the stick shortcuts in games: the last 30 seconds' switch reaches Rust, the dial's page state (ingame/actions.ts).
 import { watchIngame } from "./ingame/actions";
 watchIngame();
+// Core 3.1.0 (emulation item 1): after an emulated game stops its save goes up to RomM, when Saves follow you is on (saves/api.ts).
+import { watchSaves } from "./saves/api";
+watchSaves();

@@ -559,6 +559,33 @@ Added in 3.0.0 (gray-screen hardening, notices, build/3.0-sys), each marked `Cor
   and `aster-exit-page-lost` (76).
 - `src/notifications.ts`: `logShownNotice(entry)` in `notify` (every warning notice reaches aster.log).
 
+Added in 3.1.0 (games, build/3.1-games), each marked `Core 3.1.0`:
+
+- `src-tauri/src/epic_signin.rs`: the sign-in windows are no longer InPrivate (`.incognito(true)` removed, the session
+  stays); every page and step logs `[core:epic]` with host and path only; the page script also returns Epic's error body,
+  and a corrective action (`eternal/epic_steps.rs`) opens Epic's own page for that step in the same window, waits until
+  he leaves it, then goes back to sign-in. New `step_authorization`. Core never accepts or clicks anything there.
+- `src-tauri/src/external_stores.rs`: `link_epic_library` retries up to `epic_steps::MAX_STEPS` times through
+  `step_authorization` when the token exchange asks for a step; Epic's exchange and library read go through
+  `epic_steps::exchange` / `library_read` (logged without tokens).
+- `src-tauri/src/lib.rs`: after `scan_installed` in rescan, one `epic_steps::log_library` line (launcher, Core and owned
+  counts).
+- `src-tauri/src/uninstall.rs`: the `steam` arm calls `eternal::steam_uninstall::start` (Steam uninstalls in the
+  background after Core's own confirm); the old `steam://uninstall` route is `steam_dialog`, the fallback, and follows
+  Steam's dialog window.
+- `src-tauri/src/launcher.rs`: `matches_normalized` doesn't count an uninstaller or cleaner in the game's folder
+  (`steam_uninstall::is_cleaner`) as the game.
+- `src/store.ts`: Steam left out of the "Opening {store} to uninstall" toast (Core shows its own steps).
+- `src/views/Details.tsx`: `useSizeBefore` and a "Download size" hero stat for a Steam game not installed.
+Added in 3.1.0 (saves, pairing, emulator versions, build/3.1-saves), each marked `Core 3.1.0`:
+
+- `src/store.ts`: one line after Forge's in the launch path, `saves.savesBeforePlay(game)` (src/eternal/saves/api.ts); it
+  always lets the game start.
+- `src-tauri/src/emulators.rs`: `#[path = "eternal/saves_target.rs"] pub(crate) mod core_saves;` beside `core_romm`.
+- `src-tauri/src/emulator_portable.rs`: `INSTALL` and `replace_installed` are `pub(crate)`; `replace_installed` hands the
+  previous version to `eternal::emu_keep::keep_previous` instead of recycling it; `update_in_background` asks
+  `emu_keep::may_update` before an update and tells `emu_keep::updated` after one.
+
 ## Known limits
 
 - The workflow token can't push commits that change files in `.github/workflows`. If upstream ever
@@ -1113,6 +1140,7 @@ Added in 3.0.0 (motion, build/3.0-motion; review items M3 and M4), each marked `
 - Core's own: `src/eternal/look/motion.css` + `motion.ts` (the tokens), `motionLine.ts` + `motionTrace.ts` (the probe),
   `src-tauri/src/eternal/tour_report.rs` (the tour report's Motion check), `src/eternal/ui/OptionsSheet.tsx` (the one sheet;
   `src/eternal/controls/OptionsSheet.tsx` is an adapter over it).
+
 Added in 3.0.0 (game slice, build/3.0-game), each marked `Core 3.0.0`:
 
 - `src/views/Details.tsx`: the 2.4.0 "core" zone is gone (`useLeftOffCards`, `<LeftOffRow>`, `openCardOptions` and their
@@ -1149,6 +1177,20 @@ Added in 3.0.0 (the small emulation fixes, build/3.0-emu), each marked `Core 3.0
 - `src-tauri/src/emulator_retro_login.rs`: a `Value::Hardcore` row for every emulator (RetroArch, DuckStation, PCSX2,
   Flycast, Dolphin, PPSSPP); `apply` (sign-in) writes hardcore off; `apply_for_game` writes it per game.
 
+Added in 3.1.0 (the picture slice, emulation items 7, 19, 21, build/3.1-picture), each marked `Core 3.1.0`:
+
+- `src-tauri/src/emulators.rs` (`game_for_launch`): `eternal::picture::for_launch` once after the game's settings are read
+  (it may switch the TV to 120 Hz; the plan puts it back if the launch stops); hardcore also yields to `picture.hardcore_yields()`;
+  after `render_target`, Made for this TV's target (`picture.tuned_target()`, with Aster's preset set to Maximum for it) and
+  the console look's CRT (`picture.crt()`); in the RetroArch branch, `eternal::picture::retroarch` adds its lines to the
+  appended config and may give the shader (`shader.or(core_shader)`); around `duckstation_video::prepare`,
+  `picture::duckstation_recover` before and `picture::duckstation` after (its cleanup runs before Aster's); before
+  `log_launch_firmware`, `picture::presenter` (PS2/PS3 trial) and `picture.take_screen()` chained into the cleanup.
+- `src/components/EmulationGraphicsSettings.tsx`: `usePictureGlobal(!scopeId)`; its `actions` after the CRT effect's and its
+  `rows(focus, saving)` in `afterOption("crt")` (all consoles only).
+- `src/components/EmulatorNativeSettings.tsx`: `usePicturePanelRows` rows before the emulator's own on its main page, and
+  `pictureContext` for their explanation.
+
 Added in 3.0.0 (every controller, build/3.0-pads), each marked `Core 3.0.0`:
 
 - `src-tauri/src/guide.rs`: one line in `pad_haptic`, `crate::eternal::wiimote_ext::menu_tick()` before the haptic is stored,
@@ -1163,3 +1205,76 @@ Added in 3.0.0 (gyro, trackpads and Jarvis over a game, build/3.0-gyro), each ma
   symbols and moved into the controller thread; `motion_reader.forget(handle)` where a pad is closed; the Core Control sample
   gets `motion: motion_reader.read(pad.handle, control_engine)` (gyro sensor on only while the engine reads live); the Select
   gate is skipped when `eternal::control::select_for_game()` says the game in front keeps a held Select (its page said so).
+
+Added in 3.1.0 (motion, build/3.1-motion; 3.0.0 tour review items M1 to M5), each marked `Core 3.1.0`:
+
+- `src/components/SectionNavigation.tsx`: the pill effect (glide and measure only) places the pill through
+  `pillOff`/`glidePill` (orbitGlide.ts decides the first placement; no 450 ms ignore window), a second span
+  `core-glide-line` beside the pill, and the tabs' arrival in Core's look: 30 ms apart up to .24 s (`staggerMs`) with a
+  scale from .9 on `SPRING_POP` (Aster mode keeps Aster's .35 s stagger, no scale). Button handling untouched.
+- `src/views/Library.tsx`: one `useGridSlide(grid, filterPage, f, filters.length, coreBar && !reduced)` line: the grid of a
+  new collection slides in from the side of the shoulder pressed (and takes the place of the page fade for that change).
+- Core's own: `src/eternal/shell/orbitGlide.ts`, `libraryBar.tsx`/`.css`, `libraryBarRules.ts` (`rowsOf`), `orbit.css`,
+  `core-activities.css` + `CoreActivities.tsx` (the drop), `look/motion.css` + `motion.ts` (pop, spring, stagger),
+  `look/motionLine.ts` + `motionTrace.ts` (kind=drop), `look/frame.css` (the drop's look as values),
+  `controls/shellButtons.ts` (R3 with the drop open logs "R3 → Activities closed"), `tour_report.rs` (the glide check).
+Added in 3.1.0 (controls, build/3.1-controls), each marked `Core 3.1.0`:
+
+- `src/components/QuickMenu.tsx`: `BatteryChips` (src/eternal/pads/BatteryChips.tsx, `where="cc"`) in place of Aster's
+  `ControllerBatteries` in the Control Center's header; in Aster mode it renders Aster's `ControllerBatteries` itself.
+- `src/App.tsx`: one `if (coreMarksOn()) continue;` in the controller battery notice loop, so Aster's 20% notice shows only in
+  Aster mode (Core's own notices at 15% and 5% come from src/eternal/pads/batteryWatch.ts).
+- `src-tauri/src/guide.rs`: `home_pad` (the kind of the pad whose Home is held, from `eternal::pads::identify`) passed to
+  `eternal::shortcuts::home_chord` and sent with the Home strip's event; over a game, the `shortcutList` action shows the
+  Control Center's window (`show(&handle, false, false)` on the main thread) so the list opens there.
+- `src-tauri/src/launcher.rs`: `display_probe::launching(&game.id)` before `game_for_launch` (read only), and in
+  `close_session` the poll goes through `eternal::quiet_close::poll` (30 ms while a suspended game closes quietly).
+- `src-tauri/src/launch_curtain.rs`: in `watch`, after `setup_screen.release()`, `display_probe::handed_over(...)` (read only).
+Added in 3.1.0 (the pages slice of the 3.0.0 tour, build/3.1-pages), each marked `Core 3.1.0`:
+
+- `src/components/GameQuickMenu.tsx`: `menuFocus` starts empty when Core's sheet is in use (`coreItems.sheet`), so the
+  sheet opens on its first row; Aster's own menu still starts on Properties (G1).
+- `src/components/InlineKeyboard.tsx`: an optional `className` prop on the keyboard's panel (Core's search docks it, S1).
+- `src/components/inline-keyboard.css`: a block at the end under `:root:not(.core-aster-mode)` (black keys, no footer room,
+  a short fade); Aster mode is untouched.
+- `src/components/EmulationEnhancements.tsx`: the improvements error is kept (`improvementsIssue`) and an empty main page
+  shows one read-only row saying why (R2, FOR-ASTER.md 42).
+- `src/views/StreamingTab.tsx`: `size="8rem"` on the Ways to watch searching orb in Core's look (V2).
+
+Added in 3.1.0 (emulation items 3, 4, 10 and 14, build/3.1-library), each marked `Core 3.1.0`:
+
+- `src-tauri/src/emulators.rs`, `game_for_launch` (three small calls, each its own line, so the other 3.1.0 slices merge
+  beside them): `crate::eternal::rom_check::before_launch(..)?` after the ROM is validated (a file the emulator can't start
+  stops with its reason); `add_dolphin_options(.., &disc_change::dolphin_options(&path))` after Dolphin's audio arguments
+  (Dolphin swaps discs by itself when started from a disc list, this launch only); `disc_change::reset` and
+  `start_times::begin` just before `Ok(Some(EmulatorLaunch {…}))` (the start disc, and the watcher for the start times).
+- `src-tauri/src/eternal/romm_target.rs` (Core's, declared inside emulators.rs): `set_up_for`, `profile_for`, `lack`,
+  `game_setup` and `disc_paths` read Aster's private profile helpers (`has_retroarch_core`, `configured_retroarch_core`,
+  `game_profile`, `numbered_discs`, `disc_formats`).
+- `src/views/Details.tsx`: `usePlayCheck(game)` beside `useRommInstall`, and `withPlayCheck(…, corePlayCheck)` around
+  `actionsFor(…)` (the Play button says why a file can't start, or that a BIOS is missing).
+Added in 3.1.0 (his CRKD Gibson guitar, build/3.1-guitar), each marked `Core 3.1.0`:
+
+- `src-tauri/src/guide.rs`: where a pad opens, one `[core:guitar]` line for a guitar (`eternal::guitar::connect_line`: the names
+  Windows and SDL give it, its ids, driver and how it's connected); in the controller loop, `eternal::guitar::observe(...)` for a
+  guitar (its whammy's rest is read once as it connects).
+- `src-tauri/src/emulators.rs`: in the PCSX2 branch of `game_for_launch`, after `pcsx2_video::prepare`, one call
+  `crate::eternal::guitar::prepare_pcsx2(...)` (its settings copied out first, so the lock isn't held while the disc is read):
+  Guitar Hero II only, port 1 becomes PCSX2's guitar through Core's own input profile.
+
+Added in 3.1.0 (consoles and PS4, build/3.1-consoles), each marked `Core 3.1.0`:
+
+- `src/views/Library.tsx`: imports from `eternal/emulation/consolePage`; `useConsolePickKey()` beside `useCoreTabDraft` and in
+  the collections memo's dependencies; `<CoreConsoleBloom>` just before `{header}`; `<CoreConsolePage>` as the first child of
+  `.grid-scroll`; Up at the grid's first row (both the plain and the justified grid) asks `coreConsoleUp()` first.
+- `src/components/EmulationConsoleMark.tsx`: `ps4: "Sony PlayStation 4"` in the names, and PS4 left out of the wordmarks
+  (no wordmark file; its LaunchBox-style mark is `public/emulation-console-marks/launchbox/ps4.png`, Core's own drawing).
+- `src/emulator.ts`: the `shadps4` preset (`-f true -g {rom}`, kind files) and `shadps4` in the portable presets.
+- `src-tauri/src/emulation_catalog.rs`: the `ps4` console (no extensions, emulator `shadps4`, no BIOS list: its firmware
+  modules are checked by eternal/ps4.rs).
+- `src-tauri/src/rom_discovery.rs`: a `ps4_folder` helper, and one PS4 check in each Directory arm (guided scan after PS3;
+  the catalog walk before Vita), both through `eternal::ps4::folder_game`.
+- `src-tauri/src/emulators.rs`: `scan` reads a shadPS4 folder per game (`ps4::folder_game`), DETECTABLE gains `shadps4`
+  (`shadPS4.exe`, ps4), and `discover` adds shadPS4's own game folders.
+- `src-tauri/src/emulator_portable.rs`: the `shadps4` package (v.0.21.0, pinned), `shadps4` in PORTABLE, its data folder
+  `user`, and its GitHub release asset (`shadps4-win64-sdl-*.zip`).

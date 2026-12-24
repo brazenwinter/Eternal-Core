@@ -73,7 +73,17 @@ fn read_types(path: &Path, wanted: &HashSet<u32>) -> Result<(u32, HashMap<u32, S
     read_from(BufReader::with_capacity(256 * 1024, file), wanted)
 }
 
-fn read_from<R: Read + Seek>(mut reader: R, wanted: &HashSet<u32>) -> Result<(u32, HashMap<u32, String>), String> {
+fn read_from<R: Read + Seek>(reader: R, wanted: &HashSet<u32>) -> Result<(u32, HashMap<u32, String>), String> {
+    let (version, strings, blocks) = read_blocks(reader, wanted)?;
+    let found = blocks.into_iter()
+        .filter_map(|(appid, data)| common_type(&data, strings.as_deref()).map(|kind| (appid, kind.to_ascii_lowercase())))
+        .collect();
+    Ok((version, found))
+}
+
+/// The file's format version, its string table (v29) and the binary key values of each entry asked for (the bytes
+/// after its fixed fields). Core 3.1.0: shared with steam_size.rs (a game's size before it downloads).
+pub(crate) fn read_blocks<R: Read + Seek>(mut reader: R, wanted: &HashSet<u32>) -> Result<(u32, Option<Vec<String>>, HashMap<u32, Vec<u8>>), String> {
     let magic = u32_le(&mut reader).map_err(|_| "too short".to_string())?;
     let version = match magic {
         MAGIC_27 => 27,
@@ -107,12 +117,15 @@ fn read_from<R: Read + Seek>(mut reader: R, wanted: &HashSet<u32>) -> Result<(u3
         if size > 64 * 1024 * 1024 { return Err(format!("entry {appid} too large")); }
         let mut block = vec![0u8; size];
         reader.read_exact(&mut block).map_err(|error| error.to_string())?;
-        if let Some(kind) = common_type(&block[fixed..], strings.as_deref()) {
-            found.insert(appid, kind.to_ascii_lowercase());
-        }
+        found.insert(appid, block.split_off(fixed));
         if found.len() == wanted.len() { break; }
     }
-    Ok((version, found))
+    Ok((version, strings, found))
+}
+
+/// Core 3.1.0: the path of Steam's local app info cache, when Steam is installed.
+pub(crate) fn appinfo_path() -> Option<std::path::PathBuf> {
+    Some(crate::library::steam::steam_root()?.join("appcache").join("appinfo.vdf"))
 }
 
 fn string_table<R: Read>(reader: &mut R) -> Result<Vec<String>, String> {

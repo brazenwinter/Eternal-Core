@@ -455,3 +455,27 @@ How to keep this list:
 - **Fix (Core 3.0.0):** a WGI reading of exactly 10% is dropped when a Bluetooth reading for the same pad is above 20%; the
   Bluetooth reading is used instead. Other WGI readings are untouched.
 - **Where:** src-tauri/src/pad_battery.rs (`false_ten`, `preferred_power`).
+
+## 42. The Enhancements page opens blank and hides its error
+- **What:** `EmulationEnhancements`'s main page lists only what exists (Gecko codes, patches, Eden's status, a texture pack).
+  For a game with none of these, or when `emulation_game_enhancements` fails, the page is empty with no line at all:
+  `gameImprovements(...).then(..., () => {})` swallows the error. Aster's own game menu hides the row when it would be
+  empty, but any other way in (Core's Forge row) shows a blank panel.
+- **Fix (Core 3.1.0):** the error is kept and shown, and an empty main page shows one read-only row saying why: the error,
+  "No codes, patches or texture pack were found for it", or, when the texture answer is `unsupported`, that the game's
+  emulator isn't one set up from here.
+- **Where:** src/components/EmulationEnhancements.tsx (`improvementsIssue`, the `none` row).
+
+## 43. Epic sign-in forgets itself and stops at Epic's policy step
+- **What:** `epic_signin.rs` opens Epic's sign-in in an InPrivate (`incognito`) window, so the Epic session is lost every
+  time, and when the token exchange answers with a corrective action (for example a privacy policy to accept) Aster shows
+  the raw error and the account never links.
+- **Fix (Core 3.1.0):** no InPrivate; on a corrective action the same window opens Epic's own page for that step so the
+  player accepts it there himself, then sign-in carries on. Nothing is accepted for him.
+- **Where:** src-tauri/src/epic_signin.rs, src-tauri/src/external_stores.rs, src-tauri/src/eternal/epic_steps.rs.
+
+## 44. Uninstalling a game counts as playing it
+- **What:** `launcher.rs` matches any process from the game's folder, so the game's own uninstaller or cleaner (for
+  example `unins000.exe`) starts a play session.
+- **Fix (Core 3.1.0):** a folder match skips uninstallers and cleaners (`is_cleaner`); exe names the game lists still match.
+- **Where:** src-tauri/src/launcher.rs, src-tauri/src/eternal/steam_uninstall.rs.

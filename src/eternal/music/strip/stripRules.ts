@@ -43,12 +43,18 @@ export function stripLit(now: number, changedAt: number, pressedAt: number): boo
   return now - Math.max(changedAt, pressedAt) < LIT_MS;
 }
 
-/** The strip's second line: Core's own notice, else Up next, else nothing. Never "Getting it ready" for long: a song on
- *  its way says so only while it loads. */
-export function stripLine(input: { notice?: string | null; loading: boolean; next?: string | null; episode: boolean },
-  words: { ready: string; upNext: string; podcast: string }): string | null {
+/** 3.1.0 (A2, board Tour30Strip): the room the line takes from the page frame (its foot fades under the line). */
+export const STRIP_ROOM = "1rem";
+/** 3.1.0: how high the line reaches (24 px up + 66 px tall at 1080p, plus a hair): what sits at the bottom left rises to it. */
+export const STRIP_TOP = "5.75rem";
+
+/** 3.1.0 (A2): the words after the title on the one line: Core's own notice, a song on its way, "Paused", else the artist
+ *  (a podcast with none says Podcast). Up next is the Music page's and the Player widget's, not the line's. */
+export function stripSubject(input: { notice?: string | null; loading: boolean; paused: boolean; artist?: string | null; episode: boolean },
+  words: { ready: string; paused: string; podcast: string }): string | null {
   if (input.notice) return input.notice;
   if (input.loading) return words.ready;
-  if (input.next) return `${words.upNext} · ${input.next}`;
+  if (input.paused) return words.paused;
+  if (input.artist) return input.artist;
   return input.episode ? words.podcast : null;
 }

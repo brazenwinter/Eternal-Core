@@ -1,0 +1,61 @@
+/* Core 3.1.0 (board Tour30Music): lyrics that follow the song (U3), in the full player's side menu and in a Lyrics view
+   of their own; the "Radio continues" mark in Up next (U4). The lit line sits 40% of the way down; past lines dim, the
+   next ones wait; each word of the lit line lights in turn. Only transform (the list) and opacity (lines and words)
+   move, on Core's motion tokens; Reduce Motion and Core's animations off: no sweep, the list jumps. */
+
+.cm-lyrics { position: relative; overflow: hidden; min-height: 0; flex: 1;
+  mask-image: linear-gradient(180deg, transparent, #000 12%, #000 82%, transparent); }
+.cm-lyrics-list { will-change: transform; transition: transform var(--core-dur-4, 600ms) var(--core-ease-std, cubic-bezier(.4, 0, .2, 1)); }
+.cm-lyrics-line { margin: 0 0 1.25rem; font-size: 1.75rem; font-weight: 750; line-height: 1.3; color: #f4f4f1; opacity: .5;
+  transition: opacity var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)); }
+.cm-lyrics-line.is-past { opacity: .3; }
+.cm-lyrics-line.is-now { opacity: 1; font-weight: 850; }
+.cm-lyrics-word { opacity: .45; transition: opacity var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)); }
+.cm-lyrics-word.is-lit { opacity: 1; }
+.cm-lyrics.is-still .cm-lyrics-word { opacity: 1; transition: none; }
+.cm-lyrics.is-still .cm-lyrics-list { transition: none; }
+.cm-lyrics-source { display: block; margin-top: 1.5rem; font-size: .9375rem; color: rgb(244 244 241 / .5); }
+
+/* In the side menu. */
+.cm-fp-panel .cm-lyrics { padding: 0 1rem; }
+
+/* The Lyrics view: the song on the left (340 px cover), the lines on the right; the lit line 60 px, the others 40 px. */
+.cm-lyr { position: absolute; z-index: 5; inset: -1rem calc(-1 * var(--gutter, 4.5rem)) -3rem -6.5rem; display: grid;
+  grid-template-columns: 21.25rem minmax(0, 1fr); gap: 6rem; align-items: stretch; padding: 0 6.5rem 0 6.5rem; background: #000;
+  animation: cm-lyr-in var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)) both; }
+@keyframes cm-lyr-in { from { opacity: 0; transform: translateY(1rem); } to { opacity: 1; transform: none; } }
+.cm-lyr-song { align-self: center; display: grid; gap: .5rem; }
+.cm-lyr-cover { width: 21.25rem; border-radius: 1.25rem; box-shadow: 0 30px 80px rgb(0 0 0 / .6); }
+.cm-lyr-song strong { margin-top: 1rem; font-size: 1.875rem; font-weight: 800; color: #f4f4f1; }
+.cm-lyr-song span { font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .66); }
+.cm-lyr-line { position: relative; height: 5px; margin-top: 1rem; border-radius: 3px; background: rgb(244 244 241 / .2); overflow: hidden; }
+.cm-lyr-line > i { position: absolute; inset: 0; border-radius: 3px; background: #f4f4f1; transform: translateX(calc((var(--core-fill, 0) - 1) * 100%)); transition: transform .5s linear; }
+.cm-lyr-times { display: flex; justify-content: space-between; font-size: 1.0625rem; font-weight: 650; color: rgb(244 244 241 / .6); font-variant-numeric: tabular-nums; }
+.cm-lyr-words { display: flex; flex-direction: column; min-height: 0; padding-top: 4rem; }
+.cm-lyr-chips { display: flex; gap: .625rem; margin-bottom: 1.5rem; }
+.cm-lyr-chips span { display: inline-flex; align-items: center; height: 2.125rem; padding: 0 .875rem; border-radius: .5rem; font-size: .9375rem; font-weight: 650;
+  color: rgb(244 244 241 / .72); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .2); }
+.cm-lyr .cm-lyrics-line { font-size: 2.5rem; margin-bottom: 1.75rem; }
+.cm-lyr .cm-lyrics-line.is-now { font-size: 3.75rem; letter-spacing: -.01em; }
+.cm-lyr-plain { overflow-y: auto; scrollbar-width: none; flex: 1; min-height: 0; }
+.cm-lyr-plain::-webkit-scrollbar { display: none; }
+.cm-lyr-plain p { margin: 0 0 1.25rem; font-size: 2.25rem; font-weight: 750; line-height: 1.3; color: rgb(244 244 241 / .85); }
+.cm-lyr-quiet { align-self: center; font-size: 1.5rem; color: rgb(244 244 241 / .6); }
+
+/* Up next: where Core's list ends and the radio takes over. */
+.cm-fp-radio { display: flex; align-items: center; gap: .75rem; margin: .5rem .875rem .25rem; }
+.cm-fp-radio strong { font-size: .8125rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, #3fd0e0); white-space: nowrap; }
+.cm-fp-radio i { flex: 1; height: 1.5px; background: var(--accent, #3fd0e0); opacity: .3; }
+.cm-fp-radio small { font-size: .875rem; color: rgb(244 244 241 / .55); white-space: nowrap; }
+
+/* Share to phone: the QR code inside the sheet. */
+.cm-share { display: grid; justify-items: center; gap: .875rem; padding: .5rem 1.5rem 1.25rem; text-align: center; }
+.cm-share img { width: 15rem; height: 15rem; border-radius: 1rem; background: #fff; padding: .75rem; box-sizing: border-box; image-rendering: pixelated; }
+.cm-share p { margin: 0; font-size: 1.0625rem; color: rgb(244 244 241 / .72); }
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-lyrics-list, .cm-lyrics-line, .cm-lyrics-word { transition: none; }
+  .cm-lyr { animation: none; }
+}
+:root[data-animations-off] :is(.cm-lyrics-list, .cm-lyrics-line, .cm-lyrics-word) { transition: none; }
+:root[data-animations-off] .cm-lyr { animation: none; }

@@ -132,3 +132,34 @@
 /* 3.0.0 (B6): a game he owns in the Store results says Owned where the price would be, in a quiet outlined chip. */
 .core-sr-value.is-owned { padding: .15rem .55rem; border-radius: .45rem; color: rgb(244 244 241 / .86); font-weight: 650;
   box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .22); }
+
+/* 3.1.0 (3.0.0 tour S1, "search bar is two different colors", "more than half the screen is just the keyboard"; board
+   Tour30Search). One colour: the layer is solid black (Settings no longer shows through), and so is the keyboard. While
+   typing, a smaller keyboard docks on the left under the field (InlineKeyboard's className "core-s-dock") and the results
+   stay live on the right, so typing never hides them; nothing is kept for the footer Core removed. The group chips are
+   rings (Jarvis cyan on the active one), not a grey pill with a second line. Aster mode keeps 3.0.0's screen. */
+:root:not(.core-aster-mode) .core-search { background: #000; }
+:root:not(.core-aster-mode) .core-search .core-s-chips { gap: .5rem; }
+:root:not(.core-aster-mode) .core-search .core-s-chip { height: 2.75rem; padding: 0 1.125rem; border-radius: 999px; font-size: 1.1875rem; }
+:root:not(.core-aster-mode) .core-search .core-s-chip.core-pill.is-active {
+  background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; color: #bff3f9; box-shadow: inset 0 0 0 2px var(--core-s-cyan);
+}
+:root:not(.core-aster-mode) .core-search .core-s-chip.core-pill.is-active::after { content: none; }
+:root:not(.core-aster-mode) .core-search .core-s-chip.core-pill.is-active.is-focused { box-shadow: inset 0 0 0 2px var(--core-s-cyan), 0 0 0 3px var(--ui-accent, #E0314A); }
+:root:not(.core-aster-mode) .core-search .core-cnt { background: transparent; box-shadow: inset 0 0 0 1px rgb(244 244 241 / .22); }
+/* Typing: the keys on the left (104 to 816 px at 1080p), a hairline, the results from 896 px to the right edge. */
+:root:not(.core-aster-mode) .core-search.is-typing .core-s-results { left: 56rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); }
+:root:not(.core-aster-mode) .core-search.is-typing::before {
+  content: ""; position: absolute; left: 53.5rem; top: 18rem; bottom: var(--core-page-gap, 2.25rem); width: 1.5px; background: rgb(244 244 241 / .1);
+  animation: core-tab-in var(--core-dur-2) var(--core-ease-out) both;
+}
+.core-s-live { display: flex; align-items: baseline; gap: .75rem; min-width: 0; }
+.core-s-live-title { font-size: 1.5rem; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-s-live-note { flex: none; font-size: 1.0625rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+/* The dock: 712 px wide, 18rem from the top, keys 64 x 56 px with 8 px between them, black with a thin outline; the focused
+   key keeps the accent ring. No fade band and no footer room under it. */
+:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock {
+  inset: 18rem auto auto var(--pad-x, 6.5rem); width: 44.5rem; padding: 0; justify-items: stretch; background: #000;
+}
+:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock::before { content: none; }
+:root:not(.core-aster-mode) .aster-inline-keyboard.core-s-dock .osk.aster-osk { width: 100%; margin: 0; --osk-key-height: 3.5rem; --osk-gap: .5rem; }

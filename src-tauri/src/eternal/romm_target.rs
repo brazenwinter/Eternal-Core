@@ -58,7 +58,19 @@ pub(crate) fn target(settings: &crate::store::Settings, platform: &str, file_nam
     }
     // Why not: no emulator for the console, one that doesn't open the file, or one without a folder.
     let extension = Path::new(file_name).extension().and_then(|ext| ext.to_str()).unwrap_or_default();
-    let set_up: Vec<Profile> = settings.aster.as_ref().and_then(|aster| aster.get("emulatorProfiles"))
+    let set_up = set_up_for(settings, console);
+    let named = |profile: &Profile| (profile.preset.clone(), if profile.name.trim().is_empty() { profile.preset.clone() } else { profile.name.clone() });
+    let Some(first) = set_up.first() else { return Target::NeedsEmulator(console.default_emulator) };
+    match set_up.iter().find(|profile| profile.kind == "rpcs3" || profile.reads_format(extension)) {
+        Some(profile) => { let (preset, name) = named(profile); Target::NoFolder(preset, name) }
+        None => { let (preset, name) = named(first); Target::CantOpen(preset, name) }
+    }
+}
+
+/// The emulators set up (their program on this PC) that play a console: one chosen for it, else the console's usual
+/// emulator or an alternative, else RetroArch with the console's core.
+fn set_up_for(settings: &crate::store::Settings, console: &crate::emulation_catalog::Console) -> Vec<Profile> {
+    settings.aster.as_ref().and_then(|aster| aster.get("emulatorProfiles"))
         .and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(|value| {
             let profile: Profile = serde_json::from_value(value.clone()).ok()?;
             if profile.executable.is_empty() || !Path::new(&profile.executable).is_file() { return None; }
@@ -69,11 +81,83 @@ pub(crate) fn target(settings: &crate::store::Settings, platform: &str, file_nam
                     || (preset == "retroarch" && has_retroarch_core(&profile, console.id)),
             };
             fits.then_some(profile)
-        }).collect();
-    let named = |profile: &Profile| (profile.preset.clone(), if profile.name.trim().is_empty() { profile.preset.clone() } else { profile.name.clone() });
-    let Some(first) = set_up.first() else { return Target::NeedsEmulator(console.default_emulator) };
-    match set_up.iter().find(|profile| profile.kind == "rpcs3" || profile.reads_format(extension)) {
-        Some(profile) => { let (preset, name) = named(profile); Target::NoFolder(preset, name) }
-        None => { let (preset, name) = named(first); Target::CantOpen(preset, name) }
+        }).collect()
+}
+
+/// Core 3.1.0 (item 3): the emulator set up for a console, as (preset, program), for placing updates and DLC.
+pub(crate) fn profile_for(settings: &crate::store::Settings, platform: &str) -> Option<(String, String)> {
+    let console = console_by_id(platform)?;
+    set_up_for(settings, console).into_iter().next().map(|profile| (profile.preset, profile.executable))
+}
+
+/// Core 3.1.0 (item 4): what a console still lacks before its games play, short of its BIOS (readiness.rs checks that
+/// with Aster's own BIOS check).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Lack {
+    /// No emulator set up for it: the console's usual one (preset id).
+    Emulator(&'static str),
+    /// RetroArch is set up but has no core for this console: the core's file name.
+    Core(String),
+    /// Set up: the profile's id, preset, program, name, chosen BIOS folder, arguments and its RetroArch core.
+    Nothing { id: String, preset: String, executable: String, name: String, bios_folder: Option<String>, arguments: Vec<String>, core: Option<String> },
+}
+
+pub(crate) fn lack(settings: &crate::store::Settings, platform: &str) -> Option<Lack> {
+    let console = console_by_id(platform)?;
+    if let Some(profile) = set_up_for(settings, console).into_iter().next() {
+        let core = (profile.preset == "retroarch").then(|| configured_retroarch_core(&profile, console.id)).flatten()
+            .map(|path| path.to_string_lossy().into_owned());
+        if profile.preset == "retroarch" && core.is_none() {
+            return Some(Lack::Core(crate::emulator_portable::retroarch_core_name(console.id).unwrap_or("its core").to_string()));
+        }
+        let name = if profile.name.trim().is_empty() { profile.preset.clone() } else { profile.name.clone() };
+        return Some(Lack::Nothing { id: profile.id, preset: profile.preset, executable: profile.executable, name,
+            bios_folder: profile.bios_folder, arguments: profile.arguments, core });
     }
+    // RetroArch set up, but without this console's core: the core is what's missing, not an emulator.
+    let retroarch = saved_profiles(settings).into_iter().any(|profile| profile.preset == "retroarch" && Path::new(&profile.executable).is_file());
+    if retroarch && console.default_emulator == "retroarch" {
+        if let Some(core) = crate::emulator_portable::retroarch_core_name(console.id) { return Some(Lack::Core(core.to_string())); }
+    }
+    Some(Lack::Emulator(console.default_emulator))
+}
+
+/// Core 3.1.0 (item 4): what one library game launches with, for the game page's Play check: its file, its console and
+/// its emulator (preset, program, profile id, chosen BIOS folder, arguments, RetroArch core).
+pub(crate) struct GameSetup {
+    pub rom: PathBuf,
+    pub platform: Option<String>,
+    pub preset: String,
+    pub executable: String,
+    pub profile_id: String,
+    pub bios_folder: Option<String>,
+    pub arguments: Vec<String>,
+    pub core: Option<String>,
+    /// The formats the emulator reads (for finding a game's other discs).
+    pub formats: HashSet<String>,
+}
+
+pub(crate) fn game_setup(user: &crate::store::UserData, game_id: &str) -> Option<GameSetup> {
+    let source_id = game_id.strip_prefix("custom:").unwrap_or(game_id);
+    let custom = user.custom.iter().find(|entry| entry.id == source_id)?;
+    let rom = PathBuf::from(custom.rom_path.as_ref()?);
+    let profiles = saved_profiles(&user.settings);
+    let profile = game_profile(custom, &profiles)?;
+    let platform = game_emulation_platform(custom, &user.settings).map(str::to_owned);
+    let core = (profile.preset == "retroarch").then(|| platform.as_deref().and_then(|platform| configured_retroarch_core(profile, platform))).flatten()
+        .map(|path| path.to_string_lossy().into_owned());
+    Some(GameSetup { rom, platform, preset: profile.preset.clone(), executable: profile.executable.clone(), profile_id: profile.id.clone(),
+        bios_folder: profile.bios_folder.clone(), arguments: profile.arguments.clone(), core, formats: disc_formats(profile) })
+}
+
+/// Core 3.1.0 (item 10): a game's discs in order: its disc list's entries, else the numbered discs beside it (Aster's own
+/// grouping, the one Game settings › Disc uses). Fewer than two: not a multi-disc game.
+pub(crate) fn disc_paths(setup: &GameSetup) -> Vec<PathBuf> {
+    if matches!(extension(&setup.rom).as_str(), "m3u" | "m3u8") {
+        let Some(parent) = setup.rom.parent() else { return Vec::new() };
+        let text = fs::read(&setup.rom).ok().and_then(|bytes| disc_text(&bytes).map(|text| text.into_owned())).unwrap_or_default();
+        return text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).take(32)
+            .map(|line| parent.join(line)).collect();
+    }
+    numbered_discs(&setup.rom, &setup.formats).into_iter().map(|disc| PathBuf::from(disc.path)).collect()
 }

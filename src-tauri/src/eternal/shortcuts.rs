@@ -193,13 +193,33 @@ pub fn set_table(list: &[Entry]) {
 pub const RESERVED: u32 = crate::eternal::home_keys::bits::LT | crate::eternal::home_keys::bits::RT | crate::eternal::home_keys::bits::VIEW
     | crate::eternal::home_keys::bits::R3 | crate::eternal::home_keys::bits::DPAD;
 
+/// Core 3.1.0 (A4, his answer 23 Dec): the shortcut list. Home + L3 on every pad, and Home + Start held on a pad with no
+/// stick to click (map.ts SHORTCUT_LIST_TAP / SHORTCUT_LIST_HELD). Fixed: they come before his table, in Core and over games.
+pub const LIST_ACTION: &str = "shortcutList";
+/// Pad kinds with no stick to click (map.ts NO_STICK_CLICK).
+pub const NO_STICK_CLICK: [&str; 3] = ["wiimote", "gamecube", "n64"];
+pub fn no_stick_click(kind: Option<&str>) -> bool { kind.is_some_and(|kind| NO_STICK_CLICK.contains(&kind)) }
+
+/// Pure: the fixed list presses for the pad that holds Home, ahead of his table.
+fn with_list(table: &[Shortcut], pad_kind: Option<&str>) -> Vec<Shortcut> {
+    let mut out = vec![Shortcut { home: true, mask: 1 << 7, gesture: Gesture::Tap, action: LIST_ACTION.into() }];
+    if no_stick_click(pad_kind) {
+        out.push(Shortcut { home: true, mask: 1 << 6, gesture: Gesture::Hold, action: LIST_ACTION.into() });
+    }
+    out.extend(table.iter().filter(|shortcut| !(shortcut.home && shortcut.mask == 1 << 7)).cloned());
+    out
+}
+
 /// guide.rs, every frame: whether Home is held, the buttons pressed after it (or, Home not held, every button for the back
-/// buttons alone), and whether a game is in front. Returns the shortcut run, if any ("pip" over a game is the caller's).
-pub(crate) fn home_chord(app: &AppHandle, home: bool, buttons: u32, over_game: bool) -> Option<String> {
+/// buttons alone), whether a game is in front, and (3.1.0) the kind of the pad that holds Home. Returns the shortcut run, if
+/// any ("pip" over a game is the caller's; so is opening the Control Center for the shortcut list over a game).
+pub(crate) fn home_chord(app: &AppHandle, home: bool, buttons: u32, over_game: bool, pad_kind: Option<&str>) -> Option<String> {
     let table = if over_game { GAME_TABLE.lock() } else { CORE_TABLE.lock() }.unwrap_or_else(|e| e.into_inner());
     let mask = if home { buttons & !RESERVED } else { buttons & SPARES };
+    let list = if home { with_list(&table, pad_kind) } else { Vec::new() };
+    let table_now: &[Shortcut] = if home { &list } else { &table };
     let mut reader = READER.lock().unwrap_or_else(|e| e.into_inner());
-    let due = reader.get_or_insert_with(Reader::default).due(&table, Instant::now(), home, mask);
+    let due = reader.get_or_insert_with(Reader::default).due(table_now, Instant::now(), home, mask);
     drop(reader);
     drop(table);
     let (action, words) = due?;
@@ -212,9 +232,9 @@ pub(crate) fn home_chord(app: &AppHandle, home: bool, buttons: u32, over_game: b
         crate::log::info(&format!("[core:shortcuts] {place}: {action} again within {} ms, not run twice", REPEAT.as_millis()));
         return None;
     }
-    crate::log::info(&format!("[core:shortcuts] {place}: {words} -> {action}"));
+    crate::log::info(&format!("[core:shortcuts] {place}: {words} -> {action}{}", pad_kind.map(|kind| format!(" ({kind})")).unwrap_or_default()));
     if action == "pip" && over_game { return Some(action); }
-    let _ = app.emit_to("main", "core-shortcut", serde_json::json!({ "action": action, "where": if over_game { "game" } else { "core" } }));
+    let _ = app.emit_to("main", "core-shortcut", serde_json::json!({ "action": action, "where": if over_game { "game" } else { "core" }, "pad": pad_kind }));
     Some(action)
 }
 
@@ -479,6 +499,32 @@ mod tests {
     }
     const B: u32 = 1 << 1;
     const LB: u32 = 1 << 9;
+
+    #[test]
+    fn home_l3_opens_the_shortcut_list_and_small_pads_hold_home_start() {
+        // Core 3.1.0 (A4): Home + L3 on every pad, at once; Home + Start held on the N64, GameCube and Wii pads.
+        let table: Vec<Shortcut> = defaults().iter().filter_map(parse).collect();
+        let t = Instant::now();
+        let xbox = with_list(&table, Some("xbox"));
+        let mut reader = Reader::default();
+        assert_eq!(reader.sample(&xbox, t, true, 1 << 7).as_deref(), Some(LIST_ACTION));
+        // On a pad with a stick click Home + Start stays picture in picture, at once as before.
+        let mut reader = Reader::default();
+        assert_eq!(reader.sample(&xbox, t, true, 1 << 6).as_deref(), Some("pip"));
+        // On an N64 pad: Start held is the list, a quick Start is still picture in picture (on the let-go).
+        let n64 = with_list(&table, Some("n64"));
+        let mut reader = Reader::default();
+        assert_eq!(reader.sample(&n64, t, true, 1 << 6), None);
+        assert_eq!(reader.sample(&n64, t + HOLD, true, 1 << 6).as_deref(), Some(LIST_ACTION));
+        let mut reader = Reader::default();
+        assert_eq!(reader.sample(&n64, t, true, 1 << 6), None);
+        assert_eq!(reader.sample(&n64, t + Duration::from_millis(150), true, 0).as_deref(), Some("pip"));
+        // His table can't take L3 from the list.
+        let mine: Vec<Shortcut> = [entry("home+l3", "sleep", true)].iter().filter_map(parse).collect();
+        let mut reader = Reader::default();
+        assert_eq!(reader.sample(&with_list(&mine, None), t, true, 1 << 7).as_deref(), Some(LIST_ACTION));
+        assert!(no_stick_click(Some("gamecube")) && no_stick_click(Some("wiimote")) && !no_stick_click(Some("dualsense")) && !no_stick_click(None));
+    }
 
     #[test]
     fn home_shortcuts_work_over_games_and_songs_are_on_l1_and_r1() {

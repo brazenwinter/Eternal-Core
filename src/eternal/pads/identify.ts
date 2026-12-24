@@ -3,7 +3,8 @@
 // never disagree about a pad again. Plain TypeScript with only erasable types, so node's test runner loads it as is.
 import table from "./kinds.json" with { type: "json" };
 
-export type PadKind = "dualsense" | "xbox" | "steam" | "steam2026" | "pro3" | "arcade" | "n64" | "gamecube" | "wiimote" | "steam-virtual" | "generic";
+/** Core 3.1.0: "guitar" is his CRKD Gibson guitar (and any pad that calls itself a guitar). */
+export type PadKind = "dualsense" | "xbox" | "steam" | "steam2026" | "pro3" | "arcade" | "n64" | "gamecube" | "wiimote" | "steam-virtual" | "guitar" | "generic";
 export type PadFamily = "playstation" | "xbox" | "nintendo" | "steam";
 export type PadIdentity = { kind: PadKind; family: PadFamily; label: string };
 

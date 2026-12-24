@@ -374,6 +374,11 @@ export function CoreSearch() {
         {t(entry.label)}{!empty && <span className="core-cnt">{counts[entry.id] ?? 0}</span>}</span>)}
     </nav>
     <div className={`core-s-results${zone === "results" ? " is-active" : ""}`} ref={results}>
+      {/* 3.1.0 (S1, board Tour30Search): while typing, the results stay live on the right, beside the keys. */}
+      {!empty && zone === "keys" && !voice.listening && <header className="core-s-live">
+        <span className="core-s-live-title">{t("Results for “{query}”", { query: query.trim() })}</span>
+        <span className="core-s-live-note">{busy ? t("Live as you type · still asking") : t("Live as you type · {n} found", { n: counts.all })}</span>
+      </header>}
       {empty ? emptyView() : nothing ? <p className="core-s-empty">{t("Nothing matches «{query}».", { query })}</p>
         : group === "all" ? allView() : groupView(group)}
       {!empty && busy && <p className="core-s-busy">{t("Still asking the stores and catalogs…")}</p>}
@@ -389,7 +394,7 @@ export function CoreSearch() {
         </>}
       </div>
     </motion.section>}</AnimatePresence>
-    {zone === "keys" && !voice.listening && <InlineKeyboard search field={input} value={query} maxLength={60} onChange={setQuery}
+    {zone === "keys" && !voice.listening && <InlineKeyboard search className="core-s-dock" field={input} value={query} maxLength={60} onChange={setQuery}
       inputPriority={Layer.overlay + 1} onConfirm={() => goToResults()} onExitUp={goToResults} restoreOnCancel={false} onCancel={close} />}
     {/* A file from his sources: its download card (src/eternal/emulation/sources.tsx). */}
     <AnimatePresence>{picked && <SourceDownloadCard key={picked.source + picked.path} entry={picked} onClose={() => setPicked(null)} />}</AnimatePresence>

@@ -216,7 +216,8 @@ fn points_in(root: &Path, place: &str) -> Vec<Point> {
 /// manifest) are ever removed.
 fn prune(root: &Path, keep: u32) {
     let keep = keep.clamp(3, 100) as usize;
-    for old in points_in(root, "").into_iter().skip(keep) {
+    // Core 3.1.0: the point made before the first save sync is kept for good (his rule); it never counts or goes.
+    for old in points_in(root, "").into_iter().filter(|point| point.kind != BEFORE_SYNC).skip(keep) {
         let dir = root.join(&old.id);
         if read_point(&dir, "").is_some() {
             match std::fs::remove_dir_all(&dir) {
@@ -610,6 +611,28 @@ pub async fn create(app: AppHandle, request: Request) -> Result<Point, String> {
     Ok(point)
 }
 
+/// Core 3.1.0 (emulation item 1, his rule: back up before the first sync): the kind of the restore point made when save
+/// syncing is first turned on. `prune` never removes it.
+pub const BEFORE_SYNC: &str = "before-sync";
+
+/// Core 3.1.0: a restore point of every emulator's save folders (and Core's settings), made before the first save sync and
+/// kept for good. Blocking: call it off the main thread. Fails (and sync stays off) when nothing could be copied.
+pub fn keep_before_sync(version: &str, folder: &str, emulators: &[EmulatorPlace]) -> Result<Point, String> {
+    let (root, place) = destination(folder);
+    let (dir, mut point) = new_point(&root, BEFORE_SYNC, version).map_err(|_| "Couldn't make the restore point".to_owned())?;
+    point.emulators = copy_emulators(&dir, emulators);
+    if point.emulators.is_empty() && !emulators.is_empty() {
+        crate::log::warn("[core:saves] the restore point before the first sync found no emulator saves to copy");
+    }
+    let mut point = finish(&dir, point).ok_or("Couldn't finish the restore point")?;
+    point.place = place.into();
+    crate::log::info(&format!("[core:saves] restore point {} made before the first sync ({} emulators), kept for good", point.id, point.emulators.len()));
+    Ok(point)
+}
+
+/// Core 3.1.0: whether a restore point is still there (by its id), wherever it was kept.
+pub fn point_exists(folder: &str, id: &str) -> bool { find_point(folder, id).is_some() }
+
 /// Settings from a point. What's there now is kept first in a point of its own, so a restore can be undone.
 /// Keys and tokens left out of the point stay as they are now.
 pub async fn restore_settings(app: AppHandle, folder: String, id: String) -> Result<(), String> {
@@ -724,6 +747,23 @@ mod tests {
         std::fs::write(xemu.join("xemu.toml"), "[sys.files]\nhdd_path = 'xbox_hdd.qcow2'\n").unwrap();
         std::fs::write(xemu.join("xbox_hdd.qcow2"), b"disk").unwrap();
         assert_eq!(xemu_hdd(&xemu.join("xemu.exe")), Some(xemu.join("xbox_hdd.qcow2")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_point_before_the_first_sync_is_never_pruned() {
+        let root = std::env::temp_dir().join(format!("core-backup-prune-{}", std::process::id()));
+        let (dir, point) = new_point(&root, BEFORE_SYNC, "3.1.0").unwrap();
+        finish(&dir, point).unwrap();
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let (dir, point) = new_point(&root, "manual", "3.1.0").unwrap();
+            finish(&dir, point).unwrap();
+        }
+        prune(&root, 3);
+        let left = points_in(&root, "");
+        assert!(left.iter().any(|point| point.kind == BEFORE_SYNC));
+        assert_eq!(left.iter().filter(|point| point.kind == "manual").count(), 3);
         let _ = std::fs::remove_dir_all(&root);
     }
 

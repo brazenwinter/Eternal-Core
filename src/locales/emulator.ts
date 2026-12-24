@@ -334,6 +334,8 @@ const rows = [
   ["PlayStation BIOS","BIOS PlayStation","BIOS PlayStation","PlayStation-BIOS","BIOS de PlayStation","BIOS PlayStation"],
   ["PlayStation 2 BIOS","BIOS PlayStation 2","BIOS PlayStation 2","PlayStation-2-BIOS","BIOS de PlayStation 2","BIOS PlayStation 2"],
   ["Installed PlayStation 3 firmware","Firmware PlayStation 3 installato","Micrologiciel PlayStation 3 installé","PlayStation-3-Firmware installiert","Firmware de PlayStation 3 instalado","Установленная прошивка PlayStation 3"],
+  ["PlayStation 4","PlayStation 4","PlayStation 4","PlayStation 4","PlayStation 4","PlayStation 4"],
+  ["Sony PlayStation 4","Sony PlayStation 4","Sony PlayStation 4","Sony PlayStation 4","Sony PlayStation 4","Sony PlayStation 4"],
   ["RetroArch core system files","File di sistema dei core RetroArch","Fichiers système des cœurs RetroArch","Systemdateien für RetroArch-Cores","Archivos del sistema de los núcleos de RetroArch","Системные файлы ядер RetroArch"],
   ["Choose a local emulation folder","Scegli una cartella di emulazione locale","Choisir un dossier local d’émulation","Lokalen Emulationsordner wählen","Elegir una carpeta local de emulación","Выбрать локальную папку эмуляции"],
   ["Unknown emulator","Emulatore sconosciuto","Émulateur inconnu","Unbekannter Emulator","Emulador desconocido","Неизвестный эмулятор"],

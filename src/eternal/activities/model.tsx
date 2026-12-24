@@ -27,6 +27,7 @@ import { runCoreNotice } from "../storefront/afterBuy";
 import { runProblemAction } from "../notices/problem"; // Core 3.0.0: A on a problem notice runs its fix
 import { openHealthPage } from "../system/health";
 import { asNumber, asNumberRecord, readChoice, writeChoice } from "../system/pageChoices"; // Core 2.4.0
+import { usePlayingDiscs } from "../emulation/discs"; // Core 3.1.0 (board M31Disc)
 
 export const NOTICE_LIMIT = 40;
 /** Notices that stand for an update (Core's own, the Steam client, the Radeon driver): holding X keeps them. */
@@ -131,6 +132,22 @@ export function pressSteamRow(row: ActivityRow): boolean {
 }
 
 export function PinnedRow({ row, focused }: { row: ActivityRow; focused?: boolean }) {
+  if (row.id.startsWith("core-playing:")) return <PlayingDiscsRow row={row} focused={focused} />; // Core 3.1.0 (board M31Disc)
+  return <TransferRow row={row} focused={focused} />;
+}
+
+/** Core 3.1.0 (board M31Disc): "Playing · Disc 1 of 3", no bar; A opens its discs (emulation/discs.tsx). */
+function PlayingDiscsRow({ row, focused }: { row: ActivityRow; focused?: boolean }) {
+  return <>
+    <ActivityArt item={row} />
+    <span className="activity-row-information">
+      <span className="activity-row-heading"><ActivityTitle title={row.title} still={!focused} /></span>
+      <span className="activity-row-detail">{row.secondary}</span>
+    </span>
+  </>;
+}
+
+function TransferRow({ row, focused }: { row: ActivityRow; focused?: boolean }) {
   const update = useStore((state) => !!(row.gameId && state.installs[row.gameId]?.update));
   const line = transferLine(row, update);
   const coreSteam = row.kind === "install" && !!row.gameId && !!steamPhase(row.gameId);
@@ -230,7 +247,9 @@ export function rowLabel(entry: Entry) {
 
 /** Everything in Activities, in order (Now, then Today, then Earlier), and what each button does on a row. */
 export function useActivityModel(active: boolean, close: () => void) {
-  const rows = useActivityRows();
+  const playing = usePlayingDiscs(close); // Core 3.1.0 (board M31Disc): the game you're playing, with its discs
+  const transfers = useActivityRows();
+  const rows = playing.length ? [...playing, ...transfers] : transfers;
   const updates = useStoreUpdates(active);
   const installs = useStore((state) => state.installs);
   const history = useNotifications((state) => state.history);

@@ -1350,6 +1350,7 @@ async function launchSelected(game: Game, origin?: ActivityOrigin, details = fal
     return;
   }
   if (isTauri && !(await import("./eternal/forge/tile").then((forge) => forge.forgeBeforePlay(game)).catch(() => true))) return; // Core: Forge checks its mods first (src/eternal/forge/tile.tsx)
+  if (isTauri && !(await import("./eternal/saves/api").then((saves) => saves.savesBeforePlay(game)).catch(() => true))) return; // Core 3.1.0: a newer save comes down from RomM first (src/eternal/saves/)
   const curtain = get().settings?.aster?.gameMedia?.[game.id]?.curtain;
   const hideCurtain = curtain?.hidden;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1784,7 +1785,8 @@ export async function uninstall(game: Game) {
   try {
     // Steam takes it from here, with a dialog of its own.
     // Games Aster installed itself, from GOG too, are removed by Aster without opening the store.
-    if (!game.managedInstall && ["steam","itch","battlenet","gog","ea","ubisoft"].includes(game.source)) toast(t("Opening {store} to uninstall {name}", { store: sourceLabel(game), name: game.name }));
+    // Core 3.1.0 (L2): Steam removes its games in the background now (steam_uninstall.rs), so no "Opening Steam".
+    if (!game.managedInstall && ["itch","battlenet","gog","ea","ubisoft"].includes(game.source)) toast(t("Opening {store} to uninstall {name}", { store: sourceLabel(game), name: game.name }));
     else set({ uninstalling: game.id });
     await api.uninstallGame(game.id);
   } catch (e) {

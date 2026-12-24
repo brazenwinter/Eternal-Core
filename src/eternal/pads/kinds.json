@@ -1,5 +1,5 @@
 {
-  "about": "Core 2.4.0: the one list of which controller is which. Read by Rust (src-tauri/src/eternal/pads.rs) and the front end (src/eternal/pads/identify.ts). Rules run top to bottom; the first that matches wins. A rule matches on its vendor (and product, if listed) or on any of its words in the pad's name (lower case). `within` rules refine a match by name; `kind` is the fallback. Ids are hex.",
+  "about": "Core 2.4.0 (3.1.0: his CRKD Gibson guitar, by its ids or any pad that calls itself a guitar): the one list of which controller is which. Read by Rust (src-tauri/src/eternal/pads.rs) and the front end (src/eternal/pads/identify.ts). Rules run top to bottom; the first that matches wins. A rule matches on its vendor (and product, if listed) or on any of its words in the pad's name (lower case). `within` rules refine a match by name; `kind` is the fallback. Ids are hex.",
   "kinds": {
     "dualsense": { "label": "DualSense", "family": "playstation" },
     "xbox": { "label": "Xbox Series", "family": "xbox" },
@@ -11,14 +11,18 @@
     "gamecube": { "label": "8BitDo GameCube", "family": "nintendo" },
     "wiimote": { "label": "Wii Remote", "family": "nintendo" },
     "steam-virtual": { "label": "Steam's stand-in pad", "family": "xbox" },
+    "guitar": { "label": "CRKD Gibson guitar", "family": "xbox" },
     "generic": { "label": "Controller", "family": "xbox" }
   },
   "rules": [
     { "kind": "dualsense", "vendor": "054c", "products": ["0ce6", "0df2", "0e5f"] },
+    { "kind": "guitar", "vendor": "0351", "products": ["2000", "1000"] },
+    { "kind": "guitar", "vendor": "3651", "products": ["1000"] },
     { "kind": "steam2026", "vendor": "28de", "products": ["1302", "1303", "1304", "1305"] },
     { "kind": "steam", "vendor": "28de", "products": ["1101", "1102", "1105", "1106", "1142"] },
     { "kind": "steam-virtual", "vendor": "28de", "products": ["11ff"], "words": ["steam virtual gamepad", "steam virtual controller"] },
     { "kind": "wiimote", "vendor": "057e", "products": ["0306", "0330"] },
+    { "kind": "guitar", "words": ["guitar"] },
     { "kind": "generic", "vendor": "2dc8", "words": ["8bitdo"], "within": [
       { "kind": "n64", "words": ["n64", " 64"] },
       { "kind": "gamecube", "words": ["gamecube", "ngc"] },
@@ -49,6 +53,10 @@
     { "vendor": "2dc8", "product": "0004", "name": "8BitDo Pro 3", "kind": "pro3", "family": "xbox" },
     { "vendor": "2dc8", "product": "0005", "name": "8BitDo Ultimate 2C", "kind": "generic", "family": "xbox" },
     { "vendor": "045e", "product": "028e", "name": "8BitDo Pro 3", "kind": "pro3", "family": "xbox" },
-    { "vendor": "1234", "product": "5678", "name": "Some pad", "kind": "generic", "family": "xbox" }
+    { "vendor": "1234", "product": "5678", "name": "Some pad", "kind": "generic", "family": "xbox" },
+    { "vendor": "0351", "product": "2000", "name": "Controller (Xbox One For Windows)", "kind": "guitar", "family": "xbox" },
+    { "vendor": "3651", "product": "1000", "name": "", "kind": "guitar", "family": "xbox" },
+    { "vendor": "1430", "product": "0001", "name": "Guitar Hero Xplorer", "kind": "guitar", "family": "xbox" },
+    { "vendor": "0351", "product": "9999", "name": "Nitro Deck", "kind": "generic", "family": "xbox" }
   ]
 }

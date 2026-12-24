@@ -6,11 +6,13 @@ import type { SheetRow } from "../ui/OptionsSheet";
 
 let current: { owner: string; rows: SheetRow[] } | null = null;
 
-/** Sets this screen's extra rows while `active` (`owner` names the screen). */
+/** Sets this screen's extra rows while `active` (`owner` names the screen). 3.1.0 (U2, "options menus are mostly
+ *  empty"): the rows stay while the screen is drawn but not active, which is what an open sheet makes it; 2.4.0 cleared
+ *  them then, so the sheet lost the rows it had just opened with on the full player's next update. They go when the
+ *  screen goes. */
 export function useScreenSheetRows(owner: string, rows: SheetRow[], active: boolean) {
   if (active) current = { owner, rows };
   useEffect(() => () => { if (current?.owner === owner) current = null; }, [owner]);
-  useEffect(() => { if (!active && current?.owner === owner) current = null; }, [active, owner]);
 }
 
 export const screenSheetRows = (): SheetRow[] => current?.rows ?? [];

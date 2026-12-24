@@ -1,0 +1,22 @@
+/* Core 3.1.0 (L2): Core's own question before a Steam game is uninstalled. A dialog is a card (frame.css's rule for
+   sheets): gunmetal on a dim scrim, the crimson ring on the button while A is held. */
+.core-uninstall-layer { position: fixed; inset: 0; z-index: 910; display: grid; place-items: center; }
+.core-uninstall-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .62); }
+.core-uninstall-card {
+  position: relative; width: min(34rem, 86vw); padding: 2rem 2.25rem 1.75rem; border-radius: 1.25rem;
+  background: #23282E; border: 1px solid rgb(244 244 241 / .1); color: #F4F4F1;
+  box-shadow: 0 1.5rem 4rem rgb(0 0 0 / .55);
+}
+.core-uninstall-card h2 { margin: 0 0 .625rem; font-size: 1.625rem; font-weight: 700; line-height: 1.2; }
+.core-uninstall-card p { margin: 0 0 1.5rem; font-size: 1.0625rem; line-height: 1.45; color: rgb(244 244 241 / .72); }
+.core-uninstall-button {
+  position: relative; display: inline-flex; align-items: center; gap: .875rem; padding: .75rem 1.375rem .75rem .875rem;
+  border-radius: 999px; border: 1px solid rgb(224 49 74 / .55); background: transparent; color: inherit; font: inherit;
+  font-size: 1.125rem; font-weight: 600; cursor: pointer;
+}
+.core-uninstall-button::after {
+  content: ""; position: absolute; left: 1.375rem; right: 1.375rem; bottom: -.5rem; height: 2px; border-radius: 2px;
+  background: var(--eternal-crimson, #E0314A);
+}
+.core-uninstall-ring { position: relative; width: 2rem; height: 2rem; flex: none; border-radius: 50%; border: 2px solid rgb(244 244 241 / .2); }
+.core-uninstall-button.is-holding .core-uninstall-ring { border-color: transparent; }

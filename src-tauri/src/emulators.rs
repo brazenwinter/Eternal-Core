@@ -13,6 +13,8 @@ pub(crate) mod cemu_ready;
 // Core: where a RomM download goes so this refresh finds it (src/eternal/romm_target.rs).
 #[path = "eternal/romm_target.rs"]
 pub(crate) mod core_romm;
+#[path = "eternal/saves_target.rs"]
+pub(crate) mod core_saves; // Core 3.1.0: which ROM and emulator a game plays with, for save syncing
 #[path = "eternal/emulator_hotkeys.rs"]
 pub(crate) mod core_hotkeys; // Core 1.4.0: one shortcut scheme, Core's in-game menu
 #[path = "ppsspp_video.rs"]
@@ -67,6 +69,7 @@ const DETECTABLE: &[Preset] = &[
     Preset { id: "azahar", executables: &["azahar.exe"], systems: &["3ds"] },
     Preset { id: "eden", executables: &["eden.exe"], systems: &["switch"] },
     Preset { id: "vita3k", executables: &["vita3k.exe"], systems: &["vita", "psvita"] },
+    Preset { id: "shadps4", executables: &["shadPS4.exe"], systems: &["ps4"] }, // Core 3.1.0
     Preset { id: "pcsx2", executables: &["pcsx2.exe", "pcsx2-qt.exe", "pcsx2-qtx64.exe", "pcsx2-qtx64-avx2.exe", "pcsx2-qtx64-sse4.exe"], systems: &["ps2"] },
     Preset { id: "rpcs3", executables: &["rpcs3.exe"], systems: &["ps3"] },
     Preset { id: "ppsspp", executables: &["ppssppwindows64.exe", "ppssppwindows.exe", "ppssppwindowsarm64.exe", "ppsspp.exe"], systems: &["psp"] },
@@ -178,6 +181,7 @@ fn discover(
             roms.extend(rpcs3_roots.iter().map(|path| path.join("dev_hdd0/game")));
         }
         roms.push(folder.join("roms"));
+        if preset.id == "shadps4" { roms.extend(crate::eternal::ps4::known_game_folders(&executable)); } // Core 3.1.0: shadPS4's own game folders
         for root in rom_roots {
             roms.extend(preset.systems.iter().map(|name| root.join(name)));
         }
@@ -1262,6 +1266,16 @@ fn scan(root: &str, profile: &Profile, require_executable: bool) -> Result<Scan,
                 continue;
             }
         }
+        // Core 3.1.0: shadPS4 plays PS4 game folders (eternal/ps4.rs); their files are never games of their own.
+        if profile.preset == "shadps4" {
+            if let Some((eboot, name, _)) = crate::eternal::ps4::folder_game(&dir) {
+                if let Some(eboot) = contained(&eboot, &root) {
+                    if roms.len() == MAX_FILES { truncated = true; break; }
+                    roms.push(Rom { path: crate::library::real_path(&eboot.to_string_lossy()), name });
+                    continue;
+                }
+            }
+        }
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             seen += 1;
@@ -1274,6 +1288,8 @@ fn scan(root: &str, profile: &Profile, require_executable: bool) -> Result<Scan,
                 if let Some(rom) = contained(&path, &root).and_then(|path| rom_discovery::ps3_iso(&path)) {
                     roms.push(rom);
                 }
+            } else if profile.preset == "shadps4" {
+                // Core 3.1.0: only whole PS4 game folders (above), never a loose .bin.
             } else if profile.kind == "files" && (extensions.contains(&extension(&path))
                 || (gba_archives && extension(&path) == "zip"))
             {
@@ -2589,12 +2605,20 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
         let vita_title = (profile.preset == "vita3k").then(|| crate::vita3k_launch::stored_title(&custom.args)).flatten().map(str::to_owned);
         (profile.clone(), rom.clone(), platform, graphics, game_graphics.is_some(), audio, vita_title)
     };
+    // Core 3.1.0 (items 7, 19, 21): the picture made for his TV, run-ahead and black frames for this launch (eternal/picture.rs).
+    let mut picture = {
+        let settings = state.user.lock().unwrap().settings.clone();
+        let binary = crate::library::real_path(&profile.executable);
+        crate::eternal::picture::for_launch(&settings, &game.id, &profile.id, &profile.preset, platform.as_deref(), &rom,
+            Path::new(&binary), graphics.is_some_and(|preference| preference.widescreen))
+    };
     // Andrea, 11 Dec (E59): the RetroAchievements sign-in reaches an emulator set up after it, at its first game.
     if let Some((user, token)) = { let user = state.user.lock().unwrap(); (!user.accounts.retro_token.is_empty())
         .then(|| (user.accounts.retro_user.clone(), user.accounts.retro_token.clone())) } {
         let real = crate::library::real_path(&profile.executable);
         // Core 3.0.0 (item 6): hardcore only for a game whose switch is on, and never with a cheat it forbids.
-        let wanted = crate::eternal::emu_launch::hardcore_wanted(&state.user.lock().unwrap().settings, &game.id);
+        let wanted = crate::eternal::emu_launch::hardcore_wanted(&state.user.lock().unwrap().settings, &game.id)
+            && !picture.hardcore_yields(); // Core 3.1.0 (item 21): his pick, black frames over hardcore for this game
         let blocked = emulation_textures::game_enhancements::launch_blocks_hardcore(&profile.preset, Path::new(&real), Path::new(&rom));
         let hardcore = wanted && !blocked;
         if wanted && blocked { crate::log::info(&format!("retroachievements: hardcore off for this {} game, a cheat or patch it forbids is on", profile.preset)); }
@@ -2632,6 +2656,8 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
         let started = crate::eternal::forge::rom_for_launch(&game.id, &rom); // Core: Forge's patched copy or Riivolution launch file
         (validated, profile.launch_arguments(Path::new(&started)))
     };
+    // Core 3.1.0 (emulation item 4): a file the emulator can't start says why here (src/eternal/rom_check.rs).
+    if !vita { crate::eternal::rom_check::before_launch(&game.id, &profile.preset, platform.as_deref(), &path)?; }
     let extra = if vita { Vec::new() } else {
         crate::launch_arguments::configured(app, game)?.into_iter().map(|arg|
             arg.into_string().map_err(|_| "Invalid launch options")).collect::<Result<Vec<_>, _>>()?
@@ -2694,6 +2720,13 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
     let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
     let supplied = &args[..end];
     let render_target = graphics.and_then(|preference| preference.graphics.render_target());
+    // Core 3.1.0 (item 7): Made for this TV's scale for this console, and the console look's CRT choice.
+    let (graphics, render_target) = match picture.tuned_target() {
+        Some(target) => (Some(GraphicsPreference { graphics: GraphicsPreset::Max,
+            ..graphics.unwrap_or(GraphicsPreference { graphics: GraphicsPreset::Max, widescreen: false, crt: false }) }), Some(target)),
+        None => (graphics, render_target),
+    };
+    let graphics = graphics.map(|preference| GraphicsPreference { crt: picture.crt().unwrap_or(preference.crt), ..preference });
     let mut video_cleanup = None;
     if profile.preset == "eden" && binary_is(&["eden.exe"]) && managed {
         if let Some(root) = binary.parent() {
@@ -2720,6 +2753,8 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
             if let Some(layout) = audio {
                 emulator_audio::dolphin_args(&mut args, layout);
             }
+            // Core 3.1.0 (item 10): from a disc list, Dolphin changes discs itself when the game asks (this launch only).
+            crate::eternal::emu_launch::add_dolphin_options(&mut args, &crate::eternal::disc_change::dolphin_options(&path));
             // Core 3.0.0 (item 17, the Nunchuk): the real Wii Remote, for this launch only, when it should play.
             let wii_real = if platform.as_deref() == Some("wii") && !native.has("Wiimote1", "Source") {
                 let disc = crate::rom_signatures::verified_dolphin_disc(&path).map(|(id, _)| id);
@@ -2794,6 +2829,9 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
     } else if profile.preset == "pcsx2" {
         let filter = profile.pcsx2_texture_filter.as_ref().and_then(serde_json::Value::as_u64);
         (video_launch, video_cleanup) = pcsx2_video::prepare(binary, supplied, graphics, per_game, render_target, audio, filter.filter(|_| !native.has("EmuCore/GS", "filter")), &native)?;
+        // Core 3.1.0: Guitar Hero II plays his guitar (PCSX2's guitar on port 1), for that game only.
+        let guitar = crate::eternal::guitar::settings_of(&state.user.lock().unwrap().settings);
+        crate::eternal::guitar::prepare_pcsx2(binary, Path::new(&rom), &game.name, guitar.as_ref());
         // Core 3.0.0 (item 9): the PS2 startup screen for this launch, unless switched off.
         if pcsx2_video::managed(binary).is_some() {
             let intros = crate::eternal::emu_launch::intros_on(&state.user.lock().unwrap().settings);
@@ -2808,7 +2846,10 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
         }
     } else if profile.preset == "duckstation" {
         let filter = profile.duckstation_texture_filter.as_ref().and_then(serde_json::Value::as_str);
+        crate::eternal::picture::duckstation_recover(duckstation_video::managed(binary).as_deref()); // Core 3.1.0
         (video_launch, video_cleanup) = duckstation_video::prepare(binary, supplied, graphics, per_game, render_target, filter.filter(|_| !native.has("GPU", "TextureFilter")), &native)?;
+        // Core 3.1.0 (item 21): DuckStation's black frames effect; put back before Aster's own video settings.
+        video_cleanup = crate::eternal::picture::chain(crate::eternal::picture::duckstation(&picture, duckstation_video::managed(binary).as_deref()), video_cleanup);
     } else if profile.preset == "xemu" {
         (video_launch, video_cleanup) = xemu_video::prepare(binary, &args, graphics, render_target, &native)?;
     } else if profile.preset == "xenia" {
@@ -2882,10 +2923,17 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
                 video.push_str("input_player1_joypad_index = \"0\"\n");
             }
         }
+        // Core 3.1.0 (items 7, 19, 21): the console's look, run-ahead and black frames, for this launch only.
+        let core_shader = crate::eternal::picture::retroarch(&picture, &mut video, &crate::eternal::picture::RetroArchLaunch {
+            root: binary.parent(), managed, args: &args,
+            explicit_shader: native.has("", "video_shader_enable") || supplied.iter().any(|arg| arg.starts_with("--set-shader")),
+            explicit_run_ahead: native.has("", "run_ahead_enabled"),
+            widescreen: graphics.is_some_and(|preference| preference.widescreen),
+        });
         if let Some(config) = crate::emulator_bios::retroarch_launch_config(&state, profile.bios_folder.as_deref(), &video)? {
             retroarch_append_config(&mut args, &config)?;
         }
-        if let Some(shader) = shader {
+        if let Some(shader) = shader.or(core_shader) {
             args.insert(0, format!("--set-shader={shader}"));
         }
     }
@@ -2942,6 +2990,9 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
                 "RPCS3 shared GUI preferences left to the emulator; using game command line"));
         }
     }
+    // Core 3.1.0 (item 21): the PS2/PS3 black frames trial, then the TV back to its own refresh rate after the game.
+    video_cleanup = crate::eternal::picture::chain(video_cleanup, crate::eternal::picture::presenter(&picture, binary));
+    video_cleanup = crate::eternal::picture::chain(video_cleanup, picture.take_screen());
     crate::emulator_bios::log_launch_firmware(&game.id, &profile.preset, &executable, &args, platform.as_deref(), managed);
     #[cfg(windows)]
     let executable = if profile.preset == "cemu" && platform.as_deref() == Some("wiiu") && managed {
@@ -2953,12 +3004,16 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
     crate::log::emulation("INFO", "launch", &game.id, format_args!(
         "command executable={executable:?} rom={rom:?} args={:?}", crate::log::emulator_arguments(&args, &rom)));
     let cwd = Path::new(&executable).parent().and_then(Path::to_str).map(str::to_owned);
+    let executable_for_times = executable.clone();
     let mut updated = game.clone();
     updated.launch = crate::model::Launch::Exe { path: executable, args, cwd };
     // A cold library cache does not reconstruct the selected ROM for the launcher.
     updated.emulated_title_path = Some(rom);
     updated.emulation_platform = platform;
     updated.installed = true;
+    // Core 3.1.0 (items 10 and 14): the start disc for Change disc, and the start time for the tour report.
+    crate::eternal::disc_change::reset(&game.id, &path);
+    crate::eternal::start_times::begin(&game.name, &profile.preset, updated.emulation_platform.as_deref(), Path::new(&executable_for_times));
     updated.size_bytes = fs::metadata(path).ok().map(|meta| meta.len());
     Ok(Some(EmulatorLaunch { game: updated, video_cleanup, _video_launch: video_launch, _native_launch: native_launch,
         #[cfg(windows)]

@@ -21,7 +21,7 @@ import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { coreLog } from "../downloads/log";
 import { refreshWishlist } from "../wishlist";
-import { OWNED_EVERY_MS, watchOver } from "./storeRules";
+import { OWNED_EVERY_MS, ownedPollGoes, watchOver } from "./storeRules";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 /** The notice's id prefix: Activities installs the game on A (when Core couldn't start it by itself). */
@@ -72,6 +72,22 @@ export function purchaseScreenBack() {
   tick();
 }
 
+// Core 3.1.0 (A8): whether the Store is on screen (StoreTab says so). Off the Store, once every buying window has
+// closed, the 10 s check rests; the purchases stay watched and the check picks up again when the Store shows.
+let storeShown = false;
+
+export function storeShowing(on: boolean) {
+  if (storeShown === on) return;
+  storeShown = on;
+  if (on && pending.size) {
+    say(`the Store is showing again: checking ${pending.size} purchase(s) again`);
+    void checkAll();
+    tick();
+  }
+}
+
+const windowOpen = () => [...pending.values()].some((entry) => entry.closedAt == null);
+
 function tick() {
   if (timer !== undefined) return;
   timer = window.setInterval(() => {
@@ -83,6 +99,11 @@ function tick() {
       }
     }
     if (!pending.size) { window.clearInterval(timer); timer = undefined; return; }
+    if (!ownedPollGoes(storeShown, windowOpen())) {
+      window.clearInterval(timer); timer = undefined;
+      say(`owned checks rest: the Store isn't showing (${pending.size} purchase(s) still watched)`);
+      return;
+    }
     void checkAll();
   }, OWNED_EVERY_MS);
 }

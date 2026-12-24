@@ -32,6 +32,8 @@ export type MusicItem = {
   artistId?: string | null;
   /** An episode: where you stopped (seconds). */
   start?: number;
+  /** 3.1.0 (U4): an Up next song Core added as the radio that follows a list ("Radio continues"). */
+  radio?: boolean;
 };
 
 const VIDEO = /^[0-9A-Za-z_-]{11}$/;

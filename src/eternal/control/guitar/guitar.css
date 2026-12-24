@@ -1,0 +1,45 @@
+/* Core 3.1.0 (board M31Guitar): the guitar's page in Core Control. It shares Core Control's top row, tab chips, strip and side
+   panel (control.css); what's its own is placed here, in 1080p px ÷ 16 as the board draws it. Black page, thin outlines for
+   groups (frame.css), crimson focus with the short white line. */
+.core-gtr { position: absolute; inset: 0; }
+.core-gtr-pad { gap: .625rem; }
+.core-gtr-pad b { color: #FF8A9C; font-size: .9375rem; }
+.core-gtr-pad-art { display: inline-grid; place-items: center; width: 4rem; height: 1.5rem; }
+.core-gtr-pad-art .core-pad-icon { height: 1.5rem; } /* 3.1.0: his small guitar icon, 24 px tall (never under 20) */
+
+/* The drawing, as wide as the board's picture; the guitar sits where the board's does. */
+.core-gtr-stage { position: absolute; left: 7.75rem; top: 8rem; width: 69.375rem; height: 39rem; pointer-events: none; }
+.core-gtr-stage .core-gtr-drawing, .core-gtr-stage > svg { width: 100%; height: auto; }
+.core-gtr-stage > .core-pad-art { width: 100%; }
+
+/* The four callouts: name and job, crimson when its part is the one in focus. */
+.core-gtr-call { position: absolute; display: grid; gap: .125rem; padding: .5rem .9375rem .5625rem; border-radius: .75rem; background: #141416;
+  box-shadow: inset 0 0 0 1.5px #8a8d94; white-space: nowrap;
+  transition: box-shadow var(--core-dur-1, 120ms) var(--core-ease-out, ease-out), transform var(--core-dur-2, 200ms) var(--core-ease-out, ease-out); }
+.core-gtr-call b { font-size: 1.0625rem; font-weight: 600; color: #f4f4f1; }
+.core-gtr-call small { font-size: .875rem; color: rgb(244 244 241 / .58); }
+.core-gtr-call.is-on { box-shadow: inset 0 0 0 1.5px #E0314A; transform: translateY(-.125rem); }
+.core-gtr-call.is-strum { left: 28.125rem; top: 10.75rem; }
+.core-gtr-call.is-tilt { left: 63.25rem; top: 5.75rem; }
+.core-gtr-call.is-whammy { left: 27.25rem; top: 31.375rem; }
+.core-gtr-call.is-frets { left: 44.125rem; top: 28.875rem; }
+
+/* "In Core's menus": what each fret does here, in its own colour. */
+.core-gtr-menus { position: absolute; left: 6.5rem; top: 51.25rem; width: 71.875rem; min-height: 10.625rem; padding: 1.125rem 1.5rem; box-sizing: border-box;
+  border-radius: 1.25rem; background: transparent; box-shadow: var(--core-frame-outline, inset 0 0 0 1px rgb(244 244 241 / .10)); }
+.core-gtr-menus h3 { margin: 0; font-size: 1.125rem; font-weight: 700; }
+.core-gtr-menu-row { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: .75rem; }
+.core-gtr-menu-chip { display: inline-flex; align-items: center; gap: .625rem; height: 2.5rem; padding: 0 .9375rem 0 .75rem; border-radius: .75rem;
+  background: rgb(244 244 241 / .08); font-size: 1rem; font-weight: 600; white-space: nowrap; }
+.core-gtr-menu-chip i { width: 1.125rem; height: 1rem; border-radius: .3125rem; }
+.core-gtr-menus p { margin: .875rem 0 0; font-size: 1rem; line-height: 1.4; color: rgb(244 244 241 / .72); }
+
+/* The side panel's headings and the note under the slider and the dial. */
+.core-gtr-rows { display: flex; flex-direction: column; gap: .25rem; }
+.core-gtr-sec { margin: 1rem .625rem .25rem; font-size: .875rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: rgb(244 244 241 / .58); }
+.core-gtr-note { margin: .75rem .625rem 0; font-size: .9375rem; line-height: 1.42; color: rgb(244 244 241 / .72); }
+
+@media (prefers-reduced-motion: reduce) {
+  .core-gtr-call { transition: none; }
+  .core-gtr-call.is-on { transform: none; }
+}

@@ -316,9 +316,12 @@ pub fn check() -> Status {
     if let Ok(_guard) = BUSY.try_lock() {
         let mut owed = load_owed();
         let before = owed.clone();
-        let said = if crate::gaming_mode::active() { turn_off(&mut owed) } else { put_back(&mut owed) };
+        let active = crate::gaming_mode::active();
+        let said = if active { turn_off(&mut owed) } else { put_back(&mut owed) };
         if owed != before { save_owed(&owed); }
         for line in said { crate::log::info(&format!("[core:home] {line}")); }
+        // Core 3.1.0 (A6): Steam's Desktop layout, by the same rules (Steam closed only, his copy kept).
+        crate::eternal::steam_desktop::check(active);
     }
     let now = status();
     PAUSED.store(now.paused, Ordering::Relaxed);
@@ -330,9 +333,11 @@ pub fn check() -> Status {
 pub fn restore_for_uninstall() {
     let _guard = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     let mut owed = load_owed();
-    if owed.nothing() { return; }
+    let desktop = crate::eternal::steam_desktop::owes(); // Core 3.1.0 (A6)
+    if owed.nothing() && !desktop { return; }
     let mut said = put_back(&mut owed);
-    if !owed.steam.is_empty() && crate::eternal::steam_tools::steam_running() {
+    let mut desktop_done = false;
+    if (!owed.steam.is_empty() || desktop) && crate::eternal::steam_tools::steam_running() {
         // The uninstall runs as administrator: a Steam started from here would run as administrator too (and every game
         // with it). So Steam is only closed here, and Setup's own window, which runs as him, starts it again quietly.
         if process_elevated() {
@@ -342,13 +347,17 @@ pub fn restore_for_uninstall() {
             }
         } else {
             let mut later = owed.clone();
-            let result = crate::eternal::steam_tools::restart(|| { said.extend(put_back(&mut later)); });
+            let result = crate::eternal::steam_tools::restart(|| {
+                said.extend(put_back(&mut later));
+                if desktop { said.extend(crate::eternal::steam_desktop::put_back()); desktop_done = true; }
+            });
             owed = later;
             if let Err(error) = result { crate::log::warn(&format!("[core:home] uninstall: Steam couldn't be restarted to put its Home buttons back: {error}")); }
         }
     }
     save_owed(&owed);
     for line in said { crate::log::info(&format!("[core:home] uninstall: {line}")); }
+    if desktop && !desktop_done { for line in crate::eternal::steam_desktop::put_back() { crate::log::info(&format!("uninstall: {line}")); } }
 }
 
 /// Whether this process runs as administrator (Setup's uninstall starts it that way).

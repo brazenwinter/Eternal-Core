@@ -2,7 +2,8 @@
 //! friends"): the lists of the one Store's Epic and GOG pages, and Game Pass's Coming soon for its Xbox page.
 //! Steam's lists are storefront.rs's and Aster's own; Xbox's are Aster's Microsoft Store lists and Game Pass catalogue.
 //!
-//! - Epic: Free this week (its free-games feed), Not on Steam (exclusives.rs), New (newest released), Deals (on sale).
+//! - Epic: Free this week (its free-games feed), Not on Steam (exclusives.rs), Deals (CheapShark's Epic deals). Core 3.1.0:
+//!   New is gone (it needed Epic's store search, which refuses Core).
 //! - GOG: Best sellers, Deals (discounted), Not on Steam (best sellers Steam doesn't sell, exclusives.rs).
 //! - Game Pass › Coming soon: the public "coming to PC Game Pass" list, each product read like a catalogue game.
 //!
@@ -10,7 +11,7 @@
 //! `kept`, instead of going empty (his log: Epic failed on every visit). Each read logs one line with its count or why.
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -34,30 +35,7 @@ static GOOD: LazyLock<Mutex<HashMap<String, Vec<Item>>>> = LazyLock::new(|| Mute
 
 /// The lists each store has here, in its page's order (the Store's tabs for Epic and GOG).
 pub fn known(store: &str, list: &str) -> bool {
-    matches!((store, list), ("epic", "free" | "notOnSteam" | "new" | "deals") | ("gog", "best" | "deals" | "notOnSteam") | ("xbox", "soon"))
-}
-
-/// Released games only, from an Epic answer (a game that isn't out may still come to Steam, and New means out now).
-fn released(answer: &Value, today: &str) -> Value {
-    let kept: Vec<&Value> = answer.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array).into_iter().flatten()
-        .filter(|element| element.get("releaseDate").and_then(Value::as_str).is_some_and(|day| day.get(..10).is_some_and(|day| day <= today)))
-        .collect();
-    json!({"data": {"Catalog": {"searchStore": {"elements": kept}}}})
-}
-
-fn today() -> String {
-    // The same civil date exclusives.rs uses for Epic's release dates (UTC).
-    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs() as i64).unwrap_or(0).div_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    format!("{year:04}-{month:02}-{day:02}")
+    matches!((store, list), ("epic", "free" | "notOnSteam" | "deals") | ("gog", "best" | "deals" | "notOnSteam") | ("xbox", "soon"))
 }
 
 async fn gog(query: &[(&str, &str)]) -> Result<Vec<Item>, String> {
@@ -93,16 +71,7 @@ async fn read(store: &str, list: &str, country: &str, language: &str) -> Result<
     match (store, list) {
         ("epic", "free") => exclusives::epic_free(&country).await,
         ("epic", "notOnSteam") => Ok(exclusives::only_exclusives(plain(exclusives::epic_exclusives(&country).await?)).await),
-        ("epic", "new") => {
-            let answer = exclusives::epic_query(json!({ "country": country, "locale": "en-US", "sortBy": "releaseDate", "sortDir": "DESC", "count": 40 }))
-                .await.ok_or("Couldn't reach Epic")?;
-            Ok(exclusives::epic_items(&released(&answer, &today())))
-        }
-        ("epic", "deals") => {
-            let answer = exclusives::epic_query(json!({ "country": country, "locale": "en-US", "sortBy": "currentPrice", "sortDir": "ASC", "count": 40, "onSale": true }))
-                .await.ok_or("Couldn't reach Epic")?;
-            Ok(exclusives::epic_items(&answer).into_iter().filter(|item| item.cut > 0 || item.free).collect())
-        }
+        ("epic", "deals") => exclusives::epic_deals().await,
         ("gog", "best") => exclusives::gog_bestsellers(&country).await,
         ("gog", "deals") => gog(&[("limit", "48"), ("order", "desc:discount"), ("discounted", "eq:true"), ("productType", "in:game"),
             ("locale", "en-US"), ("countryCode", country.as_str())]).await,
@@ -143,19 +112,10 @@ mod tests {
 
     #[test]
     fn each_store_has_its_own_lists() {
-        assert!(known("epic", "free") && known("epic", "notOnSteam") && known("epic", "new") && known("epic", "deals"));
+        assert!(known("epic", "free") && known("epic", "notOnSteam") && known("epic", "deals"));
+        assert!(!known("epic", "new"), "Epic's New came from its store search, which refuses Core (3.1.0)");
         assert!(known("gog", "best") && known("gog", "deals") && known("gog", "notOnSteam"));
         assert!(known("xbox", "soon"));
         assert!(!known("ea", "best") && !known("gog", "free") && !known("battlenet", "deals"));
-    }
-
-    #[test]
-    fn new_on_epic_means_released() {
-        let answer = json!({"data": {"Catalog": {"searchStore": {"elements": [
-            {"title": "Out", "releaseDate": "2026-12-01T00:00:00.000Z"}, {"title": "Soon", "releaseDate": "2027-03-01T00:00:00.000Z"}, {"title": "No date"}]}}}});
-        let kept = released(&answer, "2026-12-22");
-        let titles: Vec<&str> = kept.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array).unwrap().iter()
-            .filter_map(|element| element["title"].as_str()).collect();
-        assert_eq!(titles, ["Out"]);
     }
 }

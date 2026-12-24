@@ -183,6 +183,12 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
         GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+    // Core 3.0.1: the window is made on the main thread and this waits for it, so it must never run there itself (it
+    // would wait on itself: the 3.0.0 freeze). Every caller is a blocking worker; one that isn't gets an error, not a freeze.
+    if std::thread::current().name() == Some("main") {
+        crate::log::warn("[core:pip] asked to make the window from the main thread; refused so Core can't freeze");
+        return Err("The window didn't open".to_owned());
+    }
     MOVE.fetch_add(1, Ordering::AcqRel);
     let handle = app.clone();
     let (sender, receiver) = std::sync::mpsc::channel();

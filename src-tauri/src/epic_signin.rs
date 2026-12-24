@@ -29,7 +29,14 @@ fn login_navigation(url: &Url) -> bool {
 
 pub(crate) async fn configured_authorization(app: &AppHandle, client_id: &str) -> Result<String, String> {
     let (login, callback) = configured_login_urls(client_id).ok_or(UNAVAILABLE)?;
-    complete_authorization(app, login, callback).await
+    complete_authorization(app, login, callback, None).await
+}
+
+/// Core 3.1.0 (A7): opens Epic's own page for a step Epic asks of him (its updated privacy policy, say), lets him
+/// do it there, then asks Epic for the sign-in again in the same window. Core never clicks on Epic's pages.
+pub(crate) async fn step_authorization(app: &AppHandle, client_id: &str, step: crate::eternal::epic_steps::Step) -> Result<String, String> {
+    let (login, callback) = configured_login_urls(client_id).ok_or(UNAVAILABLE)?;
+    complete_authorization(app, login, callback, Some(step)).await
 }
 
 fn configured_login_urls(client_id: &str) -> Option<(Url, Url)> {
@@ -41,41 +48,96 @@ fn configured_login_urls(client_id: &str) -> Option<(Url, Url)> {
     Some((login, callback))
 }
 
-async fn complete_authorization(app: &AppHandle, login: Url, callback: Url) -> Result<String, String> {
-    let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(login))
+async fn complete_authorization(app: &AppHandle, login: Url, callback: Url, step: Option<crate::eternal::epic_steps::Step>) -> Result<String, String> {
+    use crate::eternal::epic_steps::{self as steps, Landing};
+    // Core 3.1.0: no InPrivate. Epic's own device cookie stays in Core's separate Epic profile between tries, so
+    // each try no longer looks like a brand-new device to Epic's checks (3.0.0 tour, A7).
+    steps::reset_pages();
+    let first = step.as_ref().map_or_else(|| login.clone(), |step| step.page.clone());
+    let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(first))
         .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::EPIC));
     let window = crate::login_window::configure(app, builder).title("Epic Games · Aster")
-        .incognito(true).on_navigation(login_navigation)
+        .on_navigation(|url| {
+            let allowed = login_navigation(url);
+            if allowed { crate::eternal::epic_steps::log_page(url); }
+            allowed
+        })
         .on_new_window({
             let app = app.clone();
             move |url, features| provider_popup(&app, url, features)
         })
         .build().map_err(|_| UNAVAILABLE)?;
     crate::login_window::track(&window);
+    crate::log::info(if step.is_some() { "[core:epic] sign-in window opened on Epic's step page" } else { "[core:epic] sign-in window opened" });
     let expected = serde_json::to_string(callback.as_str()).map_err(|_| UNAVAILABLE)?;
     let script = format!(r#"(() => {{
         if (location.href !== {expected} || document.contentType !== 'application/json') return null;
-        try {{ return JSON.parse(document.querySelector('pre')?.textContent || document.body.innerText).authorizationCode || null; }}
-        catch {{ return null; }}
+        let json = null;
+        try {{ json = JSON.parse(document.querySelector('pre')?.textContent || document.body.innerText); }} catch {{ return null; }}
+        if (!json || typeof json !== 'object') return null;
+        const code = typeof json.authorizationCode === 'string' ? json.authorizationCode : null;
+        return {{ code, json: code ? null : {{ errorCode: json.errorCode ?? null, correctiveAction: json.correctiveAction ?? null, continuationUrl: json.continuationUrl ?? null }} }};
     }})()"#);
+    // The step Epic is waiting on, while its page is open: (its path, how many steps so far).
+    let mut on_step: Option<String> = step.as_ref().map(|step| step.page.path().to_owned());
+    let mut steps_taken = usize::from(step.is_some());
     let result = timeout(Duration::from_secs(600), async {
         loop {
-            let current = app.get_webview_window(WINDOW).ok_or("Epic sign-in cancelled")?;
-            if current.url().ok().as_ref() == Some(&callback) {
+            let Some(current) = app.get_webview_window(WINDOW) else {
+                if on_step.is_some() {
+                    crate::log::info("[core:epic] the step page was closed before it moved on");
+                    return Err(steps::STEP_LEFT.to_owned());
+                }
+                crate::log::info("[core:epic] sign-in window closed before a code came back");
+                return Err("Epic sign-in cancelled".to_owned());
+            };
+            let url = current.url().ok();
+            if url.as_ref() == Some(&callback) {
                 let (tx, mut rx) = tokio::sync::mpsc::channel(1);
                 if current.eval_with_callback(&script, move |json| {
-                    let code = serde_json::from_str::<String>(&json).ok().filter(|s| valid_code(s));
-                    let _ = tx.try_send(code);
+                    let _ = tx.try_send(serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default());
                 }).is_ok() {
-                    if let Ok(Some(Some(code))) = timeout(Duration::from_secs(2), rx.recv()).await { return Ok(code); }
+                    if let Ok(Some(answer)) = timeout(Duration::from_secs(2), rx.recv()).await {
+                        match steps::landing(&answer, valid_code) {
+                            Landing::Code(code) => {
+                                crate::log::info("[core:epic] code received: yes");
+                                return Ok(code);
+                            }
+                            Landing::Step(next) if steps_taken < steps::MAX_STEPS => {
+                                steps_taken += 1;
+                                crate::log::info(&format!("[core:epic] Epic asks for a step: {} ({}); opening its page {}",
+                                    next.action, steps::what_it_asks(&next.action), steps::page_line(&next.page)));
+                                on_step = Some(next.page.path().to_owned());
+                                let _ = current.navigate(next.page);
+                            }
+                            Landing::Step(_) => {
+                                crate::log::warn("[core:epic] Epic kept asking for steps; stopped after three");
+                                return Err("Epic keeps asking for more steps. Try signing in again later.".to_owned());
+                            }
+                            Landing::Refused(code) => {
+                                crate::log::warn(&format!("[core:epic] code received: no (Epic answered {})", code.unwrap_or_else(|| "with no error code".into())));
+                                return Err("Epic stopped the sign-in. Try again in a moment.".to_owned());
+                            }
+                            Landing::Nothing => {}
+                        }
+                    }
+                }
+            } else if let (Some(path), Some(url)) = (on_step.as_deref(), url.as_ref()) {
+                if steps::moved_on(path, url) {
+                    crate::log::info(&format!("[core:epic] the step page moved on to {}; asking Epic for the sign-in again", steps::page_line(url)));
+                    on_step = None;
+                    let _ = current.navigate(login.clone());
                 }
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-    }).await.unwrap_or_else(|_| Err("Epic sign-in expired"));
+    }).await.unwrap_or_else(|_| {
+        crate::log::info("[core:epic] sign-in window timed out after 10 minutes");
+        Err("Epic sign-in expired".to_owned())
+    });
     close_provider_windows(app);
     let _ = window.close();
-    result.map_err(str::to_owned)
+    result
 }
 
 /// Closes every provider pop-up still open.
@@ -111,11 +173,11 @@ fn provider_popup(app: &AppHandle, url: Url, features: tauri::webview::NewWindow
     let label = format!("{PROVIDER_WINDOW}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let Ok(blank) = "about:blank".parse::<Url>() else { return NewWindowResponse::Deny };
     // WebView2 can only host the pop-up in the opener's own environment and profile: the same data
-    // folder, browser arguments (login_window::configure) and InPrivate mode. A mismatch leaves the
+    // folder, browser arguments (login_window::configure) and private mode (Core 3.1.0: off for both). A mismatch leaves the
     // request pending and Epic's window frozen.
     crate::log::info(&format!("Epic sign-in provider window: opening {}", url.host_str().unwrap_or("about:blank")));
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank)).window_features(features)
-        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::EPIC)).incognito(true);
+        .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::EPIC));
     let window = crate::login_window::configure(app, builder).title("Epic Games · Aster")
         .initialization_script(CLOSE_SCRIPT)
         .on_navigation({

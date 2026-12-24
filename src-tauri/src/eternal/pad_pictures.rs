@@ -10,7 +10,8 @@
 //! The packed file (made by `scripts/pack-controller-pictures.py` from the signed-off set): a zip with
 //! - `pack.json`: `{ "format": "core-controller-pictures", "version": 1, "made": "<date>", "info": { <info.json> } }`, where
 //!   `info` holds each picture's size (`w`, `h`) and where each button sits on it (`parts`: name → [x, y] in its pixels),
-//! - one PNG per picture, named after its key in `info` (`ds.png`, `xbb.png`, …).
+//! - one PNG per picture, named after its key in `info` (`ds.png`, `xbb.png`, …). Core 3.1.0: his guitar's are `gtr` (front),
+//!   `gtrb` (back) and `gtre` (the lower edge), with spots such as `fret-green` … `fret-orange`, `strum`, `whammy` (photoModel.ts).
 //!
 //! Every name and file is checked before anything is kept: only short lower-case names, only real PNGs, sizes within reason,
 //! and nothing outside the pack's own folder.
@@ -236,6 +237,24 @@ mod tests {
         assert_eq!((*w, *h), (1264.0, 913.0));
         assert_eq!(parts.len(), 1);
         assert_eq!(parts["btn-cross"], [1062.4, 358.1]);
+    }
+
+    #[test]
+    fn a_guitar_entry_is_kept() {
+        // Core 3.1.0: his CRKD Gibson guitar's pictures (front, back, lower edge), long and wide, with its frets and whammy.
+        let text = serde_json::json!({
+            "format": FORMAT, "version": 1,
+            "info": {
+                "gtr": { "w": 3600, "h": 1340, "parts": { "fret-green": [2900, 520], "fret-orange": [2480, 540], "strum": [1310, 640], "whammy": [700, 1010] } },
+                "gtrb": { "w": 3600, "h": 1340, "parts": { "dpad": [3300, 600] } },
+                "gtre": { "w": 3000, "h": 700, "parts": { "slider": [1500, 350], "btn-view": [1200, 340] } }
+            }
+        }).to_string();
+        let (_, info) = read_manifest(&text).expect("reads");
+        assert_eq!(info.keys().cloned().collect::<Vec<_>>(), vec!["gtr".to_string(), "gtrb".to_string(), "gtre".to_string()]);
+        assert_eq!(info["gtr"].2.len(), 4);
+        assert_eq!(info["gtr"].2["whammy"], [700.0, 1010.0]);
+        assert_eq!(info["gtre"].2["slider"], [1500.0, 350.0]);
     }
 
     #[test]

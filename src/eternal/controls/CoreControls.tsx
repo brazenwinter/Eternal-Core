@@ -27,6 +27,8 @@ import { setVideoCheck } from "./overVideo";
 import { setShellMeaning } from "./useMeanings";
 import { startTalking, VoicePanel } from "./VoicePanel";
 import { HomeStrip } from "./HomeStrip"; // Core 3.0.0: what the buttons do while Home is held
+import { ShortcutList } from "./ShortcutList";
+import { watchBatteries } from "../pads/batteryWatch"; // Core 3.1.0 (A4): Home + L3, every shortcut in one sheet
 
 type Section = "home" | "settings";
 
@@ -121,6 +123,7 @@ export function CoreControls({ available, booting, fullScreenVideo, dashboard, o
     setShellMeaning("jarvis", () => { startTalking("view"); });
     setVideoCheck(() => latest.current.fullScreenVideo);
     watchShortcuts();
+    watchBatteries(); // Core 3.1.0 (A3): pad kinds for the battery chips, and the notices at 15% and 5%
   }, [core]);
 
   // 2.5.0: L3 and R3 from every screen (./shellButtons.ts, ahead of every layer in input.ts).
@@ -190,5 +193,5 @@ export function CoreControls({ available, booting, fullScreenVideo, dashboard, o
     return "silent";
   }, Layer.base + 1, available, undefined, undefined, true);
 
-  return <><VoicePanel /><HomeStrip /></>;
+  return <><VoicePanel /><HomeStrip /><ShortcutList /></>;
 }

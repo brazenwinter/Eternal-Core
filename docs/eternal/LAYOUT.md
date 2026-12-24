@@ -752,3 +752,243 @@ Boards M3Gyro, M3GyroFeel, M3Pads, M3Trackpads, M3Radial, M3Sets, M3Press, M3Lay
   `Layouts.tsx`, `SetRow.tsx`), hooked into ControlPage.tsx: the strip's Gyro and trackpad stops after the sticks (`m3:` ids),
   press rows after a button's, rumble feel, the set row with L2/R2 (`subTabs`), Options rows (Layouts, Calibrate the gyro, Add a
   set, This set, Holding Select). Logs: `[core:gyro]`, `[core:trackpad]`, `[core:control]`, `[core:jarvis]`.
+
+## Controls in 3.1.0 (build/3.1-controls)
+
+- **Battery chips (A3)**: `src/eternal/pads/battery.ts` (pure: chip words, 15% and 5% notices once each per charge, re-armed
+  above 25%), `batteryWatch.ts` (pad kinds from `aster-pad-state`, the notices, `[core:pads] battery:` lines),
+  `BatteryChips.tsx` + `battery-chips.css` (outline per kind, P number, percent bar, bolt when charging, plug and Wired for a
+  wired pad, amber under 20%). Shown in the Control Center (QuickMenu.tsx) and the Activities drop (ClockHeader.tsx).
+- **Every shortcut (A4)**: Home + L3 opens one sheet (`controls/ShortcutList.tsx`, the shared OptionsSheet, in the Control
+  Center's window over a game). Pads without stick clicks (`NO_STICK_CLICK` in map.ts and shortcuts.rs,
+  `NO_STICK_CLICK_KINDS` in padButtons.ts: n64, gamecube, wiimote; a test keeps them equal) hold Home + Start
+  (`home+menu@hold`). Rows come from `controls/shortcutRows.ts` in the pad's own button names (`controls/padButtons.ts`),
+  dimmed with why where that pad can't. The Home strip's last part says "L3: every shortcut" (or "Hold Start").
+- **Display probe (A5)**: `src-tauri/src/eternal/display_probe.rs`, `[core:display]` at launch, hand-over and 5 s later
+  (resolution, refresh, bit depth, HDR, Windows' VRR switch, the monitor's name). Reads only.
+- **Quiet close (QR1, H2)**: `src-tauri/src/eternal/quiet_close.rs`. While a suspended game closes quietly (resume.rs
+  `before_close`), the game's own windows are pushed under Core every 30 ms (never Core's own z-order or focus), and for the
+  first 2 s every window over Core is logged with `[core:over]`.
+- **Steam's Desktop layout (A6)**: `src-tauri/src/eternal/steam_desktop.rs` (run from home_keys.rs's 20 s check and its
+  uninstall restore), front end `controls/steamDesktop.ts` + `steamDesktopWords.ts`, row "Steam Controller outside games" in
+  Settings › Controllers › Shortcuts. Only his own saved Desktop layout files are changed, only while Steam is closed, his
+  copy kept as `<file>.core-backup`; Steam's templates are never written. Owed list:
+  `%LOCALAPPDATA%\Core\Shortcuts\steam-desktop.json`. Log prefix `[core:steam-desktop]`.
+## Music in 3.1.0: the song's options, lyrics that follow, radio after a list, PiP's tracks (build/3.1-music)
+
+Board Tour30Music; the 3.0.0 tour's U1 to U4, F3 and A8 (music part).
+- **Art (U1)**: ytm_player.js `coverOf` (the queue entry's picture, then the pair's other version `twinEntryOf`, then
+  navigator.mediaSession's artwork `mediaArtOf`, then the video thumbnail; never a thumbnail for an upload); the read's
+  `artFrom` says which. ytm_player.rs `keep_known` keeps the picture (and album and artist ids) Core had for the same
+  song when a read brings less; `art_line` logs `[core:music] art: page|kept|mediaSession|thumbnail|core|none (<id>)`
+  once per song.
+- **Options (U2)**: `songRows.ts` (pure, tested) plans a song's 13 rows in three groups (This song: Like, Dislike, Save,
+  Add to playlist; Go to: Start radio, album, artist, Credits, Lyrics; More: Share to phone, Sleep timer, Visualiser,
+  Pin) with values and the reason a row is dimmed; `songSheet.tsx` gives them icons and actions (and `collectionSections`
+  for an album, artist or playlist); CoreMusic.tsx builds the sheet for the full player, the bar, an Up next song and any
+  list's song, and the second sheets (Add to playlist: `ytm_playlists`, `ytm_add_to_playlist`, an add only; Credits:
+  `ytm_credits`, the watch page's MPTC tab; Share to phone: a QR of the song's music.youtube.com address). Queue entries
+  carry `albumId`/`artistId` (ytm_player.js `entryOf`). `screenOptions.ts` keeps a screen's rows while a sheet is open.
+  `sleepTimer.ts`: Off, End of song, 15, 30, 60 min (`[core:music] sleep timer: …`). Log per opening:
+  `[core:music] options: <screen> <kind> <n> rows`.
+- **Lyrics (U3)**: `src-tauri/src/eternal/lyrics.rs` `music_lyrics_timed` asks LRCLIB (lrclib.net /api/get, then
+  /api/search; User-Agent "Core (Eternal game shell)"; only title, artist, album and length leave the PC), parses LRC
+  (`parse_lrc`), keeps each answer in `core-lyrics\<v-id|h-hash>.json` (temp file + rename; "none" asked again after a
+  week); logs `[core:music] lyrics: timed|plain|instrumental|none (LRCLIB, …)`. `lyricsSource.ts` `useSongLyrics`: LRCLIB
+  timed, else YouTube Music's plain lyrics (unchanged path), else LRCLIB plain. `TimedLyrics.tsx` + `lyricsTiming.ts`
+  (pure, tested): the lit line at 40% height, past lines dim, each word lit in turn over the line's length (an estimate);
+  only transform and opacity move; still with Reduce Motion or animations off. The full player's side menu uses it, and
+  the Lyrics view (`lyricsView.ts`, the sheet's Lyrics row) draws the song on the left and the lines on the right.
+- **Radio (U4)**: ytm_player.js `radioCheck` (after `arrange` and on each song change): when Core's list has nothing left
+  (`S.tail`) and one song or none follows, `/next` with `RDAMVM<id>` for the last song in Up next, its songs added through
+  `get_queue` like Core's own; never with repeat on, while stopped or during the self-check; once per seed. The entries
+  carry `radio: true` and the full player marks "Radio continues". Logged `[core:music] up next: radio added after <id>
+  (n songs)` from the page's message or a read (`radio_heard`).
+- **PiP tracks (F3)**: `src/eternal/media/mpvRead.ts` reads `track-list`, `chapter-list` and the crop filter's results
+  one property at a time (`…/count`, then `…/N/type|id|lang|title|selected|external|external-filename`; the plugin refuses
+  "node" reads), used by pipPlayer.ts's hand-over and PipWindow.tsx's language pick, Subtitles/Audio buttons, credits jump
+  and bar measure. Logs `[core:pip] subtitles carried N of M …` and `[core:pip] window reads N tracks (n subtitles)`.
+- **Main thread (A8)**: `ytm_player::audio_process` (asked 30 times a second by the visualiser's command, which runs on
+  the main thread) no longer waits for the player's state lock (`try_lock`, the last answer while busy).
+## Saves that follow you, RomM pairing, emulator versions, the PS2 folder card (3.1.0, build/3.1-saves)
+
+Emulation items 1, 11, 15 and 18 of the Mark III plan. His rules: Core writes only saves to RomM (never ROMs, never deletes
+on the server), only a game's own save files move (never save states), an older save never replaces a newer one without
+asking, a conflict keeps the other copy, sync is off until Settings › Emulation › Saves follow you is on, and turning it on
+makes a `before-sync` restore point first (backup.rs, never pruned).
+
+- Rust, `src-tauri/src/eternal/saves/`: `rules.rs` is every decision, pure and tested with a fake RomM (`decide`, `plan`,
+  `step`, `apply`); `server.rs` speaks RomM 5.5's device sync (register, negotiate, upload with `overwrite=false`, download,
+  complete); `places.rs` says where each emulator keeps a game's save (RetroArch `.srm`, DuckStation's own card, mGBA and
+  melonDS beside the ROM, Dolphin's GCI files) and why the others are left out; `memory.rs` keeps the last synced hash per game
+  in `%LOCALAPPDATA%\Core\Saves\sync.json` (written the settings-safe way); `md5.rs` is RomM's content hash; `mod.rs` runs
+  one sync at a time off the main thread and logs `[core:saves] <title> (<direction>): <why>`. A copy kept in a conflict goes
+  to `%LOCALAPPDATA%\Core\Saves\kept\<title>\`. `saves_target.rs` (under emulators.rs) finds the game's ROM and emulator.
+- When: before play (store.ts, beside Forge's line), after the game stops (Aster's `game-stopped`, `watchSaves`), at
+  suspend (resume.rs `freeze`, push only) and before resume (resume/api.ts asks when RomM's save is newer).
+- The page: `src/eternal/saves/` (`saveWords.ts` pure and node-tested, `api.ts`, `SavesSheet.tsx` on the shared Options
+  sheet, `rows.tsx` for Settings › Emulation). A question while playing opens the sheet; after play it is a notice whose
+  Choose opens the same sheet. No new page.
+- Pairing (item 15): `romm_pair.rs` swaps RomM's 8-digit code for a client token (`romm-token`, held in Credential Manager,
+  vault.rs HELD); `romm.rs authorization()` prefers it over Basic. After pairing works Core offers, once, to forget the
+  password. `rommSignedIn` (coreApi.ts) is the one front-end test for "RomM can sign in".
+- Emulator versions (item 11): `emu_keep.rs` keeps the version an update replaced in `.core-kept\<id>` (the one before goes
+  to the Recycle Bin), puts it back on one press, holds updates after that, and makes an update wait (and says why) when
+  saves are shared with the handheld and the jump is big or unknown. Logs `[core:emu-update]`.
+- PS2 folder card (item 18): `ps2_card.rs` copies each enabled PCSX2 card into `<name> folder.ps2` in PCSX2's folder card
+  format, leaves the card file untouched, and switches PCSX2.ini; going back restores the old names. Logs `[core:ps2-card]`.
+## Your whole RomM library, ready to play, disc change, start times (3.1.0, build/3.1-library)
+
+Emulation items 3, 4, 10 and 14 of the Mark III plan. Core only reads from RomM (downloads); it never uploads, renames or
+deletes there, and BIOS files come only from his own RomM's firmware.
+
+- `src-tauri/src/eternal/romm_files.rs`: games RomM keeps as several files (`files`, `has_multiple_files`). Each file is
+  downloaded on its own (`/api/roms/{id}/content/{name}?file_ids={file}`) through a `.part` file that resumes after a break
+  (HTTP Range, three tries in a row and again at the next Install), then checked against RomM's SHA-1 (else CRC32): a miss
+  downloads it once more, a second miss stops and says so. Single-file games use the same `fetch` (romm.rs `download_with`).
+  The game lands in `<console folder>\<game folder>\`; a multi-disc game gets a disc list (`<game>.m3u`) where the console's
+  emulator reads one (romm_target.rs decides, as for any file), RomM's own list is kept when the server has one, and PS2's
+  numbered discs stay as they are (Aster's scan makes them one game; Game settings › Disc picks one). Updates and DLC go to
+  `.core-extras\` (Aster's scan skips dot folders), then to Xenia's content folder, Cemu's mlc01 or RPCS3's `--installpkg`
+  (Core's managed RPCS3 only, hidden, while closed); Eden and Azahar install theirs from their own menus, and the notice
+  says so. `.core-romm.json` beside the game records the ROM, its disc list and its updates and DLC.
+- `src-tauri/src/eternal/readiness.rs` (`emulation_readiness`, `emulation_play_check`): each console "Ready" or the one thing
+  missing: an emulator, RetroArch's core, or a required BIOS that Aster's own check (`check_emulator_bios`) doesn't find or
+  doesn't verify. `romm_bios.rs` (`romm_fetch_bios`): the console's firmware from his RomM into Core's BIOS folder, hash
+  checked, then the BIOS folder sweep hands it to every emulator. `rom_check.rs`: why a file won't start (an encrypted 3DS
+  game, an Xbox disc that isn't an XISO, a zip the emulator can't open, a DS header that doesn't check out); checked on the
+  game page and again at launch. Front end: `src/eternal/emulation/readiness.tsx` (Settings › Emulation › Consoles rows,
+  the game page's Play button), rules in `readinessRules.ts`.
+- `src-tauri/src/eternal/disc_change.rs` (`disc_state`, `disc_next`): Change disc in Now Playing's options and Core's
+  in-game menu (`src/eternal/emulation/discs.tsx`). RetroArch through its command port, DuckStation through its own Switch
+  to Next Disc shortcut (Page Down, written by Core's shortcut scheme), Dolphin by itself when started from a disc list
+  (`AutoDiscChange` for that launch); PCSX2 and the rest say how in their own menu.
+- `src-tauri/src/eternal/start_times.rs`: at each emulated launch a watcher logs `[core:start] emulator=… console=…
+  window_ms=… first_frame_ms=… game="…"` (the frame only when PresentMon's capture is already running); the tour report's
+  self-checks.txt gets a "Start times" section per emulator and game. Nothing in Core's screens shows or promises a time.
+## Pictures for the TV, less delay, black frames (3.1.0, build/3.1-picture)
+
+Emulation items 7, 19 and 21 share one page and one set of launch settings: `src-tauri/src/eternal/picture.rs` (pure rules with
+their tests, the TV's mode, the DuckStation session, the add-on's ini, the `picture_status` command) and
+`src/eternal/emulation/picture.tsx` with the pure `pictureModel.ts` (node-tested in `picture.test.mjs`). His choices are
+`eternal.picture` in Core's settings: `all`, `profiles`, `games` (Made for this TV, Console look, Black frames; the game wins,
+then its profile, then all consoles), `runAhead` (one switch per console, SNES and older), `trial` (PS2, PS3), `hardcorePick`
+and `flashWarned`.
+
+- Made for this TV: Joey's rule (the smallest whole-number scale that fills the screen) against the console's weight and the
+  graphics card's tier, handed to Aster's own video modules as a render target (`tuned`). RetroArch's consoles get whole-number
+  output steps instead.
+- Console look: tube-era consoles a CRT (Sony Megatron's HDR CRT with Windows HDR on, CRT-Easymode otherwise), Game Boy, Color
+  and Advance their own screen, from the shaders RetroArch ships; DuckStation's tube look is Aster's CRT switch.
+- Less delay: RetroArch run-ahead, one frame and a second instance, only with a core that can (`RUN_AHEAD_CORES`).
+- Black frames: off by default. `black_frames` is the review's table: 120 Hz for the game (switched and put back), VRR and frame
+  delay off, never with Lossless Scaling's frame generation, a 50 Hz game or while streaming, his pick with hardcore on in
+  RetroArch. RetroArch's own setting, DuckStation's shipped `BlackFrameInsertion` effect (journaled, put back after), PS2 and
+  PS3 only as a trial through an already installed BFI Presenter (a `BFIPresenter.ini` Core writes beside the emulator and
+  takes away). Rows: Settings › Emulation › Emulation graphics (all consoles), the emulator's settings page (one profile, one
+  game) and Now Playing's Black frames tile. Logs: `[core:picture]`.
+
+## His guitar (3.1.0, build/3.1-guitar)
+
+Boards M31Guitar and M31GuitarParts (signed off 23 Dec); Mark III plan, "Your CRKD Gibson guitar".
+
+- Which pad it is: kind `guitar` in `src/eternal/pads/kinds.json` (CRKD's ids 0351:2000, 0351:1000, 3651:1000, or "guitar" in its
+  name), label "CRKD Gibson guitar". `pads::is_guitar` stays the quick check guide.rs makes every frame (3.0.0's guard: whammy
+  and tilt, SDL's right stick, never move Core's menus or count as holding the pad).
+- `src-tauri/src/eternal/guitar.rs`: Guitar Hero II (serials SLUS-21447, SLES-54442 and both demos, read from the disc with
+  `rom_signatures::verified_pcsx2_identity`) gets PCSX2's own guitar on port 1 (`Type = Guitar`, PadGuitar.cpp's keys: Up/Down
+  strum, Select, Start, Green/Red/Yellow/Blue/Orange, Whammy as a half axis, Tilt, `Deadzone`, `AxisScale`) through one input
+  profile Core writes, `inputprofiles/Core Guitar.ini`, named in that game's own `gamesettings/<serial>_<CRC>.ini`
+  (`[EmuCore] InputProfileName`). No other game's file is touched; a profile he picked for the game stays; with no guitar
+  connected Core's name comes out again. The whammy binding follows where it rests (`FullRightX` full left, `+RightX` middle).
+  Also the `[core:guitar]` connect line, the whammy's rest, and the dial-on-9 check (Raw Input keyboards with CRKD's vendor id,
+  every 4 s, event `core-guitar-keyboard`; the notice is `src/eternal/control/guitar/keyboard.ts`). Command `guitar_state`.
+- Core Control (`control/mod.rs`): Guitar Hero II, Clone Hero and YARG run "direct" while a guitar is connected (nothing
+  wrapped or hidden); with Core Control chosen for them anyway the guitar still isn't hidden (`hides`); and the guitar never
+  becomes a player in any game (`plays`).
+- Core's menus: the guitar keeps its own buttons (`menuMap.ts keepsOwnButtons`, uiRemap.ts): green A, red B, yellow Y, blue X,
+  orange LB, strum up and down (`guitarModel.ts GUITAR_MENU`, tested against input.ts).
+- The page: `src/eternal/control/guitar/` (`GuitarPage.tsx` shown by ControlPage.tsx for kind `guitar`, `guitarModel.ts` pure and
+  node-tested, `guitar.css`), the plain drawing `control/pads/guitar.ts`. Whammy and tilt are kept in `eternal.guitar`
+  (`{ scope, gh2, all }`, percent), read by guitar.rs at launch. His pictures pack may hold `gtr`, `gtrb`, `gtre` (photos/).
+
+## Small controller icons and Continue watching art (3.1.0 second wave, build/3.1-cwicons)
+
+- **His small controller icons** (signed off 23 Dec, "Lock them in"; README in his folder): `src/eternal/pads/icons/*.svg`
+  (dualsense, xbox, steam, pro3, arcade, n64, gamecube, wii, wiinun, guitar, pad, thor, portal; one 44 x 34 box, line 2, body
+  14% fill, currentColor; the provenance metadata is stripped, the drawings are unchanged). `pads/iconMap.ts` (pure, tested)
+  maps a pad kind to its icon (kinds.json's kinds; `wiimote` with a Nunchuk in is `wiinun`; thor and portal for the Handhelds
+  page; anything else `pad`) and holds the sizes (28 px chip, 37 px notice, never under 20 px). `pads/PadIcon.tsx` inlines the
+  SVG (so it takes the text colour) and `padIconUrl` gives it as a one-colour data: URL for a notice's picture. Used by the
+  battery chips (Control Center and Activities drop), the 15% and 5% battery notices (amber, 37 px; core-activities.css
+  `[data-icon="battery"]`), Settings › Controllers rows (Aster mode keeps Aster's Home-button glyph), Core Control's pad strip,
+  the Control Center's Core Control list (Extended.tsx) and the guitar's pill. The large drawings and his photos are untouched.
+- **Continue watching art** (his words: "the artwork getting cut off"): `home/continueRules.ts continueArt` picks each tile's
+  wide art in order (the episode's thumbnail for a series, the title's background, a landscape poster, the background this PC
+  knows from Streaming's history and library, Cinemeta's background for an IMDb id) and the poster to show whole if none is
+  really wide (`Img requireShape="landscape"`); the poster is never cropped (continue.css: contained on a blurred copy). Wide
+  art is cut from the bottom (`object-position: 50% 22%`). Each tile logs `[core:home] continue art: <title> <source>` once a run.
+## Consoles in 3.1.0: a page for each console, ready to play, discs, emulator versions, PS4 (build/3.1-consoles)
+
+Boards M31Console, M31Ready, M31Disc, M31Updates, M31Graphics and the console moments of M31Motion (second wave, signed off
+23 Dec); "Add PS4 to 3.1.0" (his word, 23 Dec).
+
+- The console page: `src/eternal/emulation/consolePage.tsx` (with `consoleModel.ts`, pure and node-tested, and `console-page.css`).
+  Each console tab in Emulation draws its top part inside the grid's own scroll: `CoreConsolePage` is the first child of
+  `.grid-scroll` in Library.tsx, its height becomes the scroll's top padding (`--core-console-head`), which libraryRows.ts
+  already reads, so the windowed grid stays as it was. `CoreConsoleBloom` sits before Library's header (two soft colours
+  per console, `consoleColors`), fading as the games scroll up. Up at the grid's first row (`coreConsoleUp`) goes back to the
+  top part; the top part answers at `Layer.view + 1` only while it has the focus. Continue playing (A plays through the
+  game page's own launch), where he last played (the handheld when the last save event was RomM's coming down,
+  `saves_status`), the From RomM chips (`romm_collections`, read only, every 10 minutes at most) and the calm card for a
+  console with nothing on this PC. tabs.tsx calls `consolePick` for each console tab (the chip's games, or none behind the
+  card) and keeps the whole tab for the page (`consoleGames`).
+- Motion: `data-motion` open / next / prev / fade on `.core-console-inner` (keyed per console), `staggerMs` for the cards,
+  `tabDirection` for the side; the bar's pill and line are libraryBar.tsx's own. Reduce Motion fades; Aster mode draws none
+  of it (`useCoreMarks`).
+- X on the page: `consoleOptions.tsx` (Emulator, Picture, Less delay, Black frames, Startup screens, System files, Move this
+  tab). Picture: `consolePicture.tsx` (board M31Graphics): three looks drawn on his own game with CSS stand-ins, 4K, Less
+  delay, Black frames, and why black frames can't be on. The choice is the console's own: `picture.consoles[console]` in
+  pictureModel.ts and `PictureSettings.consoles` in picture.rs, read between the game's and the profile's.
+- Ready to play (M31Ready): readiness.tsx's Consoles rows say "N ready · M need something", the emulator, the one thing in
+  the way and the word of its one button (`actionLabel`, `readySummary` in readinessRules.ts). A file that won't start opens
+  `PlayBlockedSheet` (mounted in CoreViews.tsx) with See what it needs and Try anyway.
+- Discs (M31Disc): `usePlayingDiscs` adds "Playing · Disc 1 of 3" to the top of Activities (activities/model.tsx, row id
+  `core-playing:`), A opens `DiscPicker` (CoreViews.tsx) with the next disc chosen, and `disc_next` takes the disc he picked
+  (`disc: Option<usize>`, `disc_change::steps_to`). Now Playing's Change disc opens the same list for three discs or more.
+- Emulator versions (M31Updates): `emulatorVersions.tsx`, the flow `core:emu-versions` from Settings › Emulation › Emulator
+  versions (one row in place of 3.1.0's first-wave row under each emulator). It shows emu_keep.rs's rows; X goes back a
+  version (hold A on the sheet), A on a waiting row is Wait or Update anyway, A on one he went back on lets updates come.
+- PS4: `src-tauri/src/eternal/ps4.rs` (official shadPS4 releases only, pinned in emulator_portable.rs). A game is a folder
+  with `eboot.bin` and `sce_sys/param.sfo` whose category is a game (`gd*`), never a patch or add-on folder; found in
+  shadPS4's own game folders (`user/config.toml` beside the exe, or %APPDATA%\shadPS4) and the emulation folder. Setup
+  (`ps4_setup`) picks a game folder and tells shadPS4 with `--add-game-folder` (hidden, 10 s at most). Readiness: shadPS4
+  found, and its 34 firmware modules in `sys_modules` (`ps4_modules`), which come from his own PS4. Launch: `-f true -g
+  {rom}` with the eboot, so shadps4_trophies.rs keeps reading the game from the arguments. No PS4 save syncing.
+## The save screens (3.1.0 second wave, build/3.1-savescreens)
+
+Boards M31Saves, M31Travel, M31TwoSaves, M31Handhelds, M31Pair and the save moments of M31Motion (signed off 23 Dec), on the
+saves engine above. His rules hold: Core writes only saves to RomM, never deletes on the server, never puts an older save over a
+newer one without asking, backs up before the first sync, and syncs nothing until Saves follow you is on.
+
+- Rust: `saves/history.rs` (a game's saves: RomM's list for its file plus Core's kept copies; where each came from: "This TV"
+  when its hash is one this PC sent, memory.rs `sent`, else the device whose `device_syncs` entry is within 10 minutes of the
+  save's time, else "Your server", never a guess; going back: the save in use kept first, the chosen one written, then sent up
+  as the newest with `Pick::UseLocal`; the Saves list's status words). `saves/handhelds.rs` (RomM's `/api/devices` without this
+  PC, each handheld's last saves, games still to pick up, games waiting for a choice; read only). `saves/mod.rs`: the launch
+  waits `WAIT_BEFORE_PLAY` (20 s) for RomM, then answers "late" and the game starts with this TV's save; a late download can't
+  write over it (`GAVE_UP`, checked under the same lock as the write). Progress events `core-saves-progress` ("fetching",
+  "arrived") only while a save really comes down. `romm_pair.rs`: pairing that starts on the TV (RomM's device authorization,
+  `/api/auth/device/init` and `/token`; the device code never leaves Rust; scopes never include changing or deleting games); a
+  RomM without it (404) keeps the 8-digit code. Commands: `saves_history`, `saves_go_back`, `saves_overview`,
+  `handhelds_list`, `romm_pair_start`, `romm_pair_poll`, `romm_pair_cancel`.
+- Front end, `src/eternal/saves/`: `screens.ts` (the one store: page, question, launch line; notices), `SaveScreens.tsx`
+  (mounted once in CoreViews), `SavesPage.tsx` (a game's saves, hold A 1 s with the ring to go back; every game's save),
+  `HandheldsPage.tsx` (both handhelds, one opened, the PIN for streaming through Vibepollo's `pairDevice`), `PairPage.tsx`
+  (QR code of RomM's own approval page, the short code, a countdown), `SaveQuestion.tsx` (two saves on cards, the first-time
+  check, a suspended game behind), `SaveTravel.tsx` (the launch screen's "Getting your save from the Thor"), `handheldArt.tsx`
+  (his signed-off Thor and Portal icons drawn large, This TV and server in the same style; his picture pack's `thor`, `thorlid`,
+  `portal`, `portalback` replace them, control/photos/photoModel.ts SETS), `savesModel.ts` (pure words, node-tested in
+  `savesModel.test.mjs`). The options sheet (SavesSheet) keeps the first send of a game and the pairing offers.
+- Where they open: Settings › Emulation › Saves and › Handhelds (rows in saves/rows.tsx), Connect to RomM (the RomM group's row),
+  a ROM's Options › Saves (game/options.tsx).

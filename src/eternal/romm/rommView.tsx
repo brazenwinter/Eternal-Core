@@ -4,7 +4,7 @@
 import { t } from "../../i18n";
 import type { PanelRow } from "../../components/PanelList";
 import { SettingsShortcutIcon } from "../../components/SettingsShortcutIcon";
-import { useCoreSecrets } from "../coreApi";
+import { rommSignedIn, useCoreSecrets } from "../coreApi";
 import { setEternal, useEternal } from "../settings";
 import { moveTabRow } from "../emulation/tabs";
 
@@ -14,7 +14,7 @@ export function useCoreRommViewRows(id: string, rows: PanelRow[]): PanelRow[] {
   const on = useEternal("rommServerGames");
   const url = useEternal("rommUrl");
   const secrets = useCoreSecrets((state) => state.set);
-  if (!id.startsWith("emulation:") || !url || !secrets.includes("romm-username") || !secrets.includes("romm-password")) return rows;
+  if (!id.startsWith("emulation:") || !url || !rommSignedIn(secrets)) return rows;
   const row: PanelRow = {
     id: "library-show-romm", label: t("Games on your RomM server"), leading: <SettingsShortcutIcon id="installed-games" />,
     checked: on, value: toggle(on), run: () => void setEternal({ rommServerGames: !on }),

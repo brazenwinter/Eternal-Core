@@ -25,6 +25,7 @@ import { ICONS } from "./xpanel";
 import type { SheetRow } from "./options";
 import { overlayStep, overlayToggle, type OverlayChoice } from "../perf/overlayRules";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { useBlackFramesTile } from "../emulation/picture"; // Core 3.1.0 (emulation item 21)
 
 export type QuickTile = {
   id: string; label: string; value: string; icon: ReactNode; disabled?: boolean; note?: string;
@@ -95,6 +96,7 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
   const radeon = useRadeonControls(true);
   const volume = useGameVolume(game);
   const skipLaunchers = useGamePref("skipLaunchers");
+  const blackFramesTile = useBlackFramesTile(game); // Core 3.1.0: emulated games in RetroArch, DuckStation (PS2/PS3 trial)
 
   // FPS overlay. 2.3.0: one switch (overlayRules.ts): the tile reads what the overlay really shows, and its Off turns it off
   // for the game in front too. X on the tile opens its options (levels, corner, look, colour). 2.5.0 (his 2.4.0 tour: three
@@ -223,7 +225,11 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
   // 2.3.0 (T22QuickResume): nine tiles, 3 × 3, that fit; the overlay's corner, look and colour moved into its X sheet.
   // 2.5.0 (his 2.4.0 tour, own review): a tile that can only say "Not yet" or a dash is left out and the grid closes up:
   // Upscaling quality only while OptiScaler is in the game's folder, Frame-rate limit only where Radeon Chill is offered.
-  return shownTiles([overlay, frameGen, upscaling, quality, limit, hdr, control, gameVolume, skip]);
+  // Core 3.1.0 (item 21): an emulated game's Black frames tile sits where Upscaling sits for PC games; only one of black frames
+  // and frame generation runs, so each tile says so while the other is on.
+  const blackFrames: QuickTile | null = blackFramesTile && { ...blackFramesTile, icon: ICONS.tv };
+  if (blackFramesTile?.on && lsMode === "off") frameGen.note = t("Black frames are on for this game; frame generation turns them off");
+  return shownTiles([overlay, frameGen, blackFrames ?? upscaling, quality, limit, hdr, control, gameVolume, skip]);
 }
 
 /** The tiles worth showing: those that can only say "Not yet" or a dash are left out (their `hidden`). */

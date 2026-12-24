@@ -366,7 +366,7 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
     };
   });
   return (
-    <main className={`core-store${panel ? " has-panel" : ""}`} aria-label={t("Steam Store")}>
+    <main className={`core-store${panel ? " has-panel" : ""}${mode.id === "featured" ? " is-featured" : ""}`} aria-label={t("Steam Store")}>
       <StorePills items={modes.map((entry) => ({ id: entry.id, label: entry.label }))} value={mode.id} onSelect={(id) => toMode(id as ModeId)} />
       <div className="core-store-body" ref={body}>
         {mode.id === "featured" && <>
@@ -378,7 +378,10 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
             const here = rowIndex === r;
             const col = here ? c : -1;
             return <section key={s.id} className="core-store-shelf">
-              <div className="core-store-shelf-head"><h2>{s.title}</h2>{s.note && <span className="core-store-quiet">{s.note}</span>}</div>
+              {/* 3.1.0 (T4): the focused tile's name and facts sit beside its own shelf's title, never under another row. */}
+              <div className="core-store-shelf-head"><h2>{s.title}</h2>
+                {here && col >= 0 && col < s.games.length ? <FocusCaption game={s.games[col]} owned={owned.has(s.games[col].id)} inline />
+                  : s.note && <span className="core-store-quiet">{s.note}</span>}</div>
               <ShelfRail focusKey={`${here}:${col}`}>
                 <div className="core-store-rail">
                   {s.games.map((g, k) => <Capsule key={g.id} game={g} focused={k === col} owned={owned.has(g.id)} dlc={g.steamAppId ? dlc[g.steamAppId] : undefined}
@@ -414,7 +417,7 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
           )}
         </>}
       </div>
-      {focusedGame && <FocusCaption game={focusedGame} owned={owned.has(focusedGame.id)} />}
+      {focusedGame && mode.id !== "featured" && <FocusCaption game={focusedGame} owned={owned.has(focusedGame.id)} />}
       {panel && <SortPanel active={active} sort={sort} filters={filters} sign={sign}
         onSort={(id) => setSortOf((s) => ({ ...s, [sortKey]: id }))}
         onFilters={setFilters}
@@ -433,12 +436,14 @@ function DealPrice({ game }: { game: Game }) {
   </>;
 }
 
-/** The focused game's name and facts under the shelves; tiles show no was-price, so it's here. */
-function FocusCaption({ game, owned }: { game: Game; owned: boolean }) {
+/** The focused game's name and facts; tiles show no was-price, so it's here. Core 3.1.0 (T4): on Featured it sits beside
+ *  the focused shelf's title (`inline`), and only for a shelf tile (the deal card shows its own name and price); on a grid
+ *  it stays at the foot. */
+function FocusCaption({ game, owned, inline = false }: { game: Game; owned: boolean; inline?: boolean }) {
   const was = wasOf(game);
   const meta = [owned ? t("Owned") : null, game.genres?.[0], ratingText(game), deckOf(game) === 3 ? t("Steam Deck verified") : null, comingText(game),
     !owned && was ? t("was {price}", { price: was }) : null].filter(Boolean);
-  return <div className="core-store-focus" key={game.id}>
+  return <div className={`core-store-focus${inline ? " is-inline" : ""}`} key={game.id}>
     <span className="core-store-focus-name">{shownName(game.name)}</span>
     {meta.length > 0 && <span className="core-store-muted">{meta.join(" · ")}</span>}
   </div>;

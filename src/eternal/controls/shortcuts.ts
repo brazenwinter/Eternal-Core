@@ -17,7 +17,7 @@ import { gamesRunning, toast, useStore } from "../../store";
 import { core } from "../coreApi";
 import { kindOf } from "../control/menuMap";
 import { eternalSettings, setEternal } from "../settings";
-import { BUTTON_WORDS, comboWords, createRepeatGuard, defaultShortcuts, homeTable, HOME_ROUND, NO_STICK_CLICK, selectTalks, SHORTCUT_ACTIONS,
+import { BUTTON_WORDS, comboProblem, comboWords, createRepeatGuard, defaultShortcuts, homeTable, HOME_ROUND, NO_STICK_CLICK, selectTalks, SHORTCUT_ACTIONS,
   SHORTCUT_REPEAT_MS, stickFor, stickShortcut, type ShortcutId } from "./map";
 import { cancelSelectTalk, selectTalking, startSelectTalk } from "./selectTalk";
 
@@ -47,6 +47,13 @@ export function padKind(pad: PadRef): string {
 /** A pad with no stick to click: a tap of View is its L3 (Orbit). Holding it is Jarvis, as on every pad (3.0.0). */
 export const noStickClick = (pad: PadRef) => (NO_STICK_CLICK as readonly string[]).includes(padKind(pad));
 
+/** Core 3.1.0: the kind of the pad in his hand, as far as Core knows (the last pad Select or Home was pressed on; Rust names the
+ *  pad for Home). The shortcut list, the Home strip and the voice panel name its buttons (padButtons.ts). */
+export const useHandPad = create<{ kind: string | null }>(() => ({ kind: null }));
+export function noteHandPad(kind: string | null | undefined) {
+  if (kind && useHandPad.getState().kind !== kind) useHandPad.setState({ kind });
+}
+
 // ---- The table ----------------------------------------------------------------------------------------------------------
 
 export type ShortcutTable = Record<string, { action: ShortcutId; inGames: boolean }>;
@@ -59,7 +66,8 @@ export function shortcutTable(): ShortcutTable {
   if (!saved || (eternalSettings().shortcutDefaults ?? 0) < HOME_ROUND) return defaultShortcuts();
   const out: ShortcutTable = {};
   for (const [combo, entry] of Object.entries(saved)) {
-    if (KNOWN.has(entry.action) && !combo.split("@")[0].split("+").includes("view")) out[combo] = { action: entry.action as ShortcutId, inGames: !!entry.inGames };
+    // Core 3.1.0: Home + L3 (and Home + Start held) is the shortcut list's, so a row he saved there earlier is left out.
+    if (KNOWN.has(entry.action) && !combo.split("@")[0].split("+").includes("view") && comboProblem(combo) !== "list") out[combo] = { action: entry.action as ShortcutId, inGames: !!entry.inGames };
   }
   return out;
 }
@@ -312,6 +320,7 @@ export function watchShortcuts() {
     if (phase === "end") window.dispatchEvent(new Event("core:select-chord-end"));
   });
   setCoreViewAlone((pad, phase, button) => {
+    noteHandPad(padKind(pad));
     // Core 3.0.0: Select held alone 0.6 s talks to Jarvis on Core's own screens, on every pad (input.ts reads pads only while
     // Core is in front). A tap opens Jarvis's page; on a pad with no stick to click it is Orbit (L3) instead.
     if (phase === "talk") {
@@ -326,10 +335,17 @@ export function watchShortcuts() {
   moveToHome();
   if (!isTauri) return;
   void import("@tauri-apps/api/event").then(({ listen }) => {
-    void listen<{ action: string; where?: "core" | "game" }>("core-shortcut", ({ payload }) => {
+    void listen<{ action: string; where?: "core" | "game"; pad?: string | null }>("core-shortcut", ({ payload }) => {
+      noteHandPad(payload.pad);
+      // Core 3.1.0 (A4): Home + L3 (Home + Start held on pads with no stick to click) opens every shortcut in one sheet.
+      if (payload.action === "shortcutList") {
+        useShortcutCheck.getState().heard("Every shortcut", payload.where === "core" ? "core" : "game");
+        void import("./ShortcutList").then(({ toggleShortcutList }) => toggleShortcutList(payload.pad, payload.where === "core" ? "core" : "game"));
+        return;
+      }
       if (KNOWN.has(payload.action)) void runShortcut(payload.action as ShortcutId, payload.where === "core" ? "core" : "game");
     });
-    void listen<{ phase: string; show?: boolean }>("core-home", ({ payload }) => homeEvent(payload));
+    void listen<{ phase: string; show?: boolean; pad?: string | null }>("core-home", ({ payload }) => { noteHandPad(payload.pad); homeEvent(payload); });
     void listen<{ event: StickEvent; front: string | null }>("core-home-stick", ({ payload }) => {
       void stickEvent(payload.event, payload.front).catch((error) => log(`stick: ${String(error)}`));
     });

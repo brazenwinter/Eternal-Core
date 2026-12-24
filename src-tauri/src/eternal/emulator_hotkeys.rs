@@ -155,6 +155,11 @@ fn scheme(preset: &str, text: &mut String) {
                 set_ini(text, "Hotkeys", name, &values.iter().map(String::as_str).collect::<Vec<_>>());
             }
             if ds { set_ini(text, "Hotkeys", "Rewind", &[&sdl("+LeftTrigger"), &keyboard("rewind")]); }
+            // Core 3.1.0 (emulation item 10): Change disc presses these for a game started from its disc list (disc_change.rs).
+            if ds {
+                set_ini(text, "Hotkeys", "SwitchToNextDisc", &["Keyboard/PageDown"]);
+                set_ini(text, "Hotkeys", "SwitchToPreviousDisc", &["Keyboard/PageUp"]);
+            }
         }
         "ppsspp" => {
             // Device 1 is the keyboard, 10 the first pad (Android key codes): Select 109, L1 102, R1 103, L2 104,
@@ -367,5 +372,6 @@ mod tests {
         scheme("duckstation", &mut text);
         assert_eq!(once, text);
         assert!(text.contains("SaveSelectedSaveState = SDL-0/Back & SDL-0/RightShoulder\nSaveSelectedSaveState = Keyboard/F2"));
+        assert!(text.contains("SwitchToNextDisc = Keyboard/PageDown"));
     }
 }

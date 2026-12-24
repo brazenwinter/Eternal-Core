@@ -30,7 +30,11 @@ import { reportProblem } from "../notices/problem";
 
 /** One entry of the Rust player's queue (youtube_music_order.rs `Entry`). */
 export type YtmEntry = { id: string; uri: string; title: string; artist?: string | null; art?: string | null; canRemove?: boolean;
-  album?: string | null; seconds?: number; upload?: boolean };
+  album?: string | null; seconds?: number; upload?: boolean;
+  /** 3.1.0 (U2): the album's and the first artist's browse ids (Go to album, Go to artist). */
+  albumId?: string | null; artistId?: string | null;
+  /** 3.1.0 (U4): added by Core as the radio that follows a list ("Radio continues"). */
+  radio?: boolean };
 /** The Rust player's snapshot (youtube_music.rs `snapshot`). */
 export type YtmNow = { id?: string; videoId?: string | null; title: string; artist?: string | null; album?: string | null; cover?: string | null;
   duration: number; elapsed: number; volume: number; playing: boolean; loading?: boolean; shuffle: boolean; repeat: PlayerRepeatMode;
@@ -40,7 +44,11 @@ export type YtmNow = { id?: string; videoId?: string | null; title: string; arti
   /** 2.4.0: an ad is playing (with Premium there should be none). */
   ad?: boolean;
   /** 2.4.0: "page" while YouTube Music's own player plays; absent on the backup player. */
-  engine?: "page" };
+  engine?: "page";
+  /** 3.1.0 (U2): the album's and artist's browse ids of the song playing. */
+  albumId?: string | null; artistId?: string | null;
+  /** 3.1.0 (U1): where the picture came from (page, kept, mediaSession, thumbnail, core, none). */
+  artFrom?: string };
 export type YtmEvent = { now: YtmNow | null; queue?: { current: YtmEntry | null; next: YtmEntry[] } | null; rev?: number };
 
 type YtmState = { now: YtmNow | null; queue: { current: YtmEntry | null; next: YtmEntry[] } | null; at: number; heard: boolean };
@@ -79,7 +87,8 @@ function listen() {
 const entryItem = (entry: YtmEntry): MusicItem => {
   const video = /[?&]v=([0-9A-Za-z_-]{11})/.exec(entry.uri)?.[1] ?? entry.id.split(":")[0];
   return { key: itemKey("ytm", "song", entry.id), kind: "song", source: "ytm", id: isVideoId(video) ? video : entry.id, title: entry.title,
-    artist: entry.artist ?? null, album: entry.album ?? null, art: entry.art ?? null, duration: entry.seconds, isUpload: !!entry.upload, path: entry.uri };
+    artist: entry.artist ?? null, album: entry.album ?? null, art: entry.art ?? null, duration: entry.seconds, isUpload: !!entry.upload, path: entry.uri,
+    albumId: entry.albumId ?? null, artistId: entry.artistId ?? null, ...(entry.radio ? { radio: true } : {}) };
 };
 const trackItem = (track: Track): MusicItem => ({ key: itemKey("file", "song", track.path), kind: "song", source: "file", id: track.path,
   title: track.title, artist: track.artist ?? null, album: track.album ?? null, art: track.cover ?? null, duration: track.durationSeconds, path: track.path });
@@ -132,6 +141,7 @@ export function usePlayerState(active = true): PlayerView {
     const moved = now.playing && !now.loading ? (Date.now() - ytm.at) / 1000 : 0;
     const duration = now.duration || entry?.seconds || 0;
     current = { ...base, title: now.title || base.title, artist: now.artist ?? base.artist ?? null, album: now.album ?? base.album ?? null,
+      albumId: now.albumId ?? base.albumId ?? null, artistId: now.artistId ?? base.artistId ?? null,
       art: now.cover ?? base.art ?? null, position: Math.max(0, Math.min(duration || Infinity, now.elapsed + moved)), duration,
       state: now.loading ? "loading" : now.playing ? "playing" : "paused", isUpload: !!(now.upload ?? entry?.upload), notice: now.notice ?? null,
       elsewhere: !!now.elsewhere };
@@ -309,7 +319,8 @@ let openFailures = 0;
 
 function toEntry(item: MusicItem): YtmEntry {
   const id = videoIdOf(item) ?? item.id;
-  return { id, uri: `/watch?v=${id}`, title: item.title, artist: item.artist ?? null, art: item.art ?? null, canRemove: true, seconds: item.duration, upload: item.isUpload };
+  return { id, uri: `/watch?v=${id}`, title: item.title, artist: item.artist ?? null, art: item.art ?? null, canRemove: true, seconds: item.duration, upload: item.isUpload,
+    albumId: item.albumId ?? null, artistId: item.artistId ?? null };
 }
 
 /** 2.5.0: when a press last reached the player (the now-playing strip lights up for a few seconds after one). */
@@ -371,4 +382,13 @@ const highlight = createHighlighter((id) => { void core<boolean>("ytm_ready", { 
 export function prefetchItem(item: MusicItem | null | undefined) {
   if (!isTauri) return;
   highlight(videoIdOf(item));
+}
+
+/** 3.1.0 (U2, the sleep timer's "End of song"): which song plays now, whichever player has it (null: nothing). */
+export function nowPlayingKey(): string | null {
+  const source = activeSource();
+  if (source === "youtubeMusic") return useYtmPlayer.getState().now?.videoId ?? null;
+  if (source === "local") { const music = useMusic.getState(); return music.queue[music.index]?.path ?? null; }
+  if (source === "podcast") return usePodcastPlayer.getState().episode?.id ?? null;
+  return null;
 }

@@ -203,7 +203,7 @@
 .core-activity-more.is-one-line .core-activity-more-key { min-width: 0; height: 1.375rem; padding: 0 .375rem; font-size: .6875rem; border: 0; box-shadow: inset 0 0 0 1.6px rgb(244 244 241 / .55); }
 .core-activity-when { font-size: .9375rem; }
 
-/* The volume: a slim gunmetal pill, 300 px, centred under the clock (NoticeDrop.tsx sets left). */
+/* The volume: a slim gunmetal pill, 300 px, centred in the notices' box under the clock (the window's rule below). */
 .core-volume-window { position: fixed; z-index: 71; top: var(--core-drop-top, 7rem); left: auto; pointer-events: none; }
 .core-volume-window:empty { display: none; }
 .core-volume-pill {
@@ -224,22 +224,85 @@
 .core-activity-drop {
   top: var(--core-drop-head-top, 1.125rem); left: var(--core-drop-left, auto); width: var(--core-drop-width, 29.375rem);
   max-height: calc(100vh - var(--core-drop-head-top, 1.125rem) - var(--core-drop-bottom, 6.25rem));
-  border-radius: 1.5rem; background: rgb(24 27 31 / .97); -webkit-backdrop-filter: none; backdrop-filter: none;
-  box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6), inset 0 0 0 1.5px rgb(244 244 241 / .14);
+  border-radius: 1.5rem; -webkit-backdrop-filter: none; backdrop-filter: none;
+  /* 3.1.0 (M4): the box's fill and its edge (shadow and outline) are layers of their own (below), so the unroll reveals
+     the fill while the edge fades in whole, never cut. The box itself clips nothing any more. */
+  background: none; box-shadow: none; overflow: visible;
+  --core-drop-bg: rgb(24 27 31 / .97);
+  --core-drop-edge: 0 1.875rem 5rem rgb(0 0 0 / .6), inset 0 0 0 1.5px rgb(244 244 241 / .14);
   /* How much of the box shows at the first frame: the clock and the box's edge round it. */
   --core-drop-headclip: calc(var(--core-clock-bottom, 4.75rem) - var(--core-drop-head-top, 1.125rem) + 1.125rem);
 }
-.core-activity-drop.is-opening { animation: core-drop-unroll var(--core-dur-3) var(--core-ease-std) both; }
-.core-activity-drop.is-closing { animation: core-drop-rollup var(--core-dur-3) var(--core-ease-in) forwards; pointer-events: none; }
+.core-activity-drop::before, .core-activity-drop::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+}
+.core-activity-drop::before { background: var(--core-drop-bg); --core-unroll-from: calc(var(--core-drop-headclip) + 1.5rem); }
+.core-activity-drop::after { box-shadow: var(--core-drop-edge); }
+
+/* 3.1.0 (3.0.0 tour M4, "stripping animation made it look bad on open"; board Tour30Motion). 3.0.0 wiped the whole box
+   with a hard clip, so for 320 ms a flat black strip came down with its outline drawn only down the sides, rows sliced
+   at the edge, and the shadow popped in at the end. Now, on the motion tokens:
+   - the fill unrolls from the clock with a soft 1.5rem leading edge (a mask moved by --core-unroll), on the out curve;
+   - the list unrolls the same way inside it;
+   - the rows drop in from just above, 30 ms apart from 100 ms (150 ms at most), and their outlines come in after;
+   - the box's shadow and outline fade in whole once 60% of the unroll is done.
+   Closing: rows and the edge fade in 120 ms, then the fill rolls back up to the clock (240 ms, in curve) and the clock's
+   copy fades as the bar's own clock comes back (CoreActivities.tsx CLOCK_BACK_MS). Reduce Motion: it appears and goes.
+   The mask is set by the animation itself (fill backwards), so nothing stays masked once the drop has settled, and the
+   rows' focus glow is never cut. CoreActivities.tsx keeps .is-opening only while the entrance runs. */
+@property --core-unroll { syntax: "<length-percentage>"; inherits: false; initial-value: 200%; }
 @keyframes core-drop-unroll {
-  from { clip-path: inset(0 0 calc(100% - var(--core-drop-headclip)) 0 round 1.5rem); }
-  to { clip-path: inset(0 0 0 0 round 1.5rem); }
+  from {
+    --core-unroll: var(--core-unroll-from, 0px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+  }
+  to {
+    --core-unroll: calc(100% + 1.5rem);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+  }
 }
 @keyframes core-drop-rollup {
-  0% { clip-path: inset(0 0 0 0 round 1.5rem); opacity: 1; }
-  64% { clip-path: inset(0 0 calc(100% - var(--core-drop-headclip)) 0 round 1.5rem); opacity: 1; }
-  100% { clip-path: inset(0 0 calc(100% - var(--core-drop-headclip)) 0 round 1.5rem); opacity: 0; }
+  from {
+    --core-unroll: calc(100% + 1.5rem);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+  }
+  to {
+    --core-unroll: var(--core-unroll-from, 0px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--core-unroll) - 1.5rem), transparent var(--core-unroll));
+  }
 }
+/* The whole box fades only at the very end of a close, as the clock under it comes back (0-78%: the first 280 ms of 360). */
+@keyframes core-drop-close { 0%, 78% { opacity: 1; } 100% { opacity: 0; } }
+.core-activity-drop.is-opening::before,
+.core-activity-drop.is-opening > .core-drop-body { animation: core-drop-unroll var(--core-dur-3) var(--core-ease-out) backwards; }
+.core-activity-drop.is-opening::after { animation: core-fade-in var(--core-dur-2) var(--core-ease-out) calc(var(--core-dur-3) * .6) backwards; }
+.core-activity-drop.is-opening :is(.core-activity-list > *, .core-drop-quiet) {
+  animation: core-rise-in var(--core-dur-3) var(--core-ease-out) 100ms backwards;
+}
+.core-activity-drop.is-opening .core-activity-list > :nth-child(2) { animation-delay: calc(100ms + var(--core-stagger)); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(3) { animation-delay: calc(100ms + var(--core-stagger) * 2); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(4) { animation-delay: calc(100ms + var(--core-stagger) * 3); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(5) { animation-delay: calc(100ms + var(--core-stagger) * 4); }
+.core-activity-drop.is-opening .core-activity-list > :nth-child(n+6) { animation-delay: calc(100ms + var(--core-stagger) * 5); }
+/* Each row's outline (frame.css's hairline) is a layer of its own here, so it can come in after the row, not with it. */
+:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:not(.is-new):not(.is-focused):not(:focus-visible) { box-shadow: none; }
+:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:not(.is-new)::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: var(--core-frame-outline);
+}
+:root:not(.core-aster-mode) .core-drop.core-activity-drop .core-activity-row:is(.is-focused, :focus-visible)::after { opacity: 0; }
+.core-activity-drop.is-opening .core-activity-row::after { animation: core-fade-in var(--core-dur-2) var(--core-ease-out) calc(var(--core-dur-3) * .6 + 100ms) backwards; }
+.core-activity-drop.is-closing {
+  pointer-events: none;
+  animation: core-drop-close calc(var(--core-dur-1) + var(--core-dur-3) * .75) linear forwards;
+}
+.core-activity-drop.is-closing :is(.core-activity-list > *, .core-drop-quiet), .core-activity-drop.is-closing::after {
+  animation: core-fade-out var(--core-dur-1) var(--core-ease-in) forwards;
+}
+.core-activity-drop.is-closing::before { animation: core-drop-rollup calc(var(--core-dur-3) * .75) var(--core-ease-in) var(--core-dur-1) both; }
 :root[data-core-clock-open]:not(.core-aster-mode) :is(.topbar, .cc-fullscreen) .topbar-clock { opacity: 0; transition: none; }
 .topbar .topbar-clock, .cc-fullscreen .topbar-clock { transition: none; }
 /* The header: the clock's copy exactly where the bar's clock is, then one small line, then the volume while it changes. */
@@ -281,6 +344,10 @@
 .core-activity-drop .core-activity-row .batch-dialog-bar { left: 5.125rem; right: 1rem; bottom: .625rem; }
 .core-activity-drop .core-activity-more.is-one-line { padding: 0 .625rem; height: 1.75rem; }
 @media (prefers-reduced-motion: reduce) { .core-activity-drop.is-opening, .core-activity-drop.is-closing { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .core-activity-drop:is(.is-opening, .is-closing) *, .core-activity-drop:is(.is-opening, .is-closing) *::after,
+  .core-activity-drop:is(.is-opening, .is-closing)::before, .core-activity-drop:is(.is-opening, .is-closing)::after { animation: none; }
+}
 
 /* Notices (2.5.0): Core's own card, the box's width, its right edge on the box's, 12 px under the clock. */
 .core-notice-window { top: var(--core-drop-top, 7rem); left: auto; right: var(--core-drop-right, 4.5rem); width: var(--core-drop-width, 29.375rem); }
@@ -294,8 +361,10 @@
 .core-notice-card .activity-title { font-size: 1.125rem; font-weight: 650; }
 .core-notice-card .activity-row-detail { font-size: .875rem; color: rgb(244 244 241 / .64); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-notice-card .core-activity-when { align-self: flex-start; margin-top: 1rem; font-size: .9375rem; }
-/* The volume pill: hung from the same right edge, under the clock. */
-.core-volume-window { top: var(--core-drop-top, 7rem); left: auto; right: var(--core-drop-right, 4.5rem); }
+/* The volume pill: 3.1.0 (3.0.0 tour A1): the notices' own box (same right edge, same width), the pill centred in it, so
+   its middle is every notice's middle under the clock. */
+.core-volume-window { top: var(--core-drop-top, 7rem); left: auto; right: var(--core-drop-right, 4.5rem); width: var(--core-drop-width, 29.375rem);
+  display: flex; justify-content: center; }
 
 /* A finished download installing (2.5.0, T24Activities): the full bar breathes, 1 to .45 and back over 2 s; steady with
    reduced motion, and resting while a game or video holds the animations. */
@@ -314,3 +383,7 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere;
 }
 .core-update-info .activity-title[data-still] > span { white-space: normal; } /* Aster's inner line never wraps otherwise */
+/* 3.1.0 (his small controller icons, board Tour30Battery): a battery notice shows that pad's own small drawing, whole, 37 px
+   tall in the 56 px notice square (pads/batteryWatch.ts gives it as the notice's picture). */
+.core-activity-notice-art .cc-notice-icon[data-icon="battery"] { display: grid; place-items: center; }
+.core-activity-notice-art .cc-notice-icon[data-icon="battery"] img { width: 82%; height: 66%; max-height: 2.3125rem; object-fit: contain; }

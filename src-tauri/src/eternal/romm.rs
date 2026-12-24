@@ -14,7 +14,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
     .connect_timeout(Duration::from_secs(10)).user_agent("Core (Eternal)").build().unwrap_or_default());
@@ -63,7 +62,13 @@ pub fn server(address: &str) -> Result<String, String> {
     Ok(address.to_string())
 }
 
-fn authorization() -> Result<String, String> {
+/// Core 3.1.0: the one RomM client, for romm_files.rs and romm_bios.rs.
+pub(crate) fn client() -> &'static reqwest::Client { &CLIENT }
+
+/// Core 3.1.0 (item 15): the client token from pairing by code (romm_pair.rs, kept in Credential Manager) when there is one,
+/// else the username and password, as before.
+pub(crate) fn authorization() -> Result<String, String> {
+    if let Some(token) = super::vault::get_held(super::romm_pair::TOKEN) { return Ok(format!("Bearer {token}")); }
     let user = super::vault::get("romm-username").ok_or(NO_LOGIN)?;
     let password = super::vault::get("romm-password").ok_or(NO_LOGIN)?;
     Ok(format!("Basic {}", STANDARD.encode(format!("{user}:{password}"))))
@@ -98,9 +103,9 @@ pub async fn platforms(address: &str) -> Result<Vec<Platform>, String> {
     })).filter(|platform| platform.rom_count > 0).collect())
 }
 
-/// One downloadable ROM: (id, file name, size).
+/// One downloadable ROM: (id, file name, size). Core 3.1.0: a game of several files too (its folder's name), which
+/// romm_files.rs downloads file by file.
 fn rom_of(rom: &Value) -> Option<(u64, String, Option<u64>)> {
-    if rom.get("multi").and_then(Value::as_bool) == Some(true) { return None; }
     let name = rom.get("fs_name")?.as_str()?;
     safe_name(name)?;
     Some((rom.get("id")?.as_u64()?, name.to_string(), rom.get("fs_size_bytes").and_then(Value::as_u64)))
@@ -170,37 +175,22 @@ pub fn progress() -> Progress { PROGRESS.lock().map(|p| p.clone()).unwrap_or_def
 
 fn update(change: impl FnOnce(&mut Progress)) { if let Ok(mut progress) = PROGRESS.lock() { change(&mut progress); } }
 
-async fn download(base: &str, id: u64, name: &str, target: &Path) -> Result<(), String> {
-    download_with(base, id, name, target, |_, _| true).await
+async fn download(base: &str, id: u64, name: &str, target: &Path, size: Option<u64>, hashes: &super::romm_files::Hashes) -> Result<(), String> {
+    download_with(base, id, name, target, size, hashes, |_, _| true).await
 }
 
-const CANCELED: &str = "Canceled";
+const CANCELED: &str = super::romm_files::CANCELED;
 
 /// Downloads one ROM file to `target` through a `.part` file. `progress(received, total)` is called for
 /// every chunk; returning false stops the download, removes the part file and answers `CANCELED`.
-async fn download_with(base: &str, id: u64, name: &str, target: &Path, mut progress: impl FnMut(u64, Option<u64>) -> bool) -> Result<(), String> {
-    let path = format!("/api/roms/{id}/content/{}", percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC));
-    let mut response = CLIENT.get(format!("{base}{path}")).header("Authorization", authorization()?)
-        .send().await.map_err(|_| UNREACHABLE)?;
-    if !response.status().is_success() { return Err(UNREACHABLE.into()); }
-    let total = response.content_length();
-    let part = target.with_extension(format!("{}.part", target.extension().and_then(|e| e.to_str()).unwrap_or("rom")));
-    let mut file = tokio::fs::File::create(&part).await.map_err(|error| error.to_string())?;
+/// Core 3.1.0 (item 3): a break picks up where it stopped (HTTP Range) and the file is checked against RomM's hash
+/// (romm_files.rs `fetch`); a miss downloads it once more, a second miss says so.
+async fn download_with(base: &str, id: u64, name: &str, target: &Path, size: Option<u64>, hashes: &super::romm_files::Hashes,
+    mut progress: impl FnMut(u64, Option<u64>) -> bool + Send) -> Result<(), String> {
+    let url = format!("{base}/api/roms/{id}/content/{}", percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC));
     let mut received = 0u64;
-    let result: Result<(), String> = async {
-        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHABLE)? {
-            file.write_all(&chunk).await.map_err(|error| error.to_string())?;
-            received += chunk.len() as u64;
-            if !progress(received, total) { return Err(CANCELED.to_string()); }
-        }
-        file.flush().await.map_err(|error| error.to_string())
-    }.await;
-    drop(file);
-    if let Err(error) = result {
-        let _ = tokio::fs::remove_file(&part).await;
-        return Err(error);
-    }
-    tokio::fs::rename(&part, target).await.map_err(|error| error.to_string())
+    let mut each = |bytes: u64| { received += bytes; progress(received, size) };
+    super::romm_files::fetch(&url, target, size, hashes, &format!("install {id}"), &mut each).await.map(|_| ())
 }
 
 /// The folder Aster's library refresh reads for this console's `file_name`, or what the console's emulator lacks.
@@ -240,9 +230,20 @@ pub async fn download_platform(app: tauri::AppHandle, address: String, platform:
     log(&format!("console {console}: downloading every game"));
     tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
-            let list: Vec<_> = roms(&base, platform).await?.iter().filter_map(rom_of).collect();
+            let all = roms(&base, platform).await?;
+            let list: Vec<_> = all.iter().filter_map(|rom| rom_of(rom).map(|found| (found, rom))).collect();
             update(|p| p.total = list.len() as u64);
-            for (id, name, size) in list {
+            for ((id, name, size), rom) in list {
+                // Core 3.1.0: a game of several files goes file by file into its own folder (romm_files.rs).
+                if super::romm_files::is_multi(rom) {
+                    update(|p| p.current = Some(clean_title(&name)));
+                    let detail = super::romm_files::detail(&base, id).await?;
+                    match super::romm_files::install_game(&base, &settings, &console, &detail, &mut |_: u64| true).await? {
+                        Ok(_) => update(|p| { p.done += 1; p.downloaded += 1; }),
+                        Err(missing) => update(|p| { p.done += 1; p.skipped += 1; if p.missing.is_none() { p.missing = Some(missing); } }),
+                    }
+                    continue;
+                }
                 let target = match place(&settings, &console, &name) {
                     Ok(target) => target,
                     Err(missing) => {
@@ -259,7 +260,7 @@ pub async fn download_platform(app: tauri::AppHandle, address: String, platform:
                     continue;
                 }
                 update(|p| p.current = Some(clean_title(&name)));
-                download(&base, id, &name, &file).await?;
+                download(&base, id, &name, &file, size, &super::romm_files::Hashes::of(rom)).await?;
                 update(|p| { p.done += 1; p.downloaded += 1; });
             }
             Ok(())
@@ -301,6 +302,13 @@ pub struct ServerGame {
     pub regions: Vec<String>,
     /// Core 2.4.0: the file's revision ("Rev 1", "v1.1"), from RomM or the file name's tags.
     pub revision: Option<String>,
+    /// Core 3.1.0 (item 3): RomM keeps the game as several files (a folder): discs, tracks, a PS3 folder, updates, DLC.
+    pub multi: bool,
+    /// Core 3.1.0: how many files RomM lists for it, when the list says.
+    pub files: Option<u32>,
+    /// Core 3.1.0: RomM's hash of a single-file game, to check the download (not sent to the page).
+    #[serde(skip)]
+    pub(crate) hashes: super::romm_files::Hashes,
 }
 
 /// Core 2.4.0: the database number RomM matched the game with, first of IGDB, MobyGames, ScreenScraper, LaunchBox.
@@ -374,6 +382,8 @@ pub struct Install {
     pub error: Option<String>,
     /// Where the game was saved, once done.
     pub file: Option<String>,
+    /// Core 3.1.0: a line about its updates and DLC (placed, or waiting and why), once done.
+    pub note: Option<String>,
 }
 
 struct Listing { address: String, at: std::time::Instant, games: Vec<ServerGame> }
@@ -435,6 +445,9 @@ fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option
         match_id: match_id(rom),
         regions,
         revision,
+        multi: super::romm_files::is_multi(rom),
+        files: rom.get("files").and_then(Value::as_array).map(|files| files.len() as u32),
+        hashes: super::romm_files::Hashes::of(rom),
     })
 }
 
@@ -521,6 +534,7 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
     if crate::emulation_catalog::console_by_id(&game.console).is_none() { return Err("Aster doesn't support that console yet".into()); }
     safe_name(&game.file_name).ok_or("That game's file name doesn't look right")?;
     log(&format!("install {id}: \"{}\" for {}, {} bytes", game.name, game.console, game.size.unwrap_or(0)));
+    if game.multi { return install_multi(app, base, game).await; }
     let target = match place(&settings_of(&app)?, &game.console, &game.file_name) {
         Ok(folder) => folder,
         Err(missing) => {
@@ -535,7 +549,7 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
         let mut list = INSTALLS.lock().map_err(|_| "busy")?;
         if list.iter().any(|install| install.id == id && matches!(install.state, "queued" | "downloading")) { return Ok(None); }
         list.retain(|install| install.id != id);
-        list.push(Install { id, console: game.console.clone(), state: "queued", received: 0, total: game.size, error: None, file: None });
+        list.push(Install { id, console: game.console.clone(), state: "queued", received: 0, total: game.size, error: None, file: None, note: None });
     }
     if let Ok(mut set) = CANCELS.lock() { set.remove(&id); }
     tauri::async_runtime::spawn(async move {
@@ -558,7 +572,7 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
                 let _ = tokio::fs::remove_file(&file).await;
             }
             log(&format!("install {id}: downloading"));
-            download_with(&base, id, &game.file_name, &file, |received, total| {
+            download_with(&base, id, &game.file_name, &file, game.size, &game.hashes, |received, total| {
                 set_install(id, |install| { install.received = received; if total.is_some() { install.total = total; } });
                 !canceled(id)
             }).await
@@ -573,6 +587,47 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
             Err(error) if error == CANCELED => install.state = "canceled",
             Err(error) => { install.state = "error"; install.error = Some(error.clone()); }
         });
+    });
+    Ok(None)
+}
+
+/// Core 3.1.0 (item 3): a game RomM keeps as several files. Its full record (files, hashes) is read first, so a console
+/// whose emulator isn't ready answers before anything downloads; then it queues like any other install.
+async fn install_multi(app: tauri::AppHandle, base: String, game: ServerGame) -> Result<Option<Missing>, String> {
+    let id = game.id;
+    let settings = settings_of(&app)?;
+    let detail = super::romm_files::detail(&base, id).await?;
+    if let Err(missing) = super::romm_files::layout(&settings, &game.console, &detail)? {
+        log(&format!("install {id}: not started, {} (.{})", missing_reason(&missing), missing.extension));
+        return Ok(Some(missing));
+    }
+    let total = super::romm_files::download_size(&detail).or(game.size);
+    {
+        let mut list = INSTALLS.lock().map_err(|_| "busy")?;
+        if list.iter().any(|install| install.id == id && matches!(install.state, "queued" | "downloading")) { return Ok(None); }
+        list.retain(|install| install.id != id);
+        list.push(Install { id, console: game.console.clone(), state: "queued", received: 0, total, error: None, file: None, note: None });
+    }
+    if let Ok(mut set) = CANCELS.lock() { set.remove(&id); }
+    tauri::async_runtime::spawn(async move {
+        let Ok(_turn) = QUEUE.acquire().await else { return };
+        if canceled(id) { set_install(id, |install| install.state = "canceled"); log(&format!("install {id}: canceled while waiting")); return; }
+        set_install(id, |install| install.state = "downloading");
+        let mut received = 0u64;
+        let mut progress = |bytes: u64| { received += bytes; set_install(id, |install| install.received = received); !canceled(id) };
+        let result = super::romm_files::install_game(&base, &settings, &game.console, &detail, &mut progress).await;
+        set_install(id, |install| match &result {
+            Ok(Ok(done)) => { install.state = "done"; install.file = Some(done.file.to_string_lossy().into_owned()); install.note = done.note.clone(); }
+            Ok(Err(missing)) => { install.state = "error"; install.error = Some(missing_reason(missing)); }
+            Err(error) if error == CANCELED => install.state = "canceled",
+            Err(error) => { install.state = "error"; install.error = Some(error.clone()); }
+        });
+        match result {
+            Ok(Ok(done)) => log(&format!("install {id}: game ready at {}", done.file.display())),
+            Ok(Err(missing)) => log(&format!("install {id}: stopped, {}", missing_reason(&missing))),
+            Err(error) if error == CANCELED => log(&format!("install {id}: canceled")),
+            Err(error) => log(&format!("install {id}: failed: {error}")),
+        }
     });
     Ok(None)
 }
@@ -665,8 +720,10 @@ mod tests {
         assert!(super::safe_name("Super Metroid (USA).sfc").is_some());
         assert!(super::safe_name("..\\evil.exe").is_none());
         assert!(super::safe_name("a/b.nes").is_none());
+        // Core 3.1.0: a game of several files is listed too (its folder's name), downloaded file by file.
         let multi = serde_json::json!({"id": 1, "fs_name": "Game", "multi": true});
-        assert!(super::rom_of(&multi).is_none());
+        assert_eq!(super::rom_of(&multi).map(|(id, name, _)| (id, name)), Some((1, "Game".to_string())));
+        assert!(super::rom_of(&serde_json::json!({"id": 2, "fs_name": "..\\evil"})).is_none());
     }
 
     #[test]
@@ -681,5 +738,50 @@ mod tests {
         assert_eq!(super::server("http://serverv3:8080/").unwrap(), "http://serverv3:8080");
         assert!(super::server("ftp://x").is_err());
         assert!(super::server("http://user:pw@x").is_err());
+    }
+}
+
+// ---- Core 3.1.0 (board M31Console): his own RomM collections, for a console's page ----
+
+/// One of his collections on RomM: its name and the ROMs in it (the page counts those of one console).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection { pub id: u64, pub name: String, pub rom_ids: Vec<u64> }
+
+/// RomM's `/api/collections` answer, read leniently: a list, or a page with `items`; `rom_ids` as numbers.
+pub(crate) fn collections_from(value: &Value) -> Vec<Collection> {
+    let list = value.as_array().cloned().or_else(|| value.get("items").and_then(Value::as_array).cloned()).unwrap_or_default();
+    list.iter().filter_map(|entry| {
+        let id = entry.get("id").and_then(Value::as_u64)?;
+        let name = entry.get("name").and_then(Value::as_str)?.trim().chars().take(60).collect::<String>();
+        let rom_ids: Vec<u64> = entry.get("rom_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).take(20_000).collect();
+        (!name.is_empty() && !rom_ids.is_empty()).then_some(Collection { id, name, rom_ids })
+    }).take(64).collect()
+}
+
+/// His collections, read only (Core never makes, changes or deletes one).
+pub async fn collections(address: &str) -> Result<Vec<Collection>, String> {
+    let base = server(address)?;
+    let value: Value = get(&base, "/api/collections", &[]).await?.json().await.map_err(|_| UNREACHABLE)?;
+    let found = collections_from(&value);
+    log(&format!("collections: {} with games", found.len()));
+    Ok(found)
+}
+
+#[cfg(test)]
+mod collection_tests {
+    use super::*;
+
+    #[test]
+    fn collections_are_read_from_a_list_or_a_page() {
+        let list = serde_json::json!([
+            {"id": 1, "name": "Couch night", "rom_ids": [4, 5, 6]},
+            {"id": 2, "name": "Empty", "rom_ids": []},
+            {"id": 3, "name": "  ", "rom_ids": [1]},
+        ]);
+        assert_eq!(collections_from(&list), vec![Collection { id: 1, name: "Couch night".into(), rom_ids: vec![4, 5, 6] }]);
+        let page = serde_json::json!({"items": [{"id": 9, "name": "Beat this year", "rom_ids": [7]}], "total": 1});
+        assert_eq!(collections_from(&page)[0].name, "Beat this year");
+        assert!(collections_from(&serde_json::json!({"detail": "nope"})).is_empty());
     }
 }

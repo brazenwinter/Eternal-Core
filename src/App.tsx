@@ -1163,6 +1163,7 @@ export function App() {
       for (const pad of applyControllerBatteries(snapshot, nativePadProfile)) {
         // Connecting or unplugging at low charge already shows the red meter, silently, in the pad banner.
         if (powerChanges.has(pad.id)) continue;
+        if (coreMarksOn()) continue; // Core 3.1.0 (A3): Core's own notices at 15% and 5% (eternal/pads/batteryWatch.ts)
         const number = pad.player;
         const name = pad.name ? t("Controller {number}, {device}", { number, device: pad.name }) : t("Controller {number}", { number });
         notify({ key: "Controller battery is low" }, "warn", "system", false,

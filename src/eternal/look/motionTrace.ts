@@ -1,7 +1,8 @@
 // Core 3.0.0 (review item M4): the [motion] probe. CI has no screen, so Core measures its own moves on his PC and writes one
 // line per move to aster.log (motionLine.ts has the numbers and the format). Moves traced: a page opening (an Orbit tab or a
 // game's page), the Control Center opening, Orbit (opening, and the pill gliding from tab to tab), an options sheet opening,
-// and a tab change inside a page (Jarvis hub, Forge, the Library's and Emulation's bars).
+// a tab change inside a page (Jarvis hub, Forge, the Library's and Emulation's bars), and (3.1.0) the Activities drop
+// opening or closing (kind=drop what=open|close).
 //
 // Cost: one requestAnimationFrame callback per frame while a move runs (it pushes a number), one long-frame observer while it
 // runs, and one log line when it ends. Nothing runs between moves. Nothing is logged off his PC (no Tauri), while the page is
@@ -15,7 +16,9 @@ import { measureMove, moveLine, type MoveKind } from "./motionLine";
 export type { MoveKind } from "./motionLine";
 
 /** How long each kind of move is watched after it starts (the move itself plus a little to settle). */
-const WINDOW_MS: Record<MoveKind, number> = { page: 450, controlCenter: 700, orbit: 360, sheet: 400, tab: 280 };
+// 3.1.0: orbit and tab follow the glide (320 ms) and the line that trails it (40 + 360 ms); the drop's opening runs about
+// 600 ms (the last row lands then), its close 360 ms.
+const WINDOW_MS: Record<MoveKind, number> = { page: 450, controlCenter: 700, orbit: 420, sheet: 400, tab: 420, drop: 620 };
 /** A held stick can keep one movement going; it's cut into lines this long at most. */
 const MAX_MS = 3000;
 /** A press older than this didn't start the move (a timer did): no press_ms. */

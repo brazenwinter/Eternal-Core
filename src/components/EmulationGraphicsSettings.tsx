@@ -22,6 +22,7 @@ import { SetupScroll } from "./SetupScroll";
 import { VolumeSlider } from "./VolumeSlider";
 import { EmulatorNativeSettings } from "./EmulatorNativeSettings";
 import "./emulation-graphics-settings.css";
+import { usePictureGlobal } from "../eternal/emulation/picture"; // Core 3.1.0: items 7, 19, 21
 
 const noProfiles: SavedEmulatorProfile[] = [];
 type Preset = EmulationGraphicsPreferences["graphics"];
@@ -122,6 +123,7 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
   }
   const interactive = present && !customizing && !replacement && !texturesOpen && !discOpen && (embedded?.active ?? true);
   const scopeId = gameId ?? profileId;
+  const picture = usePictureGlobal(!scopeId); // Core 3.1.0: Core's rows under the CRT effect, all consoles
   const scoped = loaded && loaded.id === scopeId ? loaded.settings : undefined;
   const videoAvailable = !scopeId || scoped?.available === true;
   const audioLayouts = profileId ? scoped?.audioOptions ?? [] : EMULATION_AUDIO_LAYOUTS;
@@ -332,6 +334,7 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
         { id, run: () => toggle(id) },
         ...(id === "widescreen" && widescreenPatchRow ? [{ id: "widescreen-patch", run: downloadPatch }] : []),
         ...(id === "crt" && game ? [{ id: "texture-pack", run: () => setTexturesOpen(true) }] : []),
+        ...(id === "crt" ? picture.actions : []),
       ]),
     ]),
     ...(canSetPspScale ? [
@@ -511,7 +514,7 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
           : id === "crt" && game ? <li className="emulation-graphics-choice">
             <PanelRowButton className="emulation-customize-link" row={{ label: t("Texture Pack"), detail: t("New textures made by fans for this game.") }}
               leading={<AsterIcon name="photo" />} focused={currentId === "texture-pack"} {...focus("texture-pack")} onClick={() => setTexturesOpen(true)} />
-          </li> : null}
+          </li> : id === "crt" ? picture.rows(focus, saving) : null}
 
         disabled={saving || inherited} leading={canInherit ? <EmulationGraphicsOption focus={focus("inherit")}
           // Andrea (E7): «Use emulator graphics» read as if the Original/Sharp/Max choice were ignored.

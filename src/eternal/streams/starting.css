@@ -20,9 +20,9 @@
 .core-starting-details dt { font-size: .9375rem; font-weight: 600; color: var(--ui-ink-3, #9AA4AE); }
 .core-starting-details dd { margin: .25rem 0 0; font-size: 1.5rem; font-weight: 650; }
 .core-starting-corner { position: absolute; right: 4.5rem; bottom: 3.5rem; display: flex; align-items: center; gap: .75rem; opacity: .85; }
-/* 3.0.0 (B7): about 9rem tall and centred on the screen. */
-.core-starting-popcorn { position: absolute; left: 50%; top: 50%; display: block; height: 9rem; transform: translate(-50%, -50%); opacity: .92; }
-.core-starting-popcorn .cinema-popcorn { --cinema-popcorn-size: 9rem; }
+/* 3.1.0 (V1): 2.5.0's again: 4rem tall, in the bottom-right corner. */
+.core-starting-popcorn { display: block; width: 2.6rem; height: 4rem; }
+.core-starting-popcorn .cinema-popcorn { --cinema-popcorn-size: 4rem; }
 .core-starting-hint { display: inline-flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 600; color: var(--ui-ink-2, #c8c8c8); }
 @media (prefers-reduced-motion: reduce) {
   .core-starting-line > i { animation: none; width: 100%; opacity: .7; }

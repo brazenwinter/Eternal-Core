@@ -21,6 +21,10 @@
 // the box is notice-narrow (470 px at 1080p) with its right edge on the notices' (the clock's plus 22 px); one small
 // line under the clock; five rows, then "N more · Hold R3 for all". Reduced motion: it appears and goes, no unroll.
 // Opening is one of the logo's big moments (moon.ts).
+// Core 3.1.0 (3.0.0 tour M4, "stripping animation made it look bad on open"; board Tour30Motion): the fill unrolls with
+// a soft edge, the rows drop in 30 ms apart, and the box's shadow and outline fade in whole once most of it is down
+// (core-activities.css). Closing: rows and edge fade, then it rolls back up to the clock. Both write a [motion] kind=drop
+// line on his PC (look/motionTrace.ts).
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -51,7 +55,8 @@ import { useCoreShell } from "../controls/state";
 import { placeUnderClock, useDropState } from "./NoticeDrop";
 import { coreMoment } from "./moon";
 import "./core-activities.css";
-import { SEC, fillStyle } from "../look/motion";
+import { DUR, SEC, fillStyle } from "../look/motion";
+import { traceMove } from "../look/motionTrace";
 
 const priority = Layer.modal + 3;
 const ease = [0.2, 0.8, 0.2, 1] as const;
@@ -59,8 +64,14 @@ const ease = [0.2, 0.8, 0.2, 1] as const;
 const DONE_WORDS_MS = 1400;
 /** 2.2.0 (T21Activities): five rows show; the rest is "3 more", and hold R3 opens all of it. */
 const VISIBLE_ROWS = 5;
-/** 2.5.0: how far into the roll-up (0.3 s) the box has rolled back up to the clock, and the bar's clock shows again. */
-const CLOCK_BACK_MS = 190;
+/** 2.5.0: how far into the roll-up the box has rolled back up to the clock, and the bar's clock shows again. 3.1.0 (M4):
+ *  rows and edge fade (120 ms), then the fill rolls up (240 ms); it reaches the clock at about 280 ms of the 360. */
+const CLOCK_BACK_MS = 280;
+/** 3.1.0 (M4): how long the opening's moves run (the fill 320 ms, the last row from 250 ms for 320 ms); after it the box
+ *  drops .is-opening, so rows that come into the five later (a move down, a new notice) simply appear. */
+const ENTER_MS = 250 + DUR.move + 30;
+/** The close's own length, and a little more: if its animationend never comes (a hidden window), it ends anyway. */
+const CLOSE_MS = DUR.fast + DUR.move * .75 + 120;
 const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing to report. Enjoy it while it lasts.", "Not a thing going on. I'll say when there is."];
 
 /** The time turns crimson for unseen notices and pulses for important ones (theme of the top bar's clock). */
@@ -87,6 +98,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   const version = useSyncExternalStore(subscribeActivityOrigins, activityOriginVersion);
   const reduced = useReducedMotion();
   const [opened, setOpened] = useState(false);
+  useEffect(() => { useCoreShell.setState({ dropOpen: opened }); }, [opened]); // Core 3.1.0: the R3 log line names a close
   const [focused, setFocused] = useState<string>();
   const [flights, setFlights] = useState<Flight[]>([]);
   const [seenUntil, setSeenUntil] = useState(noticesSeenUntil);
@@ -127,10 +139,26 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   // it (core-activities.css), and comes back as the box rolls up to the clock, so the time never moves or doubles.
   const [drawn, setDrawn] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [entering, setEntering] = useState(false);
   useLayoutEffect(() => {
-    if (shown) { setDrawn(true); setClosing(false); }
-    else if (drawn) { if (reduced) setDrawn(false); else setClosing(true); }
+    if (shown) { setDrawn(true); setClosing(false); setEntering(!reduced); }
+    else if (drawn) { setEntering(false); if (reduced) setDrawn(false); else setClosing(true); }
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!entering) return;
+    const timer = window.setTimeout(() => setEntering(false), ENTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [entering]);
+  useEffect(() => {
+    if (!closing) return;
+    const timer = window.setTimeout(() => { setDrawn(false); setClosing(false); }, CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [closing]);
+  // 3.1.0 (M4/M5): the drop in the [motion] probe, opening and closing (nothing is logged off his PC or with Reduce Motion).
+  useLayoutEffect(() => {
+    if (!drawn || reduced) return;
+    traceMove("drop", { el: panel.current, what: closing ? "close" : "open" });
+  }, [drawn, closing]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (drawn && !closing) { root.setAttribute("data-core-clock-open", ""); return; }
@@ -268,7 +296,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   useRightStickFlick((side) => clearNotice(selected, side), priority, shown && !confirmation && !sheet && selected?.kind === "notice");
   // One hint per button, from the controls map (map.ts).
   const hints: Hint[] = [];
-  if (selectedActivity?.resume) hints.push(["a", "Resume"]);
+  if (selectedActivity?.resume) hints.push(["a", selectedActivity.id.startsWith("core-playing:") ? "Discs" : "Resume"]); // 3.1.0: the game you're playing (M31Disc)
   else if (selected?.kind === "update" && selected.game.actionable) hints.push(["a", "Update"]);
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selectedActivity || (selected?.kind === "update" && gameById(selected.game.id))
@@ -298,17 +326,19 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   return <>
     <AnimatePresence>{shown && <motion.div className="section-navigation-scrim activity-scrim core-drop-scrim" aria-hidden="true"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: SEC.base, ease }} />}</AnimatePresence>
-    {drawn && <section id={id} ref={panel} className={`core-drop core-activity-drop${closing ? " is-closing" : reduced ? "" : " is-opening"}`}
+    {drawn && <section id={id} ref={panel} className={`core-drop core-activity-drop${closing ? " is-closing" : entering ? " is-opening" : ""}`}
       role="dialog" aria-label={label} aria-hidden={closing || undefined}
-      onAnimationEnd={(event) => { if (event.target === event.currentTarget && closing) { setDrawn(false); setClosing(false); } }}>
+      onAnimationEnd={(event) => {
+        // The box's own fade ends the close (its layers' and rows' animations end here too, under other names).
+        if (event.target === event.currentTarget && closing && event.animationName === "core-drop-close") { setDrawn(false); setClosing(false); }
+      }}>
       <DropClockHead />
       <span className={`core-drop-progress${bar ? "" : " is-rule"}`} data-paused={bar?.paused || undefined} data-installing={bar?.installing || undefined}
         role={bar ? "progressbar" : "presentation"} aria-label={bar?.title}
         aria-valuemin={bar ? 0 : undefined} aria-valuemax={bar ? 100 : undefined} aria-valuenow={bar ? Math.round(bar.fraction * 100) : undefined}>
         {bar && <b style={fillStyle(bar.fraction)} />}
       </span>
-      <motion.div className="core-drop-body" initial={reduced ? false : { opacity: 0, y: "-.875rem" }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: reduced ? 0 : SEC.base, delay: reduced ? 0 : .1, ease }}>
+      <div className="core-drop-body">
         {entries.length ? <div ref={list} role="list" aria-label={label} className="activity-list core-activity-list">
           {showing.map((entry) => {
             const fresh = entry.kind === "notice" && entry.notice.at > seenUntil;
@@ -325,7 +355,7 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
             {t("{n} more", { n: more })} · {t("Hold")} <span className="core-activity-more-key">R3</span> {t("for all")}
           </div>}
         </div> : <p className="core-drop-quiet">{t(quiet)}</p>}
-      </motion.div>
+      </div>
     </section>}
     <OptionsSheet open={shown && sheet} title="Options" subject={selected ? rowLabel(selected) : undefined} rows={sheetRows}
       priority={priority + 1} onClose={() => setSheet(false)} />

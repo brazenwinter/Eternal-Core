@@ -1565,6 +1565,36 @@ mod real {
         removed.status == Status::Ok
     }
 
+    /// Core 3.1.0 (L2): Steam uninstalls a game in the background, through the same Remote Downloads route Cancel uses
+    /// (UninstallClientApp on this PC's Steam). No Steam window. Answers whether Steam took the request; the caller then
+    /// waits for Steam's install record to go before saying anything is gone. Steam closed is started silently first.
+    pub(crate) async fn uninstall_quiet(app: &AppHandle, id: &str, appid: u32) -> Result<(), String> {
+        let account = match who(app) {
+            Who::Use(account) => account,
+            Who::NoAccount => return Err("Core isn't signed in to Steam".into()),
+            Who::Other { .. } => return Err("Steam on this PC is signed in to another account than Core's".into()),
+        };
+        let was_closed = !super::super::steam_tools::steam_running();
+        if was_closed && !ensure_steam() { return Err("Steam couldn't be started".into()); }
+        let remote = Remote { transport: Web { app: app.clone(), account } };
+        let machine = machine();
+        let deadline = Instant::now() + Duration::from_secs(if was_closed { 90 } else { 8 });
+        let instance = loop {
+            let (status, sessions, detail) = remote.sessions().await;
+            if let Some(sessions) = sessions {
+                if let (Some(instance), _, _) = match_pc(&sessions, &machine) { break instance; }
+            }
+            if !matches!(status, Status::Ok | Status::HttpError) || Instant::now() >= deadline {
+                crate::log::info(&format!("[core:uninstall] {id}: Steam's list doesn't show this PC ({})", hide_steam_ids(&detail)));
+                return Err("Steam didn't list this PC".into());
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        };
+        let reply = remote.uninstall(instance, appid).await;
+        crate::log::info(&format!("[core:uninstall] {id}: asked Steam to uninstall it in the background (UninstallClientApp): {}", hide_steam_ids(&reply.detail)));
+        if reply.status == Status::Ok { Ok(()) } else { Err(format!("Steam refused ({:?}, {})", reply.status, hide_steam_ids(&reply.detail))) }
+    }
+
     /// A press of A on a held remote download: Steam is asked to resume it. Answers whether Steam took it.
     pub(crate) async fn resume(app: &AppHandle, id: &str, appid: u32, instance: u64) -> bool {
         let account = match who(app) { Who::Use(account) => account, _ => return false };

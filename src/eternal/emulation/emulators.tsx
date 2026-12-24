@@ -20,6 +20,8 @@ import { toast, useStore } from "../../store";
 import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal, useEternal } from "../settings";
+import { nextDisc, useDiscState } from "./discs"; // Core 3.1.0 (item 10)
+import { canChange } from "./discRules";
 
 type Status = { id: string; preset: string; name: string; state: "applied" | "partly" | "unsupported" | "waiting" | "running"; detail: string };
 
@@ -110,6 +112,8 @@ export const CORE_EMULATOR_ICONS: Record<string, ReactNode> = {
   "core-emu-fast": ICON("M4 6l8 6-8 6zM12 6l8 6-8 6z", true),
   "core-emu-rewind": ICON("M20 6l-8 6 8 6zM12 6l-8 6 8 6z", true),
   "core-emu-shot": <><rect x="3" y="6" width="18" height="13" rx="2.5" /><circle cx="12" cy="12.5" r="3.2" /><path d="M8.5 6l1.5-2h4l1.5 2" /></>,
+  // Core 3.1.0 (emulation item 10): Change disc.
+  "core-emu-disc": <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.2" /><path d="M15.5 6.5a6.5 6.5 0 0 1 2.4 3.2" /></>,
 };
 
 const run = (action: string) => () => void core("emulator_action", { action }).catch((error) => toast(errorText(error), "warn"));
@@ -118,8 +122,12 @@ const run = (action: string) => () => void core("emulator_action", { action }).c
  *  the screen back, then presses the emulator's own shortcut. */
 export function useCoreEmulatorMenuItems(game: Game | null | undefined): { id: string; label: string; icon: string; run: () => void }[] {
   const on = useEternal("emulatorHotkeys");
+  const discs = useDiscState(game); // Core 3.1.0 (item 10): Change disc where Core can put the next disc in
   if (!on || !isTauri || !game?.emulationPlatform) return [];
+  const disc = discs && canChange(discs) ? [{ id: "core-emu-disc", icon: "core-emu-disc", label: `${t("Change disc")} · ${discs.current}/${discs.discs}`,
+    run: () => void nextDisc(game.id) }] : [];
   return [
+    ...disc,
     { id: "core-emu-save", icon: "core-emu-save", label: t("Save state"), run: run("save") },
     { id: "core-emu-load", icon: "core-emu-load", label: t("Load state"), run: run("load") },
     { id: "core-emu-slot", icon: "core-emu-slot", label: t("Next save slot"), run: run("next") },

@@ -251,7 +251,7 @@ pub(crate) fn optimistic_now(now: &Value, queue: &Value, change: &Value) -> Valu
         Some("next") if now["repeat"].as_str() != Some("one") => {
             if let Some(next) = queue["next"].as_array().and_then(|next| next.first()) {
                 let video = next["uri"].as_str().and_then(|uri| uri.strip_prefix("/watch?v=")).unwrap_or_default();
-                for (to, from) in [("title", "title"), ("artist", "artist"), ("album", "album"), ("cover", "art"), ("upload", "upload")] { now[to] = next[from].clone(); }
+                for (to, from) in [("title", "title"), ("artist", "artist"), ("album", "album"), ("cover", "art"), ("upload", "upload"), ("albumId", "albumId"), ("artistId", "artistId")] { now[to] = next[from].clone(); }
                 now["id"] = next["id"].clone();
                 now["videoId"] = json!(video);
                 now["elapsed"] = json!(0.);
@@ -324,6 +324,10 @@ struct State {
     qsig: String,
     /// When Core last sent what plays to the screens, and the time it said (reads send only changes).
     sent: Option<(Instant, f64)>,
+    /// 3.1.0 (U1): the song whose picture's source was logged last (once per song).
+    art_logged: String,
+    /// 3.1.0 (U4): the song whose radio Core logged last.
+    radio_logged: String,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -361,10 +365,21 @@ pub(crate) fn backup_state() -> (bool, Option<(String, Duration)>) {
 }
 
 /// The page's browser process while it plays (the visualiser's source), else None.
+/// 3.1.0 (A8, stalls on Music and in the Control Center): the visualiser asks this 30 times a second through a
+/// command that runs on the main thread, so it never waits for the player's state: when a read or a press holds
+/// it, the answer of the last look stands.
 pub(crate) fn audio_process() -> Option<u32> {
     let pid = BROWSER.load(Ordering::Acquire);
-    (pid != 0 && !backup_in_use() && !lock().now.is_null()).then_some(pid)
+    if pid == 0 || backup_in_use() { return None; }
+    let holds = match STATE.try_lock() {
+        Ok(state) => { let holds = !state.now.is_null(); HOLDS.store(holds, Ordering::Release); holds }
+        Err(std::sync::TryLockError::Poisoned(state)) => !state.into_inner().now.is_null(),
+        Err(std::sync::TryLockError::WouldBlock) => HOLDS.load(Ordering::Acquire),
+    };
+    holds.then_some(pid)
 }
+/// Whether the page held a song at the last look (audio_process's answer while the state is busy).
+static HOLDS: AtomicBool = AtomicBool::new(false);
 
 /// The gaps between songs measured lately (ms), newest last.
 pub(crate) fn gaps() -> Vec<u64> { lock().gaps.iter().copied().collect() }
@@ -523,6 +538,7 @@ fn on_page(app: &AppHandle, message: Value) {
             drop(state);
             SIGNAL.send_modify(|signal| { if signal.started.is_none_or(|started| token > started) { signal.started = Some(token); } });
         }
+        "radio" => radio_heard(&mut state, &message),
         "pong" => {
             let n = message["n"].as_u64().unwrap_or(0);
             drop(state);
@@ -603,6 +619,10 @@ fn take_state(app: &AppHandle, mut state: std::sync::MutexGuard<'static, State>,
     }
     // 2.5.0: a good play clears Core's own notice ("didn't start").
     if heard { state.notice = None; }
+    // 3.1.0 (U1): a read that brings no picture (or a lesser one) for the song Core already has one for keeps it.
+    let mut now = now;
+    keep_known(&state.now, &mut now);
+    if let Some(line) = art_line(&mut state.art_logged, &now) { crate::log::info(&line); }
     let changed = how == BY_MESSAGE || queue.is_some() || worth_sending(&state.now, &now, state.sent.map(|(at, elapsed)| (at.elapsed().as_secs_f64(), elapsed)));
     state.playing = heard;
     if now.is_null() != state.now.is_null() && !state.checking { awake(app, !now.is_null()); }
@@ -627,6 +647,37 @@ fn take_state(app: &AppHandle, mut state: std::sync::MutexGuard<'static, State>,
     }
     drop(state);
     SIGNAL.send_modify(|signal| { signal.playing = if heard { id } else { None }; });
+}
+
+/// 3.1.0 (U1, "full player song art doesn't load"): what Core already knew about the same song stays when a read
+/// brings less: the cover (none, or only the video thumbnail where Core had the song's own picture), and the album's
+/// and artist's ids. Pure.
+pub(crate) fn keep_known(old: &Value, new: &mut Value) {
+    if !new.is_object() || !old.is_object() { return; }
+    let same = |key: &str| old[key].as_str().is_some() && old[key] == new[key];
+    if !same("videoId") { return; }
+    let old_cover = old["cover"].as_str().filter(|url| !url.is_empty());
+    let weak = new["cover"].as_str().is_none_or(|url| url.is_empty())
+        || (new["artFrom"].as_str() == Some("thumbnail") && old["artFrom"].as_str() != Some("thumbnail"));
+    if let (Some(cover), true) = (old_cover, weak) {
+        new["cover"] = json!(cover);
+        new["artFrom"] = json!("kept");
+    }
+    for key in ["albumId", "artistId", "album"] {
+        if new[key].as_str().is_none_or(|value| value.is_empty()) && old[key].as_str().is_some_and(|value| !value.is_empty()) {
+            new[key] = old[key].clone();
+        }
+    }
+}
+
+/// One line per song naming where its picture came from (page, kept, mediaSession, thumbnail, core, none); None when
+/// this song's line was already written. Never the address itself.
+pub(crate) fn art_line(logged: &mut String, now: &Value) -> Option<String> {
+    let id = now["videoId"].as_str().filter(|id| good_video(id))?;
+    if now["loading"].as_bool() == Some(true) || logged == id { return None; }
+    let from = now["artFrom"].as_str().unwrap_or(if now["cover"].as_str().is_some() { "page" } else { "none" });
+    *logged = id.to_owned();
+    Some(format!("[core:music] art: {} ({id})", from.chars().filter(|c| c.is_ascii_alphabetic()).take(16).collect::<String>()))
 }
 
 /// Whether a read's state is worth sending to the screens (they move the time on by themselves): anything but the
@@ -662,6 +713,14 @@ fn resolve_start(state: &mut State, asked: &str, id: &str, way: &str, how: &'sta
 }
 
 // ---- Reading the page (2.5.0) ----
+
+/// 3.1.0 (U4): the page added the radio of a song after Core's list ran out (from its message or a read), logged once.
+fn radio_heard(state: &mut State, radio: &Value) {
+    let seed = clip(&radio["seed"], 11);
+    if seed.is_empty() || state.radio_logged == seed { return; }
+    crate::log::info(&format!("[core:music] up next: radio added after {seed} ({} songs)", radio["count"].as_u64().unwrap_or(0)));
+    state.radio_logged = seed;
+}
 
 /// One read of the page (None: no page, or it didn't answer in 3 s). `ring`: with the page's last 30 lines.
 async fn read_page(app: &AppHandle, ring: bool) -> Option<Value> {
@@ -701,6 +760,7 @@ fn apply_read(app: &AppHandle, read: &Value) {
     }
     let queue = read.get("queue").cloned();
     let mut state = lock();
+    radio_heard(&mut state, &read["radio"]);
     // A song that really didn't start was stopped in the page: Core keeps showing it, paused, with its notice, until the
     // notice runs out (a read would otherwise blank the player under the line saying why).
     if read["now"].is_null() && state.notice.as_ref().is_some_and(|(_, until)| *until > Instant::now()) && !state.now.is_null() { return; }
@@ -1237,6 +1297,26 @@ mod tests {
         assert_eq!(songs[1]["upload"], true);
         let (alone, index) = songs_from(&Value::Null, "ccccccccccc");
         assert_eq!((alone.len(), index), (1, 0));
+    }
+
+    #[test]
+    fn a_read_without_a_picture_keeps_the_one_core_had_for_the_same_song() {
+        let old = json!({ "videoId": "aaaaaaaaaaa", "cover": "https://lh3.googleusercontent.com/x=w544-h544", "artFrom": "page", "albumId": "MPREb_1" });
+        let mut none = json!({ "videoId": "aaaaaaaaaaa", "cover": null, "artFrom": "none", "albumId": null });
+        keep_known(&old, &mut none);
+        assert_eq!(none["cover"], old["cover"]);
+        assert_eq!(none["artFrom"], "kept");
+        assert_eq!(none["albumId"], "MPREb_1");
+        let mut thumb = json!({ "videoId": "aaaaaaaaaaa", "cover": "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg", "artFrom": "thumbnail" });
+        keep_known(&old, &mut thumb);
+        assert_eq!(thumb["cover"], old["cover"]);
+        // Another song never inherits the picture.
+        let mut other = json!({ "videoId": "bbbbbbbbbbb", "cover": null });
+        keep_known(&old, &mut other);
+        assert!(other["cover"].is_null());
+        let mut logged = String::new();
+        assert_eq!(art_line(&mut logged, &none).as_deref(), Some("[core:music] art: kept (aaaaaaaaaaa)"));
+        assert_eq!(art_line(&mut logged, &none), None);
     }
 
     #[test]

@@ -15,6 +15,9 @@
 //! words, a transcript or audio can never ride along. Without the ears part it says "voice check unavailable".
 //!
 //! Core 3.0.0: `controller-checks.txt`, the results Check a controller saved (one block per controller and connection).
+//!
+//! Core 3.1.0 (emulation item 14): a "Start times" section in self-checks.txt, each emulator's launches per game, from the
+//! `[core:start]` lines (start_times.rs). Measured only.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -389,6 +392,12 @@ const MOTION_PRESS_MS: f64 = 50.0;
 const MOTION_PRESS_CC_MS: f64 = 100.0;
 /// To a page's first frame (median).
 const MOTION_FIRST_MS: f64 = 100.0;
+/// 3.1.0 (3.0.0 tour M5): the moves that glide from place to place (Orbit's pill, the tab bars' pill). Each opening logs
+/// `what=open` and each glide `what=move`; a run of opens with no move means every move was drawn as a first placement
+/// and nothing glided (3.0.0 on his PC: 98 Orbit opens for 20 L3 presses, not one move).
+const GLIDE_KINDS: [&str; 2] = ["orbit", "tab"];
+/// Opens needed before "no move at all" means the glide is broken, not that he only opened and closed it.
+const GLIDE_OPENS_MIN: usize = 3;
 
 /// One `[motion]` line's numbers that the check reads.
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -399,6 +408,8 @@ pub struct MotionMove {
     pub first: Option<f64>,
     pub fps: Option<f64>,
     pub worst: Option<f64>,
+    /// What moved, when the kind has more than one (orbit and tab: "open" or "move"; drop: "open" or "close").
+    pub what: Option<String>,
 }
 
 /// Every `[motion]` line in a log, in order. Other lines, and lines with no kind, are skipped.
@@ -417,6 +428,7 @@ pub fn motion_moves(text: &str) -> Vec<MotionMove> {
                 "first_ms" => found.first = number,
                 "fps" => found.fps = number,
                 "worst_ms" => found.worst = number,
+                "what" => found.what = Some(value.chars().take(24).collect()),
                 _ => {}
             }
         }
@@ -495,11 +507,31 @@ pub fn motion_check(moves: &[MotionMove]) -> String {
         let count = list.len();
         rows.push(format!("  {page}, {kind} ({count} move{}): {} · {verdict}", if count == 1 { "" } else { "s" }, parts.join(" · ")));
     }
-    let total = groups.len();
+    let glides = glide_check(moves);
+    for (kind, opens, glided, ok) in &glides {
+        let verdict = if *ok { "pass".to_owned() } else {
+            short += 1;
+            "FALLS SHORT: only opens logged, so every move was drawn as a first placement and nothing glided".to_owned()
+        };
+        rows.push(format!("  Glide, {kind}: {opens} open{}, {glided} move{} · {verdict}",
+            if *opens == 1 { "" } else { "s" }, if *glided == 1 { "" } else { "s" }));
+    }
+    let total = groups.len() + glides.len();
     lines.push(format!("  {} moves on {pages} page{}: {} pass, {short} fall short.", moves.len(), if pages == 1 { "" } else { "s" }, total - short));
     lines.push(String::new());
     lines.extend(rows);
     lines.join("\r\n") + "\r\n"
+}
+
+/// 3.1.0 (M5): per gliding kind that logged any opens or moves, across every page: (kind, opens, moves, passes). It falls
+/// short when there are GLIDE_OPENS_MIN opens or more and not one move.
+pub fn glide_check(moves: &[MotionMove]) -> Vec<(String, usize, usize, bool)> {
+    GLIDE_KINDS.iter().filter_map(|kind| {
+        let of = |what: &str| moves.iter().filter(|found| found.kind == *kind && found.what.as_deref() == Some(what)).count();
+        let (opens, glided) = (of("open"), of("move"));
+        if opens + glided == 0 { return None; }
+        Some(((*kind).to_owned(), opens, glided, !(opens >= GLIDE_OPENS_MIN && glided == 0)))
+    }).collect()
 }
 
 /// The self-checks as readable lines (the same facts as the JSON).
@@ -613,17 +645,18 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
             .filter_map(|entry| entry.file_name().into_string().ok()).collect()).unwrap_or_default();
         // The log's own line comes first, so this report's aster.log says it was made.
         let mut moves = Vec::new();
+        let mut starts = Vec::new(); // Core 3.1.0 (emulation item 14): each emulator's start time (start_times.rs)
         for name in log_files(&names) {
             let Some(text) = read_text(&logs.join(&name)) else { continue };
             // 3.0.0 (M4): the Motion check reads the page's [motion] lines from Core's own logs.
-            if name.to_ascii_lowercase().starts_with("aster") { moves.extend(motion_moves(&text)); }
+            if name.to_ascii_lowercase().starts_with("aster") { moves.extend(motion_moves(&text)); starts.extend(super::start_times::parse(&text)); }
             let (clean, changed) = scrub_text(&text);
             scrubbed += changed;
             entries.push((name, clean));
         }
         let json = serde_json::to_string_pretty(&checks).unwrap_or_else(|_| "{}".into());
         let (json, changed_json) = scrub_text(&json);
-        let (text, changed_text) = scrub_text(&format!("{}\r\n{}", checks_text(&checks), motion_check(&moves)));
+        let (text, changed_text) = scrub_text(&format!("{}\r\n{}\r\n{}", checks_text(&checks), motion_check(&moves), super::start_times::section(&starts)));
         scrubbed += changed_json + changed_text;
         entries.push(("self-checks.json".into(), json));
         entries.push(("self-checks.txt".into(), text));
@@ -769,7 +802,7 @@ mod tests {
             1798 INFO  [ui] [motion] page=home fps=120\n";
         let moves = motion_moves(log);
         assert_eq!(moves.len(), 2);
-        assert_eq!(moves[0], MotionMove { kind: "sheet".into(), page: "library".into(), press: Some(38.0), first: Some(12.0), fps: Some(118.0), worst: Some(18.0) });
+        assert_eq!(moves[0], MotionMove { kind: "sheet".into(), page: "library".into(), press: Some(38.0), first: Some(12.0), fps: Some(118.0), worst: Some(18.0), what: None });
         assert_eq!(moves[1].press, None, "a move no press started has no press time");
         assert_eq!(moves[1].kind, "controlCenter");
     }
@@ -798,6 +831,29 @@ mod tests {
         assert!(text.contains("  home, controlCenter (2 moves): 77 fps (lowest 74) · longest gap 99 ms (worst 158) · press 119 ms (p90 147) · FALLS SHORT: fps under 110, a gap over 25 ms, press over 100 ms"), "{text}");
         // No press: no press figure and no press verdict; a sheet has no first-frame target.
         assert!(text.contains("  library, sheet (1 move): 119 fps (lowest 119) · longest gap 9 ms (worst 9) · pass"), "{text}");
+    }
+
+    #[test]
+    fn the_motion_check_fails_a_glide_that_only_ever_opens() {
+        let line = |kind: &str, page: &str, what: &str| format!(
+            "INFO  [ui] [motion] kind={kind} page={page} what={what} press_ms=16 first_ms=3 frames=40 dur_ms=358 fps=120 hz=120 worst_ms=9 over_17ms=0 over_25ms=0");
+        // 3.0.0 on his PC: every Orbit move went down the first-placement path, so it logged as an open.
+        let broken = (0..15).map(|_| line("orbit", "home", "open")).collect::<Vec<_>>().join("\n");
+        let moves = motion_moves(&broken);
+        assert_eq!(moves[0].what.as_deref(), Some("open"));
+        let text = motion_check(&moves);
+        assert!(text.contains("  Glide, orbit: 15 opens, 0 moves · FALLS SHORT: only opens logged"), "{text}");
+        assert!(text.contains("15 moves on 1 page: 1 pass, 1 fall short."), "{text}");
+        // Fixed: opens and moves; the Library's bar logs moves; the Jarvis hub's tab names aren't glides.
+        let fixed = [line("orbit", "home", "open"), line("orbit", "home", "move"), line("orbit", "library", "open"), line("orbit", "library", "open"),
+            line("tab", "library", "move"), line("tab", "jarvis", "today"), line("drop", "home", "open")].join("\n");
+        let text = motion_check(&motion_moves(&fixed));
+        assert!(text.contains("  Glide, orbit: 3 opens, 1 move · pass"), "{text}");
+        assert!(text.contains("  Glide, tab: 0 opens, 1 move · pass"), "{text}");
+        assert!(!text.contains("FALLS SHORT"), "{text}");
+        // Opening Orbit twice without moving is no fault.
+        let few = [line("orbit", "home", "open"), line("orbit", "home", "open")].join("\n");
+        assert_eq!(glide_check(&motion_moves(&few)), vec![("orbit".to_owned(), 2, 0, true)]);
     }
 
     #[test]

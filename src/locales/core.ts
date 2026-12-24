@@ -71,6 +71,21 @@ const entries: [string, ...(string | Plural)[]][] = [
   ["Join voice?", "Entri in vocale?", "On passe en vocal ?", "Kommst du in den Voice-Chat?", "¿Te unes a la llamada?", "Зайдёшь в голосовой?"],
   ["Playing now", "Sto giocando adesso", "Je joue, là", "Spiele gerade", "Jugando ahora", "Сейчас играю"],
   ["More options", "Altre opzioni", "Plus d’options", "Weitere Optionen", "Más opciones", "Другие параметры"],
+  // Core 3.1.0 (R2): the Enhancements panel says why it is empty (components/EmulationEnhancements.tsx).
+  ["Nothing to add for this game", "Niente da aggiungere per questo gioco", "Rien à ajouter pour ce jeu", "Für dieses Spiel gibt es nichts hinzuzufügen",
+    "Nada que añadir para este juego", "Для этой игры добавить нечего"],
+  ["Couldn't check this game", "Impossibile controllare questo gioco", "Impossible de vérifier ce jeu", "Dieses Spiel konnte nicht geprüft werden",
+    "No se pudo comprobar este juego", "Не удалось проверить эту игру"],
+  ["Couldn't read this game's codes and patches.", "Impossibile leggere i codici e le patch di questo gioco.", "Impossible de lire les codes et correctifs de ce jeu.",
+    "Die Codes und Patches dieses Spiels konnten nicht gelesen werden.", "No se pudieron leer los códigos y parches de este juego.", "Не удалось прочитать коды и патчи этой игры."],
+  ["No codes, patches or texture pack were found for it.", "Non sono stati trovati codici, patch o texture pack.", "Aucun code, correctif ou pack de textures n’a été trouvé.",
+    "Keine Codes, Patches oder Texturpakete gefunden.", "No se encontraron códigos, parches ni paquetes de texturas.", "Коды, патчи и пакеты текстур не найдены."],
+  ["Codes, patches and texture packs work with the emulators set up from here; this game's isn't one of them.",
+    "Codici, patch e texture pack funzionano con gli emulatori configurati da qui; quello di questo gioco non è tra questi.",
+    "Les codes, correctifs et packs de textures fonctionnent avec les émulateurs configurés d’ici ; celui de ce jeu n’en fait pas partie.",
+    "Codes, Patches und Texturpakete funktionieren mit den hier eingerichteten Emulatoren; der dieses Spiels gehört nicht dazu.",
+    "Los códigos, parches y paquetes de texturas funcionan con los emuladores configurados desde aquí; el de este juego no es uno de ellos.",
+    "Коды, патчи и пакеты текстур работают с эмуляторами, настроенными отсюда; эмулятор этой игры не из их числа."],
 ];
 
 export const coreStrings: Record<string, Catalog> = Object.fromEntries(

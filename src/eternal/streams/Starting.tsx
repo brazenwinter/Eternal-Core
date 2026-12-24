@@ -2,8 +2,9 @@
 // one thin accent line and STARTING; no peers, speed or share downloaded. After 10 seconds the line reads TAKING
 // LONGER THAN USUAL and X shows those figures. Drawn by Aster's
 // CinemaLoadingScreen in place of its own layout while Core's marks are on (Aster mode keeps Aster's screen).
-// Core 3.0.0 (B7, his 2.5.0 tour: "Loading icon is tiny"): the popcorn is about 9rem tall and centred on the screen
-// (2.1.0 drew it 4rem tall in the bottom-right corner); the Details hint stays in the corner.
+// Core 3.1.0 (3.0.0 tour V1: "the popcorn icon should be reverted to its previous size and place"): back to 2.5.0's, 4rem
+// tall in the bottom-right corner beside the Details hint. 3.0.0's centred 9rem popcorn came from a misread of his 2.5.0
+// note: the "tiny loading icon" was Ways to watch's searching orb (StreamingTab.tsx, now about 8rem).
 import { useEffect, useState, type CSSProperties } from "react";
 import { Glyph } from "../../components/Glyph";
 import { locale, t } from "../../i18n";
@@ -58,8 +59,8 @@ export function CoreStarting({ title, image, artReady, logo, logoReady, onLogo, 
         <div><dt>{t("Downloaded")}</dt><dd>{percent.format(share)}</dd></div>
       </dl>}
     </div>
-    <span className="core-starting-popcorn" aria-hidden="true"><CinemaPopcorn appear={false} /></span>
     <div className="core-starting-corner" aria-hidden="true">
+      <span className="core-starting-popcorn"><CinemaPopcorn appear={false} /></span>
       {late && <span className="core-starting-hint"><Glyph b="x" size={0.8} />{details ? t("Hide details") : t("Details")}</span>}
     </div>
   </div>;

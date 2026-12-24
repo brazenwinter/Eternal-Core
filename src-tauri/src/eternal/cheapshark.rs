@@ -8,9 +8,9 @@
 //! - GET https://www.cheapshark.com/api/1.0/games?id=<gameID>      → { info: { title, steamAppID }, deals: [{ storeID,
 //!   dealID, price, retailPrice, savings }] }
 //! - GET https://www.cheapshark.com/api/1.0/stores                 → [{ storeID, storeName, isActive }]
-//! - Deals are opened through https://www.cheapshark.com/redirect?dealID=<id>, which lands on the shop's own page.
-//!   CheapShark's terms ask apps to send people through that link and say the redirect page "will block automated
-//!   access", so Core never fetches it itself: Edge opens it (buy.rs), and Edge arrives at the shop.
+//! - Core 3.1.0 (T1): Core no longer opens CheapShark's redirect (Cloudflare refused it in Edge on the 3.0.0 tour,
+//!   "Access denied"). CheapShark gives prices only; Buy opens the shop's own page from Core's shop list (buy.rs,
+//!   keyshops.rs). Nothing works round the refusal.
 //!
 //! Answers are kept 6 hours per game; the store list for the whole run. CheapShark asks for a User-Agent.
 
@@ -77,13 +77,6 @@ async fn store_names() -> HashMap<String, String> {
     names
 }
 
-/// The link Edge opens for a deal (CheapShark's redirect, which lands on the shop's page).
-fn redirect(deal_id: &str) -> Option<String> {
-    let mut url = tauri::Url::parse("https://www.cheapshark.com/redirect").ok()?;
-    url.query_pairs_mut().append_pair("dealID", deal_id);
-    Some(url.to_string())
-}
-
 /// One game's lookup answer, as Core's deals.
 fn prices_of(game: &Value, names: &HashMap<String, String>) -> Prices {
     let mut stores: Vec<Deal> = game.get("deals").and_then(Value::as_array).into_iter().flatten().filter_map(|deal| {
@@ -92,8 +85,9 @@ fn prices_of(game: &Value, names: &HashMap<String, String>) -> Prices {
         let amount = number(deal.get("price"))?;
         let regular = number(deal.get("retailPrice"));
         let cut = number(deal.get("savings")).map(|s| s.round().clamp(0.0, 100.0) as u32).unwrap_or(0);
-        let deal_id = deal.get("dealID").and_then(Value::as_str).filter(|id| !id.is_empty() && id.len() < 200)?;
-        Some(Deal { shop: shown.to_string(), price: dollars(amount), regular: regular.filter(|r| *r > amount).map(dollars), cut, amount, url: redirect(deal_id) })
+        // Core 3.1.0 (T1): prices only. CheapShark's redirect is never kept or opened (Cloudflare refused it on the 3.0.0
+        // tour); Buy opens the shop's own page from Core's shop list (keyshops.rs).
+        Some(Deal { shop: shown.to_string(), price: dollars(amount), regular: regular.filter(|r| *r > amount).map(dollars), cut, amount, url: None })
     }).collect();
     stores.sort_by(|a, b| a.amount.total_cmp(&b.amount));
     let mut seen = std::collections::HashSet::new();
@@ -141,6 +135,20 @@ pub async fn top_steam_deals() -> Result<Vec<u32>, String> {
     Ok(ids)
 }
 
+/// Core 3.1.0 (A7): CheapShark's deals on the Epic Games Store (its store 25), best rated first, as CheapShark writes
+/// them (exclusives.rs turns them into Epic's Deals and "Not on Steam" candidates). Kept an hour. Prices only: Core
+/// never opens CheapShark's redirect (Cloudflare refused it on the 3.0.0 tour, T1); a deal opens Epic's own page.
+pub async fn epic_store_deals() -> Result<Value, String> {
+    static EPIC: LazyLock<Mutex<Option<(Instant, Value)>>> = LazyLock::new(|| Mutex::new(None));
+    if let Some((at, kept)) = EPIC.lock().ok().and_then(|epic| epic.clone()) {
+        if at.elapsed() < Duration::from_secs(3600) { return Ok(kept); }
+    }
+    let list = get(&format!("{API}/deals"), &[("storeID", "25"), ("sortBy", "Deal Rating"), ("onSale", "1"), ("pageSize", "60")]).await?;
+    if !list.is_array() { return Err(UNREACHABLE.into()); }
+    if let Ok(mut epic) = EPIC.lock() { *epic = Some((Instant::now(), list.clone())); }
+    Ok(list)
+}
+
 /// The Steam app ids in a CheapShark deals answer, in its order, each once.
 fn top_deal_ids(list: &Value) -> Vec<u32> {
     let mut seen = std::collections::HashSet::new();
@@ -167,7 +175,7 @@ mod tests {
         assert_eq!(prices.stores.iter().map(|d| d.shop.as_str()).collect::<Vec<_>>(), ["Humble", "Green Man Gaming"]);
         assert_eq!(prices.stores[0].price, "$2.49");
         assert_eq!(prices.stores[0].cut, 75);
-        assert_eq!(prices.stores[0].url.as_deref(), Some("https://www.cheapshark.com/redirect?dealID=c%2Bd%3D"));
+        assert_eq!(prices.stores[0].url, None, "CheapShark is for prices only (3.1.0, T1)");
         assert_eq!(prices.lowest.as_deref(), Some("$0.99"));
     }
 

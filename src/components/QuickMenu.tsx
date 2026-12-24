@@ -27,7 +27,7 @@ import { HintBar, useHints, type Hint } from "./Hints";
 import { SetupScroll } from "./SetupScroll";
 import { ModeIcon } from "./AsterIcon";
 import { ShellHeaderStatus, useClock } from "./TopBar";
-import { ControllerBatteries } from "./ControllerBatteries";
+import { BatteryChips } from "../eternal/pads/BatteryChips"; // Core 3.1.0 (A3): in place of ControllerBatteries
 import { useShellWeather } from "./TopBarWeather";
 import type { Headline } from "./controlCenterNews";
 import { QuickSettingsPrimer, type QuickPage } from "./QuickSettingsControls";
@@ -855,7 +855,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choosePage(index)} />)}
               </nav>}
-              <ControllerBatteries />
+              <BatteryChips where="cc" />{/* Core 3.1.0 (A3): Core's chip per pad; Aster mode keeps ControllerBatteries */}
               <PinnedPerformance />{/* Core: the Performance readout, when pinned */}
             </div>}
             {game && run?.detected && !enabledWidgets.includes("activity") && <span className="cc-current-session"><span className="live-dot" />{game.name}

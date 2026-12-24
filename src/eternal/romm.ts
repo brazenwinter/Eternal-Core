@@ -6,7 +6,7 @@ import { activityProgress, trackActivityTransfer } from "../activityTransfers";
 import { errorText, t } from "../i18n";
 import { openAsterSettings } from "../settingsRoute";
 import { toast, useStore } from "../store";
-import { core, useCoreSecrets } from "./coreApi";
+import { core, rommSignedIn, useCoreSecrets } from "./coreApi";
 import { missingLine, rommLog, scanConsoleQuietly } from "./romm/rommLibrary";
 import { eternalSettings } from "./settings";
 
@@ -19,7 +19,7 @@ export const useRomm = create<{ platforms: RommPlatform[]; error: string | null;
 
 export function rommReady() {
   const secrets = useCoreSecrets.getState().set;
-  return !!eternalSettings().rommUrl && secrets.includes("romm-username") && secrets.includes("romm-password");
+  return !!eternalSettings().rommUrl && rommSignedIn(secrets); // 3.1.0: or paired by code
 }
 
 export async function refreshRommPlatforms() {

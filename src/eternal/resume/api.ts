@@ -156,6 +156,7 @@ export async function resumeGame(id: string): Promise<void> {
     // Not suspended (any more): just back into it, as the taskbar would.
     return switchTo(id);
   }
+  if (!(await import("../saves/api").then((saves) => saves.savesBeforeResume(id)).catch(() => true))) return; // Core 3.1.0: RomM's newer save asks first
   showResuming(id);
   await new Promise<void>((resolve) => afterPaint(resolve));
   try {

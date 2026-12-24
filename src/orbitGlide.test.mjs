@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { coreEase, glideAt, GLIDE_MS } from "./eternal/shell/orbitGlide.ts";
 
-test("the glide runs 300 ms on cubic-bezier(.16, 1, .3, 1) and lands on a target that moved", () => {
-  assert.equal(GLIDE_MS, 300);
+test("the glide runs 320 ms (the motion set's travel speed) on cubic-bezier(.16, 1, .3, 1) and lands on a target that moved", () => {
+  assert.equal(GLIDE_MS, 320);
   assert.equal(coreEase(0), 0);
   assert.equal(coreEase(1), 1);
   assert.ok(coreEase(.25) > .7, "a fast ease-out: most of the way there in the first quarter");

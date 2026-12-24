@@ -81,7 +81,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const [page, setPage] = useState<Page>(() => (takeCoreMenuPage(game.id) as Page | null) ?? "menu"); // Core 2.1.0: a page Settings › Customization asked for
   const [removalOpen, setRemovalOpen] = useState(false);
   const removed = useRef(false);
-  const [menuFocus, setMenuFocus] = useState("properties");
+  const [menuFocus, setMenuFocus] = useState(() => coreItems.sheet ? "" : "properties"); // Core 3.1.0 (G1): Core's sheet starts on its first row
   const [propertyFocus, setPropertyFocus] = useState(game.kind === "app" ? "property-name" : "property-metadata");
   const isEmulatedGame = current.source === "custom" && current.sourceId.startsWith("emu-");
   const [enhancements, setEnhancements] = useState<{ id: string; texture?: TexturePack; choices?: GameImprovements }>();

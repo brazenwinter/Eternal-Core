@@ -25,7 +25,6 @@ import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
 import { t } from "../../i18n";
 import { Layer, useInput } from "../../input";
-import { openLocalMusicStage, openYouTubeMusicStage } from "../../music";
 import { musicTimeLabel } from "../../musicPlayer";
 import { useMeanings } from "../controls/useMeanings";
 import { useStickScrollHandler } from "../controls/useStickScroll";
@@ -33,12 +32,15 @@ import { SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { playerRows } from "./focus/rows";
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from "./icons";
 import { videoIdOf, type MusicItem } from "./item";
-import { itemRows } from "./itemSheet";
 import { player, usePlayer } from "./player";
 import { useScreenSheetRows } from "./screenOptions";
 import { useLyrics, useSongExtras } from "./source";
 import { Art, Row, useFocusProps, useMusicFocus } from "./ui";
 import { fillStyle } from "../look/motion";
+import { useSongLyrics } from "./lyricsSource"; // 3.1.0 (U3)
+import { TimedLyrics } from "./TimedLyrics";
+import { closeLyricsView, useLyricsView } from "./lyricsView";
+import "./core-music31.css";
 
 const RepeatIcon = ({ one }: { one: boolean }) => <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
   <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" />{one && <path d="M11 10h1.5v5" />}</svg>;
@@ -68,7 +70,11 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
   const { focused, focus } = useMusicFocus();
   const videoId = videoIdOf(current);
   const extras = useSongExtras(videoId, active);
-  const lyrics = useLyrics(extras.lyrics, active && !!extras.lyrics);
+  const ytmLyrics = useLyrics(extras.lyrics, active && !!extras.lyrics);
+  // 3.1.0 (U3): LRCLIB's line-timed lyrics first, YouTube Music's plain lyrics where LRCLIB has no times.
+  const lyricsView = useLyricsView((state) => state.open);
+  const lyrics = useSongLyrics(current && current.kind !== "episode" ? { id: videoId, title: current.title, artist: current.artist, album: current.album,
+    duration: current.duration } : null, ytmLyrics, (active || lyricsView) && !!current);
   const hasLyrics = lyrics.state === "ready";
   const [tab, setTabNow] = useState<"upnext" | "lyrics">(lastTab);
   const setTab = (next: "upnext" | "lyrics") => { lastTab = next; setTabNow(next); };
@@ -149,11 +155,21 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
     },
     options: () => { openSheet(); },
     back: () => { if (panel) openPanel(false); else back(); },
-  }, Layer.view + 2, active && !carry);
+  }, Layer.view + 2, active && !carry && !lyricsView);
+  // 3.1.0 (U3): the Lyrics view over the player: A plays or pauses, B goes back to the player, the right stick scrolls
+  // plain lyrics; nothing else reaches the player under it.
+  const fullBox = useRef<HTMLDivElement>(null);
+  const fullStick = useStickScrollHandler(fullBox);
+  useEffect(() => () => closeLyricsView(), []);
+  useInput((action) => {
+    if (action === "a") { player.toggle(); return; }
+    if (action === "b") { closeLyricsView(); return; }
+    return action === "up" || action === "down" || action === "left" || action === "right" ? "silent" : false;
+  }, Layer.view + 5, active && lyricsView);
+  useMeanings("screen", { scroll: fullStick }, Layer.view + 5, active && lyricsView && !lyrics.synced);
   useMeanings("screen", { scroll: panel && shownTab === "lyrics" ? stick : () => "silent" }, Layer.view + 2, active);
 
   // X: the song playing (or the Up next song focused), Aster's visualiser, then Up next's own rows.
-  const focusedSong = onQueue ? queue[queueIndex] : current ?? undefined;
   const extra: SheetRow[] = [
     ...(onQueue && queueIndex >= 0 ? [
       { id: "playnow", label: t("Play now"), icon: SHEET_ICONS.play, run: () => player.jumpTo(queueIndex) },
@@ -162,11 +178,9 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
       { id: "remove", label: t("Remove from Up next"), icon: SHEET_ICONS.trash, danger: true, run: () => player.removeFromQueue(queueIndex) },
     ] : []),
   ];
-  // Aster's visualiser stage stays one press away (review 2.3.0: "Aster's visualiser effects stay as an X option").
-  const stage: SheetRow[] = current && current.source !== "podcast" ? [{ id: "stage", label: t("Visualiser"), sub: t("Aster's full-screen stage"), icon: SHEET_ICONS.eye, chevron: true,
-    run: () => { if (current.source === "file") openLocalMusicStage(); else openYouTubeMusicStage(); } }] : [];
-  // On a button, the song playing's own rows (the Music tab adds a focused Up next song's itself).
-  useScreenSheetRows("player", [...extra, ...(onQueue ? [] : [...itemRows(focusedSong).filter((row) => row.id !== "next" && row.id !== "queue"), ...stage])], active);
+  // 3.1.0 (U2): the song's own 13 rows come from the Music tab (songSheet.tsx), for the song playing or the Up next song
+  // focused; the full player adds only Up next's own rows.
+  useScreenSheetRows("player", extra, active);
 
   // 3.0.0 (L10): the hints follow the side menu (board Tour25MusicPlayer).
   const focusedButton = focused.startsWith("fp:b:") ? focused.slice(5) : "";
@@ -176,7 +190,8 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
   const hints: Hint[] = panel
     ? [["a", aHint], ["x", onQueue ? "Move or remove" : "Options"], [["lb", "rb"], hasLyrics ? "Up next, Lyrics" : "Previous, next"], ["b", "Close"]]
     : [["a", aHint], [["lb", "rb"], "Previous, next"], ["rt", "Up next and Lyrics"], ["x", "Options"], ["b", "Back"]];
-  useHints(hints, Layer.view + 2, active && !!current);
+  useHints(hints, Layer.view + 2, active && !!current && !lyricsView);
+  useHints([["a", current?.state === "playing" ? "Pause" : "Play"], ["b", "Back to player"]], Layer.view + 5, active && lyricsView && !!current);
 
   if (!current) return <div className="cm-fp is-empty">
     <div className="cm-fp-empty"><strong>{t("Nothing's playing")}</strong><span>{t("Pick something from Home or your Library and it shows here. B takes you back.")}</span></div>
@@ -201,6 +216,24 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
   const rows = playerRows({ transport: visible.length, extras: visibleExtras.length, queue: panel && shownTab === "upnext" ? shown.length : 0 });
 
   return <div className={`cm-fp${panel ? " is-open" : ""}${carry ? " is-carrying" : ""}`}>
+    {lyricsView && <section className="cm-lyr" aria-label={t("Lyrics")}>
+      <div className="cm-lyr-song">
+        <Art src={current.art} className="cm-lyr-cover" title={current.art ? undefined : current.title} />
+        <strong className="cm-ell">{current.title}</strong>
+        {current.artist && <span className="cm-ell">{current.artist}</span>}
+        <div className="cm-lyr-line" aria-hidden="true"><i style={fillStyle(pct / 100)} /></div>
+        <div className="cm-lyr-times"><span>{musicTimeLabel(position)}</span><span>{duration ? musicTimeLabel(duration) : ""}</span></div>
+      </div>
+      <div className="cm-lyr-words">
+        {lyrics.synced && <div className="cm-lyr-chips"><span>{t("Line-timed")}</span><span>{t("Word sweep estimated")}</span></div>}
+        {lyrics.synced ? <TimedLyrics lines={lyrics.lines} position={position} playing={current.state === "playing"} source={lyrics.source} />
+          : lyrics.state === "ready" ? <div className="cm-lyr-plain" ref={fullBox}>
+            {lyrics.plain.map((line, index) => <p key={index}>{line || "\u00a0"}</p>)}
+            {lyrics.source && <small className="cm-lyrics-source">{lyrics.source}</small>}
+          </div>
+          : <p className="cm-lyr-quiet">{lyrics.state === "loading" ? t("Looking for the words…") : t("No lyrics for this one. Just the music, then.")}</p>}
+      </div>
+    </section>}
     <div className="cm-fp-glow" aria-hidden="true">{current.art && <Img srcs={[current.art]} />}</div>
 
     <div className="cm-fp-stage">
@@ -238,10 +271,13 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
           <span className="cm-lib24-time">{duration ? musicTimeLabel(duration) : ""}</span>
         </div>
         {shown.length ? <Row id={rows[2].id} layout={{ kind: "cols", n: 1 }} className="cm-fp-queue">
-          {shown.map((song, index) => <QueueRow key={`${song.key}:${index}`} id={`fp:q:${index}`} song={song} carried={!!carry && carry.at === index} disabled={!panel} />)}
-        </Row> : <p className="cm-muted cm-fp-quiet">{t("Nothing after this one. Core will let it ring out.")}</p>}
-      </> : <div className="cm-fp-lyrics" ref={lyricsBox}>
-        {lyrics.lines.map((line, index) => <p key={index}>{line || "\u00a0"}</p>)}
+          {shown.map((song, index) => <QueueRow key={`${song.key}:${index}`} id={`fp:q:${index}`} song={song} carried={!!carry && carry.at === index} disabled={!panel}
+            radioStarts={!!song.radio && !shown[index - 1]?.radio} />)}
+        </Row> : <p className="cm-muted cm-fp-quiet">{current.source === "ytm" ? t("Up next is on its way: YouTube Music's radio follows this song.")
+          : t("Nothing after this one. Core will let it ring out.")}</p>}
+      </> : lyrics.synced ? <TimedLyrics lines={lyrics.lines} position={position} playing={current.state === "playing"} source={lyrics.source} />
+        : <div className="cm-fp-lyrics" ref={lyricsBox}>
+        {lyrics.plain.map((line, index) => <p key={index}>{line || "\u00a0"}</p>)}
         {lyrics.source && <small>{lyrics.source}</small>}
       </div>}
     </aside>
@@ -253,12 +289,14 @@ function FpButton({ id, label, main = false, on = false, pill = false, children,
   return <button type="button" {...props} aria-label={label} title={label} onClick={onPress}>{children}<span className="cm-focus-line" aria-hidden="true" /></button>;
 }
 
-function QueueRow({ id, song, carried, disabled }: { id: string; song: MusicItem; carried: boolean; disabled: boolean }) {
+function QueueRow({ id, song, carried, disabled, radioStarts }: { id: string; song: MusicItem; carried: boolean; disabled: boolean; radioStarts: boolean }) {
   const props = useFocusProps(id, `cm-fp-row${carried ? " is-carried" : ""}`, song);
-  return <button type="button" {...props} disabled={disabled}>
+  // 3.1.0 (U4): where Core's list ends and YouTube Music's radio takes over.
+  const mark = radioStarts ? <div className="cm-fp-radio" aria-hidden="true"><strong>{t("Radio continues")}</strong><i /><small>{t("From the last song")}</small></div> : null;
+  return <>{mark}<button type="button" {...props} disabled={disabled}>
     <Art src={song.art} className="cm-fp-row-art" title={song.art ? undefined : song.title} />
     <span className="cm-row-copy"><strong className="cm-ell">{song.title}</strong>{song.artist && <small className="cm-ell">{song.artist}</small>}</span>
     <span className="cm-lib24-time">{carried ? t("Moving") : song.duration ? musicTimeLabel(song.duration) : ""}</span>
     <span className="cm-focus-line" aria-hidden="true" />
-  </button>;
+  </button></>;
 }

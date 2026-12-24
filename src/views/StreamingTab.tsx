@@ -2100,7 +2100,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const WaysRow = core ? CoreWayRow : WaysToWatchRow; // Core 1.4.0: the whole row plays, the icon at its right downloads
   const sourceSection = (route === "detail" && !isSeries || route === "sources") && sourceId && <section className="cinema-source-results" aria-label={t("Ways to watch")}>
     {!core && <h2>{t("Ways to watch")}</h2>}{/* Core 2.2.0: Play best match already says it */}
-    <AnimatePresence>{sourcesLoading && <AsterSearching key="sources" className="cinema-searching" caption={core ? undefined : c("Checking playback sources…")} />}</AnimatePresence>{/* Core 2.5.0: the animation alone */}
+    <AnimatePresence>{sourcesLoading && <AsterSearching key="sources" className="cinema-searching" caption={core ? undefined : c("Checking playback sources…")} size={core ? "8rem" : undefined} />}</AnimatePresence>{/* Core 2.5.0: the animation alone; 3.1.0 (V2): about 8rem, not 4.2 */}
     {sourcesError && <div className="cinema-source-error">
       <p role="alert">{c("Could not load playback sources")}</p>
       <div className="cinema-tools">{button("retry-sources", c("Retry"), () => setSourceResult(undefined))}</div>

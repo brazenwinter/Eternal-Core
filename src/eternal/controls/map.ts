@@ -285,17 +285,24 @@ export function parseCombo(text: string): Chord | undefined {
 
 // ---- Home's map (3.0.0) ------------------------------------------------------------------------------------------------
 
-/** The buttons Home + one of them can be a Core shortcut on (his map's Core kind: buttons for Core). L3 is free too. */
-export const CORE_KIND_BUTTONS: readonly ChordButton[] = ["a", "b", "x", "y", "lb", "rb", "menu", "l3"];
+/** The buttons Home + one of them can be a Core shortcut on (his map's Core kind: buttons for Core). Core 3.1.0: L3 is the
+ *  shortcut list's now (his answer, 23 Dec: "the shortcut list opens on Home + L3"). */
+export const CORE_KIND_BUTTONS: readonly ChordButton[] = ["a", "b", "x", "y", "lb", "rb", "menu"];
 /** Home + these mean something fixed, so no shortcut can take them: the volume (L2/R2, read in Rust), Jarvis (Select),
- *  mouse mode (R3, once Aster 1.1 is merged), the house (the D-pad, once his lights are in). */
-export const HOME_FIXED: Readonly<Partial<Record<ChordButton, "volume" | "jarvis" | "later">>> = {
-  lt: "volume", rt: "volume", view: "jarvis", r3: "later", up: "later", down: "later", left: "later", right: "later",
+ *  mouse mode (R3, once Aster 1.1 is merged), the house (the D-pad, once his lights are in), and (3.1.0) the shortcut list
+ *  (L3; Home + Start held on pads with no stick to click, SHORTCUT_LIST_HELD). */
+export const HOME_FIXED: Readonly<Partial<Record<ChordButton, "volume" | "jarvis" | "later" | "list">>> = {
+  lt: "volume", rt: "volume", view: "jarvis", r3: "later", up: "later", down: "later", left: "later", right: "later", l3: "list",
 };
+/** Core 3.1.0 (A4): the shortcut list's press. Home + L3; on pads with no stick to click (NO_STICK_CLICK), Home + Start held
+ *  (a slot of its own beside Home + Start's tap, picture in picture). Rust reads both (src-tauri/src/eternal/shortcuts.rs
+ *  LIST_TAP and LIST_HELD), so neither is ever a row of his table. */
+export const SHORTCUT_LIST_TAP = "home+l3";
+export const SHORTCUT_LIST_HELD = "home+menu@hold";
 
 /** Why a combination can't be a shortcut, or undefined when it can. Core 3.0.0: Home and one Core button, or a back button
  *  alone (only some pads have them). Select is Jarvis's; Home + L2/R2 is the volume; R3 and the D-pad wait for later. */
-export function comboProblem(text: string): "single" | "home" | "standIn" | "noView" | "invalid" | "noHome" | "select" | "volume" | "later" | "many" | undefined {
+export function comboProblem(text: string): "single" | "home" | "standIn" | "noView" | "invalid" | "noHome" | "select" | "volume" | "later" | "list" | "many" | undefined {
   const chord = parseCombo(text);
   if (!chord) return "invalid";
   const spares = chord.buttons.filter((button) => SPARE_BUTTONS.includes(button));
@@ -305,6 +312,7 @@ export function comboProblem(text: string): "single" | "home" | "standIn" | "noV
   const others = chord.buttons.filter((button) => button !== "home");
   if (others.length > 1) return "many";
   const fixed = HOME_FIXED[others[0]];
+  if (fixed === "list" || comboSlot(comboKey(chord)) === comboSlot(SHORTCUT_LIST_HELD)) return "list";
   if (fixed === "volume") return "volume";
   if (fixed === "jarvis") return "select";
   if (fixed === "later") return "later";
@@ -322,6 +330,7 @@ export const COMBO_PROBLEM_WORDS: Readonly<Record<NonNullable<ReturnType<typeof 
   select: "Select is Jarvis's: hold it to talk.",
   volume: "Home with L2 or R2 is your volume.",
   later: "That one waits for mouse mode or your lights.",
+  list: "That one opens the list of every shortcut.",
   many: "Home and one button.",
   invalid: "Those buttons can't be read.",
 };
@@ -380,6 +389,7 @@ export function allPresses(table: Readonly<Record<string, { action: string }>>):
     }
   }
   out.push({ combo: "home+lt", who: "fixed:volume" }, { combo: "home+rt", who: "fixed:volume" }, { combo: "home+view", who: "fixed:jarvis" });
+  out.push({ combo: SHORTCUT_LIST_TAP, who: "fixed:shortcutList" }, { combo: SHORTCUT_LIST_HELD, who: "fixed:shortcutList" }); // 3.1.0 (A4)
   for (const stick of STICK_SHORTCUTS) out.push({ combo: `home+${stick.stick}stick-${stick.direction}`, who: `stick:${stick.id}` });
   for (const [combo, entry] of Object.entries(table)) out.push({ combo, who: `shortcut:${entry.action}` });
   for (const standIn of STAND_IN_CHORDS) out.push({ combo: standIn, who: "standIn" });

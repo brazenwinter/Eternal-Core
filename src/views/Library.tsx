@@ -4,8 +4,9 @@ import { orderLibraryTabs, useLibraryTabPrefs } from "../eternal/libraryTabs";
 import { useCoreVr } from "../eternal/vr";
 import { coreEmulationCollections, useCoreTabDraft, useCoreTabMover } from "../eternal/emulation/tabs";
 import { consoleShortName } from "../eternal/emulation/consoleShort"; // Core 2.4.0
+import { CoreConsoleBloom, CoreConsolePage, coreConsoleUp, useConsolePickKey } from "../eternal/emulation/consolePage"; // Core 3.1.0
 import { CoreStoreFilter, coreStoreStep } from "../eternal/libraryStores";
-import { CoreLibraryCount, useBarLead } from "../eternal/shell/libraryBar"; import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0: the bar moves like Orbit
+import { CoreLibraryCount, useBarLead, useGridSlide } from "../eternal/shell/libraryBar"; import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0: the bar moves like Orbit
 import { installRommGame, isRommServerGame, useRommInstall, useRommServerTiles } from "../eternal/romm/rommLibrary";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -134,6 +135,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const rommTiles = useRommServerTiles(emulation && !custom, active, visible);
   const coreVr = useCoreVr(emulation || custom ? [] : visible, active); // Core: the VR tab (src/eternal/vr.ts)
   const tabDraft = useCoreTabDraft(emulation && !custom ? "emulation" : null); // Core 1.4.0: a tab being moved
+  const consolePicks = useConsolePickKey(); // Core 3.1.0: a console page's chip
 
   const collections = useMemo(() => {
     if (custom) {
@@ -201,7 +203,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     // store tabs stay, with their count of 0. With nothing at all, the installed tab stays as the empty state.
     const shown = list.filter((entry) => entry.source || entry.games.length > 0 || entry.signIn.length > 0);
     return shown.length ? orderLibraryTabs(coreLibraryCollections(shown, coreStore, { games: visible, vr: coreVr }), custom || emulation ? undefined : coreTabs) : list.slice(0, 1); // Core: Steam, Favorites, VR, Complete, Installed, Other Stores, in the order Settings › Library gives
-  }, [games, visible, installed, installing, storeGames, sources, steamIn, xboxIn, custom, emulation, language, catalog, xboxOwned, gamePass, coreStore, rommTiles, coreVr, coreTabs, tabDraft]);
+  }, [games, visible, installed, installing, storeGames, sources, steamIn, xboxIn, custom, emulation, language, catalog, xboxOwned, gamePass, coreStore, rommTiles, coreVr, coreTabs, tabDraft, consolePicks]);
 
   // Each collection sorted and filtered as the player chose with X; its count follows what it shows.
   const views = useLibraryViews();
@@ -282,6 +284,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const columnsLayout = useLibraryRows(tiles.length, i, page, rowAspect, active && !tileAspects, !!reduced);
   const justified = useJustifiedRows(tileAspects, i, page, active, !!reduced);
   const { grid, scroller, positioning, onScroll } = tileAspects ? justified : columnsLayout;
+  useGridSlide(grid, filterPage, f, filters.length, coreBar && !reduced); // Core 3.1.0 (M3): L1/R1's grid slides in from that side
   const { start, end } = tileAspects ? justified : columnsLayout;
   const tileHeight = tileAspects ? justified.target : columnsLayout.tileHeight;
   // For the preloads: about one row's worth of boxes.
@@ -405,7 +408,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           return setIndex(i + 1);
         }
         if (a === "up") {
-          if (r === 0) return scrollToEdge(false);
+          if (r === 0) return coreConsoleUp() ? undefined : scrollToEdge(false); // Core 3.1.0: back to the console page
           setDir("u");
           return setIndex(nearestIn(r - 1));
         }
@@ -423,7 +426,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           setDir("r");
           return setIndex(i + 1);
         case "up":
-          if (i < cols) return scrollToEdge(false);
+          if (i < cols) return coreConsoleUp() ? undefined : scrollToEdge(false); // Core 3.1.0
           setDir("u");
           return setIndex(i - cols);
         case "down": {
@@ -533,9 +536,11 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           if (guide.index === 0) return guide.finish();
           guide.setIndex(guide.index - 1);
         }} />}
+      <CoreConsoleBloom console={emulation && !custom ? filter.console : undefined} scroller={scroller} />{/* Core 3.1.0 */}
       {header}
       <div className="library-viewport" ref={filterPage}>
         <div className="grid-scroll library-windowed-scroll" ref={scroller} onScroll={onScroll}>
+          <CoreConsolePage console={emulation && !custom ? filter.console : undefined} index={f} active={active && !viewPanel} scroller={scroller} />
           <div className={`library-scroll-range ${positioning ? "is-measured" : ""}`} style={positioning}>
             <div className={`grid library-windowed-grid${tileAspects ? " is-justified" : ""}`} ref={grid} key={page} data-dir={dir}
               data-console={emulation ? filter.console : undefined} data-core-tab={filter.id /* Core: the Complete tab's Mastery edge */}>

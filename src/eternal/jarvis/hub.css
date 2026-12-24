@@ -155,3 +155,17 @@
 .core-hub-play .tonight-rail { bottom: 3.5rem; }
 .core-hub-play.tonight-empty { position: absolute; inset: 0; }
 
+
+/* 3.1.0 (3.0.0 tour J1, board Tour30Home). Stars behind Today, Home and Talk, like Apps: the Background's art layers fade
+   away while the hub shows one of them (.core-hub-stars on the root, JarvisTab.tsx), so the starfield is all that's left
+   behind the cards. Play keeps its pick's art, with a dark scrim behind its cards. One Jarvis mark (the top bar's); the
+   hint draws Select as the pad's own button. */
+/* The shade and the trailer keep their own opacity fades (Aster's; Home's Continue watching adds its move to them). */
+:root:not(.core-aster-mode) .bg.bg-home :is(.bg-layer > *, .bg-grain) { transition: opacity var(--core-dur-3) var(--core-ease-out); }
+:root.core-hub-stars:not(.core-aster-mode) .bg.bg-home :is(.bg-layer > *, .bg-trailer-layer, .bg-shade, .bg-grain) { opacity: 0; }
+:root:not(.core-aster-mode) .core-hub[data-section="play"]::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgb(0 0 0 / .78), rgb(0 0 0 / .5) 55%, rgb(0 0 0 / .35)), linear-gradient(0deg, rgb(0 0 0 / .6), transparent 45%);
+  animation: core-tab-in var(--core-dur-3) var(--core-ease-out) both;
+}
+.core-hub-holdy-key { display: inline-grid; place-items: center; height: 1.5rem; }

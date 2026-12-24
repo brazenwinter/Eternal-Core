@@ -24,9 +24,16 @@ export const SECTIONS: Record<StoreId, readonly { id: SectionId; label: string }
     { id: "top", label: "Top sellers" }, { id: "wishlist", label: "Wishlist" }, { id: "categories", label: "Categories" },
   ],
   xbox: [{ id: "featured", label: "Featured" }, { id: "gamepass", label: "Game Pass" }, { id: "deals", label: "Deals" }],
-  epic: [{ id: "free", label: "Free this week" }, { id: "notOnSteam", label: "Not on Steam" }, { id: "new", label: "New" }, { id: "deals", label: "Deals" }],
+  // Core 3.1.0 (A7): Epic's New is gone; it needed Epic's store search, which refuses Core. Deals are CheapShark's.
+  epic: [{ id: "free", label: "Free this week" }, { id: "notOnSteam", label: "Not on Steam" }, { id: "deals", label: "Deals" }],
   gog: [{ id: "best", label: "Best sellers" }, { id: "deals", label: "Deals" }, { id: "notOnSteam", label: "Not on Steam" }],
 };
+
+/** Core 3.1.0 (A7): the sections a store's pills show. A section whose list came back with nothing is hidden, except
+ *  the one he is on (it says so calmly) and the store's first; nothing is hidden while nothing has been read. */
+export function shownSections<T extends { id: SectionId }>(sections: readonly T[], empty: ReadonlySet<string>, current: SectionId): T[] {
+  return sections.filter((entry, at) => at === 0 || entry.id === current || !empty.has(entry.id));
+}
 
 /** The next store on L2 (-1) or R2 (1), round the four; the store itself when the list is one long. */
 export function turnStore(current: StoreId, side: number, stores: readonly StoreId[] = STORES): StoreId {
@@ -195,6 +202,13 @@ export const OWNED_OPEN_MOST_MS = 60 * 60_000;
 /** Whether a watch is over: only time ends it. A read that failed or timed out is "can't tell", never "gone". */
 export function watchOver(now: number, since: number, closedAt: number | null): boolean {
   return closedAt != null ? now - closedAt > OWNED_AFTER_CLOSE_MS : now - since > OWNED_OPEN_MOST_MS;
+}
+
+/** Core 3.1.0 (A8): the owned check polls only while the Store is showing or a buying window (Core's store window or a
+ *  shop's) is still open. Off the Store it rests (the 3.0.0 tour: every 10 s for 16 minutes after he left); a watch
+ *  that rests is picked up again when the Store shows, until its time is over. */
+export function ownedPollGoes(storeShowing: boolean, windowOpen: boolean): boolean {
+  return storeShowing || windowOpen;
 }
 
 // ---- Xbox: Owned only when bought ---------------------------------------------------------------------------------------

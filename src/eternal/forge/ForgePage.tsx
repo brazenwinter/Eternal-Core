@@ -50,6 +50,8 @@ import { thumbSrc } from "../../artLoader";
 import { useCoreTabBar } from "../shell/libraryBar";
 import { useCoreMarks } from "../shell/marks";
 import { clashPair, sortClashes } from "./clashRules";
+import { enhancementsLine, enhancementsState, type EnhancementsAnswer } from "./enhancementsRules";
+import { emulationTexturePack, gameImprovements, type GameImprovements, type TexturePack } from "../../emulator";
 import "./forge.css";
 import { SEC, useTabDirection } from "../look/motion";
 
@@ -219,6 +221,34 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     } catch (reason) { fail(reason); }
   };
 
+  // 3.1.0 (R2): for a ROM, ask once what the emulator row would hold; it opens only when there is something, and says why
+  // in one line when there isn't. Logged ([core:forge]) so his log says why a game shows nothing.
+  const [emuAnswer, setEmuAnswer] = useState<{ id: string; answer: EnhancementsAnswer & { improvements?: GameImprovements | null; texture?: TexturePack | null } }>();
+  useEffect(() => {
+    if (!rom) return;
+    let live = true;
+    const id = game.id;
+    void Promise.allSettled([gameImprovements(id), emulationTexturePack(id)]).then(([improvements, texture]) => {
+      if (!live) return;
+      const answer = {
+        improvements: improvements.status === "fulfilled" ? improvements.value : null,
+        texture: texture.status === "fulfilled" ? texture.value : null,
+        error: [improvements, texture].filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => errorText(result.reason)).join("; ") || undefined,
+      };
+      setEmuAnswer({ id, answer });
+      api.log("info", `[core:forge] ${enhancementsLine(game.name, answer)}`);
+    });
+    return () => { live = false; };
+  }, [rom, game.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const emuKnown = emuAnswer?.id === game.id ? emuAnswer.answer : undefined;
+  const emuState = enhancementsState(emuKnown);
+  const emuOpens = emuState === "some";
+  const emuLine = emuState === "checking" ? t("Checking what this game's emulator offers…")
+    : emuState === "unsupported" ? t("None here: this game's emulator isn't one set up from Core, so its codes and texture packs can't be changed from here.")
+    : emuState === "error" ? t("Couldn't check: {why}", { why: emuKnown?.error ?? "" })
+    : emuState === "none" ? t("None found for this game.")
+    : t("The emulator's own: texture packs, Gecko and pnach codes, widescreen patches");
+
   // ——— Lists per tab ———
   const mods = view?.mods ?? [];
   const missingFrameworks = (view?.frameworks ?? []).filter((fw) => !fw.installed);
@@ -339,7 +369,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         if (focusedRow.job.state === "choosing" && focusedRow.job.installer) return setPopup({ fomod: focusedRow.job });
         return "silent" as const;
       }
-      if (focusedRow?.kind === "emulator") return setPopup("emulator");
+      if (focusedRow?.kind === "emulator") return emuOpens ? setPopup("emulator") : "silent" as const;
       return "silent" as const;
     }
     if (tab === "order") {
@@ -418,7 +448,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       if (focusedRow?.kind === "mod") hints.push(["a", "On or off"]);
       if (focusedRow?.kind === "framework") hints.push(["a", "Install"]);
       if (focusedRow?.kind === "job" && focusedRow.job.state === "nexus-page") hints.push(["a", "Open Nexus page"]);
-      if (focusedRow?.kind === "emulator") hints.push(["a", "Open"]);
+      if (focusedRow?.kind === "emulator" && emuOpens) hints.push(["a", "Open"]);
       if (focusedMod && modClashes.length) hints.push(["dpadx", "Clashes"]);
       hints.push(["x", "Options"], ["b", "Back"]);
     }
@@ -491,7 +521,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     }
     if (focusedRow?.kind === "framework" && ref) itemRows.push({ id: "framework", label: t("Install {name}", { name: focusedRow.name }), icon: SHEET_ICONS.download,
       run: () => void forge.installFramework(ref, focusedRow.id).then(() => { toast(t("{name} is on its way.", { name: focusedRow.name }), "info"); watchJobs(); }, fail) });
-    if (focusedRow?.kind === "emulator") itemRows.push({ id: "emulator", label: t("Texture pack, codes and patches"), icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup("emulator") });
+    if (focusedRow?.kind === "emulator" && emuOpens) itemRows.push({ id: "emulator", label: t("Texture pack, codes and patches"), icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup("emulator") });
     if (rom && view?.romPatched) itemRows.push({ id: "rom", label: t("When you press Play"), icon: SHEET_ICONS.play,
       value: view.romChoice === "original" ? t("Original") : t("Patched"), run: () => { flipRom(); return "stay"; } });
     if (focusedMod) itemRows.push({ id: "remove", label: t("Remove"), sub: t("Off in every profile; its files go to the Recycle Bin"), icon: SHEET_ICONS.trash, danger: true,
@@ -503,6 +533,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         run: () => void install(listing) });
       if (listing.page) itemRows.push({ id: "page", label: t("Open its page"), icon: SHEET_ICONS.external, run: () => void api.openUrl(listing.page!).catch(fail) });
     }
+    if (query) itemRows.push({ id: "clear-search", label: t("Clear search"), sub: t("Results for “{q}”", { q: query }), icon: SHEET_ICONS.close,
+      run: () => { setQuery(""); setFocus(0); void runBrowse("", source); } });
     itemRows.push({ id: "phone", label: t("From your phone"), sub: t("Patreon, Discord or a link"), icon: SHEET_ICONS.share, run: () => setPopup("phone") },
       { id: "key", label: nexus?.key ? t("Nexus Mods key") : t("Add your Nexus Mods key"), sub: t("Downloads from Nexus need it"), icon: SHEET_ICONS.key, run: () => setPopup("key") });
   } else if (tab === "order") {
@@ -583,7 +615,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         if (row.kind === "emulator") return <div key="emulator" className={`core-forge-row${focused ? " is-focused" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
           <span className="core-forge-ico"><Svg>{PAD}</Svg></span>
           <div className="core-forge-row-text"><div className="core-forge-ell">{t("Texture pack, codes and patches")}</div>
-            <div className="core-forge-meta">{t("The emulator's own: texture packs, Gecko and pnach codes, widescreen patches")}</div></div>
+            <div className="core-forge-meta">{emuLine}</div></div>
         </div>;
         const entry = row.mod;
         return <div key={entry.id} className={`core-forge-row${focused ? " is-focused" : ""}${picked === index ? " is-picked" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
@@ -661,8 +693,10 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
           onClick={() => { setSource(id); setFocus(0); void runBrowse(query, id); }}>{t(label)}</button>)}
         <Glyph b="rt" />
       </div>
-      <span className="core-forge-pill is-search">{query ? t("“{q}”", { q: query }) : t("Search mods")}</span>
+      {/* 3.1.0 (3.0.0 tour R1): no search box beside GameBanana; Y searches, and a search shows as one quiet line under
+          the chips, cleared from X's sheet. */}
       {browse?.sources.filter((entry) => !entry.ok && entry.note).map((entry) => <span key={entry.id} className="core-forge-meta">{entry.name}: {entry.note}</span>)}
+      {query && <p className="core-forge-searchline">{t("Results for “{q}”", { q: query })}</p>}
     </div>
     <div className="core-forge-grid" ref={gridRef}>
       {slots.key >= 0 && <div className={`core-forge-card-tile is-key${at === slots.key ? " is-focused" : ""}`} data-core-pip-avoid={at === slots.key ? "" : undefined}>
@@ -756,7 +790,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         setPopup(null);
         if (done) window.setTimeout(() => void forge.nexusStatus(true).then(setNexus).catch(() => {}), 1500);
       }} />}
-      {popup === "emulator" && <EmulationEnhancements key="emulator" game={game} onClose={() => setPopup(null)} />}
+      {popup === "emulator" && <EmulationEnhancements key="emulator" game={game} onClose={() => setPopup(null)}
+        initialImprovements={emuKnown?.improvements ?? undefined} initialTexture={emuKnown?.texture ?? undefined} />}
       {popup === "legacy" && <ActionConfirmation key="legacy" title={t("Bring over Forge Legacy's mods?")}
         description={t("Core reads only Forge Legacy's list of placed mods from its settings file, once. Your Nexus key in that file is never read, and the file isn't changed. The mods stay where they are.")}
         confirmLabel={t("Bring them over")} cancelLabel={t("Not now")} showCancel initialAction="confirm" priority={Layer.modal + 2}

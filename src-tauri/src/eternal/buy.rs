@@ -2,9 +2,10 @@
 //! page. Core never fills in payment details and never signs in anywhere.
 //!
 //! - "Cheapest • <shop>": an official shop that sells Steam keys (itad.rs, keyshops.rs). Core 2.1.0 opens
-//!   IsThereAnyDeal's own deal link (or CheapShark's, without an IsThereAnyDeal key) in its own Edge app window,
-//!   opened and adopted like a website on the Apps tab (launcher::open_site_window); both go straight on to the
-//!   shop's page for the game. Edge's profile keeps Vonn's sign-ins at the shops. With no link, the shop's search.
+//!   IsThereAnyDeal's own deal link in its own Edge app window, opened and adopted like a website on the Apps tab
+//!   (launcher::open_site_window). Core 3.1.0 (T1): without that link, the shop's own search page for the game from
+//!   Core's shop list (keyshops.rs); CheapShark gives prices only, its redirect is never opened. Edge's profile keeps
+//!   Vonn's sign-ins at the shops.
 //! - "Steam": the game's (or DLC's, or bundle's) page in Core's own signed-in store window (store_window.rs). Core 2.5.0
 //!   dropped Big Picture from Buy: Steam stays in the background and Core keeps the controller.
 //! - "Xbox" (2.5.0): xbox.com's page in Core's own window, Edge as its fallback until tried on his PC.
@@ -41,12 +42,6 @@ fn itad_link(url: &str, shop: &str) -> bool {
     https_host(url).is_some_and(|host| on(&host, "itad.link") || on(&host, "isthereanydeal.com")) || super::keyshops::shop_page(url, shop)
 }
 
-/// CheapShark's deal link, exactly as CheapShark gives it (https://www.cheapshark.com/redirect?dealID=…).
-fn cheapshark_link(url: &str) -> bool {
-    tauri::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("www.cheapshark.com")
-        && url.path() == "/redirect" && url.query_pairs().count() == 1 && url.query_pairs().all(|(key, _)| key == "dealID"))
-}
-
 /// A page on gg.deals itself (never a gg.deals redirect onward to a shop).
 fn ggdeals_page(url: &str) -> bool {
     tauri::Url::parse(url).is_ok_and(|parsed| https_host(url).as_deref() == Some("gg.deals") && !parsed.path().starts_with("/redirect"))
@@ -73,7 +68,8 @@ fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) ->
             };
             let named = |list: &[super::itad::Deal]| list.iter().find(|deal| deal.shop.eq_ignore_ascii_case(&name)).and_then(|deal| deal.url.clone());
             if let Some(url) = named(&itad).filter(|url| itad_link(url, &name)) { return Some((url, name)); }
-            if let Some(url) = named(&cheap).filter(|url| cheapshark_link(url)) { return Some((url, name)); }
+            // Core 3.1.0 (T1): CheapShark is for prices only. Its redirect was refused by Cloudflare on the 3.0.0 tour
+            // ("Access denied" for Fanatical), so Core opens the shop's own page from its own shop list instead.
             super::keyshops::steam_key_store(&name)?;
             super::keyshops::shop_search(&name, title).map(|url| (url, name))
         }
@@ -91,10 +87,18 @@ pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<Stri
     let id = format!("core-buy:{}:{appid}", if shop == Shop::Keys { "keys" } else { "store" });
     let host = tauri::Url::parse(&url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
     crate::log::info(&format!("[core] buy: {} page for app {appid} ({shown}, {host}) in Edge", if shop == Shop::Keys { "gg.deals" } else { "store" }));
+    if shop == Shop::Store && super::keyshops::shop_page(&url, &shown) {
+        crate::log::info(&format!("[core] buy: opened {host} (shop's own page)"));
+    }
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || crate::launcher::open_site_window(&app, &url, id))
-            .await.map_err(|error| error.to_string())?
+        // Core 3.1.0 (T2): the shop's window itself is followed, and Core comes forward the moment it closes.
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            let before = super::site_window::before();
+            crate::launcher::open_site_window(&app, &url, id.clone())?;
+            super::site_window::follow(app, before, id);
+            Ok(())
+        }).await.map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
     { let _ = (app, url, id); Err("Only on Windows".into()) }
@@ -144,11 +148,9 @@ pub fn activate(app: &AppHandle, key: Option<String>) -> Result<(), String> {
 mod tests {
     #[test]
     fn only_the_price_services_own_links_go_to_edge() {
-        assert!(super::cheapshark_link("https://www.cheapshark.com/redirect?dealID=abc%3D"));
-        assert!(!super::cheapshark_link("https://www.cheapshark.com/redirect?dealID=a&to=https://evil.example"));
-        assert!(!super::cheapshark_link("http://www.cheapshark.com/redirect?dealID=a"));
-        assert!(!super::cheapshark_link("https://www.cheapshark.com/api/1.0/games"));
-        assert!(!super::cheapshark_link("https://gg.deals/redirect/1/"));
+        // Core 3.1.0 (T1): CheapShark's redirect never goes to Edge; the shop's own page does.
+        assert!(!super::itad_link("https://www.cheapshark.com/redirect?dealID=abc%3D", "Fanatical"));
+        assert_eq!(super::super::keyshops::shop_search("Fanatical", Some("Portal 2")).as_deref(), Some("https://www.fanatical.com/en/search?search=Portal+2"));
         assert!(super::itad_link("https://itad.link/abc/", "Humble"));
         assert!(super::itad_link("https://www.humblebundle.com/store/x", "Humble"));
         assert!(!super::itad_link("https://itad.link.evil.example/", "Humble"));

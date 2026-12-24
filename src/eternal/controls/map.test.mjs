@@ -97,9 +97,14 @@ test("shortcut defaults are Home and one Core button, unique, and every one work
   assert.equal(map.comboProblem("home+r3"), "later"); // mouse mode waits for Aster 1.1
   assert.equal(map.comboProblem("home+up"), "later"); // the house waits for his lights
   assert.equal(map.comboProblem("home+a+b"), "many");
-  assert.equal(map.comboProblem("home+l3"), undefined);
+  // Core 3.1.0 (A4, his answer 23 Dec): Home + L3 is the shortcut list, and Home + Start held is its press on pads with no
+  // stick to click; neither can be a row of his table. Home + Start's tap stays picture in picture.
+  assert.equal(map.comboProblem("home+l3"), "list");
+  assert.equal(map.comboProblem("home+menu@hold"), "list");
+  assert.equal(map.comboProblem("home+menu@confirm"), "list");
+  assert.equal(map.comboProblem("home+menu"), undefined);
   assert.equal(map.comboProblem("r4"), undefined);
-  for (const problem of ["single", "home", "select", "noHome", "volume", "later", "many", "invalid"]) assert.ok(map.COMBO_PROBLEM_WORDS[problem], problem);
+  for (const problem of ["single", "home", "select", "noHome", "volume", "later", "list", "many", "invalid"]) assert.ok(map.COMBO_PROBLEM_WORDS[problem], problem);
   assert.equal(map.comboKey({ buttons: ["x", "home"], gesture: "hold" }), "home+x@hold");
   assert.deepEqual(map.parseCombo("home+b@confirm"), { buttons: ["home", "b"], gesture: "confirm" });
   for (const action of map.SHORTCUT_ACTIONS) if (action.defaultCombo) assert.ok(action.inGames, action.id);
@@ -139,7 +144,8 @@ test("the clash check: nothing in Core answers the same press twice, and Steam's
   assert.deepEqual(map.shortcutClashes({ r4: { action: "sleep" } }), []);
   // Every press Core answers is listed: Home's own, the volume, Jarvis, the sticks.
   const presses = map.allPresses(map.defaultShortcuts()).map((press) => press.combo);
-  for (const combo of ["home", "home@double", "home@hold", "home+lt", "home+view", "home+rightstick-up", "home+leftstick-left", "home+menu"]) {
+  for (const combo of ["home", "home@double", "home@hold", "home+lt", "home+view", "home+rightstick-up", "home+leftstick-left", "home+menu",
+    "home+l3", "home+menu@hold"]) {
     assert.ok(presses.includes(combo), combo);
   }
 });
@@ -241,4 +247,21 @@ test("hints come from the map", () => {
   assert.equal(map.hint("clear")[0], "r3");
   assert.ok(map.usualHint("x", "Options"));
   assert.ok(!map.usualHint("x", "Share"));
+});
+
+test("the shortcut list's presses clash with nothing in his map (3.1.0, A4)", () => {
+  // The defaults, his 2.5.0 table moved to Home, and the list's two presses: each press runs exactly one thing.
+  assert.deepEqual(map.shortcutClashes(map.defaultShortcuts()), []);
+  const owners = map.allPresses(map.defaultShortcuts()).filter((press) => !press.who.startsWith("screen:"));
+  for (const combo of [map.SHORTCUT_LIST_TAP, map.SHORTCUT_LIST_HELD]) {
+    const slot = map.comboSlot(combo);
+    const here = owners.filter((press) => map.comboSlot(press.combo) === slot);
+    assert.deepEqual(here.map((press) => press.who), ["fixed:shortcutList"], combo);
+  }
+  // A table that put something on either press is caught.
+  assert.ok(map.shortcutClashes({ "home+l3": { action: "sleep" } }).some((line) => line.startsWith("home+l3")));
+  assert.ok(map.shortcutClashes({ "home+menu@confirm": { action: "sleep" } }).some((line) => line.startsWith("home+menu@confirm")));
+  // L3 is no Core button any more; Steam's own Home chords don't use it either.
+  assert.ok(!map.CORE_KIND_BUTTONS.includes("l3"));
+  assert.ok(!map.STEAM_GUIDE_CHORDS.some((chord) => map.comboSlot(chord.combo) === map.comboSlot(map.SHORTCUT_LIST_TAP)));
 });

@@ -92,6 +92,9 @@ export const emulatorPresets: EmulatorPreset[] = [
     arguments: ["-fullscreen", "-batch", "--", "{rom}"], kind: "files", download: "https://pcsx2.net/downloads/" },
   { id: "rpcs3", name: "RPCS3", system: "PlayStation 3", extensions: ["bin", "iso"],
     arguments: ["{rom}"], kind: "rpcs3", download: "https://rpcs3.net/download", guide: "https://rpcs3.net/quickstart" },
+  // Core 3.1.0 ("Add PS4 to 3.1.0"): PS4 game folders (eboot.bin inside); shadps4_trophies.rs reads the boot file back from these arguments.
+  { id: "shadps4", name: "shadPS4", system: "PlayStation 4", extensions: ["bin"],
+    arguments: ["-f", "true", "-g", "{rom}"], kind: "files", download: "https://github.com/shadps4-emu/shadPS4/releases" },
   { id: "ppsspp", name: "PPSSPP", system: "PlayStation Portable", extensions: ["iso", "cso", "chd", "pbp"],
     arguments: ["--fullscreen", "{rom}"], kind: "files", download: "https://www.ppsspp.org/download/" },
   { id: "mgba", name: "mGBA", system: "Game Boy · Game Boy Color · Game Boy Advance", extensions: ["gb", "gbc", "gba"],
@@ -125,7 +128,7 @@ function nativeProfile({ id, name, executable, extensions, arguments: args, kind
 }
 
 const portablePresets = new Set(["flycast", "xemu", "ppsspp", "xenia", "pcsx2", "rpcs3", "retroarch",
-  "dolphin", "cemu", "azahar", "eden", "vita3k", "duckstation", "mednafen", "mame"]);
+  "dolphin", "cemu", "azahar", "eden", "vita3k", "duckstation", "mednafen", "mame", "shadps4"]);
 export const canInstallPortableEmulator = (preset: string | undefined) => !!preset && portablePresets.has(preset);
 export const canInstallEmulator = (preset: string | undefined) => canInstallPortableEmulator(preset) || !!preset &&
   ["mgba", "mesen", "melonds"].includes(preset);

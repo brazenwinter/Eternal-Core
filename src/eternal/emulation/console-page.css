@@ -1,0 +1,160 @@
+/* Core 3.1.0 (boards M31Console, M31Graphics, M31Motion). Sizes at 1920x1080 (1rem = 16px). Transform and opacity only. */
+
+/* The top part sits in the grid's scroll: its height is the scroll's top padding, which the grid's rows read. */
+:root:not(.core-aster-mode) .grid-scroll.library-windowed-scroll[data-core-console] {
+  position: relative;
+  padding-block-start: calc(1.85rem + var(--core-console-head, 0px));
+}
+.core-console-head { position: absolute; left: 3.15rem; right: 3.15rem; top: .4rem; z-index: 1; padding-bottom: 1.5rem; }
+.core-console-inner { display: flex; flex-direction: column; }
+.library[data-core-console-empty] .library-grid-empty { display: none; }
+/* While the top part has the focus, the grid shows none. */
+.library[data-core-head] .library-windowed-grid .cover.is-focused::before { opacity: 0; }
+.library[data-core-head] .library-windowed-grid .cover.is-focused .cover-frame { box-shadow: var(--ui-elev-2); animation: none; }
+.library[data-core-head] .library-windowed-grid .cover.is-focused .cover-gloss { opacity: 0; }
+
+/* The colour behind the name: two soft blooms fading to black, drawn under the tab bar. */
+.core-console-bloom { position: absolute; left: 0; right: 0; top: -4rem; height: 38.75rem; z-index: 0; pointer-events: none; overflow: hidden; }
+.library > .core-console-bloom ~ .library-head { position: relative; z-index: 2; }
+.core-console-bloom-colour { position: absolute; inset: 0;
+  background: radial-gradient(60% 75% at 22% 20%, color-mix(in srgb, var(--bloom-light) 46%, transparent), transparent 70%),
+    radial-gradient(55% 70% at 78% 0%, color-mix(in srgb, var(--bloom-deep) 70%, transparent), transparent 72%);
+  -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%);
+  animation: core-bloom-in var(--core-dur-4, 600ms) var(--core-ease-out) both; }
+@keyframes core-bloom-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+
+.core-console-name { margin: 0; font-size: 5.25rem; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; color: var(--core-ink, #f4f4f1); }
+.core-console-sub { display: flex; align-items: center; gap: 1.6rem; margin: .5rem 0 0 .25rem; font-size: 1.5rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-console-ready { display: inline-flex; align-items: center; gap: .55rem; font-size: 1.375rem; font-weight: 650; color: #4fd58b; }
+.core-console-ready svg { width: 1.5rem; height: 1.5rem; }
+.core-console-ready.is-missing { color: #f2b24a; }
+
+.core-console-section { margin-top: 2.25rem; }
+.core-console-section > h3 { margin: 0 0 1.25rem; font-size: 1.625rem; font-weight: 700; color: var(--core-ink, #f4f4f1); }
+.core-console-cards { display: flex; gap: 1.75rem; }
+.core-console-card { position: relative; flex: none; width: 26.125rem; height: 12.5rem; padding: 0; border: 0; border-radius: 1.125rem; overflow: visible;
+  background: #101114; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform var(--core-dur-2) var(--core-ease-out); }
+.core-console-card > img, .core-console-card-shade { border-radius: 1.125rem; }
+/* The art is never cut to a sliver: a wide picture fills the card from its middle, a cover stands whole at the right over its
+   own soft copy (the 3.0.0 tour: Continue watching's artwork was cut off). */
+.core-console-card-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+.core-console-card-art.is-soft { filter: blur(1.4rem) saturate(1.2); transform: scale(1.2); opacity: .7; }
+.core-console-card > .core-console-card-art.is-soft { border-radius: 1.125rem; clip-path: inset(0 round 1.125rem); }
+.core-console-card-cover { position: absolute; right: 1rem; top: .75rem; bottom: .75rem; height: calc(100% - 1.5rem); width: auto; max-width: 40%;
+  object-fit: contain; border-radius: .5rem; box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .5); }
+.core-console-card-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 8.125rem; background: linear-gradient(180deg, transparent, rgb(0 0 0 / .78)); }
+.core-console-card-title { position: absolute; left: 1.375rem; right: 1.375rem; bottom: 2.6rem; font-size: 1.6875rem; font-weight: 700; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #f4f4f1; }
+.core-console-card-meta { position: absolute; left: 1.375rem; right: 1.375rem; bottom: .95rem; display: flex; justify-content: space-between; gap: 1rem;
+  font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-console-card-where { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; white-space: nowrap; }
+.core-console-card-where svg { width: 1.4rem; height: 1.1rem; flex: none; }
+.core-console-card.is-focused { transform: scale(1.02); box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-console-card.is-focused::after, .core-console-chip.is-focused::after, .core-console-empty.is-focused::after {
+  content: ""; position: absolute; left: 1.5rem; bottom: .45rem; width: 2.125rem; height: .1875rem; border-radius: 3px; background: #fff; }
+.core-console-card.is-focused::after { bottom: -.6rem; }
+
+.core-console-chips { display: flex; flex-wrap: wrap; gap: .75rem; }
+.core-console-chip { position: relative; height: 2.75rem; padding: 0 1.125rem; border: 0; border-radius: .75rem; background: rgb(244 244 241 / .08);
+  color: rgb(244 244 241 / .86); font: inherit; font-size: 1.0625rem; font-weight: 650; cursor: pointer; transition: transform var(--core-dur-1) var(--core-ease-out); }
+.core-console-chip.is-chosen { background: var(--ui-accent, #E0314A); color: #fff; }
+.core-console-chip.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.25rem var(--ui-accent-glow, rgb(224 49 74 / .35)); transform: translateY(-2px); }
+.core-console-chip.is-focused::after { left: 50%; margin-left: -1.0625rem; bottom: -.6rem; }
+
+.core-console-empty { position: relative; display: grid; grid-template-columns: auto 1fr; column-gap: 1.25rem; row-gap: .25rem; align-items: center;
+  margin-top: 2.25rem; max-width: 46rem; padding: 1.5rem 1.75rem; border-radius: 1.125rem; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-console-empty-icon { grid-row: span 3; display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 1rem; color: rgb(244 244 241 / .8); }
+.core-console-empty-icon svg { width: 2.25rem; height: 2.25rem; }
+.core-console-empty strong { font-size: 1.5rem; font-weight: 700; }
+.core-console-empty span { font-size: 1.125rem; font-weight: 550; color: rgb(244 244 241 / .66); }
+.core-console-empty .core-console-empty-button { justify-self: start; margin-top: .6rem; padding: .55rem 1.1rem; border-radius: .75rem;
+  background: var(--ui-accent, #E0314A); color: #fff; font-weight: 650; }
+.core-console-empty.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+
+/* While the focus is in the top part, the grid's tile shows no ring. */
+.library[data-core-head] .library-windowed-grid .cover.is-focused { transform: none; }
+.library[data-core-head] .library-windowed-grid .cover.is-focused .cover-frame { box-shadow: var(--ui-elev-2); }
+.library[data-core-head] .library-windowed-grid .cover.is-focused::before { opacity: 0; }
+
+/* Board M31Motion: a console opens (0.6 s): the name slides in, the line under it follows, the cards land one after another. */
+.core-console-inner[data-motion="open"] .core-console-name { animation: core-console-name-in var(--core-dur-3, 320ms) var(--core-ease-out) 60ms backwards; }
+.core-console-inner[data-motion="open"] .core-console-sub { animation: core-console-rise var(--core-dur-3, 320ms) var(--core-ease-out) 120ms backwards; }
+.core-console-inner[data-motion="open"] :is(.core-console-card, .core-console-chip, .core-console-empty, .core-console-section > h3) {
+  animation: core-console-land var(--core-dur-3, 320ms) var(--core-ease-spring, cubic-bezier(.3, 1.25, .5, 1)) calc(200ms + var(--core-land, 0ms)) backwards; }
+/* R1 / L1 to the next console (0.4 s): the name and the cards come from the side the bar moved to. */
+.core-console-inner:is([data-motion="next"], [data-motion="prev"]) .core-console-name { animation: core-console-side var(--core-dur-3, 320ms) var(--core-ease-out) backwards; }
+.core-console-inner:is([data-motion="next"], [data-motion="prev"]) :is(.core-console-sub, .core-console-card, .core-console-chip, .core-console-empty) {
+  animation: core-console-side var(--core-dur-3, 320ms) var(--core-ease-out) calc(40ms + var(--core-land, 0ms) / 2) backwards; }
+.core-console-inner[data-motion="next"] { --core-side: 2rem; }
+.core-console-inner[data-motion="prev"] { --core-side: -2rem; }
+.core-console-inner[data-motion="fade"] { animation: core-console-fade var(--core-dur-2, 200ms) ease both; }
+@keyframes core-console-name-in { from { opacity: 0; transform: translateX(-1.5rem); } }
+@keyframes core-console-rise { from { opacity: 0; transform: translateY(.75rem); } }
+@keyframes core-console-land { from { opacity: 0; transform: translateY(1.25rem) scale(.97); } }
+@keyframes core-console-side { from { opacity: 0; transform: translateX(var(--core-side, 2rem)); } }
+@keyframes core-console-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .core-console-inner :is(.core-console-name, .core-console-sub, .core-console-card, .core-console-chip, .core-console-empty, .core-console-section > h3) { animation: none !important; }
+  .core-console-bloom-colour { animation: core-console-fade var(--core-dur-2, 200ms) ease both; }
+}
+
+/* ——— The console's Picture page (board M31Graphics) ——— */
+.core-picture-page { position: fixed; inset: 0; z-index: 60; padding: 5.5rem 6.5rem 4rem; background: #000; color: var(--core-ink, #f4f4f1); overflow: hidden; }
+.core-picture-crumb { font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .58); white-space: pre; }
+.core-picture-page h1 { margin: .5rem 0 1.75rem; font-size: 2.5rem; font-weight: 700; }
+.core-picture-looks { display: flex; gap: 1.75rem; }
+.core-picture-look { position: relative; display: flex; flex-direction: column; gap: .35rem; width: 25rem; padding: 0 0 .5rem; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; transition: transform var(--core-dur-2) var(--core-ease-out), opacity var(--core-dur-2) var(--core-ease-out); }
+.core-picture-look strong { margin-top: .6rem; font-size: 1.375rem; font-weight: 700; }
+.core-picture-look small { font-size: 1.0625rem; font-weight: 550; color: rgb(244 244 241 / .6); }
+.core-picture-look.is-off { opacity: .4; }
+.core-picture-frame { position: relative; display: block; height: 14rem; border-radius: 1rem; overflow: hidden; background: #050506;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-picture-frame img, .core-picture-blank { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-picture-blank { background: linear-gradient(135deg, #1b1d22, #0b0c0e); }
+/* Light stand-ins of each look on his game (the real shaders run in the emulator). */
+.core-picture-frame[data-look="sharp"] img { image-rendering: pixelated; }
+.core-picture-frame[data-look="tube"] img { filter: saturate(1.15) contrast(1.05) blur(.4px); }
+.core-picture-frame[data-look="tube"]::after { content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(180deg, rgb(0 0 0 / .34) 0 2px, transparent 2px 4px), radial-gradient(ellipse at center, transparent 55%, rgb(0 0 0 / .55) 100%); }
+.core-picture-frame[data-look="handheld"] img { filter: sepia(.35) hue-rotate(40deg) saturate(.9) contrast(.95); }
+.core-picture-frame[data-look="handheld"]::after { content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, rgb(0 0 0 / .22) 0 1px, transparent 1px 3px), repeating-linear-gradient(180deg, rgb(0 0 0 / .22) 0 1px, transparent 1px 3px); }
+.core-picture-look.is-chosen .core-picture-frame { box-shadow: inset 0 0 0 2px var(--ui-accent, #E0314A); }
+.core-picture-look.is-focused { transform: scale(1.02); }
+.core-picture-look.is-focused .core-picture-frame { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-picture-look.is-focused::after { content: ""; position: absolute; left: 1rem; top: 13.35rem; width: 2.125rem; height: .1875rem; border-radius: 3px; background: #fff; }
+.core-picture-note { margin: 1rem 0 0; font-size: 1rem; color: rgb(244 244 241 / .5); }
+.core-picture-rows { list-style: none; margin: 1.5rem 0 0; padding: 0; max-width: 52rem; display: flex; flex-direction: column; gap: .5rem; }
+.core-picture-row { position: relative; display: grid; grid-template-columns: 2.5rem 1fr auto; align-items: center; gap: 1rem; width: 100%; min-height: 4.5rem;
+  padding: .6rem 1.25rem; border: 0; border-radius: 1rem; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.core-picture-row:disabled { opacity: .5; }
+.core-picture-row-icon svg { width: 1.6rem; height: 1.6rem; }
+.core-picture-row-text { display: flex; flex-direction: column; }
+.core-picture-row-text strong { font-size: 1.375rem; font-weight: 650; }
+.core-picture-row-text small { font-size: 1.0625rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-picture-row.is-focused { box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-picture-row.is-focused::after { content: ""; position: absolute; left: 1.25rem; bottom: .4rem; width: 2.125rem; height: .1875rem; border-radius: 3px; background: #fff; }
+.core-picture-why { position: absolute; right: 6.5rem; top: 31rem; width: 26rem; display: flex; flex-direction: column; gap: .9rem; }
+.core-picture-why h2 { margin: 0; font-size: 1.125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .6); }
+.core-picture-why div { display: flex; flex-direction: column; }
+.core-picture-why strong { font-size: 1.125rem; font-weight: 650; }
+.core-picture-why small { font-size: 1rem; color: rgb(244 244 241 / .58); }
+
+/* ——— Settings › Emulation › Emulators (board M31Updates) ——— */
+.core-emu-versions .core-emu-icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: .75rem; color: rgb(244 244 241 / .78); }
+.core-emu-versions .core-emu-icon svg { width: 1.6rem; height: 1.6rem; }
+.core-emu-value { display: flex; align-items: center; gap: 2.25rem; }
+.core-emu-numbers { display: flex; flex-direction: column; align-items: flex-end; min-width: 7rem; }
+.core-emu-numbers strong { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.core-emu-numbers small { font-size: 1rem; font-weight: 550; color: rgb(244 244 241 / .55); }
+.core-emu-state { display: inline-flex; align-items: center; gap: .5rem; min-width: 14rem; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .7); }
+.core-emu-state svg { width: 1.25rem; height: 1.25rem; flex: none; }
+.core-emu-state.is-current svg { color: #4fd18b; }
+.core-emu-state.is-updating { color: var(--core-ink, #f4f4f1); }
+.core-emu-state.is-updating svg { animation: core-emu-down 1.2s var(--core-ease-out, ease-out) infinite; }
+.core-emu-state.is-waiting { color: #f2b544; }
+.core-emu-state.is-back { color: #7fb4ff; }
+@keyframes core-emu-down { 0% { transform: translateY(-2px); opacity: .6; } 60% { transform: translateY(2px); opacity: 1; } 100% { transform: translateY(-2px); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .core-emu-state.is-updating svg { animation: none; } }
+.core-emu-value[data-reduced] .core-emu-state svg { animation: none; }

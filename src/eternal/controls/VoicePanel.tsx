@@ -50,7 +50,8 @@ import { cardSizeLine, endChoice, levelBars, listeningHead, listeningLine, muted
   startChoice, type VoicePhase, type VoiceReason } from "../voice/panelRules";
 import { pressOrHold } from "./hold";
 import { meaningOf } from "./map";
-import { shortcutTable } from "./shortcuts";
+import { shortcutTable, useHandPad } from "./shortcuts";
+import { selectName } from "./padButtons"; // Core 3.1.0 (X2): Select in the pad's own word
 import "./voice-panel.css";
 import { CURVE, SEC, fillStyle } from "../look/motion";
 
@@ -564,6 +565,7 @@ export function VoicePanel() {
   const defaultMic = useMic((state) => state.device);
   const speaking = useJarvisSpeaking((state) => state.speaking);
   const reduced = useReducedMotionSetting();
+  const handPad = useHandPad((state) => state.kind); // Core 3.1.0 (X2)
   const shown = talk.phase !== "idle";
   useEffect(() => () => window.clearTimeout(hideTimer), []);
   // Core's own ears: read once a little after start (the card and Settings › Audio's row need it).
@@ -635,7 +637,7 @@ export function VoicePanel() {
   const dim = talk.phase === "muted" || talk.phase === "trouble";
   const expression = listening ? (phase === "preparing" ? "thinking" : "listening") : talk.phase === "thinking" ? "thinking"
     : dim ? "rest" : speaking || !answered ? "speaking" : "rest";
-  const head = listening ? t(listeningHead(phase, talk.source)) : talk.words ? `${t("You")} · “${talk.words}”` : "Jarvis";
+  const head = listening ? t(listeningHead(phase, talk.source, selectName(handPad))) : talk.words ? `${t("You")} · “${talk.words}”` : "Jarvis";
   const action = talk.phase === "command" ? (talk.pending?.kind === "close" ? t("Close") : t("Open now"))
     : !answered ? null : talk.guard || talk.from === "none" ? null : talk.from === "pc" && !talk.game ? null
     : talk.game ? t("Open {name}", { name: talk.game.name }) : t("Search");

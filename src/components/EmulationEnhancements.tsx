@@ -33,6 +33,7 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
   const [improvements, setImprovements] = useState(initialImprovements);
   const [textures, setTextures] = useState(initialTexture);
   const [textureIssue, setTextureIssue] = useState("");
+  const [improvementsIssue, setImprovementsIssue] = useState(""); // Core 3.1.0 (R2): the error used to be swallowed
   const [asking, setAsking] = useState<Asking>();
   const [saving, setSaving] = useState<string>();
   const [removing, setRemoving] = useState(false);
@@ -59,7 +60,7 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
   useEffect(() => {
     let live = true;
     if (!texturesOnly && !initialImprovements) void gameImprovements(game.id)
-      .then((result) => { if (live) setImprovements(result); }, () => {});
+      .then((result) => { if (live) setImprovements(result); }, (error) => { if (live) { setImprovements(undefined); setImprovementsIssue(errorText(error) || t("Couldn't read this game's codes and patches.")); } });
     if (!initialTexture) void emulationTexturePack(game.id)
       .then((result) => { if (live) setTextures(result); }, (error) => { if (live) setTextureIssue(errorText(error)); });
     return () => { live = false; };
@@ -191,6 +192,15 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
       readOnly: !textures && !textureIssue, hint: "Open", run: () => go("textures"),
     }] : []),
   ];
+
+  // Core 3.1.0 (R2): with nothing to list the page was blank. Say why in one line: an error, or that there is nothing
+  // here for this game (once both answers are in).
+  const settled = (!!improvements || !!improvementsIssue || !!texturesOnly) && (!!textures || !!textureIssue);
+  if (!mainRows.length && settled) mainRows.push({ id: "none", label: improvementsIssue || textureIssue ? t("Couldn't check this game") : t("Nothing to add for this game"),
+    leading: <AsterIcon name="emulator" />, readOnly: true,
+    detail: improvementsIssue || textureIssue || (textures?.state === "unsupported"
+      ? t("Codes, patches and texture packs work with the emulators set up from here; this game's isn't one of them.")
+      : t("No codes, patches or texture pack were found for it.")) });
 
   const codeRows: PanelRow[] = (page === "gecko" ? improvements?.gecko : improvements?.patches ?? [])?.map((row): PanelRow => ({
     id: row.id, label: row.id === "flycast:widescreen" ? t("Widescreen Patch") : row.name, leading: <AsterIcon name="settings" />, checked: row.enabled,

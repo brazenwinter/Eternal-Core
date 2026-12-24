@@ -36,19 +36,32 @@ html[data-pointer-navigation]:not(.core-aster-mode) .filter-rail[data-core-bar] 
 :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter[data-core-leaving] > .core-bar-name,
 :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter[data-core-leaving] > .core-bar-name > span { overflow: visible; }
 :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter[data-core-leaving] > .core-bar-name { transition: opacity var(--core-dur-1) var(--core-ease-in); }
-/* The pill: borderless smoked glass (blur 14) with the 26 x 3 px crimson bar 9 px under it, as Orbit's (orbit.css). */
+/* The pill: borderless smoked glass (blur 14) with the 26 x 3 px crimson bar 9 px under it, as Orbit's (orbit.css).
+   3.1.0 (M2, M3): shown only once placed on a tab with a real size; the bar is its own element (.core-bar-line), trailing
+   the pill by 40 ms and landing on the pop curve (orbitGlide.ts), drawn in from its centre when the bar first shows. */
 :root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide {
   position: absolute; left: 0; top: 0; z-index: 0;
   border-radius: 1rem; background: var(--core-glass, rgb(244 244 241 / .12));
   opacity: 0; pointer-events: none; will-change: transform;
-  transition: opacity var(--core-dur-2) var(--core-ease-out);
+  transition: opacity var(--core-dur-1) var(--core-ease-in);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
-:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide[data-ready] { opacity: 1; }
-:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide::after {
-  content: ""; position: absolute; left: 50%; bottom: -.5625rem; width: 1.625rem; height: .1875rem; translate: -50% 0;
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-glide[data-ready][data-placed] { opacity: 1; transition: opacity var(--core-dur-2) var(--core-ease-out); }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-line {
+  position: absolute; left: 0; top: 0; z-index: 0; width: 1.625rem; height: .1875rem; margin: .375rem 0 0 -.8125rem;
   border-radius: 999px; background: var(--core-crimson, #E0314A);
+  opacity: 0; scale: 0 1; pointer-events: none; will-change: transform;
+  transition: opacity var(--core-dur-1) var(--core-ease-in), scale var(--core-dur-1) var(--core-ease-in);
 }
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] .core-bar-line[data-ready][data-placed] {
+  opacity: 1; scale: 1 1; transition: opacity var(--core-dur-2) var(--core-ease-out), scale var(--core-dur-2) var(--core-ease-pop);
+}
+/* 3.1.0 (M3, 2.5.0's unfold on the compositor): the name you land on slides in .75rem and fades in over 320 ms, 60 ms
+   after the press, as Orbit's. */
+:root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter.is-active:not([data-core-leaving]) > .core-bar-name:not(.filter-label-hidden) > span {
+  animation: core-name-in var(--core-dur-3) var(--core-ease-out) 60ms backwards;
+}
+:root.core-anim-hold .filter-rail[data-core-bar] button.filter > .core-bar-name > span { animation: none; }
 :root:not(.core-aster-mode) .filter-rail[data-core-bar] button.filter { z-index: 1; }
 /* The grid's heading when counts are on: "Steam  1,690 games". */
 .core-library-count { display: flex; align-items: baseline; gap: .75rem; margin: 0 0 .25rem; }

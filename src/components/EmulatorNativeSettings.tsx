@@ -15,6 +15,7 @@ import { EmulatorMark } from "./EmulatorMark";
 import { PanelList, type PanelRow } from "./PanelList";
 import { SettingsContext } from "./SettingsContext";
 import { nativeSettingHelp } from "../locales/native-setting-help";
+import { isPictureRow, pictureContext, usePicturePanelRows } from "../eternal/emulation/picture"; // Core 3.1.0: items 7, 19, 21
 
 const sections = [
   ["CPU", "cpu", "Change how the emulator runs the console's processors."],
@@ -213,6 +214,7 @@ export function EmulatorNativeSettings({ id: profileId, game, onClose, embedded 
   }
 
   const [slider, setSlider] = useState<{ id: string; at: number }>();
+  const pictureRows = usePicturePanelRows({ profile: id, preset, game }); // Core 3.1.0: Core's picture rows first
   const sliderSetting = slider && values?.find(item => item.id === slider.id);
   function commitSlider() {
     if (!slider || !sliderSetting) return setSlider(undefined);
@@ -282,11 +284,12 @@ export function EmulatorNativeSettings({ id: profileId, game, onClose, embedded 
       run: () => { setLastCore(core); goTo(core); } }))
     : corePage === null && cores.length
       ? [{ id: CORES_ROW, label: t("Core settings"), leading: <AsterIcon name="emulator" />, sectionTitle: t("Cores"),
-        run: () => goTo("list") }, ...settingRows, ...resetRow]
-      : [...settingRows, ...resetRow];
+        run: () => goTo("list") }, ...pictureRows, ...settingRows, ...resetRow]
+      : corePage === null ? [...pictureRows, ...settingRows, ...resetRow] : [...settingRows, ...resetRow];
   const back = () => corePage === null ? onClose() : goTo(corePage === "list" ? null : "list");
   const heading = corePage && corePage !== "list" ? coreName(corePage) : corePage === "list" ? t("Core settings") : name;
   const description = (row: PanelRow, choiceId?: string) => {
+    if (isPictureRow(row.id)) return pictureContext(row, !!game); // Core 3.1.0
     if (row.id === RESET_ROW) {
       return <SettingsContext item={{ id: row.id, label: row.label, icon: "restore",
         description: t(game ? "Removes this game’s own settings: it goes back to using the settings of {emulator}."

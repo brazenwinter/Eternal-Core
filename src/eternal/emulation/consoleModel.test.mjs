@@ -1,0 +1,129 @@
+// Run with: node --test src/eternal/emulation/consoleModel.test.mjs
+// Core 3.1.0 (board M31Console): a console's own page, its rules, and the picture choice for one console (M31Graphics).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  collectionChips, consoleColors, continueGames, countLine, headRows, hoursWords, lookFits, lookOf, nameKey, pickGames, romIdsOf,
+  showsEmptyCard, whenWords, versionState, keptWords, canGoBack,
+} from "./consoleModel.ts";
+import { effectiveValue, toggled, blackFramesTurnedOn } from "./pictureModel.ts";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+const game = (id, name, extra = {}) => ({ id, name, installed: true, server: false, playtimeMinutes: 0, lastPlayed: null, ...extra });
+const tile = (rom, name) => ({ id: `romm:${rom}`, name, installed: false, server: true, playtimeMinutes: 0 });
+
+test("the line under the console's name", () => {
+  assert.equal(countLine(42, 18), "42 games on your server · 18 on this PC");
+  assert.equal(countLine(27, 0), "27 games on your server · none on this PC");
+  assert.equal(countLine(1, 1), "1 game on your server · 1 on this PC");
+  assert.equal(countLine(0, 5), "5 games on this PC");
+});
+
+test("Continue playing: played games on this PC, newest first, four at most", () => {
+  const list = [
+    game("a", "Chrono Trigger", { lastPlayed: 500, playtimeMinutes: 840 }),
+    game("b", "Super Metroid", { lastPlayed: 900 }),
+    game("c", "Never played"),
+    tile(4, "EarthBound"),
+    game("d", "Final Fantasy VI", { lastPlayed: 100 }), game("e", "Mega Man X", { lastPlayed: 50 }), game("f", "Star Fox", { lastPlayed: 10 }),
+  ];
+  assert.deepEqual(continueGames(list).map((entry) => entry.id), ["b", "a", "d", "e"]);
+  assert.equal(hoursWords(840), "14 h");
+  assert.equal(hoursWords(45), "45 min");
+  assert.equal(hoursWords(0), "");
+});
+
+test("when it was played, in plain words", () => {
+  const now = new Date(2026, 11, 23, 21, 41).getTime();
+  const at = (date) => date.getTime() / 1000;
+  assert.equal(whenWords(at(new Date(2026, 11, 23, 19, 30)), now), "2 hours ago");
+  assert.equal(whenWords(at(new Date(2026, 11, 23, 21, 30)), now), "11 minutes ago");
+  assert.equal(whenWords(at(new Date(2026, 11, 22, 23, 0)), now), "Yesterday");
+  assert.equal(whenWords(at(new Date(2026, 11, 20, 12, 0)), now), "Sunday");
+  assert.equal(whenWords(at(new Date(2026, 11, 14, 12, 0)), now), "Dec 14");
+});
+
+test("From RomM: his collections with this console's games, in RomM's order, All first", () => {
+  const server = [{ id: 1, console: "snes", name: "Chrono Trigger" }, { id: 2, console: "snes", name: "EarthBound" },
+    { id: 3, console: "snes", name: "Star Fox" }];
+  const games = [game("custom:a", "Chrono Trigger (USA)"), tile(2, "EarthBound"), tile(3, "Star Fox")];
+  const collections = [{ id: 9, name: "Role-playing", romIds: [1, 2, 77] }, { id: 8, name: "Other console", romIds: [500] },
+    { id: 7, name: "Couch night", romIds: [3] }];
+  assert.deepEqual(collectionChips(games, server, collections), [
+    { id: null, name: "All", count: 3 }, { id: 9, name: "Role-playing", count: 2 }, { id: 7, name: "Couch night", count: 1 }]);
+  assert.deepEqual(pickGames(games, server, collections[0]).map((entry) => entry.name), ["Chrono Trigger (USA)", "EarthBound"]);
+  assert.equal(pickGames(games, server, null).length, 3);
+  assert.deepEqual(romIdsOf(tile(12, "x"), server), [12]);
+  assert.equal(nameKey("Final Fantasy VI (USA) [!]"), "final fantasy vi");
+});
+
+test("a console with nothing here opens on the calm card until he asks for all of it", () => {
+  assert.equal(showsEmptyCard([tile(1, "a"), tile(2, "b")], false), true);
+  assert.equal(showsEmptyCard([tile(1, "a"), tile(2, "b")], true), false);
+  assert.equal(showsEmptyCard([tile(1, "a"), game("x", "b")], false), false);
+  assert.equal(showsEmptyCard([], false), false);
+  assert.deepEqual(headRows(2, 3, false), ["continue", "chips"]);
+  assert.deepEqual(headRows(0, 1, false), []);
+  assert.deepEqual(headRows(0, 1, true), ["empty"]);
+});
+
+test("each console has its colour, the look fits the console", () => {
+  assert.equal(consoleColors("snes").length, 2);
+  assert.deepEqual(consoleColors("unknown"), ["#E0314A", "#3a0a12"]);
+  assert.equal(lookFits("snes", "tube"), true);
+  assert.equal(lookFits("snes", "handheld"), false);
+  assert.equal(lookFits("gba", "handheld"), true);
+  assert.equal(lookOf("gba", true), "handheld");
+  assert.equal(lookOf("snes", false), "sharp");
+  assert.equal(lookOf("ps4", true), "sharp");
+});
+
+test("one console's own picture sits between the game and all consoles", () => {
+  let p = {};
+  p = toggled(p, "look", { console: "snes" });
+  assert.deepEqual(p.consoles, { snes: { look: false } });
+  assert.equal(effectiveValue(p, "look", { console: "snes" }), false);
+  assert.equal(effectiveValue(p, "look", { game: "g", profile: "ra", console: "snes" }), false);
+  assert.equal(effectiveValue(p, "look", { game: "g", profile: "ra", console: "nes" }), true);
+  p = toggled(p, "look", { console: "snes" });
+  assert.equal(p.consoles?.snes, undefined);
+  const black = toggled({}, "blackFrames", { console: "snes" });
+  assert.equal(effectiveValue(black, "blackFrames", { game: "g", console: "snes" }), true);
+  assert.equal(blackFramesTurnedOn({}, black), true);
+  // Rust reads the same scope between the game and the profile.
+  assert.match(read("../../../src-tauri/src/eternal/picture.rs"), /own\.look\.or\(machine\.look\)\.or\(profile\.look\)/);
+});
+
+test("the console's page hooks into the Emulation tab with small calls", () => {
+  const library = read("../../views/Library.tsx");
+  assert.match(library, /<CoreConsolePage /);
+  assert.match(library, /coreConsoleUp\(\)/);
+  assert.match(read("./tabs.tsx"), /consolePick/);
+});
+
+test("emulator versions: state, kept words, going back", async () => {
+  const base = { id: "dolphin", current: "2609", kept: { version: "2606", keptAt: 1 }, waiting: null, held: false };
+  assert.equal(versionState(base, false), "current");
+  assert.equal(versionState(base, true), "updating");
+  assert.equal(versionState({ ...base, waiting: { version: "2125", why: "x", since: 1 } }, false), "waiting");
+  assert.equal(versionState({ ...base, held: true }, false), "back");
+  assert.equal(keptWords(base), "2606 kept");
+  assert.equal(keptWords({ ...base, held: true }), "newest kept");
+  assert.equal(keptWords({ ...base, kept: null }), "Nothing kept yet");
+  assert.equal(canGoBack(base), true);
+  assert.equal(canGoBack({ ...base, held: true }), false);
+  assert.equal(canGoBack({ ...base, kept: null }), false);
+});
+
+test("Consoles list: each row's one button, and the line over them (board M31Ready)", async () => {
+  const { actionLabel, readySummary } = await import("./readinessRules.ts");
+  assert.equal(actionLabel("ready", true), "Ready");
+  assert.equal(actionLabel("emulator", true), "Set up");
+  assert.equal(actionLabel("bios", true), "Get it");
+  assert.equal(actionLabel("bios", false), "What to add");
+  assert.equal(readySummary(["ready", "ready", "bios"]), "2 ready · 1 needs something");
+  assert.equal(readySummary(["ready", "emulator", "bios"]), "1 ready · 2 need something");
+  assert.equal(readySummary(["ready", "ready"]), "All 2 ready");
+});

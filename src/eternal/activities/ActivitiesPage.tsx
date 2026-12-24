@@ -115,7 +115,7 @@ export function ActivitiesPage({ active }: { active: boolean }) {
 
   const hints: Hint[] = [];
   const steamPress = selected?.kind === "activity" ? steamRowAction(selected.row) : undefined;
-  if (selected?.kind === "activity" && selected.row.resume) hints.push(["a", "Resume"]);
+  if (selected?.kind === "activity" && selected.row.resume) hints.push(["a", selected.row.id.startsWith("core-playing:") ? "Discs" : "Resume"]); // 3.1.0 (M31Disc)
   else if (selected?.kind === "update" && selected.game.actionable) hints.push(["a", "Update"]);
   else if (steamPress === "retry") hints.push(["a", "Retry"]);
   else if (steamPress === "open") hints.push(["a", "Open Steam"]); // 2.2.0

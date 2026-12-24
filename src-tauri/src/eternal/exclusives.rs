@@ -2,8 +2,8 @@
 //!
 //! - Free this week: Epic's public free-games feed (store-site-backend-static.ak.epicgames.com/freeGamesPromotions),
 //!   free now and coming next, with their dates.
-//! - Epic exclusives: Epic's store search (the same GraphQL Core reads for metadata), newest releases plus a few
-//!   well-known Epic titles, kept only when Steam doesn't sell them.
+//! - Epic exclusives: Core 3.1.0, CheapShark's Epic deals that name no Steam app, and Epic's free games, kept only
+//!   when Steam doesn't sell them (Epic's store search refused Core every time, so Core no longer asks it).
 //! - GOG: GOG's public catalogue by best sellers, kept only when Steam doesn't sell them.
 //! - EA app, Battle.net: no public lists exist, so IsThereAnyDeal's list for that shop, only with its key.
 //!   Core 2.2.0: the Ubisoft section is gone. IsThereAnyDeal lists no Ubisoft deals, so it was always empty.
@@ -21,7 +21,7 @@
 
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
@@ -87,21 +87,6 @@ struct Checks { loaded: bool, map: HashMap<String, Checked>, stored: usize }
 static CHECKS: LazyLock<Mutex<Checks>> = LazyLock::new(|| Mutex::new(Checks::default()));
 
 fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs() as i64).unwrap_or(0) }
-
-/// Today's date in UTC as "YYYY-MM-DD" (the civil-from-days conversion).
-fn today() -> String {
-    let days = now().div_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    format!("{year:04}-{month:02}-{day:02}")
-}
 
 fn folder() -> Option<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("Store")) }
 
@@ -274,91 +259,59 @@ pub(crate) async fn epic_free(country: &str) -> Result<Vec<Item>, String> {
     Ok(free_items(&answer))
 }
 
-const EPIC_LIST: &str = "query searchStoreQuery($keywords: String, $country: String!, $locale: String, $sortBy: String, $sortDir: String, $count: Int, $onSale: Boolean) {
-  Catalog { searchStore(keywords: $keywords, country: $country, locale: $locale, category: \"games/edition/base\", count: $count, sortBy: $sortBy, sortDir: $sortDir, onSale: $onSale) {
-    elements { id title releaseDate productSlug keyImages { type url } seller { name }
-      catalogNs { mappings(pageType: \"productHome\") { pageSlug pageType } }
-      price(country: $country) { totalPrice { discountPrice originalPrice discount fmtPrice(locale: $locale) { originalPrice discountPrice } } } }
-  } }
-}";
+/// Core 3.1.0 (A7): Epic's store search (`store.epicgames.com/graphql`) refused Core on every visit (403, about a
+/// hundred times on the 3.0.0 tour), so Core no longer asks it and doesn't work round the refusal. Epic's lists now
+/// come from sources that answer: Epic's public free-games feed (above) and CheapShark's deals on the Epic Games
+/// Store (CheapShark's store 25). A CheapShark deal names its Steam app when Steam sells the game too, so the ones
+/// without a Steam app are the first candidates for "Not on Steam" (each still checked against Steam's search).
+fn epic_search_page(title: &str) -> String {
+    let mut url = tauri::Url::parse("https://store.epicgames.com/en-US/browse").expect("a fixed address");
+    url.query_pairs_mut().append_pair("q", title).append_pair("sortBy", "relevancy").append_pair("sortDir", "DESC");
+    url.to_string()
+}
 
-/// Well-known Epic titles, each checked against Steam like the rest (one that reaches Steam drops out by itself).
-const EPIC_KNOWN: &[&str] = &["Alan Wake 2", "Fortnite", "Unreal Tournament", "Fall Guys", "Rocket League"];
-
-pub(crate) fn epic_items(answer: &Value) -> Vec<Item> {
-    answer.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array).into_iter().flatten().filter_map(|element| {
-        let title = element.get("title").and_then(Value::as_str)?.trim().to_string();
-        let total = element.pointer("/price/totalPrice");
-        let amount = total.and_then(|t| t.get("discountPrice")).and_then(Value::as_u64);
-        let shown = total.and_then(|t| t.pointer("/fmtPrice/discountPrice")).and_then(Value::as_str).map(str::to_string);
-        let original = total.and_then(|t| t.get("originalPrice")).and_then(Value::as_u64).unwrap_or(0);
-        let free = amount == Some(0);
-        Some(Item {
-            id: format!("epic:{}", element.get("id").and_then(Value::as_str).unwrap_or(&title)),
-            price: if free { None } else { shown.filter(|text| text != "0") },
-            free,
-            cut: match (amount, original) { (Some(now), was) if was > now && was > 0 => (((was - now) * 100) / was) as u32, _ => 0 },
-            wide: epic_image(element.get("keyImages"), &["OfferImageWide", "DieselStoreFrontWide", "Thumbnail"]),
-            tall: epic_image(element.get("keyImages"), &["OfferImageTall", "DieselStoreFrontTall"]),
-            link: epic_link(element),
-            store: "Epic", starts: None, ends: None, when: None, title,
-        })
+/// CheapShark's Epic deals as Core's items, each with whether CheapShark names a Steam app for it.
+pub(crate) fn cheapshark_epic_items(list: &Value) -> Vec<(Item, bool)> {
+    let text = |deal: &Value, key: &str| deal.get(key).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| n.to_string())));
+    let number = |deal: &Value, key: &str| text(deal, key).and_then(|n| n.trim().parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0);
+    let mut seen = std::collections::HashSet::new();
+    list.as_array().into_iter().flatten().filter_map(|deal| {
+        if text(deal, "storeID").as_deref() != Some("25") { return None; }
+        let title = deal.get("title").and_then(Value::as_str)?.trim().to_string();
+        if title.is_empty() || !seen.insert(normalise(&title)) { return None; }
+        let id = text(deal, "gameID").filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or_else(|| normalise(&title).replace(' ', "-"));
+        let sale = number(deal, "salePrice")?;
+        let normal = number(deal, "normalPrice").unwrap_or(sale);
+        let free = sale == 0.0;
+        let cut = if normal > sale && normal > 0.0 { (((normal - sale) / normal) * 100.0).round().clamp(0.0, 100.0) as u32 } else { 0 };
+        let on_steam = text(deal, "steamAppID").and_then(|id| id.parse::<u64>().ok()).is_some_and(|id| id > 0);
+        let thumb = deal.get("thumb").and_then(Value::as_str).filter(|url| url.starts_with("https://")).map(str::to_string);
+        Some((Item { id: format!("epic-deal:{id}"), link: epic_search_page(&title), store: "Epic", price: if free { None } else { Some(format!("${sale:.2}")) },
+            free, cut, wide: thumb, tall: None, starts: None, ends: None, when: None, title }, on_steam))
     }).collect()
 }
 
-/// Core 2.5.0: Epic's GraphQL turned the bare POST away on every visit (his 2.4.0 log: "epic didn't load"). Asked now
-/// as Epic's own store page asks (its origin and referrer, a browser's accept headers), and Epic's answer is logged
-/// (the HTTP status only), so the log says whether Epic is refusing or unreachable.
-pub(crate) async fn epic_query(variables: Value) -> Option<Value> {
-    let sent = CLIENT.post("https://store.epicgames.com/graphql")
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json, text/plain, */*")
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Origin", "https://store.epicgames.com")
-        .header("Referer", "https://store.epicgames.com/en-US/browse")
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
-        .json(&json!({ "query": EPIC_LIST, "variables": variables })).send().await;
-    let answer = match sent {
-        Ok(answer) => answer,
-        Err(error) => { crate::log::info(&format!("[core] store: epic unreachable ({})", if error.is_timeout() { "timed out" } else { "no connection" })); return None; }
-    };
-    let status = answer.status();
-    if !status.is_success() { crate::log::info(&format!("[core] store: epic answered {}", status.as_u16())); return None; }
-    let body: Option<Value> = answer.json().await.ok();
-    if body.as_ref().and_then(|body| body.pointer("/data/Catalog/searchStore/elements")).is_none() {
-        crate::log::info(&format!("[core] store: epic answered {} without a list{}", status.as_u16(),
-            if body.as_ref().and_then(|body| body.get("errors")).is_some() { " (it named errors)" } else { "" }));
-        return None;
-    }
-    body
+/// Epic's deals, cheapest-rated first (CheapShark, in US dollars like Buy's prices).
+pub(crate) async fn epic_deals() -> Result<Vec<Item>, String> {
+    let list = super::cheapshark::epic_store_deals().await?;
+    Ok(cheapshark_epic_items(&list).into_iter().map(|(item, _)| item).collect())
 }
 
+/// Candidates for Epic's "Not on Steam": CheapShark's Epic deals that name no Steam app, then this week's free games.
+/// The caller checks each against Steam (`only_exclusives`).
 pub(crate) async fn epic_exclusives(country: &str) -> Result<Vec<Item>, String> {
-    let country = country_code(country);
-    let mut found: Vec<Item> = Vec::new();
-    // The well-known titles first: each search's best hit, when its name matches.
-    // Owned titles: a stream over borrowed ones makes the command's future not Send.
-    let queries: Vec<(String, String)> = EPIC_KNOWN.iter().map(|title| (title.to_string(), country.clone())).collect();
-    let known = stream::iter(queries).map(|(title, country): (String, String)| async move {
-        let answer = epic_query(json!({ "keywords": title, "country": country, "locale": "en-US", "count": 5 })).await?;
-        epic_items(&answer).into_iter().find(|item| normalise(&item.title) == normalise(&title))
-    }).buffered(3).collect::<Vec<_>>().await;
-    found.extend(known.into_iter().flatten());
-    let newest = epic_query(json!({ "country": country, "locale": "en-US", "sortBy": "releaseDate", "sortDir": "DESC", "count": 40 })).await;
-    let reached = newest.is_some();
-    // Released ones only: a game that isn't out yet may still come to Steam.
-    let today = today();
-    if let Some(answer) = newest {
-        let released: Vec<&Value> = answer.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array).into_iter().flatten()
-            .filter(|element| element.get("releaseDate").and_then(Value::as_str).is_some_and(|day| day.get(..10).is_some_and(|day| day <= today.as_str())))
-            .collect();
-        found.extend(epic_items(&json!({"data": {"Catalog": {"searchStore": {"elements": released}}}})));
-    }
-    if found.is_empty() && !reached { return Err("Couldn't reach Epic".into()); }
+    let (free, deals) = futures::join!(epic_free(country), super::cheapshark::epic_store_deals());
+    if free.is_err() && deals.is_err() { return Err("Couldn't reach Epic's free games or CheapShark's Epic deals".into()); }
+    let mut found: Vec<Item> = deals.map(|list| cheapshark_epic_items(&list).into_iter().filter(|(_, on_steam)| !on_steam).map(|(item, _)| item).collect())
+        .unwrap_or_default();
+    found.extend(free.unwrap_or_default().into_iter().filter(|item| !mystery_title(&item.title)));
     let mut seen = std::collections::HashSet::new();
     found.retain(|item| seen.insert(normalise(&item.title)));
     Ok(found)
 }
+
+/// Epic's hidden "mystery game" before it's revealed: not a title Steam can be asked about.
+fn mystery_title(title: &str) -> bool { normalise(title).contains("mystery game") }
 
 // ---- GOG ----------------------------------------------------------------------------------------
 
@@ -478,8 +431,13 @@ pub async fn open(app: AppHandle, url: String, store: String) -> Result<(), Stri
     #[cfg(windows)]
     {
         let id = format!("core-exclusive:{store}");
-        tauri::async_runtime::spawn_blocking(move || crate::launcher::open_site_window(&app, &url, id))
-            .await.map_err(|error| error.to_string())?
+        // Core 3.1.0 (T2): followed as a window, Core forward the moment it closes (site_window.rs).
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            let before = super::site_window::before();
+            crate::launcher::open_site_window(&app, &url, id.clone())?;
+            super::site_window::follow(app, before, id);
+            Ok(())
+        }).await.map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
     { let _ = (app, url); Err("Only on Windows".into()) }
@@ -488,6 +446,7 @@ pub async fn open(app: AppHandle, url: String, store: String) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn titles_compare_without_marks_or_editions() {
@@ -531,5 +490,24 @@ mod tests {
         assert!(!allowed("https://store.epicgames.com.evil.example/"));
         assert!(!allowed("http://www.gog.com/"));
         assert!(!allowed("https://gg.deals/game/x/"));
+    }
+
+    #[test]
+    fn epic_deals_come_from_cheapshark_store_25() {
+        let list = json!([
+            {"storeID": "25", "gameID": "101", "title": "Hob", "salePrice": "4.99", "normalPrice": "19.99", "steamAppID": null, "thumb": "https://cdn.example/h.jpg"},
+            {"storeID": "25", "gameID": "102", "title": "Portal 2", "salePrice": "0.00", "normalPrice": "9.99", "steamAppID": "620"},
+            {"storeID": "1", "gameID": "103", "title": "Steam only", "salePrice": "1.00", "normalPrice": "2.00"},
+            {"storeID": "25", "gameID": "104", "title": "Hob", "salePrice": "3.99", "normalPrice": "19.99"}]);
+        let items = cheapshark_epic_items(&list);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].0.title, "Hob");
+        assert_eq!(items[0].0.price.as_deref(), Some("$4.99"));
+        assert_eq!(items[0].0.cut, 75);
+        assert!(!items[0].1);
+        assert!(items[0].0.link.starts_with("https://store.epicgames.com/en-US/browse?q=Hob"));
+        assert!(allowed(&items[0].0.link));
+        assert!(items[1].0.free && items[1].1);
+        assert!(mystery_title("Mystery Game") && !mystery_title("Hob"));
     }
 }

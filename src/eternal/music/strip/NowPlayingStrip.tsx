@@ -1,3 +1,6 @@
+// Core 3.1.0 (3.0.0 tour A2, board Tour30Strip): no longer a box. One slim line in the hint row at the page's left edge:
+// cover, "title · artist", a thin progress line under the words; it takes almost no room, so pages get their foot back.
+//
 // Core 2.5.0 (2.4.0 tour: "Bottom bar during playback is nice, how can we get that functionality on all screens during
 // playback?" and "What are we doing with the void that the footer left?"; board T24MusicBar): a slim now-playing strip
 // at the bottom left of every page while music or a podcast plays, in the band the old footer left. Cover, title ·
@@ -10,7 +13,8 @@
 // Control Center, options sheets, the visualiser and the Music tab (which has its own bar). While it shows, it sets the
 // room it takes (--core-np-strip-room) and the page frame (look/frame.css, 3.0.0) ends every page above it, so nothing
 // ever sits under it. Aster mode keeps Aster's footer.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { api } from "../../../api";
 import { t } from "../../../i18n";
 import { useMusic } from "../../../music";
 import { useStore } from "../../../store";
@@ -19,7 +23,7 @@ import { useCoreHold } from "../../shell/hold";
 import { useCoreMarks, useReducedMotionSetting } from "../../shell/marks";
 import { usePlayer } from "../player";
 import { usePlayerPulse } from "../playerEngine";
-import { stripLine, stripLit, stripShown, type StripCover } from "./stripRules";
+import { STRIP_ROOM, STRIP_TOP, stripLit, stripShown, stripSubject, type StripCover } from "./stripRules";
 import "./strip.css";
 
 /** Screens drawn over the page that the strip stays out from under (read from the page: they belong to many owners). */
@@ -64,7 +68,7 @@ function useCover(watch: boolean): StripCover {
 export function NowPlayingStrip({ view }: { view: string }) {
   const marks = useCoreMarks();
   const reduced = useReducedMotionSetting();
-  const { current, queue, episode } = usePlayer(true);
+  const { current, episode } = usePlayer(true);
   const playing = current?.state === "playing" || current?.state === "loading";
   // When it was paused (the strip stays 10 minutes after a pause).
   const [pausedAt, setPausedAt] = useState<number | null>(null);
@@ -85,34 +89,46 @@ export function NowPlayingStrip({ view }: { view: string }) {
     return () => window.clearInterval(timer);
   }, [!!current]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setNow(Date.now()); }, [pressedAt, changedAt]);
-  // The room it takes, for the page frame (look/frame.css) and Home's Continue watching (home/continue.css).
+  // The room it takes (3.1.0, A2): almost none. The frame gets 1rem; what sits at the bottom left (Home's shelf, the
+  // Store's focus line, Media's info line, Continue watching) rises to the top of the line. Logged once each time it
+  // shows, with where it sat, so his log says whether it ever covered anything.
   const was = useRef(false);
+  const self = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (was.current === shown) return;
     was.current = shown;
-    document.documentElement.classList.toggle("core-strip-on", shown);
-    if (shown) document.documentElement.style.setProperty("--core-np-strip-room", "6.75rem");
-    else document.documentElement.style.removeProperty("--core-np-strip-room");
-  }, [shown]);
+    const root = document.documentElement;
+    root.classList.toggle("core-strip-on", shown);
+    if (shown) {
+      root.style.setProperty("--core-np-strip-room", STRIP_ROOM);
+      root.style.setProperty("--core-np-strip-top", STRIP_TOP);
+      const box = self.current?.getBoundingClientRect();
+      if (box) api.log("info", `[core:music] strip: a line at x=${Math.round(box.left)}..${Math.round(box.right)}, ${Math.round(window.innerHeight - box.bottom)} px up, ${Math.round(box.height)} px tall (${view})`);
+    } else {
+      root.style.removeProperty("--core-np-strip-room");
+      root.style.removeProperty("--core-np-strip-top");
+    }
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
-    document.documentElement.classList.remove("core-strip-on");
-    document.documentElement.style.removeProperty("--core-np-strip-room");
+    const root = document.documentElement;
+    root.classList.remove("core-strip-on");
+    root.style.removeProperty("--core-np-strip-room");
+    root.style.removeProperty("--core-np-strip-top");
   }, []);
   if (!current) return null;
-  const pct = current.duration > 0 ? Math.min(100, Math.max(0, (current.position / current.duration) * 100)) : 0;
-  const line = stripLine({ notice: current.notice, loading: current.state === "loading", next: queue[0]?.title ?? null, episode },
-    { ready: t("Getting it ready…"), upNext: t("Up next"), podcast: t("Podcast") });
-  return <div className={`core-strip${shown ? " is-shown" : ""}${lit ? " is-lit" : ""}${reduced ? " is-still" : ""}`}
-    aria-hidden={!shown || undefined} role="status" aria-label={t("Now playing")}>
-    <span className="core-strip-line" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
-    <span className="core-strip-art" aria-hidden="true">{current.art ? <img src={current.art} alt="" draggable={false} /> : <b>{current.title.slice(0, 1)}</b>}</span>
-    <span className="core-strip-copy">
-      <span className="core-strip-title">{current.title}{current.artist && <span className="core-strip-artist"> · {current.artist}</span>}</span>
-      {line && <span className="core-strip-sub">{line}</span>}
+  const at = current.duration > 0 ? Math.min(1, Math.max(0, current.position / current.duration)) : 0;
+  const paused = !playing;
+  const subject = stripSubject({ notice: current.notice, loading: current.state === "loading", paused, artist: current.artist, episode },
+    { ready: t("Getting it ready…"), paused: t("Paused"), podcast: t("Podcast") });
+  return <div ref={self} className={`core-strip${shown ? " is-shown" : ""}${lit ? " is-lit" : ""}${paused ? " is-paused" : ""}${reduced ? " is-still" : ""}`}
+    aria-hidden={!shown || undefined} role="status" aria-label={t("Now playing")} style={{ "--core-strip-at": at } as CSSProperties}>
+    <span className="core-strip-art" aria-hidden="true">
+      {current.art ? <img src={current.art} alt="" draggable={false} /> : <b>{current.title.slice(0, 1)}</b>}
+      <span className="core-strip-pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg></span>
     </span>
-    <span className="core-strip-glyph" aria-label={playing ? t("Playing") : t("Paused")}>
-      {playing ? <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" /></svg>
-        : <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>}
+    <span className="core-strip-words">
+      <span className="core-strip-title">{current.title}</span>{subject && <span className="core-strip-artist"> · {subject}</span>}
     </span>
+    <span className="core-strip-line" aria-hidden="true"><i /></span>
   </div>;
 }

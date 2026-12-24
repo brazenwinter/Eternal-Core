@@ -26,7 +26,7 @@ import { coreMarksOn, useCoreMarks } from "./marks";
 import { eternalSettings } from "../settings";
 import { useActivitiesPage } from "../activities/open";
 import { NoticeRow } from "../activities/model";
-import { dropBox, dropLine, type ClockRect } from "./dropRules";
+import { dropBox, dropLine, pillLine, type ClockRect } from "./dropRules";
 import { coreMoment } from "./moon";
 import { fillStyle } from "../look/motion";
 import { CURVE, SEC } from "../look/motion";
@@ -171,6 +171,18 @@ export function NoticeDrop() {
     }, reduced ? 60 : 320);
     return () => window.clearTimeout(timer);
   }, [shown, showing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 3.1.0 (A1): where the pill sat against the notices' box, once each time it comes up.
+  useEffect(() => {
+    if (!pillShown) return;
+    const timer = window.setTimeout(() => {
+      const shape = pill.current?.querySelector(".core-volume-pill")?.getBoundingClientRect();
+      const box = pill.current?.getBoundingClientRect();
+      if (!shape?.width || !box?.width) return;
+      api.log("info", `[core:volume] ${pillLine(shape, box)}`);
+    }, reduced ? 60 : 320);
+    return () => window.clearTimeout(timer);
+  }, [pillShown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!marks) return null;
   const level = volume?.level ?? 0;

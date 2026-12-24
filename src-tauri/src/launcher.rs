@@ -547,6 +547,7 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
             clear_failed_emulator(app, &game.id, failed);
         }
     }
+    crate::eternal::display_probe::launching(&game.id); // Core 3.1.0 (A5): the display as the game starts, read only
     let mut resolved = crate::emulators::game_for_launch(app, game).map_err(|error| {
         crate::log::emulation("ERROR", "launch", &game.id, format_args!("preparation failed: {error}"));
         error
@@ -1196,6 +1197,7 @@ fn close_session(app: &AppHandle, id: &str, tracked_only: bool) -> Result<(), St
     let poll = if dolphin.is_some() { Duration::from_millis(125) } else { Duration::from_millis(250) };
     #[cfg(not(windows))]
     let poll = Duration::from_millis(250);
+    let poll = crate::eternal::quiet_close::poll(poll); // Core 3.1.0 (QR1): every 30 ms while a suspended game closes quietly
     let deadline = Instant::now() + crate::eternal::warp::close_grace(CLOSE_GRACE); // Core: Warp's short grace
     // An app that keeps running in the tray once its window is closed is closed as far as the
     // player can tell; it isn't ended.
@@ -3396,7 +3398,8 @@ fn matches_exe(t: &Target, exe: Option<&str>, name: &str) -> bool {
 
 fn matches_normalized(t: &Target, path: Option<&str>, name: &str) -> bool {
     // Xbox classics may share emumenu.exe. Only the matched install path identifies one game.
-    t.dir.as_deref().zip(path).is_some_and(|(dir, path)| path.starts_with(dir))
+    // Core 3.1.0 (L3): an uninstaller or cleaner in the game's folder (Bloons' Cleaner-BTD6.exe) isn't the game playing.
+    (t.dir.as_deref().zip(path).is_some_and(|(dir, path)| path.starts_with(dir)) && !crate::eternal::steam_uninstall::is_cleaner(name))
         || (name != "emumenu.exe" && t.exes.iter().any(|exe| exe == name))
 }
 

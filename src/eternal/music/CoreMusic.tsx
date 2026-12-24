@@ -16,13 +16,22 @@ import { Layer, useInput } from "../../input";
 import { useServiceLinks } from "../../serviceLinks";
 import { useMeanings } from "../controls/useMeanings";
 import { useStickScrollHandler } from "../controls/useStickScroll";
-import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
+import { OptionsSheet, SHEET_ICONS, type SheetRow, type SheetSection } from "../ui/OptionsSheet";
+import { api } from "../../api";
+import { toast } from "../../store";
+import { core } from "../coreApi";
+import qrcode from "qrcode-generator";
+import { collectionSections, queueSection, songSections, type SongSheetNext } from "./songSheet"; // 3.1.0 (U2)
+import { shareAddress } from "./songRows";
+import { useSongExtras } from "./source";
+import { useSleepTimer } from "./sleepTimer";
+import { videoIdOf } from "./item";
+import "./core-music31.css";
 import { loadMusicCatalog } from "./catalog";
 import { keepOnFocusLine, useRowFocus } from "./focus/useRowFocus";
 import { FullPlayer } from "./FullPlayer";
 import { MusicHome, playFromPhone } from "./Home";
 import type { MusicItem } from "./item";
-import { itemRows } from "./itemSheet";
 import { MusicLibrary, type LibraryFilter } from "./LibraryScreen";
 import { prefetch, refreshLibrary } from "./library";
 import { musicBack, openMusicPlayer, useMusicNav } from "./nav";
@@ -188,7 +197,7 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
 
   // The control map: L1/R1 tabs, L2/R2 the screen's ends, X Options, Y Search, Start the full player (or the Music menu),
   // the right stick scrolls. Search's own Y (the keyboard), the Library's list and the full player bind over these.
-  const [sheet, setSheet] = useState<"item" | "musicMenu" | null>(null);
+  const [sheet, setSheet] = useState<"item" | "musicMenu" | SongSheetNext | null>(null);
   const stick = useStickScrollHandler(viewport);
   useMeanings("screen", {
     tabs: (side) => go(ORDER[(Math.max(0, ORDER.indexOf(tab)) + (side < 0 ? ORDER.length - 1 : 1)) % ORDER.length]),
@@ -199,18 +208,89 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     scroll: stick,
   }, Layer.view + 1, ready && !sheet);
 
-  // X's sheet: the focused item's own rows, then the screen's (Library: order, Jump to letter; Search: Remove; the full
-  // player: Up next's), then the full player and Home's Play from phone. Nothing to offer: a calm line instead.
+  // X's sheet. 3.1.0 (U2, "All options menus across music are mostly empty"; board Tour30Music): a song (the one playing
+  // on the full player or the bar, an Up next song, a song in any list) has its 13 rows in three groups (songSheet.tsx),
+  // a list's song Play next and Add to queue before them; an album, artist or playlist its own; then the screen's rows
+  // (Library: order, Jump to letter; Search: Remove; the full player: Up next's), then the full player and Play from
+  // phone. Rows that can't work are dimmed with why. Nothing at all to offer: a calm line instead.
   const focusedItem = items.get(focused);
-  const sheetRows: SheetRow[] = sheet !== "item" ? [] : [
-    ...episodeSheetRows(focused), // 2.5.0: a video episode's Watch in picture in picture comes first
-    ...(onBar ? [] : itemRows(focusedItem, pins.get(focused)).filter((row) => screen !== "player" || (row.id !== "next" && row.id !== "queue"))),
-    // 3.0.0 (L10): a Continue card's episode too, as on its row.
-    ...(episodeMarkOf(focused) ? [{ id: "played", label: t("Played or not played"), icon: SHEET_ICONS.check, run: () => { toggleEpisodePlayed(focused); } }] : []),
-    ...screenSheetRows(),
+  const onPlayerButton = screen === "player" && !focused.startsWith("fp:q:");
+  const isSong = (item: MusicItem | undefined | null): item is MusicItem => !!item && (item.kind === "song" || item.kind === "episode");
+  const subject: MusicItem | null = onBar || onPlayerButton ? current : isSong(focusedItem) ? focusedItem : null;
+  const playingIt = !!subject && !!current && subject.key === current.key && (onBar || onPlayerButton);
+  const sheetOpen = sheet !== null && sheet !== "musicMenu";
+  const extras = useSongExtras(sheetOpen && subject ? videoIdOf(subject) : null, sheetOpen && !!subject);
+  useSleepTimer((state) => state.step); // the Sleep timer row shows its value as it changes
+  // The song or collection the second sheets (Add to playlist, Credits, Share to phone) are about, kept as they open.
+  const [about, setAbout] = useState<MusicItem | null>(null);
+  const openNext = (next: SongSheetNext) => { setAbout(subject ?? focusedItem ?? null); setSheet(next); };
+  const pageRows = screenSheetRows();
+  const tailRows: SheetRow[] = [
     ...(current && screen !== "player" ? [{ id: "full", label: t("Full player"), icon: SHEET_ICONS.note, chevron: true, run: () => openMusicPlayer() }] : []),
     ...(screen === "home" || screen === "player" ? [{ id: "phone", label: t("Play from phone"), icon: SHEET_ICONS.share, run: playFromPhone }] : []),
   ];
+  const sheetSections: SheetSection[] = sheet !== "item" ? [] : [
+    { rows: episodeSheetRows(focused) }, // 2.5.0: a video episode's Watch in picture in picture comes first
+    ...(subject ? [
+      ...(!onBar && !onPlayerButton && screen !== "player" ? [queueSection(subject)] : []),
+      ...songSections(subject, subject.source === "ytm" ? extras : null, playingIt && current ? { position: current.position } : null, openNext),
+    ] : focusedItem && !onBar ? collectionSections(focusedItem, openNext, pins.get(focused)) : []),
+    // 3.0.0 (L10): a Continue card's episode too, as on its row.
+    { rows: episodeMarkOf(focused) ? [{ id: "played", label: t("Played or not played"), icon: SHEET_ICONS.check, run: () => { toggleEpisodePlayed(focused); } }] : [] },
+    { title: pageRows.length ? (screen === "player" ? t("Up next") : t("This page")) : undefined, rows: pageRows },
+    { rows: tailRows },
+  ].filter((section) => section.rows.length);
+  const sheetRowCount = sheetSections.reduce((sum, section) => sum + section.rows.length, 0);
+  // One line per opening: how many rows the sheet had, so "mostly empty" can be checked in the log.
+  useEffect(() => {
+    if (sheet !== "item") return;
+    api.log("info", `[core:music] options: ${screen.split(":")[0]}${subject ? " song" : focusedItem ? ` ${focusedItem.kind}` : ""} ${sheetRowCount} rows`);
+  }, [sheet]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 3.1.0 (U2): the second sheets. Add to playlist lists your playlists (YouTube Music's own Save to playlist list);
+  // Credits lists the song's credits; Share to phone shows a QR code of the song's (or list's) YouTube Music page.
+  const [playlists, setPlaylists] = useState<{ state: "loading" | "ready" | "error"; lists: { id: string; title: string; has: boolean }[] }>({ state: "loading", lists: [] });
+  const [credits, setCredits] = useState<{ state: "loading" | "ready" | "error"; lines: string[] }>({ state: "loading", lines: [] });
+  const aboutId = about ? videoIdOf(about) : null;
+  useEffect(() => {
+    if (sheet !== "playlists" || !aboutId) return;
+    let live = true;
+    setPlaylists({ state: "loading", lists: [] });
+    void core<{ signedIn: boolean; lists: { id: string; title: string; has: boolean }[] } | null>("ytm_playlists", { id: aboutId })
+      .then((answer) => { if (live) setPlaylists({ state: answer?.signedIn === false ? "error" : "ready", lists: answer?.lists ?? [] }); },
+        () => { if (live) setPlaylists({ state: "error", lists: [] }); });
+    return () => { live = false; };
+  }, [sheet, aboutId]);
+  useEffect(() => {
+    if (sheet !== "credits" || !aboutId) return;
+    let live = true;
+    setCredits({ state: "loading", lines: [] });
+    void core<{ lines: string[] } | null>("ytm_credits", { id: aboutId })
+      .then((answer) => { if (live) setCredits({ state: "ready", lines: answer?.lines ?? [] }); }, () => { if (live) setCredits({ state: "error", lines: [] }); });
+    return () => { live = false; };
+  }, [sheet, aboutId]);
+  const addTo = (list: { id: string; title: string }) => {
+    if (!aboutId) return;
+    void core<boolean>("ytm_add_to_playlist", { id: aboutId, playlistId: list.id }).then(
+      (done) => toast(done ? t("Added to {list}", { list: list.title }) : t("YouTube Music didn't say yes to that. Check {list} in a moment.", { list: list.title }), done ? "info" : "warn"),
+      () => toast(t("That didn't reach YouTube Music. Try again in a moment."), "warn"));
+  };
+  const playlistRows: SheetRow[] = playlists.state === "loading" ? [{ id: "wait", label: t("Reading your playlists…"), disabled: true, run: () => "stay" as const }]
+    : playlists.state === "error" ? [{ id: "none", label: t("Your playlists didn't come through"), sub: t("Signed in to YouTube Music? Try again in a moment."), disabled: true, run: () => "stay" as const }]
+    : playlists.lists.length ? playlists.lists.map((list) => ({ id: `pl:${list.id}`, label: list.title, icon: SHEET_ICONS.list, disabled: list.has,
+      value: list.has ? t("Already in it") : undefined, run: () => { addTo(list); setSheet(null); return "stay" as const; } }))
+    : [{ id: "none", label: t("No playlists yet"), sub: t("Make one in YouTube Music and it shows here."), disabled: true, run: () => "stay" as const }];
+  const creditRows: SheetRow[] = credits.state === "loading" ? [{ id: "wait", label: t("Reading the credits…"), disabled: true, run: () => "stay" as const }]
+    : credits.lines.length ? credits.lines.map((line, index) => ({ id: `c:${index}`, label: line, run: () => "stay" as const }))
+    : [{ id: "none", label: credits.state === "error" ? t("The credits didn't come through") : t("YouTube Music lists no credits for this one"), disabled: true, run: () => "stay" as const }];
+  const shareUrl = about ? shareAddress(about) : null;
+  const shareImage = useMemo(() => {
+    if (!shareUrl) return null;
+    const code = qrcode(0, "M");
+    code.addData(shareUrl);
+    code.make();
+    return code.createDataURL(6, 12);
+  }, [shareUrl]);
   const menuRows: SheetRow[] = [
     { id: "phone", label: t("Play from phone"), sub: t("Cast from YouTube Music on your phone"), icon: SHEET_ICONS.share, run: playFromPhone },
     ...(linked ? [{ id: "refresh", label: t("Refresh library"), sub: t("Reads every list again"), icon: SHEET_ICONS.refresh, run: () => { void refreshLibrary(); } }] : []),
@@ -252,9 +332,15 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
         </div>
       </ScrollRootContext.Provider>
       {!fullPlayer && <PlayerBar active={active} />}
-      <OptionsSheet open={sheet === "item"} context={t("Music")} title={focusedItem?.title}
-        sections={[{ rows: sheetRows.length ? sheetRows : [{ id: "none", label: t("Nothing to change here"), disabled: true, run: () => "stay" as const }] }]}
+      <OptionsSheet open={sheet === "item"} context={sheetRowCount ? t("Options · {n}", { n: String(sheetRowCount) }) : t("Music")} title={subject?.title ?? focusedItem?.title}
+        sections={sheetSections.length ? sheetSections : [{ rows: [{ id: "none", label: t("Nothing to change here"), disabled: true, run: () => "stay" as const }] }]}
         onClose={() => setSheet(null)} />
+      <OptionsSheet open={sheet === "playlists"} context={about?.title} title={t("Add to playlist")} sections={[{ rows: playlistRows }]} onClose={() => setSheet("item")} />
+      <OptionsSheet open={sheet === "credits"} context={about?.title} title={t("Credits")} sections={[{ rows: creditRows }]} onClose={() => setSheet("item")} />
+      <OptionsSheet open={sheet === "share"} onClose={() => setSheet("item")} context={about?.title} title={t("Share to phone")}
+        lead={<div className="cm-share">{shareImage ? <img src={shareImage} alt="" /> : null}
+          <p>{shareUrl ? t("Scan it with your phone's camera to open it in YouTube Music.") : t("This one has no page to share.")}</p></div>}
+        sections={[{ rows: [{ id: "done", label: t("Done"), icon: SHEET_ICONS.check, run: () => { setSheet("item"); return "stay" as const; } }] }]} />
       <OptionsSheet open={sheet === "musicMenu"} context={t("Music")} title={t("Music")} sections={[{ rows: menuRows }]} onClose={() => setSheet(null)} />
     </FocusContext.Provider>
     {account && active && <MusicAccount provider="youtubeMusic" startPairing completion="stay"

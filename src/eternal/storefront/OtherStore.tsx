@@ -4,10 +4,11 @@
 // - Xbox: Featured (Aster's Microsoft Store lists; the carousel mixes Game Pass arrivals and deals), Game Pass (Recently
 //   added, Leaving soon, Coming soon, Most popular), Deals. A opens the game's page here (Buy there goes to xbox.com in
 //   Core's window). Owned only when the Store says bought or the library has it; history alone reads Played.
-// - Epic: Free this week (the carousel is the free games with their dates; then Not on Steam and New), Not on Steam, New,
-//   Deals. GOG: Best sellers (GOG's deals in the carousel), Deals, Not on Steam. A opens the game on its own store
+// - Epic: Free this week (the carousel is the free games with their dates; then Not on Steam), Not on Steam, Deals
+//   (Core 3.1.0: CheapShark's Epic deals; New is gone, it needed Epic's store search, which refuses Core). GOG: Best sellers (GOG's deals in the carousel), Deals, Not on Steam. A opens the game on its own store
 //   (Core's Edge window); a free game that isn't free yet sets a reminder.
-// Each store keeps its last good list (store_lists.rs); a page that has nothing says so calmly.
+// Each store keeps its last good list (store_lists.rs); a page that has nothing says so calmly, and from 3.1.0 a section
+// whose lists came back empty leaves the pills (storeRules.ts `shownSections`).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { useHints, type Hint } from "../../components/Hints";
@@ -23,7 +24,7 @@ import { core } from "../coreApi";
 import { shownName, buyOnXbox } from "./data";
 import { freeLine, hasReminder, isMystery, openItem, toggleFreeReminder, type Item } from "./Exclusives";
 import { DealCarousel, StorePills, useDealTurn, type Slide } from "./StoreChrome";
-import { SECTIONS, interleave, showingLine, stepSlide, xboxMark, type SectionId, type StoreId } from "./storeRules";
+import { SECTIONS, interleave, shownSections, showingLine, stepSlide, xboxMark, type SectionId, type StoreId } from "./storeRules";
 
 type Tile = {
   id: string; title: string; art: string[]; price?: string | null; cut?: number; free?: boolean;
@@ -36,6 +37,12 @@ type Row =
 
 const moves = new Set<Action>(["up", "down", "left", "right"]);
 const country = () => (locale().split("-")[1] ?? navigator.language.split("-")[1] ?? "US").toUpperCase();
+
+/** Core 3.1.0 (A7): which lists each section shows, for hiding a section with nothing (Xbox's come from elsewhere). */
+const SECTION_LISTS: Partial<Record<StoreId, Record<string, string[]>>> = {
+  epic: { free: ["free", "notOnSteam", "deals"], notOnSteam: ["notOnSteam"], deals: ["deals"] },
+  gog: { best: ["best", "deals"], deals: ["deals"], notOnSteam: ["notOnSteam"] },
+};
 
 // ---- Lists, read once each (Rust keeps them 6 hours and their last good copy) ---------------------------------------
 
@@ -161,8 +168,7 @@ export function OtherStore({ store, active, initialSection, onSection }: {
   const gamePass = useStore((s) => !!s.settings?.gamePass);
   const epicFree = useList("epic", store === "epic" && section === "free" ? "free" : null, active);
   const epicNot = useList("epic", store === "epic" && (section === "free" || section === "notOnSteam") ? "notOnSteam" : null, active);
-  const epicNew = useList("epic", store === "epic" && (section === "free" || section === "new") ? "new" : null, active);
-  const epicDeals = useList("epic", store === "epic" && section === "deals" ? "deals" : null, active);
+  const epicDeals = useList("epic", store === "epic" && (section === "free" || section === "deals") ? "deals" : null, active);
   const gogBest = useList("gog", store === "gog" && section === "best" ? "best" : null, active);
   const gogDeals = useList("gog", store === "gog" && (section === "best" || section === "deals") ? "deals" : null, active);
   const gogNot = useList("gog", store === "gog" && section === "notOnSteam" ? "notOnSteam" : null, active);
@@ -200,11 +206,11 @@ export function OtherStore({ store, active, initialSection, onSection }: {
       if (section === "free") {
         const free = items(epicFree);
         if (free.length) out.push({ id: "deal", kind: "deal", tiles: free, slides: free.map((entry) => slideOf(entry, t("Free this week"))) });
-        const not = items(epicNot), fresh = items(epicNew);
+        const not = items(epicNot), deals = items(epicDeals);
         if (not.length) out.push({ id: "epic-not", kind: "shelf", title: t("Not on Steam"), tiles: not.slice(0, 12), more: "notOnSteam" });
-        if (fresh.length) out.push({ id: "epic-new", kind: "shelf", title: t("New"), tiles: fresh.slice(0, 12), more: "new" });
+        if (deals.length) out.push({ id: "epic-deals", kind: "shelf", title: t("Deals"), tiles: deals.slice(0, 12), more: "deals" });
       } else {
-        const answer = section === "notOnSteam" ? epicNot : section === "new" ? epicNew : epicDeals;
+        const answer = section === "notOnSteam" ? epicNot : epicDeals;
         const tiles = items(answer);
         if (tiles.length) out.push({ id: `epic-${section}`, kind: "grid", tiles });
       }
@@ -220,13 +226,13 @@ export function OtherStore({ store, active, initialSection, onSection }: {
       }
     }
     return out;
-  }, [store, section, library, catalog, xboxStore, xboxOwned, xboxDeals, passSoon, epicFree, epicNot, epicNew, epicDeals, gogBest, gogDeals, gogNot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [store, section, library, catalog, xboxStore, xboxOwned, xboxDeals, passSoon, epicFree, epicNot, epicDeals, gogBest, gogDeals, gogNot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loading = useMemo(() => {
     if (store === "xbox") return section === "featured" ? !xboxStore && xboxOn : section === "deals" ? xboxDeals === null : false;
-    if (store === "epic") return section === "free" ? !epicFree : section === "notOnSteam" ? !epicNot : section === "new" ? !epicNew : !epicDeals;
+    if (store === "epic") return section === "free" ? !epicFree : section === "notOnSteam" ? !epicNot : !epicDeals;
     return section === "best" ? !gogBest : section === "deals" ? !gogDeals : !gogNot;
-  }, [store, section, xboxStore, xboxOn, xboxDeals, epicFree, epicNot, epicNew, epicDeals, gogBest, gogDeals, gogNot]);
+  }, [store, section, xboxStore, xboxOn, xboxDeals, epicFree, epicNot, epicDeals, gogBest, gogDeals, gogNot]);
 
   // Focus: a row, and a place in each row (kept per section, so coming back finds it).
   const [rowOf, setRowOf] = useState<Record<string, number>>({});
@@ -256,11 +262,30 @@ export function OtherStore({ store, active, initialSection, onSection }: {
     api.log("info", showingLine(store, section, count));
   }, [active, store, section, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Core 3.1.0 (A7): every list of the store is read once it's shown (Rust keeps each 6 hours), and a section whose
+  // lists came back empty leaves the pills instead of being a tab with nothing behind it.
+  const [empty, setEmpty] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const map = SECTION_LISTS[store];
+    if (!active || !map) return;
+    let live = true;
+    const ids = [...new Set(Object.values(map).flat())];
+    void Promise.all(ids.map((id) => readList(store, id).then((answer) => [id, answer.items.length === 0] as const))).then((found) => {
+      if (!live) return;
+      const none = new Set(found.filter(([, nothing]) => nothing).map(([id]) => id));
+      const hidden = new Set(Object.entries(map).filter(([, lists]) => lists.every((id) => none.has(id))).map(([id]) => id));
+      setEmpty(hidden);
+      if (hidden.size) api.log("info", `[core] store: ${store} hides ${[...hidden].join(", ")} (nothing to show)`);
+    });
+    return () => { live = false; };
+  }, [store, active]);
+  const pills = shownSections(sections, empty, section);
+
   const toSection = (id: SectionId) => { setSection(id); onSection?.(id); };
   const turnSection = (side: number) => {
-    const at = sections.findIndex((entry) => entry.id === section) + side;
-    if (at < 0 || at >= sections.length) return "edge" as const;
-    toSection(sections[at].id);
+    const at = pills.findIndex((entry) => entry.id === section) + side;
+    if (at < 0 || at >= pills.length) return "edge" as const;
+    toSection(pills[at].id);
   };
   const setRow = (n: number) => setRowOf((s) => ({ ...s, [section]: n }));
   const setCol = (n: number) => row && setCols((s) => ({ ...s, [row.id]: n }));
@@ -308,11 +333,11 @@ export function OtherStore({ store, active, initialSection, onSection }: {
     : store === "xbox" && section === "gamepass" && !gamePass ? t("Game Pass is off in Settings. Turn it on if you have it, and its games show here.")
     : loading ? t("Reading the store…")
     : t("Nothing here right now. Core looks again next time.");
-  const failedNote = [epicFree, epicNot, epicNew, epicDeals, gogBest, gogDeals, gogNot].some((answer) => answer?.kept)
+  const failedNote = [epicFree, epicNot, epicDeals, gogBest, gogDeals, gogNot].some((answer) => answer?.kept)
     ? t("Couldn't reach the store just now; this is the last list Core read.") : null;
 
   return <main className="core-store core-shop-other" aria-label={t("Store")}>
-    <StorePills items={sections} value={section} onSelect={toSection} />
+    <StorePills items={pills} value={section} onSelect={toSection} />
     <div className="core-store-body" ref={body}>
       {failedNote && <p className="core-store-calm core-shop-kept">{failedNote}</p>}
       {!rows.length && <p className="core-store-calm" role="status">{calm}</p>}

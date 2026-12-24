@@ -1,0 +1,4 @@
+/* Core 3.1.0: his small controller icons (pads/icons/, README: one box 44 x 34). The box is sized by its height; the width
+   follows the drawing's 44:34. 28 px tall in a battery chip, 37 px in a notice, never under 20 px at 1080p. */
+.core-pad-icon { display: inline-block; flex: none; height: 1.75rem; aspect-ratio: 44 / 34; min-height: max(20px, 1.25rem); line-height: 0; color: inherit; }
+.core-pad-icon > svg { display: block; width: 100%; height: 100%; overflow: visible; }

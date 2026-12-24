@@ -173,9 +173,24 @@ pub async fn link_epic_library(app: AppHandle, state: State<'_, AppState>) -> Re
     let current = status(&state, "epic");
     if current.connected { return Ok(current); }
     let (id, private) = config("epic").ok_or("Account linking unavailable")?;
-    let input = crate::epic_signin::configured_authorization(&app, id).await?;
-    let _guard = MUTATIONS.lock().await;
-    store_authorized(&state, "epic".into(), input, id, private).await
+    let _ = crate::eternal::epic_steps::take();
+    let mut input = crate::epic_signin::configured_authorization(&app, id).await?;
+    // Core 3.1.0 (A7): when Epic wants a step of his first (its updated privacy policy, say), its own page opens in
+    // the Epic window for him to do there, then the sign-in carries on. Core never accepts anything for him.
+    let mut steps = 0;
+    loop {
+        let result = {
+            let _guard = MUTATIONS.lock().await;
+            store_authorized(&state, "epic".into(), input, id, private).await
+        };
+        match (result, crate::eternal::epic_steps::take()) {
+            (Err(_), Some(step)) if steps < crate::eternal::epic_steps::MAX_STEPS => {
+                steps += 1;
+                input = crate::epic_signin::step_authorization(&app, id, step).await?;
+            }
+            (result, _) => return result,
+        }
+    }
 }
 
 #[tauri::command]
@@ -393,9 +408,8 @@ pub async fn external_store_finish(state: State<'_, AppState>, provider: String,
 async fn store_authorized(state: &AppState, provider: String, input: String, id: &str, private: &str) -> Result<Status, String> {
     let http = client()?;
     let token = if provider == "epic" {
-        json(http.post(EPIC_TOKEN).basic_auth(id, Some(private)).form(&[
-            ("grant_type", "authorization_code"), ("code", &input), ("token_type", "eg1")
-        ])).await?
+        // Core 3.1.0 (A7): the exchange logs its HTTP status, keeps a step Epic asks for, and says what went wrong.
+        crate::eternal::epic_steps::exchange(http, EPIC_TOKEN, id, private, &input).await?
     } else {
         json(http.get(GOG_TOKEN).query(&[
             ("client_id", id), ("client_secret", private), ("grant_type", "authorization_code"),
@@ -404,7 +418,9 @@ async fn store_authorized(state: &AppState, provider: String, input: String, id:
     };
     let access = token.get("access_token").and_then(Value::as_str).ok_or("Store status unavailable")?;
     let refresh = token.get("refresh_token").and_then(Value::as_str).filter(|value| !value.is_empty()).ok_or("Store status unavailable")?;
-    let games = if provider == "epic" { epic_library(http, access).await?.0 } else { gog_library(http, access).await? };
+    let games = if provider == "epic" {
+        crate::eternal::epic_steps::library_read(epic_library(http, access).await.map(|(games, _)| games))?
+    } else { gog_library(http, access).await? };
     let sealed = secret::seal(refresh).ok_or("Store status unavailable")?;
     {
         let mut cache = state.cache.lock().unwrap();

@@ -13,7 +13,8 @@ import "./section-navigation.css";
 import { orbitStep } from "../eternal/shell/orbit";
 import { orbitZone } from "../eternal/tabs"; // Core: Orbit's three zones (1.4.0)
 import { coreMarksOn, useCoreMarks } from "../eternal/shell/marks";
-import { GLIDE_MS, glidePill, glideScroll } from "../eternal/shell/orbitGlide"; // Core 2.2.0: Library's 300 ms glide
+import { glidePill, glideScroll, pillOff } from "../eternal/shell/orbitGlide"; // Core 2.2.0: Library's glide (320 ms since 3.1.0)
+import { SPRING_POP, staggerMs } from "../eternal/look/motion"; // Core 3.1.0 (M3): tabs arrive 30 ms apart on a spring
 
 type Sections = ReturnType<typeof tabsFor>;
 type AccordionProps = {
@@ -155,22 +156,21 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
   }, [focused, present, interactive, labels]);
 
   // Core 2.2.0: the pill glides to the focused tab (first placed without a glide), and keeps to it as the row resizes.
+  // 3.1.0 (M1, M2): the first placement is the helper's to decide, and it only happens once the tab has a size: the first
+  // run here comes before Orbit's dialog is open (every size 0), so the observer places it as the dialog shows. Any resize
+  // that moves the tab re-places the pill at once; one that changes nothing (each observer's first report) leaves a
+  // running glide alone. No ignore window.
   useLayoutEffect(() => {
     const row = track.current;
     const glide = pill.current;
     const button = row?.querySelector<HTMLElement>(".tab.is-focused");
     if (!coreMarks || !present || !row || !glide || !button) return;
-    const first = !glide.dataset.placed;
-    glide.dataset.placed = "";
-    let stop = glidePill(glide, button, !!reduced, first);
-    const started = performance.now();
-    const resize = new ResizeObserver(() => {
-      if (performance.now() - started < GLIDE_MS + 150) return; // the glide itself follows the folding names
-      stop();
-      stop = glidePill(glide, button, true, true);
-    });
+    const place = () => { if (pillOff(glide, button)) glidePill(glide, button, !!reduced); };
+    place();
+    const resize = new ResizeObserver(place);
+    resize.observe(row);
     for (const tab of row.children) resize.observe(tab);
-    return () => { stop(); resize.disconnect(); };
+    return () => resize.disconnect();
   }, [focused, present, labels, coreMarks, reduced]);
 
   const movingToSlot = !!chosen && chosen === focused && !reduced;
@@ -178,11 +178,14 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
   return <div className="section-navigation-frame">
     <nav ref={track} aria-label={t("Navigation menu")} inert={!present || !interactive}
       aria-hidden={!interactive || undefined} className="section-navigation" data-core-glide={coreMarks || undefined}>
-    {coreMarks && <span ref={pill} className="core-orbit-glide" data-ready={pillReady || undefined} aria-hidden="true" />}
+    {coreMarks && <span ref={pill} className="core-orbit-glide" data-core-glide-pill="" data-ready={pillReady || undefined} aria-hidden="true" />}
+    {coreMarks && <span className="core-glide-line" data-core-glide-line="" data-ready={pillReady || undefined} aria-hidden="true" />}
     {tabs.map((tab, index) => {
       const label = tabName(tab);
       const pinned = interactive && index === 0;
-      const hidden = { opacity: 0, x: reduced || pinned ? 0 : -(index * spacing + rem * 2.1) };
+      // Core 3.1.0 (M3): in Core each tab also grows from .9 and lands on a spring (Aster mode keeps Aster's own arrival).
+      const arrive = coreMarks && !reduced && !pinned;
+      const hidden = { opacity: 0, x: reduced || pinned ? 0 : -(index * spacing + rem * 2.1), ...(arrive ? { scale: .9 } : {}) };
       const moveIntoSlot = movingToSlot && chosen === tab.id;
       const exit = moveIntoSlot
         ? { opacity: [1, 1, 0], x: -selectedOffset.current, transition: { duration: .27, ease, times: [0, .8, 1] } }
@@ -192,7 +195,7 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
         data-section-id={tab.id} data-orbit-zone-start={zoneStart || undefined} data-show-name={present && focused === tab.id || undefined}
         data-selection-ready={entered.current.has(tab.id) || undefined} aria-label={label}
         aria-current={tab.id === current ? "page" : undefined} tabIndex={focused === tab.id ? 0 : -1}
-        initial={hidden} animate={{ opacity: 1, x: 0 }}
+        initial={hidden} animate={{ opacity: 1, x: 0, ...(arrive ? { scale: 1 } : {}) }}
         onAnimationComplete={() => {
           if (!present || entered.current.has(tab.id)) return;
           entered.current.add(tab.id);
@@ -200,8 +203,11 @@ function SectionAccordion({ tabs, current, focused, onFocus, onSelect }: Accordi
         }}
         exit={exit}
         transition={{ duration: reduced ? .16 : .32,
-          // Core 3.0.0 (M3): one after another adds up to .12 s at most (Aster mode keeps Aster's own .35 s stagger).
-          delay: reduced ? 0 : coreMarks ? Math.min(.12, index * .012) : Math.min(.35, index * .038), ease }}
+          // Core 3.1.0 (M3, 3.0.0 tour: "all of the life was taken out of orbits animations"): 3.0.0's 12 ms apart landed
+          // them almost at once; now 30 ms apart, .24 s at most, the scale on the focus pop spring (Aster mode keeps
+          // Aster's own .35 s stagger).
+          delay: reduced ? 0 : coreMarks ? staggerMs(index) / 1000 : Math.min(.35, index * .038), ease,
+          ...(arrive ? { scale: { ...SPRING_POP, delay: staggerMs(index) / 1000 } } : {}) }}
         onFocus={() => onFocus?.(tab.id)}
         onPointerMove={(event) => { if (present && event.pointerType === "mouse" && (event.movementX || event.movementY) && focused !== tab.id) onFocus?.(tab.id); }}
         onClick={() => onSelect?.(tab.id)}>

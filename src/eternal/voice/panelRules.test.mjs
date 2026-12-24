@@ -16,7 +16,10 @@ test("preparing never says go ahead", () => {
     assert.doesNotMatch(line.text, /go ahead/i);
   }
   assert.equal(listeningHead("preparing", "y"), "Hold Y");
-  assert.equal(listeningHead("preparing", "view"), "Hold View");
+  assert.equal(listeningHead("preparing", "view"), "Hold Select");
+  // Core 3.1.0 (X2): the pad's own word for Select.
+  assert.equal(listeningHead("preparing", "view", "touchpad"), "Hold touchpad");
+  assert.equal(listeningHead("preparing", "view", "−"), "Hold −");
   // Only once the mic is truly open.
   assert.deepEqual(listeningLine("listening", ""), { text: "Go ahead, sir.", waiting: true });
   assert.deepEqual(listeningLine("listening", "Open Persona three"), { text: "Open Persona three", waiting: false });

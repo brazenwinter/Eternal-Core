@@ -87,6 +87,28 @@ pub fn page_failed(app: &tauri::AppHandle, kind: i32) -> bool {
     }
 }
 
+/// Core 3.0.1: how long the watcher keeps seeing Core's main thread unresponsive, after its first 5 s, before Core gives up
+/// and restarts (about 30 s in all). 3.0.0 only logged a stuck main thread, so a freeze stayed frozen (his tour, 23 Dec:
+/// Home + Start over a video). Nothing Core does on the main thread takes this long.
+pub const STUCK_RESTART_MS: u64 = 25_000;
+
+/// Whether the main thread, seen stuck by the watcher for this long, is frozen for good and Core should restart.
+pub fn stuck_for_good(silent_ms: u64) -> bool { silent_ms >= STUCK_RESTART_MS }
+
+/// Core 3.0.1 (crash_watch.rs's watcher thread): the main thread is frozen. It can't run a normal exit, so the process
+/// ends here with `PAGE_LOST_EXIT` and the sign-in launcher starts Core again (or the desktop comes back).
+pub fn main_thread_frozen(silent_ms: u64) {
+    let who = if crate::shell_mode::launched_as_shell() {
+        "the sign-in launcher starts Core again"
+    } else if crate::shell_mode::is_shell() {
+        "the desktop comes back"
+    } else {
+        "Core closes; open it again"
+    };
+    crate::log::warn(&format!("[core:shell] main thread frozen for {} s: exiting with {PAGE_LOST_EXIT}, {who}", silent_ms / 1000));
+    std::process::exit(PAGE_LOST_EXIT);
+}
+
 /// Exits with `PAGE_LOST_EXIT`, saying in the log who will bring the screen back.
 fn restart(app: &tauri::AppHandle, why: &str) {
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -136,6 +158,13 @@ pub fn take_over_empty_session(gaming: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_stuck_main_thread_restarts() {
+        assert!(!stuck_for_good(5_000));
+        assert!(!stuck_for_good(24_999));
+        assert!(stuck_for_good(25_000));
+    }
+
     use super::*;
 
     #[test]

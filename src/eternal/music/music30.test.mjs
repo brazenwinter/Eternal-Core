@@ -38,7 +38,7 @@ test("Continue listening's cards carry the episode row's options", () => {
   assert.match(pods, /if \(key\.startsWith\("continue:"\)\) return key\.slice\(9\) \|\| null;/);
   assert.match(pods, /const id = episodeMarkOf\(key\);/);
   const music = read("./CoreMusic.tsx");
-  assert.match(music, /\.\.\.\(episodeMarkOf\(focused\) \? \[\{ id: "played"/);
+  assert.match(music, /episodeMarkOf\(focused\) \? \[\{ id: "played"/); // 3.1.0: in its own section of the sheet
   assert.match(music, /episodeMarkOf\(focused\) \? "Play" : "Select"/);
 });
 

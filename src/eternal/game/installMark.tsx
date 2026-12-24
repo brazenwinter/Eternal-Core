@@ -9,6 +9,7 @@ import type { Game, InstallProgress } from "../../types";
 import { DOWNLOAD } from "../../components/Glyph";
 import { size as sizeText } from "../../util";
 import { DownloadMark } from "./DownloadRing";
+import { aboutSize, useSizeBefore } from "./sizeBefore";
 import { allDown, steamPhase, steamPhaseMark } from "../devices/steamPhase";
 import "./install.css";
 
@@ -31,11 +32,18 @@ function markOf(install: InstallProgress): { percent: number | null; label?: str
   return steamPhase(install.id)?.phase === "queued" ? { percent: 0, label } : { percent: null, label: label ?? t("Starting") };
 }
 
+/** 3.1.0 (3.0.0 tour E1): on box art (Emulation's tiles, whose boxes print text at the bottom left) the mark is a small chip
+ *  on the art's edge, flush with its corner, instead of a glass block 10 px in over the box's own text. */
+export const markOnEdge = (game: Pick<Game, "emulationPlatform">) => !!game.emulationPlatform;
+
 export function CoreInstallMark({ game, install, focused }: { game: Game; install: InstallProgress | undefined; focused: boolean }) {
-  if (install) return <DownloadMark className="core-install-mark" {...markOf(install)} />;
-  const size = game.sizeBytes ? sizeText(game.sizeBytes) : "";
+  const edge = markOnEdge(game) ? " is-edge" : "";
+  // 3.1.0 (L1): a Steam game that isn't installed asks Steam's app info for its size once it's focused ("about 2.5 GB").
+  const before = useSizeBefore(install ? null : game, focused);
+  if (install) return <DownloadMark className={`core-install-mark${edge}`} ringSize={edge ? .9375 : undefined} {...markOf(install)} />;
+  const size = game.sizeBytes ? sizeText(game.sizeBytes) : before ? aboutSize(before) : "";
   return (
-    <span className={`core-install-mark${focused && size ? " has-size" : ""}`} aria-label={size ? t("Not installed · {size}", { size }) : t("Not installed")}>
+    <span className={`core-install-mark${edge}${focused && size ? " has-size" : ""}`} aria-label={size ? t("Not installed · {size}", { size }) : t("Not installed")}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{DOWNLOAD}</svg>
       {focused && size && <span className="core-install-size">{size}</span>}
     </span>

@@ -441,7 +441,13 @@ fn rescan(app: &AppHandle, local_only: bool) {
         }
     });
     let mut scan = library::scan_all(&settings, &custom);
+    let epic_launcher = scan.games.iter().filter(|game| game.source == "epic").count();
     store_game_operations::scan_installed(app, &mut scan.games, &settings.sources);
+    if settings.sources.epic { // Core 3.1.0 (A7): what the Epic scan found, logged when it changes
+        let core = scan.games.iter().filter(|game| game.source == "epic").count().saturating_sub(epic_launcher);
+        let owned = external_stores::epic_signed_in(&state).then(|| state.cache.lock().unwrap().owned_external.get("epic").map_or(0, Vec::len));
+        eternal::epic_steps::log_library(epic_launcher, core, owned);
+    }
     let (list, found) = discovery.join().unwrap_or_default();
     let entries = {
         let mut user = state.user.lock().unwrap();

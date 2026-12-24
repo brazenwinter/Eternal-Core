@@ -15,6 +15,7 @@
 // controller in place of the tester (check/), the names printed on his controllers, "Which controller is this?" asked once
 // when Core can't tell (an 8BitDo that came in as a plain Xbox pad), the Wii Remote listed with its battery, Nunchuk and buzz,
 // the DualSense's back buttons, and a line or two on what each controller can and can't do (padNotes.ts).
+// Core 3.1.0 (board M31Guitar): the guitar's own page (guitar/GuitarPage.tsx) in place of this one's remap controls.
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHints, type Hint } from "../../components/Hints";
@@ -32,10 +33,12 @@ import { remember } from "./pickerModel";
 import { MORE, stripOf, stripScroll } from "./strip";
 import { activeControls, isCoreOwned, nameOf, padFor } from "./controls";
 import { ControllerDrawing } from "./Drawing";
+import { PadIcon } from "../pads/PadIcon"; // Core 3.1.0: his small controller icons on the pad strip
 import { useLivePads } from "./live";
 import { closeControlPage, useControlPage } from "./open";
 import { RemapList, type ListItem } from "./RemapList";
 import { CheckPage } from "./check/CheckPage";
+import { GuitarPage } from "./guitar/GuitarPage"; // Core 3.1.0: his CRKD Gibson guitar
 import { AskPadSheet, useAskPad } from "./identify/AskPad";
 import { COPYABLE, backButtons } from "./backButtons";
 import { padNotes } from "./padNotes";
@@ -93,6 +96,8 @@ export function ControlPage({ active }: { active: boolean }) {
   const pad = pads.find((item) => item.key === padKey) ?? pads.find((item) => item.player === 1) ?? pads[0];
   const kind: Kind = pad?.kind ?? "xbox";
   const def = padFor(kind);
+  // Core 3.1.0 (board M31Guitar): his guitar has a page of its own (guitar/GuitarPage.tsx); this page's controls step aside for it.
+  const guitar = kind === "guitar" && !!pad;
   const game = options.game ?? (state?.game ? { id: state.game, name: state.gameName ?? "" } : null);
   const games = useEternal("controlGames");
   const menusToo = useEternal("controlMenus");
@@ -476,7 +481,7 @@ export function ControlPage({ active }: { active: boolean }) {
       }
     }
     return "silent";
-  }, PRIORITY, active && !list && !picker && !tester && !sheet && !ask.shown && !m3);
+  }, PRIORITY, active && !list && !picker && !tester && !sheet && !ask.shown && !m3 && !guitar);
   // Core 3.0.0 (M3Sets): L2 and R2 move between the button sets, as the board's "Set L2 … R2" row says.
   useMeanings("screen", {
     subTabs: (side) => {
@@ -486,9 +491,9 @@ export function ControlPage({ active }: { active: boolean }) {
       if (next < 0 || next >= count) return "edge";
       setSetAt(next);
     },
-  }, PRIORITY + 1, active && !list && !picker && !tester && !sheet && !ask.shown && !m3);
+  }, PRIORITY + 1, active && !list && !picker && !tester && !sheet && !ask.shown && !m3 && !guitar);
   const hints: Hint[] = [["a", zone === "panel" ? "Change" : zone === "strip" && onMore ? (expanded ? "Fewer" : "More") : "Select"], ["x", "Options"], ["menu", "Menu"], ["b", "Back"]];
-  useHints(hints, PRIORITY, active && !list && !picker && !tester && !sheet && !ask.shown && !m3);
+  useHints(hints, PRIORITY, active && !list && !picker && !tester && !sheet && !ask.shown && !m3 && !guitar);
 
   // The strip is one line: it scrolls so the focused chip shows whole (2.5.0; it wrapped onto a second line under the band).
   useEffect(() => {
@@ -517,7 +522,8 @@ export function ControlPage({ active }: { active: boolean }) {
     <OptionsSheet open={sheet && active} title={t("Options")} context={profile?.name} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />
     {!overGame && <CoreStarfield />}
     <AskPadSheet ask={ask} active={active && !tester} />
-    {tester ? <CheckPage padKey={pad?.key} onLeave={() => setTester(false)} /> : <>
+    {guitar && pad && !tester ? <GuitarPage active={active} pad={pad} pads={pads} onPickPad={(key) => { setPadKey(key); setFocus(0); }} overGame={overGame} />
+      : tester ? <CheckPage padKey={pad?.key} onLeave={() => setTester(false)} /> : <>
       <div className="core-ctl-top">
         <h1>{t("Core Control")}</h1>
         {pads.length > 1 && <PadStrip pads={pads} shown={pad?.key} focused={zone === "pads"} onPick={(key) => { setPadKey(key); setFocus(0); }} />}
@@ -639,7 +645,7 @@ function PadStrip({ pads, shown, focused, onPick }: { pads: ReturnType<typeof us
       return <button key={entry.key} type="button" role="tab" aria-selected={on} tabIndex={-1} onClick={() => onPick(entry.key)}
         className={`core-ctl-padchip${on ? " is-on" : ""}${on && focused ? " is-focused" : ""}`}>
         {entry.player ? <span className="core-ctl-padchip-p">P{entry.player}</span> : null}
-        <span className="core-ctl-padchip-art"><ControllerDrawing pad={entryDef} width={52} height={34} variant={remote ? "lego" : null} /></span>
+        <span className="core-ctl-padchip-art"><PadIcon kind={entry.kind} nunchuk={remote?.nunchuk} /></span>
         <span className="core-ctl-padchip-name">{remote ? t("LEGO Wii Remote") : padTitle(entryDef, entry)}{remote?.nunchuk ? <span className="core-ctl-badge-nunchuk">{t("Nunchuk")}</span> : null}</span>
         {battery.text && <span className="core-ctl-padchip-batt">{battery.percent != null && <i><b style={{ width: `${Math.max(4, battery.percent)}%` }} /></i>}{battery.text}</span>}
       </button>;

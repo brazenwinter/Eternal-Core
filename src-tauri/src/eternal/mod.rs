@@ -13,6 +13,12 @@ pub(crate) mod store;
 pub mod steam_controller;
 pub mod itad;
 pub mod romm;
+pub mod romm_files; // Core 3.1.0 (emulation item 3): games of several files, resumable checked downloads, disc lists, updates and DLC
+pub mod romm_bios; // Core 3.1.0 (item 4): BIOS files from his own RomM's firmware
+pub mod rom_check; // Core 3.1.0 (item 4): why a file won't start (encrypted 3DS, Xbox not XISO, a zip the emulator can't open)
+pub mod readiness; // Core 3.1.0 (item 4): each console ready, or the one thing it's missing
+pub mod disc_change; // Core 3.1.0 (item 10): Change disc while playing
+pub mod start_times; // Core 3.1.0 (item 14): each emulator's start time, for the tour report
 pub mod livetv;
 pub mod direct_download;
 pub mod store_window;
@@ -144,6 +150,21 @@ pub mod emu_launch; // Core 3.0.0: the small emulation fixes (real Wii Remote an
 pub mod pad_pictures; // Core 3.0.0: his own controller pictures, from the one packed file he picks (never in the download)
 pub mod pad_check; // Core 3.0.0: Check a controller's saved results (into the tour report) and its rumble
 pub mod wiimote_ext; // Core 3.0.0: the Nunchuk in Core's menus, "is a Nunchuk in" for the emulation side, the remote's buzz
+pub mod display_probe; // Core 3.1.0 (A5): [core:display] lines at launch, hand-over and 5 s later (read only)
+pub mod quiet_close; // Core 3.1.0 (QR1, H2): a suspended game's windows stay under Core while it closes; [core:over] probe
+pub mod steam_desktop; // Core 3.1.0 (A6): Steam's Desktop layout kept quiet while Gaming Mode is on
+pub mod steam_size; // Core 3.1.0 (L1): a Steam game's size before it downloads (appinfo.vdf, then Steam's public info)
+pub mod steam_uninstall; // Core 3.1.0 (L2): Steam uninstalls in the background after Core's own confirm; its dialog only as fallback
+pub mod site_window; // Core 3.1.0 (T2): a shop's Edge window followed as a window; Core forward the moment it closes
+pub mod epic_steps; // Core 3.1.0 (A7): Epic sign-in steps (its own page for a step he must do), [core:epic] lines
+pub mod lyrics; // Core 3.1.0 (U3): line-timed lyrics from LRCLIB, kept on disk
+pub mod saves; // Core 3.1.0 (emulation item 1): saves that follow you, through RomM 5.5's save library
+pub mod romm_pair; // Core 3.1.0 (item 15): pair with RomM by code; the token stays in Credential Manager
+pub mod emu_keep; // Core 3.1.0 (item 11): the last emulator version kept, one press back, updates that wait for shared saves
+pub mod ps2_card; // Core 3.1.0 (item 18): PCSX2's folder memory card, copied from his card (the card file kept untouched)
+pub mod picture; // Core 3.1.0: emulation items 7, 19, 21 (pictures for the TV, run-ahead, black frames)
+pub mod ps4; // Core 3.1.0: PS4 through shadPS4 ("Add PS4 to 3.1.0")
+pub mod guitar; // Core 3.1.0: his CRKD Gibson guitar (Guitar Hero II in PCSX2, what Windows calls it, dial on 9)
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -325,7 +346,9 @@ async fn secret_set(name: String, value: String) -> Result<(), String> {
 /// Which of Core's secrets are set.
 #[tauri::command]
 async fn secret_status() -> Vec<String> {
-    vault::NAMES.iter().filter(|name| vault::get(name).is_some()).map(|name| name.to_string()).collect()
+    vault::NAMES.iter().filter(|name| vault::get(name).is_some()).map(|name| name.to_string())
+        // Core 3.1.0: whether a RomM pairing token is kept (its value never leaves Rust).
+        .chain(vault::get_held(romm_pair::TOKEN).map(|_| romm_pair::TOKEN.to_string())).collect()
 }
 
 #[tauri::command]
@@ -370,6 +393,42 @@ fn romm_cancel(rom: u64) { romm::cancel(rom) }
 
 #[tauri::command]
 fn romm_clear_finished() { romm::clear_finished() }
+
+/// Core 3.1.0 (item 4): each console's state for Settings › Emulation's Consoles rows.
+#[tauri::command]
+async fn emulation_readiness(app: AppHandle, consoles: Vec<String>) -> Vec<readiness::ConsoleReady> {
+    readiness::consoles(&app, consoles).await
+}
+
+/// Core 3.1.0 (item 4): what the game page's Play button says before a press.
+#[tauri::command]
+async fn emulation_play_check(app: AppHandle, id: String) -> readiness::PlayCheck {
+    readiness::play_check(&app, &id).await
+}
+
+/// Core 3.1.0 (item 4): the console's BIOS files from his RomM, one press.
+#[tauri::command]
+async fn romm_fetch_bios(app: AppHandle, address: String, console: String) -> Result<romm_bios::BiosFetch, String> {
+    romm_bios::fetch(app, address, console).await
+}
+
+/// Core 3.1.0 (item 10): the running game's discs, for Change disc.
+#[tauri::command]
+async fn disc_state(app: AppHandle, id: String) -> Option<disc_change::DiscState> {
+    tauri::async_runtime::spawn_blocking(move || disc_change::state(&app, &id)).await.ok().flatten()
+}
+
+/// Core 3.1.0 (item 10): the next disc in, or the disc he chose in Activities (board M31Disc).
+#[tauri::command]
+async fn disc_next(app: AppHandle, id: String, disc: Option<usize>) -> Result<disc_change::DiscState, String> {
+    tauri::async_runtime::spawn_blocking(move || disc_change::change(&app, &id, disc)).await.map_err(|error| error.to_string())?
+}
+
+/// Core 3.1.0 (board M31Console): his own RomM collections, for the From RomM chips on a console's page.
+#[tauri::command]
+async fn romm_collections(address: String) -> Result<Vec<romm::Collection>, String> {
+    romm::collections(&address).await
+}
 
 /// Core 1.2.0 Live TV: the channels and the guide's state (src/eternal/livetv.rs).
 #[tauri::command]
@@ -1123,12 +1182,16 @@ fn pip_duck(on: bool, dirs: Vec<String>) { pip::duck(on, dirs); }
 fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
 
 /// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
+/// Core 3.0.1: an async command, like pip_place. With `open` it makes the window, which waits on the main thread; run as
+/// a plain command it ran ON the main thread and waited for itself, so Core froze (his 3.0.0 tour: Home + Start over a
+/// Streaming video).
 #[tauri::command]
-fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32, warp: Option<bool>, open: Option<bool>) -> Result<(), String> {
+async fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::CssSize, ms: u32, warp: Option<bool>, open: Option<bool>) -> Result<(), String> {
     if label != "main" && label != "control-center" { return Err("Not a Core window".into()); }
     if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: a launch is on while Warp's middle holds the video
     // 3.0.0 (B7, Q1): `open` makes the window right there when it isn't open yet (on the Player card, or full screen).
-    pip::dock(&app, &label, rect, view, ms, open.unwrap_or(false))
+    tauri::async_runtime::spawn_blocking(move || pip::dock(&app, &label, rect, view, ms, open.unwrap_or(false)))
+        .await.map_err(|error| error.to_string())?
 }
 
 /// 2.1.0: the big view (about 85% of the screen's height), or its end.
@@ -1290,6 +1353,7 @@ pub fn init() -> TauriPlugin<Wry> {
             voice::voice_cancel, voice::voice_model_state, voice::voice_model_download, voice::voice_model_cancel, voice::voice_check, voice::voice_duck,
             mic::core_mic_devices, mic::core_mic_use,
             home_keys::home_keys_status, home_keys::home_keys_restart_steam,
+            steam_desktop::steam_desktop_status, steam_desktop::steam_desktop_restart_steam,
             forge::forge_legacy_assign,
             store_deal_sources,
             ingame::ingame_context, ingame::ingame_action, ingame::ingame_log, ingame::ingame_dial, ingame::ingame_dial_state, ingame::ingame_clip_set,
@@ -1298,7 +1362,19 @@ pub fn init() -> TauriPlugin<Wry> {
             control::gyro::control_gyro_calibrate, control::gyro::control_gyro_state, control::gyro::control_flick_test,
             control::hud::control_hud_state, control::hud::control_hud_jarvis,
             control::layouts::control_steam_layouts, control::layouts::control_steam_layout_use, control::layouts::control_profile_places,
-            control::layouts::control_profile_export, control::layouts::control_profile_files, control::layouts::control_profile_import])
+            control::layouts::control_profile_export, control::layouts::control_profile_files, control::layouts::control_profile_import,
+            steam_size::steam_size_before,
+            ytm_page::ytm_playlists, ytm_page::ytm_add_to_playlist, ytm_page::ytm_credits, lyrics::music_lyrics_timed,
+            saves::saves_status, saves::saves_turn_on, saves::saves_before_play, saves::saves_after_play, saves::saves_before_resume, saves::saves_choose,
+            romm_pair::romm_pair_state, romm_pair::romm_pair, romm_pair::romm_forget_password, romm_pair::romm_unpair,
+            emu_keep::emu_versions, emu_keep::emu_go_back, emu_keep::emu_allow_update,
+            ps2_card::ps2_card_state, ps2_card::ps2_card_switch, ps2_card::ps2_card_back,
+            emulation_readiness, emulation_play_check, romm_fetch_bios, disc_state, disc_next,
+            picture::picture_status,
+            guitar::guitar_state,
+            ps4::ps4_setup, ps4::ps4_modules, romm_collections,
+            saves::saves_history, saves::saves_go_back, saves::saves_overview, saves::handhelds::handhelds_list,
+            romm_pair::romm_pair_start, romm_pair::romm_pair_poll, romm_pair::romm_pair_cancel])
         .setup(|app, _api| {
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)

@@ -1,5 +1,6 @@
 import { coreSteamRowPress } from "../eternal/devices/steamInstall"; // Core 2.1.0
 import { CoreAchievementsStat, TimeToBeatStat, coreGameActions, timeToBeat, useHltb } from "../eternal/game/gamePage"; // Core: the game page (src/eternal/game)
+import { aboutSize, useSizeBefore } from "../eternal/game/sizeBefore"; // Core 3.1.0 (L1)
 import { useCompletedOn } from "../eternal/game/complete";
 import { coreIconRow, useFiveTiles } from "../eternal/game/GameTiles"; // Core 2.1.0: 1.4.0's icon row with Forge and Controller
 import { coreSuspendedActions, SuspendedPageTag, useCoreSuspendedPage } from "../eternal/game/suspendedPage"; import { closeHints, closeWithQuickResume, useHoldToCloseFully } from "../eternal/resume/closeFully"; // Core 2.3.0
@@ -10,6 +11,7 @@ import { gamePageOwnsInput } from "../eternal/shell/overPage"; import { useCoreO
 import { coreStoreActions, CoreStoreStats, isSteamStoreGame, useStorePage } from "../eternal/storefront/details"; import { buyOnXbox } from "../eternal/storefront/data"; // Core 2.5.0
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
+import { usePlayCheck, withPlayCheck } from "../eternal/emulation/readiness"; // Core 3.1.0 (emulation item 4)
 import { CancelIcon } from "../components/ShortcutGlyph";
 import { activityOrigin, type ActivityOrigin } from "../activityFlights";
 import { AnimatePresence, motion, useIsPresent, usePresence, useReducedMotion } from "motion/react";
@@ -560,14 +562,16 @@ export function Details() {
     else startInstall(game, anyway, undefined, undefined, origin);
   };
   const rommInstall = useRommInstall(game?.id); // Core: RomM download progress on the button
+  const corePlayCheck = usePlayCheck(game); // Core 3.1.0: why a file won't start, or a missing BIOS (src/eternal/emulation/readiness.tsx)
   useStorePage(game); // Core: a store game's prices and DLC (src/eternal/storefront/details.tsx)
   const coreHltb = useHltb(game && !isCatalog(game) ? game : null); // Core: time to beat (src/eternal/game/gamePage.tsx)
+  const coreSizeBefore = useSizeBefore(game && !isCatalog(game) ? game : null); // Core 3.1.0 (L1): size before download (src/eternal/game/sizeBefore.ts)
   const coreFive = useFiveTiles(game); // Core 2.1.0: Core's game page (the icon row, Options as the sheet)
   const coreSuspendedAt = useCoreSuspendedPage(game, coreFive); // Core 2.3.0: a suspended game's page (moon, Resume)
   const coreBeat = game && !isStoreItem(game) ? timeToBeat(game, coreHltb) : null;
   const coreCompleted = useCompletedOn(game?.id);
-  const actions = game ? actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin)
-    .filter(({ id }) => !failedEmulator || id !== "play") : [];
+  const actions = game ? withPlayCheck(actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin)
+    .filter(({ id }) => !failedEmulator || id !== "play"), corePlayCheck) : [];
   // A running game closes from its own page; uninstalling waits until it's closed.
   if (game?.installed && (failedEmulator || running.some((r) => r.id === game.id))) {
     actions.splice(failedEmulator ? 0 : 1, 0, {
@@ -1003,6 +1007,9 @@ export function Details() {
         {(install || (isCatalog(game) && game.sizeBytes)) && <motion.div className="hero-stats" {...(sharing ? still : enter(0.16))}>
           {install ? <InstallStat install={install} total={game.sizeBytes} /> : <Stat value={size(game.sizeBytes)} label={t("Download size")} />}
         </motion.div>}
+        {!install && !isCatalog(game) && coreSizeBefore ? <motion.div className="hero-stats" {...(sharing ? still : enter(0.16))}>
+          <Stat value={aboutSize(coreSizeBefore)} label={t("Download size")} />{/* Core 3.1.0 (L1): Steam's size before download */}
+        </motion.div> : null}
 
         <motion.div ref={actionList} className="details-actions" {...topActionScroll(page)} {...enter(0)}>
           {actions.map((act, n) => (

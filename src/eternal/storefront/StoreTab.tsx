@@ -12,6 +12,7 @@ import { api } from "../../api";
 import { useMeanings } from "../controls/useMeanings";
 import { Layer } from "../../input";
 import { useStore } from "../../store";
+import { storeShowing } from "./afterBuy";
 import { OtherStore } from "./OtherStore";
 import { Storefront } from "./Storefront";
 import { StoreHeader } from "./StoreChrome";
@@ -56,6 +57,9 @@ export function StoreTab({ active }: { active: boolean }) {
   });
 
   useMeanings("screen", { subTabs: (side) => turnTo(turnStore(store, side)) }, Layer.view, active && !overlay);
+  // Core 3.1.0 (A8): the owned check after a Buy rests while the Store isn't showing.
+  useEffect(() => { storeShowing(active); }, [active]);
+  useEffect(() => () => storeShowing(false), []);
 
   const keep = (which: StoreId) => (id: SectionId) => {
     sections[which] = id;

@@ -35,8 +35,11 @@ export type CoreSecret = "itad-key" | "romm-username" | "romm-password" | "livet
   | "vibepollo-username" | "vibepollo-password" // Core 1.4.0: Settings › Streaming
   | "ha-token" // Core 1.4.0: Settings › Home Assistant
   | "nexus-key" // Core 2.0.0: Forge (entered from the phone page; never read back into the app)
+  | "romm-token" // Core 3.1.0: RomM pairing by code (romm_pair.rs); only whether it is held
   | `livetv-playlist-${2 | 3 | 4 | 5 | 6}` | `livetv-guide-${2 | 3 | 4 | 5 | 6}` // Core 2.0.0: Live TV providers 2 to 6
   | "steamgriddb-key"; // Core 2.5.0: clean box art (Settings › Customization › Box art)
+/** Core 3.1.0: RomM signs in with the pairing (a client token) or, until he forgets it, the username and password. */
+export const rommSignedIn = (set: readonly CoreSecret[]) => set.includes("romm-token") || (set.includes("romm-username") && set.includes("romm-password"));
 /** Which of Core's secrets are set (never their values). */
 export const useCoreSecrets = create<{ set: CoreSecret[]; loaded: boolean }>(() => ({ set: [], loaded: false }));
 export async function refreshCoreSecrets() {

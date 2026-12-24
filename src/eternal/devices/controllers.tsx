@@ -30,7 +30,10 @@ import { eternalSettings, setEternal, useEternal, type EternalSettings } from ".
 import { setSteamIgnoresWiimote, setSteamRemoteControl, refreshSteamTools, useSteamTools } from "./steam";
 import { useWiimote, type WiimoteRemote } from "./wiimote";
 import { identify } from "../pads/identify.ts"; // Core 2.4.0: the one list of which controller is which
+import { PadIcon } from "../pads/PadIcon"; // Core 3.1.0: his small controller icons
+import { useCoreMarks } from "../shell/marks";
 import { useEmulationSettings } from "../emulation/emulators";
+import { useReadiness } from "../emulation/readiness";
 import { useSources } from "../emulation/sources";
 import { Switch } from "./Overlay";
 import { amdRows, refreshAmdDriver, useAmdDriver } from "./amd";
@@ -47,18 +50,21 @@ import { shortcutTable } from "../controls/shortcuts";
 import { CONFIRM_MS } from "../controls/map";
 import { openDownloadsCheck } from "../downloads/check"; // Core 2.4.0
 import { quiet, reportProblem } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { refreshSteamDesktop, restartSteamForDesktop, useSteamDesktop } from "../controls/steamDesktop"; // Core 3.1.0 (A6)
+import { steamDesktopRow } from "../controls/steamDesktopWords.ts";
+import { useSaves } from "../saves/api"; // Core 3.1.0: Settings › Emulation's save, pairing and version rows
 
 
 // ——— What Core knows about a controller ———
 
-type Kind = "dualsense" | "xbox" | "steam" | "steam2026" | "nintendo" | "8bitdo-nintendo" | "8bitdo-arcade" | "8bitdo" | "wiimote" | "other";
+type Kind = "dualsense" | "xbox" | "steam" | "steam2026" | "nintendo" | "8bitdo-nintendo" | "8bitdo-arcade" | "8bitdo" | "wiimote" | "guitar" | "other";
 
 /** Core 2.4.0: from the one shared list (../pads/kinds.json, which Rust and Core Control read too), mapped to how this
  *  screen groups pads. */
 function kindOf(c: Pick<ConnectedController, "vendorId" | "productId" | "name">): Kind {
   const who = identify(c.vendorId, c.productId, c.name);
   switch (who.kind) {
-    case "dualsense": case "xbox": case "steam": case "steam2026": case "wiimote": return who.kind;
+    case "dualsense": case "xbox": case "steam": case "steam2026": case "wiimote": case "guitar": return who.kind;
     case "n64": case "gamecube": return "8bitdo-nintendo";
     case "arcade": return "8bitdo-arcade";
     case "pro3": return "8bitdo";
@@ -68,7 +74,7 @@ function kindOf(c: Pick<ConnectedController, "vendorId" | "productId" | "name">)
 }
 
 const FRIENDLY: Partial<Record<Kind, string>> = {
-  dualsense: "DualSense", steam: "Steam Controller", steam2026: "Steam Controller", wiimote: "Wii Remote",
+  dualsense: "DualSense", steam: "Steam Controller", steam2026: "Steam Controller", wiimote: "Wii Remote", guitar: "CRKD Gibson guitar",
 };
 
 const TREATMENT: Record<Kind, string> = {
@@ -81,6 +87,7 @@ const TREATMENT: Record<Kind, string> = {
   "8bitdo-arcade": "Works like an Xbox pad; best for fighting games.",
   "8bitdo": "Works like an Xbox pad.",
   wiimote: "Through the DolphinBar in mode 4, one row per remote that's on: Core uses them to move around and hands them to Dolphin while Dolphin runs.",
+  guitar: "Strum and frets move around Core. Guitar Hero II, Clone Hero and YARG play it as a guitar. Slider on PC, dial on 1.",
   other: "Works like an Xbox pad.",
 };
 
@@ -95,6 +102,7 @@ const YOURS: [string, string][] = [
   ["8BitDo GameCube · Spice Orange", "Nintendo layout, best in Emulation"],
   ["LEGO Wii Remote", "DolphinBar mode 4: moves around Core, Dolphin's while Dolphin runs"],
   ["Red Wii Remote + Nunchuk", "DolphinBar mode 4, beside the LEGO remote"],
+  ["CRKD Gibson guitar · Black Tribal", "A guitar in Guitar Hero II, Clone Hero and YARG"],
 ];
 
 const nameOf = (c: ConnectedController) => FRIENDLY[kindOf(c)] ?? (c.name || t("Controller"));
@@ -129,6 +137,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
       .finally(() => { if (live) timer = window.setTimeout(read, 5000); });
     void read();
     void refreshSteamTools();
+    void refreshSteamDesktop(); // Core 3.1.0 (A6)
     return () => { live = false; window.clearTimeout(timer); };
   }, [controllers]);
   useEffect(() => { if (active && category === "gaming") void refreshSteamTools(); }, [active, category]);
@@ -140,6 +149,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useWiimote((s) => s.status);
   useWiimote((s) => s.remotes);
   useSteamTools((s) => s.state);
+  useSteamDesktop((s) => s.status); // Core 3.1.0 (A6)
   useAmdDriver((s) => s.driver);
   useStore((s) => s.settings?.aster?.eternal);
   useMotionSettings(active, category); // 1.4.0: the LG TV's rows (motion/settingsRows.ts)
@@ -147,9 +157,12 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useEmulationSettings((s) => s.found); // Core 1.4.0: Settings › Emulation's found emulators and shortcuts
   useEmulationSettings((s) => s.statuses);
   useSources((s) => s.list);
+  useReadiness((s) => s.list); // Core 3.1.0 (emulation item 4): Settings › Emulation › Consoles
+  useReadiness((s) => s.busy);
   useControl((s) => s.state);
   usePictureStore((s) => s.pictures); // Core 3.0.0: Controller pictures row
   usePictureStore((s) => s.problem);
+  useSaves((s) => s.status); useSaves((s) => s.pair); useSaves((s) => s.versions); useSaves((s) => s.ps2); useSaves((s) => s.busy); // Core 3.1.0 (saves/rows.tsx)
   return { context: controllers ? <YourControllers /> : undefined };
 }
 
@@ -260,6 +273,14 @@ function wiimoteRows(prefs: Required<EternalSettings>): DeviceRow[] {
   ];
 }
 
+/** Core 3.1.0 (his small controller icons, signed off 23 Dec): a row's mark is that pad's own small drawing; Aster mode
+ *  keeps Aster's Home-button glyph (components/DevicesPanel.tsx). */
+function PadMark({ controller, nunchuk }: { controller: ConnectedController; nunchuk?: boolean }) {
+  const core = useCoreMarks();
+  if (!core) return <ControllerMark controller={controller} />;
+  return <span className="devices-mark"><PadIcon kind={identify(controller.vendorId, controller.productId, controller.name).kind} nunchuk={nunchuk} /></span>;
+}
+
 function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
   const prefs = eternalSettings();
   const list = useControllers.getState().list ?? [];
@@ -271,14 +292,15 @@ function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
     const battery = batteryOf(controller, batteries, list.length);
     rows.push({ kind: "button", id: `core-pad-${controller.id}`, label: nameOf(controller),
       detail: [kind === "steam2026" && controller.connection === "wireless" ? t("On the puck") : connectionLabel(controller), battery].filter(Boolean).join(" · "),
-      description: t(TREATMENT[kind]), leading: <ControllerMark controller={controller} />,
+      description: t(TREATMENT[kind]), leading: <PadMark controller={controller} />,
       run: () => { useControllers.setState({ open: controller.id }); setFlow("core:devices:controller"); } });
   }
   // Core 2.4.0: one row per remote that's on (the bar's empty slots never show); with Dolphin running, one row says so.
   const remotes = useWiimote.getState().remotes;
-  const mark = <ControllerMark controller={{ id: "wiimote", name: "Nintendo Wii Remote", vendorId: 0x057e, productId: 0x0306, kind: "gamepad", connection: "wireless", bluetoothId: null }} />;
+  const remoteCard: ConnectedController = { id: "wiimote", name: "Nintendo Wii Remote", vendorId: 0x057e, productId: 0x0306, kind: "gamepad", connection: "wireless", bluetoothId: null };
+  const mark = <PadMark controller={remoteCard} />;
   for (const remote of remotes) rows.push({ kind: "button", id: `core-pad-wiimote-${remote.slot}`, label: t("Wii Remote"),
-    detail: remoteDetail(remote), description: t(TREATMENT.wiimote), leading: mark,
+    detail: remoteDetail(remote), description: t(TREATMENT.wiimote), leading: <PadMark controller={remoteCard} nunchuk={remote.nunchuk} />,
     run: () => { useControllers.setState({ open: "wiimote" }); setFlow("core:devices:controller"); } });
   if (!remotes.length && wiimote === "dolphin") rows.push({ kind: "button", id: "core-pad-wiimote", label: t("Wii Remote"),
     detail: t(WIIMOTE_STATUS.dolphin), description: t(TREATMENT.wiimote), leading: mark,
@@ -293,6 +315,11 @@ function controllerRows(setFlow: (flow: string) => void): DeviceRow[] {
     { kind: "button", id: "core-shortcuts", label: t("Shortcuts"), detail: t("{n} set · Home plus a button", { n: Object.keys(shortcutTable()).length }),
       description: t("Home is the shortcut key: hold it and press another button. Picture in picture, a screenshot, mute, the next track and more. Select is Jarvis."),
       run: () => setFlow("core:devices:shortcuts") });
+  // Core 3.1.0 (review A6): the Steam Controller's X opened Steam's keyboard outside games (Steam's Desktop layout).
+  const desktop = steamDesktopRow(useSteamDesktop.getState().status);
+  if (desktop) rows.push({ kind: "button", id: "core-steam-desktop", label: t("Steam Controller outside games"),
+    detail: t(desktop.detail), description: t(desktop.description), value: t(desktop.value),
+    run: () => { void (desktop.restart ? restartSteamForDesktop() : refreshSteamDesktop()); } });
   rows.push(
     { kind: "group", label: t("Buttons and feel") },
     buttonsRow(prefs),
@@ -317,7 +344,8 @@ function coreControlRows(): DeviceRow[] {
   const rows: DeviceRow[] = [
     { kind: "group", label: t("Core Control") },
     { kind: "button", id: "core-control-open", label: t("Core Control"), detail: drivers,
-      description: t("Remap buttons, tune sticks and triggers, set rumble and turbo, per game and per controller. Games get one Xbox pad per player while your real controllers stay hidden."),
+      // Core 3.1.0 (X1): Steam's Xbox controller support was a row whose A did nothing; it's this plain line now.
+      description: t("Remap buttons, tune sticks and triggers, set rumble and turbo, per game and per controller. Games get one Xbox pad per player while your real controllers stay hidden. Steam's Xbox controller support goes off only while a Core Control game runs, then back on by itself."),
       run: () => openControlPage() },
   ];
   // Core 2.4.0: the Steam Controller is a player like any other pad now that Core reads it itself.
@@ -345,8 +373,6 @@ function coreControlRows(): DeviceRow[] {
   rows.push({ kind: "button", id: "core-control-tester", label: t("Check a controller"), value: t("Start"),
     detail: t("Every button, stick, trigger, rumble and battery, ticked off as you go"), run: () => openControlPage({ tester: true }) });
   rows.push(...pictureRows(prefs));
-  rows.push({ kind: "button", id: "core-control-steam", label: t("Steam's Xbox controller support"), value: t("Automatic"),
-    detail: t("Off only while a Core Control game runs, then back on"), run: () => {} });
   rows.push({ kind: "toggle", id: "core-control-show-all", label: t("Show my controllers to every program"),
     detail: prefs.controlShowAll ? t("Nothing is hidden, so Core Control games see your controllers as they are") : t("Core hides them only while a Core Control game runs"),
     value: prefs.controlShowAll, set: (on) => { void setEternal({ controlShowAll: on }); void controlShowAll(on).catch(quiet("control", "Core Control's show-all choice didn't reach Rust")); } });

@@ -2,36 +2,58 @@
 // and keeps the same height whatever plays, so the page above never jumps). The cover, the song and its artist;
 // Previous, Play/Pause and Next (on a podcast, 10 s back and 30 s on); what's up next; Start opens the full player. A
 // thin progress line runs along its top edge. Down from the bottom of a page reaches its buttons; up goes back.
+// 3.1.0 (3.0.0 tour U5, "Bottom bar could be a bit prettier"; board Tour30Strip): a floating card instead of a band
+// across the screen (bar.css): black glass with the frame's outline, the progress line inside it, a white Play, Up next
+// named with its cover. Start for the full player is in the hint row, so the bar no longer spells it out.
+import type { CSSProperties } from "react";
 import { t } from "../../i18n";
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from "./icons";
 import { player, usePlayer } from "./player";
 import { Art, useFocusProps } from "./ui";
+import "./bar.css";
 
 export function PlayerBar({ active }: { active: boolean }) {
   const { current, queue, episode } = usePlayer(active);
   if (!current) return null;
-  const pct = current.duration > 0 ? Math.min(100, Math.max(0, (current.position / current.duration) * 100)) : 0;
+  const at = current.duration > 0 ? Math.min(1, Math.max(0, current.position / current.duration)) : 0;
   const next = queue[0];
-  const line = current.notice ? current.notice : current.state === "loading" ? t("Getting it ready…") : next ? `${t("Up next")} · ${next.title}` : episode ? t("Podcast") : null;
-  return <div className="cm-playerbar" role="region" aria-label={t("Player")}>
-    <span className="cm-playerbar-line" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
+  // 3.1.0 (U5, board Tour30Strip): the line under the title is the artist and where the song is ("1:24 of 3:58"); a notice
+  // or a song on its way takes its place for a moment. Up next is named at the right with its cover.
+  const line = current.notice ? current.notice : current.state === "loading" ? t("Getting it ready…")
+    : barLine(current.artist ?? (episode ? t("Podcast") : null), current.position, current.duration);
+  return <div className="cm-playerbar is-card" role="region" aria-label={t("Player")}>
     <span className="cm-playerbar-now">
       <Art src={current.art} className="cm-playerbar-art" title={current.art ? undefined : current.title} />
-      <span className="cm-playerbar-copy"><strong className="cm-ell">{current.title}</strong>{current.artist && <small className="cm-ell">{current.artist}</small>}</span>
+      <span className="cm-playerbar-copy"><strong className="cm-ell">{current.title}</strong>{line && <small className="cm-ell">{line}</small>}</span>
     </span>
     <span className="cm-playerbar-controls">
       <BarButton id="bar:prev" label={episode ? t("Back 10 seconds") : t("Previous")} onPress={() => player.previous()}>
-        {episode ? <span className="cm-jump">−10</span> : <PrevIcon size={26} />}</BarButton>
+        {episode ? <span className="cm-jump">−10</span> : <PrevIcon size={24} />}</BarButton>
       <BarButton id="bar:play" main label={current.elsewhere ? t("Resume here") : current.state === "playing" ? t("Pause") : t("Play")} onPress={() => player.toggle()}>
         {current.state === "playing" && !current.elsewhere ? <PauseIcon size={28} /> : <PlayIcon size={28} />}</BarButton>
       <BarButton id="bar:next" label={episode ? t("Ahead 30 seconds") : t("Next")} onPress={() => player.next()}>
-        {episode ? <span className="cm-jump">+30</span> : <NextIcon size={26} />}</BarButton>
+        {episode ? <span className="cm-jump">+30</span> : <NextIcon size={24} />}</BarButton>
     </span>
     <span className="cm-playerbar-side">
-      {line && <span className="cm-ell">{line}</span>}
-      <span className="cm-playerbar-full"><span className="cm-key is-word">{t("Start")}</span>{t("Full player")}</span>
+      {next && <><span className="cm-playerbar-upnext">{t("Up next")}</span>
+        <Art src={next.art} className="cm-playerbar-next-art" title={next.art ? undefined : next.title} />
+        <span className="cm-playerbar-next cm-ell">{next.title}</span></>}
     </span>
+    <span className="cm-playerbar-line" aria-hidden="true"><i style={{ "--cm-bar-at": at } as CSSProperties} /></span>
   </div>;
+}
+
+/** "m:ss" (or "h:mm:ss"). */
+function clock(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), s = whole % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** 3.1.0 (U5): "The Lowlight Choir · 1:24 of 3:58"; without a length, the artist alone. */
+export function barLine(artist: string | null, position: number, duration: number): string | null {
+  const time = duration > 0 ? t("{at} of {length}", { at: clock(position), length: clock(duration) }) : null;
+  return [artist, time].filter(Boolean).join(" · ") || null;
 }
 
 function BarButton({ id, label, main = false, children, onPress }: { id: string; label: string; main?: boolean; children: React.ReactNode; onPress: () => void }) {

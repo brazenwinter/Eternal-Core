@@ -11,7 +11,7 @@
 // signed-out fallback that quietly answered with empty lists, and a failed request is an error Core logs and shows.
 (() => {
   if (location.origin !== "https://music.youtube.com") return null;
-  if (window.__coreYtm?.v === 7) return true;
+  if (window.__coreYtm?.v === 8) return true;
 
   const ID = /^[0-9A-Za-z_-]{11}$/;
   const text = (value) => value?.runs?.map((run) => run.text ?? "").join("") ?? value?.simpleText ?? "";
@@ -398,6 +398,47 @@
     return true;
   }
 
+  // ---- 3.1.0 (U2, "Player options needs more options"): Add to playlist and Credits ----
+  /** Your playlists you can add the song to, as YouTube Music's own Save to playlist dialog lists them (title, id, and
+   *  whether the song is in it already). Reads only. */
+  async function playlists({ id }) {
+    if (!ID.test(id ?? "")) return null;
+    if (!signedIn()) return { signedIn: false, lists: [] };
+    const answer = await api("/playlist/get_add_to_playlist", { videoIds: [id] });
+    const lists = collect(answer, "playlistAddToOptionRenderer").map((option) => ({
+      id: clip(option.playlistId ?? "", 150), title: clip(text(option.title), 120),
+      has: option.containsSelectedVideos === "ALL" || option.containsSelectedVideos === true,
+    })).filter((list) => /^[0-9A-Za-z_-]{2,150}$/.test(list.id) && list.title);
+    return { signedIn: true, lists: lists.slice(0, 200) };
+  }
+  /** Adds the song to one of your playlists (YouTube Music's own add; it never takes anything out). */
+  async function addToPlaylist({ id, playlistId }) {
+    if (!ID.test(id ?? "") || !/^[0-9A-Za-z_-]{2,150}$/.test(playlistId ?? "")) return false;
+    const answer = await api("/browse/edit_playlist", { playlistId: String(playlistId).replace(/^VL/, ""),
+      actions: [{ action: "ACTION_ADD_VIDEO", addedVideoId: id, dedupeOption: "DEDUPE_OPTION_SKIP" }] });
+    return String(answer?.status ?? "").includes("SUCCEEDED") || !!answer?.playlistEditResults;
+  }
+  /** The song's credits as YouTube Music shows them (performers, writers, producers, source), from its watch page's
+   *  Credits tab (a browse id starting MPTC). Plain lines; null when YouTube Music has none for the song. */
+  async function credits({ id }) {
+    if (!ID.test(id ?? "")) return null;
+    const watch = await api("/next", { videoId: id, isAudioOnly: true });
+    const browseId = collect(watch, "browseEndpoint").map((endpoint) => endpoint?.browseId).find((value) => String(value ?? "").startsWith("MPTC")) ?? null;
+    if (!browseId) return { lines: [] };
+    const answer = await api("/browse", { browseId });
+    const lines = [];
+    for (const shelf of collect(answer, "musicDescriptionShelfRenderer")) {
+      const body = text(shelf.description);
+      if (body) lines.push(...body.split(/\r?\n/).map((line) => clip(line, 200)));
+    }
+    for (const row of collect(answer, "musicResponsiveListItemRenderer")) {
+      const words = (row.flexColumns ?? []).map((column) => text(column?.musicResponsiveListItemFlexColumnRenderer?.text)).filter(Boolean);
+      if (words.length) lines.push(clip(words.join(" · "), 200));
+    }
+    for (const header of collect(answer, "musicCarouselShelfBasicHeaderRenderer")) { const title = text(header.title); if (title) lines.push(clip(title, 120)); }
+    return { lines: lines.filter((line, index) => line && lines.indexOf(line) === index).slice(0, 80) };
+  }
+
   // ---- Explore (2.3.0, 2.2.0 tour "Explore buttons search instead of opening") ----
   // New releases, Charts, Moods and genres and one mood's own page, as YouTube Music lays them out: their shelves
   // (drawn like Home's) and, on Moods and genres, the moods themselves, each with the params that open its page.
@@ -598,11 +639,11 @@
 
   // 2.4.0: playing moved to YouTube Music's own player (ytm_player.js); the page's /player answer and the 2.3.0 upload
   // driver (pageLoad, pageState, pageControl) are gone.
-  const calls = { next, speedDial, home, explore, podcasts, show, info, lyrics, rate, save,
+  const calls = { next, speedDial, home, explore, podcasts, show, info, lyrics, rate, save, playlists, addToPlaylist, credits,
     libraryPage, collection, search,
     ready: () => ({ ready: !!app() && !!window.ytcfg, signedIn: signedIn() }) };
   window.__coreYtm = {
-    v: 7,
+    v: 8,
     jobs: {},
     call(name, args) { const run = calls[name]; if (!run) throw new Error("unknown"); return run(args ?? {}); },
     start(job, name, args) {

@@ -25,6 +25,8 @@ type Props = {
   /** A search: B and Esc keep what was typed and run it, as Enter does. An empty field just closes. */
   search?: boolean;
   children?: ReactNode;
+  /** Core 3.1.0 (S1): a class on the keyboard's panel, so a screen can dock it (Core's search: left half, under the field). */
+  className?: string;
 };
 
 const canScroll = (element: HTMLElement) => /auto|scroll/.test(getComputedStyle(element).overflowY);
@@ -39,7 +41,7 @@ function scrollContainer(field: HTMLElement) {
 /** A controller keyboard that edits the field already mounted on the screen. */
 export function InlineKeyboard({
   field, value, onChange, onConfirm, onCancel, multiline, maxLength,
-  inputPriority = Layer.modal + 5, restoreOnCancel = true, passHome = false, onExitUp, allowPointer, search = false, children,
+  inputPriority = Layer.modal + 5, restoreOnCancel = true, passHome = false, onExitUp, allowPointer, search = false, children, className,
 }: Props) {
   const suspended = useSurfaceSuspended();
   const opening = useRef(value);
@@ -158,7 +160,7 @@ export function InlineKeyboard({
     };
   }, [field, multiline, allowPointer, suspended]);
 
-  const overlay = <motion.div className="aster-inline-keyboard" ref={panel}
+  const overlay = <motion.div className={className ? `aster-inline-keyboard ${className}` : "aster-inline-keyboard"} ref={panel}
     {...panelEntry(animateEntry)}>
     {children}
     {kb.view(true)}

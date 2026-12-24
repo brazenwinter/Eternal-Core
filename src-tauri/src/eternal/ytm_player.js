@@ -100,9 +100,13 @@
     const album = runs.find((run) => /^(MPRE|FEmusic_library_privately_owned_release)/.test(browse(run)));
     const byline = text(renderer.longBylineText ?? renderer.shortBylineText);
     const type = videoType(renderer.navigationEndpoint);
+    // 3.1.0 (U2): the album's and the first artist's browse ids, so "Go to album" and "Go to artist" work for the song
+    // playing and for Up next (they were read and thrown away before).
+    const artistRun = runs.find((run) => /^(UC|MPLA|FEmusic_library_privately_owned_artist)/.test(browse(run)));
     const entry = { id: `${renderer.videoId}#${copy}`, uri: `/watch?v=${renderer.videoId}`, title: clip(text(renderer.title)),
       artist: (artists.length ? artists.join(", ") : clip(byline.split(" • ")[0])) || null, album: album ? clip(album.text, 160) : null,
-      art: art(renderer.thumbnail?.thumbnails), canRemove: true };
+      art: art(renderer.thumbnail?.thumbnails), canRemove: true,
+      albumId: album ? clip(browse(album), 160) || null : null, artistId: artistRun ? clip(browse(artistRun), 160) || null : null };
     const length = seconds(text(renderer.lengthText));
     if (length > 0) entry.seconds = length;
     if (type === UPLOAD) entry.upload = true;
@@ -120,9 +124,11 @@
       return entryOf(renderer, copy);
     });
   }
-  /** Core's queue: the song playing and Up next (`limit` at most; `total` counts them all). */
-  function queueOf(items, playingId, limit = 200) {
+  /** Core's queue: the song playing and Up next (`limit` at most; `total` counts them all). `radio`: the song ids Core
+   *  added as the radio that follows a list (3.1.0, U4); they carry `radio: true` for the "Radio continues" label. */
+  function queueOf(items, playingId, limit = 200, radio = null) {
     const entries = entriesOf(items);
+    if (radio && radio.size) for (const entry of entries) if (entry && radio.has(entry.id.split("#")[0])) entry.radio = true;
     const at = selectedIndex(items, playingId);
     const next = entries.slice(at + 1).filter(Boolean);
     return { current: at >= 0 ? entries[at] : null, next: next.slice(0, limit), total: next.length };
@@ -155,6 +161,67 @@
     if (code === 0) return "ended";
     return "paused";
   }
+  /** 3.1.0 (U1, "full player song art doesn't load"): the song's picture, and where it came from. The queue entry for
+   *  the id playing first; else the queue item that is this song's other version (`twinArt`); else the picture
+   *  YouTube Music gives the system's media controls (`mediaArt`, navigator.mediaSession); else the video's own
+   *  thumbnail on YouTube's image server (never for an upload, whose id has none). Pure. */
+  function coverOf({ entryArt, twinArt, mediaArt, videoId, upload }) {
+    const good = (url) => typeof url === "string" && url.startsWith("https://") ? url.slice(0, 800) : null;
+    if (good(entryArt)) return { cover: good(entryArt), from: "page" };
+    if (good(twinArt)) return { cover: good(twinArt), from: "page" };
+    if (good(mediaArt)) return { cover: good(mediaArt), from: "mediaSession" };
+    if (!upload && ID.test(videoId ?? "")) return { cover: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, from: "thumbnail" };
+    return { cover: null, from: "none" };
+  }
+  /** The biggest picture in navigator.mediaSession's artwork list (YouTube Music fills it for the song playing). */
+  function mediaArtOf(metadata) {
+    const list = Array.isArray(metadata?.artwork) ? metadata.artwork : [];
+    const size = (item) => Number(String(item?.sizes ?? "").split(/[x\s]/i)[0]) || 0;
+    const best = list.filter((item) => typeof item?.src === "string" && item.src.startsWith("https://"))
+      .reduce((a, b) => (!a || size(b) >= size(a) ? b : a), null);
+    return best ? best.src.slice(0, 800) : null;
+  }
+  /** Whether Core should add the radio of the last song in Up next (3.1.0, U4, "There should always be an up next
+   *  song"): Core's own list has nothing left to add (`tail`), Up next has one song or none after the one playing
+   *  (`left`), repeat is off, Core isn't stopped or checking quietly, and that song's radio wasn't added already
+   *  (`seeded`). Pure. */
+  function radioDue({ tail, left, repeat, stopped, silent, seed, seeded }) {
+    if (stopped || silent || repeat !== "off" || (Number(tail) || 0) > 0) return false;
+    if (!ID.test(seed ?? "") || seed === seeded) return false;
+    return (Number(left) || 0) <= 1;
+  }
+  /** The songs of a radio answer (YouTube Music's /next with playlistId RDAMVM<id>), the seed and ids already in Up
+   *  next left out. Pure. */
+  function radioIds(answer, skip) {
+    const out = [];
+    const seen = new Set(skip ?? []);
+    const walk = (node, depth) => {
+      if (!node || depth > 30 || out.length >= 50) return;
+      if (Array.isArray(node)) { for (const child of node) walk(child, depth + 1); return; }
+      if (typeof node !== "object") return;
+      const id = node.playlistPanelVideoRenderer?.videoId;
+      if (ID.test(id ?? "")) { if (!seen.has(id)) { seen.add(id); out.push(id); } return; }
+      // A song/video pair's other version is the same song: never a second entry.
+      for (const [key, value] of Object.entries(node)) if (key !== "counterpart") walk(value, depth + 1);
+    };
+    // The radio's own list (its playlist panel) where the answer has one, else the whole answer.
+    const find = (node, depth) => {
+      if (!node || typeof node !== "object" || depth > 30) return null;
+      if (node.playlistPanelRenderer) return node.playlistPanelRenderer;
+      for (const value of Object.values(node)) { const found = find(value, depth + 1); if (found) return found; }
+      return null;
+    };
+    const panel = find(answer, 0);
+    walk(panel?.contents ?? answer?.contents ?? answer, 0);
+    return out;
+  }
+  /** The queue entry that holds `videoId` as its other version (the song/video pair), or null. Pure. */
+  function twinEntryOf(items, videoId) {
+    if (!ID.test(videoId ?? "")) return null;
+    const list = Array.isArray(items) ? items : [];
+    const item = list.find((candidate) => idsOf(candidate).includes(videoId));
+    return item ? entryOf(rendererOf(item), 0) : null;
+  }
   /** What plays, in the shape Core's screens read (playerEngine.ts YtmNow, the backup player's snapshot). */
   function nowOf(p) {
     const videoId = ID.test(p?.data?.video_id ?? "") ? p.data.video_id : null;
@@ -165,16 +232,21 @@
     const entry = !shown && p.entry && p.entry.uri === `/watch?v=${videoId}` ? p.entry : null;
     const state = p.elsewhere ? "paused" : stateOf(Number(p.code), videoId, want);
     const duration = !shown && Number(p.duration) > 0 ? Number(p.duration) : entry?.seconds ?? shown?.seconds ?? 0;
+    const upload = !!(shown ? shown.upload : entry?.upload ?? p.twin?.upload);
+    const picture = shown ? { cover: shown.art ?? null, from: shown.art ? "core" : "none" }
+      : coverOf({ entryArt: entry?.art, twinArt: p.twin?.art, mediaArt: p.mediaArt, videoId, upload });
+    const ids = shown ? { albumId: shown.albumId ?? null, artistId: shown.artistId ?? null }
+      : { albumId: entry?.albumId ?? p.twin?.albumId ?? null, artistId: entry?.artistId ?? p.twin?.artistId ?? null };
     return {
       id: entry?.id ?? `${shown ? want : videoId}#0`, videoId: shown ? want : videoId,
       title: clip(shown ? shown.title : entry?.title || p.data?.title || ""),
       artist: (shown ? shown.artist : entry?.artist ?? clip(p.data?.author)) || null,
-      album: (shown ? shown.album : entry?.album) ?? null, cover: (shown ? shown.art : entry?.art) ?? null,
+      album: (shown ? shown.album : entry?.album ?? p.twin?.album) ?? null, cover: picture.cover, artFrom: picture.from, ...ids,
       duration, elapsed: shown ? 0 : Math.max(0, Number(p.time) || 0), volume: Math.min(1, Math.max(0, Number(p.volume ?? 100) / 100)),
       playing: state === "playing" || state === "loading", loading: state === "loading",
       shuffle: !!p.shuffle, repeat: p.repeat ?? "off", canShuffle: true, canRepeat: true,
       notice: p.elsewhere ? ELSEWHERE_LINE : p.ad ? AD_LINE : null,
-      upload: !!(shown ? shown.upload : entry?.upload), elsewhere: !!p.elsewhere, ad: !!p.ad, engine: "page",
+      upload, elsewhere: !!p.elsewhere, ad: !!p.ad, engine: "page",
     };
   }
   /** The queue store's own actions for one of Core's Up next changes (Core's `to` counts Up next from the song after
@@ -210,7 +282,7 @@
   }
 
   const map = { rendererOf, selectedIndex, entryOf, entriesOf, queueOf, locate, repeatOf, stateOf, nowOf, queueSteps, addAction, gapOf,
-    idsOf, twins, startOf, reloadDue, ELSEWHERE_LINE, AD_LINE };
+    idsOf, twins, startOf, reloadDue, coverOf, mediaArtOf, radioDue, radioIds, twinEntryOf, ELSEWHERE_LINE, AD_LINE };
   root.__coreYtmMap = map;
 
   // ---- The driver (music.youtube.com's top frame only) ----
@@ -290,12 +362,15 @@
     shuffle: !!kept.shuffle, arranged: !!kept.arranged, stopped: !!kept.stopped,
     from: ID.test(kept.from ?? "") ? kept.from : null, songAt: 0, started: kept.started ?? null, failed: null,
     pressAt: Number(kept.pressAt) || 0, silent: null, sig: "", qsig: "", ad: false, elsewhere: false, last: null, ended: null, tickAt: 0, filling: false,
+    // 3.1.0 (U4): the songs Core added as radio after a list, and the song whose radio was added last.
+    radio: new Set(Array.isArray(kept.radio) ? kept.radio.filter((id) => ID.test(id)) : []), seeded: ID.test(kept.seeded ?? "") ? kept.seeded : null, radioing: false, radioLast: null,
   };
   function keep() {
     try {
       sessionStorage.setItem(KEY, JSON.stringify({ want: S.want, wantItem: S.wantItem, token: S.token, start: S.start, held: S.held, way: S.way,
         began: S.began, tail: S.tail.slice(0, 20_000), before: S.before.slice(-200), shuffle: S.shuffle, arranged: S.arranged, stopped: S.stopped,
-        from: S.from, pressAt: S.pressAt, started: S.started, reloads: P.reloads, ring: P.ring.slice(-30) }));
+        from: S.from, pressAt: S.pressAt, started: S.started, reloads: P.reloads, ring: P.ring.slice(-30),
+        radio: [...S.radio].slice(-400), seeded: S.seeded }));
     } catch { /* this load keeps it */ }
   }
 
@@ -305,10 +380,15 @@
     if (S.stopped) return { now: null, queue: { current: null, next: [], total: 0 } };
     const player = movie();
     const data = player?.getVideoData?.() ?? {};
-    const queue = queueOf(items(), data.video_id ?? null);
+    const all = items();
+    const queue = queueOf(all, data.video_id ?? null, 200, S.radio);
+    const matches = queue.current && queue.current.uri === `/watch?v=${data.video_id}`;
+    let mediaArt = null;
+    try { mediaArt = matches ? null : mediaArtOf(root.navigator?.mediaSession?.metadata); } catch { mediaArt = null; }
     const nowValue = nowOf({ code: code(), data, time: player?.getCurrentTime?.(), duration: player?.getDuration?.(),
       volume: S.silent ? S.silent.volume : player?.getVolume?.(), entry: queue.current, shuffle: S.shuffle, repeat: repeatNow(),
-      ad: S.ad, elsewhere: S.elsewhere, want: S.want, wantItem: S.wantItem });
+      ad: S.ad, elsewhere: S.elsewhere, want: S.want, wantItem: S.wantItem,
+      twin: matches ? null : twinEntryOf(all, data.video_id), mediaArt });
     return { now: nowValue, queue };
   }
   /** Tells Core what plays (and Up next when it changed). `force`: whatever changed. */
@@ -363,7 +443,7 @@
     const current = playingId();
     Object.assign(S, { token: Number(token) || 0, want: chosen.id, wantItem: slim(chosen), start: Math.max(0, Number(start) || 0), held: !!paused,
       before: songs.slice(Math.max(0, at - 200), at).map((item) => item.id), tail: songs.slice(at + 1).map((item) => item.id),
-      arranged: false, pressAt: now(), began: now(), elsewhere: false, stopped: false, from: current, failed: null });
+      arranged: false, pressAt: now(), began: now(), elsewhere: false, stopped: false, from: current, failed: null, radio: new Set(), seeded: null });
     hook();
     const player = movie();
     const twin = twins(items(), chosen.id, current);
@@ -432,7 +512,45 @@
     if (selected < 0) { say("Up next: the song isn't in YouTube Music's queue; the app's own list stays"); return; }
     for (let index = all.length - 1; index > selected; index--) dispatch({ type: "REMOVE_ITEM", payload: index });
     await topUp(token, 100);
+    await radioCheck(token);
     publish(true);
+  }
+  /** 3.1.0 (U4): when Core's list has run out (or was one song), YouTube Music's radio for the last song in Up next
+   *  joins the end, as the app's own Autoplay does: /next with playlistId RDAMVM<id>, then the songs' own queue items
+   *  (get_queue, the same items Core's lists use). Up to 25 songs at a time; it runs again when they run low. */
+  async function radioCheck(token) {
+    if (S.radioing || token !== S.token) return;
+    const all = items();
+    const selected = selectedIndex(all, playingId());
+    if (selected < 0) return;
+    const queued = all.map(rendererOf).filter(Boolean).map((renderer) => renderer.videoId);
+    const seed = queued[queued.length - 1] ?? playingId();
+    if (!radioDue({ tail: S.tail.length, left: all.length - selected - 1, repeat: repeatNow(), stopped: S.stopped, silent: !!S.silent, seed, seeded: S.seeded })) return;
+    if (!store()) return;
+    S.radioing = true;
+    S.seeded = seed;
+    keep();
+    try {
+      const net = app()?.networkManager;
+      if (typeof net?.fetch !== "function") { say("Up next: the radio couldn't be asked for (YouTube Music's client isn't ready)"); return; }
+      const answer = await net.fetch("/next", { videoId: seed, playlistId: `RDAMVM${seed}`, isAudioOnly: true,
+        enablePersistentPlaylistPanel: true, tunerSettingValue: "AUTOMIX_SETTING_NORMAL" });
+      if (token !== S.token) return;
+      const ids = radioIds(answer, queued).slice(0, 25);
+      if (!ids.length) { say(`Up next: radio after ${seed} came back empty`); return; }
+      const contents = await contentsFor(ids);
+      if (token !== S.token) return;
+      if (addItems(contents, items().length)) {
+        for (const id of ids) S.radio.add(id);
+        remember(`up next: radio added after ${seed} (${contents.length} songs)`);
+        S.radioLast = { seed, count: contents.length };
+        post({ kind: "radio", seed, count: contents.length });
+      }
+      keep();
+      publish(true);
+    } catch (error) {
+      say(`Up next: the radio after ${seed} couldn't be added (${clip(error?.message ?? error, 120)})`);
+    } finally { S.radioing = false; }
   }
   /** YouTube Music's own queue items for some songs (50 to a request, as the app asks for them). */
   async function contentsFor(ids) {
@@ -567,6 +685,7 @@
     }
     if (plan.missing) { say(`Up next: ${change?.action} found no such song`); publish(true); return false; }
     for (const step of plan.steps) dispatch(step);
+    if (change.action === "remove" && S.arranged) setTimeout(() => void radioCheck(S.token), 300);
     if (change.action === "jump") {
       S.held = false;
       S.pressAt = now();
@@ -611,6 +730,7 @@
     // Up next is running low: the next songs of Core's list join it.
     const all = items();
     if (S.tail.length && all.length - selectedIndex(all, playingId()) - 1 < 15) void topUp(S.token);
+    else if (S.arranged) void radioCheck(S.token);
   }
   function onTime() {
     const element = media();
@@ -726,6 +846,7 @@
         ticks: S.tickAt > 0 && now() - S.tickAt < 3500, sent: P.sent, failedPosts: P.failed, postError: P.error, reloads: P.reloads,
         token: S.token, held: !!S.held, stopped: !!S.stopped, started: S.started, failed: S.failed, way: S.way,
         now: nowValue, qsig, ...(qsig !== String(args?.qsig ?? "") ? { queue } : {}), ...(args?.ring ? { ring: P.ring.slice(-30) } : {}),
+        radio: S.radioLast ?? null,
       };
     },
   };

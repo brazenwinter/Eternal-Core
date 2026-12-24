@@ -10,7 +10,8 @@
 // - worst_ms: the longest gap between two frames during the move; over_17ms / over_25ms count the gaps past those.
 // Leaf file (no imports), so node's tests read it as it is (src/eternal/look/motionLine.test.ts).
 
-export type MoveKind = "page" | "controlCenter" | "orbit" | "sheet" | "tab";
+/** 3.1.0 (M5): "drop" is the Activities drop opening or closing (what=open|close). */
+export type MoveKind = "page" | "controlCenter" | "orbit" | "sheet" | "tab" | "drop";
 
 export type MoveSample = {
   kind: MoveKind;

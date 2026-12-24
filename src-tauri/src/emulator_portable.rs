@@ -17,7 +17,7 @@ const FAILED: &str = "The emulator installation did not finish successfully";
 const INVALID: &str = "The emulator package could not be verified";
 const DOWNLOAD_INTERRUPTED: &str = "The emulator download was interrupted";
 const MAX_EXTRACTED: u64 = 512 * 1024 * 1024;
-static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()); // Core 3.1.0: emu_keep.rs's go back takes it too
 
 pub(crate) struct DownloadSource {
     pub(crate) url: &'static str,
@@ -212,6 +212,17 @@ pub(crate) fn package(preset: &str) -> Option<Package> {
                 bytes: 7_144_801,
             },
             executable: "mednafen.exe",
+        },
+        // Core 3.1.0 ("Add PS4 to 3.1.0"): shadPS4's official Windows release (github.com/shadps4-emu/shadPS4), the SDL build;
+        // newer releases come through `github_release` below with GitHub's own SHA-256.
+        "shadps4" => Package {
+            id: "shadps4",
+            source: DownloadSource {
+                url: "https://github.com/shadps4-emu/shadPS4/releases/download/v.0.21.0/shadps4-win64-sdl-0.21.0.zip",
+                sha256: "95295b8f109663f70c2dac685e6232aa97be1353f6ed0a5d5e0c5dd24a797d88",
+                bytes: 31_725_856,
+            },
+            executable: "shadPS4.exe",
         },
         "mame" => Package {
             id: "mame",
@@ -599,7 +610,7 @@ const PACKAGE_MARK: &str = ".aster-package";
 const UPDATE_RECEIPT: &str = ".aster-update-source";
 /// Every emulator Aster installs itself, in `package()`.
 const PORTABLE: &[&str] = &["flycast", "xemu", "ppsspp", "xenia", "pcsx2", "rpcs3", "retroarch", "dolphin", "cemu",
-    "azahar", "eden", "vita3k", "duckstation", "mednafen", "mame"];
+    "azahar", "eden", "vita3k", "duckstation", "mednafen", "mame", "shadps4"];
 const BUSY: &str = "The emulator is open";
 
 fn remove_downloads(id: &str, paths: impl Iterator<Item = PathBuf>) {
@@ -630,7 +641,7 @@ fn build_contents(stage: &Path, package: &Package, archive: File, cores: Option<
     };
     let data_directory = match package.id {
         "rpcs3" | "cemu" | "vita3k" => Some("portable"),
-        "azahar" | "eden" => Some("user"),
+        "azahar" | "eden" | "shadps4" => Some("user"), // Core 3.1.0: shadPS4 keeps its data in `user` when it's there
         _ => None,
     };
     if let Some(directory) = data_directory {
@@ -787,7 +798,7 @@ fn linked_entry(metadata: &fs::Metadata) -> bool {
 }
 
 /// Puts `fresh` in place of `target`, carrying the player's data over. The old version is deleted. Renaming the old folder fails while the emulator (or a game in it) runs, and then nothing changes.
-fn replace_installed(root: &Path, target: &Path, fresh: &Path) -> Result<(), String> {
+pub(crate) fn replace_installed(root: &Path, target: &Path, fresh: &Path) -> Result<(), String> {
     let name = target.file_name().and_then(|name| name.to_str()).ok_or(FAILED)?;
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let backup_name = format!(".previous-intact-{name}-{nonce}");
@@ -808,7 +819,7 @@ fn replace_installed(root: &Path, target: &Path, fresh: &Path) -> Result<(), Str
         }
         return Err(FAILED.to_owned());
     }
-    recycle(&previous, name);
+    crate::eternal::emu_keep::keep_previous(root, name, &previous); // Core 3.1.0 (item 11): kept to go back to, not deleted
     Ok(())
 }
 
@@ -887,6 +898,7 @@ fn github_release(id: &str) -> Option<(&'static str, fn(&str) -> bool)> {
         "azahar" => ("azahar-emu/azahar", |name| name.starts_with("azahar-windows-mxe-") && name.ends_with(".zip")),
         "vita3k" => ("Vita3K/Vita3K-builds", |name| name.starts_with("vita3k-") && name.ends_with("-windows-x86_64.7z")),
         "duckstation" => ("stenzek/duckstation", |name| name == "duckstation-windows-x64-release.zip"),
+        "shadps4" => ("shadps4-emu/shadPS4", |name| name.starts_with("shadps4-win64-sdl-") && name.ends_with(".zip")), // Core 3.1.0
         _ => return None,
     })
 }
@@ -977,8 +989,9 @@ pub(crate) fn update_in_background(app: AppHandle) {
                 Err(error) => { crate::log::info(&format!("emulator {id}: no update check this time ({error})")); continue; }
             };
             if installed_package(&target) == Some(package.source.key()) { continue; }
+            if !crate::eternal::emu_keep::may_update(&app, id, &target, &version) { continue; } // Core 3.1.0 (item 11)
             match update(&app, &root, &target, package).await {
-                Ok(()) => crate::log::info(&format!("emulator {id}: updated to {version}")),
+                Ok(()) => { crate::eternal::emu_keep::updated(&target, &version); crate::log::info(&format!("emulator {id}: updated to {version}")) }
                 Err(error) if error == BUSY => crate::log::info(&format!("emulator {id}: update waits for the next start, the emulator is open")),
                 Err(error) => crate::log::warn(&format!("emulator {id}: update failed ({error})")),
             }

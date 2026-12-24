@@ -144,6 +144,8 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     let taker = app.clone();
     let window = crate::login_window::configure(app, builder)
         .title("Steam Store · Core")
+        // Core 3.1.0 (T5): on Steam's age check the controller moves through day, month and year; he picks the date.
+        .initialization_script(include_str!("store_agecheck.js"))
         .on_navigation(move |next| {
             // Core 2.5.0: Steam's Install after paying starts Core's own silent download instead.
             if let Some(appid) = install_link(next) {
@@ -167,6 +169,7 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
             let at = where_(load.url());
             // Steam's sign-in page here means the window didn't get the session of Core's Steam sign-in.
             if load.url().path().starts_with("/login") { log(&format!("showing {at}: not signed in to Steam in Core's profile")); }
+            else if load.url().path().starts_with("/agecheck/") { log(&format!("showing {at}: Steam's age check; d-pad moves day, month and year, he picks the date")); }
             else if load.url().host_str() == Some("checkout.steampowered.com") { buy_log(&format!("steam checkout showing ({at})")); }
             else { log(&format!("showing {at}")); }
         })

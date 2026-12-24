@@ -307,3 +307,28 @@
 /* Core 2.2.0: EA app and Battle.net without the IsThereAnyDeal key: the heading, then one calm line. */
 .core-excl-shelf.is-note .core-excl-note { margin: .5rem 0 1.25rem; font-size: 1.0625rem; color: var(--ui-ink-3, rgb(244 244 241 / .56)); }
 .core-buy-also.is-quiet { color: var(--ui-ink-3, rgb(244 244 241 / .56)); }
+
+/* ---- Core 3.1.0 (T3, T4; 3.0.0 tour: "The space the footer left should allow for store page to be expanded") ----
+   Featured is sized from the height it has: the deal card and the shelves' tiles grow together so two whole shelves fit
+   above the fade (the third peeks in). --core-store-room is the body's height less its top padding, the fade and the music
+   strip's room; each shelf takes about 5.4rem besides its tiles. The tiles keep Steam's capsule shape. */
+:root:not(.core-aster-mode) .core-store.is-featured {
+  --core-store-room: calc(100vh - 11.375rem - var(--core-page-fade, 4rem) - var(--core-page-strip, 0rem));
+  --core-store-cap-h: clamp(8.75rem, calc((var(--core-store-room) - 10.8rem) / 4.29), 13rem);
+  --core-store-deal-h: clamp(20rem, calc(var(--core-store-cap-h) * 2.29), 30rem);
+}
+:root:not(.core-aster-mode) .core-store.is-featured .core-store-deal { height: var(--core-store-deal-h); }
+:root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-cap,
+:root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-more { height: var(--core-store-cap-h); }
+:root:not(.core-aster-mode) .core-store.is-featured .core-store-rail > .core-store-cap { width: calc(var(--core-store-cap-h) * 2.1429); }
+/* The caption moved beside the shelf's title, so the room kept for it at the foot (frame.css) goes. */
+:root:not(.core-aster-mode) .core-store.is-featured .core-store-body {
+  padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip));
+}
+/* T4: the caption beside the focused shelf's title, in the title's line. */
+.core-store-focus.is-inline {
+  position: static; inset: auto; flex: 1 1 auto; min-width: 0; font-size: 1rem; text-shadow: none;
+  animation: core-tab-in-right var(--core-dur-2, .2s) var(--core-ease-out, ease-out) backwards;
+}
+.core-store-focus.is-inline .core-store-focus-name { font-size: 1.1875rem; color: var(--ui-ink-1); }

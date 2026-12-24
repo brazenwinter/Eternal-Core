@@ -164,6 +164,10 @@ export function likelyReason(pad: Pick<CheckPad, "kind" | "connection" | "vendor
     case "wiimote":
       if (id === "nunchuk") return "Plug the Nunchuk into the bottom of the remote";
       break;
+    case "guitar":
+      // Core 3.1.0: his CRKD Gibson guitar. Off PC mode, or on dial 9 (keys), its buttons don't arrive as a controller.
+      if (["view", "menu", "capture"].includes(id)) return "On the lower edge, beside the slider";
+      return "Slide the switch on the lower edge to PC and turn the dial to 1";
   }
   return "";
 }

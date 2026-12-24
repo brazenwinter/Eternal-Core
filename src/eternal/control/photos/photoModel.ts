@@ -23,6 +23,12 @@ export const SETS: Readonly<Record<string, Partial<Record<View, string>>>> = {
   n64: { front: "n64", top: "n64t" },
   arcade: { front: "arc" },
   wiimote: { front: "legof", back: "legob" },
+  // Core 3.1.0: his CRKD Gibson guitar, when the pack has it (front, back, and the lower edge as its "top" picture).
+  guitar: { front: "gtr", back: "gtrb", top: "gtre" },
+  // Core 3.1.0 (board M31Handhelds): his Thor (open, and its lid closed) and Portal (front and back), when the pack has them.
+  // Only the Handhelds page and the save screens show them; everyone else sees the plain drawings (saves/handheldArt.tsx).
+  thor: { front: "thor", top: "thorlid" },
+  portal: { front: "portal", back: "portalback" },
 };
 
 /** The pictures a pad gets: its set, or none (a Wii Remote drawn as the red one keeps the drawing). */
@@ -100,6 +106,18 @@ export const PLACES: Readonly<Record<string, Readonly<Record<string, readonly Pl
     ...DPAD("dpad"), a: [["front", "btn-a"]], b: [["back", "b"]], view: [["front", "btn-minus"]], menu: [["front", "btn-plus"]],
     home: [["front", "btn-home"]], x: [["front", "btn-1"]], y: [["front", "btn-2"]], power: [["front", "btn-power"]],
   },
+  // Core 3.1.0 (board M31GuitarParts): a fret lights with the hub's button of the same name; the strum bar and the D-pad behind
+  // the headstock are both the D-pad; View, Share, Menu and the slider are on the lower edge.
+  guitar: {
+    a: [["front", "fret-green"], ["front", "btn-a"]], b: [["front", "fret-red"], ["front", "btn-b"]],
+    y: [["front", "fret-yellow"], ["front", "btn-y"]], x: [["front", "fret-blue"], ["front", "btn-x"]], lb: [["front", "fret-orange"], ["front", "btn-lb"]],
+    frets: [["front", "fret-green"], ["front", "fret-red"], ["front", "fret-yellow"], ["front", "fret-blue"], ["front", "fret-orange"]],
+    dpad: [["front", "strum"], ["back", "dpad"]], up: [["front", "strum"], ["back", "dpad"]], down: [["front", "strum"], ["back", "dpad"]],
+    left: [["back", "dpad"]], right: [["back", "dpad"]], backdpad: [["back", "dpad"]],
+    whammy: [["front", "whammy"]], ls: [["front", "stick-l"]], l3: [["front", "stick-l"]], rs: [["front", "stick-r"]],
+    rb: [["front", "btn-rb"]], lt: [["front", "btn-lt"]], rt: [["front", "btn-rt"]], home: [["front", "btn-guide"]], ctrl: [["front", "ctrl"]],
+    view: [["top", "btn-view"]], capture: [["top", "btn-share"]], menu: [["top", "btn-menu"]], slider: [["top", "slider"]],
+  },
 };
 
 /** The places a control has on a kind's pictures. */
@@ -136,6 +154,11 @@ export function spotSize(picture: Picture, part: string): { w: number; h: number
   else if (part === "battery") size = [0.2, 0.14, false];
   else if (part === "b" && tall) size = [0.2, 0.1, false];
   else if (/^btn-(a|b|x|y|cross|circle|square|triangle|1|2|c-|lb|rb|lt|rt|lsb|rsb|p1|p2)/.test(part) || /^dir-/.test(part)) size = tall ? [0.085, 0.085, true] : [0.075, 0.075, true];
+  // Core 3.1.0: the guitar is long, so its parts are small beside its length.
+  else if (/^fret-/.test(part)) size = [0.028, 0.05, false];
+  else if (part === "strum") size = [0.035, 0.11, false];
+  else if (part === "whammy") size = [0.09, 0.05, false];
+  else if (part === "slider") size = [0.05, 0.04, false];
   else size = tall ? [0.06, 0.06, true] : [0.05, 0.05, true];
   if (/^btn-(lsb|rsb|p1|p2)$/.test(part)) size = [0.11, 0.07, false];
   return { w: size[0] * long / picture.w * 100, h: size[1] * long / picture.h * 100, round: size[2] };

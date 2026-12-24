@@ -2723,6 +2723,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     if !foreground_confirmed(surface) || candidate(&target, surface.hwnd) != Some(surface) { continue; }
                 }
                 setup_screen.release();
+                crate::eternal::display_probe::handed_over(&game.id, surface.hwnd as isize); // Core 3.1.0 (A5): read only
                 let revealed_window = (surface.hwnd, surface.game, surface.birth);
                 let faded_now = layer.as_ref().is_some_and(|value| value.opacity == 0);
                 let recovering_reveal = fullscreen_reveal == Some(revealed_window);

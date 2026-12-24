@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  DEAL_TURN_MS, OWNED_AFTER_CLOSE_MS, OWNED_EVERY_MS, SECTIONS, STORES, autoSlide, interleave, onScreen, sectionOr, showingLine,
+  DEAL_TURN_MS, OWNED_AFTER_CLOSE_MS, OWNED_EVERY_MS, SECTIONS, STORES, shownSections, ownedPollGoes, autoSlide, interleave, onScreen, sectionOr, showingLine,
   steamDealPicks, stepSlide, slideDelta, DEAL_SOURCE_LINES, storeActionFor, storeOr, storeStatCells, turnStore, watchOver, xboxMark,
 } from "./storeRules.ts";
 
@@ -19,7 +19,7 @@ test("L2/R2 turn Steam, Xbox, Epic, GOG and round again; EA, Battle.net and Ubis
 test("each store has its own sections, and a remembered one only if the store has it", () => {
   assert.deepEqual(SECTIONS.steam.map((s) => s.id), ["featured", "deals", "new", "top", "wishlist", "categories"]);
   assert.deepEqual(SECTIONS.xbox.map((s) => s.label), ["Featured", "Game Pass", "Deals"]);
-  assert.deepEqual(SECTIONS.epic.map((s) => s.label), ["Free this week", "Not on Steam", "New", "Deals"]);
+  assert.deepEqual(SECTIONS.epic.map((s) => s.label), ["Free this week", "Not on Steam", "Deals"]);
   assert.deepEqual(SECTIONS.gog.map((s) => s.label), ["Best sellers", "Deals", "Not on Steam"]);
   assert.equal(sectionOr("gog", "free"), "best");
   assert.equal(sectionOr("epic", "deals"), "deals");
@@ -117,4 +117,18 @@ test("the deal carousel is centred on the screen (each side's own gutter), wraps
   const page = read("./Storefront.tsx");
   assert.match(page, /store_deal_sources/);
   assert.match(page, /kicker: t\(DEAL_SOURCE_LINES\[source\]\)/);
+});
+
+test("a section with nothing hides, but never the first one or the one he is on (3.1.0, A7)", () => {
+  const ids = (list) => list.map((s) => s.id);
+  assert.deepEqual(ids(shownSections(SECTIONS.epic, new Set(), "free")), ["free", "notOnSteam", "deals"]);
+  assert.deepEqual(ids(shownSections(SECTIONS.epic, new Set(["notOnSteam", "free"]), "free")), ["free", "deals"]);
+  assert.deepEqual(ids(shownSections(SECTIONS.epic, new Set(["deals"]), "deals")), ["free", "notOnSteam", "deals"]);
+  assert.deepEqual(ids(shownSections(SECTIONS.gog, new Set(["deals", "notOnSteam"]), "best")), ["best"]);
+});
+
+test("the owned check rests off the Store once every buying window has closed (3.1.0, A8)", () => {
+  assert.equal(ownedPollGoes(true, false), true);
+  assert.equal(ownedPollGoes(false, true), true);
+  assert.equal(ownedPollGoes(false, false), false);
 });

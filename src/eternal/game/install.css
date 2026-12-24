@@ -16,6 +16,13 @@
 .core-dl-ring-fill { stroke: #f4f4f1; transition: stroke-dashoffset var(--core-dur-4) var(--core-ease-out); }
 .core-dl-ring.is-unknown { animation: core-dl-spin 1.6s linear infinite; }
 @keyframes core-dl-spin { to { rotate: 360deg; } }
+/* 3.1.0 (3.0.0 tour E1): on box art the mark is a small chip on the art's edge: flush with the bottom left corner, 24 px tall,
+   only its inner corner rounded, so it covers a sliver of the box rather than the printed text above it. */
+.core-install-mark.is-edge {
+  left: 0; bottom: 0; height: 1.5rem; padding: 0 .5rem 0 .4375rem; gap: .3125rem; border-radius: 0 .625rem 0 0;
+  background: rgb(0 0 0 / .82); font-size: .8125rem;
+}
+.core-install-mark.is-edge > svg { width: .875rem; height: .875rem; }
 /* Not installed: the art keeps its colour a little lower, and full when focused (1.4.0's tones). */
 :root:not(.core-aster-mode) .app:not(.uninstalled-undimmed) .cover.core-install .cover-img { filter: saturate(.7) brightness(.78); }
 :root:not(.core-aster-mode) .app .cover.core-install.is-focused .cover-img { filter: none; }

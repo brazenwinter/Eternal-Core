@@ -1,28 +1,35 @@
-/* Core 2.5.0: the now-playing strip (board T24MusicBar): 660 × 64 at 1080p, 104 px from the left, 36 px from the bottom,
-   AMOLED smoked glass like Music's own bar; never a focus stop. */
+/* Core 3.1.0 (3.0.0 tour A2, board Tour30Strip): the now-playing strip is one slim line in the hint row, not a box.
+   "Player on the bottom when music is playing ... should sit lower on screen so we can maximize content on each page."
+   At 1080p: 66 px tall, 24 px from the bottom, at the page's left edge (104 px), 48 px cover, "title · artist" and a 3 px
+   progress line under the words (44, 16, 32 and 2 px on his 1280x720 TV). No fill, no outline, no blur: text over the
+   page's own bottom fade, like the slim hint on the right. Paused: a pause mark on the cover, "· Paused", a dimmer line.
+   Never a focus stop. The room it takes is almost none (NowPlayingStrip.tsx sets --core-np-strip-room: 1rem for the
+   frame, and --core-np-strip-top: how high the line reaches, for the few things that sit at the bottom left). */
 .core-strip {
-  position: fixed; z-index: 58; left: 6.5rem; bottom: 2.25rem; width: min(41.25rem, 40vw); height: 4rem; box-sizing: border-box;
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .875rem; padding: 0 1.25rem 0 .625rem;
-  border-radius: 1rem; overflow: hidden; background: rgb(24 27 31 / .92); color: #f4f4f1;
-  box-shadow: 0 .625rem 2.5rem rgb(0 0 0 / .5), inset 0 0 0 1px rgb(244 244 241 / .08);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-  pointer-events: none; opacity: 0; translate: 0 .5rem; transition: opacity var(--core-dur-3) var(--core-ease-out), translate var(--core-dur-3) var(--core-ease-out);
+  position: fixed; z-index: 58; left: var(--pad-x, 6.5rem); bottom: 1.5rem; width: min(32.5rem, 40vw); height: 4.125rem; box-sizing: border-box;
+  display: flex; align-items: center; gap: 1rem; padding: 0; background: transparent; color: #f4f4f1; white-space: nowrap;
+  pointer-events: none; opacity: 0; translate: 0 .5rem;
+  transition: opacity var(--core-dur-3) var(--core-ease-out), translate var(--core-dur-3) var(--core-ease-out);
 }
-.core-strip.is-shown { opacity: .6; translate: 0 0; }
+.core-strip.is-shown { opacity: .84; translate: 0 0; }
 .core-strip.is-shown.is-lit { opacity: 1; transition-duration: var(--core-dur-2); }
-.core-strip.is-still { transition: none; translate: 0 0; }
-.core-strip-line { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgb(244 244 241 / .12); }
-.core-strip-line > i { position: absolute; left: 0; top: 0; bottom: 0; background: #f4f4f1; }
-.core-strip-art { width: 2.875rem; height: 2.875rem; border-radius: .5625rem; overflow: hidden; display: grid; place-items: center;
-  background: linear-gradient(155deg, rgb(224 49 74 / .9), #3b0a14); font-size: 1.125rem; }
+.core-strip.is-still { transition: opacity var(--core-dur-2) linear; translate: 0 0; }
+.core-strip-art { position: relative; flex: none; width: 3rem; height: 3rem; border-radius: .5625rem; overflow: hidden; display: grid; place-items: center;
+  background: linear-gradient(155deg, rgb(224 49 74 / .9), #3b0a14); font-size: 1.125rem; box-shadow: 0 .25rem 1rem rgb(0 0 0 / .55); }
 .core-strip-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.core-strip-copy { display: grid; min-width: 0; }
-.core-strip-title, .core-strip-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-strip-title { font-size: 1.125rem; font-weight: 650; }
-.core-strip-artist { font-weight: 550; color: rgb(244 244 241 / .6); }
-.core-strip-sub { margin-top: .125rem; font-size: .875rem; color: rgb(244 244 241 / .55); }
-.core-strip-glyph { display: grid; place-items: center; color: rgb(244 244 241 / .8); }
-/* The room the strip takes is the page frame's (look/frame.css reads --core-np-strip-room, which NowPlayingStrip.tsx sets):
-   every page ends above the strip. Nothing pads .view here any more (3.0.0). */
-@media (prefers-reduced-motion: reduce) { .core-strip { transition: none; translate: 0 0; } }
+.core-strip-pause { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .5); color: #fff;
+  opacity: 0; transition: opacity var(--core-dur-2) var(--core-ease-out); }
+.core-strip.is-paused .core-strip-pause { opacity: 1; }
+.core-strip-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 1.375rem; font-weight: 650;
+  text-shadow: 0 1px .75rem rgb(0 0 0 / .9), 0 0 .25rem rgb(0 0 0 / .8); }
+.core-strip-title { transition: color var(--core-dur-2) var(--core-ease-out); }
+.core-strip.is-paused .core-strip-title { color: rgb(244 244 241 / .7); }
+.core-strip-artist { font-weight: 550; color: rgb(244 244 241 / .62); }
+/* The progress line: under the words, from the cover's edge to the line's end. scaleX, never width (motion rules). */
+.core-strip-line { position: absolute; left: 4rem; right: 0; bottom: .25rem; height: 3px; border-radius: 2px; overflow: hidden; background: rgb(244 244 241 / .22);
+  transition: opacity var(--core-dur-2) var(--core-ease-out); }
+.core-strip-line > i { position: absolute; inset: 0; border-radius: inherit; background: #f4f4f1; transform-origin: left center; transform: scaleX(var(--core-strip-at, 0)); }
+.core-strip.is-paused .core-strip-line { opacity: .6; }
+.core-strip.is-paused .core-strip-line > i { background: rgb(244 244 241 / .6); }
+@media (prefers-reduced-motion: reduce) { .core-strip { translate: 0 0; } }
 html.core-aster-mode .core-strip { display: none; }

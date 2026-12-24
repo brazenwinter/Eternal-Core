@@ -72,6 +72,9 @@ mod native {
         let app = app.clone();
         let _ = std::thread::Builder::new().name("main-thread-watch".into()).spawn(move || {
             let mut stuck_since: Option<u64> = None;
+            // Core 3.0.1: when this thread itself first saw the main thread stuck (its own clock, so a PC that slept, and
+            // came back before the main thread could answer, never reads as a freeze).
+            let mut seen_stuck_at: Option<u64> = None;
             loop {
                 if !QUEUED.swap(true, Ordering::AcqRel) && app.run_on_main_thread(move || {
                     BEAT.store(started.elapsed().as_millis() as u64, Ordering::Release);
@@ -83,14 +86,20 @@ mod native {
                 match stuck_since {
                     None if silent >= 5_000 => {
                         stuck_since = Some(now - silent);
+                        seen_stuck_at = Some(now);
                         let mut foreground_pid = 0;
                         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground_pid)); }
                         crate::log::warn(&format!("main thread unresponsive for {} s (aster pid {}, foreground pid {})",
                             silent / 1000, std::process::id(), foreground_pid));
                     }
+                    // Core 3.0.1: frozen for good: restart rather than stay frozen (eternal/gray_guard.rs).
+                    Some(_) if silent >= 5_000 && seen_stuck_at.is_some_and(|at| crate::eternal::gray_guard::stuck_for_good(now.saturating_sub(at))) => {
+                        crate::eternal::gray_guard::main_thread_frozen(silent);
+                    }
                     Some(since) if silent < 2_000 => {
                         crate::log::warn(&format!("main thread responsive again after {} s", now.saturating_sub(since) / 1000));
                         stuck_since = None;
+                        seen_stuck_at = None;
                     }
                     _ => {}
                 }

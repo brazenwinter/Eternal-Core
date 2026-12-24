@@ -3,9 +3,10 @@
    - pages are black (the starfield shows through);
    - content runs to the bottom of the screen: a fixed page ends 36 px up (2.25rem at 1080p, 24 CSS px at 1280x720), a
      scrolling list runs to the edge and fades out over the last 4rem only, and rests 48 px up at the end of its scroll;
-   - while the music strip shows (--core-np-strip-room on :root, set by music/strip/NowPlayingStrip.tsx) every page ends
-     above it, so nothing sits under the strip. The frame carries the strip's room into each page (the strip's old
-     padding on .view moved nothing, since every page is positioned inside it, and is gone);
+   - while the music strip shows (--core-np-strip-room on :root, set by music/strip/NowPlayingStrip.tsx) the frame carries
+     its room into each page. Since 3.1.0 (A2) the strip is a slim line in the hint row and that room is 1rem: lists run
+     to the edge and fade under it; what sits at the bottom left (Home's shelf, the Store's focus line, Media's info line)
+     rises to --core-np-strip-top, the top of the line;
    - one way to show hints: the slim hint (footer/SlimHint.tsx), as text floating over the fade, with no box behind it;
    - no filled grey boxes: a thin outline or the focus ring marks a group. The Control Center's widgets and the options
      sheets stay cards (they float over other screens); the drop, notices, the volume pill and the music strip float too,
@@ -68,15 +69,19 @@
 :root:not(.core-aster-mode) .aster-tab-page:where(:not(.has-playerbar, .is-embedded, .cinema-page)) { bottom: var(--core-page-bottom); }
 :root:not(.core-aster-mode) .power-settings-panel > .aster-tab-page { bottom: auto; }
 :root:not(.core-aster-mode) .aster-streaming-player.is-expanded .aster-tab-page { bottom: 0; }
-/* Music: the list runs to the edge and fades (not with the player bar, which covers the foot itself). */
-:root:not(.core-aster-mode) .aster-tab-page.core-music14:not(.has-playerbar) .cm-scroll {
+/* Music: the list runs to the edge and fades (with the player card, music/bar.css does the same round the card). Not on
+   the full player (3.1.0, U5): a mask clips everything outside its box, and the player's side menu and glow reach past
+   .cm-scroll, so the fade cut them off. */
+:root:not(.core-aster-mode) .aster-tab-page.core-music14:not(.has-playerbar, .is-player) .cm-scroll {
   margin-bottom: calc(-1 * var(--core-page-bottom)); padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
   scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
 }
 
 /* Home without Continue watching: the shelf sits 44 px up (was 6.8rem) and the hero comes down with it, the same 22.2rem
    above the shelf as before. 2.5.0's Continue watching layout (.core-home-cw on the root) keeps its own. */
-:root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: calc(var(--core-page-bottom) + .5rem); }
+/* 3.1.0 (A2, board Tour30Strip): while the music line shows, the shelf sits just above it (44 px up becomes 92 px), the
+   one page that moves for it, because its shelf is pinned to the bottom. */
+:root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: max(calc(var(--core-page-bottom) + .5rem), var(--core-np-strip-top, 0rem)); }
 :root:not(.core-aster-mode):not(.core-home-cw) .home:not(.has-square-shelf) .hero { bottom: calc(var(--home-shelf-bottom) + 22.2rem); }
 
 /* Library and Emulation: the cards run to the edge and fade over the last 4rem only (was 8rem up to 4.5rem). */
@@ -115,7 +120,7 @@
   scroll-padding-bottom: calc(var(--core-page-fade) + 2.5rem + var(--core-page-strip)); mask-image: var(--core-page-mask);
 }
 :root:not(.core-aster-mode) .core-store-focus {
-  bottom: max(1.125rem, var(--core-page-strip)); right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;
+  bottom: max(1.125rem, var(--core-np-strip-top, 0rem)); right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;
   text-shadow: 0 1px .75rem rgb(0 0 0 / .9);
 }
 :root:not(.core-aster-mode) .core-store-panel { bottom: var(--core-page-bottom); }
@@ -134,8 +139,8 @@
 
 /* Media: the tiles end above a slimmer info line at the foot (was body 7.5rem, a 6rem grey band); the viewer's bar floats
    just above the hints (was 5.5rem). */
-:root:not(.core-aster-mode) .core-media-body { bottom: calc(var(--core-page-strip) + 5.25rem); }
-:root:not(.core-aster-mode) .core-media-info { bottom: var(--core-page-strip); height: 4.5rem; }
+:root:not(.core-aster-mode) .core-media-body { bottom: calc(var(--core-np-strip-top, var(--core-page-strip)) + 5.25rem); }
+:root:not(.core-aster-mode) .core-media-info { bottom: var(--core-np-strip-top, var(--core-page-strip)); height: 4.5rem; }
 :root:not(.core-aster-mode) .core-media-viewer-bar { bottom: calc(var(--core-page-bottom) + 2.25rem); }
 
 /* Activities, Quick Resume and Achievements pages: the frame's bottom (was 5.5rem); their lists run to the edge. */
@@ -240,12 +245,12 @@
 
 /* ===== What floats over every page: dark glass in black ===== */
 /* The drop, a notice, the volume pill: black glass with the outline, readable over a game, never the gunmetal slab. No
-   blur on the drop (it unrolls with a clip, and a blur under a moving clip costs frames). */
-:root:not(.core-aster-mode) .core-activity-drop { background: rgb(0 0 0 / .9); box-shadow: 0 1.875rem 5rem rgb(0 0 0 / .6), var(--core-frame-outline); }
+   blur on the drop (it unrolls with a clip, and a blur under a moving clip costs frames). 3.1.0 (M4): the drop's fill and
+   edge are layers of its own (core-activities.css), so they're given here as values. */
+:root:not(.core-aster-mode) .core-activity-drop { --core-drop-bg: rgb(0 0 0 / .9); --core-drop-edge: 0 1.875rem 5rem rgb(0 0 0 / .6), var(--core-frame-outline); }
 :root:not(.core-aster-mode) .core-notice-card { background: var(--core-float-bg); box-shadow: var(--core-float-shadow), var(--core-frame-outline); }
 :root:not(.core-aster-mode) .core-volume-pill { background: var(--core-float-bg); box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45), var(--core-frame-outline); }
-/* The music strip already blurs what's under it: black glass, the outline. */
-:root:not(.core-aster-mode) .core-strip { background: rgb(0 0 0 / .72); box-shadow: 0 .625rem 2.5rem rgb(0 0 0 / .5), var(--core-frame-outline); }
+/* The music strip (3.1.0, A2): a line of text in the hint row, with no glass at all (music/strip/strip.css). */
 /* The photo viewer's bar floats over the picture. */
 :root:not(.core-aster-mode) .core-media-viewer-bar { background: rgb(0 0 0 / .6); box-shadow: var(--core-frame-outline); }
 

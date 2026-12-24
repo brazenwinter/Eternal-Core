@@ -19,6 +19,7 @@ import { weatherConditionName } from "../../weatherLocations";
 import { CanonCountdownLine } from "../motion/canon";
 import { headerLines } from "./timeRules";
 import { DUR, EASE, SEC } from "../look/motion";
+import { BatteryChips } from "../pads/BatteryChips"; // Core 3.1.0 (A3)
 
 function useNow(every: number) {
   const [now, setNow] = useState(() => new Date());
@@ -116,6 +117,7 @@ export function DropClockHead() {
     {/* 3.0.0 (2.5.0 tour, review L6, board Tour25Small (b)): the Canon Events countdown on its own line under the date,
         "Christmas in 2 days · New Year in 9", dot-separated and never cut short (core-activities.css). */}
     <div className="core-drophead-canon"><CanonCountdownLine /></div>
+    <BatteryChips where="drop" />{/* Core 3.1.0 (A3, board Tour30Battery): a chip per controller under the clock */}
     {volume && <div className="core-drophead-volume" role="img" aria-label={t("Volume {n}", { n: volume.level })}><VolumeMeter level={volume.level} /></div>}
   </header>;
 }

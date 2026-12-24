@@ -4,7 +4,7 @@
 const SHORT: Record<string, string> = {
   nes: "NES", fds: "Disk System", snes: "SNES", n64: "N64", gc: "GameCube", wii: "Wii", wiiu: "Wii U",
   gb: "Game Boy", gbc: "Game Boy Color", gba: "GBA", nds: "DS", "3ds": "3DS", switch: "Switch",
-  ps1: "PlayStation", ps2: "PS2", ps3: "PS3", psp: "PSP", vita: "Vita",
+  ps1: "PlayStation", ps2: "PS2", ps3: "PS3", ps4: "PS4", psp: "PSP", vita: "Vita",
   "master-system": "Master System", "mega-drive": "Mega Drive", saturn: "Saturn", dreamcast: "Dreamcast",
   xbox: "Xbox", xbox360: "Xbox 360", arcade: "Arcade",
 };

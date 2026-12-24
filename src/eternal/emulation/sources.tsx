@@ -17,7 +17,7 @@ import { TextPrompt } from "../../components/TextPrompt";
 import { errorText, t } from "../../i18n";
 import { Layer, useInput } from "../../input";
 import { toast, useStore } from "../../store";
-import { core, useCoreSecrets } from "../coreApi";
+import { core, rommSignedIn, useCoreSecrets } from "../coreApi";
 import { missingLine, scanConsoleQuietly } from "../romm/rommLibrary";
 import { eternalSettings, setEternal } from "../settings";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
@@ -41,8 +41,7 @@ function log(message: string) {
   void import("../../api").then(({ api }) => api.log("info", `[core] sources ${message}`));
 }
 
-const rommReady = () => !!eternalSettings().rommUrl && useCoreSecrets.getState().set.includes("romm-username")
-  && useCoreSecrets.getState().set.includes("romm-password");
+const rommReady = () => !!eternalSettings().rommUrl && rommSignedIn(useCoreSecrets.getState().set); // 3.1.0: or paired by code
 
 export function megabytes(bytes: number) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;

@@ -51,6 +51,9 @@ pub struct Context {
     pub injected: bool,
     /// Core sent it itself.
     pub core_mark: bool,
+    /// Core 3.1.0 (T5): the window in front is one of Core's own web windows (the Steam store window, a sign-in), where
+    /// the controller drives a web page as a pointer and Steam's trackpad clicks are wanted (Steam's age check).
+    pub web_window: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +75,8 @@ pub enum Verdict { Pass, Drop(Why), Wait }
 pub fn steam_copy_possible(input: Input, ctx: &Context) -> bool {
     let pressed = match input {
         Input::Key { vk, down } => down && vk != FOREGROUND_KEY,
-        Input::Click { down, .. } => down,
+        // Core 3.1.0 (T5): a click in Core's own web window always passes (his trackpad clicks on Steam's pages).
+        Input::Click { down, .. } => down && !ctx.web_window,
         Input::Wheel | Input::Move => false,
     };
     pressed && ctx.injected && !ctx.core_mark && ctx.core_front && ctx.controller_open && ctx.steam_running
@@ -343,13 +347,19 @@ mod filter {
     /// The filter's answer for one input: true drops it. Runs on the filter's thread, inside Windows' input path.
     fn judge(input: Input, injected: bool, marked: bool) -> bool {
         let at = now();
+        let clicked = matches!(input, Input::Click { down: true, .. });
         let ctx = Context {
             core_front: injected && crate::eternal::procs::core_in_front(),
             controller_open: OPEN.load(Ordering::Acquire),
             steam_running: STEAM.load(Ordering::Acquire),
             injected,
             core_mark: marked,
+            // Core 3.1.0 (T5): only for an injected click, only when a Core web window (login_window's list) is in front.
+            web_window: clicked && injected && crate::login_window::owns(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }),
         };
+        if ctx.web_window && ctx.core_front && ctx.controller_open && ctx.steam_running && !marked {
+            say("[core:pads] a click in Core's web window passed (Steam's trackpad and triggers click there)".into());
+        }
         GATE.with(|gate| {
             let mut gate = gate.borrow_mut();
             let verdict = match gate.first_look(input, &ctx, at, activity()) {
@@ -403,7 +413,7 @@ mod filter {
 mod tests {
     use super::*;
 
-    const STEAM: Context = Context { core_front: true, controller_open: true, steam_running: true, injected: true, core_mark: false };
+    const STEAM: Context = Context { core_front: true, controller_open: true, steam_running: true, injected: true, core_mark: false, web_window: false };
     const ENTER: Input = Input::Key { vk: 0x0D, down: true };
     const ENTER_UP: Input = Input::Key { vk: 0x0D, down: false };
 
@@ -522,5 +532,15 @@ mod tests {
         let sources = sources_line(&[(3, 0, [0; 6], "hidapi")], true);
         assert!(sources.starts_with("[core:pads] Steam Controller sources: Core reads it itself (SDL pad 3 via hidapi)"));
         assert!(sources.ends_with("(Steam running)"));
+    }
+
+    #[test]
+    fn a_click_in_cores_web_window_passes_but_keys_still_drop() {
+        let mut gate = Gate::default();
+        let web = Context { web_window: true, ..STEAM };
+        let click = Input::Click { button: Button::Left, down: true };
+        assert_eq!(gate.first_look(click, &web, 1_006, Some(1_000)), Verdict::Pass);
+        assert_eq!(gate.first_look(click, &STEAM, 1_006, Some(1_000)), Verdict::Drop(Why::After(6)), "in Core's menus it still drops");
+        assert_eq!(gate.first_look(ENTER, &web, 1_206, Some(1_200)), Verdict::Drop(Why::After(6)), "keys keep their filter");
     }
 }

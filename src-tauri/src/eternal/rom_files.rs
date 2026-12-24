@@ -44,7 +44,7 @@ fn companions(path: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn to_recycle_bin(files: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn to_recycle_bin(files: &[PathBuf]) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     // A list of names, each ending in a zero, the list ending in another.
@@ -65,7 +65,7 @@ fn to_recycle_bin(files: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn to_recycle_bin(_files: &[PathBuf]) -> Result<(), String> { Err("Only on Windows".into()) }
+pub(crate) fn to_recycle_bin(_files: &[PathBuf]) -> Result<(), String> { Err("Only on Windows".into()) }
 
 /// Moves a ROM's files (and the tracks its sheet names) to the Recycle Bin. The number of files moved.
 pub fn recycle(paths: &[String]) -> Result<usize, String> {

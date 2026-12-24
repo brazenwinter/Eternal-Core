@@ -31,6 +31,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { t } from "../../i18n";
 import { playbackLanguageName } from "../../cinemaPlayback";
 import type { PipSource } from "./pipPlayer";
+import { CROPDETECT_KEYS, mpvChapterList, mpvFilterMetadata, mpvTrackList, type MpvGet } from "./mpvRead"; // 3.1.0 (F3)
 import { firstSubtitleIn, matchTrack, nextAudio, nextSubtitle, subScaleFor, trackState, type PipTrack } from "./pipTracks";
 import { agreed, cropFromDetect, cropFromVideo, mpvCrop, NO_CROP, sameCrop, shapeOf, type Crop } from "./pipShape";
 import { creditsStart, nextCardFill, nextCardLine } from "../streams/nextUpRules"; // 2.4.0; 2.5.0 the Next card's words
@@ -44,6 +45,8 @@ const describe = (crop: Crop) => `top ${(crop.top * 100).toFixed(1)}%, bottom ${
   + `left ${(crop.left * 100).toFixed(1)}%, right ${(crop.right * 100).toFixed(1)}%`;
 
 /** 3.0.0 (B7): a line in Core's log from this window, under [core:pip]. */
+/** 3.1.0 (F3): the plugin's synchronous read, for the one-property-at-a-time readers (mpvRead.ts). */
+const getter = (api: typeof import("tauri-plugin-libmpv-api")): MpvGet => (name, format) => api.getProperty<unknown>(name, format);
 const pipLog = (line: string) => void import("../../api").then(({ api: app }) => app.log("info", `[core:pip] ${line}`)).catch(() => {});
 
 async function tellShape(aspect: number | null, crop?: string) {
@@ -187,8 +190,9 @@ export function PipWindow() {
       }
       if (wanted.length) pipLog(`window added ${added} of ${wanted.length} subtitles`);
       if (source.wish && live()) {
-        const list = await api.getProperty<unknown>("track-list", "node").catch(() => null);
-        const tracks = Array.isArray(list) ? list as PipTrack[] : [];
+        // 3.1.0 (F3): one property at a time (the plugin refuses a "node" read of track-list).
+        const tracks: PipTrack[] = await mpvTrackList(getter(api)).catch(() => []);
+        pipLog(`window reads ${tracks.length} tracks (${tracks.filter((track) => track.type === "sub").length} subtitles)`);
         const audio = matchTrack(tracks, "audio", source.wish.audio, sameLanguage);
         if (audio) await api.setProperty("aid", String(audio.id)).catch(() => {});
         if (source.wish.sub === null) await api.setProperty("sid", "no").catch(() => {});
@@ -212,7 +216,7 @@ export function PipWindow() {
           if (!added) return null;
           await sleep(seconds * 1000);
           if (!live()) return null;
-          const meta = await api.getProperty("vf-metadata/coredetect", "node").catch(() => null);
+          const meta = await mpvFilterMetadata(getter(api), "coredetect", CROPDETECT_KEYS).catch(() => null); // 3.1.0 (F3)
           await api.command("vf", ["remove", "@coredetect"]).catch(() => {});
           const [w, h] = await Promise.all([number("width"), number("height")]);
           return cropFromDetect(meta, w, h);
@@ -304,8 +308,7 @@ export function PipWindow() {
     if (player) return htmlTrackList(player);
     const api = mpv.current;
     if (!api) return [];
-    const list = await api.getProperty<unknown>("track-list", "node").catch(() => null);
-    return Array.isArray(list) ? list as PipTrack[] : [];
+    return mpvTrackList(getter(api)).catch(() => []); // 3.1.0 (F3)
   };
   const wishOf = (tracks: PipTrack[]) => {
     const sub = tracks.find((track) => track.type === "sub" && track.selected);
@@ -326,7 +329,7 @@ export function PipWindow() {
     const text = async (name: string) => { try { return await api.getProperty<string | null>(name, "string"); } catch { return null; } };
     const [position, duration, pause, eof, volume] = await Promise.all([text("time-pos"), text("duration"), text("pause"), text("eof-reached"), text("volume")]);
     // 2.4.0: the file's marked credits, so the next episode jumps early only there (streams/nextUpRules.ts).
-    const chapters = await api.getProperty<unknown>("chapter-list", "node").catch(() => null);
+    const chapters = await mpvChapterList(getter(api)).catch(() => null); // 3.1.0 (F3)
     const credits = creditsStart(chapters, Number(duration) || status.duration);
     return { position: Number(position) || status.position, duration: Number(duration) || status.duration, playing: pause !== "yes", ended: eof === "yes",
       volume: volume == null ? status.volume : Math.round(Number(volume) || 0), credits, ...extra };

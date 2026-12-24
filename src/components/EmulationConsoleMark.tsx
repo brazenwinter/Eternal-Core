@@ -20,6 +20,7 @@ const consoleNames = {
   ps1: "Sony PlayStation",
   ps2: "Sony PlayStation 2",
   ps3: "Sony PlayStation 3",
+  ps4: "Sony PlayStation 4", // Core 3.1.0
   psp: "Sony PlayStation Portable",
   vita: "Sony PlayStation Vita",
   "master-system": "SEGA Master System",
@@ -42,7 +43,7 @@ export const emulationConsoleName = (consoleId: string): string =>
   Object.hasOwn(consoleNames, consoleId) ? consoleNames[consoleId as keyof typeof consoleNames] : consoleId;
 
 export function hasEmulationConsoleWordmark(consoleId: string | undefined) {
-  return !!consoleId && consoleId !== "arcade" && Object.hasOwn(consoleNames, consoleId);
+  return !!consoleId && consoleId !== "arcade" && consoleId !== "ps4" /* Core 3.1.0: no PS4 wordmark file, the name stands */ && Object.hasOwn(consoleNames, consoleId);
 }
 
 // Andrea, 10 Dec (E11): the Emulation library's collections show only each console's horizontal logo

@@ -15,6 +15,7 @@
 // App.tsx mounts this as the For You tab (one Core hook, docs/eternal/UPSTREAM.md).
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Glyph } from "../../components/Glyph";
 import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
 import { InlineKeyboard } from "../../components/InlineKeyboard";
@@ -40,6 +41,7 @@ import { carOf, homeGrid, HUB_LABELS, HUB_SECTIONS, nextSection, sliderOf, statu
   type HubEntity, type HubSection, type TalkEntry } from "./hubRules";
 import { HomeTile, Icon, type HubIcon } from "./HomeTile";
 import { JarvisCore } from "./marks";
+import { useCoreMarks } from "../shell/marks";
 import { todayPicks } from "./picks";
 import { JarvisPlay } from "./Play";
 import { jarvisSpeak } from "./speak";
@@ -120,8 +122,11 @@ function HubHeader() {
   const pill = statusPill(configured, last?.from);
   const reduced = useReducedMotion();
   const said = line ?? t("Good to see you, sir.");
+  // 3.1.0 (3.0.0 tour J1, board Tour30Home): one Jarvis mark on screen, the top bar's; the bubble hangs from it. Aster mode
+  // (whose top bar draws Aster's own icon) keeps the header's mark.
+  const marks = useCoreMarks();
   return <header className="core-hub-head">
-    <JarvisCore className="core-hub-mark" title="Jarvis" />
+    {!marks && <JarvisCore className="core-hub-mark" title="Jarvis" />}
     <div className="core-hub-say">
       <AnimatePresence mode="wait" initial={false}>
         <motion.p key={said} className="core-hub-bubble" initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .94, x: -8 }}
@@ -129,7 +134,8 @@ function HubHeader() {
           {said}
         </motion.p>
       </AnimatePresence>
-      <span className="core-hub-holdy"><kbd>{t("Hold Y")}</kbd>{t("talk to Jarvis")}</span>
+      {/* 3.1.0 (J1): Jarvis is Select since 3.0.0, drawn as the pad's own button (the touchpad on the DualSense). */}
+      <span className="core-hub-holdy">{t("Hold")}<span className="core-hub-holdy-key"><Glyph b="view" size={.85} /></span>{t("talk to Jarvis")}</span>
     </div>
     <span className={`core-jw-pill core-hub-pill${pill.home ? " is-home" : ""}`}><i aria-hidden="true" />{t(pill.text)}</span>
   </header>;
@@ -412,7 +418,7 @@ function TalkSection({ active, rows, typing, setTyping }: {
   const [about, setAbout] = useState<TalkEntry | null>(null);
   const type = (entry: TalkEntry | null) => { setAbout(entry); setText(""); setTyping(true); };
   const [focused] = useHubFocus(box, active && !typing, (id) => {
-    if (id === "hold") return say(t("Hold Y and speak, sir. Let go when you're done."));
+    if (id === "hold") return say(t("Hold Select and speak, sir. Let go when you're done."));
     if (id === "type") return type(null);
     const entry = list.find((item) => `talk:${item.at}` === id);
     if (entry) type(entry);
@@ -433,7 +439,7 @@ function TalkSection({ active, rows, typing, setTyping }: {
     <div className="core-hub-talk-actions">
       <button type="button" data-hub-item="hold" className={`core-hub-way is-voice${focus("hold")}`}>
         <span className="core-hub-way-mark" aria-hidden="true"><Icon name="mic" /></span>
-        <span><b>{t("Hold Y to talk")}</b><small>{t("Your controller's mic, or the room")}</small></span>
+        <span><b>{t("Hold Select to talk")}</b><small>{t("Your controller's mic, or the room")}</small></span>
       </button>
       <button type="button" data-hub-item="type" className={`core-hub-way${focus("type")}`} onClick={() => type(null)}>
         <span className="core-hub-way-mark" aria-hidden="true"><Icon name="keys" /></span>
@@ -455,7 +461,7 @@ function TalkSection({ active, rows, typing, setTyping }: {
         <span><b>{t("You")}: {entry.asked}</b><small>{entry.answer}</small></span>
         <em>{t(talkFrom(entry))} · {clock(entry.at)}</em>
       </button>)}
-    </div> : <p className="core-hub-talk-empty">{t("Nothing asked yet. Hold Y anywhere in Core, or type a question here.")}</p>}
+    </div> : <p className="core-hub-talk-empty">{t("Nothing asked yet. Hold Select anywhere in Core, or type a question here.")}</p>}
   </div>;
 }
 
@@ -496,6 +502,14 @@ export function JarvisTab({ active }: { active: boolean }) {
     ...(section !== "talk" ? [{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
       run: () => { forgetTalk(); say(t("Forgotten, sir.")); } }] : []),
   ];
+  // 3.1.0 (J1, board Tour30Home): stars behind Today, Home and Talk, as on Apps, instead of Home's art showing through the
+  // outline-only cards; Play keeps its pick's art, under a dark scrim (hub.css). The root class hides the art layers of
+  // the Background ("tonight" shares Home's), so App.tsx and Background.tsx are untouched.
+  const bare = active && section !== "play";
+  useEffect(() => {
+    document.documentElement.classList.toggle("core-hub-stars", bare);
+    return () => document.documentElement.classList.remove("core-hub-stars");
+  }, [bare]);
   const tabDir = useTabDirection(section, HUB_SECTIONS, "jarvis"); // 3.0.0 (M3): sections slide toward L1/R1, never a cut
   return <main className="core-hub" aria-label={t("Jarvis")} data-section={section} data-core-tab-dir={tabDir}>
     <HubHeader />

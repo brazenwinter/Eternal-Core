@@ -25,6 +25,7 @@ import { pressOrHold } from "./hold";
 import { closeControlCenter } from "./home";
 import { KEEPER_WORDS, shellButtonKeeper, type ShellKeeper } from "./map";
 import { openOverVideo } from "./overVideo";
+import { useCoreShell } from "./state";
 
 type Origin = Parameters<Handler>[3];
 
@@ -97,6 +98,11 @@ function whereFrom(): From {
   return { name: top > ORBIT_PRIORITY ? `${screen}, under a dialog (layer ${top})` : screen, step: "none" };
 }
 
+/** The Activities drop is out and not already rolling up (shell/CoreActivities.tsx draws it and reports `dropOpen`). One
+ *  check for the two 3.1.0 slices that each logged the close (motion read the page, controls read the store). */
+const activitiesDropOpen = () => typeof document !== "undefined"
+  && (!!document.querySelector(".core-activity-drop:not(.is-closing)") || (!!useCoreShell.getState().dropOpen && !document.querySelector(".core-activity-drop.is-closing")));
+
 /** Waits (up to `ms`) until `ready` answers true; true when it did. */
 function until(ready: () => boolean, ms = 1500): Promise<boolean> {
   const started = performance.now();
@@ -122,6 +128,13 @@ async function act(action: "l3" | "r3", held: boolean, from: From) {
   if (shell.fullScreenVideo()) openOverVideo(line, { page: held });
   // L3 with Orbit open closes it, wherever Orbit was opened from.
   if (action === "l3" && !held && shell.orbitOpen()) { shell.l3.tap(); log("L3 → Orbit closed"); return; }
+  // Core 3.1.0 (3.0.0 tour: "closing the drop with R3 is logged as an open"): R3 with the Activities drop open closes it,
+  // and says so. It lifts nothing (3.0.0 lifted the next layer over the drop itself, "lifted over layer 43").
+  if (action === "r3" && !held && activitiesDropOpen()) {
+    const done = shell.r3.tap();
+    log(`R3 → Activities closed${done ? "" : ": not now"}`);
+    return;
+  }
   const overDrop = action === "r3" && !held && from.step === "cc"; // the drop opens over the Control Center
   if (from.step === "ccGame") {
     closeControlCenter(true);

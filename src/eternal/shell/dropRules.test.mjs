@@ -81,6 +81,22 @@ test("the Activities box: the clock is its header (no second big clock), five ro
   assert.ok(!activities.includes('<ClockHeader size="drop"'), "2.4.0's big clock header is gone from the drop");
   assert.match(activities, /const VISIBLE_ROWS = 5;/);
   const css = readFileSync(new URL("./core-activities.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(css, /@keyframes core-drop-unroll \{\n  from \{ clip-path: inset\(0 0 calc\(100% - var\(--core-drop-headclip\)\)/);
+  // 3.1.0 (M4): the fill unrolls from the clock (its first frame shows the clock's room) with a soft edge.
+  assert.match(css, /\.core-activity-drop::before \{[^}]*--core-unroll-from: calc\(var\(--core-drop-headclip\) \+ 1\.5rem\)/);
+  assert.match(css, /@keyframes core-drop-unroll \{\n  from \{\n    --core-unroll: var\(--core-unroll-from, 0px\);/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{ \.core-activity-drop\.is-opening, \.core-activity-drop\.is-closing \{ animation: none; \} \}/);
+});
+
+test("3.1.0 A1: the volume pill is centred in the notices' box (same right edge, same width) and logs where it sat", async () => {
+  const { pillLine } = await import("./dropRules.ts");
+  assert.match(pillLine({ left: 1485, right: 1785 }, { left: 1400, width: 470 }), /middle on the notices' middle/);
+  assert.match(pillLine({ left: 1570, right: 1870 }, { left: 1400, width: 470 }), /\+85 px from the notices' middle/);
+  const css = readFileSync(new URL("./core-activities.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const last = css.lastIndexOf(".core-volume-window {");
+  const rule = css.slice(last, css.indexOf("}", last));
+  assert.match(rule, /right: var\(--core-drop-right/);
+  assert.match(rule, /width: var\(--core-drop-width/);
+  assert.match(rule, /justify-content: center/);
+  const drop = readFileSync(new URL("./NoticeDrop.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(drop, /\[core:volume\] \$\{pillLine\(/);
 });

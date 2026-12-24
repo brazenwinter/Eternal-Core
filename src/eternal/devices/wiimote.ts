@@ -35,10 +35,32 @@ let two: { since: number; fired: boolean; timer: number } | null = null;
 /** Buttons pressed as part of a minus chord: their release is the chord's, never a screen's. */
 const chordKeep = new Set<Action>();
 
+/** Core 3.1.0 (A4): Home held with + held 0.6 s opens every shortcut (the remote has no stick to click). Home alone opens the
+ *  Control Center as it's let go, as on every other pad. */
+let homeDown: { chord: boolean; timer: number } | null = null;
+
 function press(action: Action, pressed: boolean) {
   useWiimote.setState((s) => ({ pressed: pressed ? [...s.pressed.filter((a) => a !== action), action] : s.pressed.filter((a) => a !== action) }));
   window.clearTimeout(timers.get(action));
   timers.delete(action);
+  if (action === "home") {
+    if (pressed) { homeDown = { chord: false, timer: 0 }; return; }
+    const entry = homeDown;
+    homeDown = null;
+    if (entry) window.clearTimeout(entry.timer);
+    if (!entry?.chord) dispatch("home");
+    return;
+  }
+  if (homeDown && action === "menu") {
+    const entry = homeDown;
+    entry.chord = true;
+    window.clearTimeout(entry.timer);
+    if (pressed) entry.timer = window.setTimeout(() => {
+      if (homeDown !== entry) return;
+      void import("../controls/ShortcutList").then(({ toggleShortcutList }) => toggleShortcutList("wiimote", "core"));
+    }, HOLD_MS);
+    return;
+  }
   if (action === "view") {
     if (pressed) {
       const entry = { since: performance.now(), chord: false, fired: false, timer: 0, held: new Set<Action>() };

@@ -121,7 +121,7 @@ test("the gap between songs is only measured when one runs into the next by itse
 });
 
 /** A stand-in music.youtube.com with YouTube Music's player, queue store and player bar. */
-function page({ playing = null, silent = false } = {}) {
+function page({ playing = null, silent = false, radio = [] } = {}) {
   const posted = [], navigations = [], fetched = [], assigned = [], timers = [], clicks = [];
   const queue = [];
   const reducer = {
@@ -150,7 +150,12 @@ function page({ playing = null, silent = false } = {}) {
   const button = (name) => ({ click: () => clicks.push(name), querySelector: () => null, getAttribute: () => null });
   const bar = { querySelector: (selector) => ({ ".next-button": button("next"), ".previous-button": button("previous"), ".shuffle": button("shuffle"), ".repeat": button("repeat") })[selector] ?? null };
   const app = {
-    networkManager: { fetch: async (path, body) => { fetched.push({ path, body }); return { queueDatas: body.videoIds.map((id) => ({ content: renderer(id) })) }; } },
+    networkManager: { fetch: async (path, body) => {
+      fetched.push({ path, body });
+      // 3.1.0 (U4): a radio answer (YouTube Music's /next with RDAMVM<id>), its songs as queue panel rows.
+      if (path === "/next") return { contents: { panel: { contents: radio.map((id) => renderer(id)) } } };
+      return { queueDatas: body.videoIds.map((id) => ({ content: renderer(id) })) };
+    } },
     dispatchEvent: (event) => { navigations.push(event.detail); return true; },
   };
   const elements = { "ytmusic-app": app, "#movie_player": player, "ytmusic-player-queue#queue": queueElement, "ytmusic-player-bar": bar };
@@ -326,4 +331,62 @@ test("2.5.0: the reload is written down where a read can find it", () => {
   const read = plain(p.driver.peek({ ring: true }));
   assert.equal(read.reloads, 1);
   assert.ok(read.ring.some((line) => line.includes(`reloading on the song's own address (asked ${A}, playing ${R})`)));
+});
+
+test("3.1.0 (U1): the song's picture comes from the queue, its other version, the page's media art, then the video thumbnail", () => {
+  const map = pure();
+  assert.deepEqual(plain(map.coverOf({ entryArt: "https://a/x.jpg", videoId: A })), { cover: "https://a/x.jpg", from: "page" });
+  assert.deepEqual(plain(map.coverOf({ twinArt: "https://a/t.jpg", videoId: A })), { cover: "https://a/t.jpg", from: "page" });
+  assert.deepEqual(plain(map.coverOf({ mediaArt: "https://a/m.jpg", videoId: A })), { cover: "https://a/m.jpg", from: "mediaSession" });
+  assert.deepEqual(plain(map.coverOf({ videoId: A })), { cover: `https://i.ytimg.com/vi/${A}/hqdefault.jpg`, from: "thumbnail" });
+  assert.deepEqual(plain(map.coverOf({ videoId: A, upload: true })), { cover: null, from: "none" });
+  assert.deepEqual(plain(map.coverOf({ entryArt: "http://not-secure/x.jpg", videoId: "bad" })), { cover: null, from: "none" });
+  assert.equal(map.mediaArtOf({ artwork: [{ src: "https://s/96.jpg", sizes: "96x96" }, { src: "https://s/512.jpg", sizes: "512x512" }] }), "https://s/512.jpg");
+  assert.equal(map.mediaArtOf(null), null);
+  // The read playing A's other version (B) while the queue holds the pair: the pair's picture, album and artist ids.
+  const pair = { playlistPanelVideoWrapperRenderer: { primaryRenderer: renderer(A), counterpart: [{ counterpartRenderer: renderer(B) }] } };
+  const twin = map.twinEntryOf([pair], B);
+  const now = plain(map.nowOf({ code: 1, data: { video_id: B, title: "Raw" }, entry: null, twin }));
+  assert.deepEqual([now.cover, now.artFrom, now.albumId, now.artistId], ["https://i.ytimg.com/vi/x/hq.jpg", "page", "MPREb_album", "UCartist"]);
+  // Nothing in the queue: the page's own media art.
+  const media = plain(map.nowOf({ code: 1, data: { video_id: C, title: "Raw" }, entry: null, mediaArt: "https://s/512.jpg" }));
+  assert.deepEqual([media.cover, media.artFrom], ["https://s/512.jpg", "mediaSession"]);
+});
+
+test("3.1.0 (U2): queue entries carry the album's and the artist's ids", () => {
+  const map = pure();
+  const entry = plain(map.entryOf(map.rendererOf(renderer(A)), 0));
+  assert.deepEqual([entry.albumId, entry.artistId], ["MPREb_album", "UCartist"]);
+});
+
+test("3.1.0 (U4): the radio joins only when Core's list has run out, once per song, never with repeat on", () => {
+  const map = pure();
+  const due = { tail: 0, left: 1, repeat: "off", stopped: false, silent: false, seed: A, seeded: null };
+  assert.equal(map.radioDue(due), true);
+  assert.equal(map.radioDue({ ...due, left: 0 }), true);
+  assert.equal(map.radioDue({ ...due, left: 2 }), false);
+  assert.equal(map.radioDue({ ...due, tail: 3 }), false);
+  assert.equal(map.radioDue({ ...due, repeat: "all" }), false);
+  assert.equal(map.radioDue({ ...due, seeded: A }), false);
+  assert.equal(map.radioDue({ ...due, silent: true }), false);
+  assert.equal(map.radioDue({ ...due, stopped: true }), false);
+  const pair = { playlistPanelVideoWrapperRenderer: { primaryRenderer: renderer(D), counterpart: [{ counterpartRenderer: renderer(R) }] } };
+  const answer = { contents: { other: renderer(R), tabs: [{ playlistPanelRenderer: { contents: [renderer(A), renderer(B), renderer(B), renderer(C), pair] } }] } };
+  assert.deepEqual(plain(map.radioIds(answer, [A])), [B, C, D]);
+});
+
+test("3.1.0 (U4): one song played alone gets its radio as Up next, marked as radio", async () => {
+  const p = page({ playing: R, radio: [A, B, C, D] });
+  p.driver.run("playList", { list: [{ id: A, title: "Song a" }], index: 0, token: 9 });
+  p.player.video = A;
+  p.queue.push(renderer(A, { selected: true }));
+  p.fire("onStateChange", 1);
+  for (let round = 0; round < 8; round++) await settle();
+  assert.deepEqual(p.ids(), [A, B, C, D]);
+  const radio = p.fetched.find((entry) => entry.path === "/next");
+  assert.deepEqual([radio.body.videoId, radio.body.playlistId], [A, `RDAMVM${A}`]);
+  const last = p.posted.filter((message) => message.kind === "state" && message.queue).at(-1);
+  assert.deepEqual(last.queue.next.map((entry) => [entry.id, entry.radio]), [[`${B}#0`, true], [`${C}#0`, true], [`${D}#0`, true]]);
+  assert.ok(p.posted.some((message) => message.kind === "radio" && message.seed === A && message.count === 3));
+  assert.equal(p.driver.peek({}).radio.seed, A);
 });

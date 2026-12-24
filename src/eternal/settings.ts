@@ -2,6 +2,7 @@
 // so no Rust change is needed). Defaults are Vonn's choices from the 1.0.0 tour (19 Dec 2026).
 import { patchAster } from "../aster";
 import { useStore } from "../store";
+import type { PictureSettings } from "./emulation/pictureModel"; // Core 3.1.0
 
 export interface EternalSettings {
   /** Home hero: what shows under the title. */
@@ -250,6 +251,16 @@ export interface EternalSettings {
   /** Core 3.0.0 (M3Jarvis): games whose held Select goes to the game (their Core Control page says so); Jarvis is Home + Select
    *  there. Read by Rust (control/mod.rs) for the game in front. */
   selectForGame?: string[];
+  /** Core 3.1.0 (emulation item 1): Settings › Emulation › Saves follow you. Each game's own save goes between this PC and
+   *  RomM before play and after quit (src-tauri/src/eternal/saves/). Off until he turns it on; turning it on makes the
+   *  restore point of every emulator's saves first. Read by Rust. */
+  saveSync?: boolean;
+  /** Core 3.1.0 (emulation items 7, 19, 21): Emulation graphics' Core rows (Made for this TV, Console look, Black frames, Less
+   *  delay), for all consoles, one profile and one game (emulation/pictureModel.ts; read at launch by eternal/picture.rs). */
+  picture?: PictureSettings;
+  /** Core 3.1.0 (M31Guitar): his guitar's whammy and tilt, for Guitar Hero II only (`gh2`) or every guitar game (`all`), and
+   *  which of the two the page edits (`scope`). Read by Rust (eternal/guitar.rs) when Guitar Hero II starts. */
+  guitar?: import("./control/guitar/guitarModel").GuitarSettings;
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -375,6 +386,9 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   consoleIntros: true,
   wiiRealRemote: true,
   selectForGame: [],
+  saveSync: false,
+  picture: {},
+  guitar: {},
 };
 
 export function eternalSettings(): Required<EternalSettings> {

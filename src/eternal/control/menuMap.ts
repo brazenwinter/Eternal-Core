@@ -38,6 +38,10 @@ export function kindOf(vendor: number | null | undefined, product: number | null
   return kind === "steam-virtual" ? "generic" : kind;
 }
 
+/** Core 3.1.0 (his guitar): kinds whose buttons always keep their own job in Core's menus, whatever a profile says. The guitar's
+ *  frets and strum bar arrive as A, B, Y, X, LB and the D-pad (guitar/guitarModel.ts GUITAR_MENU), which is the board's map. */
+export const keepsOwnButtons = (kind: string | null | undefined) => kind === "guitar";
+
 const INNER = 6, OUTER = 98;
 
 /** The sticks with the profile's deadzones, for menus: only when they differ from the defaults, so an untouched profile

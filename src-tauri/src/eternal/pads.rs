@@ -48,7 +48,7 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| serde_json::from_str(TABLE_JSON
 pub struct Identity { pub kind: &'static str, pub family: &'static str, pub label: &'static str }
 
 /// Every kind and family the table can name, so `Identity` can hand out `&'static str`s.
-const KINDS: [&str; 11] = ["dualsense", "xbox", "steam", "steam2026", "pro3", "arcade", "n64", "gamecube", "wiimote", "steam-virtual", "generic"];
+const KINDS: [&str; 12] = ["dualsense", "xbox", "steam", "steam2026", "pro3", "arcade", "n64", "gamecube", "wiimote", "steam-virtual", "guitar", "generic"];
 const FAMILIES: [&str; 4] = ["playstation", "xbox", "nintendo", "steam"];
 
 fn rule_matches(rule: &Rule, vendor: &str, product: &str, name: &str) -> bool {
@@ -67,6 +67,7 @@ fn described(kind: &str, family: Option<&str>) -> Identity {
         Some("DualSense") => "DualSense", Some("Xbox Series") => "Xbox Series", Some("Steam Controller") => "Steam Controller",
         Some("8BitDo Pro 3") => "8BitDo Pro 3", Some("Leverless arcade") => "Leverless arcade", Some("8BitDo N64") => "8BitDo N64",
         Some("8BitDo GameCube") => "8BitDo GameCube", Some("Wii Remote") => "Wii Remote", Some("Steam's stand-in pad") => "Steam's stand-in pad",
+        Some("CRKD Gibson guitar") => "CRKD Gibson guitar",
         _ => "Controller",
     };
     Identity { kind, family, label }
@@ -137,6 +138,8 @@ fn by_table(vendor: u16, product: u16, name: &str) -> Identity {
 /// Core 3.0.0 (Vonn, 23 Dec, "Lock them in"): a guitar such as the CRKD Gibson Les Paul (Xbox) shows up as an Xbox-style
 /// pad with its whammy bar on the right stick's X (resting full left) and its tilt on the right stick's Y. Core's menus
 /// and the choice of player 1 leave those two axes alone. Known by CRKD's ids, or "guitar" in its name.
+/// Core 3.1.0: the guitar is a kind of its own in kinds.json ("guitar", by the same ids and word), so Core Control keeps it
+/// apart (its own page, never a player outside guitar games); this stays the quick check guide.rs makes every frame.
 pub fn is_guitar(vendor: u16, product: u16, name: &str) -> bool {
     matches!((vendor, product), (0x0351, 0x2000) | (0x0351, 0x1000) | (0x3651, 0x1000)) || name.to_ascii_lowercase().contains("guitar")
 }
@@ -308,6 +311,12 @@ mod tests {
         assert!(is_guitar(0x1430, 0x0001, "Guitar Hero Xplorer"));
         assert!(!is_guitar(0x045e, 0x0b13, "Xbox Wireless Controller"));
         assert!(!is_guitar(0x0351, 0x9999, "Nitro Deck"));
+        // Core 3.1.0: the shared list names it the same way, so every screen and Core Control agree.
+        for (vendor, product, name) in [(0x0351, 0x2000, "Controller (Xbox One For Windows)"), (0x0351, 0x1000, ""), (0x3651, 0x1000, ""), (0x1430, 0x0001, "Guitar Hero Xplorer")] {
+            assert_eq!(identify(vendor, product, name).kind, "guitar", "{vendor:04x}:{product:04x}");
+            assert_eq!(is_guitar(vendor, product, name), identify(vendor, product, name).kind == "guitar");
+        }
+        assert_eq!(identify(0x0351, 0x2000, "").label, "CRKD Gibson guitar");
         let mut axes = [100, 200, -32768, 9000, 0, 0];
         rest_guitar_axes(&mut axes);
         assert_eq!(axes, [100, 200, 0, 0, 0, 0]);

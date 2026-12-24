@@ -50,3 +50,12 @@ export function dropLine(card: { left: number; right: number; top: number }, clo
   return `drop at x=${round(card.left)}..${round(card.right)}, y=${round(card.top)}; clock ${round(clock.left)}..${round(clock.right)}, `
     + `bottom ${round(clock.bottom)}; right edge ${gap >= 0 ? "+" : ""}${round(gap)} px from the clock's, ${round(card.top - clock.bottom)} px under it`;
 }
+
+/** 3.1.0 (pure, 3.0.0 tour A1): the log line for where the volume pill sat against the notices' box ("[core:volume] …").
+ *  The pill is centred in the box, so its middle should be the box's middle (0 px off). */
+export function pillLine(pill: { left: number; right: number }, box: { left: number; width: number }) {
+  const round = (value: number) => Math.round(value);
+  const off = (pill.left + pill.right) / 2 - (box.left + box.width / 2);
+  return `pill at x=${round(pill.left)}..${round(pill.right)}; notices' box ${round(box.left)}..${round(box.left + box.width)}, `
+    + `middle ${round(off) === 0 ? "on" : `${round(off) > 0 ? "+" : ""}${round(off)} px from`} the notices' middle`;
+}

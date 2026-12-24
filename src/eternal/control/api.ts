@@ -6,7 +6,7 @@ import { isTauri } from "../../api";
 import type { Game } from "../../types";
 import { core } from "../coreApi";
 
-export type Kind = "dualsense" | "xbox" | "steam" | "steam2026" | "pro3" | "arcade" | "n64" | "gamecube" | "wiimote" | "generic";
+export type Kind = "dualsense" | "xbox" | "steam" | "steam2026" | "pro3" | "arcade" | "n64" | "gamecube" | "wiimote" | "guitar" | "generic";
 export type Mode = "core" | "steam" | "direct";
 
 export type StickTune = { curve: "linear" | "precise" | "fast" | "custom"; exponent: number; inner: number; outer: number; anti: number;

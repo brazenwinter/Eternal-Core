@@ -271,6 +271,32 @@ pub(crate) async fn ytm_save(app: AppHandle, id: String, saved: bool) -> Result<
     logged(&app, "save", json!({ "id": id, "saved": saved }), Duration::from_secs(15)).await
 }
 
+/// Core 3.1.0 (U2): your playlists the song can be added to (titles, ids, whether it's in each already).
+#[tauri::command]
+pub(crate) async fn ytm_playlists(app: AppHandle, id: String) -> Result<Value, String> {
+    if !good_video(&id) { return Err("youtube-music-content".into()); }
+    let answer = logged(&app, "playlists", json!({ "id": id }), Duration::from_secs(15)).await?;
+    crate::log::info(&format!("[core:music] options: Add to playlist lists {} playlists", answer["lists"].as_array().map(Vec::len).unwrap_or(0)));
+    Ok(answer)
+}
+
+/// Core 3.1.0 (U2): adds the song to one of your playlists (an add only; Core never takes songs out).
+#[tauri::command]
+pub(crate) async fn ytm_add_to_playlist(app: AppHandle, id: String, playlist_id: String) -> Result<Value, String> {
+    let good = |value: &str| (2..=150).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !good_video(&id) || !good(&playlist_id) { return Err("youtube-music-content".into()); }
+    let answer = logged(&app, "addToPlaylist", json!({ "id": id, "playlistId": playlist_id }), Duration::from_secs(15)).await?;
+    crate::log::info(&format!("[core:music] options: added {id} to a playlist ({})", if answer.as_bool() == Some(true) { "YouTube Music said yes" } else { "no clear answer" }));
+    Ok(answer)
+}
+
+/// Core 3.1.0 (U2): the song's credits, as YouTube Music lists them.
+#[tauri::command]
+pub(crate) async fn ytm_credits(app: AppHandle, id: String) -> Result<Value, String> {
+    if !good_video(&id) { return Err("youtube-music-content".into()); }
+    logged(&app, "credits", json!({ "id": id }), Duration::from_secs(15)).await
+}
+
 /// One YouTube Music podcast show and its episodes.
 #[tauri::command]
 pub(crate) async fn ytm_podcast_show(app: AppHandle, id: String) -> Result<Value, String> {

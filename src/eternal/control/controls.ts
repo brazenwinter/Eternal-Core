@@ -12,6 +12,7 @@ import { pad as n64 } from "./pads/n64";
 import { pad as gamecube } from "./pads/gamecube";
 import { pad as wiimote } from "./pads/wiimote";
 import { pad as generic } from "./pads/generic";
+import { pad as guitar } from "./pads/guitar"; // Core 3.1.0: his CRKD Gibson guitar
 import type { Pad } from "./pads/types";
 
 export type { Part, Pad } from "./pads/types";
@@ -20,7 +21,7 @@ export type { Part, Pad } from "./pads/types";
 // 2.3.0: the original (2015) Steam Controller has no drawing of its own any more (he doesn't own one); one shows as a
 // generic pad under its own name.
 const steam: Pad = { ...generic, kind: "steam", label: "Steam Controller" };
-export const PADS: Record<Kind, Pad> = { dualsense, xbox, steam, steam2026, pro3, arcade, n64, gamecube, wiimote, generic };
+export const PADS: Record<Kind, Pad> = { dualsense, xbox, steam, steam2026, pro3, arcade, n64, gamecube, wiimote, guitar, generic };
 
 /** Core's own buttons: never remapped, Home and capture never reach a game (tour review, 20 Dec). */
 export const CORE_OWNED = ["home", "capture", "view", "menu"] as const;

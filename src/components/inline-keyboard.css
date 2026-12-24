@@ -67,3 +67,17 @@
 @media (max-height: 500px) {
   .aster-inline-keyboard { padding-bottom: 3.25rem; }
 }
+/* Core 3.1.0 (3.0.0 tour S1): in Core's look the keyboard is black with outlined keys, about 10% smaller, and keeps no room
+   for the footer Core removed in 1.4.0 (only the frame's 36 px), with a short fade above it instead of a 9vh navy band.
+   Core's search docks it on the left (eternal/search/core-search.css). Aster mode keeps all of the above as it was. */
+:root:not(.core-aster-mode) .aster-inline-keyboard { padding-bottom: var(--core-page-gap, 2.25rem); }
+:root:not(.core-aster-mode) .aster-inline-keyboard::before { inset: -2.5rem 0 0; background: linear-gradient(transparent, #000 2.5rem); }
+:root:not(.core-aster-mode) .aster-inline-keyboard .osk.aster-osk {
+  --osk-key-height: min(clamp(22px, 3.45rem, 55px), 5.6vh);
+  --osk-gap: clamp(3px, .5rem, 8px);
+  --osk-key-bg: #000;
+  --osk-key-line: rgb(244 244 241 / .2);
+  --osk-focus-bg: #0b0b0c;
+  --ui-on-ink: #f4f4f1;
+  --ui-focus-halo: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.5rem var(--ui-accent-glow, rgb(224 49 74 / .35));
+}
