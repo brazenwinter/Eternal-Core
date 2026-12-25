@@ -503,8 +503,11 @@ mod platform {
             if !crate::eternal::procs::core_in_front() { return; }
             use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SetCursorPos, SM_CXSCREEN, SM_CYSCREEN};
             unsafe {
-                let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-                SetCursorPos((px * (width - 1) as f32).round() as i32, (py * (height - 1) as f32).round() as i32);
+                // 3.3.0: on the screen chosen for Core, else Windows' main one.
+                let (left, top, width, height) = crate::eternal::screen_choice::chosen_rect()
+                    .map_or_else(|| (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)),
+                        |screen| (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top));
+                SetCursorPos(left + (px * (width - 1) as f32).round() as i32, top + (py * (height - 1) as f32).round() as i32);
             }
         }
 

@@ -7,6 +7,7 @@
 
 use tauri::{plugin::TauriPlugin, AppHandle, Wry};
 
+pub mod aster_guards; // Core 3.3.0: Aster features kept in the tree but switched off
 pub mod hltb;
 pub mod hltb_page;
 pub(crate) mod store;
@@ -19,6 +20,7 @@ pub mod rom_check; // Core 3.1.0 (item 4): why a file won't start (encrypted 3DS
 pub mod readiness; // Core 3.1.0 (item 4): each console ready, or the one thing it's missing
 pub mod disc_change; // Core 3.1.0 (item 10): Change disc while playing
 pub mod start_times; // Core 3.1.0 (item 14): each emulator's start time, for the tour report
+pub mod boot_report; // Core 3.3.0: how long Core's own start takes and what Core holds after 2 and 10 minutes, for the tour report
 pub mod livetv;
 pub mod direct_download;
 pub mod store_window;
@@ -68,6 +70,7 @@ pub mod lgtv;
 pub mod presentmon;
 pub mod perf_overlay;
 pub mod optiscaler;
+pub mod optiscaler_ini; // Core 3.3.0: the keys and names Core writes in OptiScaler.ini
 pub mod lossless_profile;
 pub mod guides;
 // Core 2.0.0: the pad follows a second window of the same Edge (launcher.rs app_return::observe).
@@ -171,7 +174,30 @@ pub mod phone_send; // Core 3.2.0 (M32Phone): a clip or screenshot to his phone 
 pub mod core_folders; // Core 3.2.0, his rule: "Nothing should ever be saved to OneDrive" (Core's own files in %LOCALAPPDATA%\Core)
 pub mod steam_quiet; // Core 3.2.0 (P3, P4): Steam's overlay off, and the quiet moment for every change to Steam's files
 pub mod shop_check; // Core 3.2.0 (T1): each shop's search address checked once per build; its home page where search is refused
+pub mod mouse_mode; // Core 3.3.0 (T25MouseMode): the ring round the pointer, off when he leaves, on when a chosen game opens, hold Y
+pub mod driver_removal; // Core 3.3.0: the virtual controller drivers can be taken out again (Settings › Controllers)
+pub mod screen_choice; // Core 3.3.0 (T25Screen): the screen for Core and games, 15 s to keep it, back when the TV returns
+pub mod download_queue; // Core 3.3.0 (T25Queue): one download line for every store, in his order
+pub mod direct_downloads; // Core 3.3.0: his switch per store for Aster's direct downloads (Steam, Ubisoft), both off at first; one game tried first
+pub mod direct_rules; // Core 3.3.0: the direct downloads' rules alone (the trial, a restart of Core, the kept sign-in's parts)
+pub mod direct_jobs; // Core 3.3.0: direct Steam downloads across a restart of Core; Pause, Resume and Cancel act on them
+pub mod store_switch; // Core 3.3.0: Ubisoft and EA, stores he doesn't use: off and hidden whole, a switch each
+pub mod ubisoft_session; // Core 3.3.0: the Ubisoft sign-in in Windows' Credential Manager, never in user.json
+pub mod install_places; // Core 3.3.0 (T25Install): the drives, their room and Steam's licence for the install sheet
+pub mod store_saves; // Core 3.3.0 (T25CloudSave): a store game's save backups, the last five, and bringing one back
+pub mod emu_own_saves; // Core 3.3.0: mGBA's and melonDS's saves beside the games: backup, move, sync
+pub mod emu_save_folders; // Core 3.3.0: where an emulator's own settings say its saves are (backup, move, sync)
+pub mod xemu_files; // Core 3.3.0: the files xemu can't start without: readiness, and the move from EmuDeck
 pub mod emu_move; // Core 3.2.0 (tour E3/E5, board Tour31Cores): Core sets up every emulator itself, EmuDeck's saves copied first
+pub mod xbox_friends; // Core 3.3.0: the Xbox page of Friends (read only) and its Game Bar row
+pub mod main_watch; // Core 3.3.0 (tour N1): where the main thread is stuck, a heartbeat, and holds over 1.5 s
+pub mod home_guard; // Core 3.3.0 (tour N3): a Steam Controller trackpad never walks the Home + stick dial; Home held keeps touch and gyro from the game
+pub mod two_screens; // Core 3.3.0 (S1-S3, R3): the second screen: which one is the TV, the lower screen, the watch
+pub mod screen_controls; // Core 3.3.0 (R3, Tour32Screens): the TV and the monitor without a remote (webOS, DDC/CI)
+pub mod two_screen_saves; // Core 3.3.0 (S1): a DS game's save across to melonDS and back
+pub mod two_screen_games; // Core 3.3.0 (S1): DS, 3DS and Wii U on the TV and the monitor
+pub mod dock; // Core 3.3.0 (S3, Tour32Dock): the dock on the monitor, and its frame-cost gate
+pub mod second_open; // Core 3.3.0 (S2, Tour32Second): a game or a film opened on the monitor, Core on the TV
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -207,8 +233,17 @@ async fn steam_controller_state() -> steam_controller::ControllerState {
 
 #[tauri::command]
 async fn steam_controller_start_steam() -> Result<(), String> {
-    steam_controller::start_steam()
+    // Core 3.3.0: it can wait a moment for Steam, so not on an async thread.
+    tauri::async_runtime::spawn_blocking(steam_controller::start_steam).await.map_err(|error| error.to_string())?
 }
+
+/// Core 3.3.0: the signed-in account's Xbox friends, who's on and what they play. Read only; at most once every 45 s.
+#[tauri::command]
+async fn xbox_friends_read(app: AppHandle) -> xbox_friends::XboxFriends { xbox_friends::read(&app).await }
+
+/// Core 3.3.0: Game Bar over what's in front, the way Win + G does. Only from his press on the Xbox page's last row.
+#[tauri::command]
+async fn xbox_game_bar_open() -> Result<(), String> { xbox_friends::open_game_bar().await }
 
 /// The player's Steam wishlist as store entries, in their order.
 #[tauri::command]
@@ -221,6 +256,7 @@ async fn steam_wishlist(language: String) -> Result<Vec<crate::model::Game>, Str
 #[tauri::command]
 async fn steam_store_open(app: AppHandle, appid: u32, wishlist: Option<bool>) -> Result<(), String> {
     if appid == 0 { return Err("Not a Steam game".into()); }
+    store_window::signed_in(&app).await; // Core 3.3.0
     // An async command, so building the window doesn't block the main thread (WebView2 on Windows).
     store_window::open(&app, appid, wishlist.unwrap_or(false))
 }
@@ -297,6 +333,7 @@ async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<Stri
 /// never kept or logged.
 #[tauri::command]
 async fn steam_activate_product(app: AppHandle, key: Option<String>) -> Result<(), String> {
+    store_window::signed_in(&app).await; // Core 3.3.0
     buy::activate(&app, key)
 }
 
@@ -356,6 +393,48 @@ async fn secret_status() -> Vec<String> {
     vault::NAMES.iter().filter(|name| vault::get(name).is_some()).map(|name| name.to_string())
         // Core 3.1.0: whether a RomM pairing token is kept (its value never leaves Rust).
         .chain(vault::get_held(romm_pair::TOKEN).map(|_| romm_pair::TOKEN.to_string())).collect()
+}
+
+/// Core 3.3.0: the choices of the Cemu graphics packs that are on for a game (cemu_choices.rs), and one of them set.
+#[tauri::command]
+async fn emu_cemu_choices(app: AppHandle, id: String) -> Result<Vec<crate::emulators::emulation_textures::core_cemu::Choice>, String> {
+    crate::emulators::emulation_textures::core_cemu::read(&app, &id).await
+}
+
+/// Core 3.3.0: what "Get the newest game patches now" brought up to date, by emulator.
+#[derive(serde::Serialize, Default)]
+struct PatchesNow { done: Vec<&'static str>, failed: Vec<&'static str> }
+
+/// Core 3.3.0, Settings › Emulation: the newest patch lists for Core's own PCSX2, RPCS3 and Xenia, at his press. Nothing in
+/// them is turned on.
+#[tauri::command]
+async fn emu_patches_now(app: AppHandle) -> PatchesNow {
+    let root = crate::emulator_portable::directory();
+    let mut out = PatchesNow::default();
+    if root.join("pcsx2").join("resources").join("patches.zip").is_file() {
+        match crate::widescreen_patches::widescreen_patches_download(app).await {
+            Ok(_) => out.done.push("PCSX2"),
+            Err(error) => { crate::log::warn(&format!("[core:emu] PCSX2's patches: {error}")); out.failed.push("PCSX2"); }
+        }
+    }
+    if root.join("rpcs3").join("rpcs3.exe").is_file() {
+        match crate::rpcs3_patches::refresh(root.join("rpcs3")).await {
+            Ok(_) => out.done.push("RPCS3"),
+            Err(error) => { crate::log::warn(&format!("[core:emu] RPCS3's patches: {error}")); out.failed.push("RPCS3"); }
+        }
+    }
+    if root.join("xenia").join("xenia_canary.exe").is_file() {
+        crate::emulator_portable::xenia_patches::provide_when_opened().await;
+        let there = std::fs::read_dir(root.join("xenia").join("patches")).is_ok_and(|mut entries| entries.next().is_some());
+        if there { out.done.push("Xenia"); } else { out.failed.push("Xenia"); }
+    }
+    crate::log::info(&format!("[core:emu] game patches at his press: {} up to date, {} not", out.done.join(", "), out.failed.join(", ")));
+    out
+}
+
+#[tauri::command]
+async fn emu_cemu_choose(app: AppHandle, id: String, key: String, category: String, value: String) -> Result<(), String> {
+    crate::emulators::emulation_textures::core_cemu::choose(&app, &id, key, category, value).await
 }
 
 #[tauri::command]
@@ -624,11 +703,28 @@ async fn steam_install_background(app: AppHandle, id: String, name: String) -> s
 #[tauri::command]
 fn steam_install_open(id: String) -> &'static str { steam_install::open_for_player(&id) }
 
+/// Core 3.3.0: Steam's Downloads page (Manage in Steam, and the hand-off when Steam can't be driven). Aster 1.1 dropped its
+/// own `open_steam_downloads`.
+#[tauri::command]
+async fn steam_downloads_open(app: AppHandle) -> Result<(), String> {
+    crate::launcher::open_external_window(app, "steam://open/downloads".into()).await
+}
+
+/// Core 3.3.0: the download line, first to last, and what waits for Steam to be free (eternal/download_queue.rs).
+#[tauri::command]
+fn download_queue_state() -> download_queue::Snapshot { download_queue::snapshot() }
+
+/// A press in the queue: "now", "up", "down", "pause" or "resume".
+#[tauri::command]
+fn download_queue_act(id: String, action: String) -> Result<(), String> { download_queue::act(&id, &action) }
+
 /// Core 2.0.0: a Steam download started in its own task; answers at once (accepted, off or failed) and reports each
 /// step as `core-steam-install` (eternal/steam_install.rs).
 #[tauri::command]
-async fn steam_install_begin(app: AppHandle, id: String, name: String) -> &'static str {
-    steam_install::begin(&app, &id, &name.chars().take(120).collect::<String>())
+async fn steam_install_begin(app: AppHandle, id: String, name: String, place: Option<String>) -> &'static str {
+    // Core 3.3.0: `place`, the Steam library picked on the install sheet; without one, a Retry keeps the one picked before.
+    let name = name.chars().take(120).collect::<String>();
+    match place { Some(place) => steam_install::begin_in(&app, &id, &name, Some(&place)), None => steam_install::begin(&app, &id, &name) }
 }
 
 /// Which of these Steam apps support VR, and which need a headset, as Steam's store says (eternal/vr.rs).
@@ -675,8 +771,9 @@ fn lgtv_forget() -> Result<(), String> { lgtv::forget() }
 
 /// The TV comes on and shows Core (start and wake), unless it's on showing something else.
 #[tauri::command]
-async fn lgtv_wake(tv: lgtv::Tv) -> lgtv::Outcome {
-    tauri::async_runtime::spawn_blocking(move || lgtv::wake(&tv)).await.unwrap_or_default()
+async fn lgtv_wake(tv: lgtv::Tv, seconds: Option<u64>) -> lgtv::Outcome {
+    // Core 3.3.0 (R1): 2 minutes after start and after a Windows resume; 20 s otherwise.
+    tauri::async_runtime::spawn_blocking(move || lgtv::wake_for(&tv, seconds.unwrap_or(lgtv::WAKE_DEFAULT_S))).await.unwrap_or_default()
 }
 
 /// Core sleeps the PC: the TV turns off, only while it shows Core.
@@ -814,6 +911,15 @@ fn launch_skip_known(app: AppHandle, id: String) -> LauncherSkip {
     let state = app.state::<crate::store::AppState>();
     let how = crate::find_game(&state, &id).as_ref().and_then(launch_skip::known);
     LauncherSkip { known: how.is_some(), how }
+}
+
+/// Core 3.3.0: his press on "open Steam's window", where the background couldn't uninstall a Steam game (steam_uninstall.rs).
+#[tauri::command]
+fn steam_uninstall_window(app: AppHandle, id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let game = crate::find_game(&app.state::<crate::store::AppState>(), &id).filter(|game| game.source == "steam").ok_or("Not a Steam game")?;
+    steam_uninstall::in_steams_window(&app, &game);
+    Ok(())
 }
 
 /// A ROM's Uninstall: its files to the Recycle Bin (never deleted outright).
@@ -1172,9 +1278,11 @@ async fn capture_recycle(app: AppHandle, path: String) -> Result<(), String> {
 /// Opens or moves the picture-in-picture window (an async command: it waits for the main thread). 2.0.0: `aspect`
 /// shapes it to the video's picture, `glide` (ms) moves an open window there smoothly.
 #[tauri::command]
-async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect: Option<f64>, glide: Option<u32>, warp: Option<bool>) -> Result<(), String> {
+async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect: Option<f64>, glide: Option<u32>, warp: Option<bool>,
+    spot: Option<pip::Spot>) -> Result<(), String> {
     if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: whether Warp's middle holds the video
-    tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0))).await.map_err(|error| error.to_string())?
+    // 3.3.0 (W2): `spot`, the place he chose with Home + the left stick (outside games), wins over the corner.
+    tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0), spot)).await.map_err(|error| error.to_string())?
 }
 
 /// 2.0.0: moves the picture-in-picture window onto the Player card or into Warp's middle (physical pixels).
@@ -1187,6 +1295,13 @@ fn pip_duck(on: bool, dirs: Vec<String>) { pip::duck(on, dirs); }
 
 #[tauri::command]
 fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
+
+/// 3.3.0 (W1): the picture-in-picture page has its first frame; the window that waited hidden at its place shows.
+#[tauri::command]
+async fn pip_reveal(app: AppHandle, why: Option<String>) {
+    let why = why.unwrap_or_else(|| "first frame ready".to_owned());
+    let _ = tauri::async_runtime::spawn_blocking(move || pip::reveal(&app, &why)).await;
+}
 
 /// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
 /// Core 3.0.1: an async command, like pip_place. With `open` it makes the window, which waits on the main thread; run as
@@ -1308,7 +1423,7 @@ pub fn init() -> TauriPlugin<Wry> {
             lgtv_discover, lgtv_pair, lgtv_status, lgtv_forget, lgtv_wake, lgtv_sleep, lgtv_switch, lgtv_turn_on,
             fps_status, fps_setup, fps_reading, perf_overlay_set, opti_state, opti_install, opti_remove, opti_configure,
             lossless_profile_save, steam_input_open, guide_videos, guide_chapters, guide_list, guide_read,
-            steam_dlc_list, steam_dlc_switch, steam_download_cancel, steam_controller_layout, launch_skip_known, rom_to_recycle_bin,
+            steam_dlc_list, steam_dlc_switch, steam_download_cancel, steam_controller_layout, launch_skip_known, rom_to_recycle_bin, steam_uninstall_window,
             launcher_override_cmd::launcher_override_get, launcher_override_cmd::launcher_override_set, launcher_override_cmd::launcher_override_clear,
             launcher_override_cmd::launcher_pick_program,
             boxart_clean, boxart_region_set, emulator_save_state,
@@ -1325,6 +1440,7 @@ pub fn init() -> TauriPlugin<Wry> {
             forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice,
             control::control_state, control::control_live, control::control_profiles, control::control_profile, control::control_profile_save,
             control::control_profile_new, control::control_game_profile, control::control_profile_choose, control::control_game, control::control_show_all,
+            download_queue_state, download_queue_act, // Core 3.3.0 (T25Queue)
             steam_install_begin, boxart_banners, catalog_art, catalog_details,
             pip_glide, pip_duck,
             ytm_page::ytm_speed_dial, ytm_page::ytm_podcasts, ytm_page::ytm_podcast_show, ytm_page::ytm_station,
@@ -1337,8 +1453,9 @@ pub fn init() -> TauriPlugin<Wry> {
             warp_launcher_state, warp_launcher_step_aside, lgtv_legacy, lgtv_firewall, lgtv_firewall_open,
             store_exclusives, store_not_on_steam, store_open_exclusive,
             resume::resume_state, resume::resume_check, resume::resume_suspend, resume::resume_resume, resume::resume_release, resume::resume_force_close,
-            pip_dock, pip_big,
+            pip_dock, pip_big, pip_reveal,
             steam_install_open,
+            steam_downloads_open,
             bluetooth::bluetooth_state, bluetooth::bluetooth_set,
             ha_ask, ha_assistants, power_guard_allow,
             shortcuts_in_games, shortcut_mute,
@@ -1372,7 +1489,7 @@ pub fn init() -> TauriPlugin<Wry> {
             control::hud::control_hud_state, control::hud::control_hud_jarvis,
             control::layouts::control_steam_layouts, control::layouts::control_steam_layout_use, control::layouts::control_profile_places,
             control::layouts::control_profile_export, control::layouts::control_profile_files, control::layouts::control_profile_import,
-            steam_size::steam_size_before,
+            steam_size::steam_size_before, steam_size::steam_sizes_known,
             ytm_page::ytm_playlists, ytm_page::ytm_add_to_playlist, ytm_page::ytm_credits, lyrics::music_lyrics_timed,
             saves::saves_status, saves::saves_turn_on, saves::saves_before_play, saves::saves_after_play, saves::saves_before_resume, saves::saves_choose,
             romm_pair::romm_pair_state, romm_pair::romm_pair, romm_pair::romm_forget_password, romm_pair::romm_unpair,
@@ -1388,9 +1505,18 @@ pub fn init() -> TauriPlugin<Wry> {
             home_lights::ha_lights_read, home_lights::ha_lights_start, home_lights::ha_lights_end, home_lights::ha_lights_following,
             phone_send::phone_send_start, phone_send::phone_send_status, phone_send::phone_send_stop,
             steam_quiet::steam_quiet_status, steam_quiet::steam_quiet_restart,
-            emu_move::emu_core_copies, emu_move::emu_move_copy])
+            screen_choice::core_screens, screen_choice::core_screen_try, screen_choice::core_screen_keep, screen_choice::core_screen_done,
+            driver_removal::core_drivers, driver_removal::core_driver_remove,
+            direct_downloads::direct_downloads_state, direct_downloads::direct_downloads_set, direct_downloads::direct_downloads_try, direct_downloads::direct_downloads_usual,
+            install_places::install_places, install_places::install_place_ready, install_places::steam_licence_before, install_places::steam_licence_agree,
+            store_saves::store_saves, store_saves::store_saves_bring_back,
+            emu_move::emu_core_copies, emu_move::emu_move_copy, emu_move::emu_xbox_to_xbased,
+            emu_move::emu_xbox_state, emu_move::emu_xbox_back, emu_cemu_choices, emu_cemu_choose, emu_patches_now,
+            xbox_friends_read, xbox_game_bar_open,
+            two_screens::core_second_screen, screen_controls::core_tv_state, screen_controls::core_tv_do, screen_controls::core_monitor_state, screen_controls::core_monitor_do, two_screen_games::core_two_screens, two_screen_games::core_two_screens_swap, dock::core_dock_show, dock::core_dock_gate, dock::core_dock_measure, second_open::core_second_open_state, second_open::core_second_arm, second_open::core_second_move, control::screens::core_controller_move])
         .setup(|app, _api| {
             core_folders::start(); // Core 3.2.0: copies what Core saved in Documents into its own folder, once (never OneDrive)
+            boot_report::start(app); // Core 3.3.0: two looks per start (2 and 10 minutes in) for the tour report
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
             mcp::start(app);             // Core 1.4.0 (Eternal): the MCP server (docs/eternal/MCP-DESIGN.md)
             control::init(app); // Core 2.0.0: Core Control clears what a previous run hid, keeps Steam's Xbox support off
@@ -1403,6 +1529,10 @@ pub fn init() -> TauriPlugin<Wry> {
             home_keys::start(app); // Core 3.0.0: Steam's and Game Bar's own Home buttons off while Gaming Mode is on, back when it's off
             steam_quiet::start(app); // Core 3.2.0 (P3, P4): Steam's overlay off and the quiet moment for Steam's files
             shop_check::start(app); // Core 3.2.0 (T1): the shops' addresses checked once per build, a few minutes after start
+            screen_choice::start(app); // Core 3.3.0: the chosen screen is followed (off, back, renumbered)
+            direct_jobs::start(app); // Core 3.3.0: direct Steam downloads a restart of Core interrupted go on, or come back paused
+            optiscaler::start(app); // Core 3.3.0: frame generation set before 3.3.0 moves to the keys OptiScaler reads now, once per game
+            two_screens::start(app); // Core 3.3.0: the lower screen followed (on, off, renumbered); its pieces come back to the TV
             Ok(())
         })
         .build()

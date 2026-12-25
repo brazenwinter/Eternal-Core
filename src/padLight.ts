@@ -7,6 +7,7 @@ import { isTauri } from "./api";
 
 let base = "";
 let preview: string | null = null;
+let nowPlaying: string | null = null;
 let sent = "";
 
 /** The automatic accent is written as «hsl(h s% l%)»; the pad takes #rrggbb. Null for anything else. */
@@ -60,7 +61,7 @@ let coreLight = (color: string) => color;
 export function setCorePadLight(filter: (color: string) => string) { coreLight = filter; sent = ""; push(); }
 
 function push() {
-  const color = coreLight(padLightHex(preview || turning || base) ?? ""); // Core: light bar setting
+  const color = coreLight(padLightHex(preview || turning || nowPlaying || base) ?? ""); // Core: light bar setting
   if (!isTauri || color === sent || !color) return;
   sent = color;
   void import("@tauri-apps/api/core").then(({ invoke }) => invoke("pad_light", { color })).catch(() => { sent = ""; });
@@ -75,5 +76,10 @@ export function setPadLight(color: string) {
 /** The colour under the focus, or null when the focus is on nothing that has one. */
 export function previewPadLight(color: string | null) {
   preview = color;
+  push();
+}
+
+export function setNowPlayingPadLight(color: string | null) {
+  nowPlaying = color;
   push();
 }

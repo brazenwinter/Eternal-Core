@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { core } from "../coreApi";
 import { useServiceLinks } from "../../serviceLinks";
 import { useEffect } from "react";
+import { HOME_SAVED, homeSettled, homeToSave, usableSavedHome } from "./homeFirst";
 
 export type DialKind = "track" | "album" | "playlist" | "station" | "artist" | "podcast" | "episode";
 export type DialItem = { kind: DialKind; id: string; title: string; subtitle?: string | null; art?: string | null; path: string;
@@ -101,14 +102,24 @@ const HOME_KEEP = 20 * 60_000;
 
 /** YouTube Music's home for the chip chosen (`params`, null for everything): its chips and shelves. `error` when the
  *  last read failed; the last good home stays shown. */
-export const useYouTubeHome = create<{ chips: YtmChip[]; shelves: YtmShelf[]; params: string | null; at: number; loading: boolean; signedIn: boolean; error?: string }>(() => ({
-  chips: [], shelves: [], params: null, at: 0, loading: false, signedIn: true,
+/** 3.3.0 (M1): the last good Home from this PC's page storage, shown at once (`fromDisk`) until the fresh one lands. */
+function savedHome() {
+  try { return usableSavedHome<YtmChip, YtmShelf>(JSON.parse(localStorage.getItem(HOME_SAVED) ?? "null"), Date.now()); } catch { return null; }
+}
+const saved = savedHome();
+export const useYouTubeHome = create<{ chips: YtmChip[]; shelves: YtmShelf[]; params: string | null; at: number; loading: boolean; signedIn: boolean; error?: string;
+  /** 3.3.0 (M1): what shows is the copy kept from last time; the fresh one is on its way. */
+  fromDisk?: boolean }>(() => ({
+  chips: saved?.chips ?? [], shelves: saved?.shelves ?? [], params: null, at: 0, loading: false, signedIn: true, fromDisk: !!saved,
 }));
 let homeAsk = 0;
-export async function loadYouTubeHome(params: string | null = useYouTubeHome.getState().params, force = false) {
+const homeLog = (line: string) => { void import("../../api").then(({ api }) => api.log("info", `[core:music] home: ${line}`)).catch(() => {}); };
+/** `why`: 3.3.0 (M1), for the timing line: the Music tab opened, or the warm-up a little after start. */
+export async function loadYouTubeHome(params: string | null = useYouTubeHome.getState().params, force = false, why: "open" | "warm" = "open") {
   const state = useYouTubeHome.getState();
   if (!force && params === state.params && (state.loading || Date.now() - state.at < HOME_KEEP)) return;
   const ask = ++homeAsk;
+  const began = performance.now();
   useYouTubeHome.setState({ loading: true, params });
   try {
     const answer = await core<HomeAnswer | null>("ytm_home", { params });
@@ -119,12 +130,30 @@ export async function loadYouTubeHome(params: string | null = useYouTubeHome.get
       useYouTubeDial.setState({ items: dial.slice(0, 27), source: "speed_dial", at: Date.now(), error: undefined });
       try { localStorage.setItem(LAST_GOOD, JSON.stringify({ items: dial.slice(0, 27), source: "speed_dial" })); } catch { /* the session keeps it */ }
     }
-    useYouTubeHome.setState({ chips: answer?.chips?.length ? answer.chips : state.chips, shelves: answer?.shelves ?? [], signedIn: answer?.signedIn ?? true,
-      at: Date.now(), error: undefined });
+    const chips = answer?.chips?.length ? answer.chips : state.chips;
+    const shelves = answer?.shelves ?? [];
+    useYouTubeHome.setState({ chips, shelves, signedIn: answer?.signedIn ?? true, at: Date.now(), error: undefined, fromDisk: false });
+    if (!params && shelves.length && answer?.signedIn !== false) {
+      try { localStorage.setItem(HOME_SAVED, JSON.stringify(homeToSave(chips, shelves, Date.now()))); } catch { /* the session keeps it */ }
+    }
+    homeLog(`answer in ${Math.round(performance.now() - began)} ms (${why}), ${shelves.length} shelves, ${state.fromDisk && state.shelves.length ? "the copy from last time showed meanwhile" : state.shelves.length ? "the last answer showed meanwhile" : "nothing to show meanwhile"}`);
   } catch (error) {
     if (ask !== homeAsk) return;
+    homeLog(`didn't answer after ${Math.round(performance.now() - began)} ms (${why}): ${String(error ?? "failed").slice(0, 120)}`);
     useYouTubeHome.setState({ at: Date.now() - HOME_KEEP + 60_000, error: String(error ?? "failed") });
-  } finally { if (ask === homeAsk) useYouTubeHome.setState({ loading: false }); }
+  } finally {
+    if (ask === homeAsk) useYouTubeHome.setState({ loading: false });
+    homeSettled();
+  }
+}
+
+/** 3.3.0: signing out forgets the Home and the Speed dial kept from last time, on screen and on this PC, so the next
+ *  account never starts on the last one's. An answer still on its way is dropped. */
+export function forgetYouTubeHome() {
+  homeAsk++;
+  try { localStorage.removeItem(HOME_SAVED); localStorage.removeItem(LAST_GOOD); } catch { /* nothing was kept */ }
+  useYouTubeHome.setState({ chips: [], shelves: [], params: null, at: 0, loading: false, signedIn: true, error: undefined, fromDisk: false });
+  useYouTubeDial.setState({ items: [], source: "", at: 0, error: undefined });
 }
 
 // ---- Explore (2.3.0, 2.2.0 tour "Explore buttons search instead of opening") ----

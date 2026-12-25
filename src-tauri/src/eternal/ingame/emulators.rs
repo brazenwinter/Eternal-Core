@@ -89,6 +89,7 @@ pub const EMULATORS: &[Emulator] = &[
     emu("mame", "MAME", "arcade", false, true, true),
     emu("rpcs3", "RPCS3", "PlayStation 3", false, true, false),
     emu("xemu", "xemu", "Xbox", false, true, false),
+    emu("xbased", "xbased", "Xbox", false, true, false), // Core 3.3.0
     emu("flycast", "Flycast", "Dreamcast", false, true, true),
     emu("redream", "Redream", "Dreamcast", false, true, true),
     emu("ryujinx", "Ryujinx", "Switch", false, false, false),
@@ -335,7 +336,7 @@ mod tests {
         assert_eq!(describe(way(by("mame"), EmuAction::Load, false, false)), "F7, then 1");
         assert_eq!(way(by("mednafen"), EmuAction::Save, false, false), Way::Tap { vk: 0x74, mods: 0 });
         // Known emulators whose keys Core isn't sure of say so; the ones with no states at all say that instead.
-        for program in ["rpcs3", "xemu", "flycast", "redream", "bsnes"] {
+        for program in ["rpcs3", "xemu", "xbased", "flycast", "redream", "bsnes"] {
             let e = by(program);
             assert_eq!(unavailable(way(e, EmuAction::Save, false, false), e, EmuAction::Save), Some("not-set"), "{program}");
         }
@@ -351,7 +352,7 @@ mod tests {
     fn every_emulator_the_page_names_is_known_here() {
         // The controls worker's frontGame regex (src/eternal/controls/shortcuts.ts) names these by program.
         for exe in ["retroarch.exe", "duckstation-qt.exe", "pcsx2-qt.exe", "PPSSPPWindows64.exe", "Dolphin.exe", "Cemu.exe",
-            "Ryujinx.exe", "yuzu.exe", "eden.exe", "citron.exe", "rpcs3.exe", "xemu.exe", "xenia_canary.exe", "azahar.exe",
+            "Ryujinx.exe", "yuzu.exe", "eden.exe", "citron.exe", "rpcs3.exe", "xemu.exe", "xbased.exe", "xenia_canary.exe", "azahar.exe",
             "melonDS.exe", "mGBA.exe", "Mesen.exe", "snes9x-x64.exe", "flycast.exe", "Vita3K.exe", "shadPS4.exe"] {
             assert!(is_emulator(exe), "{exe}");
         }

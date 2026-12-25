@@ -26,7 +26,14 @@ async function setNativeIcon(url: string, revision: number) {
   await invoke("set_aster_window_icon", new Uint8Array(data));
 }
 
+let settle = 0;
+/** The taskbar's icon follows the accent once it stays put: drawing it for every game passed over cost frames. */
 export function updateRuntimeIcon(accent: string) {
+  window.clearTimeout(settle);
+  settle = window.setTimeout(() => drawRuntimeIcon(accent), latest ? 1200 : 0);
+}
+
+function drawRuntimeIcon(accent: string) {
   const revision = ++latest;
   void (coreRuntimeIcon() ?? getAccentedAsterLogo(accent)).then((url) => { // Core: see src/eternal/shell/icons.ts
     if (revision !== latest) return;

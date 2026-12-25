@@ -1,7 +1,7 @@
 import { observeRemoteVolume } from "../musicPlayer";
 import { sliderSound } from "../sound";
 import { useIsPresent } from "motion/react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toSrc } from "../api";
 import { mediaSession, type MediaSession } from "../asterApi";
@@ -13,9 +13,11 @@ import { musicRepeatLabel, nextMusicRepeat, type MusicOptions, type MusicQueueSn
 import { useAlbumArtwork } from "../nowPlaying";
 import { onSpotifyMediaChanged, onSpotifyPlayingAnnounced, onSpotifyTrackAnnounced } from "../spotifyNowPlaying";
 import { spotifyConnectPlayer, spotifyConnectQueue } from "../spotifyConnect";
+import { youtubeMusicPlayer, youtubeMusicQueue, type YouTubeMusicPlayer } from "../youtubeMusic";
 import { toast, useStore } from "../store";
 import { musicFolders } from "../homeMedia";
 import { useServiceLinks } from "../serviceLinks";
+import { useLastMusicSource } from "../musicLastSource";
 import { nextCinemaFocus as nextControl } from "../views/cinemaFocus";
 import { AsterIcon } from "./AsterIcon";
 import { ControlCenterMusicLibrary, type MusicSourceEntry } from "./ControlCenterMusicLibrary";
@@ -25,21 +27,20 @@ import { MusicTransportIcon } from "./MusicTransportIcon";
 import { VolumeSlider } from "./VolumeSlider";
 import "./control-center-music.css";
 import { SPOTIFY_HIDDEN } from "../eternal/services"; // Core
-import { youtubeMusicPlayer, youtubeMusicQueue, type YouTubeMusicPlayer } from "../youtubeMusic"; // Core
+import { useCoreMarks } from "../eternal/shell/marks"; // Core
+import { WIDGET_SOURCE_BY_TRIGGERS } from "../eternal/asterGuards"; // Core
 import { followYtmPlayer } from "../eternal/music/playerEngine"; // Core 2.4.0
 import { chooseWidgetSource, openYouTubeMusicSource, podcastControl, useActiveMusicSource, usePodcastWidget } from "../eternal/music/source"; // Core
 
-// The widget plays local music and Spotify.
-// Core (Vonn, 19 Dec): local music and YouTube Music; Spotify is hidden in Core. YouTube Music plays
-// through Core's own YouTube Music session (youtube_music_player), the one its tab uses.
-type WidgetSourceEntry = Omit<MusicSourceEntry, "id" | "icon"> & { id: MusicSourceEntry["id"] | "youtubeMusic"; icon: MusicSourceEntry["icon"] | "youtubeMusic" };
-const sources: readonly WidgetSourceEntry[] = [
+// The widget plays local music, Spotify and YouTube Music.
+// Core (Vonn, 19 Dec): local music and YouTube Music; Spotify is hidden in Core.
+const sources: readonly MusicSourceEntry[] = [
   { id: "local", label: "Local music", icon: "music" },
   ...(SPOTIFY_HIDDEN ? [] : [{ id: "spotify", label: "Spotify", icon: "spotify" } as const]),
   { id: "youtubeMusic", label: "YouTube Music", icon: "youtubeMusic" },
 ];
 // Core 2.0.0: a podcast playing is the widget's source too (eternal/music/source.ts).
-type Source = WidgetSourceEntry["id"] | "podcast";
+type Source = MusicSourceEntry["id"] | "podcast";
 type Remote = Exclude<Source, "local" | "podcast">;
 type PlayerChange = Partial<MusicOptions> & { action?: MusicTransport };
 type WidgetArtwork = { source: Source; url: string; tint: string | null | undefined };
@@ -69,21 +70,23 @@ function storedSource(): Source {
 }
 
 type Spotify = { playback: MediaSession | null; options: MusicOptions | null };
-/** Core: YouTube Music's player read as the widget's playback and options. */
+/** YouTube Music's player answers with the track and the options together (Core: its own events give the same). */
 function youtubeState(player: YouTubeMusicPlayer | null): Spotify {
   if (!player) return { playback: null, options: null };
   const { volume, shuffle, repeat, album, ...rest } = player;
-  return { playback: player.title ? { ...rest, album: album ?? undefined, app: "YouTube Music" } : null, options: { volume, shuffle, repeat } };
+  return { playback: player.title.trim() ? { ...rest, album: album ?? undefined, app: "YouTube Music" } : null, options: { volume, shuffle, repeat } };
+}
+async function readYouTube(change?: PlayerChange): Promise<Spotify> {
+  return youtubeState(await youtubeMusicPlayer(change && Object.keys(change).length ? change : undefined));
 }
 function useMusicSources(source: Source, present: boolean) {
   const local = useMusic(useShallow(({ queue, index, playing, volume, shuffle, repeat }) => ({ queue, index, playing, volume, shuffle, repeat })));
   const [spotify, setSpotify] = useState<Spotify>();
-  const [youtube, setYoutube] = useState<Spotify>(); // Core
+  const [youtube, setYoutube] = useState<Spotify>();
   const versions = useRef({ spotify: 0, youtubeMusic: 0 });
   const busy = useRef({ spotify: 0, youtubeMusic: 0 });
   useEffect(() => observeRemoteVolume((provider, volume) => {
-    // Core: YouTube Music's volume too.
-    (provider === "youtubeMusic" ? setYoutube : setSpotify)(current => current?.options ? { ...current, options: { ...current.options, volume } } : current);
+    (provider === "spotify" ? setSpotify : setYoutube)(current => current?.options ? { ...current, options: { ...current.options, volume } } : current);
   }), []);
   // A Spotify track chosen anywhere in Aster shows here at once, before Spotify reports it.
   useEffect(() => onSpotifyTrackAnnounced((playback) => {
@@ -97,26 +100,32 @@ function useMusicSources(source: Source, present: boolean) {
   useEffect(() => {
     if (!present || source === "local" || source === "podcast") return;
     let live = true;
+    let issued = 0, applied = 0;
     const refresh = async () => {
       if (busy.current[source]) return;
+      const request = ++issued;
       const before = versions.current[source];
-      if (source === "youtubeMusic") { // Core
+      if (source === "youtubeMusic") {
         // Core 2.0.0: a reading that fails keeps the last state instead of blanking the card.
-        const player = await youtubeMusicPlayer().catch(() => undefined);
-        if (player !== undefined && live && versions.current[source] === before) setYoutube(youtubeState(player));
+        const state = await readYouTube().catch(() => undefined);
+        if (!state || !live || versions.current[source] !== before || request <= applied) return;
+        applied = request;
+        setYoutube(state);
         return;
       }
       const [playback, options] = await Promise.all([
         mediaSession(undefined, false, "spotifyConnect").catch(() => null),
         spotifyConnectPlayer().catch(() => null),
       ]);
-      if (live && versions.current[source] === before) setSpotify({ playback, options });
+      if (!live || versions.current[source] !== before || request <= applied) return;
+      applied = request;
+      setSpotify({ playback, options });
     };
     void refresh();
     // Core 2.4.0: YouTube Music follows the player's own events (music/playerEngine.ts), no poll.
     const timer = source === "youtubeMusic" ? undefined : window.setInterval(refresh, 1500);
     const follow = source === "youtubeMusic" ? followYtmPlayer((now) => { if (live && !busy.current.youtubeMusic) setYoutube(youtubeState(now as YouTubeMusicPlayer | null)); }) : () => undefined;
-    const stop = onSpotifyMediaChanged(() => void refresh());
+    const stop = source === "spotify" ? onSpotifyMediaChanged(() => void refresh()) : () => {};
     return () => { live = false; window.clearInterval(timer); stop(); follow(); };
   }, [present, source]);
 
@@ -125,20 +134,19 @@ function useMusicSources(source: Source, present: boolean) {
     busy.current[provider]++;
     try {
       const { action, ...options } = change;
-      if (provider === "youtubeMusic") { // Core
-        const player = await youtubeMusicPlayer(action ? { action } : options);
-        if (versions.current[provider] === before) setYoutube(youtubeState(player));
-        return;
-      }
-      if (action) {
+      if (provider === "youtubeMusic") {
+        const state = await readYouTube(change);
+        if (versions.current[provider] === before) setYoutube(state);
+      } else if (action) {
         const playback = await mediaSession(action, false, "spotifyConnect");
         if (versions.current[provider] === before) setSpotify((previous) => ({ playback, options: previous?.options ?? null }));
       } else {
         const next = await spotifyConnectPlayer(options);
         if (versions.current[provider] === before) setSpotify((previous) => ({ playback: previous?.playback ?? null, options: next }));
       }
-    } catch { toast(t("Playback control is unavailable"), "warn"); }
-    finally { busy.current[provider]--; }
+    } catch {
+      if (versions.current[provider] === before) toast(t("Playback control is unavailable"), "warn");
+    } finally { busy.current[provider]--; }
   };
 
   const track = local.queue[local.index];
@@ -148,8 +156,8 @@ function useMusicSources(source: Source, present: boolean) {
     playback: podcast.title ? { title: podcast.title, artist: podcast.artist ?? "", cover: podcast.cover ?? undefined, playing: podcast.playing,
       elapsed: podcast.elapsed, duration: podcast.duration, app: "Podcast" } as MediaSession : null,
     options: { volume: podcast.volume, shuffle: false, repeat: "off" } };
-  const remote = source === "podcast" ? podcastRemote : source === "youtubeMusic" ? youtube : spotify; // Core
-  const session = source === "local" ? null : remote?.playback ?? null;
+  const remote = source === "podcast" ? podcastRemote : source === "spotify" ? spotify : source === "youtubeMusic" ? youtube : undefined; // Core: podcasts
+  const session = remote?.playback ?? null;
   const { cover, coverSettled, tint, tintReady } = useAlbumArtwork(source === "local" ? track : undefined, session,
     { provider: source === "local" || source === "podcast" ? undefined : source, tint: true });
   const trackInfo = source === "local" ? track : session;
@@ -157,7 +165,7 @@ function useMusicSources(source: Source, present: boolean) {
   const options = source === "local" ? { volume: local.volume / 100, shuffle: local.shuffle, repeat: local.repeat } : remote?.options;
   const ready = source === "local" || remote !== undefined;
   return {
-    title: trackInfo?.title, artist: trackInfo?.artist, album: trackInfo?.album,
+    title: trackInfo?.title, artist: trackInfo?.artist, album: trackInfo?.album, uri: session?.uri,
     elapsed: session?.elapsed, duration: session?.duration, // Core 2.1.0: the Player card's bar (a remote source's own times)
     cover, coverSettled, tint, tintReady, playing: !!playback?.playing,
     ready, options, canSkip: source !== "local" || local.queue.length > 1,
@@ -170,21 +178,43 @@ function useMusicSources(source: Source, present: boolean) {
   };
 }
 
-/** Only the sources the user has connected (a music folder, a Spotify sign-in) and the one chosen,
+let widgetSource: Source | undefined;
+/** The last source followed because it started playing: followed once, not at every opening. */
+let followedSource: Source | undefined;
+const widgetSourceWatchers = new Set<() => void>();
+function watchWidgetSource(changed: () => void) {
+  widgetSourceWatchers.add(changed);
+  return () => { widgetSourceWatchers.delete(changed); };
+}
+function pickWidgetSource(next: Source) {
+  if (widgetSource === next) return;
+  widgetSource = next;
+  widgetSourceWatchers.forEach((changed) => changed());
+}
+
+/** Only the sources the user has connected (a music folder, a Spotify or YouTube Music sign-in) and the one chosen,
     kept for the next time the widget opens. */
 function useWidgetSource() {
   const hasFolder = useStore((state) => musicFolders(state.settings?.aster).some((folder) => folder.path.trim().length > 0));
   const spotifyLinked = useServiceLinks((links) => links.spotifyWeb || links.spotifyProfile || links.spotifyConnect);
-  const youtubeLinked = useServiceLinks((links) => links.youtubeMusic); // Core
+  const youtubeLinked = useServiceLinks((links) => links.youtubeMusic);
   // Core 1.3.0: YouTube Music is always a source; signed out, the widget shows its sign-in line.
   const connected = sources.filter(({ id }) => id === "local" ? hasFolder : id === "youtubeMusic" ? true : spotifyLinked);
-  const [chosen, setSource] = useState<Source>(storedSource);
-  // Core 2.0.0: the widget follows whatever is playing (YouTube Music, your files, a podcast).
+  // The source that played last comes first; with nothing played yet, the one chosen the last time.
+  const played = useLastMusicSource((state) => state.source);
+  // One choice for the card and the expanded widget: «Expand» opens the source the card was showing.
+  const picked = useSyncExternalStore(watchWidgetSource, () => widgetSource);
+  useEffect(() => {
+    if (played && played !== followedSource) { followedSource = played; pickWidgetSource(played); }
+  }, [played]);
+  const chosen = picked ?? played ?? storedSource();
+  // Core 2.0.0: the widget follows whatever is playing (YouTube Music, your files, a podcast); before anything has
+  // played in this session, the source that played last.
   const active = useActiveMusicSource();
   const source: Source = active ?? (connected.some(({ id }) => id === chosen) ? chosen : connected[0]?.id ?? "local");
   const choose = (next: Source) => {
-    setSource(next);
-    if (next !== "spotify") chooseWidgetSource(next);
+    pickWidgetSource(next);
+    if (next !== "spotify") chooseWidgetSource(next); // Core
     try { localStorage.setItem(storageKey, next); } catch {}
   };
   return { connected, source, choose, youtubeLinked };
@@ -207,16 +237,18 @@ function MusicLibraryPage({ active, priority, back, leave }: { active: boolean; 
   leave?: (action: () => void, restore?: boolean, showMain?: boolean) => void }) {
   const present = useIsPresent();
   const { connected, source, choose } = useWidgetSource();
-  // Core: YouTube Music's library is the Music tab's YouTube Music source, so the expanded widget opens it
-  // (signed out, straight into the sign-in).
-  const youtube = source === "youtubeMusic";
+  // Core: in Core's look YouTube Music's library is the Music tab's (uploads, Home), so the expanded widget opens it;
+  // signed out, in either look, straight into the sign-in. In Aster's look Aster's own list of it stays here.
   const youtubeSignedIn = useServiceLinks((links) => links.youtubeMusic);
+  const core = useCoreMarks();
+  const inTab = core || !youtubeSignedIn;
+  const youtube = source === "youtubeMusic" && inTab;
   useEffect(() => {
     if (youtube && present) leave?.(() => openYouTubeMusicSource(!youtubeSignedIn), false, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [youtube]);
-  const library = connected.filter((entry): entry is MusicSourceEntry => entry.id !== "youtubeMusic");
-  return <ControlCenterMusicLibrary sources={library.length ? library : [sources[0] as MusicSourceEntry]} source={youtube || source === "podcast" ? "local" : source}
+  const library = connected.filter((entry) => entry.id !== "youtubeMusic" || !inTab);
+  return <ControlCenterMusicLibrary sources={library.length ? library : sources.slice(0, 1)} source={youtube || source === "podcast" ? "local" : source}
     selectSource={choose} back={back} active={active && present && !youtube} priority={priority} />;
 }
 
@@ -275,7 +307,7 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
   const queueSnapshot = queueOpen && source !== "local" ? remoteQueue : null;
   const externalItems = queueSnapshot?.next.filter((item) => item.id !== queueSnapshot.current?.id) ?? [];
   const queueItems: QueueEntry[] = !queueOpen ? [] : source === "local"
-    ? upcomingTrackIndices(playback.localQueue.length, playback.localIndex, playback.localShuffle).map((index) => {
+    ? upcomingTrackIndices(playback.localQueue.length, playback.localIndex, playback.localShuffle, options?.repeat).map((index) => {
       const track = playback.localQueue[index];
       return { id: String(index), title: track.title, path: track.path,
         subtitle: [track.artist, track.album].filter(Boolean).join(" · "), cover: track.cover };
@@ -325,7 +357,7 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
       if (queueSession.current === before) queueBusy.current = false;
     });
     return () => { queueSession.current++; queueBusy.current = false; };
-  }, [queueOpen, source, options?.shuffle, playback.title, playback.artist, playback.album]);
+  }, [queueOpen, source, options?.shuffle, options?.repeat, playback.uri, playback.title, playback.artist, playback.album]);
 
   function playQueueItem(id: string) {
     if (source === "local") return selectQueuedTrack(Number(id));
@@ -399,7 +431,14 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
       if (action === "up" || action === "down") stopEditing();
     }
     if (action === "a" && options && volumeSlider.current?.ownerDocument.activeElement === volumeSlider.current) return setEditing(true);
-    if (hasTrack && (action === "x" || (action === "y" && playback.canSkip))) return change({ action: action === "x" ? "toggle" : "next" });
+    // Y belongs to the dashboard: on every widget it only picks the widget up to move it.
+    if (hasTrack && action === "x") return change({ action: "toggle" });
+    // L2 / R2: the source before and after, as far as the first and the last. Core: off, they are the volume.
+    if (WIDGET_SOURCE_BY_TRIGGERS && (action === "lt" || action === "rt") && connected.length > 1) {
+      const next = connected[connected.findIndex(({ id }) => id === source) + (action === "lt" ? -1 : 1)];
+      if (!next) return "edge";
+      return selectSource(next.id);
+    }
     return false;
   }, priority, active && present && !queueOpen);
   useHints([["dpad", "Volume", true], ["a", "Done"], ["b", "Done"]], priority, active && present && !queueOpen && editing && !!options);
@@ -428,7 +467,7 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
       </button>)}
     </div>}
     <div className="cc-music-now">
-      {hasTrack ? <div className="cc-track-name cc-preview-change" key={JSON.stringify([source, playback.title, playback.artist, playback.album])}>
+      {hasTrack ? <div className="cc-track-name cc-preview-change" key={JSON.stringify([source, playback.uri, playback.title, playback.artist, playback.album])}>
         <strong>{playback.title}</strong>
         {playback.artist && <span>{playback.artist}</span>}
         {playback.album && <span className="cc-music-album">{playback.album}</span>}
@@ -494,7 +533,7 @@ export function useCorePlayer(present: boolean) {
     else if (next.shuffle !== undefined) useMusic.setState({ shuffle: next.shuffle });
     else if (next.volume !== undefined) setMusicVolume(Math.round(next.volume * 100));
   };
-  const queue = source === "local" ? upcomingTrackIndices(playback.localQueue.length, playback.localIndex, playback.localShuffle).slice(0, 8)
+  const queue = source === "local" ? upcomingTrackIndices(playback.localQueue.length, playback.localIndex, playback.localShuffle, playback.options?.repeat).slice(0, 8)
     .map((index) => { const track = playback.localQueue[index]; return { id: String(index), title: track.title, subtitle: [track.artist, track.album].filter(Boolean).join(" · "), cover: track.cover ? toSrc(track.cover) : undefined }; })
     : [];
   return {

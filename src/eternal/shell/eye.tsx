@@ -35,7 +35,8 @@ export function CoreEye({ mood, look, wordmark, size, label, className = "" }: {
     <CoreOrb mood={coreMood} />
     <CoreLetters />
   </span>;
-  return <CoreOrb mood={coreMood} label={label} className={`aster-eye ${className}`.trim()}
+  // A blink stays the orb: Setup's last screen blinks while the orb is the O of Core's name.
+  return <CoreOrb mood={coreMood} form={mood === "closed" ? "orb" : undefined} label={label} className={`aster-eye ${className}`.trim()}
     style={size ? { "--aster-eye-size": size } as CSSProperties : undefined} />;
 }
 

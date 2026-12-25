@@ -3,6 +3,8 @@ import { useId } from "react";
 import { WORDMARK_BOX, WORDMARK_EYE_OFFSET, WORDMARK_PATH } from "../../brandMark";
 import type { EyeLook } from "../AsterEye";
 import { useDirect, useLoop, type SceneProps } from "./director";
+import { CoreName } from "../../eternal/setup/CoreName"; // Core 3.3.0: C, R and E round the orb
+import { useCoreMarks } from "../../eternal/shell/marks";
 
 /**
  * The rest of the wordmark beside the eye: «s», «t», «e», «r» come in one after another and then
@@ -11,7 +13,8 @@ import { useDirect, useLoop, type SceneProps } from "./director";
  */
 const LETTERS = [[106, 200], [200, 270], [270, 378], [378, 447]] as const;
 
-export function Letters({ reduced, delay = 0 }: SceneProps & { delay?: number }) {
+export function Letters(props: SceneProps & { delay?: number }) { return useCoreMarks() ? <CoreName {...props} /> : <LettersAster {...props} />; } // Core
+function LettersAster({ reduced, delay = 0 }: SceneProps & { delay?: number }) {
   const clip = "scene-letters-" + useId().replace(/:/g, "");
   const top = WORDMARK_EYE_OFFSET;
   // One unit of the monogram is 1/107.6 of the eye's height; the layer is sized in those units.

@@ -129,6 +129,7 @@ pub async fn steam_store(app: AppHandle, appid: u32, package: Option<u32>) -> Re
         Some(id) if id > 0 => super::store_window::Target::Sub(id),
         _ => super::store_window::Target::App(appid),
     };
+    super::store_window::signed_in(&app).await; // Core 3.3.0
     super::store_window::open_target(&app, target)?;
     Ok("window")
 }

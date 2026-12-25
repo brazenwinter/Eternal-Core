@@ -19,6 +19,8 @@ use std::time::Duration;
 #[serde(rename_all = "camelCase")]
 pub struct SizeBefore {
     pub bytes: u64,
+    /// Core 3.3.0: what comes down for it, when Steam says (the install sheet).
+    pub download: Option<u64>,
     /// "appinfo" (Steam's cache on this PC) or "steamcmd" (Steam's public app info).
     pub source: &'static str,
 }
@@ -34,7 +36,20 @@ fn number(value: Option<&Value>) -> Option<u64> {
 fn text(value: Option<&Value>) -> &str { value.and_then(Value::as_str).unwrap_or_default() }
 
 /// The bytes a Windows install takes, from an app's `depots` (the same shape in appinfo.vdf and Steam's public info).
-pub fn windows_size(depots: &Value) -> Option<u64> {
+pub fn windows_size(depots: &Value) -> Option<u64> { sum(depots, |depot| number(depot.pointer("/manifests/public/size")).or_else(|| number(depot.get("maxsize")))) }
+
+/// Core 3.3.0: the bytes that come down for it (packed), only when Steam says so for a whole Windows install.
+pub fn windows_download(depots: &Value) -> Option<u64> {
+    let known = std::cell::Cell::new(true);
+    let total = sum(depots, |depot| {
+        let packed = number(depot.pointer("/manifests/public/download"));
+        if packed.is_none() && number(depot.pointer("/manifests/public/size")).or_else(|| number(depot.get("maxsize"))).unwrap_or(0) > 0 { known.set(false); }
+        packed
+    })?;
+    known.get().then_some(total)
+}
+
+fn sum(depots: &Value, bytes: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
     let depots = depots.as_object()?;
     let mut total = 0u64;
     for (key, depot) in depots {
@@ -47,8 +62,7 @@ pub fn windows_size(depots: &Value) -> Option<u64> {
         let language = text(config.and_then(|config| config.get("language"))).to_ascii_lowercase();
         if !language.is_empty() && language != "english" { continue; }
         if text(config.and_then(|config| config.get("lowviolence"))) == "1" { continue; }
-        let size = number(depot.pointer("/manifests/public/size")).or_else(|| number(depot.get("maxsize")));
-        total = total.saturating_add(size.unwrap_or(0));
+        total = total.saturating_add(bytes(depot).unwrap_or(0));
     }
     (total > 0).then_some(total)
 }
@@ -104,22 +118,29 @@ pub fn binary_kv(data: &[u8], strings: Option<&[String]>) -> Option<Value> {
     Some(Value::Object(stack.pop()?.1))
 }
 
-fn from_appinfo(appid: u32) -> Option<u64> {
+/// Core 3.3.0: one game's whole entry in Steam's app info cache (also asked for its agreements, install_places.rs).
+pub(super) fn entry(appid: u32) -> Option<Value> {
     let path = super::steam_types::appinfo_path()?;
     let file = std::fs::File::open(path).ok()?;
     let wanted: HashSet<u32> = [appid].into_iter().collect();
     let (_, strings, blocks) = super::steam_types::read_blocks(std::io::BufReader::with_capacity(256 * 1024, file), &wanted).ok()?;
-    let entry = binary_kv(blocks.get(&appid)?, strings.as_deref())?;
-    windows_size(entry.pointer("/appinfo/depots")?)
+    binary_kv(blocks.get(&appid)?, strings.as_deref())
 }
 
-async fn from_steamcmd(appid: u32) -> Option<u64> {
+fn from_appinfo(appid: u32) -> Option<(u64, Option<u64>)> {
+    let entry = entry(appid)?;
+    let depots = entry.pointer("/appinfo/depots")?;
+    Some((windows_size(depots)?, windows_download(depots)))
+}
+
+async fn from_steamcmd(appid: u32) -> Option<(u64, Option<u64>)> {
     let http = reqwest::Client::builder().user_agent("Core (Eternal game shell)").timeout(Duration::from_secs(15)).build().ok()?;
     let response = http.get(format!("https://api.steamcmd.net/v1/info/{appid}")).send().await.ok()?.error_for_status().ok()?;
     if response.content_length().is_some_and(|size| size > 4 * 1024 * 1024) { return None; }
     let body: Value = response.json().await.ok()?;
     if body["status"].as_str() != Some("success") { return None; }
-    windows_size(&body["data"][appid.to_string()]["depots"])
+    let depots = &body["data"][appid.to_string()]["depots"];
+    Some((windows_size(depots)?, windows_download(depots)))
 }
 
 /// The size before download, from this PC's Steam first, then Steam's public info. Kept for the run.
@@ -128,8 +149,8 @@ pub async fn size_before(appid: u32) -> Option<SizeBefore> {
     if let Some(known) = KNOWN.lock().ok().and_then(|known| known.as_ref().and_then(|map| map.get(&appid).copied())) { return known; }
     let local = tauri::async_runtime::spawn_blocking(move || from_appinfo(appid)).await.ok().flatten();
     let found = match local {
-        Some(bytes) => Some(SizeBefore { bytes, source: "appinfo" }),
-        None => from_steamcmd(appid).await.map(|bytes| SizeBefore { bytes, source: "steamcmd" }),
+        Some((bytes, download)) => Some(SizeBefore { bytes, download, source: "appinfo" }),
+        None => from_steamcmd(appid).await.map(|(bytes, download)| SizeBefore { bytes, download, source: "steamcmd" }),
     };
     crate::log::info(&format!("[core:install] size for {appid}: {} ({})",
         found.map_or(0, |size| size.bytes), found.map_or("none", |size| size.source)));
@@ -140,6 +161,18 @@ pub async fn size_before(appid: u32) -> Option<SizeBefore> {
 #[tauri::command]
 pub async fn steam_size_before(appid: u32) -> Option<SizeBefore> {
     size_before(appid).await
+}
+
+/// Core 3.3.0: many games' sizes in one reading of Steam's cache on this PC (nothing is asked online), to offer a small one
+/// for the direct downloads' trial. Games the cache doesn't size are left out.
+#[tauri::command]
+pub async fn steam_sizes_known(appids: Vec<u32>) -> HashMap<u32, u64> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let wanted: HashSet<u32> = appids.into_iter().filter(|appid| *appid > 0).take(5000).collect();
+        let Some(file) = super::steam_types::appinfo_path().and_then(|path| std::fs::File::open(path).ok()) else { return HashMap::new() };
+        let Ok((_, strings, blocks)) = super::steam_types::read_blocks(std::io::BufReader::with_capacity(256 * 1024, file), &wanted) else { return HashMap::new() };
+        blocks.iter().filter_map(|(appid, block)| Some((*appid, windows_size(binary_kv(block, strings.as_deref())?.pointer("/appinfo/depots")?)?))).collect()
+    }).await.unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -160,6 +193,9 @@ mod tests {
         });
         assert_eq!(windows_size(&depots), Some(2_477_852_920));
         assert_eq!(windows_size(&json!({ "branches": {} })), None);
+        // Core 3.3.0: the packed size only when every depot says it.
+        assert_eq!(windows_download(&depots), None);
+        assert_eq!(windows_download(&json!({ "1": { "manifests": { "public": { "size": "5", "download": "3" } } } })), Some(3));
         assert_eq!(windows_size(&json!({ "1": { "manifests": { "public": { "size": 5 } } } })), Some(5));
     }
 

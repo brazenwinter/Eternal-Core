@@ -36,6 +36,8 @@ export type Command =
   | { kind: "settings"; page: SettingsPage | null; label: string }
   /** 3.2.0 (M32Natural): not sure of the name: up to three close matches, the one he plays most first. */
   | { kind: "chooseGame"; options: LibraryEntry[] }
+  /** 3.3.0 (R3, Tour32Screens): the TV and the monitor without a remote ("turn the TV on", "TV volume 20", "monitor off"). */
+  | { kind: "screens"; target: "tv" | "monitor"; action: "on" | "off" | "screenOff" | "mute" | "unmute" | "volume"; level?: number }
   /** Locks, doors, the garage, the alarm: never by voice; the guard line says the phone handles those. */
   | { kind: "refused" };
 
@@ -43,7 +45,7 @@ export type Command =
 export const COMMAND_LABELS: Record<Command["kind"], string> = {
   openGame: "open game", resumeGame: "resume game", closeGame: "close game (asks first)", music: "music", volume: "volume",
   mic: "mic", screenshot: "screenshot", search: "search", settings: "settings page", refused: "refused (security)",
-  chooseGame: "three close matches",
+  chooseGame: "three close matches", screens: "tv or monitor",
 };
 
 // ——— Words into a plain form ———
@@ -258,6 +260,10 @@ export function matchCommand(words: string, library: Library): Command | null {
   if (/^(?:previous|previous song|previous track|last song|last track|go back a song|back a song|play the last song|play the previous song)$/.test(text))
     return { kind: "music", action: "previous" };
 
+  // 3.3.0 (R3): the TV and the monitor (before the plain volume words: "TV volume 20" is the TV's).
+  const screens = screensCommand(text);
+  if (screens) return screens;
+
   // Volume.
   if (/^(?:volume up|turn it up|turn the volume up|turn up the volume|louder|raise the volume|increase the volume)$/.test(text))
     return { kind: "volume", level: null, step: 10 };
@@ -341,4 +347,23 @@ export const OPEN_AFTER_MS = 2000;
 export function volumeAfter(command: Extract<Command, { kind: "volume" }>, now: number): number {
   const level = command.level ?? Math.round((Number.isFinite(now) ? now : 50) + command.step);
   return Math.max(0, Math.min(100, level));
+}
+
+/** 3.3.0 (R3, board Tour32Screens): "turn the TV on", "TV off", "TV screen off", "mute the TV", "TV volume 20", "monitor off". */
+export function screensCommand(text: string): Command | null {
+  const tv = "(?:the )?(?:tv|telly|television)";
+  const monitor = "(?:the )?(?:monitor|second screen|lower screen|desk screen)";
+  if (new RegExp(`^(?:turn ${tv} on|turn on ${tv}|${tv} on|wake ${tv}|wake up ${tv}|switch ${tv} on|switch on ${tv})$`).test(text)) return { kind: "screens", target: "tv", action: "on" };
+  if (new RegExp(`^(?:turn ${tv} off|turn off ${tv}|${tv} off|switch ${tv} off|switch off ${tv})$`).test(text)) return { kind: "screens", target: "tv", action: "off" };
+  if (new RegExp(`^(?:turn off ${tv} screen|turn ${tv} screen off|${tv} screen off)$`).test(text)) return { kind: "screens", target: "tv", action: "screenOff" };
+  if (new RegExp(`^(?:mute ${tv}|${tv} mute)$`).test(text)) return { kind: "screens", target: "tv", action: "mute" };
+  if (new RegExp(`^(?:unmute ${tv}|${tv} unmute)$`).test(text)) return { kind: "screens", target: "tv", action: "unmute" };
+  const volume = new RegExp(`^(?:set )?${tv} volume (?:to |at )?(.+)$`).exec(text) ?? new RegExp(`^(?:set|turn) ${tv} volume (?:to )?(.+)$`).exec(text);
+  if (volume) {
+    const level = volumeLevel(volume[1]);
+    if (level !== null) return { kind: "screens", target: "tv", action: "volume", level };
+  }
+  if (new RegExp(`^(?:turn ${monitor} off|turn off ${monitor}|${monitor} off|${monitor} sleep|put ${monitor} to sleep)$`).test(text)) return { kind: "screens", target: "monitor", action: "off" };
+  if (new RegExp(`^(?:turn ${monitor} on|turn on ${monitor}|${monitor} on|wake ${monitor}|wake up ${monitor})$`).test(text)) return { kind: "screens", target: "monitor", action: "on" };
+  return null;
 }

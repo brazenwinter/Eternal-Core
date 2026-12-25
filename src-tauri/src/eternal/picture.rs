@@ -90,7 +90,7 @@ pub fn resolve(p: &PictureSettings, profile: &str, game: &str, console: Option<&
 // ——— Consoles ———
 
 /// The consoles drawn for a tube TV (240p era): they get the CRT look.
-const TUBE: [&str; 8] = ["nes", "fds", "snes", "master-system", "mega-drive", "n64", "ps1", "saturn"];
+const TUBE: [&str; 9] = ["nes", "fds", "snes", "master-system", "mega-drive", "n64", "ps1", "saturn", "sega-cd"]; // 3.3.0: Sega CD
 /// Black frames as a trial, through the BFI Presenter add-on.
 pub const TRIAL_CONSOLES: [&str; 2] = ["ps2", "ps3"];
 
@@ -390,15 +390,21 @@ mod native {
 
     /// The TV's mode was changed for a game and not yet put back.
     pub static SWITCHED: AtomicBool = AtomicBool::new(false);
+    /// 3.3.0: which screen was changed (None: Windows' main one), so the same one is put back.
+    static CHANGED: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
 
-    fn read(index: u32) -> Option<DEVMODEW> {
+    /// The screen chosen for Core and games by Windows' name, or None for Windows' main one (screen_choice.rs, 3.3.0).
+    type Device = Option<Vec<u16>>;
+    fn name(device: &Device) -> *const u16 { device.as_ref().map_or(null(), |name| name.as_ptr()) }
+
+    fn read(device: &Device, index: u32) -> Option<DEVMODEW> {
         let mut data = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..DEVMODEW::default() };
-        (unsafe { EnumDisplaySettingsW(null(), index, &mut data) } != 0).then_some(data)
+        (unsafe { EnumDisplaySettingsW(name(device), index, &mut data) } != 0).then_some(data)
     }
 
     /// The modes at the current size that run at 119 or 120 Hz.
-    fn modes_at_120(current: &DEVMODEW) -> impl Iterator<Item = DEVMODEW> + '_ {
-        (0..4096).map_while(read).filter(move |mode| {
+    fn modes_at_120<'a>(device: &'a Device, current: &'a DEVMODEW) -> impl Iterator<Item = DEVMODEW> + 'a {
+        (0..4096).map_while(move |index| read(device, index)).filter(move |mode| {
             mode.dmPelsWidth == current.dmPelsWidth && mode.dmPelsHeight == current.dmPelsHeight
                 && mode.dmBitsPerPel == current.dmBitsPerPel && matches!(mode.dmDisplayFrequency, 119 | 120)
                 && unsafe { mode.Anonymous2.dmDisplayFlags == current.Anonymous2.dmDisplayFlags }
@@ -406,19 +412,22 @@ mod native {
     }
 
     pub fn screen() -> Option<Screen> {
-        let current = read(ENUM_CURRENT_SETTINGS)?;
-        let offers_120 = matches!(current.dmDisplayFrequency, 119 | 120) || modes_at_120(&current).next().is_some();
+        let device = crate::eternal::screen_choice::chosen_device();
+        let current = read(&device, ENUM_CURRENT_SETTINGS)?;
+        let offers_120 = matches!(current.dmDisplayFrequency, 119 | 120) || modes_at_120(&device, &current).next().is_some();
         Some(Screen { width: current.dmPelsWidth, height: current.dmPelsHeight, hz: current.dmDisplayFrequency, offers_120 })
     }
 
     /// The same size at 120 Hz (119 if that's what the TV lists), for this session only (not saved as Windows' mode).
     pub fn switch_to_120() -> Option<u32> {
-        let current = read(ENUM_CURRENT_SETTINGS)?;
-        let mut mode = modes_at_120(&current).max_by_key(|mode| mode.dmDisplayFrequency)?;
+        let device = crate::eternal::screen_choice::chosen_device();
+        let current = read(&device, ENUM_CURRENT_SETTINGS)?;
+        let mut mode = modes_at_120(&device, &current).max_by_key(|mode| mode.dmDisplayFrequency)?;
         mode.dmFields &= DM_BITSPERPEL | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY | DM_PELSHEIGHT | DM_PELSWIDTH;
         mode.dmDriverExtra = 0;
-        let apply = |flags| unsafe { ChangeDisplaySettingsExW(null(), &mode, null_mut(), flags, null()) == DISP_CHANGE_SUCCESSFUL };
+        let apply = |flags| unsafe { ChangeDisplaySettingsExW(name(&device), &mode, null_mut(), flags, null()) == DISP_CHANGE_SUCCESSFUL };
         if !apply(CDS_TEST) || !apply(CDS_FULLSCREEN) { return None; }
+        *CHANGED.lock().unwrap_or_else(|error| error.into_inner()) = device;
         SWITCHED.store(true, Ordering::SeqCst);
         Some(mode.dmDisplayFrequency)
     }
@@ -426,7 +435,8 @@ mod native {
     /// Back to Windows' own mode for the TV.
     pub fn restore() -> bool {
         if !SWITCHED.swap(false, Ordering::SeqCst) { return true; }
-        unsafe { ChangeDisplaySettingsExW(null(), null(), null_mut(), 0, null()) == DISP_CHANGE_SUCCESSFUL }
+        let device = CHANGED.lock().unwrap_or_else(|error| error.into_inner()).take();
+        unsafe { ChangeDisplaySettingsExW(name(&device), null(), null_mut(), 0, null()) == DISP_CHANGE_SUCCESSFUL }
     }
 }
 
@@ -442,7 +452,7 @@ fn switch_to_120() -> Option<u32> {
 
 /// Windows has HDR on for the screen Core is on (for the HDR CRT).
 fn hdr_on() -> bool {
-    crate::display_modes::read_modes(None).ok().and_then(|modes| serde_json::to_value(modes).ok()).is_some_and(|modes| {
+    crate::display_modes::read_modes(crate::eternal::screen_choice::chosen_id()).ok().and_then(|modes| serde_json::to_value(modes).ok()).is_some_and(|modes| {
         let selected = modes.get("selectedDisplay").cloned();
         modes.get("displays").and_then(serde_json::Value::as_array).is_some_and(|displays| displays.iter().any(|display|
             display.get("id").cloned() == selected && display.get("hdr").and_then(serde_json::Value::as_bool) == Some(true)))

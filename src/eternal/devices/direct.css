@@ -1,0 +1,61 @@
+/* Core 3.3.0: the direct downloads' pages and the install sheet (boards T25SteamSignIn, T25Install), at 1920x1080 with
+   1rem = 16 px. Focus is saves.css's .core-sv-focus (the accent ring and the short white line). */
+
+.core-dd-button { display: inline-flex; align-items: center; justify-content: center; gap: .75rem; min-width: 17.5rem; height: 4rem; padding: 0 2rem; border-radius: 1rem;
+  background: rgb(244 244 241 / .12); color: #f4f4f1; font-size: 1.375rem; font-weight: 650; }
+.core-dd-button.is-primary { background: #f4f4f1; color: #0b0b0c; }
+.core-dd-button.is-primary.core-sv-focus.is-focused::after { background: #0b0b0c; }
+.core-dd-button.is-dim { opacity: .4; }
+.core-dd-two { display: flex; gap: 1.25rem; margin-top: 2.25rem; }
+.core-sv-dialog > p.core-dd-strong { color: #f4f4f1; font-weight: 650; }
+.core-sv-dialog > p.core-dd-strong + p { margin-top: .75rem; }
+
+.core-dd-steam { display: grid; grid-template-columns: minmax(0, 52rem) 31rem; justify-content: space-between; gap: 4rem; margin-top: 3.25rem; padding-right: 7rem; }
+.core-dd-steps { margin: 0; padding: 0; list-style: none; }
+.core-dd-steps li { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 1.375rem; align-items: center; margin-bottom: 2.25rem; }
+.core-dd-steps i { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--ui-accent, #E0314A); color: #fff; font-style: normal; font-size: 1.375rem; font-weight: 700; }
+.core-dd-steps b { display: block; font-size: 1.75rem; font-weight: 650; }
+.core-dd-steps small { display: block; margin-top: .25rem; font-size: 1.25rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-dd-keeps { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 1.375rem; align-items: center; margin: 3rem 0 2.75rem; padding: 1.5rem 1.75rem; border-radius: 1.25rem;
+  box-shadow: var(--core-frame-outline, inset 0 0 0 1.5px rgb(244 244 241 / .14)); }
+.core-dd-keeps svg { width: 2.25rem; height: auto; color: #4fd58b; }
+.core-dd-keeps b { display: block; font-size: 1.5rem; font-weight: 650; }
+.core-dd-keeps small { display: block; margin-top: .25rem; font-size: 1.1875rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-dd-side { text-align: center; }
+.core-dd-side p { margin: 1.5rem 0 0; font-size: 1.3125rem; font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-dd-qr { display: grid; place-items: center; width: 31rem; height: 31rem; padding: 1.75rem; border-radius: 1.75rem; background: #fff; }
+.core-dd-qr img { width: 100%; height: 100%; image-rendering: pixelated; }
+.core-dd-qr.is-none { background: transparent; box-shadow: var(--core-frame-outline, inset 0 0 0 1.5px rgb(244 244 241 / .14)); font-size: 1.4375rem; font-weight: 600; line-height: 1.4; color: rgb(244 244 241 / .72); }
+
+/* The install sheet, at the right over the game's page. */
+.core-in-layer { position: fixed; inset: 0; z-index: 905; color: #f4f4f1; }
+.core-in-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .62); }
+.core-in-sheet { position: absolute; top: 7.5rem; right: 4.5rem; width: 46rem; max-height: calc(100vh - 13rem); display: flex; flex-direction: column; padding: 2.25rem 2.25rem 1.75rem; border-radius: 1.75rem;
+  background: #08080a; box-shadow: var(--core-frame-outline, inset 0 0 0 1.5px rgb(244 244 241 / .14)), 0 1.5rem 4rem rgb(0 0 0 / .6); }
+.core-in-sheet h2 { margin: 0; font-size: 2.25rem; font-weight: 700; line-height: 1.2; }
+.core-in-sheet > p { margin: .5rem 0 0; font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-in-sheet h3 { margin: 1.5rem 0 .75rem; font-size: 1.125rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-in-list { flex: 0 1 auto; min-height: 8rem; overflow: hidden auto; scrollbar-width: none; margin: 0 -.75rem 1.25rem; padding: 0 .75rem .75rem; }
+.core-in-row { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: 1.125rem; align-items: center; min-height: 5rem; padding: .75rem 1.5rem 1rem; margin-bottom: .75rem; border-radius: 1.125rem;
+  background: rgb(244 244 241 / .06); }
+.core-in-row svg { width: 1.875rem; height: auto; color: rgb(244 244 241 / .84); }
+.core-in-row b { display: block; font-size: 1.4375rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-in-row small { display: block; margin-top: .2rem; font-size: 1.125rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-in-row.is-dim { opacity: .5; }
+.core-in-end { display: inline-flex; align-items: center; gap: .625rem; font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-in-end svg { width: 1.375rem; }
+.core-in-none { margin: 0; font-size: 1.25rem; color: rgb(244 244 241 / .72); }
+.core-in-sheet .core-dd-button { flex: none; }
+.core-in-sheet > p.core-in-who { margin-top: 1.125rem; font-size: 1.125rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+
+.core-in-reader { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .8); }
+.core-in-reader > section { display: flex; flex-direction: column; width: 76rem; height: 47rem; padding: 2.5rem 3rem 2rem; border-radius: 1.75rem; background: #08080a;
+  box-shadow: var(--core-frame-outline, inset 0 0 0 1.5px rgb(244 244 241 / .14)); }
+.core-in-reader h2 { margin: 0; font-size: 2rem; font-weight: 700; }
+.core-in-reader section > small { margin-top: .375rem; font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-in-text { flex: 1 1 auto; min-height: 0; overflow: hidden auto; margin: 1.75rem 0; padding-right: 1.5rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.375rem; line-height: 1.55; color: rgb(244 244 241 / .86);
+  scrollbar-width: thin; scrollbar-color: rgb(244 244 241 / .6) transparent; }
+.core-in-reader footer { display: flex; align-items: center; gap: 1.25rem; }
+.core-in-reader footer em { margin-left: auto; font-style: normal; font-size: 1.1875rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+
+:root.core-aster-mode .core-in-sheet, :root.core-aster-mode .core-in-reader > section { background: var(--ui-bg, #111214); }

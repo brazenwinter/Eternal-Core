@@ -17,7 +17,7 @@ import { openControlPage } from "../control/open";
 import { usePressHold } from "../hold";
 import { HOLD_MS } from "../controls/map";
 import { openMedia } from "./media";
-import { openDiscordTab } from "../../discord"; // Core 2.3.0
+import { openCardPage } from "../friends/FriendsCard"; // Core 3.3.0
 import { FreePipCorner } from "./pipFree"; // Core 2.4.0
 import { DUR, EASE as CORE_EASE } from "../look/motion";
 
@@ -57,7 +57,7 @@ export function openWidgetFullPage(id: AnyWidget, leave: Leave): boolean {
   switch (id) {
     case "music": show({ view: "music" }); return true;
     case "jarvis": show({ view: "tonight" }); return true;
-    case "discord": leave(openDiscordTab, false, true); return true; // Core 2.3.0 (board T22Discord): hold Start, the Discord tab
+    case "discord": openCardPage(leave as (action: () => void, restore?: boolean, showMain?: boolean) => void); return true; // Core 2.3.0: hold Start, the tab; 3.3.0: on the service the card shows
     // Core 2.1.0 (§12.2): showMain, so from a game the page comes to the front instead of opening behind the game.
     case "club": leave(() => openClubTab(), false, true); return true;
     case "achievements": leave(openAchievementsPage, false, true); return true;

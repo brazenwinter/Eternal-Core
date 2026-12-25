@@ -42,6 +42,9 @@ export function WayOptions({ open, info, subtitles, play, download, onClose }: {
     lead={<div className="core-way-sheet">
       <div className="core-way-sheet-ready"><ReadyLabel info={info} /></div>
       <p className="core-way-sheet-size">{[info.size, from].filter(Boolean).join(" · ")}</p>
+      {/* 3.3.0 (board Tour32Ways): on a Not checked way, what the service told Core, in plain words. */}
+      {info.readiness === "unchecked" && <p className="core-way-sheet-note">{t("{service} didn't say whether this one is ready. Ways like this usually start in a few seconds.",
+        { service: info.service ?? t("The service") })}</p>}
       <dl className="core-way-sheet-facts">
         {facts.filter(([, value]) => !!value).map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
       </dl>

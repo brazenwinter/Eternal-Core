@@ -55,6 +55,7 @@ import { eternalSettings, setEternal } from "../settings";
 import { useReducedMotionSetting } from "../shell/marks";
 import { toggleMicMute, useMic } from "../system/mic";
 import { MicOffIcon } from "../system/micBadge";
+import { runScreensCommand } from "../screens/voice"; // Core 3.3.0 (R3)
 import { closeMatches, COMMAND_LABELS, matchCommand, OPEN_AFTER_MS, volumeAfter, type Command, type Library, type LibraryEntry } from "../voice/commands";
 import { chooseMicDevice, downloadVoiceModel, micDevices, refreshVoiceModel, useVoiceModel } from "../voice/model";
 import { cardSizeLine, endChoice, levelBars, listeningHead, listeningLine, mutedHint, otherMic, otherMicLabel, shortMicName, shownPhase,
@@ -358,6 +359,10 @@ function runCommand(command: Command, words: string) {
         note: choices.length > 1 ? t("Say “the first one”, or pick it.") : t("Say yes, or pick it."), pending: undefined });
       window.clearTimeout(hideTimer);
       askThenFollow(line, "choose", () => useTalk.getState().phase === "choose");
+      return;
+    }
+    case "screens": { // 3.3.0 (R3, Tour32Screens): the TV and the monitor without a remote
+      void runScreensCommand(command).then((line) => done(words, t(line.text), line.note ? t(line.note) : null));
       return;
     }
     case "refused": return; // askJarvis says the guard line

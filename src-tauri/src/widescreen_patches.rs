@@ -1,6 +1,8 @@
-//! Settings › Emulation › «Download every Widescreen Patch available for your games» (Andrea, 9 Dec, 137).
+//! The PlayStation 2 Widescreen Patches (Andrea, 9 Dec, 137), kept up to date by Aster itself: since 21 Dec
+//! there is no button for it any more, the newest patches reach every PCSX2 at each start and after PS2 games
+//! are added or PCSX2 is installed.
 //!
-//! Only PlayStation 2 needs a download. DuckStation, Dolphin, Flycast and xemu carry their widescreen fixes
+//! Only PlayStation 2 needs a download. DuckStation, Dolphin, Flycast and xbased carry their widescreen fixes
 //! inside the emulator, and Aster turns them on with «Apply Widescreen Patches when available». PCSX2 reads its
 //! patches from `resources/patches.zip`, which its authors publish on their own, newer than any PCSX2 release,
 //! at github.com/PCSX2/pcsx2_patches. Aster takes the newest one, checks it against GitHub's SHA-256, and puts it
@@ -34,12 +36,14 @@ pub struct WidescreenPatchesReport {
 
 /// Each PCSX2 the player has: Aster's own copy and the ones set up in emulator profiles, by their
 /// `resources` folder, which must already hold PCSX2's patches.zip.
-fn resource_folders(app: &AppHandle) -> Vec<PathBuf> {
+///
+/// Core 3.3.0: on its own (`by_itself`) only Core's own copy is brought up to date, never EmuDeck's; the button still does all.
+fn resource_folders(app: &AppHandle, by_itself: bool) -> Vec<PathBuf> {
     let settings = app.state::<AppState>().user.lock().unwrap().settings.clone();
     let mut folders = vec![crate::emulator_portable::directory().join("pcsx2").join("resources")];
-    folders.extend(crate::emulators::bios_targets(&settings).into_iter()
-        .filter(|target| target.preset == "pcsx2")
-        .filter_map(|target| Some(Path::new(&target.executable).parent()?.join("resources"))));
+    if !by_itself { folders.extend(crate::emulators::bios_targets(&settings).into_iter()
+        .filter(|target| target.preset == "pcsx2" && crate::eternal::aster_guards::PATCHES_FOR_EVERY_PCSX2) // Core 3.3.0: its own copy only
+        .filter_map(|target| Some(Path::new(&target.executable).parent()?.join("resources")))); }
     let mut seen = HashSet::new();
     folders.into_iter()
         .filter(|folder| folder.join("patches.zip").is_file())
@@ -56,7 +60,32 @@ fn sha256(path: &Path) -> Option<String> {
 
 #[tauri::command]
 pub async fn widescreen_patches_download(app: AppHandle) -> Result<WidescreenPatchesReport, String> {
-    let folders = resource_folders(&app);
+    refresh(&app, false).await
+}
+
+/// In the background, after `delay`: nothing to do without a PCSX2, and a failure waits for the next time.
+pub(crate) fn refresh_in_background_after(app: AppHandle, delay: std::time::Duration) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        if !crate::eternal::emu_launch::patches_by_themselves(&app) { return; } // Core 3.3.0: his switch, off at first
+        if resource_folders(&app, true).is_empty() { return; }
+        static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = RUNNING.lock().await;
+        match refresh(&app, true).await {
+            Ok(report) if report.updated > 0 => crate::log::info(&format!("widescreen patches: updated in {} PCSX2 folder(s)", report.updated)),
+            Ok(_) => {}
+            Err(error) => crate::log::info(&format!("widescreen patches: not refreshed this time ({error})")),
+        }
+    });
+}
+
+/// At each start, after the emulator updates have had their turn.
+pub(crate) fn refresh_in_background(app: AppHandle) {
+    refresh_in_background_after(app, std::time::Duration::from_secs(90));
+}
+
+async fn refresh(app: &AppHandle, by_itself: bool) -> Result<WidescreenPatchesReport, String> {
+    let folders = resource_folders(app, by_itself);
     if folders.is_empty() { return Err(NO_PCSX2.into()); }
 
     let request = crate::art::client().get(format!("https://api.github.com/repos/{REPO}/releases/latest"))

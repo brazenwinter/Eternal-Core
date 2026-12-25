@@ -422,6 +422,10 @@ fn retire(state: &AppState, user: &UserData, candidates: impl IntoIterator<Item 
     let referenced = referenced_paths(user);
     for old in candidates {
         if let Some(file) = managed_file(state.dir(), &old).filter(|file| !referenced.contains(&key(file))) {
+            // Its scaled copies go with it: their names come from the file, so nothing would find them later.
+            if crate::art_thumbs::mime_for(&file).is_some() {
+                crate::art_thumbs::forget(&file, &crate::paths::get().cache().join("art-thumbs"));
+            }
             // Core 2.0.0: replaced media waits 7 days in a bin instead of being deleted at once.
             if let Err(error) = to_media_bin(state.dir(), &file) {
                 if error.kind() != std::io::ErrorKind::NotFound {
@@ -528,10 +532,6 @@ pub(crate) fn save_settings(state: &AppState, mut settings: Settings) -> Result<
         user.settings = previous;
         return Err(error);
     }
-    // Apply a successful opt-out while Settings still has focus. A failed
-    // save must leave the current installer session untouched.
-    #[cfg(windows)]
-    crate::setup_pad::sync_preference(&user.settings);
     retire(state, &user, previous_files.difference(&next_files).cloned());
     Ok(user.settings.steamgriddb_key != previous.steamgriddb_key)
 }
@@ -579,6 +579,7 @@ pub(crate) fn save_art_across_aliases(
     previous.retain(|image| seen.insert(image.clone()));
     let old_files = previous.iter().map(PathBuf::from).filter(|path| manual_art(path, state.dir()));
     retire(state, &user, old_files);
+    crate::art_cleanup::replaced_web(&user, &previous);
     Ok(previous)
 }
 

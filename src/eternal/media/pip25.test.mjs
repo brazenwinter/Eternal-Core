@@ -113,5 +113,6 @@ test("the FPS overlay hides the way it was shown, and Off closes it", () => {
   assert.ok(rust.includes("overlay hidden: visible={visible}"), "the log line reads Windows after the hide");
   assert.ok(rust.includes("if why == Hide::Off { let _ = window.destroy(); }"), "Off closes the window");
   assert.ok(!rust.includes("let _ = window.hide(); }\n    });"), "tao's no-op hide is gone");
-  assert.ok(rust.includes("clock_bar_drop"), "the top spots sit below Core's clock bar");
+  // 3.3.0 (his 3.2.0 tour I1, "FPS overlay too low"): the top spots keep only a TV's edge, no longer the clock bar's drop.
+  assert.ok(rust.includes("fn tv_edge(") && !rust.includes("clock_bar_drop"), "the top spots sit at the TV's edge");
 });

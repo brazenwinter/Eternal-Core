@@ -26,6 +26,9 @@ export type UpNext = {
   /** Called once when the card shows: the next episode's sources are looked up ahead. */
   prepare: () => void;
   play: () => void;
+  /** 3.3.0 (V3): an item this short is an add-on's error clip, not the episode: no card and no next episode at its end (the
+   *  next way for this episode is tried instead, useNextEpisode.ts). */
+  errorClip?: (duration: number) => boolean;
 };
 
 /** Above the player and its options panel. */
@@ -40,7 +43,8 @@ export function NextEpisodeCard({ upNext, elapsed, duration, ended, playing, blo
   const [starting, setStarting] = useState(false);
   const reduced = useReducedMotionSetting();
   const plan = nextUpPlan({ elapsed, duration, ended, credits });
-  const shown = !!upNext?.auto && !dismissed && plan.shown;
+  const clip = !!upNext?.errorClip?.(duration);
+  const shown = !!upNext?.auto && !dismissed && plan.shown && !clip;
   const prepared = useRef(false);
   const upNextRef = useRef(upNext);
   upNextRef.current = upNext;

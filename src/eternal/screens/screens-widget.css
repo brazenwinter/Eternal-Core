@@ -1,0 +1,15 @@
+/* Core 3.3.0 (R3, board Tour32Screens): the Screens widget's card. One cell like every widget; the page is Core's panel. */
+.core-screens-card { display: grid; gap: .55rem; align-content: start; min-width: 0; }
+.core-screens-line, .core-screens-volume {
+  display: flex; align-items: center; gap: .75rem; min-width: 0; padding: .45rem .6rem; border-radius: var(--ui-radius-sm);
+  corner-shape: var(--ui-corner); background: transparent; color: var(--ink); text-align: start;
+}
+.core-screens-line svg { flex: none; width: max(18px, 1.9rem); height: max(18px, 1.9rem); color: var(--ink); }
+.core-screens-line > span { display: grid; min-width: 0; }
+.core-screens-line strong { font-size: max(14px, 1.45rem); font-weight: 680; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-screens-line small { color: var(--ink-3); font-size: max(10px, .9rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-screens-volume { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.core-screens-volume svg { flex: none; width: max(14px, 1.4rem); height: max(14px, 1.4rem); color: var(--ink-2); }
+.core-screens-volume output { flex: none; min-width: 3.2ch; text-align: end; font-variant-numeric: tabular-nums; font-size: max(11px, .95rem); }
+.cc-widget.is-entered :is(.core-screens-line, .core-screens-volume):is(:hover, :focus) { background: var(--glass-hi); }
+.core-screens-page { display: contents; }

@@ -108,8 +108,8 @@ export async function goBackTo(game: Game, entry: Entry, suspended: boolean): Pr
   log(`${game.name}: going back to the save from ${entry.from} (${entry.key.startsWith("k:") ? "a kept copy" : "on RomM"})`);
   const went = await core<WentBack>("saves_go_back", { id: game.id, key: entry.key, from: entry.from, at: entry.at }).catch((error) =>
     ({ state: "failed", line: errorText(error), answer: null } as WentBack));
-  if (went.state === "failed") toast(t("Nothing changed: {why}.", { why: went.line }), "warn");
-  else notify(t("Back to the save from {from}", { from: entry.from }), "good", "system", false, { detail: `${went.line} · ${game.name}`, gameId: game.id });
+  if (went.state === "failed") notify(t("Nothing changed: {why}.", { why: went.line }), "warn", "system", false, { brand: "saves", detail: game.name, gameId: game.id });
+  else notify(t("Back to the save from {from}", { from: entry.from }), "good", "system", false, { brand: "saves", detail: `${went.line} · ${game.name}`, gameId: game.id });
   void loadHistory(game.id);
   return went;
 }
@@ -151,13 +151,13 @@ export function readyWhere(title: string): string {
 
 /** Board M31Travel, "You stop, or suspend it": the save went up, said once under the clock. */
 export function sentNotice(answer: SaveAnswer) {
-  notify(t("Save sent to your server"), "good", "system", false, { detail: `${readyWhere(answer.title)} · ${answer.title}`, gameId: answer.id });
+  notify(t("Save sent to your server"), "good", "system", false, { brand: "saves", detail: `${readyWhere(answer.title)} · ${answer.title}`, gameId: answer.id });
 }
 
 /** Board M31Travel, "If your server is off": he still plays; the save waits here and goes up later. */
 export function offlineNotice(game: Game) {
   notify(t("Your server isn't answering"), "info", "system", false,
-    { detail: t("Playing from this TV's save. Core sends the new one when your server is back."), gameId: game.id });
+    { brand: "saves", detail: t("Playing from this TV's save. Core sends the new one when your server is back."), gameId: game.id });
 }
 
 // ---- Connecting to RomM (board M31Pair) ----

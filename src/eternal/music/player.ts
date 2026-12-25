@@ -4,7 +4,9 @@
 // never from a poll, so a press shows at once.
 //
 // Stable contract for the Music screens (build/2.4-musicui): the names and shapes here don't change.
-import type { MusicItem } from "./item";
+import { useStore } from "../../store";
+import { isPlayable, type MusicItem } from "./item";
+import { openMusicPlayer } from "./nav";
 import { playerActions, playerHasSomething, usePlayerState } from "./playerEngine";
 
 export type { MusicItem } from "./item";
@@ -67,14 +69,30 @@ export type PlayerActions = {
   setRepeat(mode?: PlayerRepeatMode): void;
 };
 
+/** 3.3.0 (Aster 1.2's "Open Now playing when a track starts", off by default): a press in the Music tab opens the full
+ *  player. The Control Center, Warp and Speed dial play through `playerActions` and stay where they are. */
+const screenActions: PlayerActions = {
+  ...playerActions,
+  async playQueue(items, index = 0) {
+    const { settings, view } = useStore.getState();
+    const open = settings?.aster?.musicAutoStage === true && view === "music";
+    const chosen = items[index];
+    const now = open && !!chosen && isPlayable(chosen); // an album or playlist reads its songs first
+    const started = playerActions.playQueue(items, index);
+    if (now) openMusicPlayer();
+    await started;
+    if (open && !now && playerHasSomething()) openMusicPlayer();
+  },
+};
+
 /** The player. `active`: false while the caller is off screen (nothing changes; kept for callers that pass it). */
 export function usePlayer(active = true): PlayerView & PlayerActions {
   const view = usePlayerState(active);
-  return { ...view, ...playerActions };
+  return { ...view, ...screenActions };
 }
 
 /** The same actions without a hook (widgets, shortcuts, Warp). */
-export const player: PlayerActions = playerActions;
+export const player: PlayerActions = screenActions;
 
 /** Core 2.5.0: play or pause whatever plays (YouTube Music, a file or a podcast), for the play/pause shortcut on every
  *  screen (View + RB by default; the controls bind it). False when nothing is loaded, so the shortcut can say so. */

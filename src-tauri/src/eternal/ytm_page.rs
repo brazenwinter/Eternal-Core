@@ -49,6 +49,9 @@ fn on_service(window: &WebviewWindow) -> bool {
 fn page(app: &AppHandle) -> Option<WebviewWindow> {
     crate::eternal::window_lookup::main_window(app)?;
     let _one = BUILDING.lock().ok()?;
+    // 3.3.0 (M1): how long a page made now takes to answer (the first open of Music waited on it on his PC).
+    let began = Instant::now();
+    let mut built = false;
     let window = match app.get_webview_window(LABEL) {
         Some(window) => {
             if !on_service(&window) { window.navigate(HOME.parse().ok()?).ok()?; }
@@ -72,6 +75,7 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
                     payload.event() == tauri::webview::PageLoadEvent::Finished))
                 .build().map_err(|error| crate::log::warn(&format!("[core:music] YouTube Music page: {error}"))).ok()?;
             if let Ok(mut made) = MADE.lock() { *made = Some(Instant::now()); }
+            built = true;
             crate::eternal::ytm_player::hook(app, &window);
             #[cfg(windows)]
             if let Ok(hwnd) = window.hwnd() {
@@ -89,6 +93,7 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
         if on_service(&window) {
             if evaluate(&window, BRIDGE).as_ref().and_then(Value::as_bool) == Some(true)
                 && evaluate(&window, "window.__coreYtm?.call('ready')?.ready === true").as_ref().and_then(Value::as_bool) == Some(true) {
+                if built { crate::log::info(&format!("[core:music] YouTube Music page: up in {} ms (made now)", began.elapsed().as_millis())); }
                 return Some(window);
             }
         }

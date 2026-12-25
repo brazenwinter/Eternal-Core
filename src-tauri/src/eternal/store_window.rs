@@ -98,6 +98,18 @@ fn where_(url: &Url) -> String {
     format!("{}{}", url.host_str().unwrap_or(url.scheme()), url.path())
 }
 
+/// Core 3.3.0: before one of these windows opens: a QR sign-in's web session lasts a day and Steam's page can't renew it, so
+/// he would pay or activate a key on a signed-out page (aurelia_steam.rs `keep_web_session`). A window already open has it.
+pub async fn signed_in(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let open = CURRENT.lock().ok().and_then(|label| label.clone()).is_some_and(|label| app.get_webview_window(&label).is_some());
+        if !open { crate::aurelia_steam::keep_web_session(app).await; }
+    }
+    #[cfg(not(windows))]
+    { let _ = app; }
+}
+
 /// The game's page (Wishlist), kept for the commands that already call it.
 pub fn open(app: &AppHandle, appid: u32, wishlist: bool) -> Result<(), String> {
     open_target(app, if wishlist { Target::Wishlist(appid) } else { Target::App(appid) })

@@ -289,10 +289,10 @@ export function parseCombo(text: string): Chord | undefined {
  *  shortcut list's now (his answer, 23 Dec: "the shortcut list opens on Home + L3"). */
 export const CORE_KIND_BUTTONS: readonly ChordButton[] = ["a", "b", "x", "y", "lb", "rb", "menu"];
 /** Home + these mean something fixed, so no shortcut can take them: the volume (L2/R2, read in Rust), Jarvis (Select),
- *  mouse mode (R3, once Aster 1.1 is merged), the house (the D-pad, once his lights are in), and (3.1.0) the shortcut list
+ *  mouse mode (R3, Aster 1.1's mouse and keyboard anywhere, read in guide.rs; 3.3.0), the house (the D-pad, once his lights are in), and (3.1.0) the shortcut list
  *  (L3; Home + Start held on pads with no stick to click, SHORTCUT_LIST_HELD). */
-export const HOME_FIXED: Readonly<Partial<Record<ChordButton, "volume" | "jarvis" | "later" | "list">>> = {
-  lt: "volume", rt: "volume", view: "jarvis", r3: "later", up: "later", down: "later", left: "later", right: "later", l3: "list",
+export const HOME_FIXED: Readonly<Partial<Record<ChordButton, "volume" | "jarvis" | "mouse" | "later" | "list">>> = {
+  lt: "volume", rt: "volume", view: "jarvis", r3: "mouse", up: "later", down: "later", left: "later", right: "later", l3: "list",
 };
 /** Core 3.1.0 (A4): the shortcut list's press. Home + L3; on pads with no stick to click (NO_STICK_CLICK), Home + Start held
  *  (a slot of its own beside Home + Start's tap, picture in picture). Rust reads both (src-tauri/src/eternal/shortcuts.rs
@@ -301,8 +301,8 @@ export const SHORTCUT_LIST_TAP = "home+l3";
 export const SHORTCUT_LIST_HELD = "home+menu@hold";
 
 /** Why a combination can't be a shortcut, or undefined when it can. Core 3.0.0: Home and one Core button, or a back button
- *  alone (only some pads have them). Select is Jarvis's; Home + L2/R2 is the volume; R3 and the D-pad wait for later. */
-export function comboProblem(text: string): "single" | "home" | "standIn" | "noView" | "invalid" | "noHome" | "select" | "volume" | "later" | "list" | "many" | undefined {
+ *  alone (only some pads have them). Select is Jarvis's; Home + L2/R2 is the volume; R3 is mouse mode; the D-pad waits for later. */
+export function comboProblem(text: string): "single" | "home" | "standIn" | "noView" | "invalid" | "noHome" | "select" | "volume" | "mouse" | "later" | "list" | "many" | undefined {
   const chord = parseCombo(text);
   if (!chord) return "invalid";
   const spares = chord.buttons.filter((button) => SPARE_BUTTONS.includes(button));
@@ -315,6 +315,7 @@ export function comboProblem(text: string): "single" | "home" | "standIn" | "noV
   if (fixed === "list" || comboSlot(comboKey(chord)) === comboSlot(SHORTCUT_LIST_HELD)) return "list";
   if (fixed === "volume") return "volume";
   if (fixed === "jarvis") return "select";
+  if (fixed === "mouse") return "mouse";
   if (fixed === "later") return "later";
   if (!CORE_KIND_BUTTONS.includes(others[0]) && !SPARE_BUTTONS.includes(others[0])) return "invalid";
   return undefined;
@@ -329,7 +330,8 @@ export const COMBO_PROBLEM_WORDS: Readonly<Record<NonNullable<ReturnType<typeof 
   noHome: "A shortcut starts with Home.",
   select: "Select is Jarvis's: hold it to talk.",
   volume: "Home with L2 or R2 is your volume.",
-  later: "That one waits for mouse mode or your lights.",
+  mouse: "Home with R3 is the mouse and keyboard mode.",
+  later: "That one waits for your lights.",
   list: "That one opens the list of every shortcut.",
   many: "Home and one button.",
   invalid: "Those buttons can't be read.",
@@ -361,6 +363,8 @@ export const HOME_PRESSES = [
   { press: "Tap Home", does: "Control Center" },
   { press: "Tap Home twice", does: "Swap the game and Core" },
   { press: "Hold Home, then let go", does: "Your open windows" },
+  // Core 3.3.0 (tour32 F-screencontrols, his "Lock in both"): the same double press, while the monitor is on.
+  { press: "Tap Home twice", does: "Move the controller to the other screen (with the monitor on)" },
 ] as const;
 
 /** What Steam does with Home while its "Enable Guide Button Chords for controllers" is on (the plan's table, from Steam's
@@ -568,7 +572,7 @@ export function isSwipe(dx: number, dy: number, width: number): -1 | 0 | 1 {
 // ---- Hints --------------------------------------------------------------------------------------------------------------
 
 /** The glyphs a hint can show (components/Glyph.tsx's Button). */
-export type HintButton = "a" | "b" | "x" | "y" | "lb" | "rb" | "lt" | "rt" | "menu" | "home" | "view" | "dpad" | "dpadx" | "stick" | "r3" | "l3";
+export type HintButton = "a" | "b" | "x" | "y" | "lb" | "rb" | "lt" | "rt" | "menu" | "home" | "view" | "dpad" | "dpadx" | "dpaddown" | "stick" | "r3" | "l3";
 export type MeaningHint = [HintButton | [HintButton, HintButton], string];
 
 const GLYPH: Partial<Record<BindButton, HintButton>> = {

@@ -17,12 +17,13 @@ export function barLayoutLine(layout: BarLayout): string {
   return `bar: ${card}; ${page}; ${list}; screen h=${px(layout.screen)}; ${barLayoutVerdict(layout).ok ? "ok" : barLayoutVerdict(layout).why}`;
 }
 
-/** The two checks: the card's foot within 80 px of the screen's foot (and in the lower half), the list box no taller
+/** The two checks: the card's foot within a tenth of the screen of its foot (and in the lower half; 3.3.0: was a flat
+ *  80 px, and Tour32MusicCard's card sits 84 px up at 1080), the list box no taller
  *  than the screen. A list shorter than its content is noted, but a short list is fine. */
 export function barLayoutVerdict(layout: BarLayout): { ok: boolean; why: string } {
   if (!layout.card) return { ok: true, why: "no card" };
   const fromFoot = layout.screen - layout.card.bottom;
-  if (fromFoot < 0 || fromFoot > 80 || layout.card.top < layout.screen / 2) return { ok: false, why: `the card isn't at the foot (${px(fromFoot)} px from it)` };
+  if (fromFoot < 0 || fromFoot > layout.screen / 10 || layout.card.top < layout.screen / 2) return { ok: false, why: `the card isn't at the foot (${px(fromFoot)} px from it)` };
   if (layout.page && layout.page.bottom > layout.screen + 2) return { ok: false, why: "the page runs past the screen (no bottom edge)" };
   if (layout.list && layout.list.height > layout.screen + 2) return { ok: false, why: "the list box is taller than the screen, so it can't scroll" };
   return { ok: true, why: "" };

@@ -14,7 +14,7 @@ import "./aster-updates.css";
 /** Settings → System → Aster updates: a popup with the newest release on GitHub, what it brings, and installing it.
  *  Andrea, 17 Dec: the same window as «Find and download missing themes», with the two choices side by side. */
 export function AsterUpdates({ onClose }: { onClose: () => void }) {
-  const { phase, release, current, share, installingFiles, error } = useAsterUpdate();
+  const { phase, release, current, share, installingFiles, asking, error } = useAsterUpdate();
   const gameOpen = useStore((state) => gamesRunning(state).length > 0);
   const notes = useRef<HTMLDivElement>(null);
 
@@ -30,7 +30,7 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
       last = now;
       const { y } = currentRightStick();
       const box = notes.current;
-      if (box && Math.abs(y) > .18) {
+      if (box && Math.abs(y) > .18 && !document.getElementById("steam-license")) {
         const strength = ((Math.abs(y) - .18) / .82) ** 1.4 * Math.sign(y);
         // Instant: the shared scroller scrolls smoothly, which would lag behind every frame of the stick.
         box.scrollBy({ top: strength * seconds * Math.max(520, box.clientHeight * 1.6), behavior: "instant" });
@@ -58,7 +58,7 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
   const status = checking ? t("Looking for Aster updates")
     : phase === "current" ? [t("Aster is up to date"), current && t("Version {version}", { version: current })].filter(Boolean).join(" · ")
     // The title already says an update is there: the line under it names the version and its date.
-    : phase === "available" ? [`Aster ${release?.version ?? ""}`, published(release?.published)].filter(Boolean).join(" · ")
+    : phase === "available" ? [`${t("Aster")} ${release?.version ?? ""}`, published(release?.published)].filter(Boolean).join(" · ")
     : installing ? t("Aster stays open while the update installs.")
     : phase === "installed" ? t("Restart Aster to start using version {version}.", { version: release?.version ?? "" })
     : t("The update didn’t go through");
@@ -76,7 +76,8 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
       </div> : <p role="status">{status}</p>}
       {(checking || installing) && <AsterProgress label={t("Aster updates")}
         total={installing ? 100 : undefined} value={installing ? Math.round(share * 100) : undefined} />}
-      {installing && <p className="batch-dialog-summary">{installingFiles ? t("Installing") : t("Downloading…")} · {Math.round(share * 100)}%</p>}
+      {installing && <p className="batch-dialog-summary">{asking ? t("Waiting for your permission in the Windows prompt…")
+        : <>{installingFiles ? t("Installing") : t("Downloading…")} · {Math.round(share * 100)}%</>}</p>}
       {blocked && <p className="batch-dialog-summary">{t("Close the game first, then update")}</p>}
     </div>
     {showNotes && <section className="aster-update-notes" aria-label={t("What’s new")}>

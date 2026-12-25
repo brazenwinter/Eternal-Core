@@ -1,3 +1,4 @@
+import { HOME_BUTTONS, chordOwnsInput, homeButtonsDown, homeShortcutIndex } from "./homeShortcut";
 import { useSurfaceSuspended } from "./surface";
 // Gamepad + keyboard input, routed to a priority stack of handlers.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
@@ -10,7 +11,7 @@ import { homeIntroPlaying } from "./homeIntro";
 import { focusedLevel, horizontalRepeater, type HorizontalMove } from "./rightStick";
 import { lean } from "./coverLife";
 import { browserPadProfile, genericPad, nativePadProfile, type NativePad, type NativePadState, type PadProfile } from "./padProfiles";
-import { claimPad, initialPadOwnership, PAD_HANDOFF_MS, settlePadClaim, type PadClaim, type PadOwnership } from "./padOwnership";
+import { claimPad, initialPadOwnership, onlyRealPad, PAD_HANDOFF_MS, settlePadClaim, type PadClaim, type PadOwnership } from "./padOwnership";
 
 export type Action =
   | "up" | "down" | "left" | "right"
@@ -283,6 +284,7 @@ setCueHook((name) => {
 });
 
 export function dispatch(action: Action, repeat = false, origin: InputOrigin = "interface", phase?: PadPhase, key?: string, viewPadId?: number) {
+  if (inputWindow !== window && inputWindow.document.body?.inert) return;
   // Core: A and B swapped on a Nintendo pad when Settings › Controllers asks for it.
   if (coreNintendoSwap && origin !== "interface" && (action === "a" || action === "b") && padOwnership.owner?.profile.family === "nintendo") action = action === "a" ? "b" : "a";
   markActivity();
@@ -436,6 +438,13 @@ function updatePadOwnership(next: PadOwnership) {
   const profile = corePromptProfile(next.owner?.profile ?? genericPad); // Core: prompts setting
   if (profile.family === padProfile.family && profile.model === padProfile.model && profile.home === padProfile.home) return;
   padProfile = profile;
+  // One line in aster.log each time the button prompts change: which pad they follow now, and the
+  // pads the native side lists (vendor:product, «v» for a virtual one). Tells a pad that left from one that took over.
+  const owner = next.owner ? next.owner.key.split(":")[0].replace(/[^a-z0-9-]/gi, "") || "pad" : "none";
+  const listed = nativeState?.pads.map((pad) =>
+    `${(pad.vendorId ?? 0).toString(16)}:${(pad.productId ?? 0).toString(16)}${pad.virtual ? "v" : ""}`).join(",") || "none";
+  void import("./api").then(({ api }) => api.log("info",
+    `input/glyphs family=${profile.family} model=${profile.model ?? "none"} owner=${owner} native=${listed}`), () => {});
   for (const notify of deviceListeners) notify();
 }
 
@@ -457,7 +466,10 @@ export function applyNativePadState(next: NativePadState, activity = false) {
     if (previous?.activeId != null) {
       recentNativeInput = undefined;
       const browserPad = lastPad && inputWindow.navigator.getGamepads?.()[lastPad.index];
-      updatePadOwnership(initialPadOwnership(browserPad?.connected && browserPad.id === lastPad?.id ? browserClaim : null));
+      // The virtual pad of a game that ended leaves the real one: its prompts, without waiting for a press.
+      const only = next.available ? onlyRealPad(next.pads) : undefined;
+      updatePadOwnership(initialPadOwnership(browserPad?.connected && browserPad.id === lastPad?.id ? browserClaim
+        : only ? { key: `native:${only.id}`, profile: nativePadProfile(only) } : null));
     }
     return;
   }
@@ -535,8 +547,11 @@ export type NativeNavigationSample = {
   axes: readonly [number, number, number, number, number, number];
   youtube_back_held?: boolean;
   panel_ticket?: number;
+  /** A Home chord is in progress on this pad: its buttons and triggers are left out of the sample. */
+  home_chord?: boolean;
 };
 type NavigationGamepad = Pick<Gamepad, "index" | "connected" | "mapping"> & {
+  homeChord?: boolean;
   axes: readonly number[];
   buttons: readonly (Pick<GamepadButton, "pressed" | "value"> | undefined)[];
 };
@@ -567,12 +582,13 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
   nativePanelTicket = samples[0]?.panel_ticket;
   nativeYouTubeBackHeld = samples.some(sample => sample.youtube_back_held);
   const seen = new Set<number>();
-  nativeNavigation = samples.map(({ id, buttons, axes }) => {
+  nativeNavigation = samples.map(({ id, buttons, axes, home_chord }) => {
     seen.add(id);
     return {
       index: -(id + 1),
       connected: true,
       mapping: "standard",
+      homeChord: home_chord === true,
       axes: axes.slice(0, 4).map((axis) => axis / (axis < 0 ? 32768 : 32767)),
       buttons: SDL_BUTTONS.map((which, index) => {
         if (index === 6 || index === 7) {
@@ -738,7 +754,7 @@ let inputFrame = 0;
 
 function acceptsPadInput() {
   const page = inputWindow.document;
-  if (page.hidden) return false;
+  if (page.hidden || (inputWindow !== window && page.body?.inert)) return false;
   if (inputWindow === window && projectionCovered()) return false;
   // The detached WebView can be in front without owning DOM focus. Only a native
   // sample for this exact presentation may substitute for it, never a previous popup.
@@ -756,23 +772,38 @@ export function setBackgroundInput(check: () => boolean) {
   backgroundOk = check;
 }
 
-let browserGuide: { started: number; opened: boolean; lastPressed: Set<number> } | undefined;
-/** Two reports of Home from different sources closer than this are one press. */
+type BrowserGuide = { started: number; epoch: number; opened: boolean; lastPressed: Map<number, string>; scope: number };
+let browserGuide: BrowserGuide | undefined;
+let guideScope = 0;
+const guideConnections = new Map<number, number>();
+function guideIdentity(pad: Gamepad) {
+  return (guideConnections.get(pad.index) ?? 0) + ":" + pad.id;
+}
+function ownsGuide(press: BrowserGuide) {
+  if (press.scope !== guideScope || !acceptsPadInput()) return false;
+  const pads = inputWindow.navigator.getGamepads?.();
+  return [...press.lastPressed].some(([index, id]) => {
+    const pad = pads?.[index];
+    return pad?.connected && guideIdentity(pad) === id;
+  });
+}
+
+/** Fallback for environments where the native sampling command failed. */
 const SAME_HOME_PRESS = 650;
 
-function fallbackGuide(dashboard: boolean) {
-  // SDL polls independently. Give it one tick to observe this same physical press.
+function fallbackGuide(dashboard: boolean, press: BrowserGuide) {
+  const windowMs = [press.epoch, Date.now()];
+  // SDL polls independently. Wait one tick but preserve the observed press.
   window.setTimeout(async () => {
-    // The native bridge already handled this press: its event comes with the press, this one only on
-    // release. guide_native_ready can't tell once its 220 ms sample has aged (a busy main thread
-    // delays the release here), which opened the Control Center and closed it again at once.
-    if (!dashboard && nativeHandledGuide()) return;
+    if (!ownsGuide(press)) return;
     const {invoke} = await import("./asterApi");
-    if (await invoke<boolean>("guide_native_ready").catch(() => false)) return;
-    if (!dashboard && nativeHandledGuide()) return;
-    if (!acceptsPadInput()) return;
+    const seen = await invoke<boolean>("guide_native_ready", {windowMs}).catch(() => undefined);
+    if (seen || !ownsGuide(press)) return;
+    // A previous presentation may still have an unclaimed report. Only use
+    // that coarser guard if the bridge could not match the sampled interval.
+    if (seen === undefined && nativeHandledGuide()) return;
     if (dashboard) window.dispatchEvent(new Event("aster-web-dashboard"));
-    else dispatch("home", false, "browserPad");
+    else dispatch("home", false, seen === false ? "interface" : "browserPad");
   }, 48);
 }
 const menuPairs = new Map<number, { single: Action; chord: boolean; since?: number; held?: boolean; sent?: boolean; with?: Set<ChordInput>;
@@ -797,6 +828,55 @@ function corePadRef(pad: NavigationGamepad): CorePadRef {
  *  index or source changes mid-chord (picture in picture moves the foreground), which leaked a lone View. */
 let chordLatch: { releasedAt: number | null } | null = null;
 const CHORD_SETTLE_MS = 250;
+/** Pads in the middle of a Home chord (Core: `chordHeld` above is the View chord's). */
+const homeHeld = new Set<number>();
+const pendingStick = new Set<number>();
+/* Home + R2 / L2 is the volume, Home + a button a shortcut (Core): nothing of a Home chord is navigation, not as a
+   press, not as a repeat and not when it is let go. The native bridge hides the chord itself and says so
+   (home_chord); this is the same rule for a pad only the WebView reads. Per pad: the buttons to ignore until
+   each has been released. */
+const browserChordMuted = new Map<number, Set<number>>();
+function browserHomeChord(pad: NavigationGamepad, home: boolean) {
+  const muted = browserChordMuted.get(pad.index);
+  if (!home && !muted) return undefined;
+  const hidden = muted ?? new Set<number>();
+  pad.buttons.forEach((button, index) => {
+    const down = !!button && (button.pressed || button.value > 0.1);
+    if (!down) hidden.delete(index);
+    else if (home) hidden.add(index);
+  });
+  if (!home && !hidden.size) {
+    browserChordMuted.delete(pad.index);
+    return undefined;
+  }
+  browserChordMuted.set(pad.index, hidden);
+  return hidden;
+}
+let homeShortcut = 0;
+const shortcutSubscribers = new Set<() => void>();
+export function configureHomeShortcut(index?: number) {
+  const next = homeShortcutIndex(index);
+  if (next === homeShortcut) return;
+  homeShortcut = next;
+  guideScope++;
+  browserGuide = undefined;
+  menuPairs.clear();
+  chordHeld.clear();
+  homeHeld.clear();
+  pendingStick.clear();
+  browserChordMuted.clear();
+  for (const notify of shortcutSubscribers) notify();
+}
+function subscribeShortcut(notify: () => void) {
+  shortcutSubscribers.add(notify);
+  return () => { shortcutSubscribers.delete(notify); };
+}
+export function useHomeShortcut() {
+  return useSyncExternalStore(subscribeShortcut, () => homeShortcut);
+}
+/** Outside React: the Home combination in use (0 for the Home button) and the pad last used, for a notice. */
+export const currentHomeShortcut = () => homeShortcut;
+export const currentPadProfile = (): PadProfile => padProfile;
 const padInputs = new Map<number, { id: string; buttons: number; axes: number }>();
 
 function recordPadInput(pad: Gamepad, analog: boolean) {
@@ -986,7 +1066,7 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
   const browserPads = inputWindow.navigator.getGamepads?.() ?? [];
   let latest: Gamepad | undefined;
   let menuHeldAnywhere = false; // Core 2.2.0: View or Menu down on any pad, from either source
-  const guidePressed = new Set<number>();
+  const guidePressed = new Map<number, string>();
   let guidePadStillConnected = false;
   for (const pad of browserPads) {
     if (!pad?.connected) continue;
@@ -1002,8 +1082,9 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
     }
     if (pad.mapping === "standard") menuHeldAnywhere ||= !!pad.buttons[8]?.pressed || !!pad.buttons[9]?.pressed || !!pad.buttons[17]?.pressed;
     if (pad.mapping === "standard" && "__TAURI_INTERNALS__" in window) {
-      if (pad.buttons[16]?.pressed) guidePressed.add(pad.index);
-      guidePadStillConnected ||= browserGuide?.lastPressed.has(pad.index) ?? false;
+      const touch = padProfile.model === "dualshock4" || padProfile.model === "dualsense";
+      if (homeButtonsDown(homeShortcut, touch, key => !!pad.buttons[key]?.pressed)) guidePressed.set(pad.index, guideIdentity(pad));
+      if (browserGuide?.lastPressed.has(pad.index)) guidePadStillConnected ||= browserGuide.lastPressed.get(pad.index) === guideIdentity(pad);
     }
   }
   const gamepads: readonly (NavigationGamepad | null)[] = nativeNavigation.length ? nativeNavigation : browserPads;
@@ -1015,6 +1096,21 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
     if (pad.index < 0) noteRawPad(pad); // Core 3.2.0: SDL's pads (the browser's were noted above)
     // Andrea, 14 Dec: on a DualSense or DualShock 4 the navigation menu opens with a press of the touchpad
     // (button 17), not with Share.
+    const touch = padProfile.model === "dualshock4" || padProfile.model === "dualsense";
+    // A pad the WebView reads itself (index 0 and up) shows its own Home button, or the whole combination.
+    const homeDown = pad.index >= 0 && "__TAURI_INTERNALS__" in window &&
+      (!!pad.buttons[16]?.pressed && pad.mapping === "standard" || homeButtonsDown(homeShortcut, touch, key => !!pad.buttons[key]?.pressed));
+    const hidden = pad.index < 0 ? undefined : browserHomeChord(pad, homeDown);
+    const chord = !!pad.homeChord || !!hidden ||
+      chordOwnsInput(homeShortcut, homeHeld.has(pad.index), touch, key => !!pad.buttons[key]?.pressed);
+    if (chord) {
+      pendingStick.delete(pad.index);
+      homeHeld.add(pad.index);
+      // Core: a View chord Home interrupts ends as if View were let go, and never as a tap.
+      const cut = menuPairs.get(pad.index)?.with;
+      if (cut?.size) coreChord?.(corePadRef(pad), "end", undefined, [...cut], true);
+      menuPairs.delete(pad.index);
+    } else homeHeld.delete(pad.index);
     const touchpad = !!pad.buttons[17]?.pressed;
     // Core 2.0.0: whether this pad is a PlayStation pad is read from the pad itself, not from the pad that owns the
     // prompts (Settings › Controllers can show Xbox prompts on a DualSense): its Create button is capture only.
@@ -1022,7 +1118,7 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
     const viewDown = touchpad || !playstation && !!pad.buttons[8]?.pressed, menuDown = !!pad.buttons[9]?.pressed;
     let pair = menuPairs.get(pad.index);
     menuHeldAnywhere ||= viewDown || menuDown || !!pad.buttons[8]?.pressed;
-    if (viewDown || menuDown) {
+    if (!chord && (viewDown || menuDown)) {
       // Core 2.2.0: a pair that starts while the chord's latch holds is part of that chord, never a tap.
       if (!pair) { pair = {single: viewDown ? "view" : "menu", chord: !!chordLatch, since: performance.now()}; menuPairs.set(pad.index, pair); }
       // Andrea, 14 Dec: View and Menu together are no longer Home; the two pressed together do nothing.
@@ -1078,20 +1174,26 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
     const joined = chording ? new Set<ChordInput>() : undefined;
     coreSpares(pad, joined);
     // Core 3.0.0: the page never sees Home or what's pressed with it. Rust strips both from its own pads; a WebView pad (no SDL)
-    // reports Home as button 16, so while it's down every button pressed joins the kept set until it's let go.
-    if (pad.index >= 0 && pad.buttons[16]?.pressed) {
-      const keep = chordHeld.get(pad.index) ?? new Set<ChordInput>();
-      for (const [i, action] of BUTTONS) if (i !== 16 && (pad.buttons[i]?.pressed || (pad.buttons[i]?.value ?? 0) > 0.5)) keep.add(action);
-      if (keep.size) chordHeld.set(pad.index, keep);
-      continue;
-    }
+    // reports Home itself, so while it's down nothing of that pad counts, the sticks neither (`hidden` keeps its buttons after).
+    if (homeDown) continue;
     const kept = chordHeld.get(pad.index);
     if (!nativeNavigation.length && playstation) captureDown ||= !!pad.buttons[8]?.pressed; // Core 1.4.0 (2.0.0: per pad)
-    guidePadStillConnected ||= browserGuide?.lastPressed.has(pad.index) ?? false;
     for (const [i, action] of BUTTONS) {
       if (i === 8 || i === 9) continue;
-      if (i === 16 && pad.mapping !== "standard") continue;
+      // A stick click can precede View/Menu by a frame. Like View and Menu,
+      // dispatch the selected click on release only if it never formed a chord.
+      if ((i === 10 || i === 11) && HOME_BUTTONS[homeShortcut].some(key => key === action)) {
+        if (chord) pendingStick.delete(pad.index);
+        else if (pad.buttons[i]?.pressed) pendingStick.add(pad.index);
+        else if (pendingStick.delete(pad.index)) {
+          const mapped = coreButton(pad, i, action); // Core: remapping
+          if (mapped) out.add(mapped);
+        }
+        continue;
+      }
+      if (i === 16 && (homeShortcut || pad.mapping !== "standard")) continue;
       if (i === 16 && "__TAURI_INTERNALS__" in window) continue;
+      if (hidden?.has(i)) continue;
       const b = pad.buttons[i];
       if (b && (b.pressed || b.value > 0.5)) {
         const mapped = coreButton(pad, i, action); // Core: remapping
@@ -1143,6 +1245,9 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
   }
   for (const index of menuPairs.keys()) if (!connected.has(index)) menuPairs.delete(index);
   for (const index of chordHeld.keys()) if (!connected.has(index)) chordHeld.delete(index);
+  for (const index of homeHeld) if (!connected.has(index)) homeHeld.delete(index);
+  for (const index of pendingStick) if (!connected.has(index)) pendingStick.delete(index);
+  for (const index of browserChordMuted.keys()) if (!connected.has(index)) browserChordMuted.delete(index);
   if (chordLatch) { // Core 2.2.0: the latch lets go once every pad has released View and Menu for a moment
     const now = performance.now();
     if (menuHeldAnywhere) chordLatch.releasedAt = null;
@@ -1161,14 +1266,16 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
   }
   if (latest) claimBrowserPad(latest);
   if (guidePressed.size) {
-    if (!browserGuide) browserGuide = { started: performance.now(), opened: false, lastPressed: guidePressed };
+    if (!browserGuide || !guidePadStillConnected) {
+      browserGuide = { started: performance.now(), epoch: Date.now(), opened: false, lastPressed: guidePressed, scope: guideScope };
+    }
     browserGuide.lastPressed = guidePressed;
     if (!browserGuide.opened && performance.now() - browserGuide.started >= 650) {
       browserGuide.opened = true;
-      fallbackGuide(true);
+      fallbackGuide(true, browserGuide);
     }
   } else if (browserGuide) {
-    if (!browserGuide.opened && guidePadStillConnected) fallbackGuide(false);
+    if (!browserGuide.opened && guidePadStillConnected) fallbackGuide(false, browserGuide);
     browserGuide = undefined;
   }
   return { actions: out, vertical, viewPadId };
@@ -1219,6 +1326,10 @@ let mainInputPolled = false;
 // several frames before its first real sample. Don't replay the answer that
 // just dismissed the game's dialog, even if requestAnimationFrame was paused.
 let returningPad: { before: NavigationGamepad[]; until: number; sampled: boolean } | undefined;
+/* An installer's dialog answers Start as Enter (app_controller.rs), and X or Y may answer it too. A press
+   that closed the last window must not become Aster's menu or search when Aster comes back in front.
+   Menu and View act on release, so a pair begun before the return is cancelled like a chord. */
+const RETURN_GUARDED = ["a", "b", "x", "y"] as const;
 function pausePad() {
   stickActive = false;
   if ((mainInputPolled || inputWindow !== window) && returningPad?.until !== Infinity) {
@@ -1256,7 +1367,12 @@ function scheduleInputFrame() {
 
 function pollFrame(t: number) {
   const listening = acceptsPadInput();
-  if (!listening) { pausePad(); browserGuide = undefined; menuPairs.clear(); chordHeld.clear(); sparesHeld.clear(); }
+  if (!listening) {
+    pausePad();
+    // A held button cannot start a second dashboard on focus return.
+    if (browserGuide) browserGuide.opened = true;
+    menuPairs.clear(); chordHeld.clear(); sparesHeld.clear(); // Core: and the View chord's
+  }
   const input = listening && entries.some(e => e.verticalStick.current || e.positionStick?.current) ? leadEntry() : undefined;
   const analog = input?.verticalStick.current ? input : undefined;
   const position = input?.positionStick?.current ? { x: 0, y: 0 } : undefined;
@@ -1265,16 +1381,17 @@ function pollFrame(t: number) {
     if (returningPad.until === Infinity) returningPad.until = t + 50;
     // A real, fresh neutral report is enough to re-arm immediately. The
     // fallback window covers missing reports, never a delay on every press.
-    const up = !now.has("a") && !now.has("b");
+    const up = !RETURN_GUARDED.some((action) => now.has(action)) && menuPairs.size === 0;
     const freshNeutral = up && nativeNavigation.length > 0 && nativeNavigation !== returningPad.before;
     if (freshNeutral || (t >= returningPad.until && (up || returningPad.sampled))) {
       returningPad = undefined;
     } else {
       // An absent pad just before the deadline is not a physical release.
       returningPad.sampled = nativeNavigation.length > 0 || padInputs.size > 0;
-      for (const action of ["a", "b"] as const) {
+      for (const action of RETURN_GUARDED) {
         if (now.has(action) && !held.get(action)?.blocked) held.set(action, { since: t, last: t, blocked: true });
       }
+      for (const pair of menuPairs.values()) pair.chord = true;
     }
   }
   if (position && input) {
@@ -1663,7 +1780,11 @@ function bindInputWindow(window: Window, signal: AbortSignal) {
     window.addEventListener("click", pointerFeedback, { capture: true, passive: true, signal });
     window.addEventListener("contextmenu", pointerFeedback, { capture: true, passive: true, signal });
   }
-  window.addEventListener("gamepaddisconnected", (event) => forgetBrowserPad(event.gamepad.index), { signal });
+  window.addEventListener("gamepaddisconnected", (event) => {
+    const index = event.gamepad.index;
+    guideConnections.set(index, (guideConnections.get(index) ?? 0) + 1);
+    forgetBrowserPad(index);
+  }, { signal });
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick"] as const) {
     window.addEventListener(type, onMouseSide, { capture: true, signal });
   }
@@ -1673,13 +1794,13 @@ function bindInputWindow(window: Window, signal: AbortSignal) {
     if (action && repeatingKeys.delete(action)) syncFastNavigation();
   }, { signal });
   window.addEventListener("blur", () => {
-    if (inputWindow === window && !acceptsPadInput()) pausePad();
+    if (inputWindow === window && !acceptsPadInput()) { guideScope++; pausePad(); }
     repeatingKeys.clear();
     repeatingPad.clear();
     syncFastNavigation();
   }, { signal });
   window.document.addEventListener("visibilitychange", () => {
-    if (inputWindow === window && window.document.hidden) pausePad();
+    if (inputWindow === window && window.document.hidden) { guideScope++; pausePad(); }
   }, { signal });
   // Touch and mouse never go through dispatch(), but they are activity all the same:
   // without this, a tap woke the screensaver and the next idle check put it straight back.
@@ -1692,6 +1813,7 @@ function bindInputWindow(window: Window, signal: AbortSignal) {
 export function bindPanelInput(panel: Window, ticket: number) {
   const listeners = new AbortController();
   inputWindow.cancelAnimationFrame(inputFrame);
+  guideScope++;
   inputWindow = panel;
   inputPanelTicket = ticket;
   // The popup can acquire focus even before the first main-frame sample.
@@ -1702,6 +1824,7 @@ export function bindPanelInput(panel: Window, ticket: number) {
     if (inputWindow !== panel) return;
     if (!panel.closed) panel.cancelAnimationFrame(inputFrame);
     listeners.abort();
+    guideScope++;
     inputWindow = window;
     inputPanelTicket = undefined;
     restartPointerTimer = mainPointerTimer;

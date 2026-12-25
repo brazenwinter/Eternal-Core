@@ -34,6 +34,7 @@ import { FlyingActivity, type Flight } from "../../components/Activities";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { useHints, type Hint } from "../../components/Hints";
 import { useScrollFocus } from "../../hooks";
+import { api } from "../../api";
 import { t } from "../../i18n";
 import { Layer, useInput, useRightStickFlick } from "../../input";
 import { useNotifications } from "../../notifications";
@@ -66,8 +67,14 @@ const DONE_WORDS_MS = 1400;
 /** 2.2.0 (T21Activities): five rows show; the rest is "3 more", and hold R3 opens all of it. */
 const VISIBLE_ROWS = 5;
 /** 2.5.0: how far into the roll-up the box has rolled back up to the clock, and the bar's clock shows again. 3.2.0
- *  (Tour31Activities): the surface slides up under the plate in 220 ms, then the plate fades from 180 ms to 250 ms. */
+ *  (Tour31Activities): the surface slides up under the plate in 220 ms, then the plate fades from 180 ms to 250 ms.
+ *  3.3.0 (his 3.2.0 tour A1, "still bugged"): no timer brings the clock back any more. The bar's clock is un-hidden the
+ *  moment the close starts, under the opaque plate that holds its exact copy, so the plate's own fade reveals it frame
+ *  for frame. This is only when the clock probe looks again (CLOCK_LOOKS_MS). */
 const CLOCK_BACK_MS = 180;
+/** 3.3.0 (A1): when, after a close starts, the log notes what the bar's clock shows (opacity, text, size). His frames
+ *  were fine while the clock blanked for about a second, so the next tour has to show what was drawn. */
+const CLOCK_LOOKS_MS = [0, CLOCK_BACK_MS, 400, 1000];
 /** 3.2.0 (Tour31Activities): how long the opening's moves run (the surface 300 ms; the fifth row from 120 ms for 180 ms);
  *  after it the box drops .is-opening, so rows that come into the five later (a move down, a new notice) simply appear,
  *  and nothing is clipped. */
@@ -75,6 +82,17 @@ const ENTER_MS = 300 + 30;
 /** The close's own length (250 ms), and a little more: if its animationend never comes (a hidden window), it ends anyway. */
 const CLOSE_MS = 250 + 120;
 const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing to report. Enjoy it while it lasts.", "Not a thing going on. I'll say when there is."];
+
+/** 3.3.0 (A1): one line on what the top bar's clock shows a given time after the drop starts closing. */
+function logClockLook(at: number) {
+  const clock = document.querySelector<HTMLElement>(".topbar .topbar-clock");
+  if (!clock) { void api.log("info", `[core:activities] clock after close +${at} ms: no clock in the bar`); return; }
+  const style = getComputedStyle(clock);
+  const box = clock.getBoundingClientRect();
+  const text = (clock.textContent ?? "").replace(/\s+/g, " ").trim();
+  void api.log("info", `[core:activities] clock after close +${at} ms: opacity ${style.opacity}, visibility ${style.visibility}, `
+    + `${Math.round(box.width)}x${Math.round(box.height)} px, text ${text ? `"${text.slice(0, 40)}"` : "empty"}`);
+}
 
 /** The time turns crimson for unseen notices and pulses for important ones (theme of the top bar's clock). */
 function useClockState(state: "unseen" | "important" | null) {
@@ -164,10 +182,14 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (drawn && !closing) { root.setAttribute("data-core-clock-open", ""); return; }
-    if (!drawn) { root.removeAttribute("data-core-clock-open"); return; }
-    const timer = window.setTimeout(() => root.removeAttribute("data-core-clock-open"), CLOCK_BACK_MS);
-    return () => window.clearTimeout(timer);
+    // 3.3.0 (A1): closing or gone, the bar's clock is back at once; while closing it sits under the plate's exact copy.
+    root.removeAttribute("data-core-clock-open");
   }, [drawn, closing]);
+  useEffect(() => {
+    if (!closing) return;
+    const timers = CLOCK_LOOKS_MS.map((at) => window.setTimeout(() => logClockLook(at), at));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [closing]);
   useEffect(() => () => document.documentElement.removeAttribute("data-core-clock-open"), []);
 
   const open = () => {

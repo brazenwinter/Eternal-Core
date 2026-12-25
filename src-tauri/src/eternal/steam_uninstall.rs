@@ -5,7 +5,9 @@
 //! hold to confirm, in the page's own sheet), then Steam removes the game in the background through the same Remote
 //! Downloads route Core uses to cancel a download (UninstallClientApp, steam_remote.rs). No Steam window comes up, which
 //! keeps his silent-Steam rule. Only when Steam refuses that route does Core fall back to Steam's own dialog, and then it
-//! follows the dialog like a store's window (framed, the pad as mouse and keyboard; launcher::follow_client_window).
+//! follows the dialog like a store's window (framed, the pad as mouse and keyboard; launcher::follow_client_window). Core
+//! 3.3.0: that fallback is Aster 1.2's removal (uninstall.rs `steam`), which asks Steam's page first, and Steam's window
+//! comes to the front only from his press on "Hold A to open Steam's window" (`in_steams_window`).
 //!
 //! Nothing says "uninstalled" until Steam's install record (appmanifest_<id>.acf) is gone. Every step is logged as
 //! `[core:uninstall]`.
@@ -21,7 +23,8 @@ const RECORD_WAIT: Duration = Duration::from_secs(10 * 60);
 /// After this long with the record still there, the page hears that Steam is slow (still waiting).
 const SLOW_AFTER: Duration = Duration::from_secs(90);
 
-/// What the page hears while an uninstall goes (`core-uninstall` event): the game's id and one of these words.
+/// What the page hears while an uninstall goes (`core-uninstall` event): the game's id and one of these words. "steam-dialog"
+/// (3.3.0): only Steam's own window can remove it, so the page asks before that window opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step { Asked, Slow, SteamDialog, Failed }
 
@@ -75,20 +78,46 @@ pub fn start(app: &AppHandle, game: &Game) -> Result<(), String> {
                 wait_for_record(app, game.id.clone(), path).await;
             }
             Err(why) => {
-                crate::log::info(&format!("[core:uninstall] {}: the background route didn't work ({why}); Steam's own dialog instead, followed for the controller", game.id));
-                say(&app, &game.id, Step::SteamDialog);
-                let fallback = tauri::async_runtime::spawn_blocking({
-                    let (app, game) = (app.clone(), game.clone());
-                    move || crate::uninstall::steam_dialog(&app, &game)
-                }).await.map_err(|error| error.to_string()).and_then(|result| result);
-                if let Err(error) = fallback {
-                    crate::log::warn(&format!("[core:uninstall] {}: Steam's dialog didn't open either ({error})", game.id));
-                    say(&app, &game.id, Step::Failed);
-                }
+                crate::log::info(&format!("[core:uninstall] {}: the background route didn't work ({why}); asking Steam's own page", game.id));
+                follow(app, game, false).await;
             }
         }
     });
     Ok(())
+}
+
+/// Core 3.3.0: he pressed "Open Steam's window" after the background couldn't do it: Steam asks there, in front, with the
+/// controller on it. Returns at once, like `start`.
+pub fn in_steams_window(app: &AppHandle, game: &Game) {
+    crate::log::info(&format!("[core:uninstall] {}: his press: Steam's own window, followed for the controller", game.id));
+    tauri::async_runtime::spawn(follow(app.clone(), game.clone(), true));
+}
+
+/// Aster 1.2's own removal (uninstall.rs), which follows Steam to the end and says "game-uninstalled". Without `window`
+/// Steam never comes to the front: where only its window can do it, the page asks him first.
+async fn follow(app: AppHandle, game: Game, window: bool) {
+    #[cfg(windows)]
+    let fallback = tauri::async_runtime::spawn_blocking({
+        let (app, game) = (app.clone(), game.clone());
+        move || crate::uninstall::steam_fallback(&app, &game, window)
+    }).await.map_err(|error| error.to_string()).and_then(|result| result);
+    #[cfg(windows)]
+    let asks = fallback.as_ref().is_err_and(|error| error == crate::uninstall::STEAM_ASKS);
+    #[cfg(not(windows))]
+    let _ = window;
+    #[cfg(not(windows))]
+    let (fallback, asks): (Result<(), String>, bool) = (Err("only on Windows".into()), false);
+    match fallback {
+        Ok(()) => {}
+        Err(_) if asks => {
+            crate::log::info(&format!("[core:uninstall] {}: only Steam's own window can remove it; asking him before it opens", game.id));
+            say(&app, &game.id, Step::SteamDialog);
+        }
+        Err(error) => {
+            crate::log::warn(&format!("[core:uninstall] {}: that didn't remove it either ({error})", game.id));
+            say(&app, &game.id, Step::Failed);
+        }
+    }
 }
 
 async fn wait_for_record(app: AppHandle, id: String, path: PathBuf) {

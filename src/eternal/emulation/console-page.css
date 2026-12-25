@@ -174,3 +174,43 @@
 @keyframes core-setup-breathe { 50% { opacity: .45; } }
 .core-console-setup-line { font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .55); }
 @media (prefers-reduced-motion: reduce) { .core-console-setup.is-busy > svg { animation: none; } .core-console-setup-row { animation-name: core-fade-in; } }
+
+/* Core 3.3.0 (tour E1 E2 E3, boards Tour32Console and Tour32Tabs): the name and its line on the left, Continue playing beside the
+   name on the right (one card 420x220, two cards 372x200), On this PC under the name as small cards, then the grid's own caption.
+   The same frame serves All games, Favorites and Installed, with Core's crimson behind. Sizes at 1920x1080 (1rem = 16px). */
+.core-console-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 2.5rem; }
+.core-console-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.core-console-titles .core-console-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-console-beside { flex: none; display: flex; flex-direction: column; margin-top: .5rem; }
+.core-console-beside > h3, .core-console-here > h3 { margin: 0 0 1rem; font-size: 1.375rem; font-weight: 700; color: var(--core-ink, #f4f4f1); }
+.core-console-beside .core-console-cards { gap: 1.25rem; }
+.core-console-beside .core-console-card { width: 23.25rem; height: 12.5rem; }
+.core-console-beside .core-console-card:only-child { width: 26.25rem; height: 13.75rem; }
+.core-console-card-badge { position: absolute; left: .875rem; top: .875rem; height: 1.625rem; padding: 0 .625rem; display: inline-flex; align-items: center;
+  border-radius: .5rem; background: rgb(0 0 0 / .55); font-size: .875rem; font-weight: 700; color: rgb(244 244 241 / .72); }
+.core-console-here { margin-top: .75rem; }
+.core-console-here > h3 small { margin-left: 1rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .45); }
+.core-console-here-cards { display: flex; gap: 1rem; }
+.core-console-mini { position: relative; flex: none; width: 12.875rem; height: 6.875rem; padding: 0; border: 0; border-radius: .875rem; overflow: visible;
+  background: #101114; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform var(--core-dur-2) var(--core-ease-out); }
+.core-console-mini > img, .core-console-mini .core-console-card-shade { border-radius: .875rem; }
+.core-console-mini > .core-console-card-art.is-soft { clip-path: inset(0 round .875rem); }
+.core-console-mini .core-console-card-shade { height: 4.125rem; }
+.core-console-mini .core-console-card-cover { right: .5rem; top: .4rem; bottom: .4rem; height: calc(100% - .8rem); }
+.core-console-mini-title { position: absolute; left: .75rem; right: .75rem; bottom: .6rem; font-size: .9375rem; font-weight: 700; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #f4f4f1; }
+.core-console-mini.is-focused { transform: scale(1.03); box-shadow: var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.25rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-console-mini.is-focused::after { content: ""; position: absolute; left: 50%; bottom: -.6rem; width: 2.125rem; height: .1875rem; margin-left: -1.0625rem;
+  border-radius: 3px; background: var(--core-focus-line, #fff); }
+.core-console-note { display: flex; align-items: center; gap: .75rem; margin: .75rem 0 0; font-size: 1.375rem; font-weight: 600; color: rgb(244 244 241 / .66); }
+.core-console-note svg { width: 1.625rem; height: 1.625rem; flex: none; }
+.core-console-caption { display: flex; justify-content: space-between; align-items: baseline; margin-top: 1.5rem; }
+.core-console-caption > span:first-child { font-size: 1.1875rem; font-weight: 650; color: rgb(244 244 241 / .66); }
+.core-console-caption > span:last-child { font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .45); }
+/* All games, Favorites and Installed: a smaller name. */
+.core-console-head.is-collection .core-console-name { font-size: 4rem; }
+.core-console-inner[data-motion="open"] :is(.core-console-mini, .core-console-note, .core-console-caption) {
+  animation: core-console-land var(--core-dur-3, 320ms) var(--core-ease-spring, cubic-bezier(.3, 1.25, .5, 1)) calc(200ms + var(--core-land, 0ms)) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .core-console-inner :is(.core-console-mini, .core-console-note, .core-console-caption) { animation: none !important; }
+}

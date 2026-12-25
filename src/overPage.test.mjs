@@ -68,7 +68,7 @@ test("CoreViews and the game page use these rules", () => {
   assert.match(views, /<ControlPage key="core-control" active=\{controlOwnsInput\(owner\)\}/);
   const details = source("./views/Details.tsx");
   assert.match(details, /const coreButtons = gamePageOwnsInput\(open, useCoreOverPage\(\)\)/);
-  assert.equal(details.match(/Layer\.page,\n\s+coreButtons,\n\s+\);/g)?.length, 2, "the page's buttons and footer both pause");
-  assert.match(source("./App.tsx"), /<CoreViews [^>]*covered=\{coreOverCovered\}/);
+  assert.equal(details.match(/Layer\.page,\n\s+coreButtons,\n(?:\s+undefined,\n\s+viewing \? [^\n]+,\n)?\s+\);/g)?.length, 2, "the page's buttons and footer both pause");
+  assert.match(source("./App.tsx"), /<CoreViews(?:Layer)? [^>]*covered=\{coreOverCovered\}/);
   assert.match(source("./eternal/forge/ForgePage.tsx"), /const PRIORITY = Layer\.page \+ 2;/);
 });

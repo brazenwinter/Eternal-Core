@@ -25,7 +25,7 @@ import { CURVE, SEC } from "../look/motion";
 import { traceMove } from "../look/motionTrace";
 
 /** The shell's own buttons pass through an open sheet (Orbit, Activities, search and Jarvis, View's shortcuts, Home). */
-const SHELL_PASS: ReadonlySet<Action> = new Set<Action>(["l3", "r3", "y", "search", "view", "home"]);
+export const SHELL_PASS: ReadonlySet<Action> = new Set<Action>(["l3", "r3", "y", "search", "view", "home"]);
 
 /** 3.0.0 (M3, "one options sheet"): the one slide every sheet uses, the game page's included (game/options.tsx
  *  coreSheetMotion has the same numbers). In from the right on the travel speed and ease-out, out on the base speed and

@@ -141,6 +141,7 @@ mod tests {
             subtitle: None,
             art: None,
             kind: "track".into(),
+            more: None,
             path: format!("/watch?v={video}"),
             seconds: None,
             upload: None,

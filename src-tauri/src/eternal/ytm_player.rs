@@ -426,6 +426,29 @@ fn awake(app: &AppHandle, on: bool) {
     }
 }
 
+/// Core 3.3.0 (his 3.2.0 tour P5, "music fade too abrupt"): Core's transient fade level for the page player, on top of
+/// YouTube Music's own volume, which it never changes (ytm_player.js `gainTo`). music_exclusive.rs's
+/// `music_preview_gain` sends it here as well as to the backup player, so Warp's fade and the game theme previews reach
+/// the player that really plays. Logs the level sent at each quarter (and at 0 and 1), once each per fade.
+pub(crate) fn page_gain(app: &AppHandle, gain: f64) -> bool {
+    if !gain.is_finite() { return false; }
+    let gain = gain.clamp(0., 1.);
+    // About 16 times a second while a game takes its first frames: only the call, never the whole driver again (`run`).
+    let sent = app.get_webview_window(crate::eternal::ytm_page::LABEL)
+        .is_some_and(|window| window.eval(format!("window.__coreYtmPlayer?.run(\"control\", {{ action: \"gain\", value: {gain} }})")).is_ok());
+    let quarter = gain_quarter(gain);
+    if GAIN_SAID.swap(quarter, Ordering::AcqRel) != quarter {
+        crate::log::info(&format!("[core:warp] music: level {gain:.2} {} the page player", if sent { "applied to" } else { "not sent (no page) to" }));
+    }
+    sent
+}
+
+/// The quarter a fade level falls in (0 to 4), for page_gain's log.
+fn gain_quarter(gain: f64) -> u8 { (gain.clamp(0., 1.) * 4.).round() as u8 }
+
+/// The last quarter page_gain logged (5: none yet).
+static GAIN_SAID: AtomicU8 = AtomicU8::new(5);
+
 /// Runs one of the page player's actions (fire and forget: the page's events answer). False when there's no page.
 fn run(app: &AppHandle, name: &str, args: Value) -> bool {
     let Some(window) = app.get_webview_window(crate::eternal::ytm_page::LABEL) else { return false };
@@ -466,13 +489,21 @@ pub(crate) fn hook(app: &AppHandle, window: &tauri::WebviewWindow) {
                     ignored(url.ok().as_ref().and_then(|url| url.host_str()).unwrap_or("an unreadable address"));
                     return Ok(());
                 }
+                // 3.3.0 (N6): the page sends its messages as text (ytm_player.js `post`): an object failed the window's
+                // first listener (Tauri's own, which reads text only), and WebView2 never passed it on to this one.
+                // An object is still read, should an older driver send one.
                 let mut raw = PWSTR::null();
-                if args.WebMessageAsJson(&mut raw).is_err() { ignored("music.youtube.com, unreadable"); return Ok(()); }
-                let raw = take_pwstr(raw);
+                let text = if args.TryGetWebMessageAsString(&mut raw).is_ok() { Some(take_pwstr(raw)) } else { None };
+                let raw = match text {
+                    Some(text) => text,
+                    None => {
+                        let mut json = PWSTR::null();
+                        if args.WebMessageAsJson(&mut json).is_err() { ignored("music.youtube.com, unreadable"); return Ok(()); }
+                        take_pwstr(json)
+                    }
+                };
                 if raw.len() > 512 * 1024 { ignored("music.youtube.com, too long"); return Ok(()); }
-                if let Ok(message) = serde_json::from_str::<Value>(&raw) {
-                    if message["coreYtm"].as_i64() == Some(1) { on_page(&app, message); }
-                }
+                if let Some(message) = page_message(&raw) { on_page(&app, message); }
                 Ok(())
             }));
             let mut token = 0;
@@ -494,6 +525,14 @@ pub(crate) fn hook(app: &AppHandle, window: &tauri::WebviewWindow) {
     }
     #[cfg(not(windows))]
     let _ = (app, window);
+}
+
+/// One of the page driver's messages from what WebView2 handed over (the text the page sent, or an object's JSON),
+/// or None when it isn't one. 3.3.0 (N6).
+pub(crate) fn page_message(raw: &str) -> Option<Value> {
+    let message = serde_json::from_str::<Value>(raw).ok()?;
+    let message = match message { Value::String(text) => serde_json::from_str::<Value>(&text).ok()?, other => other };
+    (message["coreYtm"].as_i64() == Some(1)).then_some(message)
 }
 
 /// A message the Source check (or its reading) turned away: logged once a minute, by host only.
@@ -1052,7 +1091,17 @@ pub(crate) async fn change(app: &AppHandle, change: Option<Value>) -> Option<Res
         let from = state.now["videoId"].as_str().map(str::to_owned);
         // Previous more than 3 s into a song starts it again: no new song to time.
         let restart = action == "previous" && state.now["elapsed"].as_f64().unwrap_or(0.) > 3.;
-        if action == "next" || (action == "previous" && !restart) {
+        // 3.3.0 (N5, his tour: the first Next took 3 s, then three more fired back to back and skipped four songs): a
+        // Next or Previous while one is still on its way merges into it. The screens keep what they show.
+        let skip = action == "next" || (action == "previous" && !restart);
+        if skip && skip_pending(state.press.as_ref().map(|press| (press.what, press.by_start, press.at.elapsed()))) {
+            if once_in(&mut state, "merged", 2) {
+                crate::log::info(&format!("[core:music] {action}: pressed again while the last press is on its way; merged into it"));
+            }
+            let now = state.now.clone();
+            return Some(Ok(Some(now)));
+        }
+        if skip {
             let target = if action == "next" && state.now["repeat"].as_str() != Some("one") {
                 state.queue["next"][0]["uri"].as_str().and_then(video_in)
             } else { None };
@@ -1061,7 +1110,8 @@ pub(crate) async fn change(app: &AppHandle, change: Option<Value>) -> Option<Res
             state.press = Some(press);
             state.step_way.clear();
         }
-        if !run(app, "control", json!({ "action": action })) { return Some(Err("youtube-music-content")); }
+        // 3.3.0 (N5): the press carries when it was sent, so the page drops one that reaches it late.
+        if !run(app, "control", json!({ "action": action, "sentAt": epoch_ms() })) { return Some(Err("youtube-music-content")); }
     }
     let now = optimistic_now(&state.now, &state.queue, &change);
     state.now = now.clone();
@@ -1071,6 +1121,18 @@ pub(crate) async fn change(app: &AppHandle, change: Option<Value>) -> Option<Res
     drop(state);
     confirm_soon(app);
     Some(Ok(Some(now)))
+}
+
+/// 3.3.0 (N5): whether a Next or Previous press is still on its way (`press`: what it was, whether it was a start,
+/// and how long ago), so a new one merges into it. A start's press never blocks a skip; one older than 6 s has had
+/// its answer (the page's own checks end by then) or never will. Pure.
+pub(crate) fn skip_pending(press: Option<(&str, bool, Duration)>) -> bool {
+    press.is_some_and(|(what, by_start, age)| !by_start && matches!(what, "Next" | "Previous") && age < Duration::from_secs(6))
+}
+
+/// Milliseconds since 1970 (the page's own clock reads the same).
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or(0)
 }
 
 /// Up next's changes (Play next, Add to queue, Remove, Move, play one now). None: the backup player is in use.
@@ -1278,6 +1340,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fade_levels_are_logged_by_quarter() {
+        // Core 3.3.0 (P5): one log line per quarter of a fade, not one per step.
+        assert_eq!(gain_quarter(1.), 4);
+        assert_eq!(gain_quarter(0.9), 4);
+        assert_eq!(gain_quarter(0.5), 2);
+        assert_eq!(gain_quarter(0.1), 0);
+        assert_eq!(gain_quarter(0.), 0);
+        assert_eq!(gain_quarter(7.), 4);
+    }
+
+    #[test]
     fn the_page_plays_unless_it_just_failed_and_uploads_always_try_it() {
         let now = Instant::now();
         assert_eq!(route(false, &Mode::Page, now, false), Route::Page);
@@ -1332,6 +1405,28 @@ mod tests {
             .starts_with("the page can't send (no chrome.webview)"));
         assert!(messages_verdict(Some(&before), Some(&json!({ "sent": 6, "failedPosts": 0 })), 2).contains("Core doesn't hear it (listener couldn't attach)"));
         assert_eq!(messages_verdict(Some(&before), None, 1), "the page didn't answer a read either");
+    }
+
+    #[test]
+    fn a_skip_while_one_is_on_its_way_merges() {
+        assert!(skip_pending(Some(("Next", false, Duration::from_millis(800)))));
+        assert!(skip_pending(Some(("Previous", false, Duration::from_secs(5)))));
+        assert!(!skip_pending(Some(("Next", false, Duration::from_secs(7)))));
+        assert!(!skip_pending(Some(("song", true, Duration::from_millis(100)))));
+        assert!(!skip_pending(Some(("Up next", false, Duration::from_millis(100)))));
+        assert!(!skip_pending(None));
+    }
+
+    #[test]
+    fn page_messages_come_as_text_or_as_an_object() {
+        // 3.3.0 (N6): the page sends text; WebView2 hands text over as is.
+        let text = r#"{"coreYtm":1,"kind":"pong","n":3}"#;
+        assert_eq!(page_message(text).unwrap()["n"], 3);
+        // An object's JSON, or text read through the JSON getter (a JSON string holding the message).
+        assert_eq!(page_message(&serde_json::to_string(text).unwrap()).unwrap()["kind"], "pong");
+        assert!(page_message(r#"{"kind":"pong"}"#).is_none());
+        assert!(page_message("aster-youtube-exit").is_none());
+        assert!(page_message(r#""not json""#).is_none());
     }
 
     #[test]

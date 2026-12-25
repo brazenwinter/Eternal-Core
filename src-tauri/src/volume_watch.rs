@@ -17,6 +17,15 @@ pub fn own_change() {
     *OWN.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(Instant::now());
 }
 
+/// Set when Windows reports a new default output, so the next key press goes to the new one
+/// instead of the device that was just unplugged.
+static OUTPUT_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The default output changed (a headset unplugged, a TV turned on): look it up again at once.
+pub fn output_changed() {
+    OUTPUT_CHANGED.store(true, std::sync::atomic::Ordering::Release);
+}
+
 fn own_recent(now: Instant, own: Option<Instant>) -> bool {
     own.is_some_and(|at| now.saturating_duration_since(at) < OWN_WINDOW)
 }
@@ -204,8 +213,11 @@ mod live {
                 last = None;
                 continue;
             }
+            // Core: Aster 1.2 presses Windows' own volume keys here while Explorer is open, so that Windows shows the level.
+            // Core shows its own pill for every nudge, over any program (2.5.0), so the level is set directly and shows once.
             // The default output can change at any moment: followed every two seconds, and at once after an error.
-            if current.is_none() || resolved.elapsed() >= Duration::from_secs(2) {
+            let moved_output = super::OUTPUT_CHANGED.swap(false, Ordering::AcqRel);
+            if current.is_none() || moved_output || resolved.elapsed() >= Duration::from_secs(2) {
                 resolved = Instant::now();
                 let found = output(&devices);
                 if found.as_ref().map(|output| &output.id) != current.as_ref().map(|output| &output.id) { last = None; }

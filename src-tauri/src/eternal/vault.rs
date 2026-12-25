@@ -21,14 +21,21 @@ pub const NAMES: [&str; 21] = ["itad-key", "romm-username", "romm-password", "li
 /// Core 1.4.0: secrets Core itself makes and keeps (the LG TV's pairing key). The frontend can't set or read them;
 /// only their own module does, through `get_held` and `set_held`.
 /// Core 3.1.0: RomM's client token from pairing by code (romm_pair.rs); never logged, never in a file.
-pub const HELD: [&str; 2] = ["lgtv-key", "romm-token"];
+/// Core 3.3.0: the Ubisoft sign-in for direct downloads (ubisoft_session.rs), in numbered parts ("ubisoft-session-a1"): it's
+/// longer than one entry holds.
+pub const HELD: [&str; 3] = ["lgtv-key", "romm-token", "ubisoft-session"];
+
+fn is_part(name: &str) -> bool {
+    name.strip_prefix("ubisoft-session-").is_some_and(|part| (2..=3).contains(&part.len()) && part.starts_with(['a', 'b'])
+        && part[1..].bytes().all(|byte| byte.is_ascii_digit()))
+}
 
 fn target(name: &str) -> Result<String, String> {
     if NAMES.contains(&name) { Ok(format!("Core/{name}")) } else { Err("Unknown secret".into()) }
 }
 
 fn held_target(name: &str) -> Result<String, String> {
-    if HELD.contains(&name) { Ok(format!("Core/{name}")) } else { Err("Unknown secret".into()) }
+    if HELD.contains(&name) || is_part(name) { Ok(format!("Core/{name}")) } else { Err("Unknown secret".into()) }
 }
 
 /// A secret Core keeps for itself (HELD), never handed to the frontend.

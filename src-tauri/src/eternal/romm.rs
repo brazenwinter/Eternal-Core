@@ -84,12 +84,35 @@ async fn get(base: &str, path: &str, query: &[(&str, String)]) -> Result<reqwest
     }
 }
 
-/// Aster's console for a RomM platform: its slug, then its names.
+/// Aster's console for a RomM platform: its slug, then its names. Core 3.3.0: RomM's Windows platform ("win", often a
+/// folder called "pc") is never MS-DOS, and a Neo Geo or FinalBurn Neo platform is FinalBurn Neo's (RomM files both under
+/// "arcade", so the folder's own name is read first for those).
 fn console_for(platform: &Value) -> Option<String> {
+    let text = |key: &str| platform.get(key).and_then(Value::as_str);
+    let plain = |key: &str| text(key).map(crate::emulation_catalog::normalize_console_name).unwrap_or_default();
+    if ["fs_slug", "slug"].iter().any(|key| FBNEO_SLUGS.contains(&plain(key).as_str())) { return Some("fbneo".into()); }
+    let windows = matches!(plain("slug").as_str(), "pc" | "win" | "windows");
     ["slug", "fs_slug", "name", "display_name", "custom_name"].iter()
-        .filter_map(|key| platform.get(*key).and_then(Value::as_str))
+        .filter_map(|key| text(key))
         .find_map(|name| crate::emulation_catalog::console_by_alias(name))
+        .filter(|console| !(windows && console.id == "dos"))
         .map(|console| console.id.to_string())
+}
+
+/// RomM's names (letters and digits only) for what FinalBurn Neo plays: Neo Geo's two platforms and FBNeo's own folder.
+const FBNEO_SLUGS: [&str; 7] = ["fbneo", "finalburnneo", "fba", "neogeo", "neogeoaes", "neogeomvs", "neogeomvsaes"];
+
+/// Core 3.3.0: every platform of his RomM that is this console, games or not (two folders can be one console, and a BIOS
+/// can be there before the first game).
+pub(crate) async fn platform_ids(base: &str, console: &str) -> Result<Vec<u64>, String> {
+    let list: Value = get(base, "/api/platforms", &[]).await?.json().await.map_err(|_| UNREACHABLE)?;
+    Ok(platforms_of(&list, console))
+}
+
+/// Pure: the ids of the platforms that are this console.
+fn platforms_of(list: &Value, console: &str) -> Vec<u64> {
+    list.as_array().into_iter().flatten().filter(|platform| console_for(platform).as_deref() == Some(console))
+        .filter_map(|platform| platform.get("id").and_then(Value::as_u64)).collect()
 }
 
 pub async fn platforms(address: &str) -> Result<Vec<Platform>, String> {
@@ -640,9 +663,9 @@ pub async fn upload(address: &str, console: &str, path: &Path) -> Result<(), Str
     use tokio::io::AsyncReadExt;
     let base = server(address)?;
     let list: Value = get(&base, "/api/platforms", &[]).await?.json().await.map_err(|_| UNREACHABLE)?;
-    let platform = list.as_array().into_iter().flatten()
-        .find(|platform| console_for(platform).as_deref() == Some(console))
-        .and_then(|platform| platform.get("id").and_then(Value::as_u64))
+    // Core 3.3.0: a FinalBurn Neo game goes to RomM's Arcade platform when the server has no platform of its own for it.
+    let platform = platforms_of(&list, console).first().copied()
+        .or_else(|| (console == "fbneo").then(|| platforms_of(&list, "arcade").first().copied()).flatten())
         .ok_or("Your RomM server has no platform for that console yet")?;
     let name = path.file_name().and_then(|name| name.to_str()).ok_or("That file name doesn't look right")?.to_owned();
     safe_name(&name).ok_or("That file name doesn't look right")?;
@@ -713,6 +736,29 @@ mod tests {
         assert_eq!(super::short_console("Arcade"), "Arcade");
         let format = super::Missing { kind: "format", emulator: "cemu".into(), name: Some("Cemu".into()), extension: "zip".into(), console: "Nintendo Wii U".into() };
         assert_eq!(super::missing_reason(&format), "Cemu doesn't open this kind of file");
+    }
+
+    #[test]
+    fn romms_platforms_are_the_right_consoles() {
+        use serde_json::json;
+        let console = |slug: &str, fs_slug: &str, name: &str| super::console_for(&json!({"slug": slug, "fs_slug": fs_slug, "name": name}));
+        assert_eq!(console("segacd", "segacd", "Sega CD").as_deref(), Some("sega-cd"));
+        assert_eq!(console("segacd", "megacd", "Sega Mega-CD").as_deref(), Some("sega-cd"));
+        assert_eq!(console("dos", "dos", "DOS").as_deref(), Some("dos"));
+        assert_eq!(console("scummvm", "scummvm", "ScummVM").as_deref(), Some("scummvm"));
+        assert_eq!(console("arcade", "arcade", "Arcade").as_deref(), Some("arcade"));
+        assert_eq!(console("arcade", "fbneo", "Arcade").as_deref(), Some("fbneo"));
+        assert_eq!(console("neogeoaes", "neogeo", "Neo Geo AES").as_deref(), Some("fbneo"));
+        assert_eq!(console("neogeomvs", "neogeomvs", "Neo Geo MVS").as_deref(), Some("fbneo"));
+        // RomM's "pc" is Windows games, never MS-DOS, whatever its folder is called.
+        for (slug, folder) in [("win", "pc"), ("pc", "pc"), ("win", "windows"), ("win", "dos")] {
+            assert_eq!(console(slug, folder, "PC (Microsoft Windows)"), None, "{slug} {folder}");
+        }
+        let list = json!([{"id": 3, "slug": "arcade", "fs_slug": "arcade"}, {"id": 7, "slug": "neogeoaes", "fs_slug": "neogeo"},
+            {"id": 9, "slug": "neogeomvs", "fs_slug": "neogeomvs"}]);
+        assert_eq!(super::platforms_of(&list, "fbneo"), [7, 9]);
+        assert_eq!(super::platforms_of(&list, "arcade"), [3]);
+        assert!(super::platforms_of(&list, "dos").is_empty());
     }
 
     #[test]

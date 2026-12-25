@@ -97,7 +97,7 @@ fn read(window: Option<isize>) -> Option<Reading> {
     unsafe {
         let monitor = match window {
             Some(hwnd) if hwnd != 0 => MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST),
-            _ => MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
+            _ => crate::eternal::screen_choice::chosen_monitor().unwrap_or_else(|| MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)), // 3.3.0
         };
         if monitor.is_null() { return None; }
         let mut info: MONITORINFOEXW = std::mem::zeroed();

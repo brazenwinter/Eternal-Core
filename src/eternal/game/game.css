@@ -12,6 +12,7 @@
 .core-danger-row .aster-row-content svg, .core-danger-row strong { color: #FF5A6E; }
 .core-dlc-price { font-weight: 700; color: #FF5A6E; }
 .core-dlc-art { width: 4.75rem; height: 2.2rem; flex: none; border-radius: .5rem; object-fit: cover; background: var(--core-elev-3, #1b1b1e); }
+.core-dlc-check { width: 1.375rem; height: 1.375rem; fill: none; stroke: var(--ui-good, #3ddc84); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; } /* 3.3.0 (T25Dlc) */
 
 @media (prefers-reduced-motion: reduce) {
   .stat-achievements[data-core-tier] .stat-meter span { transition: none; }

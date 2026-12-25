@@ -4,7 +4,7 @@
 // is only shown in the full details (X). Everything here is read from the add-on's own text.
 import type { Stream, Subtitle } from "../../stremio";
 import { cinemaStreamDetails, mediaLanguageTag } from "../../views/cinemaStreamDetails";
-import { groupOf, hdrTagOf, identityOf, wayFacts, type HdrTag, type QualityGroup, type Readiness } from "./wayRules";
+import { groupOf, hdrTagOf, identityOf, marksOf, wayFacts, type HdrTag, type QualityGroup, type Readiness } from "./wayRules";
 
 export type Speed = "fast" | "pause" | "slow";
 export type QualityFilter = "best" | "4k" | "1080p" | "720p";
@@ -38,8 +38,13 @@ export type StreamInfo = {
   languages: string[];
   provider?: string;
   fileName?: string;
-  /** 3.2.0 (V2): plays at once ("ready") or has to download first; only ready ways can be the Best match. */
+  /** 3.2.0 (V2): plays at once ("ready") or has to download first. 3.3.0 (V1): or "unchecked", a debrid way whose add-on
+   *  didn't say; the Best match falls back to those, then to debrid ways that download (never to people sharing a torrent). */
   readiness: Readiness;
+  /** 3.3.0: shared by people (a torrent with no debrid service): never the Best match, never autoplayed. */
+  p2p: boolean;
+  /** 3.3.0: the cached/uncached marks the add-on wrote (symbols and service codes only), for the log. */
+  marks: string[];
   /** 3.2.0: the add-on marked it as one its debrid service still has to fetch. */
   uncachedMarked: boolean;
   /** 3.2.0 (V1): the debrid service it comes through ("Real-Debrid" …), its release group, its quality chip, and
@@ -128,9 +133,10 @@ export function streamInfo(stream: Stream, locale: string): StreamInfo {
   // 3.2.0 (V2): but a debrid link it still has to fetch is https as well: marked uncached, or a debrid link with no mark,
   // it "has to download first" (wayRules.ts), is never "fast" and never the Best match.
   const direct = !stream.infoHash && !!stream.url && /^https?:/i.test(stream.url);
-  const facts = wayFacts({ text, direct, torrent: !!stream.infoHash, fileName: fileName ?? details.name });
+  const facts = wayFacts({ text, name: typeof stream.name === "string" ? stream.name : undefined, direct, torrent: !!stream.infoHash, fileName: fileName ?? details.name });
   const instant = facts.readiness === "ready" && (direct || !stream.infoHash);
-  const speed: Speed | undefined = instant ? "fast" : facts.uncachedMarked || (direct && facts.service) ? "slow"
+  // 3.3.0: a debrid way nobody checked makes no promise either way.
+  const speed: Speed | undefined = instant ? "fast" : facts.readiness === "unchecked" ? undefined : facts.uncachedMarked || (direct && facts.service) ? "slow"
     : seeders === undefined ? undefined : seeders >= SPEED_FAST ? "fast" : seeders >= SPEED_PAUSE ? "pause" : "slow";
   const pill = height === undefined ? undefined : height >= 2160 ? (height > 2160 ? "8K" : hdr ? "4K HDR" : "4K")
     : height >= 1440 ? "1440p" : height >= 1080 ? "1080p" : height >= 720 ? "720p" : "SD";
@@ -139,7 +145,7 @@ export function streamInfo(stream: Stream, locale: string): StreamInfo {
     : details.language ? [details.language] : [];
   return { height, pill, dolbyVision, hdr10Plus, hdr10, hlg, picture, videoCodec, channels, atmos, audioCodec, sound, size, sizeBytes,
     seeders, instant, speed, languages, provider: stream.provider, fileName: fileName ?? details.name,
-    readiness: facts.readiness, uncachedMarked: facts.uncachedMarked, service: facts.service, releaseGroup: facts.group, group: groupOf(height),
+    readiness: facts.readiness, p2p: !!stream.infoHash && !direct && !facts.service, marks: marksOf(text), uncachedMarked: facts.uncachedMarked, service: facts.service, releaseGroup: facts.group, group: groupOf(height),
     identity: identityOf({ infoHash: stream.infoHash, fileIdx: stream.fileIdx, url: stream.url, fileName: fileName ?? details.name, sizeBytes }),
     hdrTag: hdrTagOf(text) };
 }
@@ -152,14 +158,28 @@ function pictureScore(info: StreamInfo) {
 }
 const speedRank = (speed: Speed | undefined) => speed === "fast" ? 3 : speed === "pause" ? 2 : speed === undefined ? 1 : 0;
 
-/** The row marked "Best match": the best picture the TV can show that also starts fast. Core 2.0.0: `rank` is each
- *  row's add-on place in Settings › Stremio › Preferred source (lower first); the best match comes from the first
- *  add-on that has a fast one. */
-export function bestMatch(infos: StreamInfo[], playable: boolean[], rank?: number[]): number {
-  let best = -1;
+/** 3.3.0 (V1): which ways may be the Best match, best tier first: ready (marked cached, or a plain link that starts fast),
+ *  then a debrid way nobody checked, then a debrid way marked as downloading ("May take a moment to start"). People
+ *  sharing a torrent never are (they never autoplay), nor a way that failed within the day (`failed`). -1: never. */
+export function bestTier(info: StreamInfo, failed = false): number {
+  if (failed || info.p2p) return -1;
+  if (info.speed === "fast" && info.readiness === "ready") return 0;
+  if (info.readiness === "unchecked") return 1;
+  if (info.readiness === "download" && info.service) return 2;
+  return -1;
+}
+
+/** The row marked "Best match": the best picture the TV can show from the best tier that has one (bestTier). Core 2.0.0:
+ *  `rank` is each row's add-on place in Settings › Stremio › Preferred source (lower first); the best match comes from the
+ *  first add-on that has one in that tier. 3.3.0: `failed` marks ways that didn't work within the day. */
+export function bestMatch(infos: StreamInfo[], playable: boolean[], rank?: number[], failed?: boolean[]): number {
   const place = (index: number) => rank?.[index] ?? 0;
+  const tiers = infos.map((info, index) => playable[index] ? bestTier(info, !!failed?.[index]) : -1);
+  const top = tiers.reduce((low, tier) => tier >= 0 && (low < 0 || tier < low) ? tier : low, -1);
+  if (top < 0) return -1;
+  let best = -1;
   infos.forEach((info, index) => {
-    if (!playable[index] || info.speed !== "fast") return;
+    if (tiers[index] !== top) return;
     if (best >= 0 && place(index) !== place(best)) { if (place(index) < place(best)) best = index; return; }
     if (best < 0 || pictureScore(info) > pictureScore(infos[best])
       || (pictureScore(info) === pictureScore(infos[best]) && (info.seeders ?? Infinity) > (infos[best].seeders ?? Infinity))) best = index;
@@ -169,14 +189,15 @@ export function bestMatch(infos: StreamInfo[], playable: boolean[], rank?: numbe
 
 /** The order of a filter: "Best first" puts the best match on top, then by picture, then by how fast it starts.
  *  Core 2.0.0: the preferred add-on's rows before the others' (`rank`, as for bestMatch). */
-export function orderStreams(infos: StreamInfo[], filter: QualityFilter, best: number, rank?: number[]): number[] {
+export function orderStreams(infos: StreamInfo[], filter: QualityFilter, best: number, rank?: number[], failed?: boolean[]): number[] {
   const place = (index: number) => rank?.[index] ?? 0;
   const indexes = infos.map((_, index) => index).filter((index) => {
     const height = infos[index].height;
     return filter === "best" || (filter === "4k" ? (height ?? 0) >= 2160 : filter === "1080p" ? height === 1080 || height === 1440 : height === 720);
   });
-  // 3.2.0 (V2): ready ways before those that have to download first, whatever their picture.
-  const later = (index: number) => Number(infos[index].readiness !== "ready");
+  // 3.2.0 (V2): ready ways before those that have to download first, whatever their picture. 3.3.0: unchecked ways between
+  // them, and a way that didn't work within the day after all the others.
+  const later = (index: number) => (failed?.[index] ? 10 : 0) + (infos[index].readiness === "ready" ? 0 : infos[index].readiness === "unchecked" ? 1 : 2);
   return indexes.sort((a, b) => Number(b === best) - Number(a === best)
     || later(a) - later(b)
     || place(a) - place(b)

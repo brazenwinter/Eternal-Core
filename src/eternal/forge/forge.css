@@ -202,3 +202,12 @@
 
 /* 3.1.0 (3.0.0 tour R1): a search is one quiet line under the source chips (the box beside GameBanana is gone). */
 .core-forge-searchline { flex: 1 0 100%; margin: .25rem 0 0; font-size: .9375rem; font-weight: 600; color: rgb(244 244 241 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 3.3.0 (board T25Cheats): cheats, patches and graphics packs on a ROM's Installed tab. */
+.core-forge-sec-row { display: flex; justify-content: space-between; gap: 1rem; }
+.core-forge-sec-row > span:last-child { letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.core-forge-row.is-under { margin-left: 3.875rem; }
+.core-forge-value { flex: none; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; color: rgb(244 244 241 / .78); }
+.core-forge-card-title { margin: 0; font-size: 1.625rem; font-weight: 700; }
+.core-forge-note.is-lead { font-size: 1.0625rem; color: rgb(244 244 241 / .78); }
+.core-forge-off { justify-content: center; width: 100%; border: 0; color: #f4f4f1; font: inherit; font-size: 1.0625rem; font-weight: 700; cursor: pointer; }

@@ -8,13 +8,15 @@
 //!   an injected DLL as cheating and ban the account.
 //! - The settings (upscaler, quality, frame generation, sharpness) go into the OptiScaler.ini beside it,
 //!   and count from the game's next start. Only the keys Core sets change; the rest stay as OptiScaler has them.
+//!   Which keys and names: optiscaler_ini.rs, against the ini that came with the installed release (3.3.0).
 //! - What Core added is listed in CoreOptiScaler.json in that folder.
 
+use super::optiscaler_ini as ini;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 const RELEASES: &str = "https://api.github.com/repos/optiscaler/OptiScaler/releases/latest";
@@ -23,6 +25,9 @@ const MANIFEST: &str = "CoreOptiScaler.json";
 /// The name OptiScaler's DLL takes in the game's folder (its own default).
 const PROXY: &str = "dxgi.dll";
 const BACKUP: &str = ".core-backup";
+const INI: &str = "OptiScaler.ini";
+/// One change to a game's ini at a time (the settings page and the one-time correction).
+static WRITING: Mutex<()> = Mutex::new(());
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
     .user_agent("Core (Eternal) OptiScaler setup")
@@ -275,7 +280,7 @@ pub async fn install(app: &tauri::AppHandle, game: &str) -> Result<State, String
             let name = relative.to_string_lossy().replace('\\', "/");
             if target.exists() {
                 // The ini a player already tuned stays; a game's own file is set aside, never overwritten.
-                if name.eq_ignore_ascii_case("OptiScaler.ini") { continue; }
+                if name.eq_ignore_ascii_case(INI) { continue; }
                 let backup = PathBuf::from(format!("{}{BACKUP}", target.display()));
                 if backup.exists() { return Err(format!("{name} already has a backup beside it; Core leaves this game alone")); }
                 fs::rename(&target, &backup).map_err(|_| format!("{name} is in use; close the game and try again"))?;
@@ -329,57 +334,105 @@ pub fn remove(app: &tauri::AppHandle, game: &str) -> Result<State, String> {
     Ok(state(app, game))
 }
 
-/// Sets `key` in `[section]`, adding either when missing; everything else stays as it was.
-fn set_ini(text: &str, section: &str, key: &str, value: &str) -> String {
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let header = format!("[{section}]");
-    let start = lines.iter().position(|line| line.trim().eq_ignore_ascii_case(&header));
-    let Some(start) = start else {
-        if lines.last().is_some_and(|line| !line.trim().is_empty()) { lines.push(String::new()); }
-        lines.push(header);
-        lines.push(format!("{key}={value}"));
-        return lines.join("\r\n") + "\r\n";
-    };
-    let end = lines.iter().enumerate().skip(start + 1).find(|(_, line)| line.trim_start().starts_with('[')).map(|(at, _)| at).unwrap_or(lines.len());
-    let existing = (start + 1..end).find(|at| {
-        let line = lines[*at].trim_start();
-        !line.starts_with(';') && line.split('=').next().is_some_and(|name| name.trim().eq_ignore_ascii_case(key))
-    });
-    match existing {
-        Some(at) => lines[at] = format!("{key}={value}"),
-        None => lines.insert(end, format!("{key}={value}")),
-    }
-    lines.join("\r\n") + "\r\n"
+/// The ini that came with the installed release, kept where it was unpacked; without it, the game's own.
+fn reference(version: &str, own: &str) -> ini::Reference {
+    let shipped = safe(Path::new(version)).then(tools).flatten().and_then(|root| fs::read_to_string(root.join(version).join(INI)).ok());
+    ini::Reference::read(shipped.as_deref().unwrap_or(own))
 }
 
+/// The game's ini; empty when there is none. One that can't be read is an error: writing over it would lose the rest of it.
+fn read_ini(folder: &Path) -> Result<String, String> {
+    match fs::read_to_string(folder.join(INI)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|error| format!("OptiScaler's settings can't be read ({error})")),
+    }
+}
+
+/// Written beside the ini, then put in its place, so it is never half there.
+fn write_ini(folder: &Path, text: &str) -> Result<(), String> {
+    let part = folder.join(format!("{INI}.core-new"));
+    fs::write(&part, text).and_then(|_| fs::rename(&part, folder.join(INI))).map_err(|error| {
+        let _ = fs::remove_file(&part);
+        format!("OptiScaler's settings can't be written ({error})")
+    })
+}
+
+/// One line for the log with every key the installed release doesn't take.
+fn log_missing(version: &str, game: &str, missing: &[ini::Missing]) {
+    if missing.is_empty() { return; }
+    let keys: Vec<&str> = missing.iter().map(|entry| entry.key.as_str()).collect();
+    crate::log::info(&format!("[core:optiscaler] {version} doesn't take {} ({game}): not written", keys.join(", ")));
+}
+
+/// Writes the choice. An error also when the installed release doesn't take a part of it: the rest is written.
 pub fn configure(app: &tauri::AppHandle, game: &str, choice: &Choice) -> Result<(), String> {
     let root = game_folder(app, game).ok_or("Core can't find this game's folder")?;
     let folder = game_exe(&root).and_then(|exe| exe.parent().map(Path::to_path_buf)).ok_or("Core can't find this game's program")?;
-    if read_manifest(&folder).is_none() { return Err("OptiScaler isn't on for this game".into()); }
-    let path = folder.join("OptiScaler.ini");
-    let mut text = fs::read_to_string(&path).unwrap_or_default();
-    let (dx11, dx12, vulkan) = match choice.upscaler.as_str() {
-        "xess" => ("xess", "xess", "xess"),
-        "dlss" => ("dlss", "dlss", "dlss"),
-        _ => ("fsr31_12", "fsr31", "fsr31"),
+    let manifest = read_manifest(&folder).ok_or("OptiScaler isn't on for this game")?;
+    let mut missing = {
+        let _writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        let text = read_ini(&folder)?;
+        let out = ini::apply(&text, &reference(&manifest.version, &text), choice);
+        write_ini(&folder, &out.text)?;
+        out.missing
     };
-    text = set_ini(&text, "Upscalers", "Dx11Upscaler", dx11);
-    text = set_ini(&text, "Upscalers", "Dx12Upscaler", dx12);
-    text = set_ini(&text, "Upscalers", "VulkanUpscaler", vulkan);
-    text = set_ini(&text, "FSR", "Fsr4Update", if choice.upscaler == "fsr4" { "true" } else { "auto" });
-    let ratio = match choice.quality.as_str() { "native" => "1.0", "balanced" => "1.7", "performance" => "2.0", "ultra" => "3.0", _ => "1.5" };
-    text = set_ini(&text, "QualityOverrides", "QualityRatioOverrideEnabled", "true");
-    for key in ["QualityRatioDLAA", "QualityRatioUltraQuality", "QualityRatioQuality", "QualityRatioBalanced", "QualityRatioPerformance", "QualityRatioUltraPerformance"] {
-        text = set_ini(&text, "QualityOverrides", key, ratio);
+    log_missing(&manifest.version, game, &missing);
+    let present: Vec<String> = manifest.files.iter().filter(|name| folder.join(name).is_file()).map(|name| lower_name(Path::new(name))).collect();
+    let files = ini::missing_files(&choice.framegen, &present);
+    if !files.is_empty() {
+        crate::log::info(&format!("[core:optiscaler] {} frame generation {} needs {}, not among the files Core added ({game})", manifest.version, choice.framegen, files.join(", ")));
+        missing.push(ini::Missing::frame_gen_file(files[0]));
     }
-    let (enabled, kind) = match choice.framegen.as_str() { "fsr" => ("true", "optifg"), "xess" => ("true", "xefg"), _ => ("false", "nofg") };
-    text = set_ini(&text, "FrameGen", "Enabled", enabled);
-    text = set_ini(&text, "FrameGen", "FGType", kind);
-    text = set_ini(&text, "Sharpness", "OverrideSharpness", "true");
-    text = set_ini(&text, "Sharpness", "Sharpness", &format!("{:.2}", f64::from(choice.sharpness.min(100)) / 100.0));
-    fs::write(&path, text).map_err(|error| error.to_string())?;
     crate::log::info(&format!("[core] optiscaler: settings saved for {game} ({}, {}, frame gen {})", choice.upscaler, choice.quality, choice.framegen));
-    Ok(())
+    ini::told(&manifest.version, &missing).map_or(Ok(()), Err)
+}
+
+/// Whether the game's ini was looked at: false while it runs or waits in Quick Resume, or isn't in the library yet.
+fn correct(app: &tauri::AppHandle, game: &str) -> bool {
+    if super::resume::in_use(app, game) { return false; }
+    let Some(root) = game_folder(app, game) else { return false };
+    let Some(exe) = game_exe(&root) else { return true };
+    let (Some(folder), Some(program)) = (exe.parent(), exe.file_name()) else { return true };
+    let Some(manifest) = read_manifest(folder) else { return true };
+    let _writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+    let Ok(text) = read_ini(folder) else { return true };
+    let lossless = {
+        use tauri::Manager;
+        let state = app.state::<crate::store::AppState>();
+        let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+        super::picture::frame_generation(&user.settings, game)
+    };
+    let Some(out) = ini::correct(&text, &reference(&manifest.version, &text), lossless) else { return true };
+    if super::procs::running(&program.to_string_lossy()) || super::resume::in_use(app, game) { return false; }
+    match write_ini(folder, &out.text) {
+        Ok(()) => crate::log::info(&format!("[core:optiscaler] {} old frame generation keys corrected, once ({game}{})", manifest.version, if lossless { "; off, Lossless Scaling makes the frames" } else { "" })),
+        Err(error) => crate::log::info(&format!("[core:optiscaler] {} not corrected ({game}): {error}", manifest.version)),
+    }
+    log_missing(&manifest.version, game, &out.missing);
+    true
+}
+
+/// Core 3.3.0: the games set up before it get their frame generation keys corrected once (`ini::correct`), a minute and a
+/// half after Core starts. One that is running is tried again every five minutes for an hour, then at Core's next start.
+pub fn start(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(90)).await;
+        let mut games: Vec<String> = {
+            // A very slow start: at Core's next one.
+            let Some(state) = app.try_state::<crate::store::AppState>() else { return };
+            let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+            user.settings.aster.as_ref().and_then(|aster| aster.get("coreOptiGames")).and_then(serde_json::Value::as_object)
+                .map(|games| games.keys().cloned().collect()).unwrap_or_default()
+        };
+        for _ in 0..12 {
+            let (at, list) = (app.clone(), games);
+            games = tauri::async_runtime::spawn_blocking(move || list.into_iter().filter(|game| !correct(&at, game)).collect()).await.unwrap_or_default();
+            if games.is_empty() { return; }
+            tokio::time::sleep(Duration::from_secs(300)).await;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -387,20 +440,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ini_keys_change_in_place() {
-        let text = "[Upscalers]\r\nDx12Upscaler=auto\r\n; Dx11Upscaler=fsr22\r\n[Sharpness]\r\nSharpness=auto\r\n";
-        let out = set_ini(text, "Upscalers", "Dx12Upscaler", "fsr31");
-        assert!(out.contains("Dx12Upscaler=fsr31") && !out.contains("Dx12Upscaler=auto"));
-        let out = set_ini(&out, "Upscalers", "Dx11Upscaler", "xess");
-        assert!(out.contains("; Dx11Upscaler=fsr22") && out.contains("Dx11Upscaler=xess"));
-        let out = set_ini(&out, "FrameGen", "FGType", "nofg");
-        assert!(out.ends_with("[FrameGen]\r\nFGType=nofg\r\n"));
-    }
-
-    #[test]
     fn paths_stay_inside() {
         assert!(safe(Path::new("D3D12_Optiscaler/D3D12Core.dll")));
         assert!(!safe(Path::new("../evil.dll")));
         assert!(!safe(Path::new("")));
+    }
+
+    /// The runtimes frame generation needs, where v0.9.5 has them and where its main branch moves them (OptiScaler/).
+    #[test]
+    fn the_runtimes_of_a_release_are_copied() {
+        let release = std::env::temp_dir().join(format!("core-opti-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&release);
+        let names = ["OptiScaler.dll", "OptiScaler.ini", "amd_fidelityfx_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll", "libxess_fg.dll", "OptiScaler/libxell.dll",
+            "OptiScaler/D3D12_OptiScaler/D3D12Core.dll", "Licenses/XeSS_LICENSE.txt", "setup_windows.bat"];
+        for name in names {
+            fs::create_dir_all(release.join(name).parent().unwrap()).unwrap();
+            fs::write(release.join(name), "x").unwrap();
+        }
+        let mut found: Vec<String> = release_files(&release).into_iter().map(|(_, target)| target.to_string_lossy().replace('\\', "/")).collect();
+        found.sort();
+        fs::remove_dir_all(&release).unwrap();
+        assert_eq!(found, ["OptiScaler.ini", "OptiScaler/D3D12_OptiScaler/D3D12Core.dll", "OptiScaler/libxell.dll", "amd_fidelityfx_dx12.dll",
+            "amd_fidelityfx_framegeneration_dx12.dll", "dxgi.dll", "libxess_fg.dll"]);
     }
 }

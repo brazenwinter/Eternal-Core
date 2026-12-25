@@ -4,6 +4,7 @@
 import { t } from "../../i18n";
 import { useCoreSecrets } from "../coreApi";
 import { eternalSettings, setEternal, type EternalSettings } from "../settings";
+import { controllerDriverRows } from "../devices/drivers"; // 3.3.0
 import { addLibraryApps, configureVibepollo, restartVibepollo, setVibepolloRunning, useVibepollo } from "./vibepollo";
 
 type Row =
@@ -14,15 +15,22 @@ type Row =
 type AnyRow = { kind: string; id?: string; label?: string };
 
 /** Aster's Gaming Mode rows and where each goes in Core. */
-const TO_SYSTEM_START = ["gaming-switch", "mode-desktop", "mode-gaming", "gaming-startup-apps"];
+const TO_SYSTEM_START = ["gaming-switch", "startup-open", "mode-desktop", "mode-gaming", "gaming-startup-apps"];
 const TO_SYSTEM_POINTER = ["gaming-hide-pointer", "gaming-pointer-delay"];
 const TO_CONTROLLERS = ["xbox-game-bar", "windows-game-bar"];
 const TO_STREAMING = ["gaming-stream-services"];
 
 const pick = <R extends AnyRow>(rows: R[] | undefined, ids: string[]) => ids.flatMap((id) => rows?.filter((row) => row.id === id) ?? []);
 
+/** 3.3.0: the category that has one of them, for a link that still names Gaming Mode. */
+export function movedGamingHome(rowId: string | undefined): string | undefined {
+  if (!rowId) return undefined;
+  return TO_CONTROLLERS.includes(rowId) ? "controllers" : TO_STREAMING.includes(rowId) ? "streaming"
+    : TO_SYSTEM_START.includes(rowId) || TO_SYSTEM_POINTER.includes(rowId) ? "system" : undefined;
+}
+
 /** The Gaming Mode rows another section takes in Core, under its own small headings. */
-export function movedGamingRows<R extends AnyRow>(category: string, gaming: R[] | undefined): R[] {
+export function movedGamingRows<R extends AnyRow>(category: string, gaming: R[] | undefined, devices?: R[], setFlow: (flow: string) => void = () => {}): R[] {
   if (!gaming?.length) return [];
   const group = (label: string) => ({ kind: "group", label } as unknown as R);
   if (category === "system") {
@@ -31,8 +39,10 @@ export function movedGamingRows<R extends AnyRow>(category: string, gaming: R[] 
     return [...(start.length ? [group(t("Start-up")), ...start] : []), ...(pointer.length ? [group(t("Pointer")), ...pointer] : [])];
   }
   if (category === "controllers") {
-    const home = pick(gaming, TO_CONTROLLERS);
-    return home.length ? [group(t("Home button")), ...home] : [];
+    // 3.3.0 (Aster 1.2's Devices page): opening Home with a button combination, and the virtual controller drivers.
+    const home = [...pick(gaming, TO_CONTROLLERS), ...pick(devices, ["home-combo", "home-shortcut"])];
+    const drivers = controllerDriverRows(devices?.filter((row) => row.id?.startsWith("controller-driver-")) ?? [], setFlow); // asked first, removable
+    return [...(home.length ? [group(t("Home button")), ...home] : []), ...(drivers.length ? [group(t("Controller drivers")), ...drivers] : [])];
   }
   if (category === "streaming") return pick(gaming, TO_STREAMING);
   return [];

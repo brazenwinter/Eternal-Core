@@ -35,6 +35,8 @@ import { useCoreMarks } from "../shell/marks";
 import { gamePref } from "./prefs";
 import { alternateTitle, artTitles } from "./plainTitle";
 import { shapeOf } from "./tileShape";
+import { tileName } from "../emulation/consoleShort"; // Core 3.3.0
+import { SystemTileBadge } from "../emulation/systemMarks";
 import "./boxArt.css";
 
 const KEY = "core.boxart.clean.v2"; // 2.1.0: v2 asks again for every miss (libretro boxes need no key)
@@ -201,11 +203,13 @@ export function useCoreBoxArt(game: Game, enabled: boolean): CoreBoxArt {
   const real = useBanners((state) => on ? state.ready[platform] : undefined);
   const keyed = useCoreSecrets((state) => state.set.includes("steamgriddb-key")); // 2.5.0: a new key asks again
   useEffect(() => { if (on && isTauri) { request(key, artTitles(game.name, alternateTitle(game.id)), platform); askBanners(); } }, [on, key, keyed]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!on) return OFF;
+  // Core 3.3.0 (board T25Systems): the four new systems' tiles carry their mark and short name.
+  const badge = enabled && core && tileName(platform) ? <SystemTileBadge console={platform} /> : null;
+  if (!on) return badge ? { ...OFF, banner: badge } : OFF;
   const cleanArt = !!found && !isBox(found);
   return {
     mode: cleanArt ? "clean" : "scan",
     sources: (art) => found ? [found, ...art.filter((src) => src !== found)] : art,
-    banner: cleanArt && real ? <ConsoleBanner src={real} /> : null,
+    banner: badge ?? (cleanArt && real ? <ConsoleBanner src={real} /> : null),
   };
 }

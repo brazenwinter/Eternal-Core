@@ -118,6 +118,18 @@ html.core-capture-window, html.core-capture-window body, html.core-capture-windo
    Windows 11 rounds the window's corners and the page rounds its own to match. */
 html.core-pip-window, html.core-pip-window body, html.core-pip-window #root { background: transparent !important; overflow: hidden; }
 .core-pip { position: fixed; inset: 0; border-radius: .5rem; overflow: hidden; background: transparent; }
+/* 3.3.0 (W1, board Tour32Pip): the window shows only with its first frame, and the page settles in (transform and opacity
+   only; Reduce Motion: a fade). mpv draws its picture under the page, so a film fades in with the window's own showing. */
+.core-pip.is-entering { animation: core-pip-enter var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+/* 3.3.0 (W2): a thin outline while Home + the left stick moves it (a pseudo-element over the picture, faded in). */
+.core-pip::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .85); transition: opacity var(--core-dur-2, 200ms) var(--core-ease-out, ease-out); }
+.core-pip.is-moving::after { opacity: 1; }
+@keyframes core-pip-enter { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .core-pip.is-entering { animation-name: core-pip-enter-still; }
+  @keyframes core-pip-enter-still { from { opacity: 0; } to { opacity: 1; } }
+}
 .core-pip.is-html { background: #000; }
 .core-pip video { width: 100%; height: 100%; object-fit: contain; display: block; }
 /* 3.0.0 (L10): the window shows at once with the episode's art and a quiet ring while the video's address is looked up. */

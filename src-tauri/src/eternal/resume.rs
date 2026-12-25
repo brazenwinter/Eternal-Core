@@ -153,6 +153,25 @@ fn now_ms() -> i64 {
 /// Whether a game is suspended.
 pub fn parked(id: &str) -> bool { state().games.iter().any(|game| game.id == id) }
 
+/// Core 3.3.0: whether any game is suspended (Steam then never restarts, aurelia_library.rs `note_games`).
+pub fn any_parked() -> bool { !state().games.is_empty() }
+
+/// Core 3.3.0: the game runs, or is suspended in Quick Resume: its files are in use, so nothing updates, checks, moves or
+/// changes them (after Core restarted, a suspended game is no longer among Aster's running ones).
+pub fn in_use(app: &AppHandle, id: &str) -> bool {
+    parked(id) || app.try_state::<crate::store::AppState>()
+        .is_some_and(|state| state.running.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|session| session.id == id))
+}
+
+/// Core 3.3.0: any game runs or is suspended: nothing may come over it (a store's own setup programs wait).
+pub fn any_in_use(app: &AppHandle) -> bool {
+    any_parked() || app.try_state::<crate::store::AppState>()
+        .is_some_and(|state| !state.running.lock().unwrap_or_else(|e| e.into_inner()).is_empty())
+}
+
+/// Core 3.3.0: Core's app, once this module started (never in Setup's uninstall run).
+pub fn app() -> Option<&'static AppHandle> { APP.get() }
+
 /// The suspended games' names, newest first (power_guard.rs, for Windows' shutdown screen).
 pub fn suspended_titles() -> Vec<String> { shown(&state()).into_iter().map(|game| game.title).collect() }
 
@@ -350,6 +369,8 @@ fn watch(app: AppHandle) {
         std::thread::sleep(WATCH);
         tick = tick.wrapping_add(1);
         if app.try_state::<crate::store::AppState>().is_none() { continue; }
+        #[cfg(windows)]
+        crate::aurelia_library::note_games(&app); // Core 3.3.0: when a game was last there, for Steam's two quiet minutes
         // Never alongside a suspend, resume or close in progress: those keep the list themselves.
         let ended = match OPS.try_lock() { Ok(_guard) => prune_ended(&app), Err(_) => false };
         let verdicts = refresh_verdicts(&app);
@@ -634,6 +655,13 @@ pub fn suspend(app: &AppHandle, id: &str, in_ram: bool) -> Result<Shown, String>
 }
 
 fn freeze(app: &AppHandle, id: &str, in_ram: bool, front: bool, checked: bool) -> Result<Shown, String> {
+    // Core 3.3.0: the Control Center lets go of the game first ("Pause the game under the Control Center"): one hand on it.
+    #[cfg(windows)]
+    {
+        let rested = crate::panel_hold::active() || crate::setup_pad::holding();
+        crate::guide::let_game_go();
+        if rested { std::thread::sleep(Duration::from_millis(120)); } // it draws again before its picture is taken
+    }
     if checked {
         let verdict = check(app, id);
         if !verdict.ok { return Err(verdict.reason.unwrap_or_else(|| "Core won't suspend it.".into())); }
@@ -777,11 +805,52 @@ pub fn before_close(app: &AppHandle, id: &str) {
     }
 }
 
-/// Ends a suspended game at once, frozen as it is (no save). For a game that won't close.
+/// Core 3.3.0: `close` for a suspended game that isn't among Aster's running ones (Core restarted, or it left the library):
+/// the usual close would only wake it, and it would play on unseen while the page says it closed. Woken off screen, asked to
+/// close and given `SAVE_GRACE`; one that won't is suspended again. None: the usual close has it.
+pub fn close_unlisted(app: &AppHandle, id: &str) -> Option<Result<(), String>> {
+    let listed = app.try_state::<crate::store::AppState>()
+        .is_some_and(|state| state.running.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|session| session.id == id));
+    if listed || !parked(id) { return None; }
+    let _guard = ops();
+    let entry = entry(id)?;
+    emit_phase(app, id, &entry.title, "closing", None, false);
+    crate::eternal::quiet_close::begin(app, &entry.title, entry.processes.iter().map(|process| process.pid).collect());
+    thaw_entry(app, &entry);
+    platform::ask_to_close(&entry.processes);
+    let deadline = Instant::now() + SAVE_GRACE;
+    while Instant::now() < deadline && platform::alive(entry.anchor) { std::thread::sleep(Duration::from_millis(100)); }
+    if !platform::alive(entry.anchor) {
+        crate::log::info(&format!("[core] quick resume: closed {}, which wasn't among the running games", entry.title));
+        emit_phase(app, id, &entry.title, "closed", None, false);
+        return Some(Ok(()));
+    }
+    crate::eternal::quiet_close::failed();
+    crate::log::warn(&format!("[core] quick resume: {} didn't close in 30 s; suspended again", entry.title));
+    let _ = freeze(app, id, false, false, false);
+    Some(Err(format!("{} wouldn't close, so it stays suspended.", entry.title)))
+}
+
+/// How long a game ended frozen gets to disappear (a big one takes a moment to let go of its memory).
+const END_WAIT: Duration = Duration::from_secs(3);
+
+/// Ends a suspended game at once, frozen as it is (no save). When Windows refuses, it stays in Quick Resume and this says so:
+/// dropped from the list, nothing could ever wake it again.
 pub fn force_close(app: &AppHandle, id: &str) -> Result<(), String> {
     let _guard = ops();
     let Some(entry) = entry(id) else { return Err("It isn't suspended any more.".into()) };
+    // Windows remembers a program's mute after it ends: left muted, the game would have no sound the next time it's played.
+    for &pid in &entry.muted { platform::unmute(pid); }
     for process in &entry.processes { platform::kill(*process); }
+    let deadline = Instant::now() + END_WAIT;
+    while platform::alive(entry.anchor) && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(50)); }
+    if platform::alive(entry.anchor) {
+        crate::log::warn(&format!("[core] quick resume: Windows didn't let Core end {}; it stays suspended", entry.title));
+        return Err(format!("Windows didn't let Core end {}.", entry.title));
+    }
+    // A helper Windows wouldn't end is let go, so nothing stays frozen with nobody to wake it.
+    for process in &entry.processes { platform::thaw(*process); }
+    crate::launcher::mark_closed(id.to_owned());
     {
         let mut state = state();
         park_end(&mut state, id);

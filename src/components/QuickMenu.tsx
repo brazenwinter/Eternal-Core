@@ -4,11 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants } from "motion/react";
 import { createPortal } from "react-dom";
 import { beginGuideExit } from "../asterApi";
-import { closePanelOverlay, completeControlCenterWindowClose, requestControlCenterWindowClose } from "../controlCenterWindow";
+import { closePanelOverlay, completeControlCenterWindowClose, requestControlCenterWindowClose, trackControlCenterSurface } from "../controlCenterWindow";
 import { traceControlCenterFrames } from "../controlCenterTrace";
 import { api } from "../api";
 import { requestShellPowerAction } from "../shellPower";
 import { canQuitAster, useRuntimeMode } from "../runtimeMode";
+import { closeMusicStage } from "../music";
 import { patchAster, visibleWidgets } from "../aster";
 import { chooseActiveSession } from "./ControlCenterSession";
 import { isToolId, useCloseReasonLog } from "../eternal/utilities"; // Core: one rule for tools
@@ -20,6 +21,7 @@ import { FirstVisitGuide, useFirstVisit, useGuidePending, type GuideStep } from 
 import { useInput, useInputDevice, useRightStick, type Action } from "../input";
 import { closeRunning, closeYouTubeSite, gameById, isGame, resumeGameWindow, toast, useStore } from "../store";
 import { installLabel } from "../util";
+import { useCountdown } from "../countdown";
 import { DOWNLOAD, GEAR } from "./Glyph";
 import type { Power, Quick, WidgetId } from "../types";
 import { pollDeviceStatus, useDeviceControls } from "../useDeviceControls";
@@ -73,6 +75,8 @@ const ICONS: Record<string, React.ReactNode> = {
   close: <path d="M6 6l12 12M18 6 6 18" />,
   install: DOWNLOAD,
   settings: GEAR,
+  // Tabler's moon, the icon Sleep has in Settings and on the Home tile.
+  sleep: <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008" />,
   restart: <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />,
   shutdown: <path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0" />,
   quit: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />,
@@ -106,7 +110,7 @@ function WifiStatus({ wifi }: { wifi: NonNullable<Quick["wifi"]> }) {
 }
 
 type Zone = "actions" | "widgets";
-const defaultWidgetOrder: WidgetId[] = ["weather", "news", "activity", "music", "apps", "audio", "notifications", "discord",
+const defaultWidgetOrder: WidgetId[] = ["weather", "news", "activity", "music", "apps", "audio", "notifications", "discord", "steamFriends",
   ...CORE_WIDGETS]; // Core: new widgets join the end of the order (off until chosen in Settings), as Discord did
 const widgetsPerPage = 6;
 const widgetMove = { type: "spring", stiffness: 435, damping: 34, mass: .7 } as const;
@@ -248,6 +252,7 @@ function DashboardPage({ className, children, movement, orderLocked }: {
 }
 
 function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
+  useLayoutEffect(trackControlCenterSurface, []);
   // The same clock, date and weather as the top bar, by the same settings.
   const shellWeather = useShellWeather();
   const centerPresent = useIsPresent();
@@ -262,6 +267,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const activityTitle = coreActivityTitle(!!shownSession, shownSession?.running.detected ? WIDGET_TITLES.activity : "Your game sessions"); // Core 2.1.0
   const selected = useStore((s) => s.detailsId ?? (s.view === "settings" ? null : s.selectedId));
   const install = useStore((s) => Object.values(s.installs)[0]);
+  useCountdown(install?.phase === "retrying" ? install.retryAt : undefined);
   const savedWidgets = useStore((s) => s.settings?.aster?.widgets);
   const widgetVersion = useStore((s) => s.settings?.aster?.widgetsVersion);
   const available = useWidgetAvailability();
@@ -354,15 +360,16 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     }, CC_SETTLE_MS);
   }, [headerVisible, hostDocument]);
 
-  const leaving = useRef(false);
   const leave = (action?: () => void, restore = true, showMain = false) => {
+    if (useStore.getState().overlay !== "menu") return;
     // Opened with Home over the window manager: B, or Home again, goes back to it. An action (a game,
     // Power off) leaves both, through the usual path below.
     if (!action && !showMain && useStore.getState().centerOverDashboard) { useStore.setState({ centerOverDashboard: false }); return; }
+    // Now playing stays under the Control Center (Andrea, 22 Dec) and gives way only to another page of Aster.
+    if (showMain) closeMusicStage();
     if (requestControlCenterWindowClose(restore, action, showMain)) return;
-    if (leaving.current) return;
-    leaving.current = true;
     const exit = beginGuideExit();
+    if (!exit) return;
     const onFailure = async (error: unknown) => {
       await exit.release();
       if (exit.current()) toast(errorText(error), "warn");
@@ -380,8 +387,8 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
           await exit.release();
         }
       }).catch(onFailure).finally(() => {
-        leaving.current = false;
         if (exit.current()) closePanelOverlay();
+        exit.finish();
       });
       return;
     }
@@ -394,12 +401,11 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       // E83: whether closing the panel gave the front back to what was under it.
       api.log(restored ? "info" : "warn", `[ui] control center closed: ${restore ? (restored ? "back to the previous window" : "previous window did not come back") : "stays in Aster"}`);
       if (!restored) {
-        // A game that won't come back in front must not stop «Close game» or «Power off».
-        toast(t("Could not return to the game"), "warn");
+        if (restore) toast(t("Could not return to the game"), "warn");
         await exit.release();
       }
       if (exit.current()) action?.();
-    }, onFailure).catch((error) => toast(errorText(error), "warn")).finally(() => { leaving.current = false; });
+    }, onFailure).catch((error) => toast(errorText(error), "warn")).finally(exit.finish);
   };
   // The same game the Activity widget shows: «Close game» must never act on another one.
   const run = shownSession?.running ?? closable.find((r) => r.id === selected) ?? closable.find((r) => r.detected);
@@ -428,6 +434,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       run: () => requestShellPowerAction(mode.active ? "desktop" : "fullscreen"),
     }] : []),
     ...coreDesktop, // Core 2.0.0: Show desktop / Minimize beside Switch to Desktop Mode
+    ...(coreGrid ? [] : [{ id: "sleep", label: t("Sleep"), confirm: true, run: () => { // Core: Power off's own press sleeps, so no second button
+      api.log("info", "[ui] control center: sleep requested");
+      requestShellPowerAction("sleep");
+    } }]),
     { id: "restart", label: t("Restart"), confirm: true, run: () => requestShellPowerAction("restart") },
     { id: "shutdown", label: t("Power off"), confirm: true, danger: true, run: () => requestShellPowerAction("shutdown") },
     ...(canQuit ? [{ id: "quit", label: t("Quit Aster"), confirm: true, run: () => requestShellPowerAction("quit") }] : []),
@@ -924,7 +934,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                     <CoreCardHeading id={id} showAll={() => openQuickPage(null)} />{/* Core: Show all ›, the notices' count */}</header>}
                   <div className="cc-widget-controls" inert={!!draftOrder}>
                     <WidgetPreview recentId={recentId} selectRecent={setRecentId}
-                      openRecent={(id) => { setRecentId(id); setWidgetIndex(n); setZone("widgets"); setWidget("activity"); }} id={id} active={!draftOrder && !extended && at === "widgets" && n === wi && (id !== "discord" || (!widget && centerPresent))} leave={leave}
+                      openRecent={(id) => { setRecentId(id); setWidgetIndex(n); setZone("widgets"); setWidget("activity"); }} id={id} active={!draftOrder && !extended && at === "widgets" && n === wi && ((id !== "discord" && id !== "steamFriends") || (!widget && centerPresent))} leave={leave}
                       inside={paging && inside.id === id} shownHeadline={shownHeadline}
                       onPaged={(value) => setPaged((known) => !!known[id] === value ? known : { ...known, [id]: value })}
                       expand={() => setWidget(id)} openArticle={openStory} device={device} openQuickPage={openQuickPage} />

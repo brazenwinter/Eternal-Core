@@ -8,6 +8,7 @@ import { requestControlCenterWindowClose } from "../../controlCenterWindow";
 import { setCoreHomePress } from "../../input";
 import { gamesRunning, switchTo, useStore } from "../../store";
 import { openOverVideo } from "./overVideo";
+import { secondPresent } from "../screens/second";
 
 const DOUBLE_MS = 450;
 /** Two reports closer than this are the same press (the native side and the pad both saw it). */
@@ -52,6 +53,10 @@ function homePressed(presented: boolean) {
   const now = performance.now();
   // Core 3.0.0 (Q1): the Control Center opening over a playing full-screen video takes the video into its Player widget.
   if (useStore.getState().overlay !== "menu") openOverVideo("Home");
+  // Core 3.3.0 (F-screencontrols): with the monitor on, Home twice moves that controller to the other screen, and the swap is
+  // hold Home there. The native Home reader tells the two presses apart before anything opens (home_keys.rs DoubleHome,
+  // control/screens.rs): a first tap waits up to 0.3 s, so the page only ever hears a single press here.
+  if (secondPresent()) { first = undefined; return false; }
   const state = useStore.getState();
   if (!gamesRunning(state).length || !state.loaded) { first = undefined; return false; }
   if (first && now - first.at < SAME_PRESS_MS) return false;

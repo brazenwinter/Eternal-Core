@@ -269,3 +269,66 @@
 .core-club-crown-cover { height: auto; }
 .core-club-now-rows { grid-template-rows: repeat(4, minmax(min-content, 1fr)); }
 .core-club-vote-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+
+/* ---- Past picks, Core 3.3.0 (his 3.2.0 tour K1, board Tour32Club; 1920x1080, 1rem = 16px) ----
+   A hero for the latest pick (820x300 art, its story beside it), then a row per year: covers 262 px tall at their own shape,
+   22 px apart, the console on the art and your own check at its corner, the club's rating and how many beat it under it; the
+   focused cover opens a 360 px caption beside it. Rows move sideways; the page moves down. */
+.core-club-past.is-33 { --core-club-cover-h: 16.375rem; gap: 1.25rem; }
+.core-club-past.is-33 .core-club-past-head { justify-content: flex-start; gap: 1.5rem; }
+.core-club-past.is-33 .core-club-past-head > .core-club-quiet { flex: 1; text-align: right; }
+.core-club-past.is-33 .core-club-filters { gap: .625rem; }
+.core-club-past.is-33 .core-club-filters .core-club-chip { font-size: 1rem; padding: .375rem .875rem; border-radius: .625rem; }
+.core-club-pp-legend { display: inline-flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 600; color: var(--ui-ink-2); white-space: nowrap; }
+.core-club-past.is-33 .core-club-past-grid { display: flex; flex-direction: column; gap: 2.75rem; grid-template-columns: none; }
+.core-club-pp-row { display: flex; flex-direction: column; gap: 1.125rem; flex: none; }
+.core-club-pp-row > h3 { margin: 0; font-size: 1.5rem; font-weight: 700; color: var(--ui-ink-1); }
+.core-club-pp-strip { display: flex; align-items: flex-start; gap: 1.375rem; overflow: auto hidden; scrollbar-width: none; padding: 8px; margin: -8px; }
+.core-club-pp-slot { display: flex; align-items: flex-start; gap: 1.375rem; flex: none; }
+.core-club-past.is-33 .core-club-pp-tile { flex: none; width: auto; gap: .75rem; }
+.core-club-past.is-33 .core-club-pp-tile .core-club-tile-art { --core-art-mw: 22rem; --core-art-mh: 16.375rem; width: 12.25rem; height: 16.375rem; }
+.core-club-past.is-33 .core-club-pp-tile .core-club-tile-art.has-shape { height: auto; width: min(var(--core-art-mw), calc(var(--core-art-mh) * var(--core-art-r, .75))); }
+.core-club-pp-on { position: relative; display: flex; align-items: flex-end; flex: none; }
+.core-club-pp-system { position: absolute; left: .625rem; top: .625rem; max-width: calc(100% - 4rem); height: 1.5rem; padding: 0 .5rem; display: inline-flex; align-items: center;
+  border-radius: .5rem; background: rgb(0 0 0 / .6); font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-club-pp-beat { display: inline-grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: 50%; flex: none;
+  background: rgb(10 30 18 / .85); box-shadow: inset 0 0 0 1.5px rgb(79 213 139 / .8); color: #4fd58b; }
+.core-club-pp-on > .core-club-pp-beat { position: absolute; right: .625rem; top: .625rem; }
+.core-club-pp-beat svg { width: 1.125rem; height: 1.125rem; }
+.core-club-pp-legend .core-club-pp-beat { width: 1.5rem; height: 1.5rem; }
+.core-club-pp-legend .core-club-pp-beat svg { width: .875rem; height: .875rem; }
+.core-club-pp-under { display: flex; align-items: center; gap: .5rem; font-size: .9375rem; font-weight: 600; color: var(--ui-ink-3); white-space: nowrap; }
+.core-club-pp-rating { display: inline-flex; align-items: center; gap: .3rem; color: var(--ui-ink-1); font-weight: 700; }
+.core-club-pp-rating svg, .core-club-pp-hero-rating svg { color: #f5b84b; }
+.core-club-pp-rating + span::before { content: "·"; margin-right: .5rem; color: var(--ui-ink-3); }
+.core-club-pp-caption { flex: none; box-sizing: border-box; width: 22.5rem; height: 16.375rem; padding: 1.125rem 1.375rem; display: flex; flex-direction: column; gap: .25rem;
+  border-radius: 1rem; background: #111214; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .12); animation: core-club-pp-in var(--core-dur-2, 200ms) var(--core-ease-out) both; }
+.core-club-pp-caption > strong { font-size: 1.5rem; font-weight: 700; }
+.core-club-pp-caption-sub { font-size: 1.0625rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-club-pp-caption ul { list-style: none; margin: .875rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
+.core-club-pp-caption li { display: flex; align-items: center; gap: .75rem; font-size: 1.0625rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-club-pp-caption li.is-good { color: #7fe0a8; }
+.core-club-pp-caption li svg { width: 1.125rem; height: 1.125rem; flex: none; }
+.core-club-pp-dot { flex: none; width: .5rem; height: .5rem; margin: 0 .3rem; border-radius: 50%; background: rgb(244 244 241 / .4); }
+@keyframes core-club-pp-in { from { opacity: 0; transform: translateX(-.75rem); } }
+
+.core-club-pp-hero { position: relative; flex: none; display: flex; align-items: stretch; gap: 2.625rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.core-club-pp-hero-art { position: relative; flex: none; width: 51.25rem; height: 18.75rem; border-radius: 1.375rem; overflow: hidden; background: #101114;
+  display: flex; align-items: center; justify-content: center; transition: box-shadow var(--core-dur-2) var(--core-ease-out); }
+.core-club-pp-hero-art > img.is-soft { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(1.6rem) saturate(1.2); transform: scale(1.2); opacity: .7; }
+.core-club-pp-hero-art > .core-club-pp-hero-cover { position: relative; --core-art-mw: 40rem; --core-art-mh: 16.25rem; width: 12rem; height: 16.25rem; box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .5); }
+.core-club-pp-hero-art > .core-club-pp-hero-cover.has-shape { height: auto; }
+.core-club-pp-hero-kicker { position: absolute; left: 1.25rem; top: 1.25rem; height: 1.75rem; padding: 0 .7rem; display: inline-flex; align-items: center; border-radius: .5625rem;
+  background: rgb(0 0 0 / .55); font-size: .9375rem; font-weight: 700; color: rgb(244 244 241 / .78); }
+.core-club-pp-hero.is-focused .core-club-pp-hero-art { box-shadow: var(--ui-focus-ring), 0 0 1.375rem var(--ui-accent-glow); }
+.core-club-pp-hero-art > .core-club-line { left: 50%; translate: -50% 0; bottom: .6rem; top: auto; }
+.core-club-pp-hero-text { min-width: 0; display: flex; flex-direction: column; gap: .5rem; padding-top: .25rem; }
+.core-club-pp-hero-text > strong { font-size: 3.5rem; line-height: 1.1; font-weight: 700; letter-spacing: -.01em; }
+.core-club-pp-hero-facts { font-size: 1.375rem; font-weight: 600; color: var(--ui-ink-2); }
+.core-club-pp-hero-rating { display: inline-flex; align-items: center; gap: .5rem; margin-top: .5rem; font-size: 1.625rem; font-weight: 700; }
+.core-club-pp-hero-rating svg { width: 1.625rem; height: 1.625rem; }
+.core-club-pp-hero-rating small { margin-left: .5rem; font-size: 1.375rem; font-weight: 600; color: var(--ui-ink-3); }
+.core-club-pp-hero-counts { font-size: 1.375rem; font-weight: 600; }
+.core-club-pp-hero-hours { font-size: 1.375rem; font-weight: 600; color: var(--ui-ink-3); }
+.core-club-pp-hero-mine { display: inline-flex; align-items: center; gap: .75rem; margin-top: .5rem; font-size: 1.25rem; font-weight: 650; color: #7fe0a8; }
+@media (prefers-reduced-motion: reduce) { .core-club-pp-caption { animation: none; } }

@@ -92,14 +92,45 @@ export function justifyRows(aspects: number[], width: number, gap: number, rowGa
   return rows;
 }
 
+/**
+ * Core 3.3.0 (3.2.0 tour E1, board Tour32Tabs, "normal tabs don't match console tabs"): rows where every box has the same
+ * height and its own width, the usual gap between them, nothing stretched to the edge; a row ends where the next box
+ * wouldn't fit. Core mode's All, Favorites and Installed use these (Aster mode keeps the justified rows above).
+ */
+export function evenRows(aspects: number[], width: number, gap: number, rowGap: number, target: number): JustifiedRow[] {
+  const rows: JustifiedRow[] = [];
+  let top = 0;
+  let start = 0;
+  while (start < aspects.length) {
+    const lefts: number[] = [], widths: number[] = [];
+    let left = 0;
+    let end = start;
+    while (end < aspects.length) {
+      const boxWidth = aspects[end] * target;
+      if (end > start && left + boxWidth > width + .5) break;
+      lefts.push(left);
+      widths.push(Math.min(boxWidth, width));
+      left += boxWidth + gap;
+      end += 1;
+    }
+    rows.push({ start, end, top, height: target, lefts, widths });
+    top += target + rowGap;
+    start = end;
+  }
+  return rows;
+}
+
 type Justified = { width: number; gap: number; rowGap: number; target: number; top: number; viewport: number };
 
 /** The justified rows of a collection of boxes of mixed shapes, windowed like the grid below. */
-export function useJustifiedRows(aspects: number[] | null, index: number, filter: string, active: boolean, reduced: boolean) {
+/** Core 3.3.0: `even`, every box one height (evenRows, Core mode's mixed tabs); `follow` false while a console page's head
+ *  has the focus (3.2.0 tour E3): the head owns the scroll then, and the grid stops scrolling its first tile into view. */
+export function useJustifiedRows(aspects: number[] | null, index: number, filter: string, active: boolean, reduced: boolean, even = false, follow = true) {
   const grid = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<Justified | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  // The rows mounted, [first, last): the grid renders again when they change, not at every scrolled frame.
+  const [[first, last], setSpan] = useState<readonly [number, number]>([0, 0]);
   const enabled = !!aspects;
 
   useLayoutEffect(() => {
@@ -129,7 +160,7 @@ export function useJustifiedRows(aspects: number[] | null, index: number, filter
   }, [enabled, active, filter]);
 
   const rows = useMemo(() => aspects && geometry
-    ? justifyRows(aspects, geometry.width, geometry.gap, geometry.rowGap, geometry.target) : [], [aspects, geometry]);
+    ? (even ? evenRows : justifyRows)(aspects, geometry.width, geometry.gap, geometry.rowGap, geometry.target) : [], [aspects, geometry, even]);
   const rowOf = useMemo(() => {
     const owner: number[] = [];
     rows.forEach((row, r) => { for (let n = row.start; n < row.end; n++) owner[n] = r; });
@@ -141,27 +172,38 @@ export function useJustifiedRows(aspects: number[] | null, index: number, filter
     const box = scroller.current;
     box?.classList.remove("has-before");
     box?.scrollTo({ top: 0, behavior: "instant" });
-    setScrollTop(0);
   }, [enabled, filter]);
 
-  const reach = geometry ? geometry.target * 2 : 0;
-  const view = geometry ? geometry.viewport : 0;
-  const offset = geometry ? geometry.top : 0;
-  let first = rows.findIndex((row) => offset + row.top + row.height >= scrollTop - reach);
-  if (first < 0) first = Math.max(0, rows.length - 1);
-  let last = first;
-  while (last < rows.length && offset + rows[last].top <= scrollTop + view + reach) last += 1;
+  const spanAt = (scrollTop: number): readonly [number, number] => {
+    if (!geometry) return [0, 0];
+    const reach = geometry.target * 2;
+    let from = rows.findIndex((row) => geometry.top + row.top + row.height >= scrollTop - reach);
+    if (from < 0) from = Math.max(0, rows.length - 1);
+    let to = from;
+    while (to < rows.length && geometry.top + rows[to].top <= scrollTop + geometry.viewport + reach) to += 1;
+    return [from, to];
+  };
+  const showSpan = (next: readonly [number, number]) =>
+    setSpan((current) => current[0] === next[0] && current[1] === next[1] ? current : next);
+  // New rows (another collection, another size) are placed before the next paint.
+  useLayoutEffect(() => { if (enabled) showSpan(spanAt(scroller.current?.scrollTop ?? 0)); }, [enabled, rows, geometry, filter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const box = event.currentTarget;
     box.classList.toggle("has-before", box.scrollTop > 1);
+    const next = spanAt(box.scrollTop);
+    if (next[0] === first && next[1] === last) return;
     // A large wheel delta can leave every old card outside the viewport in one frame.
-    flushSync(() => setScrollTop(box.scrollTop));
+    const rowTop = (row: number) => (geometry?.top ?? 0) + (rows[row]?.top ?? 0);
+    const uncovered = rowTop(first) > box.scrollTop || (last < rows.length && rowTop(last) < box.scrollTop + box.clientHeight);
+    if (uncovered) flushSync(() => showSpan(next));
+    else showSpan(next);
   };
 
   useLayoutEffect(() => {
     const box = scroller.current;
     const row = rows[rowOf[index]];
+    if (!follow) return; // Core 3.3.0 (tour E3): the console page's head owns the scroll while it has the focus
     if (!enabled || !active || document.documentElement.hasAttribute("data-pointer-navigation")) {
       if (box) stopGridScroll(box);
       return;
@@ -176,8 +218,8 @@ export function useJustifiedRows(aspects: number[] | null, index: number, filter
       const behavior = Math.abs(box.scrollTop - target) > geometry.viewport ? "instant" : navigationScrollBehavior(reduced);
       scrollGridTo(box, target, behavior);
     }
-    setScrollTop(box.scrollTop);
-  }, [enabled, active, index, rows, rowOf, geometry, reduced]);
+    showSpan(spanAt(box.scrollTop));
+  }, [enabled, active, index, rows, rowOf, geometry, reduced, follow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const windowTop = rows[first]?.top ?? 0;
   const lastRow = rows[rows.length - 1];
@@ -193,16 +235,16 @@ export function useJustifiedRows(aspects: number[] | null, index: number, filter
       const k = n - row.start;
       return { insetInlineStart: row.lefts[k], insetBlockStart: row.top - windowTop, inlineSize: row.widths[k], blockSize: row.height };
     },
-    positioning: lastRow ? {
-      "--library-grid-height": `${lastRow.top + lastRow.height}px`,
-      "--library-window-top": `${windowTop}px`,
-      "--library-window-height": `${(rows[Math.max(first, last - 1)]?.top ?? 0) + (rows[Math.max(first, last - 1)]?.height ?? 0) - windowTop}px`,
+    range: lastRow ? { blockSize: `calc(${lastRow.top + lastRow.height}px + 12rem)` } as CSSProperties : undefined,
+    position: lastRow ? {
+      insetBlockStart: windowTop,
+      blockSize: (rows[Math.max(first, last - 1)]?.top ?? 0) + (rows[Math.max(first, last - 1)]?.height ?? 0) - windowTop,
     } as CSSProperties : undefined,
   };
 }
 
 /** Keep a full scroll range while the painted grid only contains nearby rows. */
-export function useLibraryRows(total: number, index: number, filter: string, aspect: number, active: boolean, reduced: boolean) {
+export function useLibraryRows(total: number, index: number, filter: string, aspect: number, active: boolean, reduced: boolean, follow = true) {
   const grid = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState(initial);
@@ -252,6 +294,7 @@ export function useLibraryRows(total: number, index: number, filter: string, asp
 
   useLayoutEffect(() => {
     const box = scroller.current;
+    if (!follow) return; // Core 3.3.0 (tour E3): the console page's head owns the scroll while it has the focus
     if (!active || document.documentElement.hasAttribute("data-pointer-navigation")) {
       if (box) stopGridScroll(box);
       return;
@@ -267,15 +310,16 @@ export function useLibraryRows(total: number, index: number, filter: string, asp
       scrollGridTo(box, target, behavior);
     }
     setVisibleRow(rowAt(box.scrollTop));
-  }, [active, columns, height, index, pitch, reduced, top, total, viewport]);
+  }, [active, columns, height, index, pitch, reduced, top, total, viewport, follow]);
 
   return {
     grid, scroller, columns, start: first * columns, end: last * columns, onScroll,
     /** A tile's height in CSS pixels; 0 until the grid has been measured. */
     tileHeight: height,
-    positioning: pitch ? {
-      "--library-grid-height": `${rows ? (rows - 1) * pitch + height : 0}px`,
-      "--library-window-top": `${first * pitch}px`,
-    } as CSSProperties : undefined,
+    // Written on the two boxes themselves, never as custom properties: those are inherited, and every row
+    // scrolled past had Chromium work out the style of every tile, badge and icon again (measured, 21 Dec:
+    // 7–17 ms each time, two frames lost at 120 Hz).
+    range: pitch ? { blockSize: `calc(${rows ? (rows - 1) * pitch + height : 0}px + 12rem)` } as CSSProperties : undefined,
+    position: pitch ? { insetBlockStart: first * pitch } as CSSProperties : undefined,
   };
 }

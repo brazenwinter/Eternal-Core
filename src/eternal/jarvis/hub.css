@@ -197,3 +197,9 @@
 .core-hub-briefing > .core-hub-cap.is-day .core-hub-icon { width: 1.5rem; height: 1.5rem; }
 .core-hub-briefing li.is-warn > .core-hub-icon { color: #F5B84B; }
 @media (prefers-reduced-motion: reduce) { .core-hub-value-bar > i { transition: none; } }
+
+/* 3.3.0 (3.2.0 tour J1): Today's picks are square covers, as on Play: each tile is a square at the row's height and the
+   row starts at the left, so nothing is cropped. Surprise me is the same square. The value cards above keep wide art. */
+.core-hub-picks { display: flex; justify-content: flex-start; overflow: hidden; }
+.core-hub-picks > .core-hub-pick { flex: none; height: 100%; aspect-ratio: 1; }
+.core-hub-picks .core-hub-art img { object-fit: contain; background: #000; }

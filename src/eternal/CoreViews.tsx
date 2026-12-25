@@ -2,7 +2,7 @@
 // (src/eternal/tabs.ts) and the pages Core opens over any tab (Achievements, and Buy over a store game's page).
 import { DiscPicker } from "./emulation/discs"; // Core 3.1.0 (board M31Disc)
 import { PlayBlockedSheet } from "./emulation/readiness"; // Core 3.1.0 (board M31Ready)
-import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { lazy, memo, Suspense, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import { useAchievementsPage } from "./achievements/open";
 import { useStore } from "../store";
@@ -31,17 +31,21 @@ import { SaveScreens } from "./saves/SaveScreens"; // Core 3.1.0: the signed-off
 import { ReplyPanel } from "./party/ReplyViews"; // Core 3.2.0 (M32Reply)
 import { PartyBack } from "./party/PartyBack"; // Core 3.2.0 (M32Party)
 import { SendToPhoneLayer } from "./phone/SendToPhone"; // Core 3.2.0 (M32Phone)
+import { DirectLayer } from "./devices/DirectPages"; // Core 3.3.0 (T25SteamSignIn)
+import { InstallSheet } from "./devices/InstallSheet"; // Core 3.3.0 (T25Install)
+import { StoreSavesPage } from "./saves/StoreSaves"; // Core 3.3.0 (T25CloudSave)
 import { MoveFromEmuDeck } from "./emulation/MoveFromEmuDeck"; // Core 3.2.0 (tour E5, board Tour31Cores)
+import { DockFeed } from "./screens/dock/DockFeed"; // Core 3.3.0 (S3, Tour32Dock)
 
 type Host = ComponentType<{ selected: boolean; keepAlive?: boolean; children: (selected: boolean, setWaiting: (waiting: boolean) => void) => ReactNode }>;
 
-const ClubTab = lazy(() => import("./club/ClubTab").then((module) => ({ default: module.ClubTab })));
+const ClubTab = lazy(() => import("./club/ClubTab").then((module) => ({ default: memo(module.ClubTab) }) /* 3.3.0 (tour Motion): memo, kept alive */));
 const MediaPage = lazy(() => import("./media/MediaPage").then((module) => ({ default: module.MediaPage })));
 const ActivitiesPage = lazy(() => import("./activities/ActivitiesPage").then((module) => ({ default: module.ActivitiesPage }))); // 2.0.0: hold R3
 const AchievementsPage = lazy(() => import("./achievements/AchievementsPage").then((module) => ({ default: module.AchievementsPage })));
 const ControlPage = lazy(() => import("./control/ControlPage").then((module) => ({ default: module.ControlPage }))); // Core 2.0.0
 const QuickResumePage = lazy(() => import("./resume/QuickResumePage").then((module) => ({ default: module.QuickResumePage }))); // Core 2.4.0
-const StoreTab = lazy(() => import("./storefront/StoreTab").then((module) => ({ default: module.StoreTab }))); // Core 2.5.0
+const StoreTab = lazy(() => import("./storefront/StoreTab").then((module) => ({ default: memo(module.StoreTab) }))); // Core 2.5.0
 
 /** `Host` is App's own view wrapper (OnDemandView), so Core's tabs fade in and out like Aster's. */
 /** `covered`: something sits over every page (the Control Center, a game's menu, full-screen music, YouTube). Forge
@@ -89,6 +93,10 @@ export function CoreViews({ view, active, covered = !active, Host }: { view: str
     <ReplyPanel />{/* 3.2.0: a spoken Discord reply in Core, A sends (party/ReplyViews.tsx, board M32Reply) */}
     <PartyBack />{/* 3.2.0: "Friends can hear you" once the voice panel has gone (party/, board M32Party) */}
     <SendToPhoneLayer />{/* 3.2.0: Send to your phone, a QR code and the file over the home Wi-Fi (phone/, board M32Phone) */}
+    <InstallSheet />{/* 3.3.0: where a game goes, its size and licence, who downloads it (devices/, board T25Install) */}
+    <StoreSavesPage />{/* 3.3.0: a store game's save backups, from its Options (saves/, board T25CloudSave) */}
+    <DirectLayer />{/* 3.3.0: direct downloads: Steam's QR sign-in, the word before Ubisoft's, the one game to try (devices/) */}
     <MoveFromEmuDeck />{/* 3.2.0: Move from EmuDeck to Core, each console on Core's own checked copy (emulation/, board Tour31Cores) */}
+    <DockFeed />{/* 3.3.0: the dock on the monitor under the TV, only while the monitor is there (screens/dock/, board Tour32Dock) */}
   </>;
 }

@@ -9,7 +9,9 @@
 export type StepPhase = "steam" | "starting" | "asking" | "accepted" | "app" | "taken" | "disk" | "queued" | "needs_you"
   | "no_answer" | "held" | "restarting" | "blocked" | "stopped" | "sign_in"
   // Core 2.5.0: every byte down, Steam asked to finish installing; Steam is closed (the install finishes once it opens).
-  | "downloaded" | "steam_closed";
+  | "downloaded" | "steam_closed"
+  // Core 3.3.0 (T25Queue): waiting for its turn in Core's queue, Steam not asked yet; and Steam's agreement open in Core.
+  | "line" | "licence";
 
 /** `game`: Core's id for the game in the way (blocked, or 2.5.0: held by a suspended game), so A can close it. */
 export type RowStep = { phase: StepPhase; ahead?: number; at: number; game?: string };
@@ -44,8 +46,10 @@ export function rowPress(step: RowStep | undefined, now: number, since?: number)
 }
 
 /** Cancel's answer (steam_install.rs `cancel`): whether the row goes, and which line he hears. */
-export function cancelEnd(state: string): { drop: boolean; say: "never" | "removed" | "kept" | "unknown" | "failed" } {
+export function cancelEnd(state: string): { drop: boolean; say: "never" | "removed" | "kept" | "unknown" | "failed" | "asked" } {
   switch (state) {
+    // 3.3.0: Core downloads it itself: it stops, its partial files go, and its own "canceled" ends the row.
+    case "asked": return { drop: false, say: "asked" };
     case "never": return { drop: true, say: "never" };
     case "removed": return { drop: true, say: "removed" };
     case "kept": return { drop: false, say: "kept" };

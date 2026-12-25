@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   collectionChips, consoleColors, continueGames, countLine, headRows, hoursWords, lookFits, lookOf, nameKey, pickGames, romIdsOf,
-  showsEmptyCard, whenWords, versionState, keptWords, canGoBack,
+  nothingHere, hereFirst, hereRoom, onThisPc, gridCaption, whenWords, versionState, keptWords, canGoBack,
 } from "./consoleModel.ts";
 import { effectiveValue, toggled, blackFramesTurnedOn } from "./pictureModel.ts";
 
@@ -59,14 +59,22 @@ test("From RomM: his collections with this console's games, in RomM's order, All
   assert.equal(nameKey("Final Fantasy VI (USA) [!]"), "final fantasy vi");
 });
 
-test("a console with nothing here opens on the calm card until he asks for all of it", () => {
-  assert.equal(showsEmptyCard([tile(1, "a"), tile(2, "b")], false), true);
-  assert.equal(showsEmptyCard([tile(1, "a"), tile(2, "b")], true), false);
-  assert.equal(showsEmptyCard([tile(1, "a"), game("x", "b")], false), false);
-  assert.equal(showsEmptyCard([], false), false);
+test("3.3.0 (E2): nothing is hidden; the games on this PC come first and lead the head, Only on this PC narrows it", () => {
+  assert.equal(nothingHere([tile(1, "a"), tile(2, "b")]), true);
+  assert.equal(nothingHere([tile(1, "a"), game("x", "b")]), false);
+  assert.equal(nothingHere([]), false);
+  const list = [tile(1, "Alpha"), game("x", "Bravo"), tile(2, "Charlie"), game("y", "Delta")];
+  assert.deepEqual(hereFirst(list).map((entry) => entry.name), ["Bravo", "Delta", "Alpha", "Charlie"]);
+  assert.deepEqual(hereFirst(list, true).map((entry) => entry.name), ["Bravo", "Delta"]);
+  assert.deepEqual(onThisPc([{ ...game("a", "A"), lastPlayed: 5 }, { ...game("b", "B"), lastPlayed: 9 }, tile(3, "C")]).map((entry) => entry.name), ["B", "A"]);
+  assert.equal(gridCaption(39, 3, false, false), "All 39 games · on this PC first");
+  assert.equal(gridCaption(39, 0, false, false), "All 39 games");
+  assert.equal(gridCaption(39, 3, true, false), "Only on this PC · 3");
+  assert.equal(gridCaption(1240, 86, false, true), "1,240 games · every console");
   assert.deepEqual(headRows(2, 3, false), ["continue", "chips"]);
   assert.deepEqual(headRows(0, 1, false), []);
   assert.deepEqual(headRows(0, 1, true), ["empty"]);
+  assert.deepEqual(headRows(1, 1, false, false, 3), ["continue", "here"]);
 });
 
 test("each console has its colour, the look fits the console", () => {
@@ -126,4 +134,23 @@ test("Consoles list: each row's one button, and the line over them (board M31Rea
   assert.equal(readySummary(["ready", "ready", "bios"]), "2 ready · 1 needs something");
   assert.equal(readySummary(["ready", "emulator", "bios"]), "1 ready · 2 need something");
   assert.equal(readySummary(["ready", "ready"]), "All 2 ready");
+});
+
+test("3.3.0 review: the line over the grid counts what the grid holds, and On this PC stays beside Continue playing", () => {
+  assert.equal(gridCaption(39, 3, false, false, 5), "5 of 39 games", "a RomM chip or a filter");
+  assert.equal(gridCaption(39, 3, false, false, 39), "All 39 games \u00b7 on this PC first");
+  assert.equal(gridCaption(39, 3, true, false, 3), "Only on this PC \u00b7 3");
+  // The page's 113 rem, less Continue playing's one or two cards and the gap (console-page.css), holds that many 13.875 rem cards.
+  for (const [beside, taken] of [[0, 0], [1, 26.25 + 2.5], [2, 23.25 * 2 + 1.25 + 2.5]]) {
+    assert.ok(hereRoom(beside) * 13.875 - 1 <= 113.7 - taken, `${beside} beside`);
+  }
+});
+
+test("3.3.0 review: Library's own sort keeps the games on this PC first, and a page with nothing to focus leaves the scroll to the grid", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(read("../../views/Library.tsx"), /games: consoleOrder\(emulation && !custom \? entry\.console : undefined, applyLibraryView\(/);
+  const page = read("./consolePage.tsx");
+  assert.match(page, /!!state\.head && !!state\.shown\?\.rows\.length/);
+  assert.match(page, /const onlyEmpty = !!console && !noGames && onlyHere && here === 0;/);
 });

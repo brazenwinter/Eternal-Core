@@ -40,6 +40,10 @@ env:
   UPSTREAM_URL: https://github.com/LoZazaMastro/Aster.git
   # Only a run from eternal changes anything; a run dispatched on any other branch is a dry run.
   DRY_RUN: ${{ (inputs.dry_run || github.ref != 'refs/heads/eternal') && 'true' || 'false' }}
+  # Core 3.3.0: every git step here compares text (the sorting plan, the trial merge). Checking out a tree must never
+  # download a Git LFS file: Aster's ffmpeg (src-tauri/resources/aster-ffmpeg.exe) lives on Aster's LFS store, not ours,
+  # and the trial merge failed on it ("smudge filter lfs failed", runs 51597572457 and 51681163782).
+  GIT_LFS_SKIP_SMUDGE: "1"
 
 jobs:
   sync:
@@ -93,6 +97,67 @@ jobs:
           else
             echo "::error::main has commits that upstream doesn't. main must stay an exact mirror; move them to eternal."
             exit 1
+          fi
+
+      # Core 3.3.0: main mirrors Aster, whose ffmpeg is a Git LFS file kept on Aster's LFS store. A build from main (or a
+      # checkout with LFS) asks this repo's store, which didn't have it ("[404] Object does not exist on the server"). Each
+      # LFS file on main that this repo's store lacks is copied from Aster's store. If the token can't push LFS, the run's
+      # summary says so and nothing fails (the Windows build check takes ffmpeg from Aster's store itself).
+      - name: Copy main's Git LFS files to this repo's store
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          ref=refs/remotes/upstream/main
+          if ! git lfs version >/dev/null 2>&1; then
+            echo "Git LFS isn't on this runner: main's LFS files weren't checked." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The pointers on main: path, oid and size, read from the pointer files themselves (text only).
+          objects="[]"
+          missing=""
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            pointer=$(git show "$ref:$path" 2>/dev/null | head -c 400)
+            oid=$(sed -n 's/^oid sha256:\([0-9a-f]\{64\}\)$/\1/p' <<<"$pointer")
+            size=$(sed -n 's/^size \([0-9]\+\)$/\1/p' <<<"$pointer")
+            [ -n "$oid" ] && [ -n "$size" ] || continue
+            objects=$(jq -c --arg oid "$oid" --argjson size "$size" '. + [{oid: $oid, size: $size}]' <<<"$objects")
+          done < <(git lfs ls-files -n "$ref" 2>/dev/null)
+          count=$(jq length <<<"$objects")
+          if [ "$count" = "0" ]; then
+            echo "main has no Git LFS files." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Which of them this repo's LFS store lacks (the LFS batch API; a read, so a dry run asks it too).
+          answer=$(curl -sS -m 60 -u "x-access-token:$GH_TOKEN" \
+            -H "Accept: application/vnd.git-lfs+json" -H "Content-Type: application/vnd.git-lfs+json" \
+            -d "$(jq -c '{operation: "download", transfers: ["basic"], objects: .}' <<<"$objects")" \
+            "https://github.com/$REPO.git/info/lfs/objects/batch" || true)
+          missing=$(jq -r '[.objects[]? | select(.error.code == 404) | .oid[0:12]] | join(", ")' <<<"$answer" 2>/dev/null || true)
+          if [ -z "$answer" ] || ! jq -e '.objects' <<<"$answer" >/dev/null 2>&1; then
+            echo "Couldn't ask this repo's LFS store about main's $count LFS file(s); nothing copied." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$missing" ]; then
+            echo "This repo's LFS store has all $count of main's LFS file(s)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Would copy main's LFS file(s) $missing from Aster's LFS store to this repo's." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! git lfs fetch upstream "$ref"; then
+            echo "Couldn't download main's LFS file(s) $missing from Aster's LFS store; nothing copied." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Aster's LFS store didn't give main's LFS file(s) $missing"
+            exit 0
+          fi
+          if git lfs push --all origin "$ref"; then
+            echo "Copied main's LFS file(s) $missing to this repo's LFS store." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**This run's token couldn't push LFS files**, so main's LFS file(s) $missing are still only on Aster's store. Builds from eternal are fine (they take ffmpeg from Aster's store); a checkout of main with LFS will miss them." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::The token couldn't push main's LFS file(s) $missing to this repo's LFS store"
           fi
 
       - name: Open or update the "Sort first" draft for the newest upstream release

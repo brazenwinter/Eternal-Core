@@ -22,7 +22,7 @@ import { AsterLoader } from "../components/AsterLoader";
 import { CoreDiscordPinOptions, takeCoreDiscordPlace } from "../eternal/controlCenter/discordPins"; // Core 2.3.0: pin to Control Center
 import { SetupAction } from "../components/SetupAction";
 import { Bone, useLoadingSweep } from "../components/SpotifyArtwork";
-import { DiscordAvatar as Avatar, DiscordIcon as Icon, DiscordMark, activityOf, presenceOf, type DiscordIconName as IconName } from "../components/DiscordParts";
+import { DiscordAvatar as Avatar, DiscordIcon as Icon, DiscordMark, activityOf, discordGameLine, presenceOf, type DiscordIconName as IconName } from "../components/DiscordParts";
 import { AsterState } from "../design";
 import { nextCinemaFocus } from "./cinemaFocus";
 import { ActionSheet, Chat, ChatSkeleton, MessagePicture, messagePictures, type Pending, type Sheet, type SideList } from "./DiscordChat";
@@ -1008,7 +1008,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
       return <button key={person.id} type="button" className={"dc-row dc-friend" + (online ? "" : " is-offline")} data-dc-item data-dc-key={"friend:" + person.id}
         data-dc-friend={person.id} data-dc-menu="" data-dc-hint={can ? "Message" : undefined} aria-disabled={!can} onClick={() => void message(person)}>
         <Avatar name={person.name} src={person.avatar} status={online ? presenceOf(person) ?? "online" : "offline"} />
-        <span className="dc-row-copy"><strong>{person.name}</strong>{activityOf(person) && <small>{activityOf(person)}</small>}</span>
+        <span className="dc-row-copy"><strong>{person.name}</strong>{(discordGameLine(person)?.text ?? activityOf(person)) && <small>{discordGameLine(person)?.text ?? activityOf(person)}</small>}</span>
         {can && <span className="dc-round" aria-hidden="true">{opening === person.id ? <AsterLoader variant="inline" decorative /> : <Icon name="message" />}</span>}
       </button>;
     };
@@ -1042,7 +1042,9 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
               data-dc-hint={person.dm || person.messageable ? "Message" : undefined} onClick={() => void message(person)}>
               <span className="dc-card-who"><Avatar name={person.name} src={person.avatar} status={presenceOf(person) ?? "online"} />
                 <span className="dc-row-copy"><strong>{person.name}</strong></span></span>
-              <span className="dc-card-activity"><span className="dc-card-art"><Icon name="gamepad" /></span><span>{activityOf(person)}</span></span>
+              <span className="dc-card-activity"><span className="dc-card-art">{discordGameLine(person)?.icon
+                ? <img src={discordGameLine(person)!.icon} alt="" decoding="async" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />
+                : <Icon name="gamepad" />}</span><span>{discordGameLine(person)?.text ?? activityOf(person)}</span></span>
             </button>)}</div>
             : <div className="dc-quiet"><AsterState kind="empty" compact title={t("It’s quiet for now…")}
               body={t("When a friend starts an activity, like playing a game or hanging out in voice, it shows here.")} /></div>}
@@ -1199,7 +1201,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
   }
 
   const counts: Partial<Record<Section, number>> = state ? { servers: guilds.length, dms: dms.length, friends: friendsOnline.length } : {};
-  const tabs = SECTIONS.map(({ id, label }) => ({ id, label: t(label), count: counts[id] }));
+  const tabs = SECTIONS.map(({ id, label }) => ({ id, label: t(id === "dms" && coreMarksOn() ? "Messages" : label), count: counts[id] })); // Core 3.3.0: the word Steam uses too
   return <main ref={root} className={"aster-tab-page discord-tab" + (embedded ? " is-embedded" : "")} aria-label="Discord" aria-busy={!state}
     onFocus={onFocusIn} onContextMenu={onMessageContextMenu} data-section={section} inert={!!viewing || !!visibleAuthor}>
     {embedded

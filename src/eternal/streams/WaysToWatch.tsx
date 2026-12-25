@@ -51,6 +51,7 @@ export function WaysToWatchRow({ info, best, focusedAction, watch, download, onF
         {info.size && <span>{info.size}</span>}
         {info.speed && <span className="core-way-speed" data-speed={info.speed}><Icon>{info.speed === "fast" ? BOLT : CLOCK}</Icon>{
           info.readiness === "download" && info.service ? t("Has to download first") : t(SPEED_LABEL[info.speed])}</span>}{/* 3.2.0 (V2) */}
+        {!info.speed && info.readiness === "unchecked" && <span className="core-way-speed" data-speed="unchecked">{t("Not checked")}</span>}{/* 3.3.0 (V1) */}
         {info.languages.length > 0 && <span>{info.languages.slice(0, 3).join(", ")}</span>}
         {info.provider && <span>{t("from {provider}", { provider: info.provider })}</span>}
       </div>

@@ -6,6 +6,7 @@ import { AUDIO_ENDPOINT_CHANGE, interfaceSoundtrack, soundtrackVolume } from "..
 import { interfaceMixerState, resumeInterfaceMixer, useInterfaceMusicMixer } from "../interfaceMusicMix";
 import { HEADPHONE_DUCK_MS, useHeadphoneLeakPlaying } from "../headphoneLeak";
 import { useMusic } from "../music";
+import { useGameThemeHoldsMusic } from "./GameTheme";
 import { useHomeIntro } from "../homeIntro";
 import { useModeTransition } from "../shellPower";
 import { gamesRunning, useStore } from "../store";
@@ -30,9 +31,11 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
   introFade.current = fadeIn;
   const settings = useStore((state) => state.settings?.aster);
   const loaded = useStore((state) => state.loaded);
-  const nativePlayer = useStore((state) => !!state.watching || gamesRunning(state).length > 0);
+  const nativePlayer = useStore((state) => !!state.watching || state.appInFront || gamesRunning(state).length > 0);
   const musicPlaying = useMusic((state) => state.playing || state.fullscreen);
   const previewActive = useGameThemePreviewActive();
+  // A game theme about to start, or handing over to the next game's: the soundtrack waits instead of slipping in between.
+  const themeHold = useGameThemeHoldsMusic();
   const cinemaHold = useCinemaMusicHold();
   const resumeFade = useMusicResumeFade();
   // Aster's headphones on the Music step of setup: the background steps aside, slowly, and comes back the same way.
@@ -60,11 +63,11 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
   // Spotify, YouTube Music or another app's media session, from the reading game themes share.
   const externalMedia = useExternalMediaBlocks(enabled && !viewBlocked && isTauri);
   const pipVideo = useVideoInPip(); // Core 2.2.0
-  const play = enabled && !viewBlocked && !nativePlayer && !musicPlaying && !otherMedia && !externalMedia && !previewActive && !headphones && !callHold && !pipVideo;
+  const play = enabled && !viewBlocked && !nativePlayer && !musicPlaying && !otherMedia && !externalMedia && !previewActive && !headphones && !callHold && !themeHold && !pipVideo;
   // Every hold and release goes to the log with what caused it, so an interruption names itself.
-  const holds = !enabled ? "" : [blocked && "screen", !blocked && viewBlocked && "window-hidden", nativePlayer && "game-or-trailer",
+  const holds = !enabled ? "" : [blocked && "screen", !blocked && viewBlocked && "window-hidden", nativePlayer && "game-app-or-trailer",
     musicPlaying && "user-music", otherMedia && `media:${otherMediaName.current}`, externalMedia && `external:${externalMediaReason()}`,
-    previewActive && "theme-preview", headphones && "headphones", callHold && "discord-call", pipVideo && "pip-video"].filter(Boolean).join(",");
+    previewActive && "theme-preview", themeHold && "game-theme", headphones && "headphones", callHold && "discord-call", pipVideo && "pip-video"].filter(Boolean).join(",");
   useEffect(() => {
     if (!enabled) return;
     const player = audio.current;
@@ -137,6 +140,18 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
     const fadeTime = headphonesFade.current ? HEADPHONE_DUCK_MS : play ? Math.max(1, resumeFade, introFade.current) : 240;
     if (play) headphonesFade.current = false;
     const to = play ? volume / 100 : 0;
+    const pauseAtSilence = () => {
+      document.removeEventListener("visibilitychange", finishIfHidden);
+      player.volume = 0;
+      player.pause();
+    };
+    // A window hidden during the fade may receive no further animation frames.
+    const finishIfHidden = () => {
+      if (!document.hidden) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pauseAtSilence();
+    };
     const fade = (start: number) => {
       cancelAnimationFrame(frame);
       const from = player.volume;
@@ -147,7 +162,7 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
         if (step < 1) frame = requestAnimationFrame(render);
         else {
           frame = 0;
-          if (!play) player.pause();
+          if (!play) pauseAtSilence();
         }
       };
       frame = requestAnimationFrame(render);
@@ -213,9 +228,11 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
       window.addEventListener(AUDIO_ENDPOINT_CHANGE, recover);
       document.addEventListener("visibilitychange", recover);
     } else if ((previewActive && !cinemaHold) || player.paused || document.hidden) {
-      player.volume = 0;
-      player.pause();
-    } else fade(performance.now());
+      pauseAtSilence();
+    } else {
+      document.addEventListener("visibilitychange", finishIfHidden);
+      fade(performance.now());
+    }
     return () => {
       active = false;
       window.clearInterval(keepAlive);
@@ -227,6 +244,7 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
       window.removeEventListener("focus", recover);
       window.removeEventListener(AUDIO_ENDPOINT_CHANGE, recover);
       document.removeEventListener("visibilitychange", recover);
+      document.removeEventListener("visibilitychange", finishIfHidden);
       window.removeEventListener("pointerdown", retry);
       window.removeEventListener("keydown", retry);
     };

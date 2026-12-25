@@ -13,7 +13,7 @@ import { core } from "../coreApi";
 import { setEternal, useEternal } from "../settings";
 import { useLossless } from "../lossless/state";
 import { setCoreGameSettings, setGamePrefs, useCoreGameSettings, useGamePref } from "../game/prefs";
-import { addOptiScaler, configureOpti, removeOptiScaler, useOptiState, writeProfile } from "../perf/menus";
+import { addOptiScaler, configureOpti, optiNotWritten, removeOptiScaler, stopOptiFrames, useOptiState, writeProfile } from "../perf/menus";
 import {
   COLOURS, COLOUR_NAMES, LEVEL_NAMES, LOSSLESS_DEFAULT, OPTI_DEFAULT, POSITIONS, POSITION_NAMES, STYLES, STYLE_NAMES,
   chooseOverlayLevel, lastOverlayLevel, saveLosslessChoice, saveOptiChoice, setOverlayLook, useLosslessChoice, useOptiChoice, useOverlayChoice, useOverlayLook,
@@ -24,7 +24,6 @@ import type { MixerApp } from "./audio";
 import { ICONS } from "./xpanel";
 import type { SheetRow } from "./options";
 import { overlayStep, overlayToggle, type OverlayChoice } from "../perf/overlayRules";
-import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 import { useBlackFramesTile } from "../emulation/picture"; // Core 3.1.0 (emulation item 21)
 
 export type QuickTile = {
@@ -128,13 +127,14 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
       if (!lsOn) void setEternal({ losslessGames: [...losslessGames, game.id] });
       const save = (): Promise<unknown> => saveLosslessChoice(game.id, choice).catch(saveFailed("Lossless Scaling", () => save()));
       void save();
+      stopOptiFrames(game); // never both
       void writeProfile(game, choice, true);
     },
   };
 
   // Upscaling: OptiScaler in the game's folder, and which upscaler it asks for. Off takes its files out again.
   const state = opti.state;
-  const upscalers: OptiChoice["upscaler"][] = state?.gpu.fsr4 ? ["fsr4", "fsr31", "xess", "dlss"] : ["fsr31", "xess", "dlss"];
+  const upscalers: OptiChoice["upscaler"][] = [...(state?.gpu.fsr4 ? ["fsr4" as const] : []), "fsr31", "xess", ...(state?.gpu.vendor === "nvidia" ? ["dlss" as const] : [])]; // DLSS on Nvidia cards only, as on the other pages
   const optiBlocked = !state || !!state.antiCheat || !state.supported;
   const upscaling: QuickTile = {
     id: "upscaling", label: "Upscaling", icon: ICONS.spark, disabled: optiBlocked,
@@ -159,7 +159,7 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
       const choice = { ...optiChoice, upscaler: next };
       const save = (): Promise<unknown> => saveOptiChoice(game.id, choice).catch(saveFailed("OptiScaler", () => save()));
       void save();
-      void configureOpti(game, choice).catch(quiet("perf", "OptiScaler's settings weren't written to the game"));
+      void configureOpti(game, choice).catch(optiNotWritten);
     },
   };
   const quality: QuickTile = {
@@ -170,7 +170,7 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
       const choice = { ...optiChoice, quality: cycle(QUALITIES, optiChoice.quality) };
       const save = (): Promise<unknown> => saveOptiChoice(game.id, choice).catch(saveFailed("OptiScaler", () => save()));
       void save();
-      void configureOpti(game, choice).catch(quiet("perf", "OptiScaler's settings weren't written to the game"));
+      void configureOpti(game, choice).catch(optiNotWritten);
     },
   };
 

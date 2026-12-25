@@ -209,6 +209,9 @@ export interface EternalSettings {
   bootSound?: boolean;
   /** Picture in picture's corner, kept apart for Home (Core in front) and over a game. Null: Core's choice. */
   pipCorners?: { home?: "top-left" | "top-right" | "bottom-left" | "bottom-right"; game?: "top-left" | "top-right" | "bottom-left" | "bottom-right" } | null;
+  /** Core 3.3.0 (W2): the place he chose for picture in picture with Home + the left stick outside games, as shares of the
+   *  free room across and down the screen (0 to 1). Null: its corner. A corner chosen with X clears it. */
+  pipSpot?: { x: number; y: number } | null;
   /** Core 2.4.0: the Music tab's source (music/source.ts), moved out of the window's own storage, which a sign-out could
    *  clear (2.3.0 tour). null: not chosen yet (YouTube Music when it's signed in, else files). */
   musicSource?: "local" | "youtubeMusic" | null;
@@ -245,6 +248,19 @@ export interface EternalSettings {
   /** Core 3.0.0 (emulation item 6): the games whose hardcore achievements switch is on (game ids). Every other game plays
    *  without hardcore, so loading a state and rewinding work (src-tauri/src/eternal/emu_launch.rs). */
   hardcoreGames?: string[];
+  /** Core 3.3.0 (board T25Cheats): the games with a cheat on that RetroAchievements' hardcore forbids (game ids). Their hardcore
+   *  stays off until every cheat is off again (emu_launch.rs `hardcore_wanted`). */
+  cheatGames?: string[];
+  /** Core 3.3.0: the games whose "Turn on cheats for this game?" he answered with Turn on, asked once for each. */
+  cheatsAsked?: string[];
+  /** Core 3.3.0: Settings › Emulation › Game patches by themselves (PCSX2, RPCS3, Xenia, and xbased's for each game). Off: only when he asks. */
+  emuPatches?: boolean;
+  /** Core 3.3.0 (board T25Systems): a game both MAME and FinalBurn Neo have shows once; this is his pick from X (the game's
+   *  name, arcadeTwins.ts twinKey → "arcade" or "fbneo"). Unset: the copy on this PC, else the one he played last. */
+  arcadeWith?: Record<string, string>;
+  /** Core 3.3.0 (3.2.0 tour E2, board Tour32Tabs): the consoles whose page shows only the games on this PC (X › Only on this
+   *  PC, saved for each console). Off, the default: every game, the ones on this PC first. */
+  consoleOnlyHere?: string[];
   /** Core 3.0.0 (emulation item 9): Settings › Emulation › Console startup screens: PS2's BIOS screen, and GameCube's when
    *  his own IPL.bin is in Dolphin's folder. Off: games start straight away. */
   consoleIntros?: boolean;
@@ -254,6 +270,11 @@ export interface EternalSettings {
   /** Core 3.0.0 (M3Jarvis): games whose held Select goes to the game (their Core Control page says so); Jarvis is Home + Select
    *  there. Read by Rust (control/mod.rs) for the game in front. */
   selectForGame?: string[];
+  /** Core 3.3.0 (T25MouseMode): the games whose Options say "Mouse mode when it opens" (game ids). Read by Rust (mouse_mode.rs). */
+  mouseOnOpen?: string[];
+  /** Core 3.3.0: "Pause the game under the Control Center" (Settings › Control Center). Off: the game plays on behind it. Read by
+   *  Rust (aster_guards.rs). */
+  pauseUnderPanel?: boolean;
   /** Core 3.1.0 (emulation item 1): Settings › Emulation › Saves follow you. Each game's own save goes between this PC and
    *  RomM before play and after quit (src-tauri/src/eternal/saves/). Off until he turns it on; turning it on makes the
    *  restore point of every emulator's saves first. Read by Rust. */
@@ -291,6 +312,26 @@ export interface EternalSettings {
   /** Core 3.2.0 (V1, Ways to watch X › Use this service first): the debrid service ("Real-Debrid" …) whose ways lead the list
    *  and give the Best match; empty: every service the same. A name only. */
   streamServiceFirst?: string;
+  /** Core 3.3.0 (board T25Install, "Core remembers the last drive you used"): the Steam library picked last on the install sheet. */
+  installSteamLibrary?: string;
+  /** Core 3.3.0 (board T25FriendsChat): Friends › Steam › Notifications › A friend starts a game. Off at first; the other
+   *  four switches are Aster's own (steamFriendNotify). */
+  steamFriendStarts?: boolean;
+  /** Core 3.3.0 (S1, Tour32TwoScreens): DS, 3DS and Wii U games on the TV and the monitor under it. Read by Rust (two_screen_games.rs). */
+  twoScreens?: boolean;
+  twoScreensDs?: boolean;
+  twoScreens3ds?: boolean;
+  twoScreensWiiU?: boolean;
+  /** Swap screens: the lower screen on the TV (DS and 3DS; Wii U always keeps the GamePad below). */
+  twoScreensSwap?: boolean;
+  /** A game's own choice (game id: on or off), from its Options; wins over the switches above. */
+  twoScreensGames?: Record<string, boolean>;
+  /** His pick for the lower screen (a screen id); empty: the screen under the TV, found by Core (two_screens.rs). */
+  lowerScreen?: string;
+  /** Core 3.3.0 (S3, Tour32Dock): the dock on the monitor; its pinned page ("": follows the TV) and its look. */
+  dock?: boolean;
+  dockPin?: "" | "home" | "game" | "stremio" | "music";
+  dockLook?: "core" | "plain" | "game" | "jarvis";
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -400,6 +441,7 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   homeContinue: true,
   bootSound: false,
   pipCorners: null,
+  pipSpot: null,
   musicSource: null,
   controllerMic: true,
   shortcutDefaults: 0,
@@ -413,9 +455,16 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   appSections: {},
   clipLast30: false,
   hardcoreGames: [],
+  cheatGames: [],
+  cheatsAsked: [],
+  emuPatches: false,
+  arcadeWith: {},
+  consoleOnlyHere: [],
   consoleIntros: true,
   wiiRealRemote: true,
   selectForGame: [],
+  mouseOnOpen: [],
+  pauseUnderPanel: false,
   saveSync: false,
   picture: {},
   guitar: {},
@@ -428,6 +477,18 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   steamQuietRestart: false,
   jarvisNotThis: [],
   streamServiceFirst: "",
+  installSteamLibrary: "",
+  steamFriendStarts: false,
+  twoScreens: true,
+  twoScreensDs: true,
+  twoScreens3ds: true,
+  twoScreensWiiU: true,
+  twoScreensSwap: false,
+  twoScreensGames: {},
+  lowerScreen: "",
+  dock: true,
+  dockPin: "",
+  dockLook: "core",
 };
 
 export function eternalSettings(): Required<EternalSettings> {

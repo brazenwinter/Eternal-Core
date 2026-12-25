@@ -83,6 +83,25 @@ check for `eternal` in the repo's branch protection (a repo setting, Vonn's call
 |---|---|
 | 1.0.0 (Mark 1) | 1.0.0 |
 | 1.1.0 | 1.0.0 |
+| 1.2.0 | 1.0.0 |
+| 1.3.0 | 1.0.0 |
+| 1.4.0 | 1.0.0 |
+| 2.0.0 (Mark II) | 1.0.0 |
+| 2.1.0 | 1.0.0 |
+| 2.2.0 | 1.0.0 |
+| 2.3.0 | 1.0.0 |
+| 2.4.0 | 1.0.0 |
+| 2.5.0 | 1.0.0 |
+| 3.0.0 (Mark III) | 1.0.0 |
+| 3.1.0 | 1.0.0 |
+| 3.2.0 | 1.0.0 |
+| 3.3.0 | 1.2.0 (Aster's `main` at b7cf8d4, 1.1 and 1.2 in one commit) |
+
+A patch version is based on the same Aster as its minor version.
+
+Aster's tags 1.1.0 and 1.2.0 both point at 76c9ee2, a README edit without the code, so 3.3.0 took the commit on `main`.
+Aster's next commit there, bc729b4, isn't merged: it only deletes `src-tauri/src/youtube_proof.js`, which
+`youtube_proof.rs` still includes (`include_str!`), so the build would stop. Take it once Aster's code no longer needs the file.
 
 ## Resolving conflicts locally
 
@@ -109,7 +128,9 @@ rerere keeps its recorded fixes in `.git/rr-cache` on that PC, so do merges from
 
 ## Where conflicts will happen (hotspots)
 
-Our edits to upstream files are kept to single lines. These are the only places they touch:
+Our edits to upstream files are kept to single lines. These are the only places they touch, listed by the Core version that
+added them. The Aster 1.2.0 merge (Core 3.3.0) moved some and made a few unnecessary: the entries here say so, and
+[3.3.0: Aster 1.2.0 merged](#330-aster-120-merged) at the end has what that merge added.
 
 - `src-tauri/src/lib.rs`: `mod eternal;` at the top and `.plugin(eternal::init())` in the builder.
   lib.rs changes in almost every upstream release; keep these two lines when resolving.
@@ -192,7 +213,8 @@ Added in 1.2.0 (the Control Center, "Core", item by item in its commit):
 - `src/components/ControlCenterWidgets.tsx`: Core's titles, `CoreWidgetPreview`/`CoreWidgetPage` at the top
   of both switches, repeats folded in the Notifications card.
 - `src/components/ControlCenterSession.tsx`: Steam software (`isSteamUtility`) left out of Recently played.
-- `src/components/ControlCenterMusic.tsx`: YouTube Music as a source, Spotify hidden (`SPOTIFY_HIDDEN`).
+- `src/components/ControlCenterMusic.tsx`: Spotify hidden (`SPOTIFY_HIDDEN`). YouTube Music as a source was Core's until Aster
+  1.2 brought it: since 3.3.0 Aster's own code for it is kept, with Core's differences around it (below, 3.3.0).
 - `src/components/QuickSettingsControls.tsx`: short audio device names (`shortDeviceName`, `DeviceOption`).
 - `src/views/Settings.tsx`: the widget switches list Core's widgets too.
 - `src/aster.ts`: `widgetSettingsVersion` 3 and `visibleWidgets` show Core's widgets the way Aster's
@@ -213,7 +235,9 @@ Added in 1.2.0 for devices (controllers, Steam, Lossless Scaling), each a line o
 - `src/input.ts`: `setCorePadPreferences` (button prompts, A/B swap on Nintendo pads) used in
   `updatePadOwnership` and at the top of `dispatch`.
 - `src/padProfiles.ts`: `setCoreNintendoLabels` in `padButtonLabel`. `src/padLight.ts`: `setCorePadLight` in `push`.
-- `src/store.ts`: `steamHandoff(error)` in three catch blocks (Steam's Downloads page; also in FOR-ASTER.md).
+- `src/store.ts`: `steamHandoff(error)` where a Steam install, update or resume fails (five places since 3.3.0; Steam's
+  Downloads page; also in FOR-ASTER.md). Aster 1.1 dropped `open_steam_downloads`; Core has its own command for that page,
+  `steam_downloads_open` on the eternal plugin.
 - `src/components/GameQuickMenu.tsx`: `useLosslessProperty` and `...coreLossless` in Properties.
 - `src/components/QuickMenu.tsx`: `"core-lossless"` in `ICONS`, `useLosslessQuickItem` and `...coreLossless` in the items
   (all three gone again in 2.5.0: the Lossless Scaling button left the bottom row).
@@ -238,7 +262,8 @@ Added in 1.3.0 for the shell (the round orb, the Moon, the beam), each one line 
 Added in 1.3.0 (Steam routes, Library, game page), each marked `Core:`:
 
 - `src/store.ts`: `steamHandoffNotice(text)` at the top of `toast` (Aster's raw Steam error is never shown),
-  `coreSteamInstall(game)` before `api.installGame` in `startInstall` (Steam downloads out of sight), `steamHandoff`
+  `coreSteamInstall(game, location)` before `api.installGame` in `startInstall` (Steam downloads out of sight; since 3.3.0
+  Rust's `install_game` takes the same way by itself, `aster_guards::core_takes_steam_installs`), `steamHandoff`
   in `startInstall`'s catch and in `installProgress`'s error branch, and no "Opening Steam to install" toast for Steam
   in `launchSelected` (Core says its own line).
 - `src-tauri/src/steam_update_client.rs`: `pub(crate)` on `connect`, `evaluate_value` and `owner_or_start`
@@ -343,7 +368,7 @@ Added in 1.4.0 (the game page, Steam downloads, box art, closing an emulator), e
   `{coreBox.banner}` before the gloss (src/eternal/game/boxArt.tsx).
 - `src/emulationCovers.ts`: `consoleAspect` returns the portrait shape while box art option 2 is on.
 - `src/store.ts`: `saveBeforeClose(id)` before `api.closeGame` in `closeRunning`; `coreSteamCancel(game)` for a
-  Steam download in `askCancel`.
+  Steam download in `askCancel` (since 3.3.0 for a direct one too).
 - `src-tauri/src/steam_install.rs`: `pub(crate) fn detach(id)` above `cancel` (Core stops following a download it
   took out of Steam's queue).
 - `src-tauri/src/launch_arguments.rs`: `configured` adds `crate::eternal::launch_skip::extra(...)` (a launcher that
@@ -493,7 +518,8 @@ Added in 2.0.0 for Core Control (src/eternal/control, src-tauri/src/eternal/cont
 - `src-tauri/src/dualsense_xbox.rs`: the first line of `confirm`, `keep` and `finish` forwards to
   `eternal::control::{confirm, keep, finish}`, so a Core Control session lives exactly as long as Aster's game session.
 - `src/components/QuickMenu.tsx`: `widgetPages` counts a double-width widget (`widgetSpan`, Core Control) as two cells.
-- `src/aster.ts`: `widgetSettingsVersion` 5 and its step that shows the Core Control widget once.
+- `src/aster.ts`: `widgetSettingsVersion` 5 and its step that shows the Core Control widget once (6 since 3.3.0: Aster's own
+  version 3 is its Steam Friends widget, so Core's steps 3 to 5 stay Core's and 6 adds `steamFriends` once).
 - `src-tauri/setup/Setup.cs`: `Drivers` (HidHide and ViGEmBus, pinned SHA-256) after a successful install and in
   `ApplyUpdate`; `Drivers.ForgetCore` in `Removal.Run` before the package is removed; the `StepDrivers` text.
 - `src-tauri/Cargo.toml`: `vigem-client` (Windows).
@@ -571,10 +597,10 @@ Added in 3.1.0 (games, build/3.1-games), each marked `Core 3.1.0`:
 - `src-tauri/src/lib.rs`: after `scan_installed` in rescan, one `epic_steps::log_library` line (launcher, Core and owned
   counts).
 - `src-tauri/src/uninstall.rs`: the `steam` arm calls `eternal::steam_uninstall::start` (Steam uninstalls in the
-  background after Core's own confirm); the old `steam://uninstall` route is `steam_dialog`, the fallback, and follows
-  Steam's dialog window.
+  background after Core's own confirm). The fallback is Aster 1.1's own uninstall through Steam since 3.3.0: `steam_fallback`
+  round Aster's `steam()` (Core's `steam_dialog` is gone).
 - `src-tauri/src/launcher.rs`: `matches_normalized` doesn't count an uninstaller or cleaner in the game's folder
-  (`steam_uninstall::is_cleaner`) as the game.
+  (`steam_uninstall::is_cleaner`) as the game (beside Aster 1.1's own `game_process::helper_image` since 3.3.0).
 - `src/store.ts`: Steam left out of the "Opening {store} to uninstall" toast (Core shows its own steps).
 - `src/views/Details.tsx`: `useSizeBefore` and a "Download size" hero stat for a Steam game not installed.
 Added in 3.1.0 (saves, pairing, emulator versions, build/3.1-saves), each marked `Core 3.1.0`:
@@ -623,9 +649,8 @@ Added in 3.2.0 (media tour fixes, build/3.2-tmedia), each marked `Core 3.2.0`:
   first, through `playChosen` from `useNextEpisode`); WaysHero's Play calls it; `AsterSearching` only in Aster's look
   (Core's opens Ways to watch in its final layout, `loading` on WaysHero, V3); X on a way opens Core's `WayOptions` in
   Core's look, Aster's `StreamFullDetails` otherwise (V1).
-- `src/views/MpvPlayback.tsx`: `runningFrom` and `revealRunning()`: once the clock has run 1.5 s (`clockHasRun`) the stream
-  shows instead of failing at 35 s (as Aster 1.2's revealRunning; drop ours for theirs when 1.2 merges, V2).
-- `src/views/CinemaPlayer.tsx`: in `NativePlayback`, the same 1.5 s clock check calls `showFrame` (V2).
+- `src/views/MpvPlayback.tsx`, `src/views/CinemaPlayer.tsx`: Core's 1.5 s clock check (V2, `clockHasRun`) is gone since 3.3.0:
+  Aster 1.2 does it itself (`revealRunning` in mpv after 1.5 s, `showIfRunning` in the browser player after 1 s).
 - `src/views/CinemaLoadingScreen.tsx`: passes `phase={phase}` to `CoreStarting` (the starting screen names its step, V3).
 
 Added in 3.2.0 (final check, build/3.2-join), each marked `Core 3.2.0`:
@@ -635,6 +660,26 @@ Added in 3.2.0 (final check, build/3.2-join), each marked `Core 3.2.0`:
   `point`). Ways to watch's countdown reads it; `idleFor` is unchanged.
 - `src/views/StreamingTab.tsx`: `armAsk`, counted up on each ask to watch and added to the countdown's key, so a stopped
   countdown never starts again on coming back, and a new ask always does.
+
+Added in 3.3.0 (the second screen, build/3.3-t-screens), each marked `Core 3.3.0`:
+
+- `src/aster.ts`: `CORE_WIDGETS_3_3` (the Screens card) joins the list a saved layout gains once, beside Steam friends.
+- `src/widgetAvailability.ts`: `useCoreScreensWidget()` for the `screens` widget (a TV set up, or a second screen on).
+- `src-tauri/src/emulators.rs`: in `game_for_launch`, `two_screen_ds_profile(...)` right after the profile is read (a DS game
+  wanted on two screens plays with melonDS for that launch) and `two_screen_games::prepare(...)` chained into `video_cleanup`
+  after the picture's cleanups, then `two_screen_saves::ended(...)` when the game moved (its save comes back even when the screens
+  couldn't be set up); the helper `two_screen_ds_profile` sits before `dolphin_uses_explicit_profile`.
+- `src-tauri/src/launch_curtain.rs`: `candidate_for_cover` skips a two-screen game's window on the monitor
+  (`two_screen_games::is_second_window`); the game's first placing asks `second_open::launch_output` before
+  `display_modes::destination` (a game opened on the second screen).
+- `src-tauri/src/guide.rs`: `home_double` beside `home_events`, and one block right after `home_reader.step(...)` that builds the
+  pressing pads (`HomePad`) on a new press and calls `eternal::control::screens::home_frame` (with the monitor off it returns at
+  once and every Home event passes as before). Nothing in the Control Center's own open path changed.
+- `src/components/NoticeOverlay.tsx`: a notice whose media says `homeGlow` draws Core's glow (`screens/homeGlow.css`) instead of
+  a banner (no clock, no room taken).
+- `src/eternal/streams/TitleOptions.tsx`, `src/eternal/game/options.tsx`, `src/eternal/controlCenter/slot.tsx`,
+  `src/eternal/CoreViews.tsx`, `src/eternal/media/overlays.tsx` (Core files, listed because other slices share them): one row or
+  one mount each, additive.
 
 ## Known limits
 
@@ -859,7 +904,7 @@ Added in 2.2.0 (Core's tests in every build check), each marked `Core`:
   for Core's product names; the key check splits into Aster's keys (all five catalogs, as upstream) and keys used only
   in `src/eternal/` (a todo test that counts them: Core's own screens are English-only until they're translated).
 - `src/inputFocus.test.mjs`: the input loop runs with Core's hooks (`coreHomePress`…`coreButton`) and real pad profiles.
-- `src/spotifyLibraryReading.test.mjs`: the Music widget's read-ahead rule as the code has it now (upstream's test fails).
+- `src/spotifyLibraryReading.test.mjs`: no longer changed by Core; Aster 1.2 has the right test (3.3.0 takes it as it is).
 - `package.json`: `npm test` (node's test runner over `src/**/*.test.mjs` and `.test.ts`); build-check.yml runs it and
   `cargo test`. A merge from upstream that adds a test file needs nothing more: the glob picks it up.
 Added in 2.2.0 (picture in picture, sleep and the interface soundtrack, build/2.2-media), each marked `Core 2.2.0`:
@@ -927,7 +972,8 @@ Added in 2.3.0 (the control rules, the shared map, shortcuts and Activities, bui
   `useCoreSettingsScroll` (the right stick scrolls the rows), from src/eternal/controls/settingsControls.ts.
 - `src/components/LaunchScene.tsx`: `HIDE_HOLD_MS` is 1000 (the map's hold with a ring); `src-tauri/src/launch_curtain/hold.rs`
   `HOLD` matches, with its test's press shortened to fit.
-- `src-tauri/src/guide_gesture.rs`: Home's hold is 600 ms (was 650).
+- `src-tauri/src/guide_gesture.rs`: Home's hold is 600 ms (was 650). Core reads Home itself since 3.0.0 (home_keys.rs); from this
+  file it uses `VolumeHold`, `PadControlChord`, `PadMouseOverride`, `KeyboardButton`, `ChordMute` and `home_down` (3.3.0).
 - `src-tauri/src/guide.rs`: one call to `crate::eternal::shortcuts::pad` after picture in picture's, while a game is in front.
 - `src/App.tsx`: comments only (CoreControls no longer opens Settings on hold View).
 Added in 2.3.0 (Steam downloads and DLC, build/2.3-dl), each marked `Core 2.3.0`:
@@ -1008,7 +1054,8 @@ Added in 2.4.0 (controllers, build/2.4-pads), each marked `Core 2.4.0`:
 - `src-tauri/resources/SDL3.dll` and `SDL3-LICENSE.txt`: libsdl-org's SDL 3.4.16 release build (was upstream's 3.2.26),
   pinned in `src-tauri/external-binaries.json` (`sdl3`) and checked against the release zip by build-check.yml. Upstream
   merges that touch the DLL must keep ours. `src-tauri/src/setup_pad.rs`: the DLL's SHA-256 it checks.
-- `src-tauri/src/guide.rs`: `SDL_JOYSTICK_HIDAPI_STEAM` and `SDL_JOYSTICK_GAMEINPUT` hints and an SDL version line; Steam's
+- `src-tauri/src/guide.rs`: `SDL_JOYSTICK_HIDAPI_STEAM` ("1"; Aster 1.2 sets "0", which turns the Steam Controller off: never
+  take it) and `SDL_JOYSTICK_GAMEINPUT` hints and an SDL version line; Steam's
   stand-in pad left closed beside a real Steam Controller; a `[core:pads]` line on every open and close (`LivePad.gone_line`);
   a GameInput pad's XInput slot; a Steam Controller's MISC1 sent as bit 26 and kept out of `capture::pad`.
 - `src-tauri/src/guide_pad_state.rs`: a real Steam Controller's model `core-steam-controller`, `steam_controller()`, and
@@ -1110,7 +1157,8 @@ Added in 2.5.0 (shell and Activities, build/2.5-shell), each marked `Core 2.5.0`
 - `src-tauri/src/volume_watch.rs`: the level is emitted for every pad nudge and Core's own keys in either mode, and for a
   change made elsewhere while Core is the shell with Explorer away or one of Core's windows is in front (`pill_source`,
   `core_in_front`); outside those the thread reads nothing and forgets the last level. One `[core:volume] N (source) → pill`
-  line per burst. A test for `pill_source`.
+  line per burst. A test for `pill_source`. Aster 1.1 presses Windows' own volume keys while Explorer is open (`windows_keys`,
+  so that Windows shows the level); left out in 3.3.0, Core's pill shows every nudge already.
 - `src/views/Settings.tsx`: the title no longer holds `<CoreSettingsSearch>` (removed from src/eternal/settingsPolish.tsx);
   one import shorter.
 - `src/components/NoticeToast.tsx` is no longer drawn by Core's drop (src/eternal/shell/NoticeDrop.tsx draws its own card);
@@ -1339,9 +1387,9 @@ Added in 3.2.0 (voice, build/3.2-voice), each marked `Core 3.2.0`:
 
 Added in 3.2.0 (his rule "Nothing should ever be saved to OneDrive", join), marked `Core 3.2.0`:
 
-- `src-tauri/src/emulator_bios.rs`: Mesen2's Documents folder is looked up through `eternal::core_folders::in_emulator_documents`
-  (Windows' known Documents folder or `%USERPROFILE%\Documents`, whichever holds Mesen2's folder) before Aster's own
-  `%USERPROFILE%\Documents\Mesen2`. One line.
+- `src-tauri/src/emulator_bios.rs`: Mesen's Documents folder is looked up through `eternal::core_folders::in_emulator_documents`
+  (Windows' known Documents folder or `%USERPROFILE%\Documents`, whichever holds Mesen's folder) before Aster's own
+  `%USERPROFILE%\Documents`. Since 3.3.0 for both names Aster 1.2 knows, MesenCE and Mesen2 (the `documents` closure).
 - `src/components/AsterBackupPanel.tsx`: one import from `eternal/system/folders` and one branch in `choose`: a backup
   destination in OneDrive is refused with a line, nothing written.
 - `src-tauri/src/aster_backup.rs` (3.2.0 review): `create_aster_backup` refuses a destination in OneDrive before anything is
@@ -1367,3 +1415,329 @@ Added in 3.2.0 (tour fixes, build/3.2-temu), each marked `Core 3.2.0`:
   `eternal/emu_move.rs`).
 - `src/views/Library.tsx` is NOT touched: the console page finds its scroll as its own parent (E1), so the ref swap between
   the justified and column layouts no longer matters to it.
+
+## 3.3.0: Aster 1.2.0 merged
+
+Aster 1.1 and 1.2 came as one commit, b7cf8d4, sorted in [aster-sorting/1.2.0.md](aster-sorting/1.2.0.md) and merged by hand.
+Lines this merge needed are marked `Core` or `Core 3.3.0`. Everything above still holds unless its entry says otherwise.
+
+### What Core leaves off: one named switch each
+
+An Aster feature Core doesn't use stays in the tree, behind a switch that says why. Add the next one here too.
+
+`src-tauri/src/eternal/aster_guards.rs`:
+
+| Switch | What it keeps off | Asked by |
+|---|---|---|
+| `pause_game_under_panel`, `pauses_under_panel` | Stopping the game while the Control Center is over it, until `eternal.pauseUnderPanel` is on; never a game Quick Resume holds. Flycast rests either way, as in 1.0. | `panel_hold.rs`, `setup_pad.rs` |
+| `may_stop_for_good` | On Windows 10, stopping a game in a way only Core could undo (Flycast excepted). | `panel_hold.rs` |
+| `WEB_BIOS_DOWNLOAD` | Looking for BIOS files, keys and ScummVM's data on public pages (`retrobios.rs`). The sweep of the local BIOS folder stays on. | `bios_folder.rs` |
+| `XBOX_MOVES_BY_ITSELF` | Moving an xemu setup to xbased at start; `xbased_setup::move_when_asked` does it at his press. | `xbased_setup.rs` |
+| `YOUTUBE_ACCOUNT_AUDIO` | Asking for a song's audio with his YouTube account and its cookies. | `youtube_account.rs` (`web`, `tv`) |
+| `core_takes_steam_installs` | Aster's own install through Steam's wizard or window; Core's silent route does what direct downloads don't. | `lib.rs` `install_game`, `steam_install.rs` |
+| `UBISOFT_NEEDS_SIGN_IN` | Refusing to install a Ubisoft game before its account is signed in; Ubisoft Connect installs it. | `lib.rs` `install_game` |
+| `ART_CLEANUP_TAKES_WEB_PICTURES` | Deleting web pictures the library doesn't name (Core's pages show them). | `art_cleanup.rs` |
+| `PATCHES_FOR_EVERY_PCSX2` | Replacing patches.zip in a PCSX2 Core didn't install. | `widescreen_patches.rs` |
+| `DEFAULTS_FOR_EVERY_EMULATOR` | Writing Aster's defaults at a launch into an emulator Core didn't install. | `emulators.rs` |
+| `steam_must_stay` | Closing Steam while a game runs or is suspended, for two minutes after one closed, or while Aster's library work has it. | `eternal/steam_tools.rs`, `steam_quiet.rs`, `steam_install.rs` |
+| `MOTION_WHATEVER_WINDOWS_SAYS` | Telling Core's own windows that Windows wants full motion; Windows' Animation effects setting counts. | `guide.rs` (the Control Center's window) |
+| `ASKS_PCGAMINGWIKI_ABOUT_EVERY_GAME` | Asking PCGamingWiki about every installed PC game in the background; a game Core Control doesn't take is asked about as it starts. | `lib.rs` (`dualsense_support::watch`) |
+| `SPOTIFY_RUNS` | Aster's own Spotify whole: the quiet sign-in at each start, pairing (mDNS), token renewals, its hidden pages, reading the saved sign-ins. | `spotify_connect.rs`, `spotify_web.rs`, `spotify_profile.rs`, `lib.rs` (`configure_spotify_audio`) |
+
+`src/eternal/asterGuards.ts`:
+
+| Switch | What it keeps off | Asked by |
+|---|---|---|
+| `WIDGET_SOURCE_BY_TRIGGERS` | L2 and R2 changing the Music widget's source and its library's; they are the volume. | `ControlCenterMusic.tsx`, `ControlCenterMusicLibrary.tsx` |
+| `ASTER_STARTUP` | What Aster opens by itself after a start: its controller shortcuts note, the Steam QR offer, the new Xbox sign-in offer, the permission for administrator installers. | `App.tsx` |
+| `MOTION_WHATEVER_WINDOWS_SAYS` | The page's half of the Rust switch of the same name. | `App.tsx`, `Home.tsx` |
+
+Settings that keep something off at first: `eternal.emuPatches` (new patch lists by themselves; `emu_launch::patches_by_themselves`),
+`eternal.steamFriendStarts`, and the direct downloads (`Data\core-direct.json`, not a setting, so a restore never turns them on).
+
+Not reached any more, without a switch: Aster's HowLongToBeat button and page (`Playtime.tsx`; Core's own times), its Steam
+Cancel question on the game page (`SteamInstallCancel.tsx`), its DLC picker, and its own `StoreInstallDialog` outside Aster mode.
+
+### Gone from Aster since 1.0.0: don't look for these
+
+- Commands: `open_steam_store` (Core's `openSteamStorePage` falls back to `buy_on_steam`, then the web page) and
+  `open_steam_downloads` (Core's `steam_downloads_open`). Aster's `steam_downloads_*` commands are its QR sign-in, not that page.
+- `setup_pad::sync_preference`: the controller in administrator windows is chosen in the setup now (`ui_access.rs`, Setup.cs
+  `ControllerAccess`), not a setting read by `guide.rs` and `replaced_media.rs`.
+- Files Core keeps though Aster removed them: `src-tauri/src/xemu_video.rs`, `src/assets/emulator-marks/xemu.png` and xemu's rows in
+  `emulator-native-settings.json`. Gone in Core too: `XemuFirstRun.tsx`, `PowerSettingsPanel.tsx`, `google_artist_images.rs`.
+
+### The merge itself
+
+- `src-tauri/setup/Setup.cs`: `ControllerAccess.Chosen` reads Core's own registry key and is off until its box on the Access page
+  is ticked (Aster: always on); `PadDrivers.WithSetup` is false. `Window.xaml`: the `AccessWanted` box on that page.
+- `src-tauri/src/ui_access.rs`, `setup_pad.rs`: the folder, uninstall entry and task name say Core, as `brand_setup.py` names them.
+- `src-tauri/src/guide.rs`: Aster 1.1's button combination for Home counts beside Home (`home_down`); the mouse and keyboard mode is
+  Home + R3 (Aster: Home + Start, or the combination + R1); Y, not View or the touchpad, opens its keyboard.
+- `src-tauri/src/emulators.rs`, `emulator_portable.rs`, `emulation_catalog.rs`, `emulator_native_settings.rs`, `launch_curtain.rs`,
+  `src/emulator.ts`: xemu stays playable beside xbased. `emulation_catalog.rs` also leaves "pc" out of MS-DOS's names.
+- `src-tauri/src/youtube_music_innertube.js`, `youtube_music_player.js`: signed in, a question goes through the page's own client
+  (`networkManager.fetch`); nothing reads a cookie (`src/eternal/music/noCookies.test.mjs`). `youtube_music_catalog.js` and
+  `youtube_music_innertube.js`: his uploads count as songs.
+- `src-tauri/src/youtube_audio.rs`: `quick` (Aster's two fast ways without an account, the backup player's first try) and `forget_kept`.
+  `youtube_music.rs`: Aster's warm-up while a list is looked at runs only while the backup player is in use.
+- `src/components/ControlCenterMusic.tsx`: over Aster 1.2's YouTube Music source: podcasts, the player's events in place of the
+  poll (`followYtmPlayer`), a source always there with its sign-in line, whatever plays first, and the library in the Music tab.
+- `src/components/Toasts.tsx`: `withCoreNotices(...)`: Aster 1.2 starts a notice's time only once it has measured its row, which a
+  notice under Core's clock never is.
+- `src/components/QuickSettingsControls.tsx`: Aster's new Power plan tile left out for Core's.
+- `src/views/Details.tsx`: Steam's Pause and Resume beside Core's Cancel; "Manage in Steam" is hidden for a direct download.
+- `src/components/GameQuickMenu.tsx`: Patches and cheats opens Forge's page in Core's look.
+- `src/App.tsx`: `coreBooting` also counts Aster 1.2's Steam licence sheet (it scrolls with R3).
+- `src-tauri/src/external_stores.rs`: the Ubisoft sign-in is asked with `has_session`, since `signed_in` also asks his switch in Core.
+- `src-tauri/src/art_cleanup.rs`, `login_window.rs` (sign-in windows open on Core's screen), `steam_dlc.rs`, `ubisoft_direct/signin.rs`
+  (its own web profile, `web_profiles::UBISOFT`), `accounts.rs` (both Xbox sign-ins in Core's Xbox profile): one line each.
+- `src/locales/core.ts`: Core's words for strings in Aster's files (no Spotify in the Now playing setting, hold Y).
+- Older hotspots this list had missed: `src-tauri/src/shell_ready.rs` `same_install` (2.5.1: a launcher renamed aside by an update is
+  still this Core) and `replaced_media.rs` (2.0.0: replaced media waits 7 days in `media-bin`).
+- Tests only: `azahar_video.rs`, `failure.rs`, `xbased_game_improvements.rs`.
+
+### Direct downloads, the install sheet, two different saves (build/3.3-direct)
+
+- `src-tauri/src/aurelia_steam.rs`: `linked`, `linked_now` ask `direct_downloads::steam_usual()`; new `linked_app`, `linked_app_now`
+  (one game), `signed_in_here`, `sealed_file` (a sign-in Aurelia couldn't seal is revoked and deleted); `linked_for` asks
+  `steam_any()`; `install` tells `direct_jobs` (begun, folder, reached, ended); `steam_lists` is `pub(crate)`.
+- `src-tauri/src/aurelia_library.rs`: `let_steam_read_new_installs` waits up to 24 h and says why (`direct_jobs::restart_waits`);
+  `steam_must_stay`.
+- `src-tauri/src/steam_install.rs`: `own_session` is `linked_app(appid)`; a pause leaves the row; the hand-over goes to
+  `eternal::steam_install::begin_in` with the library he picked.
+- `src-tauri/src/steam_dlc.rs`: the account's DLC list only when direct is the usual way.
+- `src-tauri/src/steam_licenses.rs`: `text_before`, `agreed_before` above `client`.
+- `src-tauri/src/lib.rs`: `install_game` (Steam, `client` or not direct: Core's route), `cancel_install`, `resume_steam_transfer`
+  (now with `app`) ask `direct_jobs` first; the Ubisoft gate is per game.
+- `src-tauri/src/store.rs`: `ubisoft_session` has `skip_serializing`; `AppState::load` calls `ubisoft_session::load`.
+- `src-tauri/src/ubisoft_direct/mod.rs`, `store_ubisoft.rs`, `store_game_operations.rs`: `ubisoft_for(id)`; `save`, `sign_out`, `lose`
+  use `eternal::ubisoft_session`; the end of an install tells the trial; `chosen_roots` is `pub(crate)`.
+- `src-tauri/src/cloud_saves.rs` (2), `cloud_saves_epic.rs` (3), `save_conflict.rs` (2): each kept copy calls `store_saves::note`.
+  `save_conflict.rs` also has `steam_now`, `steam_place`, `keep_before`; `save_conflict_steam.rs` `root_number` is `pub(crate)`.
+- `src/store.ts`: `launchSelected` (Core's sheet for every Steam game), `storeAsksWhere`, `askStoreAccount`, `installWithAccount`
+  (the Ubisoft warning), `startInstall` and `installProgress` (the backup), `askCancel` (every Steam game through `coreSteamCancel`).
+- `src/views/Details.tsx`: `StoreInstallDialog` only in Aster mode. `src/components/AccountFlow.tsx`: "downloads" opens Core's QR page.
+  `src/components/ExternalStoreLink.tsx`: the Ubisoft warning. `src/components/SaveConflict.tsx`, `SteamDialogFrame.tsx`: `SaveChooser`.
+
+If a merge moves Aster's gate functions, these must still hold: with both switches off nothing downloads directly; while a
+store is trying, only the picked game does; no sign-in is written outside Windows' Credential Manager in the clear.
+
+### The download queue, game settings, DLC (build/3.3-games)
+
+- `src-tauri/src/store_game_operations.rs`: `StoreTicket` holds only the game's id and waits in Core's one line
+  (`eternal/download_queue.rs`); Aster's `QUEUES` and `CHANGED` per store are gone. `start()` resumes a paused one and loops
+  while a stop was only a pause; `stop_for_now(id)`; `cancel()` clears a pause first. `run_prerequisites` takes `app`, waits
+  while any game runs or is suspended, and reports to the page (`download_queue::extras`).
+- `src-tauri/src/steam_install.rs`: the direct route waits in the line and can pause; a cancel removes its partial files
+  (`aurelia_library::drop_partial`); `cancel_direct(id)`.
+- `src-tauri/src/aurelia_library.rs`: its jobs join the line and keep its order (`line_moved`, `whose_turn`, `cancel_job`,
+  `Pass::Stopped`); `staged()` for the page; `drop_partial`; `game_running` counts Quick Resume.
+- `src-tauri/src/lib.rs`: `eternal::resume::in_use` in place of the running list in the Steam, Xbox and store updates, the
+  Ubisoft check, move and uninstall; no move while the game is in the line; Steam updates go through
+  `download_queue::steam_update` and `steam_updates`.
+- `src-tauri/src/game_language.rs`, `epic_dlc.rs`, `xbox_dlc.rs`, `store_managed_updates.rs`, `external_installs.rs`: the
+  same `in_use` line.
+- `src-tauri/src/steam_update_client.rs`: `read_install_licence` (Aster's licence reader for Core's hidden install wizard).
+- `src/views/Details.tsx`: the DLC button opens Core's page (`openCoreGamePage("dlc", game, "page")`). Aster's DLC picker below
+  it is never opened; `dlcRules.test.mjs` fails if a merge brings it back.
+
+If a merge brings a per-store queue back, two stores download at once again: every new route needs `join`, `wait` and `leave`.
+
+### Friends (build/3.3-friends)
+
+- `src/App.tsx`: the `DiscordTab` lazy import loads `eternal/friends/FriendsTab`, which gets `selected` as well as `active`.
+- `src/aster.ts`: `discord:` in the tab availability also asks `coreFriendsTab` (Steam or Xbox signed in).
+- `src/widgetAvailability.ts`: the `discord` card also shows for Steam or Xbox (`useCoreFriendsWidget`).
+- `src/components/ControlCenterWidgets.tsx`: both `case "discord"` are wrapped (`FriendsPreview`, `FriendsExtended`); both
+  `case "steamFriends"` stay for Aster mode.
+- `src/components/SteamFriendsWidget.tsx`: `History`, `useCall`, `changeCall`, `FriendScene`, `useChat` are exported, `steamCall()`
+  added. If Aster changes the chat's commands or these signatures, `eternal/friends/SteamPane.tsx` and `parts.tsx` follow.
+- `src/steamFriendNotices.ts`: settings read through `coreSteamNotify` ("comes online" starts off in Core), and the read goes
+  through `readSteamEvents` (Steam takes one question at a time; the page shares the answer).
+- `src/components/NotificationSettings.tsx`: the same default. `src/components/HomeMediaIcon.tsx`: the icon `core-friends`.
+- `src/views/DiscordTab.tsx`: the tab "Direct messages" reads "Messages" in Core. FriendsTab also relies on its
+  `main[data-section]`, `[data-dc-modal]`, `.dc-picture-viewer`, `.dc-author-overlay`, and on SectionRibbon's nearest provider.
+- `src-tauri/src/accounts.rs`: `xbox_live_auth` (the Xbox Live header and the account's id) for `eternal/xbox_friends.rs`.
+
+### The screen, mouse mode, settings, drivers (build/3.3-system)
+
+- `src-tauri/src/display_modes.rs`: `destination()` asks `screen_choice::tried()` first; `output_screen` keeps a screen Windows
+  renumbered; `core_screens()`; `same_screen` is `pub(crate)`.
+- `src-tauri/src/notice_overlay.rs` `foreground_target`, `guide.rs` (`fit_panel`, `panel_layout`), `login_window.rs` `track`: placed by
+  `eternal/screen_choice.rs`.
+- `src-tauri/src/guide.rs`: hold Y (keyboard in his apps), mouse mode off after 1 s back in Core and on for chosen games,
+  `mouse_mode::tick`, `let_game_go`. `guide_gesture.rs` `PadMouseOverride::leave`. `launcher.rs` `front_id`.
+- `src-tauri/src/app_controller.rs` `y_tap`: Y is Esc on release in apps and pages. `external_keyboard.rs` `manual_scope`,
+  `held_scope`. `app_hints.rs` `keyboard_held`; `src/components/AppHints.tsx` shows it.
+- `src-tauri/src/native_cursor.rs` `upload_layer`: the ring is drawn with it; in mouse mode the pointer never hides.
+- `src-tauri/src/panel_hold.rs`, `setup_pad.rs` `hold_game`: the pause guards above. `lib.rs` `RunEvent::Exit`: `guide::let_game_go`.
+- `src-tauri/src/controller_drivers.rs`: `run_elevated` split from `elevate`; `root_devices`, `inf_digests`, `digest` for
+  `eternal/driver_removal.rs`. `main.rs`, `lib.rs`: `--core-remove-driver`.
+- `src-tauri/setup/Setup.cs` `Drivers`: `Service`, `TakenOut`, `Wanted` (an update never brings back a removed driver).
+- `src/store.ts` `aster-pad-control-toggle`: `coreMousePill` first. `src/notifications.ts` `padControl.core`;
+  `src/components/NoticeToast.tsx` draws `MousePill`.
+- `src/views/Settings.tsx`: `useCoreScreens`, `<CoreScreens>`, `searchedPages` for the search, results shown as found,
+  `coreCategoryRoute(category, rowId)`, no Home combination with R3 in it, version as `t("Aster")`.
+- `src/components/Glyph.tsx` `PadControlShortcutGlyph`: R3. The texts of `home-combo` and `home-shortcut` say R3 in every language
+  (`src/locales/desktop-controls.ts`, `src/locales/translations/*.json`, `src/components/SettingsContext.tsx`).
+- `src/components/AsterUpdates.tsx`, `src/components/NotificationSettings.tsx`: the name through `t()`.
+
+Check at each merge: a new window placed with `primary_monitor`, `current_monitor` or `MonitorFrom*` (use
+`screen_choice::monitor_for`); a new caller of `set_display_hdr` (it goes back after 10 s unless `finish_display_mode` is called);
+a new Settings category or row in `devices` or `gaming` (Core hides those pages); the pinned INF hashes, when Aster changes a
+driver's version (the old package can then not be removed by Core); new button text with "R1" or "Home + Start".
+
+### Emulation (build/3.3-emu)
+
+- `src-tauri/src/launch_curtain.rs` `emulator_exit_surface`: xemu.exe closes like xbased.exe.
+- Refused when the path is in OneDrive (`core_folders::is_onedrive`): `emulator_bios.rs` `store_firmware_config`,
+  `write_emulator_config`, `copy_new`; `bios_folder.rs` `place`; `emulator_game_settings.rs` `safe_target`;
+  `emulator_native_settings.rs` (a chosen folder); `emulation_textures.rs` `pcsx2_root`, `subject_for`, `profile_texture_roots`;
+  `cloud_saves_epic_folders.rs` `safe_target` (every Epic and GOG save write passes it).
+- `src-tauri/src/emulators.rs`: Aster's defaults at a launch only for Core's own copy; RPCS3's patches switched on and its list
+  refreshed only with `eternal.emuPatches`; `mod core_xbox`, `mod xemu_video`.
+- `src-tauri/src/widescreen_patches.rs` `refresh_in_background_after`, `emulator_portable.rs` (two `xenia_patches::provision` calls):
+  only with `eternal.emuPatches`.
+- `src-tauri/src/xenia_patches.rs`: `unpack` and `prepare` take `switch_on`; `provide_when_opened` gets the list with every patch off.
+  Called from `game_enhancements.rs` `emulation_game_enhancements`.
+- `src-tauri/src/cemu_graphics.rs`: `mod core_choices`; `emulation_textures.rs` re-exports it as `core_cemu`.
+- `src/components/GameQuickMenu.tsx`: with Core's marks the menu asks the web for nothing.
+- `src/components/EmulationConsoleMark.tsx`: Core's drawn badge for sega-cd, fbneo, dos, scummvm.
+
+Check at each merge: any new caller of `write_emulator_config`'s siblings (a direct `fs::write` into an emulator), any new list
+Aster downloads by itself, a badge file for the four systems (then Core's drawing still wins in `variant="badge"`).
+
+### Added by the whole-build review (24 Dec 2026)
+
+- `src-tauri/src/aurelia_steam.rs`: `signed_in_here`, `sign_in_unread`, `sealed_file` (a sign-in Aurelia couldn't seal is revoked and deleted);
+  `linked_for` asks `steam_any()`; `install` has no `space` any more, tells `direct_jobs` (begun, folder, reached, ended) and
+  asks `direct_rules::after_trouble` what becomes of a run that stopped (`Ran`, `Outcome::Kept`); `steam_lists` is `pub(crate)`;
+  `keep_web_session`, `renew_after_sign_out` for Core's own Steam pages (steam_web_read.rs, store_window.rs).
+- `src-tauri/src/aurelia_library.rs`: `let_steam_read_new_installs` waits up to 24 h and says why (`direct_jobs::restart_waits`);
+  `start_permit`/`start_permit_here` (Gate `starting`) for every start of a closed Steam that isn't a game's; `uninstall` leaves
+  a folder two games share to Steam; a found update whose game runs ends its row.
+- `src-tauri/src/steam_update_client.rs`: `owner_or_start` takes `start_permit`.
+- `src-tauri/src/store_disk_space.rs`: `occupied` is `pub(crate)`, `Reservation::within`.
+- `src-tauri/src/store_game_operations.rs`: `paused_by_line`: any end of a run the line stopped keeps the files.
+- `src-tauri/vendor/aurelia-steam/src/steam_client/client.rs`, `ubisoft_direct/signin.rs`: the device's name is "Core".
+- `xbased_game_improvements.rs` `apply_for_screen`, `apply_all_in_background`: xbased's patches only with `eternal.emuPatches` (`aster_guards::xbox_patches_by_themselves`).
+- `emulator_portable.rs` `PLAYER_FOLDERS`: folders at the top of an emulator that are the player's when a version is swapped. A new package needs its save folder there (or in `player_data`).
+- `rpcs3_trophies.rs` `save_disk`, `vita3k_trophies.rs` `save_storage`, `xenia_achievements.rs` `storage_settings` (now `pub(crate)`): read by `emu_save_folders.rs`.
+- `cloud_saves.rs` `tell_onedrive`, `cloud_saves_epic.rs` `Failure::OneDrive`, `cloud_saves_epic_folders.rs` `held_by_onedrive`, one line in `store.ts`: one kept notice for a game whose saves OneDrive holds.
+- `art_cleanup.rs` `clean` takes `web` as an Option: None leaves the web pictures out.
+- `motion.rs` is not asked in Core (`MOTION_WHATEVER_WINDOWS_SAYS`, asterGuards.ts and aster_guards.rs): `App.tsx`, `guide.rs`, `views/Home.tsx` (`MotionConfig`, `duration: 0`).
+- `lib.rs` `launch_game`: `NOT_SIGNED_IN` goes on. `dualsense_support::watch` behind `ASKS_PCGAMINGWIKI_ABOUT_EVERY_GAME`.
+- `launcher.rs`: Aster's automatic Xbox pad asks `control::automatic_pad_allowed`. `launch_arguments.rs`: the same for the row's default; no live pad beside a Core Control session.
+- `guide.rs`: `app_window` (hold Select over an app or a page), `app_controller.reset()` before the call notice's `continue`, `mouse_opened.first`.
+- `display_modes.rs` `game_hdr`: only in Aster mode. `components/GameQuickMenu.tsx`: no HDR row in Core, no Xbox pad row where Core Control has the game (`control/gameMode.ts`).
+- `Setup.cs`: `PadTask` only with the Access page's switch; `UpdateFiles.InUse`; the terms and the Access note say so.
+- `gog_move.rs`: the task's name comes from `setup_pad.rs`; without the task Windows asks (`run_asking`). `ubisoft_installs.rs`: `task_ready()`, never a question.
+- `uninstall.rs` `steam(.., window)`: Steam's window only from his press (`steam_uninstall_window`).
+- `window_log.rs` `STEAMS_OWN`; `diagnostics.rs` `personal_settings`, `diagnostics/stream.rs` `network_addresses`.
+- `store.ts`, `components/SaveConflict.tsx`: saves notices carry the brand "saves"; `components/AsterIcon.tsx` has its icon.
+- `views/Setup.tsx`: no "padShortcuts" step (`ASTER_SHORTCUTS_IN_SETUP`). `components/GamePadTypeField.tsx`: Settings > Controllers.
+- Motion (3.3.0, build/3.3-t-motion): `App.tsx` lazy tabs `memo(...)` inside their `lazy()`, `CoreViewsLayer`, `RetainedTab`'s
+  `shown`, `useSettledView`/`on(id)` for every tab's `active`; `views/CinemaExtras.tsx` `CinemaBackdropTrailer` holds still
+  under the Control Center (`covered`, `holding`, `held`); `vite.config.ts` adds `coreMotionSites()`. A new lazy tab from
+  Aster: wrap it in memo, and give it `on(id)`, not `viewActive && selected`.
+- Check at each merge: a new selector `?? []` in a zustand hook; a new caller of `gog_move::run_task`; a new log line with a window's title.
+- 3.3.0 (media slice): `views/MpvPlayback.tsx` `logMpvState` says "not active yet; looking again" where it warned, and its
+  "playing" effect runs `settleSmoothMotion` (eternal/streams/mpvSmooth.ts) after the first read.
+
+### Added by the shell slice (3.3.0, build/3.3-t-shell)
+
+- `src/aster.css` (top bar hidden while the player is expanded; the hint bar rule) and `src/views/cinema-player.css` (the
+  player-status rule): each selector starts with `html:not(.core-pip-holds-stream)`, so a film held by picture in picture
+  hides nothing. Keep the prefix if Aster changes these rules.
+- `src/App.tsx`: `cinemaPlayerOpen` is `useFilmOnScreen()` (streams/pipHome.ts), not `useCinemaPlayerOpen()`.
+- `src/components/NoticeOverlay.tsx`: `withoutCoreVolume(...)` on the rows and `<CoreOverlayVolume>` (shell/VolumeMeter.tsx)
+  when the pending notice says `coreLook`.
+- `src-tauri/src/notice_overlay.rs`: `Pending.coreLook` from `core_look` (not Aster mode, notices from the clock).
+- `src-tauri/src/music_exclusive.rs`: the YouTube Music arm also calls `eternal::ytm_player::page_gain`.
+- `src-tauri/src/guide.rs`: `pip_sticks` (`eternal::pip::StickMove`), one line before Select's reader: Home + a stick outside
+  a game moves and sizes picture in picture.
+
+### Added by the 3.3.0 pages slice (25 Dec 2026)
+
+- `src/views/Library.tsx`: `useConsoleHeadFocused()` and `evenTab` passed to `useLibraryRows`/`useJustifiedRows`; the bloom and
+  `CoreConsolePage` also for the All, Favorites and Installed tabs (`FRAMED_TABS`, `collection` prop).
+- `src/views/libraryRows.ts` (new hotspot): `evenRows`, and the `even`/`follow` arguments of `useJustifiedRows` and `follow` of
+  `useLibraryRows` (defaults keep Aster's behaviour).
+- `src-tauri/src/metadata_sources.rs` (new hotspot): `EPIC_SEARCH_ADDRESSES`, `epic_search_answer`, `epic_search_at` (Epic's catalog
+  asked at graphql.epicgames.com first; both refusing pauses the source quietly).
+- `src-tauri/src/rom_signatures.rs` (new hotspot): `ps2_disc_serial` (compressed PS2 images through `Disc::open_image`).
+- `src-tauri/src/emulation_textures.rs`: `Subject::Unsupported(Unsupported)` and `Subject::Unidentified(Unread)` with `Why`; `TextureInfo`
+  carries `reason`, `emulator`, `profile`, `cores_copy`, `file_type`; PCSX2 reads the disc serial first.
+- `src-tauri/src/emulators.rs`: `Profile.core_moved_from`, `game_profile` falls back to `moved_profile`.
+- `src-tauri/src/guide.rs`: the pad inventory marks Core Control's own pads virtual (`shown_own_pads`); `guide_pad_state.rs` `as_core_pad`.
+
+### Added by the first slice (3.3.0, build/3.3-t-first)
+
+- `src-tauri/src/crash_watch.rs`: beat hooks (`main_watch::beat_queued/beat_ran/tick`), two `where_stuck` calls, `running_command()`.
+- `src-tauri/src/lib.rs`: `eternal::main_watch::run_event(&event)` first in `.run`.
+- `src-tauri/src/system.rs`: `crate::eternal::lgtv::pc_resumed(app)` on resume.
+- `src-tauri/src/guide.rs`: `peek_detached_waiting` / `commit_detached_visible` in `present_detached`; `main_watch::step` in
+  present, present_detached, show_for, reclaim_main_panel, take_return, on_main; `note_game_held` in freeze_under_panel /
+  thaw_under_panel; the Home frame's dial filter (`home_guard::dial_reading`, `dial_from`) and `hushed` motion while Home is held.
+- `src/views/StreamingTab.tsx`: `failed` on hero ways, playTitle's first-way fallback and `noWayWords`, `nextUp.progress` in onProgress.
+- `src/views/MpvPlayback.tsx`: `duration=` on the startup line.
+
+### Added at the 3.3.0 join (build/3.3-tour)
+
+- `src-tauri/src/emulators.rs`: `two_screen_ds_profile`'s own melonDS `Profile` names `core_moved_from: None` (the pages
+  slice's field met the screens slice's literal).
+
+### Ubisoft and EA switched off whole (build/3.3-stores)
+
+What it does: LAYOUT.md, "Ubisoft and EA switched off whole". `src/eternal/storeSwitch.test.mjs` names every line below.
+
+- `src-tauri/src/store.rs`: `Sources::settled` (its own `#[serde(default)]`, so a missing one reads false) and `Sources::default` with
+  `ubisoft` and `ea` false; `AppState::load` calls `store_switch::at_start` before `ubisoft_session::load` and drops the hidden rows of
+  `cache.library`; `save_user` and `save_user_checked` call `store_switch::note`.
+- `src-tauri/src/lib.rs`: `snapshot_inner` leaves out a hidden store, `installs` its downloads, `save_settings` calls `after_save`.
+- `src-tauri/src/library/watch.rs`: `wanted` skips a hidden store; `wake` (one more handle in `wait`) rebuilds the watches after a switch.
+- `src-tauri/src/connected_catalogs.rs` `sync_with_method` and `external_stores.rs` `link_ubisoft_account`: no link and no read.
+- `src-tauri/src/external_installs.rs`: `stop_hidden`. `store_game_operations.rs` `interrupted`, `store_managed_updates.rs` `sweep_retired`: one line each.
+- `src-tauri/src/aster_backup.rs`: `store_switch::restored` on the sources of a backup, `after_save` after it.
+- `src-tauri/src/launch_clients.rs`: one test only. No launch file may ask the switch.
+- `src/views/Settings.tsx`: the two stores out of Aster's `SOURCES` rows, `storeSwitchRows` after them, `EXTERNAL_STORES` filtered in
+  Accounts, and EA's 4-second question only when it is on. `src/views/Setup.tsx`: `setupStores` in place of `STORES`, the same.
+- `src/store.ts`: `install-progress` of a hidden store is dropped; `rescanFresh` is exported. `src/views/Home.tsx`: the empty Home's line.
+  `src/types.ts`: `sources.settled`. `src/mock.ts`: both off, their games left out.
+
+Check at each merge: a new store screen, poll or background read that lists stores by name (grep `ubisoft` and `"ea"`) asks
+`storeHidden` or `store_switch`; new code that starts, covers or closes a launcher doesn't.
+
+### Spotify never starts (build/3.3-small)
+
+`src/eternal/spotifyOff.test.mjs` names every gate below. Nothing is deleted: an Aster sign-in (`spotify-connect.bin`,
+`spotify-profile.bin`) stays in the data folder, unread.
+
+- `src-tauri/src/spotify_connect.rs`: `start` returns before it reads the sign-in (restore, prepare, pair and authorize all go through
+  it); `new` doesn't recall the web player.
+- `src-tauri/src/spotify_web.rs`: `account_window`, `hidden_web`, `spotify_web_disconnect` and `spotify_web_catalog` refuse;
+  `spotify_web_status` says not linked.
+- `src-tauri/src/spotify_profile.rs`: `new` doesn't read the grant; `exchange` and `spotify_profile_link` refuse; `spotify_profile_unlink`
+  doesn't write an empty grant over his.
+- `src-tauri/src/lib.rs`: `configure_spotify_audio` returns at once (its equalizer and surround reach only Aster's Spotify player).
+- `src/spotifyConnect.ts`: its `isTauri` is false while `SPOTIFY_HIDDEN`, so the page's status questions (at start, each time the
+  window gets focus, every few seconds in Setup and Settings) never leave the page.
+
+When the Spotify code goes: `spotify_pcm.rs` (YouTube Music's levels), `spotify_network.rs` (the TV's firewall check), `MediaTab.tsx`,
+`SpotifyArtwork.tsx`, `spotifyCatalog.ts`'s page types and card art, and `playbackReply` in `spotifyConnect.ts` are used by others and stay.
+
+### Direct downloads' idle threads (build/3.3-small)
+
+- `src-tauri/src/aurelia_library.rs`: `start` returns unless `direct_downloads::library_worker_starts()` (Steam's switch on, once per run).
+  lib.rs still calls it at each start; `direct_downloads_set` calls it when he turns the switch on. The worker's own `note_games` is not
+  needed by anyone else: `resume.rs` `watch` takes the same note every 3 s from Core's start, and every check of Steam takes one itself.
+- Core's own: the trial's watch runs only while a store is being tried. It is started by `direct_jobs.rs` once the settings are there,
+  never from the plugin's setup: that runs before lib.rs calls `paths::init`, and one early `paths::get()` would fix a throwaway folder.
+
+### Core's name in Setup (build/3.3-small)
+
+- `src/components/asterScenes/LettersScene.tsx`: `Letters` draws `eternal/setup/CoreName` with Core's marks; Aster's own is `LettersAster`.
+- `src/views/Setup.tsx`: the first screen's heading for screen readers says Core.
+- If Aster changes the name's slot (`.setup-guide-slot.is-wordmark` in `setup-guide.css`) or the scenes' box (104 × 107.6), look at
+  `eternal/setup/core-name.css` and `coreNameRules.ts`.

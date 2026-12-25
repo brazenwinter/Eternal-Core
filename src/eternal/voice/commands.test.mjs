@@ -158,3 +158,18 @@ test("two titles that both fit are a choice", () => {
   assert.equal(choice?.kind, "chooseGame");
   assert.deepEqual(choice.options.map((entry) => entry.id), ["p3p", "p3r"]);
 });
+
+// 3.3.0 (R3, Tour32Screens): the TV and the monitor by voice.
+test("the TV and the monitor without a remote", () => {
+  const lib = { games: [{ id: "g1", name: "Hades" }] };
+  assert.deepEqual(matchCommand("Turn the TV on", lib), { kind: "screens", target: "tv", action: "on" });
+  assert.deepEqual(matchCommand("jarvis tv off please", lib), { kind: "screens", target: "tv", action: "off" });
+  assert.deepEqual(matchCommand("mute the TV", lib), { kind: "screens", target: "tv", action: "mute" });
+  assert.deepEqual(matchCommand("TV volume twenty", lib), { kind: "screens", target: "tv", action: "volume", level: 20 });
+  assert.deepEqual(matchCommand("set the tv volume to 35", lib), { kind: "screens", target: "tv", action: "volume", level: 35 });
+  assert.deepEqual(matchCommand("monitor off", lib), { kind: "screens", target: "monitor", action: "off" });
+  assert.deepEqual(matchCommand("turn the TV screen off", lib), { kind: "screens", target: "tv", action: "screenOff" });
+  // The PC's own volume stays the PC's.
+  assert.deepEqual(matchCommand("volume twenty", lib), { kind: "volume", level: 20, step: 0 });
+  assert.equal(matchCommand("screen off", lib), null);
+});

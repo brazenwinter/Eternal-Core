@@ -10,9 +10,10 @@ export type NoticeGroup = { notice: Notice; count: number; ids: string[] };
 /**
  * Notices that `notify()` keeps in the history whatever the category's choice (hook in src/notifications.ts).
  * By `media.brand`: "amd" for a big Radeon driver update, "steamClient" for a Steam client update; 1.4.0 adds
- * "setupChecklist" for Health and "restore" for backups and a rolled-back update (src/eternal/system).
+ * "setupChecklist" for Health and "restore" for backups and a rolled-back update (src/eternal/system); 3.3.0 adds "saves"
+ * for what happened to a game's saves (cloud, the home server, a copy brought back), so it can be found later.
  */
-export const CORE_KEPT_BRANDS = ["amd", "steamClient", "setupChecklist", "restore", "problem"]; // 3.0.0: "problem", notices/problem.ts
+export const CORE_KEPT_BRANDS = ["amd", "steamClient", "setupChecklist", "restore", "problem", "saves"]; // 3.0.0: "problem", notices/problem.ts
 export function coreKeptNotice(notice: Pick<Notice, "media">): boolean {
   return !!notice.media?.brand && CORE_KEPT_BRANDS.includes(notice.media.brand);
 }

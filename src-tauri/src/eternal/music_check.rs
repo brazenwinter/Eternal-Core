@@ -159,7 +159,12 @@ pub(crate) async fn music_self_check(app: AppHandle, quiet: bool) -> Result<Valu
                     match decoded {
                         Ok((_, seconds)) if seconds >= 2.5 => step(&mut steps, "backup", "ok", "Backup player",
                             format!("standing by; a song decoded silently with no account ({seconds:.1} s)"), Some(began.elapsed().as_millis())),
-                        _ => step(&mut steps, "backup", "warn", "Backup player", "standing by, but a song didn't decode on it just now".into(), Some(began.elapsed().as_millis())),
+                        // 3.3.0 (N10): the reason, in the step and the log, where 3.2.0 said only that it didn't.
+                        other => {
+                            let why = crate::eternal::ytm_native::decode_problem(&other);
+                            crate::log::warn(&format!("[core:music] self-check: the backup player didn't decode a song ({why})"));
+                            step(&mut steps, "backup", "warn", "Backup player", format!("standing by, but a song didn't decode on it just now: {why}"), Some(began.elapsed().as_millis()))
+                        }
                     }
                 }
                 Err(reason) => step(&mut steps, "backup", "warn", "Backup player",

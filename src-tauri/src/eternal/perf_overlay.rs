@@ -177,9 +177,10 @@ fn show(app: &AppHandle, front: isize, exe: &str, level: &str, position: &str, m
     let (board_w, board_h) = match level { "full" => (420.0, 440.0), "graph" | "compact" => (340.0, 180.0), _ => (280.0, 130.0) };
     let (w, h) = (((board_w * frame.scale) as i32).min(width), ((board_h * frame.scale) as i32).min(height));
     let (x, y) = place(position, (bounds.left, bounds.top, width, height), (w, h));
-    // 2.5.0 (his 2.4.0 tour): the top spots sit below Core's clock bar (Aster's top bar, 7rem at 1080p), so the figure
-    // never covers the clock or the temperature when Core's bar shows over the game.
-    let y = y + if position.starts_with("bottom") { 0 } else { clock_bar_drop(frame.scale) };
+    // 3.3.0 (his 3.2.0 tour, "FPS overlay too low"): 2.5.0 pushed the top spots 112 px down for Core's clock bar, but the
+    // overlay hides whenever Core or the Control Center is in front (his log: "overlay hidden" at every open), so the
+    // bar and the figures are never on screen together. Only a small inset for the TV's edge stays.
+    let y = y + if position.starts_with("bottom") { 0 } else { tv_edge(frame.scale) };
     let shown = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
     let handle = app.clone();
     let exe = exe.to_string();
@@ -219,8 +220,9 @@ fn show(app: &AppHandle, front: isize, exe: &str, level: &str, position: &str, m
 fn show(_app: &AppHandle, _front: isize, _exe: &str, _level: &str, _position: &str, _frame: Frame) {}
 
 #[cfg_attr(not(windows), allow(dead_code))]
-/// How far the top spots drop to clear Core's clock bar: 7rem at 1080 lines (112 px), scaled to the screen.
-fn clock_bar_drop(scale: f64) -> i32 { (112.0 * scale).round() as i32 }
+/// How far the top spots sit in from the screen's top edge, for a TV's overscan: 16 px at 1080 lines, scaled to the
+/// screen (the page adds its own 1.5em margin inside the window). 3.3.0: no longer the clock bar's 112 px.
+fn tv_edge(scale: f64) -> i32 { (16.0 * scale).round() as i32 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// The window's top-left corner for one of the six spots, flush with the screen's edges (the page keeps its margin).
@@ -300,10 +302,12 @@ mod tests {
     }
 
     #[test]
-    fn top_spots_clear_the_clock_bar() {
-        assert_eq!(super::clock_bar_drop(1.0), 112);
-        assert_eq!(super::clock_bar_drop(2.0), 224);
-        assert_eq!(super::clock_bar_drop(720.0 / 1080.0), 75);
+    fn top_spots_keep_only_a_tv_edge() {
+        // 3.3.0 (I1): the clock bar is never on screen with the overlay, so no 112 px drop; a small TV edge only.
+        assert_eq!(super::tv_edge(1.0), 16);
+        assert_eq!(super::tv_edge(2.0), 32);
+        assert_eq!(super::tv_edge(720.0 / 1080.0), 11);
+        assert!(super::tv_edge(1.0) < 40);
     }
 
     #[test]

@@ -25,7 +25,11 @@ test("the fade runs from the level it starts at down to silence", () => {
   assert.equal(fadeLevel(0), 1);
   assert.equal(fadeLevel(WARP_FADE_MS), 0);
   assert.equal(fadeLevel(WARP_FADE_MS * 2), 0);
-  assert.ok(fadeLevel(WARP_FADE_MS / 2) < 0.5 && fadeLevel(WARP_FADE_MS / 2) > 0.1);
+  // 3.3.0 (P5): even in loudness: -20 dB halfway (10%), -40 dB at the end, every second the same number of decibels.
+  assert.ok(Math.abs(fadeLevel(WARP_FADE_MS / 2) - 0.1) < 1e-9);
+  const db = (level) => 20 * Math.log10(level);
+  const steps = [1000, 2000, 3000, 4000, 5000].map((ms) => db(fadeLevel(ms)) - db(fadeLevel(ms - 1000)));
+  for (const step of steps) assert.ok(Math.abs(step - steps[0]) < 1e-6, "the same drop each second");
   assert.ok(fadeLevel(1000, 0.4) <= 0.4);
   for (let ms = 0; ms < WARP_FADE_MS; ms += 100) assert.ok(fadeLevel(ms + 100) <= fadeLevel(ms));
 });
@@ -50,7 +54,7 @@ test("the music plays on through Warp and fades only once the game has drawn", (
   assert.equal(launchMusicAction({ mode: "fade", handedOff: false, ended: false, elapsed: 9_000 }), "wait");
   assert.equal(launchMusicAction({ mode: "fade", handedOff: true, ended: false, elapsed: 10_208 }), "fade");
   assert.equal(launchMusicAction({ mode: "keep", handedOff: true, ended: false, elapsed: 10_208 }), "back");
-  assert.equal(WARP_FADE_MS, 3000);
+  assert.equal(WARP_FADE_MS, 6000); // 3.3.0 (P5): about 6 s
 });
 
 test("thirty seconds without a first frame fades it anyway; a launch that ends without the game gives it back", () => {

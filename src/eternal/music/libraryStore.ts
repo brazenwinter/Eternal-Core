@@ -13,6 +13,7 @@ import { useMusicCatalog, loadMusicFiles, tracksFor, type MusicEntry } from "./c
 import { bindLibrary } from "./playerEngine";
 import { collectionPage } from "./ytmCollections";
 import { youTubeStation } from "./ytm";
+import { afterHome } from "./homeFirst";
 
 /** YouTube Music's lists (yours and your uploads') and your files'. */
 export type LibraryListId = "uploads" | "uploadAlbums" | "uploadArtists" | "songs" | "albums" | "artists" | "playlists"
@@ -84,6 +85,9 @@ export async function loadLibrary(linked: boolean, force = false) {
   const stale = YTM_LISTS.some((id) => !lists[id] || !lists[id]!.complete || Date.now() - lists[id]!.at > REFRESH_AFTER);
   if (!force && (!stale || Date.now() - lastRefresh < 60_000)) return;
   lastRefresh = Date.now();
+  // 3.3.0 (M1): Home first. A stale re-read (47 pages of uploads on his PC) waits until Home has answered, or 10 s,
+  // so both don't queue behind each other in YouTube Music's one page.
+  if (!force) await afterHome(10_000);
   useLibraryStore.setState({ refreshing: true });
   try { await core("music_library_refresh", { lists: null }); }
   catch (error) { console.warn("[core:music] library refresh", error); }

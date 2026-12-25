@@ -19,6 +19,8 @@ export interface YouTubeMusicItem {
   art?: string | null;
   kind: "track" | "album" | "playlist" | "artist";
   path: string;
+  /** What the catalogue knows besides the row's own text: its shelf, artist, album and length (seconds). */
+  more?: { shelf?: string; artist?: string; artistId?: string; album?: string; albumId?: string; duration?: number } | null;
 }
 export const youtubeLibraryPaths: Record<"all" | YouTubeMusicItem["kind"], string | undefined> = {
   all: undefined, track: "/library/songs", album: "/library/albums", artist: "/library/artists", playlist: "/library/playlists",
@@ -52,10 +54,21 @@ export async function disconnectYouTubeMusic() {
   const result = await invoke<YouTubeMusicStatus>("youtube_music_disconnect");
   setMusicLink("youtubeMusic", false);
   clearProviderCatalogCache("youtubeMusic");
+  void import("./eternal/music/ytm").then(({ forgetYouTubeHome }) => forgetYouTubeHome()).catch(() => {}); // Core 3.3.0: the Home kept on this PC goes with the account
   return trackAccount(result);
 }
+/** Lists the service gave before their end (thousands of tracks): read again on the next visit, when the rest has arrived. */
+const partialLists = new Set<string>();
+export const youtubeMusicPartial = (path?: string) => !!path && partialLists.has(path);
 export const youtubeMusicBrowse = (section: "home" | "library", query?: string, path?: string): Promise<YouTubeMusicItem[]> =>
-  isTauri ? catalogRequest("youtubeMusic", JSON.stringify(["shelves-v2", section, query, path]), () => invoke<YouTubeMusicItem[]>("youtube_music_browse", { section, query: query ?? null, path: path ?? null })) : Promise.resolve([]);
+  isTauri ? catalogRequest("youtubeMusic", JSON.stringify(["shelves-v4", section, query, path]), async () => {
+    const items = await invoke<YouTubeMusicItem[]>("youtube_music_browse", { section, query: query ?? null, path: path ?? null });
+    if (path) {
+      if (await invoke<boolean>("youtube_music_partial", { path }).catch(() => false)) partialLists.add(path);
+      else partialLists.delete(path);
+    }
+    return items;
+  }, () => !youtubeMusicPartial(path)) : Promise.resolve([]);
 /** Core 2.0.0: `radio` false plays only the queue given (a podcast episode); otherwise YouTube Music's Up next
  *  carries on after it. Core 2.3.0: `start`, seconds into the first song (an episode carries on where you stopped). */
 export const youtubeMusicOpen = (path: string, queue: YouTubeMusicItem[] = [], radio?: boolean, start?: number): Promise<void> =>

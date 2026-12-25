@@ -1,0 +1,11 @@
+/* Core 3.3.0 (board T25Systems). Sizes at 1920x1080 (1rem = 16px). Transform and opacity only. */
+.core-system-badge { position: absolute; left: .625rem; bottom: .75rem; z-index: 1; display: inline-flex; align-items: center; gap: .4rem; height: 1.75rem;
+  padding: 0 .7rem 0 .4rem; border-radius: .5rem; background: rgb(5 5 7 / .78); color: #f4f4f1; font-size: .8125rem; font-weight: 700; pointer-events: none; }
+.core-system-badge svg { width: 1.15rem; height: 1.15rem; }
+.core-system-banner { position: absolute; right: 1.5rem; top: 0; width: 13rem; height: 13rem; pointer-events: none; z-index: 0; }
+.core-system-banner svg { display: block; width: 100%; height: 100%; }
+.core-system-banner { animation: core-system-in var(--core-dur-4, 600ms) var(--core-ease-out) both; }
+.core-system-banner.is-fade { animation-name: core-system-fade; animation-duration: var(--core-dur-2, 180ms); }
+@keyframes core-system-in { from { opacity: 0; transform: translateX(1.5rem) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes core-system-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .core-system-banner { animation-name: core-system-fade; } }

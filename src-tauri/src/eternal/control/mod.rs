@@ -20,6 +20,7 @@
 //! real pad, such as Dolphin with the Wii Remote or DualSense adaptive-trigger games).
 
 pub mod engine;
+pub mod screens; // Core 3.3.0: each controller on one screen, the TV or the monitor (Home twice moves it)
 pub mod hidhide;
 pub mod inject;
 pub mod model;
@@ -240,6 +241,8 @@ pub fn init(app: &AppHandle) {
         loop {
             std::thread::sleep(Duration::from_secs(20));
             end_gone_sessions(Instant::now());
+            // Core 3.3.0 (review): HidHide was busy when a controller should have been shown again: once more.
+            if !ACTIVE.load(Ordering::Acquire) && hidhide::owes_restore() { hidhide::restore(); screens::after_restore(); }
             if ACTIVE.load(Ordering::Acquire) {
                 let show_all = eternal_setting("controlShowAll").and_then(|value| value.as_bool()).unwrap_or(false);
                 if !show_all && hidhide::installed() && vpad::driver().is_some() { steam::ensure_xbox_support_off(); }
@@ -388,19 +391,38 @@ pub fn effective_mode(game: &GameRef) -> GameMode {
         if eternal_setting("controlShowAll").and_then(|value| value.as_bool()).unwrap_or(false) {
             mode = "direct".into(); reason = Some("Your controllers are shown to every program".into());
         } else if !hidhide::installed() || vpad::driver().is_none() {
-            mode = "direct".into(); reason = Some("Core Control's drivers aren't installed yet".into());
+            mode = "direct".into(); reason = Some(NO_DRIVERS.into());
         }
     }
     GameMode { mode, chosen, reason }
+}
+
+/// Why a game meant for Core Control gets its controllers as they are: its drivers aren't there.
+const NO_DRIVERS: &str = "Core Control's drivers aren't installed yet";
+
+/// Pure: whether Aster may plug in its own Xbox pad by itself for a game Core Control didn't take. Only where the drivers
+/// are missing: every other reason is a choice that the game sees the real controller (his Direct or Steam Input, "Show my
+/// controllers to every program", the guitar, the Wii Remote, Steam Input's own actions).
+fn stands_in_alone(mode: &GameMode) -> bool { mode.mode == "direct" && mode.reason.as_deref() == Some(NO_DRIVERS) }
+
+/// launcher.rs's question before Aster's automatic Xbox pad. What he turned on in the game's Properties isn't asked here.
+pub fn automatic_pad_allowed(game: &crate::model::Game) -> bool { stands_in_alone(&effective_mode(&reference(game))) }
+
+/// Whether Core Control has this game's controllers now: no second virtual pad is plugged in beside its own.
+pub fn has_session(game_id: &str) -> bool {
+    RUNTIME.lock().unwrap_or_else(|error| error.into_inner()).sessions.contains_key(game_id)
+}
+
+fn reference(game: &crate::model::Game) -> GameRef {
+    GameRef { id: game.id.clone(), name: game.name.clone(), source: game.source.clone(),
+        source_id: game.source_id.clone(), emulation_platform: game.emulation_platform.clone() }
 }
 
 /// Before a game starts (launcher.rs): true when Core Control takes the game's controllers, so Aster's own
 /// DualSense-as-Xbox pad stays out of the way. Hides the pads and plugs in the virtual ones now, because many
 /// games look for controllers only as they start.
 pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<Weak<()>>) -> bool {
-    let reference = GameRef { id: game.id.clone(), name: game.name.clone(), source: game.source.clone(),
-        source_id: game.source_id.clone(), emulation_platform: game.emulation_platform.clone() };
-    let mode = effective_mode(&reference);
+    let mode = effective_mode(&reference(game));
     crate::log::info(&format!("[core] control: {} runs with {}{}", game.id, mode.mode,
         mode.reason.as_ref().map(|why| format!(" ({why})")).unwrap_or_default()));
     if mode.mode != "core" { return false; }
@@ -586,8 +608,26 @@ fn release_hiding(runtime: &mut Runtime) {
     if runtime.hidden.is_empty() && runtime.hide_failed.is_none() { return; }
     runtime.hidden.clear();
     runtime.hide_failed = None;
-    // HidHide's client takes a moment; never in the controller loop.
-    std::thread::Builder::new().name("Core Control restore".into()).spawn(hidhide::restore).ok();
+    // HidHide's client takes a moment; never in the controller loop. Core 3.3.0: a controller still on the monitor is hidden
+    // again after (the game that comes next must not hear it either).
+    std::thread::Builder::new().name("Core Control restore".into()).spawn(|| { hidhide::restore(); screens::after_restore(); }).ok();
+}
+
+/// Core 3.3.0 (second screen): the Core Control player a real pad plays as (0 = P1), while a Core Control game runs.
+pub fn player_of(sdl_id: u32) -> Option<usize> {
+    if !ACTIVE.load(Ordering::Acquire) { return None; }
+    RUNTIME.lock().unwrap_or_else(|error| error.into_inner()).players.iter().position(|player| player.sdl_id == Some(sdl_id))
+}
+/// Core 3.3.0: a Core Control game runs (its real pads are hidden and its virtual pads rest for a controller on the monitor).
+pub fn session_active() -> bool { ACTIVE.load(Ordering::Acquire) }
+/// Core 3.3.0 (join review): a Core Control game keeps every pad with these USB ids hidden for its own virtual pads.
+pub fn session_hides(vendor: u16, product: u16) -> bool {
+    ACTIVE.load(Ordering::Acquire) && RUNTIME.lock().map(|runtime| runtime.hidden.contains(&(vendor, product))).unwrap_or(false)
+}
+/// Core 3.3.0: "Show my controllers to every program" is on: nothing is hidden, for the monitor either.
+pub fn shows_all() -> bool {
+    RUNTIME.lock().map(|runtime| runtime.show_all).unwrap_or(false)
+        || eternal_setting("controlShowAll").and_then(|value| value.as_bool()).unwrap_or(false)
 }
 
 /// The controller loop's call (guide.rs), every time round while `wanted()`.
@@ -663,7 +703,9 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     let eligible: Vec<&LivePad> = live.iter().filter(|pad| pad.player > 0 && plays(pad) && runtime.hidden.contains(&(pad.vendor, pad.product))).collect();
     // 2.5.0: a pad becomes a player at its first press, in the order they're picked up, so a pad left on the desk (or a second
     // one charging) never becomes a second virtual pad the game sees. Whichever pad is picked up first takes P1's slot.
-    for (slot, pad) in take_players(&mut runtime.players, &eligible) {
+    // Core 3.3.0 (review): never one that is on the monitor, or a press there would take P1 from the controller on the TV.
+    let on_tv: Vec<&LivePad> = eligible.iter().copied().filter(|pad| !screens::on_monitor(pad.id)).collect();
+    for (slot, pad) in take_players(&mut runtime.players, &on_tv) {
         crate::log::info(&format!("[core] control: P{} is {} (picked up)", slot + 1, if pad.name.is_empty() { pad.kind } else { pad.name.as_str() }));
     }
 
@@ -710,6 +752,10 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
             runtime.gate.insert(source.id, (still, axes));
         }
         let (report, mut extra) = if owner.is_some() { engine::map(profile, &input, &mut player.state, now) } else { (engine::Report::default(), engine::Extra::default()) };
+        // Core 3.3.0 (S1): during a two-screen game, player 1 points at the lower screen (touchpad, or right stick and R3).
+        let report = if owner.is_some() && index == 0 { crate::eternal::two_screen_games::pointer(focus.as_deref(), source.kind, &input, report, &mut extra) } else { report };
+        // Core 3.3.0: a controller moved to the monitor rests the game's virtual pad (still plugged in: no disconnect).
+        let report = if screens::on_monitor(source.id) { screens::rest(&mut extra); engine::Report::default() } else { report };
         // Core 3.0.0: flick stick's "Match your game" turn, once the game is in front again.
         extra.mouse.0 += gyro::test_turn(now, owner.is_some() && index == 0);
         hud_frame.take(&extra);
@@ -895,6 +941,13 @@ pub async fn control_show_all(on: bool) {
         runtime.injector.release();
         runtime.hidden.clear();
         std::thread::Builder::new().name("Core Control restore".into()).spawn(hidhide::restore).ok();
+    } else {
+        // Core 3.3.0: off again: a controller still on the monitor goes back to being hidden from games. The page saves its
+        // settings a moment after this call (store.ts, 150 ms and more), and until then `shows_all` still reads "on".
+        std::thread::Builder::new().name("Core Control restore".into()).spawn(|| {
+            for _ in 0..50 { if !shows_all() { break; } std::thread::sleep(Duration::from_millis(100)); }
+            screens::after_restore();
+        }).ok();
     }
 }
 
@@ -918,6 +971,18 @@ mod tests {
         assert!(take_players(&mut players, &[&guitar].into_iter().filter(|pad| plays(pad)).collect::<Vec<_>>()).is_empty());
         // Guitar Hero II, Clone Hero, YARG: the game reads the guitar, so it isn't hidden; other pads still are.
         assert!(!hides(&guitar, true) && hides(&xbox, true) && plays(&xbox));
+    }
+
+    #[test]
+    fn asters_own_pad_stands_in_only_where_the_drivers_are_missing() {
+        let mode = |mode: &str, chosen: Option<&str>, reason: Option<&str>| GameMode { mode: mode.into(), chosen: chosen.map(Into::into), reason: reason.map(Into::into) };
+        assert!(stands_in_alone(&mode("direct", None, Some(NO_DRIVERS))));
+        assert!(stands_in_alone(&mode("direct", Some("core"), Some(NO_DRIVERS))));
+        assert!(!stands_in_alone(&mode("direct", Some("direct"), None)), "his own choice");
+        assert!(!stands_in_alone(&mode("direct", None, Some("Your controllers are shown to every program"))));
+        assert!(!stands_in_alone(&mode("direct", None, Some("Dolphin takes the Wii Remote itself"))));
+        assert!(!stands_in_alone(&mode("steam", Some("steam"), None)));
+        assert!(!stands_in_alone(&mode("core", None, None)));
     }
 
     #[test]

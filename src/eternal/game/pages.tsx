@@ -7,19 +7,19 @@ import { create } from "zustand";
 import { openGameMenu, useStore } from "../../store";
 import type { Game } from "../../types";
 
-type Page = { kind: "settings" | "dlc" | "customize" | "launch-through"; game: Game };
+type Page = { kind: "settings" | "dlc" | "customize" | "launch-through"; game: Game; /** 3.3.0: where B goes: the game's page, when its own DLC button opened it. */ from?: "page" };
 export const useCoreGamePage = create<{ page: Page | null }>(() => ({ page: null }));
 
-export function openCoreGamePage(kind: Page["kind"], game: Game) {
+export function openCoreGamePage(kind: Page["kind"], game: Game, from?: Page["from"]) {
   useStore.setState({ gameMenu: null });
-  useCoreGamePage.setState({ page: { kind, game } });
+  useCoreGamePage.setState({ page: { kind, game, from } });
 }
 
 function closeCoreGamePage() {
   const page = useCoreGamePage.getState().page;
   useCoreGamePage.setState({ page: null });
   // Core 2.5.0: a store game's DLC page (its page's DLC button) goes back to that page, not to Options.
-  if (page && page.kind !== "customize" && !page.game.tags?.includes("store")) openGameMenu(page.game);
+  if (page && page.from !== "page" && page.kind !== "customize" && !page.game.tags?.includes("store")) openGameMenu(page.game);
 }
 
 /** Back from the Launch through page to Game settings, without closing the game menu. */

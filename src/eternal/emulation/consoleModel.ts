@@ -86,18 +86,52 @@ export function pickGames<T extends PageGame>(games: readonly T[], server: reado
   return games.filter((game) => romIdsOf(game, server).some((id) => inside.has(id)));
 }
 
-/** A console with nothing on this PC opens on a calm card ("Nothing on this PC yet"), until he asks to see all of it. */
-export function showsEmptyCard(games: readonly PageGame[], showAll: boolean): boolean {
-  return !showAll && games.length > 0 && games.every((game) => game.server);
+/** Core 3.3.0 (3.2.0 tour E2, board Tour32Tabs): nothing is hidden any more. A console with nothing on this PC shows every
+ *  game with a one-line note; this only says whether that note shows. */
+export function nothingHere(games: readonly PageGame[]): boolean {
+  return games.length > 0 && games.every((game) => game.server);
+}
+
+/** Core 3.3.0 (E2): the games in the grid: the ones on this PC first, each group in the order it came (A to Z); with
+ *  "Only on this PC" (X, saved per console) only those. */
+export function hereFirst<T extends PageGame>(games: readonly T[], onlyHere = false): T[] {
+  const here = games.filter((game) => !game.server);
+  return onlyHere ? here : [...here, ...games.filter((game) => game.server)];
+}
+
+/** Core 3.3.0 (E2): the "On this PC" row under the name: the console's installed games, most recently played first, then A to Z. */
+export function onThisPc<T extends PageGame>(games: readonly T[], limit = 8): T[] {
+  return games.map((game, at) => ({ game, at })).filter(({ game }) => game.installed && !game.server)
+    .sort((a, b) => (b.game.lastPlayed ?? 0) - (a.game.lastPlayed ?? 0) || a.at - b.at).slice(0, limit).map(({ game }) => game);
+}
+
+/** Core 3.3.0 (3.2.0 tour E3, board Tour32Console): Continue playing sits beside the name, so it holds two at most. */
+export const BESIDE_NAME = 2;
+
+/** 3.3.0 (review): how many of those cards fit beside Continue playing (`beside` cards of it): the page is about 113 rem wide,
+ *  a small card 13.9 rem with its gap, Continue playing 29 rem with one card and 50 with two. More of them slid under its cards. */
+export function hereRoom(beside: number): number {
+  return beside >= 2 ? 4 : beside === 1 ? 6 : 8;
+}
+
+/** The line over the grid: "All 39 games · on this PC first", "Only on this PC · 3", or for a mixed tab "1,240 games · every
+ *  console". `shown`: the games the grid really holds, fewer with a RomM chip or a filter on ("5 of 39 games"). */
+export function gridCaption(total: number, here: number, onlyHere: boolean, collection: boolean, shown = onlyHere ? here : total): string {
+  if (collection) return `${total === 1 ? "1 game" : `${total.toLocaleString("en-US")} games`} · every console`;
+  if (onlyHere) return `Only on this PC · ${shown}`;
+  if (shown < total) return `${shown} of ${total} games`;
+  return here > 0 && here < total ? `All ${total} games · on this PC first` : `All ${total} games`;
 }
 
 /** Where the focus can be on the page's top part, top to bottom. */
-export type HeadRow = "setup" | "continue" | "chips" | "empty";
-/** Core 3.2.0 (tour E3, board Tour31Cores): `setup`, a console that isn't ready gets its one button first, focused first. */
-export function headRows(continueCount: number, chipCount: number, empty: boolean, setup = false): HeadRow[] {
+export type HeadRow = "setup" | "continue" | "here" | "chips" | "empty";
+/** Core 3.2.0 (tour E3, board Tour31Cores): `setup`, a console that isn't ready gets its one button first, focused first.
+ *  Core 3.3.0 (board Tour32Console): `here`, the On this PC row; `empty` only for a console with no games at all. */
+export function headRows(continueCount: number, chipCount: number, empty: boolean, setup = false, hereCount = 0): HeadRow[] {
   const rows: HeadRow[] = [];
   if (setup) rows.push("setup");
   if (continueCount) rows.push("continue");
+  if (hereCount) rows.push("here");
   if (empty) rows.push("empty");
   else if (chipCount > 1) rows.push("chips");
   return rows;
@@ -112,7 +146,12 @@ const COLORS: Record<string, [string, string]> = {
   ps4: ["#1f6fe0", "#08204a"], psp: ["#5a6a8a", "#161c2a"], vita: ["#2f7ae0", "#0c2450"], "master-system": ["#d03a3a", "#3a0c0c"],
   "mega-drive": ["#3a6ad0", "#0c1c46"], saturn: ["#4a5ac0", "#121640"], dreamcast: ["#e0782e", "#46200a"],
   xbox: ["#3fa03a", "#0e300c"], xbox360: ["#7ac83a", "#1e3a0c"], arcade: ["#e0a12e", "#7a2f12"],
+  // Core 3.3.0 (board T25Systems): Sega's blue, orange and beige for the others.
+  "sega-cd": ["#2F7BFF", "#0b2c6b"], fbneo: ["#FF8A3C", "#5a2408"], dos: ["#c9b48f", "#4a3214"], scummvm: ["#FF8A3C", "#5c2a0c"],
 };
+/** Core 3.3.0: the word before the count on the four new systems' pages ("RetroArch · 14 games on this PC"). */
+const KINDS: Record<string, string> = { "sega-cd": "RetroArch", fbneo: "Arcade", dos: "RetroArch", scummvm: "Point and click" };
+export const systemKind = (console: string): string | null => KINDS[console] ?? null;
 export function consoleColors(console: string): [string, string] {
   return COLORS[console] ?? ["#E0314A", "#3a0a12"];
 }
@@ -120,7 +159,7 @@ export function consoleColors(console: string): [string, string] {
 /** Picture styles the page offers, and which fit this console (the console look draws a tube TV or a handheld's screen). */
 export type Look = "sharp" | "tube" | "handheld";
 const HANDHELD_SCREENS = new Set(["gb", "gbc", "gba"]);
-const TUBE_CONSOLES = new Set(["nes", "fds", "snes", "master-system", "mega-drive", "n64", "ps1", "saturn"]);
+const TUBE_CONSOLES = new Set(["nes", "fds", "snes", "master-system", "mega-drive", "n64", "ps1", "saturn", "sega-cd"]);
 export function lookFits(console: string, look: Look): boolean {
   if (look === "sharp") return true;
   return look === "handheld" ? HANDHELD_SCREENS.has(console) : TUBE_CONSOLES.has(console);

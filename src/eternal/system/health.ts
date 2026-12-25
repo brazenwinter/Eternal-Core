@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { api, isTauri, type ConnectedController } from "../../api";
+import { chosenScreen } from "../screens/chosen"; // 3.3.0: the screen chosen for Core
 import { readDisplayModes, previewDisplayMode, finishDisplayMode, setDisplayHdr } from "../../displayModes";
 import { discoverEmulators, installEmulator, type SavedEmulatorProfile } from "../../emulator";
 import { errorText, t } from "../../i18n";
@@ -45,7 +46,7 @@ const time = (ms: number) => new Intl.DateTimeFormat(undefined, { month: "short"
 async function displayRows(): Promise<HealthRow[]> {
   if (!isTauri) return [];
   try {
-    const modes = await readDisplayModes();
+    const modes = await readDisplayModes(await chosenScreen());
     const shown = modes.displays?.find((display) => display.id === modes.selectedDisplay);
     const now = { name: shown?.name ?? t("This screen"), width: modes.current.width, height: modes.current.height, hz: modes.current.hz, hdr: shown?.hdr ?? null };
     const keep = () => setEternal({ healthDisplay: now });
@@ -74,7 +75,9 @@ async function displayRows(): Promise<HealthRow[]> {
       rows.push(now.hdr === wanted
         ? { id: "hdr", group: "display", state: "ok", title: "HDR", detail: t(wanted ? "On, as you saved it" : "Off, as you saved it"), keep }
         : { id: "hdr", group: "display", state: "warn", title: "HDR", detail: t(wanted ? "Off, but you keep it on" : "On, but you keep it off"), keep,
-          fix: { label: t(wanted ? "Turn HDR back on" : "Turn HDR back off"), quick: true, run: () => setDisplayHdr(display, !!now.hdr, wanted) } });
+          fix: { label: t(wanted ? "Turn HDR back on" : "Turn HDR back off"), quick: true, run: async () => { // 3.3.0: kept, else Aster takes it back after 10 s
+            if ((await setDisplayHdr(display, !!now.hdr, wanted)).preview) await finishDisplayMode(true, display);
+          } } });
     }
     return rows;
   } catch {

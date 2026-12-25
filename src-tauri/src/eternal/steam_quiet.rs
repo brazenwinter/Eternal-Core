@@ -329,8 +329,9 @@ fn tick(app: &AppHandle) {
     let owed = owed_now();
     if owed.is_empty() { return; }
     let root = steam_root().unwrap_or_default();
-    let game = game_in_the_way(app);
-    match may_restart(owed.len(), restart_allowed(), TRIED.load(Ordering::Relaxed), game.is_some(), downloading(&root)) {
+    // Core 3.3.0: and for two minutes after a game closed (aster_guards.rs `steam_must_stay`); the next look tries again.
+    let game = game_in_the_way(app).is_some() || crate::eternal::aster_guards::steam_must_stay().is_some();
+    match may_restart(owed.len(), restart_allowed(), TRIED.load(Ordering::Relaxed), game, downloading(&root)) {
         Ok(()) => { quiet_restart(app, "nothing running", &owed); }
         Err(why) => {
             if !restart_allowed() && !ASKED.swap(true, Ordering::Relaxed) {
@@ -482,6 +483,7 @@ pub async fn steam_quiet_status(app: AppHandle) -> Status {
 pub async fn steam_quiet_restart(app: AppHandle) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(game) = game_in_the_way(&app) { return Err(format!("{game} is running or suspended. Steam restarts only with nothing in the way")); }
+        if let Some(why) = crate::eternal::aster_guards::steam_must_stay() { return Err(why.into()); } // Core 3.3.0
         // Never in the middle of a download either (the press says "unless a game or a download is in the way").
         let running = crate::eternal::steam_tools::steam_running();
         if running && steam_root().as_deref().is_some_and(downloading) {

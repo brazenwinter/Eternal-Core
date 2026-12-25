@@ -346,3 +346,15 @@
   animation: core-tab-in-right var(--core-dur-2, .2s) var(--core-ease-out, ease-out) backwards;
 }
 .core-store-focus.is-inline .core-store-focus-name { font-size: 1.1875rem; color: var(--ui-ink-1); }
+
+/* ---- Core 3.3.0 (3.2.0 tour T1, "bottom of page empty", third time) ----
+   Featured is sized by the shelves really drawn under the deal (--core-store-shelves, one or two, set by Storefront.tsx),
+   not a fixed 4.29, and from where the body really starts: inside the one Store (.core-shop) it starts at 17rem, not 11rem
+   (store.css), which the 3.1.0 sizes left out, so the shelves were pushed under the foot. Each shelf takes about 5.4rem
+   besides its tiles; the deal is 2.29 tiles tall. */
+:root:not(.core-aster-mode) .core-store.is-featured {
+  --core-store-top: 11.375rem;
+  --core-store-room: calc(100vh - var(--core-store-top) - var(--core-page-fade, 4rem) - var(--core-page-strip, 0rem));
+  --core-store-cap-h: clamp(8.75rem, calc((var(--core-store-room) - 5.4rem * var(--core-store-shelves, 2)) / (2.29 + var(--core-store-shelves, 2))), 13rem);
+}
+:root:not(.core-aster-mode) .core-shop .core-store.is-featured { --core-store-top: 17.375rem; }

@@ -18,6 +18,7 @@ import { language } from "../i18n";
 import { Layer, useInput } from "../input";
 import { cinemaText as c } from "../locales/cinema";
 import { claimCinemaAudio } from "../gameThemePreviewAudio";
+import { useStore } from "../store"; // Core 3.3.0 (tour Motion): the trailer holds still under the Control Center
 import type { Meta } from "../stremio";
 import "./cinema-extras.css";
 
@@ -573,7 +574,38 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
   const [cut, setCut] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const soundReport = useRef<(info: TrailerPlayerReport) => void>(undefined);
-  const wanted = active && visible && (!reduced || showcase) ? id : undefined;
+  // Core 3.3.0 (3.2.0 tour, Motion: Streaming with the Control Center up drew 28 fps, worst gap 358 ms): the Control Center
+  // made the page inactive, so the trailer behind it faded out and its YouTube frame was torn down in the middle of the
+  // panel's opening, then built and loaded again once it closed. Now, while the Control Center is up over it, the trailer
+  // holds still: the player is paused and the title's own picture covers it (the poster this component already fades
+  // to), so nothing behind the panel moves or reloads. When the page is in front again the player resumes and the picture
+  // returns once YouTube's own marks have gone (PLAYER_CHROME), as after any start. Not for the screensaver or priming.
+  const covered = useStore((s) => s.overlay === "menu");
+  const [heldLatch, setHeldLatch] = useState(false);
+  const canHold = !!id && mounted === id && !priming && !showcase && visible;
+  const holding = !active && canHold && (covered || heldLatch);
+  useEffect(() => {
+    if (active || !canHold) { setHeldLatch(false); return; }
+    if (covered) { setHeldLatch(true); return; }
+    // Uncovered but not back in front (a game started from the Control Center, another page): let it go after a moment.
+    const release = window.setTimeout(() => setHeldLatch(false), 1000);
+    return () => window.clearTimeout(release);
+  }, [active, covered, canHold]);
+  const wanted = (active || holding) && visible && (!reduced || showcase) ? id : undefined;
+  const held = useRef(false);
+  useEffect(() => {
+    if (!holding) return;
+    held.current = true;
+    setPlaying(undefined);
+    const tell = (func: string) => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args: [] }), YOUTUBE);
+    tell("pauseVideo");
+    if (isTauri) void api.log("info", "[core:motion] cinema trailer: held still under the Control Center");
+    return () => {
+      held.current = false;
+      tell("playVideo");
+      if (isTauri) void api.log("info", "[core:motion] cinema trailer: resumed after the Control Center");
+    };
+  }, [holding]);
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
   useEffect(() => {
@@ -613,6 +645,7 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
       if (isTauri) void api.log("info", `cinema trailer: taken away at once (${reason})`);
     };
     const watchdog = window.setInterval(() => {
+      if (held.current) return; // Core 3.3.0: paused on purpose under the Control Center
       if (displayed && !over && performance.now() - movedAt > STILL_LIMIT) leaveNow("its time stopped");
     }, 120);
     setCut(false);
@@ -645,6 +678,9 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
         if (isTauri) void api.log("info", `cinema trailer: player state ${before} -> ${state}${displayed ? " (on screen)" : ""}`);
       }
       if (typeof info?.duration === "number" && info.duration > 0) length = info.duration;
+      // Core 3.3.0: held still under the Control Center. Its pause is ours, not the player's; once it resumes, the picture
+      // waits for YouTube's marks to go again (the same PLAYER_CHROME rule as a first start).
+      if (held.current) { displayed = false; movedAt = performance.now(); return; }
       // The player can report "cued" or "paused" before autoplay starts. After it has appeared,
       // take its picture away immediately if it could draw a pause, buffering or replay mark.
       if (displayed && [0, 2, 3, 5].includes(state)) { leaveNow(`player state ${state}`); return; }
@@ -670,7 +706,7 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     }, 400);
     return () => { window.removeEventListener("message", listen); window.clearInterval(ping); window.clearInterval(watchdog); };
   }, [mounted]);
-  const pictureReady = !!mounted && playing === mounted && wanted === mounted;
+  const pictureReady = !!mounted && playing === mounted && wanted === mounted && !holding;
   const readyReport = useRef(onReady);
   readyReport.current = onReady;
   useEffect(() => { readyReport.current?.(pictureReady); }, [pictureReady]);

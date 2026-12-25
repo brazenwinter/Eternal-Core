@@ -71,3 +71,8 @@
 .core-dpins-mini { display: inline-flex; flex: none; }
 .core-dpins-mini .dc-avatar { --size: min(4cqw, 5.6cqh); }
 .core-dpins-mini .dc-avatar + .dc-avatar { margin-left: -1.2cqw; }
+
+/* 3.3.0 (3.2.0 tour D1): no pins yet. The pins row shrinks to its one line and the friends online fill the card, larger. */
+.core-dpins.is-nopins { grid-template-rows: 15cqh 5.5cqh 10cqh 5.5cqh minmax(0, 1fr) auto; }
+.core-dpins.is-nopins .core-dpins-faces { flex-wrap: wrap; align-content: center; row-gap: 2cqh; }
+.core-dpins.is-nopins .core-dpins-face .dc-avatar { --size: min(10.5cqw, 14.5cqh); }

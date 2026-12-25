@@ -29,9 +29,10 @@ pub async fn owns(app: &AppHandle, appid: u32) -> Option<bool> {
     if !ready { return None; }
     // On a blocking thread, as the rescan reads it (lib.rs).
     let handle = app.clone();
-    let read = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::accounts::steam_owned(&handle)));
+    let read = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::accounts::steam_owned(&handle, &[])));
     match tokio::time::timeout(Duration::from_secs(20), read).await {
-        Ok(Ok(Ok((_, games)))) => Some(games.iter().any(|game| game.appid == appid)),
+        Ok(Ok(Ok((_, games)))) => Some(games.iter().any(|game| game.appid == appid
+            && game.family_copies == 0 && !game.license_revoked)), // Core 3.3.0: a game lent by his Steam family isn't bought
         Ok(Ok(Err(error))) => { crate::log::info(&format!("[core] after buy: Steam's owned list didn't come ({error})")); None }
         _ => { crate::log::info("[core] after buy: Steam's owned list took too long"); None }
     }
@@ -52,7 +53,7 @@ pub fn follow_new_downloads(app: &AppHandle) -> Vec<String> {
         let id = format!("steam:{appid}");
         // Aster's follower: no Steam window (the record shows a transfer), and a second call for the same game
         // does nothing.
-        match crate::steam_install::start(app, &id, false) {
+        match crate::steam_install::start(app, &id, false, None, None) {
             Ok(()) => ids.push(id),
             Err(error) => crate::log::warn(&format!("[core] downloads: couldn't follow {id}: {error}")),
         }

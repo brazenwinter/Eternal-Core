@@ -142,6 +142,7 @@ mod platform {
                 }
             }
             WM_ENDSESSION if wparam != 0 => {
+                crate::eternal::control::hidhide::restore_before_end(); // Core 3.3.0: no controller stays hidden over a restart
                 crate::eternal::resume::windows_ending_session(true); // Core 2.4.0: told at the next start
                 if !allowed() && !wanted().is_empty() {
                     crate::log::info("[core] power: the session is ending with a game suspended (the player chose Restart anyway, or it was forced)");

@@ -25,13 +25,16 @@ import { Layer } from "../../input";
 import { useMeanings } from "../controls/useMeanings";
 import type { Countdown } from "./autoplay";
 import type { StreamInfo } from "./streamInfo";
-import { QUALITY_GROUPS, uniqueWays, waysBelow, type QualityGroup } from "./wayRules";
+import { marksLine, QUALITY_GROUPS, uniqueWays, waysBelow, type QualityGroup } from "./wayRules";
 import "./ways-hero.css";
 
-export type HeroWay = { index: number; focusId: string; info: StreamInfo; playable: boolean; play: () => void };
+/** `failed` (3.3.0, V3): it played an error clip or showed no picture within the day: dimmed, "Didn't work last time". */
+export type HeroWay = { index: number; focusId: string; info: StreamInfo; playable: boolean; play: () => void; failed?: boolean };
 
 const PLAY = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>;
 const CHECK = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+// 3.3.0 (board Tour32Ways): Not checked is a grey circle with a dash.
+const UNCHECKED = <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="2.2" /><path d="M8.5 12h7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>;
 const CLOCK = <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="2.4" /><path d="M12 7.5v5l3 2" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>;
 
 /** "4K", "1080p", "720p", "SD"; "Other" when the add-on doesn't say. */
@@ -40,10 +43,19 @@ export function qualityWord(info: StreamInfo) {
   return height === undefined ? t("Other quality") : height > 2160 ? "8K" : height >= 2160 ? "4K" : height >= 1440 ? "1440p" : height >= 1080 ? "1080p" : height >= 720 ? "720p" : "SD";
 }
 
-/** The one label that matters on a row: ready now, or has to download first. */
-export function ReadyLabel({ info }: { info: StreamInfo }) {
-  const ready = info.readiness === "ready";
-  return <span className="core-ways-ready" data-ready={ready || undefined}>{ready ? CHECK : CLOCK}{ready ? t("Ready now") : t("Has to download first")}</span>;
+/** The one label that matters on a row: ready now, not checked (3.3.0, board Tour32Ways), or has to download first; and
+ *  (3.3.0, V3) "Didn't work last time" for a way that failed within the day. */
+export function ReadyLabel({ info, failed = false }: { info: StreamInfo; failed?: boolean }) {
+  const state = failed ? "failed" : info.readiness;
+  const ready = state === "ready";
+  const icon = ready ? CHECK : state === "unchecked" || state === "failed" ? UNCHECKED : CLOCK;
+  const words = failed ? t("Didn't work last time") : ready ? t("Ready now") : state === "unchecked" ? t("Not checked") : t("Has to download first");
+  return <span className="core-ways-ready" data-ready={ready || undefined} data-state={state}>{icon}{words}</span>;
+}
+
+/** 3.3.0 (V2): Play on a film with no way at all says why: still asking, the add-ons didn't answer, or none came back. */
+export function noWayWords(loading: boolean, error: boolean) {
+  return loading ? t("Still finding a way to watch it.") : error ? t("Your add-ons didn't answer in time. Try again in a moment.") : t("No way to watch this one yet.");
 }
 
 /** 3.2.0 (his yes, 24 Dec): "Dolby Vision" or "HDR10" when the way has it, a small quiet tag (wayRules.ts hdrTagOf). */
@@ -51,9 +63,12 @@ export function HdrTag({ info }: { info: StreamInfo }) {
   return info.hdrTag ? <span className="core-ways-tag is-hdr">{info.hdrTag}</span> : null;
 }
 
-/** The line under Play: what the chosen way is like, and the countdown when there is one. */
+/** The line under Play: what the chosen way is like, and the countdown when there is one. 3.3.0 (board Tour32Ways): a Best
+ *  match that has to download says it may take a moment; a Not checked one reads as any Best match does. */
 function leadLine(info: StreamInfo, isBest: boolean, countdown?: Countdown) {
-  const what = isBest ? t("Best picture that starts fast.") : info.readiness === "ready" ? t("Ready to play.") : t("It has to download first, so it may take a while.");
+  const what = isBest ? (info.readiness === "download" ? t("May take a moment to start.") : t("Best picture that starts fast."))
+    : info.readiness === "ready" ? t("Ready to play.") : info.readiness === "unchecked" ? t("Not checked yet. Ways like this usually start in a few seconds.")
+    : t("It has to download first, so it may take a while.");
   if (!isBest || !countdown || countdown.phase === "off") return what;
   if (countdown.phase === "counting") return `${what} ${countdown.seconds > 0 ? t("Plays in {n} s; any button stops it.", { n: countdown.seconds }) : t("Starting.")}`;
   return `${what} ${t("Stopped. A plays it whenever you like.")}`;
@@ -111,8 +126,14 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown
     if (key === loggedWays) return;
     loggedWays = key;
     const ready = unique.filter((way) => way.info.readiness === "ready").length;
-    api.log("info", `[core:streams] ways: ${ways.length} streams, ${unique.length} shown, ${ways.length - unique.length} identical dropped; ${ready} ready now, ${unique.length - ready} have to download first`);
-  }, [loading, ways, unique]);
+    const unchecked = unique.filter((way) => way.info.readiness === "unchecked").length;
+    const failed = unique.filter((way) => way.failed).length;
+    api.log("info", `[core:streams] ways: ${ways.length} streams, ${unique.length} shown, ${ways.length - unique.length} identical dropped; ${ready} ready now, ${unchecked} not checked, ${unique.length - ready - unchecked} have to download first${failed ? `, ${failed} didn't work in the last day` : ""}; best ${bestIndex >= 0 ? (ways.find((way) => way.index === bestIndex)?.info.readiness ?? "?") : "none"}`);
+    // 3.3.0 (V1, his call): the marks the add-ons wrote, so the next tour shows which formatter he uses. Symbols and service
+    // codes only (wayRules.ts marksOf): never a name, a title, a link or the add-on's address.
+    const services = [...new Set(unique.map((way) => way.info.service).filter(Boolean))].join(", ") || "none";
+    api.log("info", `[core:streams] marks: ${marksLine(unique.map((way) => way.info.marks))}; services: ${services}`);
+  }, [loading, ways, unique, bestIndex]);
 
   // L2/R2: the quality chips (the next one that has ways); focus moves to its first row when it was on a row.
   const groups = QUALITY_GROUPS.map(({ id }) => id).filter((id) => counts[id] > 0);
@@ -161,7 +182,7 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown
           <p className="core-ways-best is-waiting">{t("Asking your add-ons")}</p>
           <p className="core-ways-sub">{t("The best match starts as soon as one is ready.")}</p>
         </> : <>
-          <p className="core-ways-best"><strong>{qualityWord(lead.info)}</strong><HdrTag info={lead.info} /><ReadyLabel info={lead.info} />{lead.info.size && <span className="core-ways-size">· {lead.info.size}</span>}</p>
+          <p className="core-ways-best"><strong>{qualityWord(lead.info)}</strong><HdrTag info={lead.info} /><ReadyLabel info={lead.info} failed={lead.failed} />{lead.info.size && <span className="core-ways-size">· {lead.info.size}</span>}</p>
           <p className="core-ways-sub">{leadLine(lead.info, isBest, countdown)}</p>
         </>}
       </div>
@@ -181,9 +202,9 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown
         </div>
         <div className="core-ways-list" ref={list}>
           {loading ? [0, 1, 2, 3].map((n) => <span key={n} className="core-ways-row is-skeleton" aria-hidden="true"><i /><i /></span>)
-            : rows.map((way) => <button key={way.focusId} type="button" className={`core-ways-row${focused === rowId(way) ? " is-focused" : ""}`}
+            : rows.map((way) => <button key={way.focusId} type="button" className={`core-ways-row${focused === rowId(way) ? " is-focused" : ""}${way.failed ? " is-failed" : ""}`}
               data-cinema-focus={rowId(way)} disabled={!way.playable} onFocus={() => onFocus(rowId(way))} onClick={() => press(way, rowId(way))}>
-              <ReadyLabel info={way.info} />
+              <ReadyLabel info={way.info} failed={way.failed} />
               {way.index === bestIndex && <span className="core-ways-tag">{t("Best match")}</span>}
               <HdrTag info={way.info} />
               <span className="core-ways-row-size">{way.info.size ?? ""}</span>

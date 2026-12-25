@@ -18,3 +18,8 @@
 .core-ap-section b { font-size: .875rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgb(244 244 241 / .62); }
 .core-ap-section span { font-size: .84375rem; font-weight: 600; color: rgb(244 244 241 / .45); }
 .core-ap-empty { margin: 1rem .5rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .62); }
+/* 3.3.0 (board T25Queue): the queue's summary, a waiting download's number, and the row being moved. */
+.core-ap-queue-sum { flex: none; margin: 1rem .375rem 0; font-size: 1rem; font-weight: 640; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums; }
+.core-activity-row .core-queue-number { font-size: 1.125rem; font-weight: 700; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums; }
+.core-activity-row.is-moving { background: #22262b; transform: translateX(.375rem); transition: transform var(--core-dur-2, .2s) var(--core-ease-out, ease-out); }
+@media (prefers-reduced-motion: reduce) { .core-activity-row.is-moving { transform: none; transition: none; } }

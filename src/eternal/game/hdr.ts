@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { api, isTauri } from "../../api";
 import { t } from "../../i18n";
 import { useStore } from "../../store";
+import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
 import { coreGameSettings } from "./prefs";
 
@@ -18,8 +19,14 @@ type Modes = { selectedDisplay: string; displays: { id: string; name: string; hd
 let applied: { game: string; display: string; before: boolean } | null = null;
 let known = new Set<string>();
 
+/** 3.3.0 (T25Screen): on the screen chosen for Core and games, else Windows' main one. `away` says the chosen one isn't on yet
+ *  (a TV still waking up): nothing is switched on the screen that's left, and `onScreen` below looks again when it's here. */
+let away = false;
 async function hdrState(): Promise<{ display: string; on: boolean } | null> {
-  const modes = await invoke<Modes>("display_modes", { display: null }).catch(() => null);
+  const screens = await core<{ chosen: string | null; away: boolean; trying: number | null }>("core_screens").catch(() => null);
+  away = !!screens?.away;
+  if (away || screens?.trying != null) return null; // a screen being tried for 15 s keeps its own HDR
+  const modes = await invoke<Modes>("display_modes", { display: screens?.chosen ?? null }).catch(() => null);
   const display = modes?.displays.find((entry) => entry.id === modes.selectedDisplay);
   return display && display.hdr != null ? { display: display.id, on: display.hdr } : null;
 }
@@ -27,7 +34,10 @@ async function hdrState(): Promise<{ display: string; on: boolean } | null> {
 /** Every HDR switch Core makes goes through here, so the log says what switched it and when. */
 async function setHdr(display: string, expected: boolean, enabled: boolean, why: string) {
   api.log("info", `[core] hdr: ${enabled ? "on" : "off"} (${why})`);
-  await invoke("set_display_hdr", { display, expected, enabled })
+  // 3.3.0: Aster's command only tries it and takes it back after 10 s unless it is kept (its own dialog asks), so every
+  // switch Core made came undone by itself. Core means its own switches: kept at once.
+  await invoke<{ preview?: boolean }>("set_display_hdr", { display, expected, enabled })
+    .then((shown) => shown?.preview ? invoke("finish_display_mode", { keep: true, display }) : undefined)
     .catch((error) => api.log("warn", `[core] hdr: couldn't switch ${enabled ? "on" : "off"} (${why}): ${String(error)}`));
 }
 
@@ -76,16 +86,28 @@ export function whenBootHdrReady(ready: () => void): () => void {
 
 /** Keep HDR on: once, when Core starts (and when the setting is switched on); never off again. */
 async function keepOn(why: string, atStart = false) {
-  if (!eternalSettings().keepHdrOn || applied) { if (atStart) openGate("Keep HDR on is off"); return; }
+  if (!eternalSettings().keepHdrOn || applied) {
+    if (!atStart) return;
+    await hdrState(); // 3.3.0: the boot waits for the chosen screen with Keep HDR on off too
+    if (away) api.log("info", "[core:boot] the chosen screen isn't on yet, waiting for it"); else openGate("Keep HDR on is off");
+    return;
+  }
   const now = await hdrState();
+  if (!now && away) { api.log("info", "[core] hdr: the chosen screen isn't on yet, waiting for it"); return; } // 3.3.0: the boot's own cap holds
   if (!now) { api.log("info", "[core] hdr: this display doesn't offer HDR, nothing to keep on"); if (atStart) openGate("no HDR on this display"); return; }
   if (now.on) { api.log("info", `[core] hdr: already on (${why})`); if (atStart) openGate("HDR already on"); return; }
   await setHdr(now.display, false, true, why);
   if (atStart) window.setTimeout(() => openGate("switched on, the TV has had time to come back"), LG_BLANK_MS);
 }
 
+/** 3.3.0: the chosen screen came on (or another was chosen): Keep HDR on looks at it, and a boot still waiting goes on. */
+function onScreen({ here }: { here?: boolean }) {
+  if (here) void keepOn("Keep HDR on, on the chosen screen", gate === "waiting");
+}
+
 export function watchGameHdr() {
   if (!isTauri) return;
+  void import("@tauri-apps/api/event").then(({ listen }) => listen<{ here?: boolean }>("core-screens", ({ payload }) => onScreen(payload ?? {}))).catch(() => {});
   let checked = false;
   let wanted = eternalSettings().keepHdrOn;
   useStore.subscribe((state, previous) => {

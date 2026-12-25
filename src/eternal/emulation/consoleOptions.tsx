@@ -18,6 +18,11 @@ import { RUN_AHEAD_CONSOLES, effectiveValue, runAheadOn, toggled, withRunAhead }
 import { savePicture } from "./picture";
 import { lookOf } from "./consoleModel";
 import { ConsolePicture, FlashAsk } from "./consolePicture";
+import { useXboxAsking, useXboxRows, XboxAsk } from "./xboxMove"; // Core 3.3.0
+import type { SavedEmulatorProfile } from "../../emulator";
+
+/** One list for every render: a selector that makes a new one each time never settles and takes the page down. */
+const NO_PROFILES: SavedEmulatorProfile[] = [];
 
 const LOOK_WORDS = { sharp: "Sharp", tube: "Tube TV", handheld: "Handheld screen" } as const;
 /** Consoles whose start screen Core can skip (Settings › Emulation › Console startup screens). */
@@ -31,6 +36,7 @@ const ICONS = {
   intro: SHEET_ICONS.play,
   files: SHEET_ICONS.folder,
   move: SHEET_ICONS.move,
+  here: sheetIcon(<><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>),
 };
 
 export function ConsoleOptions({ console, onClose }: { console: string; onClose: () => void }) {
@@ -38,9 +44,11 @@ export function ConsoleOptions({ console, onClose }: { console: string; onClose:
   const intros = useEternal("consoleIntros");
   const entry = useReadiness((state) => state.list?.find((item) => item.console === console));
   const versions = useSaves((state) => state.versions);
-  const profiles = useStore((state) => state.settings?.aster?.emulatorProfiles ?? []);
+  const profiles = useStore((state) => state.settings?.aster?.emulatorProfiles) ?? NO_PROFILES;
   const [page, setPage] = useState(false);
   const [ask, setAsk] = useState(false);
+  const xbox = useXboxRows(console);
+  const xboxAsk = useXboxAsking();
   const name = consoleTitle(console, entry?.name, emulationConsoleName(console)); // Core 3.2.0 (tour E2)
   const profile = entry?.profileId ? profiles.find((item) => item.id === entry.profileId) : undefined;
   const preset = profile?.preset ?? entry?.emulator ?? undefined;
@@ -51,10 +59,21 @@ export function ConsoleOptions({ console, onClose }: { console: string; onClose:
   const black = effectiveValue(picture, "blackFrames", scope);
   const ahead = RUN_AHEAD_CONSOLES.find((item) => item.id === console);
 
+  const onlyHere = useEternal("consoleOnlyHere").includes(console);
   const rows: SheetRow[] = [
+    // Core 3.3.0 (3.2.0 tour E2, board Tour32Tabs): every game shows by default, the ones on this PC first; this narrows
+    // the page to those, saved for this console.
+    { id: "only-here", icon: ICONS.here, label: t("Only on this PC"), sub: t("Off shows every game; saved for this console"),
+      value: t(onlyHere ? "On" : "Off"),
+      run: () => {
+        const list = eternalSettings().consoleOnlyHere.filter((id) => id !== console);
+        void setEternal({ consoleOnlyHere: onlyHere ? list : [...list, console] });
+        return "stay";
+      } },
     { id: "emulator", icon: ICONS.emulator, label: t("Emulator"), sub: t(kept ? "Kept up to date by Core" : profile ? "Its own updates" : "One press sets it up"),
       value: emulatorName, chevron: true,
       run: () => { if (entry && entry.state === "emulator") fixConsole(entry); else openAsterSettings("emulation"); } },
+    ...xbox, // Core 3.3.0: from xemu to xbased and back, when he asks
     { id: "picture", icon: ICONS.picture, label: t("Picture"),
       sub: t(effectiveValue(picture, "tuned", scope) ? "4K, sharp edges" : "The emulator's own size"), value: t(LOOK_WORDS[look]), chevron: true,
       run: () => { setPage(true); return "stay"; } },
@@ -77,9 +96,10 @@ export function ConsoleOptions({ console, onClose }: { console: string; onClose:
   ];
 
   return <>
-    <OptionsSheet open={!page && !ask} title={t(name)} context={t("For every game on this console")} sections={[{ rows }]} onClose={onClose}
-      initialId="picture" note={t("Its emulator, picture and system files. One game can still differ.")} />
+    <OptionsSheet open={!page && !ask && !xboxAsk} title={t(name)} context={t("For every game on this console")} sections={[{ rows }]} onClose={onClose}
+      initialId="only-here" note={t("Its emulator, picture and system files. One game can still differ.")} />
     {page && <ConsolePicture console={console} onClose={() => setPage(false)} />}
+    {console === "xbox" && <XboxAsk onDone={onClose} />}
     <FlashAsk open={ask} onAnswer={(on) => {
       setAsk(false);
       const current = { ...eternalSettings().picture, flashWarned: true };

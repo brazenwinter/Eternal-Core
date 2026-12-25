@@ -91,7 +91,7 @@ fn identity(document: &DocumentMut) -> Option<(u32, Vec<u64>)> {
     (title != 0 && !hashes.is_empty()).then_some((title, hashes))
 }
 
-fn unpack(archive: File, version: &str, output: &Path) -> Result<usize, String> {
+fn unpack(archive: File, version: &str, output: &Path, switch_on: bool) -> Result<usize, String> {
     let mut zip = zip::ZipArchive::new(archive).map_err(|_| INVALID)?;
     if zip.len() > 1024 { return Err(INVALID.into()); }
     let prefix = format!("game-patches-{version}/patches/");
@@ -111,7 +111,7 @@ fn unpack(archive: File, version: &str, output: &Path) -> Result<usize, String> 
         let Some((title, hashes)) = identity(&document) else { continue };
         if name.get(..8).and_then(|name| u32::from_str_radix(name, 16).ok()) != Some(title) { continue; }
         for &hash in &hashes { *occurrences.entry((title, hash)).or_insert(0_u32) += 1; }
-        select_patch(&mut document);
+        if switch_on { select_patch(&mut document); } // Core 3.3.0: got by hand, every patch starts off
         profiles.push((title, hashes, name, document));
     }
     fs::create_dir(output).map_err(|error| error.to_string())?;
@@ -126,7 +126,7 @@ fn unpack(archive: File, version: &str, output: &Path) -> Result<usize, String> 
     Ok(count)
 }
 
-async fn prepare(root: &Path) -> Result<(), String> {
+async fn prepare(root: &Path, switch_on: bool) -> Result<(), String> {
     let target = root.join("xenia");
     let binary = target.join("xenia_canary.exe");
     let patches = target.join("patches");
@@ -142,7 +142,7 @@ async fn prepare(root: &Path) -> Result<(), String> {
         .await.map_err(|_| super::DOWNLOAD_INTERRUPTED)??.ok_or(INVALID)?;
     tauri::async_runtime::spawn_blocking(move || {
         let output = stage.0.join("patches");
-        let count = unpack(archive, pin.version, &output)?;
+        let count = unpack(archive, pin.version, &output, switch_on)?;
         if count == 0 { return Err(INVALID.into()); }
         if can_seed(&patches) {
             if patches.is_dir() { fs::remove_dir(&patches).map_err(|error| error.to_string())?; }
@@ -167,8 +167,13 @@ const PATCH_WRITE: &str = "The game's improvements could not be saved";
 
 fn selected_document(root: &Path, binary: &Path, rom: &Path) -> Result<Option<PatchDocument>, &'static str> {
     let Some((title, hash)) = crate::xenia_game_improvements::identity(root, binary, rom) else { return Ok(None); };
+    scan(root, title, Some(hash), &mut Default::default())
+}
+
+fn scan(root: &Path, title: u32, hash: Option<u64>, preview: &mut std::collections::BTreeSet<String>) -> Result<Option<PatchDocument>, &'static str> {
     let config = root.join("xenia-canary.config.toml");
-    if !config.ancestors().all(plain_path) { return Err(PATCH_READ); }
+    if !root.ancestors().all(plain_path)
+        || (config.symlink_metadata().is_ok() && !plain_path(&config)) { return Err(PATCH_READ); }
     if let Some(text) = crate::emulator_bios::read_firmware_config(&config, PATCH_READ)? {
         let document = text.parse::<DocumentMut>().map_err(|_| PATCH_READ)?;
         let general = document.get("General").and_then(Item::as_table_like);
@@ -177,7 +182,7 @@ fn selected_document(root: &Path, binary: &Path, rom: &Path) -> Result<Option<Pa
         }
     }
     let folder = root.join("patches");
-    if !folder.ancestors().all(plain_path) { return Err(PATCH_READ); }
+    if folder.symlink_metadata().is_ok() && !plain_path(&folder) { return Err(PATCH_READ); }
     let entries = match fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -199,11 +204,37 @@ fn selected_document(root: &Path, binary: &Path, rom: &Path) -> Result<Option<Pa
         if text.len() > 128 * 1024 { continue; }
         let Ok(document) = text.parse::<DocumentMut>() else { continue; };
         let Some((id, hashes)) = identity(&document) else { continue; };
-        if id != title || !hashes.contains(&hash) { continue; }
+        if id != title { continue; }
+        let Some(hash) = hash else {
+            // Different updates can ship different executables. Only advertise names until
+            // Xenia has recorded the running module, never expose a switch or a patch key.
+            for patch in document.get("patch").and_then(Item::as_array_of_tables).into_iter().flatten() {
+                if let Some(name) = patch_name(patch) {
+                    preview.insert(name.to_owned());
+                    if preview.len() >= 1024 { return Ok(None); }
+                }
+            }
+            continue;
+        };
+        if !hashes.contains(&hash) { continue; }
         if matched.is_some() { return Ok(None); }
         matched = Some((path, text, document));
     }
     Ok(matched)
+}
+
+fn patch_name(patch: &Table) -> Option<&str> {
+    let name = patch.get("name")?.as_str()?.trim();
+    patch.get("is_enabled")?.as_bool()?;
+    (!name.is_empty() && name.len() <= 240 && !name.chars().any(char::is_control)).then_some(name)
+}
+
+pub(crate) fn preview(root: &Path, binary: &Path, rom: &Path) -> Result<Vec<String>, &'static str> {
+    if crate::xenia_game_improvements::identity(root, binary, rom).is_some() { return Ok(Vec::new()); }
+    let Some(title) = crate::xenia_achievements::title_from_path(rom) else { return Ok(Vec::new()); };
+    let mut names = std::collections::BTreeSet::new();
+    scan(root, title, None, &mut names)?;
+    Ok(names.into_iter().collect())
 }
 
 fn key(name: &str, index: usize) -> String {
@@ -213,10 +244,8 @@ fn key(name: &str, index: usize) -> String {
 pub(crate) fn game_improvements(root: &Path, binary: &Path, rom: &Path) -> Result<Vec<(String, String, bool)>, &'static str> {
     let Some((_, _, document)) = selected_document(root, binary, rom)? else { return Ok(Vec::new()); };
     Ok(document.get("patch").and_then(Item::as_array_of_tables).into_iter().flatten().enumerate().filter_map(|(index, patch)| {
-        let name = patch.get("name")?.as_str()?.trim();
-        let enabled = patch.get("is_enabled")?.as_bool()?;
-        (!name.is_empty() && name.len() <= 240 && !name.chars().any(char::is_control))
-            .then(|| (key(name, index), name.to_owned(), enabled))
+        let name = patch_name(patch)?;
+        Some((key(name, index), name.to_owned(), patch.get("is_enabled")?.as_bool()?))
     }).collect())
 }
 
@@ -234,14 +263,47 @@ pub(crate) fn toggle_game_improvement(root: &Path, binary: &Path, rom: &Path, id
 }
 
 pub(super) async fn provision(root: &Path) {
-    if let Err(error) = prepare(root).await {
+    if let Err(error) = prepare(root, true).await {
         crate::log::warn(&format!("Xenia: automatic performance patches unavailable ({error})"));
+    }
+}
+
+/// Core 3.3.0: he opened a game's patches and Core's Xenia has none yet: the list comes now, with every patch off.
+pub(crate) async fn provide_when_opened() {
+    let Ok(_installing) = super::INSTALL.try_lock() else { return; };
+    if let Err(error) = prepare(&super::directory(), false).await {
+        crate::log::warn(&format!("Xenia: patch list unavailable ({error})"));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_groups_revisions_without_exposing_a_writable_document() {
+        let root = std::env::temp_dir().join(format!("aster-xenia-preview-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let folder = root.join("patches");
+        fs::create_dir(&folder).unwrap();
+        for (i, title, name) in [(1, "12345678", "60 FPS"), (2, "12345678", "60 FPS"), (3, "87654321", "Other title")] {
+            let text = format!(r#"title_id = "{title}"
+hash = "0123456789ABCDE{i}"
+[[patch]]
+name = "{name}"
+is_enabled = false
+"#);
+            fs::write(folder.join(format!("12345678_{i}.patch.toml")), text).unwrap();
+        }
+        let mut names = std::collections::BTreeSet::new();
+        assert!(scan(&root, 0x12345678, None, &mut names).unwrap().is_none());
+        assert_eq!(names.into_iter().collect::<Vec<_>>(), ["60 FPS"]);
+        assert!(scan(&root, 0x12345678, Some(0x0123456789ABCDE1), &mut Default::default()).unwrap().is_some());
+        assert!(scan(&root, 0x12345678, Some(0x0123456789ABCDE3), &mut Default::default()).unwrap().is_none());
+        for i in 1..=3 { fs::remove_file(folder.join(format!("12345678_{i}.patch.toml"))).unwrap(); }
+        fs::remove_dir(folder).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn only_a_single_compatible_performance_option_is_selected() {

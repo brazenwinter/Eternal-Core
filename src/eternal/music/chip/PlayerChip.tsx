@@ -14,6 +14,14 @@
 // view, Warp, boot, sleep, the screensaver, the Control Center, the visualiser, while Activities' drop hangs from the clock,
 // while a game page shows only its trailer (G1), and whenever a page with its own player asks (chipAway.ts). Aster mode
 // shows none.
+//
+// Core 3.3.0 (his 3.2.0 tour P2, "doesn't look even"; his call 25 Dec: "With the addition of the second screen let's keep the
+// music player indicator at the top"; board Tour32TopMusic, signed off "Lock in both"): one steady 380 px at 1080p on every
+// page, 36 px from the clock, no box. The cover, then the title and the artist in the clock's own type, and a 4 px line
+// 6 px under the words at the same height as the clock's download line (white for music, the accent for downloads). A
+// long title scrolls through once as the song starts, then rests at its start and fades at the edge. It never folds: a
+// long tab row slides under the row's own soft edge. While picture in picture plays an episode Core opened, it shows and
+// follows that episode (M3, music/pipFollow.ts through usePlayer).
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../../../api";
 import { t } from "../../../i18n";
@@ -27,13 +35,11 @@ import { useTrailerView } from "../../game/trailerViewState";
 import { usePlayer } from "../player";
 import { usePlayerPulse } from "../playerEngine";
 import { usePlayerChipAway } from "./chipAway";
-import { chipFolds, chipLit, chipShown, chipSubject, TELL_MS, type ChipCover } from "./chipRules";
+import { CHIP_SCROLL_REST_MS, chipLit, chipScroll, chipShown, chipSubject, type ChipCover } from "./chipRules";
 import "./chip.css";
 
 /** Screens drawn over everything that the chip stays out from under (read from the page: they belong to many owners). */
 const MOTION = ".core-boot, .core-sleep, .core-saver, .core-warp";
-/** The page's tab row in the top bar (Library's collections, Emulation's consoles): what the chip makes room for. */
-const TAB_ROW = ".topbar .section-ribbon-outlet .filter-track";
 /** How long the chip takes to leave (the CSS's --core-dur-3) before it gives its room back. */
 const LEAVE_MS = 320;
 
@@ -77,7 +83,7 @@ export function PlayerChip() {
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   useEffect(() => { setPausedAt(current && !playing ? Date.now() : null); }, [!!current, playing]); // eslint-disable-line react-hooks/exhaustive-deps
   const [now, setNow] = useState(() => Date.now());
-  // A song change lights it (and, folded, shows its title for a moment).
+  // A song change lights it.
   const [changedAt, setChangedAt] = useState(0);
   const key = current ? current.key : "";
   useEffect(() => { if (key) setChangedAt(Date.now()); }, [key]);
@@ -85,7 +91,7 @@ export function PlayerChip() {
   const cover = useCover(marks && !!current);
   const shown = marks && chipShown({ loaded: !!current, playing, pausedAt, now, view, cover });
   const lit = chipLit(now, changedAt, pressedAt);
-  // A slow clock for the dimming, the title beside a folded chip and the 10 minutes after a pause.
+  // A slow clock for the 10 minutes after a pause.
   useEffect(() => {
     if (!current) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -93,7 +99,7 @@ export function PlayerChip() {
   }, [!!current]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setNow(Date.now()); }, [pressedAt, changedAt]);
 
-  // In the bar while shown, and a moment longer while it fades, then it gives its room back to the tab row.
+  // In the bar while shown, and a moment longer while it fades.
   const [present, setPresent] = useState(shown);
   const [entered, setEntered] = useState(false);
   useEffect(() => {
@@ -109,62 +115,82 @@ export function PlayerChip() {
     return () => window.cancelAnimationFrame(frame);
   }, [present, shown]);
 
-  // Folding: measured against the page's tab row whenever the bar or the row may have changed size.
   const self = useRef<HTMLDivElement>(null);
-  const words = useRef<HTMLSpanElement>(null);
-  const [folded, setFolded] = useState(false);
-  const foldedRef = useRef(folded);
-  foldedRef.current = folded;
-  useLayoutEffect(() => {
-    if (!present) { setFolded(false); return; }
-    const measure = () => {
-      const chip = self.current;
-      const row = document.querySelector<HTMLElement>(TAB_ROW);
-      if (!chip) return;
-      const art = chip.querySelector<HTMLElement>(".core-chip-art");
-      const foldedWidth = art ? art.offsetWidth + 14 : 46;
-      const full = foldedWidth + (words.current?.scrollWidth ?? 0) + 24;
-      const next = chipFolds({ need: row?.scrollWidth ?? 0, have: row?.clientWidth ?? 0, full, folded: foldedWidth, isFolded: foldedRef.current });
-      if (next !== foldedRef.current) setFolded(next);
-    };
-    measure();
-    const bar = document.querySelector<HTMLElement>(".topbar");
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    if (bar) resize?.observe(bar);
-    // The tab row's content changes without its box resizing (another page's tabs): looked at once a second too.
-    const timer = window.setInterval(measure, 1000);
-    window.addEventListener("resize", measure);
-    return () => { resize?.disconnect(); window.clearInterval(timer); window.removeEventListener("resize", measure); };
-  }, [present, view, key]);
-  const telling = folded && now - changedAt < TELL_MS;
+  const box = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const paused = !playing;
+  const subject = current ? chipSubject({ notice: current.notice, loading: current.state === "loading", paused, artist: current.artist, episode },
+    { ready: t("Getting it ready…"), paused: t("Paused"), podcast: t("Podcast") }) : null;
 
-  // One log line each time it shows: where it sat and whether it folded, so his log says it never covered a page.
+  // The line sits exactly at the clock's download line: its top read from the clock (the clock's box can be 1.1em tall
+  // with the weather mark), again whenever the bar changes size.
+  useLayoutEffect(() => {
+    if (!present) return;
+    const place = () => {
+      const chip = self.current;
+      const clock = document.querySelector<HTMLElement>(".topbar .topbar-clock");
+      if (!chip || !clock) return;
+      const below = clock.getBoundingClientRect().bottom - chip.getBoundingClientRect().top;
+      if (Number.isFinite(below) && below > 0) chip.style.setProperty("--core-chip-line-top", `${below}px`);
+    };
+    place();
+    const bar = document.querySelector<HTMLElement>(".topbar");
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    if (bar) resize?.observe(bar);
+    window.addEventListener("resize", place);
+    return () => { resize?.disconnect(); window.removeEventListener("resize", place); };
+  }, [present]);
+
+  // A long title: the edge fades; when the song starts it scrolls through once (the compositor moves it), then rests.
+  const [long, setLong] = useState(false);
+  const [scrolling, setScrolling] = useState(false);
+  useLayoutEffect(() => {
+    if (!entered) return;
+    const outer = box.current;
+    const inner = text.current;
+    if (!outer || !inner) return;
+    const overflow = inner.scrollWidth - outer.clientWidth;
+    setLong(overflow > 4);
+    const plan = reduced ? null : chipScroll(overflow);
+    if (!plan || typeof inner.animate !== "function") return;
+    const hold = CHIP_SCROLL_REST_MS / plan.ms;
+    const travel = (1 - hold * 2) / 2;
+    setScrolling(true);
+    const run = inner.animate([
+      { transform: "translateX(0)", offset: 0 },
+      { transform: "translateX(0)", offset: hold, easing: "ease-in-out" },
+      { transform: `translateX(${-plan.distance}px)`, offset: hold + travel },
+      { transform: `translateX(${-plan.distance}px)`, offset: hold * 2 + travel, easing: "ease-in-out" },
+      { transform: "translateX(0)", offset: 1 },
+    ], { duration: plan.ms, fill: "none" });
+    run.onfinish = () => setScrolling(false);
+    return () => { run.cancel(); setScrolling(false); };
+  }, [entered, key, subject, reduced]);
+
+  // One log line each time it shows: where it sat and its width, so his log says it's the same everywhere.
   const logged = useRef(false);
   useEffect(() => {
     if (!entered) { logged.current = false; return; }
     if (logged.current) return;
     logged.current = true;
-    const box = self.current?.getBoundingClientRect();
-    if (box) api.log("info", `[core:music] chip: in the top bar at x=${Math.round(box.left)}..${Math.round(box.right)}, y=${Math.round(box.top)}..${Math.round(box.bottom)}, ${foldedRef.current ? "folded to its cover" : "full"} (${view})`);
+    const rect = self.current?.getBoundingClientRect();
+    if (rect) api.log("info", `[core:music] chip: in the top bar at x=${Math.round(rect.left)}..${Math.round(rect.right)}, y=${Math.round(rect.top)}..${Math.round(rect.bottom)}, `
+      + `${Math.round(rect.width)} px wide${episode ? ", an episode" : ""} (${view})`);
   }, [entered]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!current || !present) return null;
   const at = current.duration > 0 ? Math.min(1, Math.max(0, current.position / current.duration)) : 0;
-  const paused = !playing;
-  const subject = chipSubject({ notice: current.notice, loading: current.state === "loading", paused, artist: current.artist, episode },
-    { ready: t("Getting it ready…"), paused: t("Paused"), podcast: t("Podcast") });
-  const classes = ["core-chip", entered && shown ? "is-shown" : "", lit ? "is-lit" : "", paused ? "is-paused" : "", folded ? "is-folded" : "",
-    telling ? "is-telling" : "", reduced ? "is-still" : ""].filter(Boolean).join(" ");
+  const classes = ["core-chip", entered && shown ? "is-shown" : "", lit ? "is-lit" : "", paused ? "is-paused" : "", long ? "is-long" : "",
+    scrolling ? "is-scrolling" : "", reduced ? "is-still" : ""].filter(Boolean).join(" ");
   return <div ref={self} className={classes} role="status" aria-label={t("Now playing")} aria-hidden={!shown || undefined}
     style={{ "--core-chip-at": at } as CSSProperties}>
     <span className="core-chip-art" aria-hidden="true">
       {current.art ? <img src={current.art} alt="" draggable={false} /> : <b>{current.title.slice(0, 1)}</b>}
       <span className="core-chip-pause"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg></span>
     </span>
-    <span className="core-chip-artline" aria-hidden="true"><i /></span>
-    <span ref={words} className="core-chip-words">
-      <span className="core-chip-title">{current.title}</span>{subject && <span className="core-chip-artist"> · {subject}</span>}
-      <span className="core-chip-line" aria-hidden="true"><i /></span>
+    <span ref={box} className="core-chip-words">
+      <span ref={text} className="core-chip-text"><span className="core-chip-title">{current.title}</span>{subject && <span className="core-chip-artist"> · {subject}</span>}</span>
     </span>
+    <span className="core-chip-line" aria-hidden="true"><i /></span>
   </div>;
 }

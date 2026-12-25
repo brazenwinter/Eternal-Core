@@ -18,6 +18,9 @@
 //!
 //! Core 3.1.0 (emulation item 14): a "Start times" section in self-checks.txt, each emulator's launches per game, from the
 //! `[core:start]` lines (start_times.rs). Measured only.
+//!
+//! Core 3.3.0: a "Core's own starts" section, each start's marks and what Core's processes held after 2 and 10 minutes, from
+//! the `[core:startup]` lines (boot_report.rs).
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -398,6 +401,20 @@ const GLIDE_KINDS: [&str; 2] = ["orbit", "tab"];
 /// Opens needed before "no move at all" means the glide is broken, not that he only opened and closed it.
 const GLIDE_OPENS_MIN: usize = 3;
 
+/// 3.3.0 (3.2.0 tour, Motion step 4: "nothing ships as fixed until it passes"): a page and move passes only when nine
+/// moves in ten do, not the middle one: the frame rate is read at the 10th percentile, the press, first movement and
+/// first frame at the 90th. The worst gap was already read at its worst.
+const MOTION_SHARE: &str = "nine moves in ten";
+/// 3.3.0: the moves the 3.2.0 review named, read together at the top: (kind, page, label); page "*" is every page.
+const REVIEW_MOVES: [(&str, &str, &str); 6] = [
+    ("controlCenter", "streaming", "Streaming, Control Center"),
+    ("tab", "library", "Library, tab"),
+    ("page", "library", "Library, page"),
+    ("page", "emulation", "Emulation, page"),
+    ("page", "game", "Game page"),
+    ("controlCenter", "*", "Every Control Center open"),
+];
+
 /// One `[motion]` line's numbers that the check reads.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct MotionMove {
@@ -409,6 +426,12 @@ pub struct MotionMove {
     pub worst: Option<f64>,
     /// What moved, when the kind has more than one (orbit and tab: "open" or "move"; drop: "open" or "close").
     pub what: Option<String>,
+    /// 3.3.0: to the first visible movement (`move_ms`), the new tab's render landing (`ready_ms`), and where the longest
+    /// script of the move's longest frame came from (`src`: a source file and line since 3.3.0, a packed file before).
+    pub moved: Option<f64>,
+    pub ready: Option<f64>,
+    pub long: Option<f64>,
+    pub src: Option<String>,
 }
 
 /// Every `[motion]` line in a log, in order. Other lines, and lines with no kind, are skipped.
@@ -428,6 +451,10 @@ pub fn motion_moves(text: &str) -> Vec<MotionMove> {
                 "fps" => found.fps = number,
                 "worst_ms" => found.worst = number,
                 "what" => found.what = Some(value.chars().take(24).collect()),
+                "move_ms" => found.moved = number,
+                "ready_ms" => found.ready = number,
+                "long_ms" => found.long = number,
+                "src" => found.src = Some(value.chars().take(80).collect()),
                 _ => {}
             }
         }
@@ -451,6 +478,14 @@ pub fn median(values: &[f64]) -> Option<f64> {
     Some(if n % 2 == 1 { list[n / 2] } else { (list[n / 2 - 1] + list[n / 2]) / 2.0 })
 }
 
+/// The 10th percentile, nearest rank (3.3.0: the frame rate nine moves in ten reach).
+pub fn p10(values: &[f64]) -> Option<f64> {
+    let list = sorted(values.iter().copied());
+    if list.is_empty() { return None; }
+    let rank = ((list.len() as f64) * 0.1).ceil() as usize;
+    Some(list[rank.clamp(1, list.len()) - 1])
+}
+
 /// The 90th percentile, nearest rank.
 pub fn p90(values: &[f64]) -> Option<f64> {
     let list = sorted(values.iter().copied());
@@ -464,7 +499,7 @@ pub fn motion_check(moves: &[MotionMove]) -> String {
     let mut lines = vec!["Motion check (every move Core logged on this PC, per page):".to_owned()];
     lines.push(format!("  Targets: {MOTION_FPS:.0} frames a second or more during a move, no gap between frames over {MOTION_GAP_MS:.0} ms, \
         {MOTION_PRESS_MS:.0} ms or less from the press to the first movement (the Control Center {MOTION_PRESS_CC_MS:.0} ms), \
-        {MOTION_FIRST_MS:.0} ms or less to a page's first frame."));
+        {MOTION_FIRST_MS:.0} ms or less to a page's first frame; each reached by {MOTION_SHARE} (3.3.0)."));
     if moves.is_empty() {
         lines.push("  No [motion] lines in these logs: nothing moved while they were written, or Core is older than 3.0.0.".into());
         return lines.join("\r\n") + "\r\n";
@@ -475,33 +510,7 @@ pub fn motion_check(moves: &[MotionMove]) -> String {
     let mut rows = Vec::new();
     let mut short = 0;
     for ((page, kind), list) in &groups {
-        let fps: Vec<f64> = list.iter().filter_map(|found| found.fps).collect();
-        let worst: Vec<f64> = list.iter().filter_map(|found| found.worst).collect();
-        let press: Vec<f64> = list.iter().filter_map(|found| found.press).collect();
-        let first: Vec<f64> = list.iter().filter_map(|found| found.first).collect();
-        let press_target = if kind == "controlCenter" { MOTION_PRESS_CC_MS } else { MOTION_PRESS_MS };
-        let mut misses = Vec::new();
-        let mut parts = Vec::new();
-        if let Some(middle) = median(&fps) {
-            let lowest = fps.iter().copied().fold(f64::INFINITY, f64::min);
-            parts.push(format!("{middle:.0} fps (lowest {lowest:.0})"));
-            if middle < MOTION_FPS { misses.push(format!("fps under {MOTION_FPS:.0}")); }
-        }
-        if let Some(middle) = median(&worst) {
-            let most = worst.iter().copied().fold(0.0, f64::max);
-            parts.push(format!("longest gap {middle:.0} ms (worst {most:.0})"));
-            if most > MOTION_GAP_MS { misses.push(format!("a gap over {MOTION_GAP_MS:.0} ms")); }
-        }
-        if let (Some(middle), Some(high)) = (median(&press), p90(&press)) {
-            parts.push(format!("press {middle:.0} ms (p90 {high:.0})"));
-            if middle > press_target { misses.push(format!("press over {press_target:.0} ms")); }
-        }
-        if kind == "page" {
-            if let Some(middle) = median(&first) {
-                parts.push(format!("first frame {middle:.0} ms"));
-                if middle > MOTION_FIRST_MS { misses.push(format!("first frame over {MOTION_FIRST_MS:.0} ms")); }
-            }
-        }
+        let (parts, misses) = motion_verdict(kind, list);
         let verdict = if misses.is_empty() { "pass".to_owned() } else { short += 1; format!("FALLS SHORT: {}", misses.join(", ")) };
         let count = list.len();
         rows.push(format!("  {page}, {kind} ({count} move{}): {} · {verdict}", if count == 1 { "" } else { "s" }, parts.join(" · ")));
@@ -518,8 +527,97 @@ pub fn motion_check(moves: &[MotionMove]) -> String {
     let total = groups.len() + glides.len();
     lines.push(format!("  {} moves on {pages} page{}: {} pass, {short} fall short.", moves.len(), if pages == 1 { "" } else { "s" }, total - short));
     lines.push(String::new());
+    lines.extend(review_moves(moves));
+    lines.push(String::new());
     lines.extend(rows);
+    let sites = long_frame_sites(moves);
+    if !sites.is_empty() {
+        lines.push(String::new());
+        lines.extend(sites);
+    }
     lines.join("\r\n") + "\r\n"
+}
+
+/// One page and move's figures and what falls short of the targets (3.3.0: read for nine moves in ten).
+fn motion_verdict(kind: &str, list: &[&MotionMove]) -> (Vec<String>, Vec<String>) {
+    let fps: Vec<f64> = list.iter().filter_map(|found| found.fps).collect();
+    let worst: Vec<f64> = list.iter().filter_map(|found| found.worst).collect();
+    let press: Vec<f64> = list.iter().filter_map(|found| found.press).collect();
+    let moved: Vec<f64> = list.iter().filter_map(|found| found.moved).collect();
+    let first: Vec<f64> = list.iter().filter_map(|found| found.first).collect();
+    let ready: Vec<f64> = list.iter().filter_map(|found| found.ready).collect();
+    let press_target = if kind == "controlCenter" { MOTION_PRESS_CC_MS } else { MOTION_PRESS_MS };
+    let mut misses = Vec::new();
+    let mut parts = Vec::new();
+    if let Some(middle) = median(&fps) {
+        let lowest = fps.iter().copied().fold(f64::INFINITY, f64::min);
+        let tenth = p10(&fps).unwrap_or(middle);
+        parts.push(format!("{middle:.0} fps (p10 {tenth:.0}, lowest {lowest:.0})"));
+        if tenth < MOTION_FPS { misses.push(format!("fps under {MOTION_FPS:.0}")); }
+    }
+    if let Some(middle) = median(&worst) {
+        let most = worst.iter().copied().fold(0.0, f64::max);
+        parts.push(format!("longest gap {middle:.0} ms (worst {most:.0})"));
+        if most > MOTION_GAP_MS { misses.push(format!("a gap over {MOTION_GAP_MS:.0} ms")); }
+    }
+    if let (Some(middle), Some(high)) = (median(&press), p90(&press)) {
+        parts.push(format!("press {middle:.0} ms (p90 {high:.0})"));
+        // 3.3.0: with move_ms logged, the press target is read on the first visible movement instead.
+        if moved.is_empty() && high > press_target { misses.push(format!("press over {press_target:.0} ms")); }
+    }
+    if let (Some(middle), Some(high)) = (median(&moved), p90(&moved)) {
+        parts.push(format!("first movement {middle:.0} ms (p90 {high:.0})"));
+        if high > press_target { misses.push(format!("first movement over {press_target:.0} ms")); }
+    }
+    if kind == "page" {
+        if let (Some(middle), Some(high)) = (median(&first), p90(&first)) {
+            parts.push(format!("first frame {middle:.0} ms (p90 {high:.0})"));
+            if high > MOTION_FIRST_MS { misses.push(format!("first frame over {MOTION_FIRST_MS:.0} ms")); }
+        }
+        // 3.3.0: the new tab renders in slices; when its render landed is shown, not judged (no target signed off).
+        if let (Some(middle), Some(high)) = (median(&ready), p90(&ready)) {
+            parts.push(format!("page ready {middle:.0} ms (p90 {high:.0})"));
+        }
+    }
+    (parts, misses)
+}
+
+/// 3.3.0: the moves the 3.2.0 review named, each with its verdict, so the next tour answers "did the Motion work land?"
+/// in six lines. A move with no line in the logs says so (not tried this tour) rather than passing.
+pub fn review_moves(moves: &[MotionMove]) -> Vec<String> {
+    let mut lines = vec!["  The review's moves (3.2.0 tour):".to_owned()];
+    for (kind, page, label) in REVIEW_MOVES {
+        let list: Vec<&MotionMove> = moves.iter().filter(|found| found.kind == kind && (page == "*" || found.page == page)).collect();
+        if list.is_empty() { lines.push(format!("    {label}: no moves logged this time")); continue; }
+        let (parts, misses) = motion_verdict(kind, &list);
+        let verdict = if misses.is_empty() { "pass".to_owned() } else { format!("FALLS SHORT: {}", misses.join(", ")) };
+        lines.push(format!("    {label} ({} move{}): {} · {verdict}", list.len(), if list.len() == 1 { "" } else { "s" }, parts.join(" · ")));
+    }
+    lines
+}
+
+/// 3.3.0 (tour Motion, step 3): where the long frames' longest scripts came from, most first. Since 3.3.0 `src` is a source
+/// file and line (`src/input.ts:1254`); React's scheduler (`scheduler:…`) means React's own render work.
+pub fn long_frame_sites(moves: &[MotionMove]) -> Vec<String> {
+    let mut counts: std::collections::BTreeMap<&str, (usize, f64, std::collections::BTreeSet<&str>)> = std::collections::BTreeMap::new();
+    for found in moves {
+        let Some(src) = found.src.as_deref() else { continue };
+        let entry = counts.entry(src).or_insert((0, 0.0, Default::default()));
+        entry.0 += 1;
+        entry.1 = entry.1.max(found.long.unwrap_or(0.0));
+        entry.2.insert(found.kind.as_str());
+    }
+    if counts.is_empty() { return Vec::new(); }
+    let blamed: usize = counts.values().map(|(count, _, _)| *count).sum();
+    let mut list: Vec<_> = counts.into_iter().collect();
+    list.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    let mut lines = vec![format!("  Long frames by where their longest script started ({blamed} named):")];
+    for (src, (count, longest, kinds)) in list.into_iter().take(8) {
+        let note = if src.starts_with("scheduler:") { " (React's render work)" } else { "" };
+        let kinds = kinds.into_iter().collect::<Vec<_>>().join(", ");
+        lines.push(format!("    {src}{note}: {count} (longest {longest:.0} ms; {kinds})"));
+    }
+    lines
 }
 
 /// 3.1.0 (M5): per gliding kind that logged any opens or moves, across every page: (kind, opens, moves, passes). It falls
@@ -584,6 +682,12 @@ fn checks_text(checks: &Value) -> String {
         lines.push(String::new());
         lines.extend(voice_text(&checks["voice"]));
     }
+    // Core 3.3.0: the second screen (two_screens.rs report): one line each, no names of anything private.
+    if let Some(screens) = checks.get("screens").and_then(Value::as_object) {
+        lines.push(String::new());
+        lines.push("Second screen (the monitor under the TV):".into());
+        for (key, value) in screens { lines.push(format!("  {key}: {value}")); }
+    }
     lines.join("\r\n") + "\r\n"
 }
 
@@ -618,7 +722,9 @@ async fn self_checks(app: &AppHandle, health: Option<Value>, music: Option<Value
     let shops = super::shop_check::report_lines(app);
     // Core 3.2.0 (tour F1): where Windows' Documents really is, and whether it's in OneDrive.
     let documents = tauri::async_runtime::spawn_blocking(super::core_folders::documents_where).await.unwrap_or_default();
-    json!({ "saved": saved, "version": app.package_info().version.to_string(), "health": health, "windows": windows,
+    // Core 3.3.0 (S1-S3, R3): the second screen, the monitor over the cable, the dock's cost beside a game (two_screens.rs).
+    let screens = { let app = app.clone(); tauri::async_runtime::spawn_blocking(move || super::two_screens::report(&app)).await.unwrap_or_default() };
+    json!({ "screens": screens, "saved": saved, "version": app.package_info().version.to_string(), "health": health, "windows": windows,
         "downloads": downloads, "music": music, "voice": voice, "steamQuiet": steam_quiet, "shops": shops,
         "documents": documents })
 }
@@ -673,17 +779,21 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
         // The log's own line comes first, so this report's aster.log says it was made.
         let mut moves = Vec::new();
         let mut starts = Vec::new(); // Core 3.1.0 (emulation item 14): each emulator's start time (start_times.rs)
+        let mut boots = Vec::new(); // Core 3.3.0: Core's own starts, each log's in its own order (boot_report.rs)
         for name in log_files(&names) {
             let Some(text) = read_text(&logs.join(&name)) else { continue };
             // 3.0.0 (M4): the Motion check reads the page's [motion] lines from Core's own logs.
             if name.to_ascii_lowercase().starts_with("aster") { moves.extend(motion_moves(&text)); starts.extend(super::start_times::parse(&text)); }
+            // aster.log comes first in the list and holds the newest starts: older copies go in front.
+            if name.to_ascii_lowercase().starts_with("aster") { let mut older = super::boot_report::parse(&text); older.append(&mut boots); boots = older; }
             let (clean, changed) = scrub_text(&text);
             scrubbed += changed;
             entries.push((name, clean));
         }
         let json = serde_json::to_string_pretty(&checks).unwrap_or_else(|_| "{}".into());
         let (json, changed_json) = scrub_text(&json);
-        let (text, changed_text) = scrub_text(&format!("{}\r\n{}\r\n{}", checks_text(&checks), motion_check(&moves), super::start_times::section(&starts)));
+        let (text, changed_text) = scrub_text(&format!("{}\r\n{}\r\n{}\r\n{}", checks_text(&checks), super::boot_report::section(&boots), motion_check(&moves),
+            super::start_times::section(&starts)));
         scrubbed += changed_json + changed_text;
         entries.push(("self-checks.json".into(), json));
         entries.push(("self-checks.txt".into(), text));
@@ -829,7 +939,7 @@ mod tests {
             1798 INFO  [ui] [motion] page=home fps=120\n";
         let moves = motion_moves(log);
         assert_eq!(moves.len(), 2);
-        assert_eq!(moves[0], MotionMove { kind: "sheet".into(), page: "library".into(), press: Some(38.0), first: Some(12.0), fps: Some(118.0), worst: Some(18.0), what: None });
+        assert_eq!(moves[0], MotionMove { kind: "sheet".into(), page: "library".into(), press: Some(38.0), first: Some(12.0), fps: Some(118.0), worst: Some(18.0), what: None, ..Default::default() });
         assert_eq!(moves[1].press, None, "a move no press started has no press time");
         assert_eq!(moves[1].kind, "controlCenter");
     }
@@ -854,10 +964,13 @@ mod tests {
         ].join("\n");
         let text = motion_check(&motion_moves(&log));
         assert!(text.contains("5 moves on 2 pages: 2 pass, 1 fall short."), "{text}");
-        assert!(text.contains("  home, page (2 moves): 117 fps (lowest 116) · longest gap 16 ms (worst 19) · press 36 ms (p90 40) · first frame 65 ms · pass"), "{text}");
-        assert!(text.contains("  home, controlCenter (2 moves): 77 fps (lowest 74) · longest gap 99 ms (worst 158) · press 119 ms (p90 147) · FALLS SHORT: fps under 110, a gap over 25 ms, press over 100 ms"), "{text}");
+        assert!(text.contains("  home, page (2 moves): 117 fps (p10 116, lowest 116) · longest gap 16 ms (worst 19) · press 36 ms (p90 40) · first frame 65 ms (p90 70) · pass"), "{text}");
+        assert!(text.contains("  home, controlCenter (2 moves): 77 fps (p10 74, lowest 74) · longest gap 99 ms (worst 158) · press 119 ms (p90 147) · FALLS SHORT: fps under 110, a gap over 25 ms, press over 100 ms"), "{text}");
         // No press: no press figure and no press verdict; a sheet has no first-frame target.
-        assert!(text.contains("  library, sheet (1 move): 119 fps (lowest 119) · longest gap 9 ms (worst 9) · pass"), "{text}");
+        assert!(text.contains("  library, sheet (1 move): 119 fps (p10 119, lowest 119) · longest gap 9 ms (worst 9) · pass"), "{text}");
+        // 3.3.0: the review's moves come first; one not tried says so instead of passing.
+        assert!(text.contains("    Every Control Center open (2 moves): 77 fps"), "{text}");
+        assert!(text.contains("    Library, tab: no moves logged this time"), "{text}");
     }
 
     #[test]
@@ -881,6 +994,31 @@ mod tests {
         // Opening Orbit twice without moving is no fault.
         let few = [line("orbit", "home", "open"), line("orbit", "home", "open")].join("\n");
         assert_eq!(glide_check(&motion_moves(&few)), vec![("orbit".to_owned(), 2, 0, true)]);
+    }
+
+    #[test]
+    fn the_motion_check_reads_nine_moves_in_ten_first_movement_and_sources() {
+        let line = |fps: u32, moved: &str, extra: &str| format!(
+            "INFO  [ui] [motion] kind=page page=emulation press_ms=240 first_ms=12 {moved}frames=40 dur_ms=330 fps={fps} hz=120 worst_ms=9 over_17ms=0 over_25ms=0{extra}");
+        // Nine smooth moves and one at 60 fps: the middle passes, nine in ten don't reach 110 (p10 is the slow one).
+        let mut log: Vec<String> = (0..9).map(|_| line(120, "move_ms=8 ready_ms=180 ", "")).collect();
+        log.push(line(60, "move_ms=9 ready_ms=420 ", " long_ms=230 blame=D script_ms=200 render_ms=5 src=scheduler:121"));
+        let moves = motion_moves(&log.join("\n"));
+        assert_eq!(moves[0].moved, Some(8.0));
+        assert_eq!(moves[0].ready, Some(180.0));
+        assert_eq!(moves[9].src.as_deref(), Some("scheduler:121"));
+        let text = motion_check(&moves);
+        // The press (240 ms, the old probe's first frame after the render) gives way to the first visible movement.
+        assert!(text.contains("  emulation, page (10 moves): 120 fps (p10 60, lowest 60) · longest gap 9 ms (worst 9) · press 240 ms (p90 240) · first movement 8 ms (p90 8) · first frame 12 ms (p90 12) · page ready 180 ms (p90 180) · FALLS SHORT: fps under 110"), "{text}");
+        assert!(text.contains("    Emulation, page (10 moves):"), "{text}");
+        assert!(text.contains("  Long frames by where their longest script started (1 named):"), "{text}");
+        assert!(text.contains("    scheduler:121 (React's render work): 1 (longest 230 ms; page)"), "{text}");
+        let sites = long_frame_sites(&motion_moves("INFO [motion] kind=tab page=library fps=20 long_ms=200 src=src/views/Library.tsx:400\n\
+            INFO [motion] kind=page page=game fps=90 long_ms=60 src=src/input.ts:1254\nINFO [motion] kind=page page=club fps=90 long_ms=90 src=src/input.ts:1254\n"));
+        assert_eq!(sites[1], "    src/input.ts:1254: 2 (longest 90 ms; page)");
+        assert_eq!(sites[2], "    src/views/Library.tsx:400: 1 (longest 200 ms; tab)");
+        assert_eq!(p10(&[5.0, 1.0, 3.0]), Some(1.0));
+        assert_eq!(p10(&[]), None);
     }
 
     #[test]

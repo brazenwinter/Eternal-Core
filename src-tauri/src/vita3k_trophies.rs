@@ -97,6 +97,17 @@ pub(crate) fn launch_storage(executable: &Path) -> Result<PathBuf, &'static str>
     Ok(storage)
 }
 
+/// Core 3.3.0: where this copy keeps its saves, there or not yet, and the user its settings name (eternal/emu_save_folders.rs).
+pub(crate) fn save_storage(executable: &Path) -> Result<(PathBuf, Option<String>), &'static str> {
+    let parent = executable.parent().filter(|dir| dir.is_absolute())
+        .and_then(|dir| dir.canonicalize().ok()).ok_or(PROFILE_NOT_FOUND)?;
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).map(|path| path.join("Vita3K/Vita3K"));
+    let (storage, config) = profile_storage(&parent, &parent, roaming.as_deref(), &[])?;
+    let user = config.user.map(|user| if valid_user(&user) { Ok(user) } else { Err(CHOOSE_USER) }).transpose()?;
+    // Without Windows' long path mark, as every other path here.
+    Ok((storage.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| !path.starts_with("UNC")).map(PathBuf::from).unwrap_or(storage), user))
+}
+
 pub(crate) fn app_directory(executable: &Path) -> Option<PathBuf> {
     launch_storage(executable).ok()?.join("ux0/app").canonicalize().ok().filter(|path| path.is_dir())
 }

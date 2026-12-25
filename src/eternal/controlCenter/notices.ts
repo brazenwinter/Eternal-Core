@@ -7,8 +7,8 @@ export type FoldedNotice = { notice: Notice; count: number };
 export function foldNotices(notices: readonly Notice[]): FoldedNotice[] {
   const rows = new Map<string, FoldedNotice>();
   for (const notice of notices) {
-    // Discord messages are each their own, even with the same words.
-    const key = notice.category === "discord" ? notice.id
+    // Discord messages are each their own, even with the same words (3.3.0: Steam friends' too).
+    const key = notice.category === "discord" || notice.category === "steamFriends" ? notice.id
       : `${notice.category}\u0000${noticeText(notice)}\u0000${typeof notice.media?.detail === "string" ? notice.media.detail : ""}`;
     const row = rows.get(key);
     if (row) row.count++;

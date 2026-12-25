@@ -273,11 +273,23 @@
    *  "queue" picks item `at` (`target`) in the app's own queue, then checks it started. "restart": Previous more than
    *  3 s into a song (or with nothing before it) starts it again. "list": Previous from the first song of Up next goes
    *  to the song before it in Core's list. "api": no song to pick (the end of Up next), so the player's own Next. */
+  /** 3.3.0 (N5, the tour's Next: 3 s by navigation, then three more skips in a row): where the app's queue doesn't
+   *  follow the song that plays (its selected item is another song: Core's list isn't YouTube Music's queue), a pick in
+   *  that queue never starts anything. There Next drives the page's own next first ("own": the player's nextVideo,
+   *  checked), then YouTube Music's navigation to the same song. */
+  function queueFollows(items, playingId) {
+    if (!playingId) return true;
+    const renderer = rendererOf(items[selectedIndex(items, playingId)]);
+    if (!renderer?.videoId) return true;
+    return renderer.videoId === playingId || twins(items, renderer.videoId, playingId);
+  }
   function stepPlan({ items, playingId, direction, repeat, time, before }) {
     const selected = selectedIndex(items, playingId);
+    const follows = queueFollows(items, playingId);
     const pick = (at) => {
       const renderer = rendererOf(items[at]);
-      return renderer?.videoId ? { kind: "queue", at, target: renderer.videoId } : null;
+      if (!renderer?.videoId) return null;
+      return follows ? { kind: "queue", at, target: renderer.videoId } : { kind: "own", at, target: renderer.videoId };
     };
     if (direction < 0) {
       if (Number(time) > 3) return { kind: "restart" };
@@ -287,6 +299,17 @@
     if (selected >= 0 && selected + 1 < items.length) return pick(selected + 1) ?? { kind: "api" };
     if (selected >= 0 && repeat === "all" && items.length > 1) return pick(0) ?? { kind: "api" };
     return { kind: "api" };
+  }
+  /** 3.3.0 (N5): whether a Next or Previous press goes ahead. "pending": one is still on its way (no result yet, under
+   *  6 s): presses made meanwhile merge into it, so four quick presses never skip four songs. "late": the press reached
+   *  the page more than 3 s after Core sent it (`sentAt`, ms), so it would land on whatever plays by then. Else null.
+   *  The page only writes a result down when it checks (1.2 s and later), so a step whose new song (`playing`, with the
+   *  player's `state` playing or paused) is already there has arrived, and the next press goes ahead. */
+  function stepMerge({ step, at, sentAt, playing, state }) {
+    if (Number(sentAt) > 0 && at - Number(sentAt) > 3000) return "late";
+    if (step && playing && playing !== step.from && (state === 1 || state === 2)) return null;
+    if (step && step.result == null && at - Number(step.at) < 6000) return "pending";
+    return null;
   }
   /** The queue store's action that puts YouTube Music's own items for some songs at `index`. */
   const addAction = (contents, index, nextId) => ({ type: "ADD_ITEMS",
@@ -301,7 +324,15 @@
     return Math.max(0, Math.round(nowAt - end));
   }
 
-  const map = { rendererOf, selectedIndex, entryOf, entriesOf, queueOf, locate, repeatOf, stateOf, nowOf, queueSteps, stepPlan, addAction, gapOf,
+  /** Core 3.3.0 (his 3.2.0 tour P5): the <video>'s volume for a fade. `base` is YouTube Music's own volume (0 to 100),
+   *  which the fade never changes; `gain` (0 to 1) is Core's transient level on top of it. */
+  function gainedVolume(base, gain) {
+    const level = Math.min(100, Math.max(0, Number(base) || 0)) / 100;
+    const share = Math.min(1, Math.max(0, Number.isFinite(Number(gain)) ? Number(gain) : 1));
+    return Math.round(level * share * 1000) / 1000;
+  }
+
+  const map = { gainedVolume, rendererOf, selectedIndex, entryOf, entriesOf, queueOf, locate, repeatOf, stateOf, nowOf, queueSteps, stepPlan, queueFollows, stepMerge, addAction, gapOf,
     idsOf, twins, startOf, reloadDue, coverOf, mediaArtOf, radioDue, radioIds, twinEntryOf, ELSEWHERE_LINE, AD_LINE };
   root.__coreYtmMap = map;
 
@@ -322,7 +353,11 @@
   const post = (message) => {
     const view = root.chrome?.webview;
     if (typeof view?.postMessage !== "function") { P.failed++; P.error = "no chrome.webview"; return false; }
-    try { view.postMessage({ coreYtm: 1, ...message }); P.sent++; return true; }
+    // 3.3.0 (N6, "page messages never reach Core"): sent as text, never as an object. The window's first listener
+    // (Tauri's own, added when the window is made) reads every message as text and fails on an object; WebView2 then
+    // stops and Core's listener, added after it, never hears a word. Aster's own page bridges send text for the same
+    // reason (discord_calls.js, youtube_site_navigation.js).
+    try { view.postMessage(JSON.stringify({ coreYtm: 1, ...message })); P.sent++; return true; }
     catch (error) { P.failed++; P.error = clip(error?.name ?? error, 60); return false; }
   };
   const remember = (line) => {
@@ -387,6 +422,9 @@
     radio: new Set(Array.isArray(kept.radio) ? kept.radio.filter((id) => ID.test(id)) : []), seeded: ID.test(kept.seeded ?? "") ? kept.seeded : null, radioing: false, radioLast: null,
     // 3.2.0 (M1): the last Next or Previous (which way it went, from and to, and how it ended), for Core's reads.
     step: null, stepToken: 0,
+    // 3.3.0 (P5): Core's fade level on top of YouTube Music's own volume, and that volume as it was when the fade began.
+    // `gainOwn` is the level the player itself had put on the <video> (`gainOn`), `gainSet` what the fade last put there.
+    gain: 1, gainBase: null, gaining: false, gainSaid: -1, gainOn: null, gainOwn: 1, gainSet: -1,
   };
   function keep() {
     try {
@@ -409,7 +447,7 @@
     let mediaArt = null;
     try { mediaArt = matches ? null : mediaArtOf(root.navigator?.mediaSession?.metadata); } catch { mediaArt = null; }
     const nowValue = nowOf({ code: code(), data, time: player?.getCurrentTime?.(), duration: player?.getDuration?.(),
-      volume: S.silent ? S.silent.volume : player?.getVolume?.(), entry: queue.current, shuffle: S.shuffle, repeat: repeatNow(),
+      volume: S.silent ? S.silent.volume : S.gainBase ?? player?.getVolume?.(), entry: queue.current, shuffle: S.shuffle, repeat: repeatNow(),
       ad: S.ad, elsewhere: S.elsewhere, want: S.want, wantItem: S.wantItem,
       twin: matches ? null : twinEntryOf(all, data.video_id), mediaArt });
     return { now: nowValue, queue };
@@ -680,17 +718,13 @@
       }, 2500);
       return;
     }
-    // "queue": the same pick choosing a song in Up next makes.
     const { at, target } = plan;
-    dispatch({ type: "SET_INDEX", payload: at });
-    setTimeout(() => {
-      if (mine !== S.stepToken) return;
-      if (moved(target)) { done("moved", `by queue, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`); return; }
-      // The pick didn't start it: the queue back on the song playing, then the song through the app's own navigation
-      // (its 4 s fallback opens the song's own address, as for any start).
+    /** The song through YouTube Music's own navigation (its 4 s fallback opens the song's own address, as for any
+     *  start); if after that nothing new plays, the queue goes back on the song playing and Core gets the real Up next. */
+    const navigation = (line) => {
       restoreIndex(from);
       S.step.way = "navigation";
-      say(`${what}: picking ${target} in Up next didn't start it (player state ${code()}, playing ${playingId() ?? "none"}); trying YouTube Music's own navigation`);
+      say(`${what}: ${line}; trying YouTube Music's own navigation`);
       const now0 = items();
       const selected = selectedIndex(now0, playingId());
       const ahead = direction > 0 ? songsFrom(now0, selected + 1) : songsFrom(now0, Math.max(0, selected - 1));
@@ -709,7 +743,26 @@
           publish(true);
         } else done("moved", `${from ?? "none"} → ${playingId() ?? "none"} (not the song asked for, ${target})`);
       }, 6000);
-    }, 2500);
+    };
+    if (plan.kind === "own") {
+      // 3.3.0 (N5): the app's queue doesn't follow this song, so a pick in it would start nothing: the player's own
+      // next first, checked after 1.2 s, then navigation to the same song.
+      if (direction > 0) player?.nextVideo?.(); else player?.previousVideo?.();
+      setTimeout(() => {
+        if (mine !== S.stepToken) return;
+        if (moved(null)) { done("moved", `by the page's own ${what}, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms (the queue didn't follow this song)`); return; }
+        navigation(`the page's own ${what} didn't move (the queue didn't follow this song, player state ${code()})`);
+      }, 1200);
+      return;
+    }
+    // "queue": the same pick choosing a song in Up next makes. 3.3.0 (N5): checked after 1.5 s (a pick that works
+    // sounds in about 0.3 s on his PC), where 3.2.0 waited 2.5 s before the navigation that worked.
+    dispatch({ type: "SET_INDEX", payload: at });
+    setTimeout(() => {
+      if (mine !== S.stepToken) return;
+      if (moved(target)) { done("moved", `by queue, ${from ?? "none"} → ${playingId()}, ${now() - S.step.at} ms`); return; }
+      navigation(`picking ${target} in Up next didn't start it (player state ${code()}, playing ${playingId() ?? "none"})`);
+    }, 1500);
   }
   function shuffleTo(on) {
     if (on && !S.shuffle) {
@@ -737,18 +790,72 @@
       S.silent = null;
     }
   }
-  function control({ action, value }) {
+  /** 3.3.0 (P5): sets the <video>'s own volume to the level the player gave it times Core's fade level, without moving
+   *  YouTube Music's slider or its saved volume. Applied again whenever the player resets the element. The player's level
+   *  is read from the <video> itself, not worked out from the slider: YouTube plays loud songs under the slider's level
+   *  (its loudness levelling), and a fade that ended on the slider's own number left such a song louder than before. */
+  function holdGain() {
+    const element = media();
+    if (!element || S.gainBase == null) return;
+    if (element !== S.gainOn || Math.abs(element.volume - S.gainSet) >= 0.004) { S.gainOn = element; S.gainOwn = element.volume; }
+    const want = gainedVolume(S.gainOwn * 100, S.gain);
+    S.gainSet = want;
+    if (Math.abs(element.volume - want) < 0.0005) return;
+    S.gaining = true;
+    try { element.volume = want; } catch { /* a page without a player */ }
+    S.gaining = false;
+  }
+  /** The fade is over: the player's own level back on the <video>, unless the player has set a new one meanwhile. */
+  function endGain(base) {
+    const player = movie();
+    if (!S.silent) player?.setVolume?.(base);
+    const element = media();
+    if (element && element === S.gainOn && Math.abs(element.volume - S.gainSet) < 0.004) element.volume = S.gainOwn;
+    S.gainOn = null; S.gainSet = -1;
+  }
+  function gainTo(value) {
+    const gain = Math.min(1, Math.max(0, Number(value)));
+    if (!Number.isFinite(gain)) return false;
+    const player = movie();
+    if (gain < 1 && S.gainBase == null) S.gainBase = S.silent ? S.silent.volume : Number(player?.getVolume?.() ?? 100);
+    S.gain = gain;
+    // One ring line per quarter, so a read of the page shows the fade landed on the <video> itself.
+    const quarter = Math.round(gain * 4);
+    if (quarter !== S.gainSaid) {
+      S.gainSaid = quarter;
+      remember(`gain ${gain.toFixed(2)} on YouTube Music's volume ${S.gainBase ?? "as it is"}`);
+    }
+    if (gain >= 1) {
+      const base = S.gainBase;
+      S.gainBase = null;
+      S.gainSaid = -1;
+      if (base != null) endGain(base);
+      return true;
+    }
+    holdGain();
+    return true;
+  }
+  function control({ action, value, sentAt }) {
     const player = movie();
     switch (action) {
+      // 3.3.0 (P5): many times a second during a fade, so it publishes nothing and keeps nothing.
+      case "gain": return gainTo(value);
       case "play": S.held = false; S.stopped = false; takeBack(); player?.playVideo?.(); break;
       case "pause": S.held = true; player?.pauseVideo?.(); break;
       case "toggle": return control({ action: playingNow() && !S.elsewhere ? "pause" : "play" });
-      case "next": S.held = false; S.pressAt = now(); step(1); break;
-      case "previous": S.held = false; S.pressAt = now(); step(-1); break;
+      case "next": case "previous": {
+        // 3.3.0 (N5): a press while one is on its way merges into it; a press that arrives late is dropped.
+        const merged = stepMerge({ step: S.step, at: now(), sentAt: sentAt, playing: playingId(), state: code() });
+        if (merged) { say(`${action}: ${merged === "late" ? `reached the page ${now() - Number(sentAt)} ms after the press; dropped` : "pressed again while the last press is on its way; merged into it"}`); return true; }
+        S.held = false; S.pressAt = now(); step(action === "next" ? 1 : -1); break;
+      }
       case "seek": player?.seekTo?.(Math.max(0, Number(value) || 0), true); break;
       case "volume": {
         const level = Math.round(Math.min(100, Math.max(0, Number(value) || 0)));
         if (S.silent) { S.silent.volume = level; break; }
+        // 3.3.0 (join review): a volume change during a fade becomes the fade's base, so the fade keeps going from it and
+        // its end doesn't put the old volume back (the snapshot reports the base while a fade runs).
+        if (S.gainBase != null) S.gainBase = level;
         player?.setVolume?.(level);
         if (level > 0) player?.unMute?.();
         break;
@@ -852,6 +959,7 @@
     if (element && element !== elementHooked) {
       elementHooked = element;
       element.addEventListener("timeupdate", onTime);
+      element.addEventListener("volumechange", () => { if (!S.gaining && S.gainBase != null) holdGain(); }); // 3.3.0 (P5)
       element.addEventListener("ended", () => { S.ended = { id: playingId(), at: now() }; });
       element.addEventListener("pause", () => setTimeout(() => {
         if (S.held || code() !== 2) return;
@@ -873,6 +981,7 @@
   /** Once a second: the time while a song plays, and whether WebView2 held the page's timers back. */
   function tick() {
     hook();
+    holdGain(); // 3.3.0 (P5): a new song's element starts at the player's own volume
     const at = now();
     const playing = playingNow();
     if (S.tickAt && playing && at - S.tickAt > 4000) post({ kind: "throttled", ms: at - S.tickAt - 1000, hidden: !!document.hidden });

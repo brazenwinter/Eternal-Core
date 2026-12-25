@@ -19,8 +19,9 @@ import {
   beatenBy, currentPicks, endsText, EVENT_COLOR, eventName, eventShort, EVENTS, formatDay, formatMoment, formatRange, formatSoon,
   hoursText, initials, latestRun, libraryGame, libraryLabel, logCompletion, memberPage, nextWeekReveal, numberText, openLink, pastPick,
   playPick, ratingText, refreshClub, sameGame, seasonState, showInLibrary, useClub, useLibraryGames, voteInDiscord, when, CLUB_SITE,
-  type Board, type ClubEvent, type ClubPick, type Feed, type LeaderRow, type LibraryMatch, type Site,
+  type Board, type ClubEvent, type ClubPick, type Feed, type LeaderRow, type LibraryMatch, type PastGame, type Site,
 } from "./data";
+import { filterPast, isPlainView, movePast, PAST_DEFAULT, PAST_SORTS, pastRows, SORT_LABEL, sortPast, systemsLabel, systemsOf, type PastView } from "./pastModel";
 import { useClubRequest } from "./open";
 import { CLUB_TABS, type ClubTabId } from "./tabs";
 import "./club.css";
@@ -521,79 +522,167 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
 
 // ---- Past picks -------------------------------------------------------------------------------
 
-const PAST_COLUMNS = 7; // 2.1.0 (T20Club): seven covers to a row
+/** "Latest pick · December 2026": the hero's kicker. */
+function latestLine(game: PastGame) {
+  const started = when(latestRun(game)?.starts);
+  return started ? t("Latest pick · {when}", { when: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(started) }) : t("Latest pick");
+}
 
-/** 2.0.0 (T15Club): a grid of covers with the event and the date under each; In library sits on the art. */
-function PastPicks({ active, feed, open }: PanelProps) {
+const STAR = <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3.2l2.6 5.5 6 .8-4.4 4.1 1.1 5.9L12 16.6l-5.3 2.9 1.1-5.9L3.4 9.5l6-.8z" fill="currentColor" /></svg>;
+const BEAT = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
+const label = (entry: { text: string; vars?: Record<string, string | number> } | null) => entry ? t(entry.text, entry.vars) : "";
+
+/** One cover in a row: its console on the art, your own check when you beat it, the club's rating and how many beat it under it. */
+function PastCover({ game, focused, beat, inLibrary, onOpen }: { game: PastGame; focused: boolean; beat: boolean; inLibrary: boolean; onOpen: () => void }) {
+  return <button type="button" className={`core-club-tile core-club-pp-tile${focused ? " is-focused" : ""}`} onClick={onOpen}>
+    <span className="core-club-tile-cover">
+      <span className="core-club-pp-on">
+        <Art src={game.cover} title={game.title} inLibrary={inLibrary} className="core-club-tile-art" />
+        {game.console && <span className="core-club-pp-system">{game.console}</span>}
+        {beat && <span className="core-club-pp-beat" title={t("You beat it")}>{BEAT}</span>}
+      </span>
+      {focused && <FocusLine />}
+    </span>
+    <span className="core-club-pp-under">
+      {game.rating != null && <span className="core-club-pp-rating">{STAR}{ratingText(game.rating)}</span>}
+      {game.beaten != null && <span>{t("Beaten by {n}", { n: numberText(game.beaten) })}</span>}
+    </span>
+  </button>;
+}
+
+/** The focused cover's caption, beside it: console and year, time to beat, the set, how many beat it, and your own beat. */
+function PastCaption({ game, beat, known }: { game: PastGame; beat: boolean; known: boolean }) {
+  const lines: [string, string, boolean?][] = [];
+  if (game.hours) lines.push(["clock", t("About {n} h to beat", { n: numberText(Math.round(game.hours)) })]);
+  if (game.retroAchievements) lines.push(["trophy", t("RetroAchievements set")]);
+  if (game.beaten != null) lines.push(["people", t("Beaten by {n} in the club", { n: numberText(game.beaten) })]);
+  if (known) lines.push(beat ? ["check", t("You beat it"), true] : ["open", t("Not beaten by you yet")]);
+  return <aside className="core-club-pp-caption" aria-live="polite">
+    <strong className="core-club-ell">{game.title}</strong>
+    <span className="core-club-pp-caption-sub">{[game.console, game.year].filter(Boolean).join(" · ")}</span>
+    <ul>{lines.map(([kind, text, good]) => <li key={kind} className={good ? "is-good" : undefined}>{kind === "check" ? BEAT : <span className="core-club-pp-dot" />}{text}</li>)}</ul>
+  </aside>;
+}
+
+/** 2.0.0 (T15Club) a grid of covers; Core 3.3.0 (his 3.2.0 tour K1, board Tour32Club): the club's story on every cover. The
+ *  latest pick leads as a hero, the rest are grouped by year (one row each, moving sideways), each cover carries its console,
+ *  the club's rating, how many beat it and your own check, and the focused one opens a caption beside it. The chips that did
+ *  nothing work: X opens System (one or more), Order (newest, highest rated, most beaten), Only games I beat and Event; L2/R2
+ *  switch the event. */
+function PastPicks({ active, feed, site, open }: PanelProps) {
   const games = useLibraryGames();
-  const [filter, setFilter] = useState<ClubEvent | "all">("all");
-  const [focus, setFocus] = useState(0);
-  const all = useMemo(() => [...(feed?.games ?? [])].filter((game) => game.picks.length)
-    .sort((a, b) => (when(latestRun(b)?.starts) ?? 0) - (when(latestRun(a)?.starts) ?? 0)), [feed]);
-  const list = filter === "all" ? all : all.filter((game) => game.picks.some((run) => run.event === filter));
-  const at = Math.min(focus, Math.max(0, list.length - 1));
+  const member = site?.member ?? null;
+  const [view, setView] = useState<PastView>(PAST_DEFAULT);
+  const [focus, setFocus] = useState({ row: 0, col: 0 });
+  const startOf = (game: PastGame) => when(latestRun(game)?.starts);
+  const all = useMemo(() => sortPast([...(feed?.games ?? [])].filter((game) => game.picks.length), "newest", startOf), [feed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mine = (game: PastGame) => !!beatenBy(member, game);
+  const shown = useMemo(() => sortPast(filterPast(all, view, mine), view.sort, startOf), [all, view, member]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => pastRows(shown, view, startOf), [shown, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const row = Math.min(focus.row, Math.max(0, rows.length - 1));
+  const col = Math.min(focus.col, Math.max(0, (rows[row]?.games.length ?? 1) - 1));
+  const focusedGame = rows[row]?.games[col];
   const box = useRef<HTMLDivElement>(null);
-  useScrollFocus(box, at);
+  const strip = useRef<HTMLDivElement | null>(null);
+  useScrollFocus(box, `${row}:${col}`);
+  useScrollFocus(strip, `${row}:${col}`, { axis: "x", page: row });
+  const systems = useMemo(() => systemsOf(all), [all]);
   const first = all.map((game) => when(game.picks.reduce((min, run) => (when(run.starts) ?? Infinity) < (when(min?.starts) ?? Infinity) ? run : min, game.picks[0])?.starts))
     .filter((ms): ms is number => ms !== null).sort((a, b) => a - b)[0];
-  const filters: (ClubEvent | "all")[] = ["all", ...EVENTS];
-  // 3.0.0 (2.5.0 tour P1: X is options on every screen): the pick, Show in library, and the filter (also on Start).
+  const events: string[] = ["all", ...EVENTS];
+  const change = (next: Partial<PastView>) => { setView((now) => ({ ...now, ...next })); setFocus({ row: 0, col: 0 }); };
+  const nextEvent = (step: number) => change({ event: events[(events.indexOf(view.event) + step + events.length) % events.length] });
+  const eventLabel = view.event === "all" ? t("All events") : eventName({ event: view.event as ClubEvent });
+
+  // 3.0.0 (2.5.0 tour P1: X is options on every screen); 3.3.0: the sheet holds the filter and the order, Start opens it too.
   const [sheet, setSheet] = useState(false);
-  useMeanings("screen", { options: () => { setSheet(true); } }, PANEL, active && !sheet);
+  const [pane, setPane] = useState<"main" | "systems">("main");
+  const openSheet = () => { setPane("main"); setSheet(true); };
+  useMeanings("screen", { options: openSheet, more: openSheet, subTabs: (direction) => nextEvent(direction) }, PANEL, active && !sheet);
 
   useInput((action) => {
-    // Core 2.3.0: Start filters (the page's menu; was Y).
-    if (action === "menu") { setFilter(filters[(filters.indexOf(filter) + 1) % filters.length]); return setFocus(0); } // meaning: more
-    if (!list.length) return false;
-    const column = at % PAST_COLUMNS;
-    if (action === "left") return column > 0 ? setFocus(at - 1) : "edge";
-    if (action === "right") return column < PAST_COLUMNS - 1 && at < list.length - 1 ? setFocus(at + 1) : "edge";
-    if (action === "up") return at >= PAST_COLUMNS ? setFocus(at - PAST_COLUMNS) : "edge";
-    if (action === "down") return at + PAST_COLUMNS < list.length ? setFocus(at + PAST_COLUMNS) : at < list.length - 1 && Math.floor(at / PAST_COLUMNS) < Math.floor((list.length - 1) / PAST_COLUMNS) ? setFocus(list.length - 1) : "edge";
-    if (action === "a") return open(pastPick(list[at]));
+    if (!rows.length) return false;
+    if (action === "up" || action === "down" || action === "left" || action === "right") {
+      const next = movePast(rows, { row, col }, action);
+      return next ? setFocus(next) : "edge";
+    }
+    if (action === "a" && focusedGame) return open(pastPick(focusedGame));
     return false;
   }, PANEL, active && !sheet);
-  useHints(list.length ? [[["lb", "rb"], "Tabs"], ["a", "Open"], ["x", "Options"], ["menu", "Filter"]] : [[["lb", "rb"], "Tabs"], ["x", "Options"], ["menu", "Filter"]], PANEL, active && !sheet);
-  const focusedGame = list[at];
+  useHints([[["lb", "rb"], "Tabs"], [["lt", "rt"], "Event"], ...(focusedGame ? [["a", "Open"] as Hint] : []), ["x", "Change"]], PANEL, active && !sheet);
   const focusedMatch = focusedGame ? libraryGame(games, focusedGame) : null;
-  const pastRows: SheetRow[] = [
+  const systemsChip = label(systemsLabel(view.systems));
+  const mainRows: SheetRow[] = [
+    { id: "system", label: t("System"), sub: t("Pick one or more"), icon: SHEET_ICONS.filter, value: systemsChip, chevron: true, run: () => { setPane("systems"); return "stay" as const; } },
+    { id: "order", label: t("Order"), sub: t("Newest, highest rated or most beaten"), icon: SHEET_ICONS.sort, value: t(SORT_LABEL[view.sort]),
+      run: () => { change({ sort: PAST_SORTS[(PAST_SORTS.indexOf(view.sort) + 1) % PAST_SORTS.length] }); return "stay" as const; } },
+    { id: "beaten", label: t("Only games I beat"), icon: SHEET_ICONS.check, value: view.onlyBeaten ? t("On") : t("Off"), disabled: !member,
+      sub: member ? undefined : t("Add your club name in Settings › Accounts"), run: () => { change({ onlyBeaten: !view.onlyBeaten }); return "stay" as const; } },
+    { id: "event", label: t("Event"), sub: t("L2 and R2 switch it too"), icon: SHEET_ICONS.list, value: eventLabel, run: () => { nextEvent(1); return "stay" as const; } },
+    ...(!isPlainView(view) ? [{ id: "reset", label: t("Show every pick"), icon: SHEET_ICONS.undo, run: () => { change(PAST_DEFAULT); } }] : []),
     ...(focusedGame ? [{ id: "open", label: t("Open"), sub: focusedGame.title, icon: SHEET_ICONS.eye, run: () => open(pastPick(focusedGame)) }] : []),
     ...(focusedMatch ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(focusedMatch) }] : []),
-    { id: "filter", label: t("Events"), icon: SHEET_ICONS.filter, value: filter === "all" ? t("All events") : eventName({ event: filter }),
-      run: () => { setFilter(filters[(filters.indexOf(filter) + 1) % filters.length]); setFocus(0); return "stay" as const; } },
   ];
-  const pastSheet = <OptionsSheet open={sheet && active} context={focusedGame?.title} title={t("Past picks")} sections={[{ rows: pastRows }]} onClose={() => setSheet(false)} />;
+  const systemRows: SheetRow[] = [
+    { id: "system:all", label: t("All systems"), chosen: !view.systems.length, run: () => { change({ systems: [] }); return "stay" as const; } },
+    ...systems.map(({ name, count }) => ({ id: `system:${name}`, label: name, sub: t(count === 1 ? "1 pick" : "{n} picks", { n: count }), chosen: view.systems.includes(name),
+      run: () => { change({ systems: view.systems.includes(name) ? view.systems.filter((entry) => entry !== name) : [...view.systems, name] }); return "stay" as const; } })),
+  ];
+  const pastSheet = <OptionsSheet open={sheet && active} title={pane === "systems" ? t("System") : t("Past picks")} context={pane === "systems" ? t("Pick one or more") : t("Filter and order")}
+    sections={[{ rows: pane === "systems" ? systemRows : mainRows }]} initialId={pane === "systems" ? "system:all" : "system"} onClose={() => { setSheet(false); setPane("main"); }} />;
 
   if (!all.length) return <>{pastSheet}<NoClub feed={feed} site={null} /></>;
-  return <div className="core-club-past">
+  return <div className="core-club-past is-33">
     {pastSheet}
     <div className="core-club-past-head">
       <div className="core-club-chips core-club-filters">
-        <Chip tone="quiet">{filter === "all" ? t("All events") : eventName({ event: filter })}</Chip>
-        <Chip>{t("All systems")}</Chip><Chip>{t("Newest first")}</Chip>
+        <Glyph b="lt" size={0.8} /><Chip tone="quiet">{eventLabel}</Chip><Glyph b="rt" size={0.8} />
+        <Chip tone={view.systems.length ? "quiet" : undefined}>{systemsChip}</Chip>
+        <Chip tone={view.sort !== "newest" ? "quiet" : undefined}>{t(SORT_LABEL[view.sort])}</Chip>
+        {view.onlyBeaten && <Chip tone="good">{t("Only games I beat")}</Chip>}
       </div>
-      <span className="core-club-quiet">{first ? t("{n} picks since {when}", { n: all.length, when: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(first) })
+      <span className="core-club-quiet">{first ? t("{n} games the club has played since {when}", { n: all.length, when: new Intl.DateTimeFormat(undefined, { year: "numeric" }).format(first) })
         : t("{n} picks", { n: all.length })}</span>
+      {member && <span className="core-club-pp-legend"><span className="core-club-pp-beat">{BEAT}</span>{t("You beat it")}</span>}
     </div>
     <div className="core-club-past-grid" ref={box}>
-      {list.map((game, index) => {
-        const run = latestRun(game);
-        const match = libraryGame(games, game);
-        const focused = active && index === at;
-        const months = run?.event === "month" || run?.event === "romhack" || run?.event === "season";
-        const started = when(run?.starts);
-        const date = !run ? "" : run.event === "season" ? run.period || "" : months
-          ? (started ? new Intl.DateTimeFormat(undefined, { month: "short" }).format(started) : run.period || "")
-          : started ? formatDay(started) : run.period || "";
-        return <button type="button" key={game.title + index} className={`core-club-tile${focused ? " is-focused" : ""}`} onClick={() => open(pastPick(game))} onFocus={() => setFocus(index)}>
-          <span className="core-club-tile-cover">
-            <Art src={game.cover} title={game.title} className="core-club-tile-art" />
-            {match && <span className="core-club-chip is-onart">{t("In library")}</span>}
-            {focused && <FocusLine />}
-          </span>
-          <span className="core-club-ell core-club-tile-title">{game.title}</span>
-          {run && <Kicker event={run.event}>{[eventShort(run.event), date].filter(Boolean).join(" · ")}</Kicker>}
-        </button>;
+      {!rows.length && <Calm>{t("No past picks fit this filter. X › Show every pick brings them all back.")}</Calm>}
+      {rows.map((entry, r) => {
+        if (entry.hero) {
+          const game = entry.games[0];
+          const focused = active && r === row;
+          const run = latestRun(game);
+          return <button type="button" key={entry.key} className={`core-club-pp-hero${focused ? " is-focused" : ""}`} onClick={() => open(pastPick(game))}
+            onFocus={() => setFocus({ row: r, col: 0 })}>
+            <span className="core-club-pp-hero-art">
+              {game.cover && <img className="is-soft" src={game.cover} alt="" draggable={false} />}
+              <Art src={game.cover} title={game.title} inLibrary={!!libraryGame(games, game)} className="core-club-pp-hero-cover" />
+              <span className="core-club-pp-hero-kicker">{latestLine(game)}</span>
+              {focused && <FocusLine />}
+            </span>
+            <span className="core-club-pp-hero-text">
+              <strong>{game.title}</strong>
+              <span className="core-club-pp-hero-facts">{[game.console, game.year, run ? eventName({ event: run.event }) : ""].filter(Boolean).join(" · ")}</span>
+              {game.rating != null && <span className="core-club-pp-hero-rating">{STAR}{ratingText(game.rating)}<small>{t("club rating")}</small></span>}
+              <span className="core-club-pp-hero-counts">{[game.beaten != null && t("Beaten by {n}", { n: numberText(game.beaten) }),
+                game.hundred && t("100% by {n}", { n: numberText(game.hundred) }), game.mastered && t("Mastered by {n}", { n: numberText(game.mastered) })].filter(Boolean).join(" · ")}</span>
+              {!!game.hours && <span className="core-club-pp-hero-hours">{t("About {n} h to beat", { n: numberText(Math.round(game.hours)) })}</span>}
+              {mine(game) && <span className="core-club-pp-hero-mine"><span className="core-club-pp-beat">{BEAT}</span>{t("You beat it")}</span>}
+            </span>
+          </button>;
+        }
+        return <section key={entry.key} className="core-club-pp-row">
+          {entry.label && <h3>{label(entry.label)}</h3>}
+          <div className="core-club-pp-strip" ref={r === row ? strip : undefined}>
+            {entry.games.map((game, c) => {
+              const focused = active && r === row && c === col;
+              const cover = <PastCover game={game} focused={focused} beat={mine(game)} inLibrary={!!libraryGame(games, game)}
+                onOpen={() => { setFocus({ row: r, col: c }); open(pastPick(game)); }} />;
+              return focused ? <div key={game.title + c} className="core-club-pp-slot is-focused">{cover}<PastCaption game={game} beat={mine(game)} known={!!member} /></div>
+                : <div key={game.title + c} className="core-club-pp-slot">{cover}</div>;
+            })}
+          </div>
+        </section>;
       })}
     </div>
   </div>;

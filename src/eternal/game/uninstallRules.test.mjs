@@ -21,3 +21,15 @@ test("a Steam game's Uninstall opens Core's confirm (hold A 1 s), never Steam's 
   assert.match(ask, /ms: CONFIRM_MS/);
   assert.match(ask, /onTap: \(\) => \{\}/, "a tap does nothing; only the full hold uninstalls");
 });
+
+test("Steam's own window comes up only from a press that says so", () => {
+  assert.equal(uninstallStepLine("steam-dialog", "x"), null, "no notice after the fact: the page asks first");
+  const ask = read("./uninstallAsk.tsx");
+  assert.match(ask, /payload\.step === "steam-dialog" && about\) \{ askForSteam\(about\)/);
+  assert.match(ask, /if \(steam\) await core\("steam_uninstall_window"/);
+  assert.match(ask, /Hold A to open Steam's window/);
+  const rust = read("../../../src-tauri/src/eternal/steam_uninstall.rs");
+  assert.match(rust, /follow\(app, game, false\)\.await/, "the background's own fallback never opens it");
+  assert.match(read("../../../src-tauri/src/uninstall.rs"), /Unsupported \| UninstallRequest::Prompted if !window => return Err/);
+  for (const list of ["mod.rs", "build_support.rs"]) assert.match(read(`../../../src-tauri/src/eternal/${list}`), /steam_uninstall_window/);
+});

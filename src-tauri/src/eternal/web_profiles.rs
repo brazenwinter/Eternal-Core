@@ -23,6 +23,8 @@ pub const AMAZON: &str = "core-amazon-web";
 pub const GOG: &str = "core-gog-web";
 /// Microsoft's sign-in for Xbox.
 pub const XBOX: &str = "core-xbox-web";
+/// Core 3.3.0: Ubisoft's sign-in for direct installs (ubisoft_direct/signin.rs, itself InPrivate).
+pub const UBISOFT: &str = "core-ubisoft-web";
 /// The artwork accounts panel (SteamGridDB and the like).
 pub const ARTWORK: &str = "core-artwork-web";
 /// Forge's Nexus Mods window.
@@ -70,6 +72,17 @@ pub async fn clear_after_sign_out(app: &AppHandle, service: &str, name: &str, op
     }
 }
 
+/// Core 3.3.0: a hidden, blank window on a service's own profile, for what has to be written there (Steam's QR sign-in puts
+/// its web session's cookies in it, aurelia_steam.rs). The caller closes it.
+pub fn blank_window(app: &AppHandle, name: &str) -> Option<tauri::WebviewWindow> {
+    let label = format!("core-profile-{name}");
+    if let Some(stale) = app.get_webview_window(&label) { let _ = stale.destroy(); }
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").ok()?))
+        .data_directory(profile(name)).visible(false).focused(false).skip_taskbar(true);
+    if let Some(args) = crate::login_window::browser_args(app) { builder = builder.additional_browser_args(args); }
+    builder.build().map_err(|_| crate::log::warn("[core:account] the storage window didn't open")).ok()
+}
+
 /// The service and profile behind a store's sign-out in Settings › Accounts (external_stores.rs).
 pub fn store_profile(provider: &str) -> Option<(&'static str, &'static str)> {
     match provider {
@@ -111,7 +124,7 @@ mod tests {
 
     #[test]
     fn every_service_has_a_profile_of_its_own() {
-        let names = [STEAM, EPIC, AMAZON, GOG, XBOX, ARTWORK, NEXUS];
+        let names = [STEAM, EPIC, AMAZON, GOG, XBOX, UBISOFT, ARTWORK, NEXUS];
         for (i, a) in names.iter().enumerate() {
             assert_ne!(*a, crate::paths::MAIN_WEBVIEW);
             assert!(!crate::paths::ROAMING_WEBVIEWS.contains(a));

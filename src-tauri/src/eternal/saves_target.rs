@@ -11,6 +11,8 @@ pub(crate) struct Played {
     pub platform: Option<String>,
     pub preset: String,
     pub executable: PathBuf,
+    /// The RetroArch core its emulator is set to, as its file is named ("snes9x_libretro"), 3.3.0.
+    pub core: Option<String>,
 }
 
 /// The emulated game behind a library id ("custom:emu-…"), as the launcher would start it.
@@ -24,7 +26,23 @@ pub(crate) fn played(user: &crate::store::UserData, id: &str) -> Option<Played> 
         platform: game_emulation_platform(game, &user.settings).map(str::to_owned),
         preset: profile.preset.clone(),
         executable: PathBuf::from(crate::library::real_path(&profile.executable)),
+        core: (profile.preset == "retroarch").then(|| profile.arguments.iter().find_map(|arg| core_of(arg))).flatten(),
     })
+}
+
+/// Pure: the core an argument names (`cores\snes9x_libretro.dll`, alone or right after `-L`), as its file is named.
+fn core_of(argument: &str) -> Option<String> {
+    let file = argument.rsplit(['/', '\\', '=']).next()?.to_ascii_lowercase();
+    file.strip_suffix(".dll").filter(|name| name.ends_with("_libretro")).map(str::to_owned)
+}
+
+/// Core 3.3.0: every emulator set up with the folders its games are in, for a restore point.
+pub(crate) fn places(settings: &crate::store::Settings) -> Vec<crate::eternal::backup::EmulatorPlace> {
+    settings.aster.as_ref().and_then(|aster| aster.get("emulatorProfiles")).and_then(serde_json::Value::as_array).into_iter().flatten()
+        .filter_map(|profile| {
+            let text = |key: &str| profile.get(key).and_then(serde_json::Value::as_str).filter(|value| !value.is_empty()).map(str::to_owned);
+            Some(crate::eternal::backup::EmulatorPlace { preset: text("preset")?, executable: text("executable")?, folders: text("folder").into_iter().collect() })
+        }).collect()
 }
 
 /// Every emulator set up, as (profile id, preset, executable): for the restore point before the first sync and the

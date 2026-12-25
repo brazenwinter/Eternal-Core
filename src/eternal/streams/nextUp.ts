@@ -7,6 +7,7 @@
 // At most four are tried; StreamingTab moves to the next when one errors or shows no picture in time.
 import type { Stream, Video } from "../../stremio";
 import { bestMatch, orderStreams, qualityDistance, speedRank, streamInfo, type StreamInfo } from "./streamInfo";
+import { wayFailed } from "./failedWays";
 
 export const NEXT_TRIES = 4;
 /** How long a direct link may take to show its first picture before the next one is tried (the owner's ~15 s). A
@@ -28,14 +29,16 @@ export function nextCandidates(streams: Stream[], previous: Stream | undefined, 
   if (!usable.length) return [];
   const infos = usable.map((stream) => streamInfo(stream, locale));
   const ranks = usable.map((stream) => rank(stream.provider));
-  const best = bestMatch(infos, usable.map(() => true), ranks);
-  const ranked = orderStreams(infos, "best", best, ranks);
+  // 3.3.0 (V3): a way that played an error clip within the day is tried last.
+  const failed = infos.map((info) => wayFailed(info.identity));
+  const best = bestMatch(infos, usable.map(() => true), ranks, failed);
+  const ranked = orderStreams(infos, "best", best, ranks, failed);
   const picked: number[] = [];
   const add = (index: number) => { if (index >= 0 && !picked.includes(index)) picked.push(index); };
   if (previous?.provider) {
     const group = bingeGroupOf(previous);
     const before: StreamInfo = streamInfo(previous, locale);
-    const same = ranked.filter((index) => usable[index].provider === previous.provider);
+    const same = ranked.filter((index) => usable[index].provider === previous.provider && !failed[index]);
     if (group) same.filter((index) => bingeGroupOf(usable[index]) === group).forEach(add);
     [...same].sort((a, b) => qualityDistance(infos[a], before) - qualityDistance(infos[b], before)
       || speedRank(infos[b].speed) - speedRank(infos[a].speed) || ranked.indexOf(a) - ranked.indexOf(b)).forEach(add);

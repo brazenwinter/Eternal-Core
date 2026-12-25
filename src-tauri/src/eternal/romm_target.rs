@@ -203,7 +203,7 @@ mod core_setup_tests {
         assert_eq!(installer_preset("retroarch"), "retroarch");
         for console in crate::emulation_catalog::CONSOLES.iter().filter(|console| console.id != "fixture-system") {
             let preset = installer_preset(console.default_emulator);
-            assert!(matches!(preset, "flycast" | "xemu" | "ppsspp" | "xenia" | "pcsx2" | "rpcs3" | "retroarch" | "dolphin" | "cemu"
+            assert!(matches!(preset, "flycast" | "xbased" | "ppsspp" | "xenia" | "pcsx2" | "rpcs3" | "retroarch" | "dolphin" | "cemu"
                 | "azahar" | "eden" | "vita3k" | "duckstation" | "mednafen" | "shadps4" | "mame"), "{} has no checked package: {preset}", console.id);
         }
     }

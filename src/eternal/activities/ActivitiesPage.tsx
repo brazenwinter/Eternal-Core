@@ -30,6 +30,9 @@ import { saveTourReport, useTourReport } from "../system/tourReport"; // Core 2.
 import "../shell/core-activities.css";
 import "./activities-page.css";
 import { SEC } from "../look/motion";
+import { holdToMove } from "../ui/holdToMove"; // Core 3.3.0 (T25Queue): hold A picks a waiting download up
+import { queueAct, say } from "../downloads/queue";
+import { queueSummary } from "../downloads/queueRules";
 
 const PRIORITY = Layer.page + 2;
 const FILTERS: { id: Filter; label: string }[] = [
@@ -87,8 +90,27 @@ export function ActivitiesPage({ active }: { active: boolean }) {
       run: () => { setMore(false); sound.success(); void saveTourReport(); } },
   ];
 
-  useInput((action, repeat) => {
+  // 3.3.0 (board T25Queue): a waiting download picked up with hold A: up and down move it in the queue, A or B puts it down.
+  const [moving, setMoving] = useState<string>();
+  const movable = selected?.kind === "activity" && !!selected.row.queue?.place.number;
+  useEffect(() => { if (moving && (!active || selected?.id !== moving || !movable)) setMoving(undefined); }, [active, moving, movable, selected?.id]);
+  const queued = shown.flatMap((entry) => entry.kind === "activity" && entry.row.queue ? [entry.row.queue] : []);
+
+  useInput((action, repeat, _phase, origin) => {
     if (model.confirmation || sheet || more) return false;
+    if (moving && selected?.kind === "activity") {
+      if (action === "up" || action === "down") {
+        if (!selected.row.gameId || !selected.row.queue?.place.acts.includes(action)) return "edge";
+        queueAct(selected.row.gameId, action);
+        return;
+      }
+      if ((action === "a" || action === "b") && !repeat) { sound.success(); setMoving(undefined); }
+      return "silent";
+    }
+    if (movable && !repeat) {
+      const held = holdToMove(action, origin, { tap: () => { if (selected) model.activate(selected); }, hold: () => { sound.open(); setMoving(selected?.id); } });
+      if (held) return held;
+    }
     if (action === "x") { if (!repeat) { if (sheetRows.length) { sound.open(); setSheet(true); } else sound.edge(); } return "silent"; }
     if (action === "menu") { if (!repeat) { sound.open(); setMore(true); } return "silent"; } // meaning: more
     switch (action) {
@@ -114,6 +136,7 @@ export function ActivitiesPage({ active }: { active: boolean }) {
   useRightStickFlick((side) => clearNotice(selected, side), PRIORITY, active && !model.confirmation && !sheet && !more && selected?.kind === "notice");
 
   const hints: Hint[] = [];
+  if (moving) hints.push(["dpad", "Move"], ["a", "Done"]);
   const steamPress = selected?.kind === "activity" ? steamRowAction(selected.row) : undefined;
   if (selected?.kind === "activity" && selected.row.resume) hints.push(["a", selected.row.id.startsWith("core-playing:") ? "Discs" : "Resume"]); // 3.1.0 (M31Disc)
   else if (selected?.kind === "update" && selected.game.actionable) hints.push(["a", "Update"]);
@@ -125,11 +148,12 @@ export function ActivitiesPage({ active }: { active: boolean }) {
   else if (selected?.kind === "notice" && coreNoticeAction(selected.notice)) hints.push(["a", coreNoticeAction(selected.notice)!]);
   else if (selected?.kind === "activity" || (selected?.kind === "update" && gameById(selected.game.id))
     || (selected?.kind === "notice" && model.opensNotice(selected.notice))) hints.push(["a", "Open"]);
+  if (movable) hints.push(hint("move", "Reorder")); // 3.3.0
   if (sheetRows.length) hints.push(hint("options"));
   if (selected?.kind === "notice" && !updateNotice(selected.notice)) hints.push(hint("clear"));
   hints.push(hint("more")); // 2.5.0: Update all and Save a tour report
   hints.push(["lb", "Filter"], hint("back"));
-  useHints(hints, PRIORITY, active && !model.confirmation && !sheet && !more);
+  useHints(moving ? hints.slice(0, 2) : hints, PRIORITY, active && !model.confirmation && !sheet && !more);
 
   const pending = model.pending;
   return <motion.section className="core-activities-page" aria-label={t("Activities")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -143,6 +167,7 @@ export function ActivitiesPage({ active }: { active: boolean }) {
           {t(entry.label)}<span className="core-ap-count">{counts[entry.id]}</span>
         </button>)}
       </div>
+      {filter === "downloads" && queued.length > 0 && <p className="core-ap-queue-sum" role="status">{queueSummary(queued, say)}</p>}
       <div ref={list} className="core-ap-list">
         {!shown.length && <p className="core-ap-empty" role="status">{filter === "all" ? t("Nothing here yet, sir. Downloads, updates and notices will gather here.")
           : t("None of these right now.")}</p>}
@@ -154,7 +179,7 @@ export function ActivitiesPage({ active }: { active: boolean }) {
           return <div key={entry.id} className="core-ap-frame">
             {heading && <div className="core-ap-section" role="presentation"><b>{headingText(group)}</b><span>{NOTES[group] ? t(NOTES[group]) : groupCount}</span></div>}
             <button type="button" data-sk={entry.id}
-              className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${leaveClass(entry)}`}
+              className={`activity-row aster-row core-activity-row${selected?.id === entry.id ? " is-focused" : ""}${fresh ? " is-new" : ""}${moving === entry.id ? " is-moving" : ""}${leaveClass(entry)}`}
               data-notice={entry.kind === "notice" || undefined} aria-label={rowLabel(entry)} onFocus={() => setFocused(entry.id)}
               onClick={() => { if (!swipe.swiped()) model.activate(entry); }} {...swipe.handlers(entry)}>
               <EntryContent entry={entry} seenUntil={seenUntil} focused={selected?.id === entry.id} />

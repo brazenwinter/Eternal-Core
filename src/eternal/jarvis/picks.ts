@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { isGame } from "../../store";
 import { mostPlayedGenre, tonightPicks, type TonightPick } from "../../tonight";
 import type { Game } from "../../types";
+import { emulationCoverSources, pcCoverSources } from "../../components/Cover";
 import { isTool } from "../utilities";
 import { localDay } from "./hubRules";
 
@@ -40,4 +41,12 @@ export function todayPicks(games: Game[], count = 5): TonightPick[] {
     if (out.length >= count) break;
   }
   return out.length ? out : dealt.slice(0, count);
+}
+
+/** 3.3.0 (3.2.0 tour J1, "if suggestions are square then use the square art on Today"): Today's picks draw the same square
+ *  covers Play does (Play.tsx, coverPath(game, true, true)): a PC game's square cover, then its portrait cover; an emulated
+ *  game's square cover, then its box. Nothing wide, so nothing is cropped down the sides. */
+export function squarePickArt(game: Game): string[] {
+  if (game.emulationPlatform) return [...emulationCoverSources(game, true), ...emulationCoverSources(game, false)];
+  return pcCoverSources(game, true);
 }

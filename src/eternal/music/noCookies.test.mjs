@@ -51,3 +51,11 @@ test("no music file reads YouTube Music's cookies or passes them on", () => {
   const found = files.flatMap((path) => cookieReads(read(path)).map((line) => `${path} ${line}`));
   assert.deepEqual(found, []);
 });
+
+test("Aster 1.2's ways of asking with the account stay off (3.3.0)", () => {
+  assert.match(read("src-tauri/src/eternal/aster_guards.rs"), /pub const YOUTUBE_ACCOUNT_AUDIO: bool = false;/);
+  const account = read("src-tauri/src/youtube_account.rs");
+  for (const way of ["web", "tv"]) {
+    assert.match(account, new RegExp(`pub\\(super\\) async fn ${way}\\([^{]*\\{\\n\\s*if !crate::eternal::aster_guards::YOUTUBE_ACCOUNT_AUDIO \\{ return None; \\}`), way);
+  }
+});

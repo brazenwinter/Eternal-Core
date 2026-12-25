@@ -52,6 +52,9 @@ import { openDownloadsCheck } from "../downloads/check"; // Core 2.4.0
 import { quiet, reportProblem } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 import { refreshSteamDesktop, useSteamDesktop } from "../controls/steamDesktop"; // Core 3.1.0 (A6); 3.2.0: restarts via steamQuiet
 import { steamDesktopRow } from "../controls/steamDesktopWords.ts";
+import { DriverFlow, refreshCoreDrivers, useCoreDrivers } from "./drivers"; // Core 3.3.0
+import { useXboxAgain } from "../accounts/xboxAgain"; // Core 3.3.0
+import { useDirectStores } from "./directStores"; // Core 3.3.0
 import { refreshSteamQuiet, restartSteamQuietly, setSteamOverlay, useSteamQuiet } from "./steamQuiet"; // Core 3.2.0 (P3, P4)
 import { overlayRowDetail, steamQuietRow } from "./steamQuietWords.ts";
 import { useSaves } from "../saves/api"; // Core 3.1.0: Settings › Emulation's save, pairing and version rows
@@ -140,9 +143,10 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
     void read();
     void refreshSteamTools();
     void refreshSteamDesktop(); // Core 3.1.0 (A6)
+    void refreshCoreDrivers(); // Core 3.3.0
     return () => { live = false; window.clearTimeout(timer); };
   }, [controllers]);
-  useEffect(() => { if (active && category === "gaming") { void refreshSteamTools(); void refreshSteamQuiet(); } }, [active, category]);
+  useEffect(() => { if (active && (category === "gaming" || category === "library")) { /* 3.3.0: in Core these rows are in Library */ void refreshSteamTools(); void refreshSteamQuiet(); } }, [active, category]);
   useEffect(() => controllers ? watchControl() : undefined, [controllers]); // Core 2.0.0: Core Control's players and drivers
   useEffect(() => { if (active && category === "system") void refreshAmdDriver(); }, [active, category]); // 1.3.0: in System
   // Subscriptions only: a change re-renders Settings, whose rows read these stores.
@@ -154,7 +158,10 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useSteamDesktop((s) => s.status); // Core 3.1.0 (A6)
   useSteamQuiet((s) => s.status); // Core 3.2.0 (P3, P4)
   useAmdDriver((s) => s.driver);
+  useCoreDrivers((s) => s.own); useCoreDrivers((s) => s.removing); // Core 3.3.0: Controller drivers
   useStore((s) => s.settings?.aster?.eternal);
+  useXboxAgain((s) => s.busy); // Core 3.3.0: Settings › Accounts
+  useDirectStores(); // Core 3.3.0: Settings › Library's two direct download switches
   useMotionSettings(active, category); // 1.4.0: the LG TV's rows (motion/settingsRows.ts)
   useForgeLegacySettings(active, category); // 3.0.0: "Bring over Forge Legacy's mods again" (forge/legacyImport.ts)
   useEmulationSettings((s) => s.found); // Core 1.4.0: Settings › Emulation's found emulators and shortcuts
@@ -449,6 +456,7 @@ export function CoreDeviceFlow({ flow, onClose }: { flow: string; onClose: () =>
     <AnimatePresence>{flow === "core:devices:controller" && <ControllerPage key="controller" onClose={onClose} />}</AnimatePresence>
     <AnimatePresence>{flow === "core:devices:test" && <ButtonTestPage key="test" onClose={onClose} />}</AnimatePresence>
     <AnimatePresence>{flow === "core:devices:shortcuts" && <ShortcutsPage key="shortcuts" onClose={onClose} />}</AnimatePresence>
+    <DriverFlow flow={flow} onClose={onClose} />
   </>;
 }
 

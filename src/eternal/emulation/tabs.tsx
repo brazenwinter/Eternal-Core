@@ -14,6 +14,7 @@ import { eternalSettings, setEternal } from "../settings";
 import "./emulation.css";
 import { DUR, EASE } from "../look/motion";
 import { consolePick } from "./consolePage"; // Core 3.1.0
+import { noteArcade } from "./arcade";
 import { hasShadPs4 } from "./readiness";
 
 type TabSet = "emulation";
@@ -45,7 +46,12 @@ function arrange<T extends { id: string }>(list: T[], order: readonly string[]):
 
 /** The Emulation tab's collections: Aster's All games and consoles, Favorites always, Installed after it, in
  *  the saved order (or the draft while a tab moves). */
-export function coreEmulationCollections<T extends Tab>(list: T[], emulated: Game[], draft: readonly string[] | null): T[] {
+export function coreEmulationCollections<T extends Tab>(asters: T[], every: Game[], draft: readonly string[] | null): T[] {
+  // Core 3.3.0 (board T25Systems): a game both MAME and FinalBurn Neo have shows once, in every tab.
+  const { hidden } = noteArcade(every);
+  const once = (games: Game[]) => hidden.size ? games.filter((game) => !hidden.has(game.id)) : games;
+  const emulated = once(every);
+  const list = hidden.size ? asters.map((entry) => ({ ...entry, games: once(entry.games) })) : asters;
   const all = list.find((entry) => entry.id === "emulation:all");
   const favorites = list.find((entry) => entry.id === "emulation:fav")
     ?? { ...(all ?? list[0]), id: "emulation:fav", label: "Favorites", games: emulated.filter((game) => game.favorite), signIn: [] } as unknown as T;

@@ -62,10 +62,36 @@ pub(crate) fn pass_line(note: &remote::PassNote) -> Line {
         remote::PassOutcome::OldDate => (Some(false), format!("Too old to send ({})", note.date)),
         remote::PassOutcome::OtherAccount => (Some(false), "It's for another Steam account".into()),
         remote::PassOutcome::Missing => (Some(false), format!("None ({})", note.detail)),
-        remote::PassOutcome::SignedOut => (Some(false), "Signed out there".into()),
+        remote::PassOutcome::SignedOut => (Some(false), signed_out_detail(note.source)),
         remote::PassOutcome::NotTried => (None, "Not tried".into()),
     };
     Line::new(note.source.key(), ok, label, detail)
+}
+
+/// Core 3.3.0 (3.2.0 tour N9): a pass that says signed out names the site and the one place to sign in again. Core tried
+/// to carry the working sign-in over first (steam_web_read.rs renews on a real page load), so this is what's left for him.
+pub(crate) fn signed_out_detail(source: remote::PassSource) -> String {
+    let site = match source {
+        remote::PassSource::Store => "the Steam store",
+        remote::PassSource::GamesPage | remote::PassSource::Chat => "Steam Community",
+        remote::PassSource::Cookie | remote::PassSource::Kept => "Steam's website",
+    };
+    format!("Signed out on {site}, even after Core renewed it. Sign in again in Settings › Accounts › Steam")
+}
+
+/// Core 3.3.0 (N9): one closing line when some passes work and others don't: what still works and which sign-in to redo.
+pub(crate) fn passes_summary(notes: &[remote::PassNote]) -> Option<Line> {
+    let taken = notes.iter().filter(|note| note.outcome == remote::PassOutcome::Accepted).count();
+    let out: Vec<&str> = notes.iter().filter(|note| matches!(note.outcome, remote::PassOutcome::SignedOut | remote::PassOutcome::Refused))
+        .map(|note| match note.source { remote::PassSource::Store => "the store", remote::PassSource::GamesPage => "the games page",
+            remote::PassSource::Chat => "the chat page", _ => "the sign-in cookie" }).collect();
+    if out.is_empty() { return None; }
+    let detail = if taken > 0 {
+        format!("Downloads work with the pass Steam took. Buying in Core's window may ask you to sign in, since {} didn't take: sign in again in Settings › Accounts › Steam", out.join(", "))
+    } else {
+        "No pass worked. Sign in again in Settings › Accounts › Steam".into()
+    };
+    Some(Line::new("passes-summary", if taken > 0 { None } else { Some(false) }, "Steam web sign-in", detail))
 }
 
 /// Steam's figures for the game in plain words, and whether that's good, bad or simply where it stands.
@@ -169,6 +195,7 @@ mod run {
         if let remote::Who::Use(account) = who {
             let (notes, sessions) = remote::probe_passes(app, account).await;
             for note in &notes { push(pass_line(note)); }
+            if let Some(line) = passes_summary(&notes) { push(line); } // Core 3.3.0 (N9)
             let machine = remote::machine();
             push(match sessions {
                 None => Line::new("pc", Some(false), "This PC in Steam's list", "Not asked: needs a pass Steam takes"),
@@ -296,6 +323,7 @@ mod run {
                         let (downloading, line) = evidence(app, appid, None, 90).await;
                         done(line, downloading)
                     }
+                    Ok(install::Client::Licence(_)) => done("Steam wants its agreement read first. Press Download on the game: it opens in Core".into(), false), // Core 3.3.0
                     Ok(install::Client::NeedsYou(_)) => done("Steam asks for you in its own window. A on the row opens Steam".into(), false),
                     Ok(install::Client::Failed(detail)) => stopped(format!("Steam refused: {}", detail.unwrap_or_else(|| "no reason given".into()))),
                     Ok(install::Client::No(why)) => stopped(format!("Steam never took it ({why})")),
@@ -360,6 +388,21 @@ mod tests {
         let refused = pass_line(&note(remote::PassOutcome::Refused, "no readable date", "HTTP 401"));
         assert_eq!((refused.ok, refused.detail.as_str()), (Some(false), "Steam refused it (HTTP 401); its date can't be read"));
         assert!(!refused.detail.contains("ran out"));
+    }
+
+    #[test]
+    fn a_signed_out_pass_names_its_site_and_where_to_sign_in() {
+        // Core 3.3.0 (3.2.0 tour N9): his check had the cookie taken and the games page and store signed out.
+        let at = |source, outcome| remote::PassNote { source, outcome, date: String::new(), detail: String::new() };
+        let store = pass_line(&at(remote::PassSource::Store, remote::PassOutcome::SignedOut));
+        assert!(store.detail.contains("the Steam store") && store.detail.contains("Settings › Accounts › Steam"));
+        let notes = [at(remote::PassSource::Cookie, remote::PassOutcome::Accepted), at(remote::PassSource::GamesPage, remote::PassOutcome::SignedOut),
+            at(remote::PassSource::Store, remote::PassOutcome::SignedOut), at(remote::PassSource::Chat, remote::PassOutcome::Refused)];
+        let summary = passes_summary(&notes).unwrap();
+        assert_eq!(summary.ok, None);
+        assert!(summary.detail.starts_with("Downloads work") && summary.detail.contains("the games page, the store, the chat page"));
+        assert!(passes_summary(&notes[..1]).is_none());
+        assert_eq!(passes_summary(&notes[1..]).unwrap().ok, Some(false));
     }
 
     #[test]

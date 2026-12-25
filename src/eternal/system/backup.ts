@@ -27,7 +27,8 @@ export async function refreshBackups() {
 /** The emulators Core knows (their saved programs), whose save folders a point copies. */
 export function emulatorPlaces() {
   const profiles = useStore.getState().settings?.aster?.emulatorProfiles ?? [];
-  return profiles.filter((profile) => profile.preset && profile.executable).map((profile) => ({ preset: profile.preset, executable: profile.executable }));
+  return profiles.filter((profile) => profile.preset && profile.executable).map((profile) => ({ preset: profile.preset, executable: profile.executable,
+    folders: profile.folder ? [profile.folder] : [] })); // Core 3.3.0: mGBA and melonDS keep saves beside the games
 }
 
 export function pointTitle(point: RestorePoint) {

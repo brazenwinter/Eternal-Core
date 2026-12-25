@@ -141,7 +141,7 @@ export async function savesBeforeResume(id: string): Promise<boolean> {
   if (pick !== "close-and-load") return true;
   log(`${answer.title}: closing the suspended game to load RomM's newer save`);
   const { forceCloseGame } = await import("../resume/api");
-  await forceCloseGame(id);
+  if (!(await forceCloseGame(id))) return false; // it's still there: RomM's save never goes in under it
   await choose(id, "server");
   return false;
 }

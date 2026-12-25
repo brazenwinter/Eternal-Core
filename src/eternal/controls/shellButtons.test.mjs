@@ -28,12 +28,13 @@ const Layer = Function(`return (${/export const Layer = (\{[^}]*\})/.exec(input)
 
 function shell() {
   let time = 0;
+  const window = { document: { activeElement: null } };
   const entries = [], heard = [], screens = [];
   let seq = 0;
   const context = {
     entries, performance: { now: () => time }, textEntryActive: () => false, focusedEditableField: () => false,
     markActivity() {}, wake: () => false, textEntryBlocksHome: () => false, prepareControlFeedback: () => undefined,
-    inputWindow: { document: { activeElement: null } }, soundRevision: () => 0, sound: new Proxy({}, { get: () => () => {} }),
+    window, inputWindow: window, soundRevision: () => 0, sound: new Proxy({}, { get: () => () => {} }),
     sendHaptic() {}, coreNavigated() {}, SOUND_FOR: {}, HAPTIC_CUES: {}, coreNintendoSwap: false, padOwnership: {},
     lastPadHome: null, SAME_HOME_PRESS: 650, coreHomePress: undefined, onHome() {}, dispatching: undefined, routed: null,
   };
@@ -211,6 +212,9 @@ const ALLOWED = {
   "src/eternal/control/RemapList.tsx": "pass-through (return false), Core Control's list leaves L3/R3 to the hook",
   "src/eternal/devices/wiimote.ts": "sends L3 (View on a Wii Remote), which the hook then takes",
   "src/components/Glyph.tsx": "draws the stick glyphs; binds nothing",
+  "src/components/Hints.tsx": "the scroll hint's drawing; binds nothing (Aster 1.2)",
+  "src/components/SetupExtras.tsx": "his exception: setup (R3 pauses the headphone song, Aster 1.2)",
+  "src/components/SteamLicense.tsx": "counts as launching (App.tsx coreBooting): Steam's licence to read scrolls with R3 (Aster 1.2)",
 };
 const NAMES = /(?:===|!==)\s*"(?:l3|r3)"|case\s+"(?:l3|r3)"\s*:|\.has\(\s*"(?:l3|r3)"\s*\)/;
 

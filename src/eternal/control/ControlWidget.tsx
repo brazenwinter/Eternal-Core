@@ -223,7 +223,7 @@ export function ControlWidgetPreview({ active, priority, leave }: {
   const name = shortPadName(def.kind, t(def.label), pad?.name);
   const line = padLine({ player: pad?.player ?? 0, pads: pads.length, game: !!game, hidden: !!state?.hidden, name });
   return <div className={`core-ctl-widget is-31${inside ? " is-inside" : ""}${action ? " is-action" : ""}`}>
-    <div className="core-ctl-stage">
+    <div className="core-ctl-wstage">
       <span className="core-ctl-floor" aria-hidden="true" />
       {pad && <ControllerDrawing key={pad.key} pad={def} view={view} variant={variant} lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={300} height={212} />}
     </div>

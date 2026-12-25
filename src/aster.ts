@@ -1,6 +1,7 @@
 import { MUSIC_TAB_ALWAYS, SPOTIFY_HIDDEN } from "./eternal/services";
-import { CORE_WIDGETS, CORE_WIDGETS_1_4, CORE_WIDGETS_2_0 } from "./eternal/controlCenter/ids"; // Core: Core's widgets
+import { CORE_WIDGETS, CORE_WIDGETS_1_4, CORE_WIDGETS_2_0, CORE_WIDGETS_3_3 } from "./eternal/controlCenter/ids"; // Core: Core's widgets
 
+import { coreFriendsTab } from "./eternal/friends/tabRule"; // Core 3.3.0
 import { addEternalTabs, coreStoreTabs, placeNewEternalTabs, zoneTabs } from "./eternal/tabs";
 import type { InterfaceMusicSettings } from "./interfaceMusic";
 import { api, isTauri } from "./api";
@@ -32,22 +33,25 @@ export const BUILTIN_TABS: { id: BuiltinTab; label: string; icon: string; option
 ];
 addEternalTabs(BUILTIN_TABS); // Core: Core's own tabs (src/eternal/tabs.ts), e.g. Club after Emulation
 
-export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord"];
+export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord", "steamFriends"];
 // Core: version 3 brings Core's widgets the way version 2 brought Discord: shown, at the end of the
 // order, only to a player who still has every earlier widget; anyone who chose their own set keeps it.
-export const widgetSettingsVersion = 5; // Aster: 2; Core: 3 (1.2.0), 4 (1.4.0, Media), 5 (2.0.0, Core Control)
+export const widgetSettingsVersion = 6; // Aster: 2, then 3 (1.1, Steam Friends); Core: 3 (1.2.0), 4 (1.4.0, Media), 5 (2.0.0, Core Control), 6 (3.3.0, Steam Friends)
 export function visibleWidgets(widgets?: WidgetId[], version?: number) {
   if (!widgets) return [...DEFAULT_WIDGETS, ...CORE_WIDGETS]; // Core
   if ((version ?? 0) >= widgetSettingsVersion) return widgets;
-  if ((version ?? 0) === 4) return [...new Set([...widgets, ...CORE_WIDGETS_2_0])]; // Core 2.0.0: the Core Control widget, once
-  if ((version ?? 0) === 3) return [...new Set([...widgets, ...CORE_WIDGETS_1_4, ...CORE_WIDGETS_2_0])]; // Core 1.4.0: the Media widget, once
+  const friends: WidgetId[] = [...(widgets.includes("discord") ? ["steamFriends" as const] : []), ...CORE_WIDGETS_3_3]; // Core 3.3.0: Steam Friends once, to a player who shows Discord; Screens once
+  if ((version ?? 0) === 5) return [...new Set([...widgets, ...friends])];
+  if ((version ?? 0) === 4) return [...new Set([...widgets, ...CORE_WIDGETS_2_0, ...friends])]; // Core 2.0.0: the Core Control widget, once
+  if ((version ?? 0) === 3) return [...new Set([...widgets, ...CORE_WIDGETS_1_4, ...CORE_WIDGETS_2_0, ...friends])]; // Core 1.4.0: the Media widget, once
   const olderDefault = DEFAULT_WIDGETS.slice(0, 6).every((id) => widgets.includes(id));
   const updated = new Set(widgets);
-  if ((version ?? 0) < 2) { // Core: Aster's version 2 steps, for lists saved before it
+  if ((version ?? 0) < 2) { // Aster's version 2 steps, for lists saved before it
     if (widgets.includes("activity")) updated.add("notifications");
     if (olderDefault) updated.add("discord");
   }
-  if (DEFAULT_WIDGETS.every((id) => updated.has(id))) CORE_WIDGETS.forEach((id) => updated.add(id)); // Core
+  // Migrate only the complete previous default. Keep a custom layout opt-in.
+  if (DEFAULT_WIDGETS.every((id) => id === "steamFriends" || updated.has(id))) { updated.add("steamFriends"); CORE_WIDGETS.forEach((id) => updated.add(id)); } // Core
   return [...updated];
 }
 
@@ -76,7 +80,7 @@ export function tabOptions(settings: Settings | null, accounts: AccountsStatus |
     streaming: links.stremio || links.cinemaOffline,
     spotify: !SPOTIFY_HIDDEN && (links.spotifyWeb || links.spotifyProfile || links.spotifyConnect), // Core: YouTube Music is the music service
     youtubeMusic: links.youtubeMusic && !MUSIC_TAB_ALWAYS, // Core: YouTube Music lives inside the Music tab
-    discord: accounts?.discordLinked === true,
+    discord: accounts?.discordLinked === true || coreFriendsTab(settings, accounts), // Core 3.3.0: Friends, for Steam or Xbox alone too
   };
   const tabs: TabOption[] = BUILTIN_TABS.map((tab) => {
     const media = HOME_MEDIA.find((entry) => entry.id === tab.id);
@@ -170,6 +174,17 @@ export async function saveStartupMode(enabled: boolean, options: Partial<AsterSe
     if (registered !== (isTauri ? false : enabled)) await api.setAutostart(registered);
     throw error;
   }
+}
+
+export type StartupChoice = "off" | "desktop" | "gaming";
+
+/** Whether Aster opens when the PC starts, and how: not at all, as an ordinary program from this user's
+    startup list in Windows (Desktop Mode), or in place of the desktop (Gaming Mode). */
+export async function saveStartupChoice(choice: StartupChoice) {
+  await saveStartupMode(choice === "gaming");
+  // saveStartupMode leaves Aster out of Windows' startup list: Desktop Mode is that entry.
+  if (choice === "desktop") await api.setAutostart(true);
+  api.log("info", `startup: Aster when the PC starts = ${choice}`);
 }
 
 export function setAsterTheme(theme: NonNullable<AsterSettings["theme"]>) {

@@ -74,3 +74,8 @@
   animation: core-tab-in var(--core-dur-2) var(--core-ease-out) backwards;
 }
 :root.core-anim-hold :is(.core-ctl-page > :is(.core-ctl-tester, .core-ctl-top, .core-ctl-empty), .core-ctl-stage > *) { animation: none; }
+
+/* Core 3.3.0 (tour Motion, settle.ts): a tab's first visit now mounts a transition after the press, while its page is
+   already fading in; the content that lands then fades in on its own instead of popping in (App.tsx RetainedTab). */
+@keyframes core-view-late { from { opacity: 0; } }
+.view.is-active[data-core-late] { animation: core-view-late var(--core-dur-2) var(--core-ease-out) both; }

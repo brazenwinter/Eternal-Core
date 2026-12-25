@@ -15,6 +15,8 @@ export type CoreGameSettings = {
   hdr?: "on" | "off";
   /** Skip a launcher that is only a menu, where Core knows how (src-tauri/src/eternal/launch_skip.rs). Missing: on. */
   skipLauncher?: boolean;
+  /** Core 3.3.0: when its files were last checked, and whether all were right (downloads/queue.ts). */
+  filesChecked?: { at: number; ok: boolean };
 };
 
 export interface GamePrefs {

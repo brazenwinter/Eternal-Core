@@ -363,7 +363,8 @@ pub async fn sections(country: &str) -> Vec<Section> {
     let country = country_code(country);
     // Core 2.2.0: kept apart with and without the IsThereAnyDeal key, so adding the key fills EA app and Battle.net
     // straight away (only whether it's there matters here).
-    let cache = format!("{country}:{}", super::vault::get("itad-key").is_some());
+    let ea_on = super::store_switch::shows("ea"); // Core 3.3.0: his store switch
+    let cache = format!("{country}:{}:{ea_on}", super::vault::get("itad-key").is_some());
     if let Some((at, kept)) = LISTS.lock().ok().and_then(|lists| lists.get(&cache).cloned()) {
         if at.elapsed() < LIST_KEEP { return kept; }
     }
@@ -372,7 +373,7 @@ pub async fn sections(country: &str) -> Vec<Section> {
         epic_free(&country),
         async { plain(epic_exclusives(&country).await) },
         async { plain(gog_bestsellers(&country).await) },
-        itad_shop(&["EA Store", "EA App", "EA"], "EA app", &country),
+        async { if ea_on { itad_shop(&["EA Store", "EA App", "EA"], "EA app", &country).await } else { Ok(Vec::new()) } },
         itad_shop(&["Blizzard", "Battle.net"], "Battle.net", &country),
     );
     let mut out = vec![match free {
@@ -380,6 +381,7 @@ pub async fn sections(country: &str) -> Vec<Section> {
         Err(error) => { crate::log::info(&format!("[core] exclusives: Epic's free games didn't load ({error})")); last_good(&cache, "free") }
     }];
     for (id, found) in [("epic", epic), ("ea", ea), ("battlenet", battlenet), ("gog", gog)] {
+        if id == "ea" && !ea_on { continue; }
         out.push(match found {
             Ok(items) => { let items = only_exclusives(items).await; keep_good(&cache, id, &items); Section { id, items, failed: false } }
             Err(error) => { crate::log::info(&format!("[core] exclusives: {id} didn't load ({error})")); last_good(&cache, id) }

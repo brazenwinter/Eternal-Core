@@ -19,16 +19,16 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "../../api";
-import { AsterIcon } from "../../components/AsterIcon";
 import { t } from "../../i18n";
-import { useNotifications, type Notice, type NoticeTheme } from "../../notifications";
+import { noticeText, useNotifications, type Notice, type NoticeTheme } from "../../notifications";
 import { coreMarksOn, useCoreMarks } from "./marks";
 import { eternalSettings } from "../settings";
+import { MousePill } from "../mouse/MousePill";
 import { useActivitiesPage } from "../activities/open";
 import { NoticeRow } from "../activities/model";
 import { dropBox, dropLine, pillLine, type ClockRect } from "./dropRules";
 import { coreMoment } from "./moon";
-import { fillStyle } from "../look/motion";
+import { VolumeMeter } from "./VolumeMeter";
 import { CURVE, SEC } from "../look/motion";
 
 /** Activities' drop-down says when it's open, so a notice joins its list instead of dropping over it. */
@@ -109,14 +109,8 @@ export function CoreNoticeCard({ notice }: { notice: Notice }) {
   </div>;
 }
 
-/** The volume, as one slim row: the speaker, the level as a bar, its number. */
-export function VolumeMeter({ level }: { level: number }) {
-  return <>
-    <AsterIcon name={level === 0 ? "systemMuted" : "systemVolume"} />
-    <span className="core-volume-track"><b style={fillStyle(level / 100)} /></span>
-    <span className="core-volume-level">{level}</span>
-  </>;
-}
+// 3.3.0 (P4): the pill's row is shared with the notice overlay over games (VolumeMeter.tsx).
+export { VolumeMeter };
 
 /** Mounted once, inside Aster's banner surface (components/Toasts.tsx), so it is in the window that surface is in. */
 export function NoticeDrop() {
@@ -126,7 +120,8 @@ export function NoticeDrop() {
   const pageOpen = useActivitiesPage((state) => state.open);
   const reduced = useReducedMotion();
   const [showing, setShowing] = useState<Banner | null>(null);
-  const seen = useRef(new Set<string>());
+  // 3.3.0: the notice itself, not its id: the mouse and keyboard notice comes back under one id ("pad-control").
+  const seen = useRef(new WeakSet<Notice>());
   const card = useRef<HTMLDivElement>(null);
   const suppressed = !marks || activitiesOpen || pageOpen;
 
@@ -134,8 +129,8 @@ export function NoticeDrop() {
 
   // The newest banner Core takes; while Activities or its page is open it is in their list instead.
   useEffect(() => {
-    const fresh = banners.filter((banner) => !isVolume(banner) && !seen.current.has(banner.id) && coreTakesBanner(banner));
-    fresh.forEach((banner) => seen.current.add(banner.id));
+    const fresh = banners.filter((banner) => !isVolume(banner) && !seen.current.has(banner) && coreTakesBanner(banner));
+    fresh.forEach((banner) => seen.current.add(banner));
     const latest = fresh.at(-1);
     if (latest && !suppressed) setShowing(latest);
     // Aster takes the banner away when its time is up: the card folds back up with it.
@@ -200,7 +195,9 @@ export function NoticeDrop() {
       animate={reduced ? { opacity: 1 } : { clipPath: "inset(0 -2rem -2rem -2rem)", y: 0 }}
       exit={reduced ? { opacity: 0 } : { clipPath: "inset(0 -2rem 100% -2rem)", y: "-1rem" }}
       transition={{ duration: reduced ? SEC.fast : SEC.move, ease: CURVE.std }}>
-      <CoreNoticeCard notice={showing} />
+      {showing.media?.padControl?.core // 3.3.0: the mouse and keyboard pill, under the clock like the volume's
+        ? <MousePill text={noticeText(showing)} mouse={showing.media.padControl.mouse} line={showing.media.padControl.core.line} />
+        : <CoreNoticeCard notice={showing} />}
     </motion.div>}</AnimatePresence>
   </div>
   </>;

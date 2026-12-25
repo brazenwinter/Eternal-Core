@@ -8,7 +8,7 @@
 //   Games   Home + right stick for emulators, Home + left stick for PC games (fixed; boards ScStick and ScLeft).
 //   Check   Press any shortcut and see who heard it (ScInGame): Core once, or Steam too while its switch is on. Steam's and
 //           Game Bar's own Home buttons, which Core keeps off, and the clash check (map.ts shortcutClashes).
-// The house (Home + D-pad) waits for his lights and mouse mode (Home + R3) for Aster 1.1: neither shows yet.
+// Mouse and keyboard mode (Home + R3, 3.3.0) is a fixed row beside the volume, with its own button map further down. The house (Home + D-pad) waits for his lights: not shown yet.
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
@@ -24,6 +24,7 @@ import { BUTTON_WORDS, comboProblem, comboSlot, CORE_KIND_BUTTONS, defaultShortc
   shortcutClashes, STICK_SHORTCUTS, type ChordButton, type ShortcutId } from "./map";
 import { OptionsSheet, type SheetRow } from "./OptionsSheet";
 import { useMeanings } from "./useMeanings";
+import { mouseRows } from "./shortcutRows";
 import { saveShortcutTable, shortcutTable, useShortcutCheck, type ShortcutTable } from "./shortcuts";
 import "./shortcuts-page.css";
 
@@ -36,11 +37,11 @@ const ARROWS = { up: "↑", down: "↓", left: "←", right: "→" } as const;
 export type HomeKeys = { active: boolean; steamInstalled: boolean; steamRunning: boolean; steamChordsOff: boolean | null;
   steamGuideFocusOff: boolean | null; gameBarOff: boolean | null; paused: boolean; waitingForSteam: boolean };
 
-/** The buttons as key caps: [Home] + [A], "Hold" before a held one. */
-function Keys({ buttons, held }: { buttons: readonly string[]; held?: boolean }) {
+/** The buttons as key caps: [Home] + [A], "Hold" before a held one; `either`: each on its own ([L1] / [R1]). */
+function Keys({ buttons, held, either }: { buttons: readonly string[]; held?: boolean; either?: boolean }) {
   return <span className="core-sc-keys">
     {held && <span className="core-sc-held">{t("Hold")}</span>}
-    {buttons.map((button, n) => <span key={`${button}${n}`} className="core-sc-key-wrap">{n > 0 && <span className="core-sc-plus">+</span>}
+    {buttons.map((button, n) => <span key={`${button}${n}`} className="core-sc-key-wrap">{n > 0 && <span className="core-sc-plus">{either ? "/" : "+"}</span>}
       <span className={`core-sc-key${button === "Home" ? " is-home" : ""}`}>{button}</span></span>)}
   </span>;
 }
@@ -107,10 +108,14 @@ export function ShortcutsPage({ onClose }: { onClose: () => void }) {
         gesture: combo.endsWith("@hold") ? "hold" : combo.endsWith("@confirm") ? "confirm" : undefined }),
     })),
     { id: "fixed:volume", leading: <Keys buttons={["Home", "L2", "R2"]} />, label: t("Quieter or louder"), detail: t("Hold to keep going · Everywhere"), readOnly: true },
+    { id: "fixed:mouse", leading: <Keys buttons={["Home", "R3"]} />, label: t("Mouse and keyboard mode"), detail: t("The controller is a mouse, Y the keyboard · Over games and programs. The same press ends it."), readOnly: true },
     { id: "fixed:jarvis", sectionTitle: t("Jarvis"), leading: <Keys buttons={["Select"]} held />, label: t("Talk to Jarvis"),
       detail: t("Hold it while you speak · Everywhere. A tap on Core's screens opens his page."), readOnly: true },
     ...HOME_PRESSES.map((press, n): PanelRow => ({ id: `fixed:home:${n}`, sectionTitle: n === 0 ? t("Home on its own") : undefined,
       leading: <Keys buttons={["Home"]} held={press.press.startsWith("Hold")} />, label: t(press.does), detail: t(press.press), readOnly: true })),
+    ...mouseRows("generic").map((row, n): PanelRow => ({ id: `fixed:${row.id}`, sectionTitle: n === 0 ? t("While mouse and keyboard mode is on") : undefined,
+      leading: <Keys buttons={row.press.replace(/^Hold /, "").split(" / ")} held={row.press.startsWith("Hold ")} either />, label: t(row.does),
+      detail: row.id === "mouse-apps" ? t("In your apps and web pages, with the mode off. A press is Escape there.") : row.id === "mouse-click" ? t("Hold it to drag") : undefined, readOnly: true })),
     { id: "add", label: t("Add a shortcut"), sectionTitle: t("More"), detail: t("Pick what it does, then its button"),
       choice: { value: "", options: SHORTCUT_ACTIONS.map((action) => ({ id: action.id, label: t(action.label) })),
         onSelect: (id) => pick({ action: id as ShortcutId, inGames: SHORTCUT_ACTIONS.find((action) => action.id === id)?.inGames ?? true }), display: "" } },

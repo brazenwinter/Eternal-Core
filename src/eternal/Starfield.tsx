@@ -3,7 +3,7 @@
 // (19 Dec 2026), with one drawing loop only, Aster's real game and video state, and Core settings.
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { useCinemaPlayerOpen } from "../cinemaState";
+import { useFilmOnScreen } from "./streams/pipHome";
 import { useEternal } from "./settings";
 import { useAnimationsHeld, useReportVideo } from "./shell/hold";
 import { CanonSky } from "./motion/canon";
@@ -253,7 +253,7 @@ let nextStarId = 0;
 export function CoreStarfield() {
   const enabled = useEternal("starfield");
   const density = useEternal("starfieldDensity");
-  useReportVideo(useCinemaPlayerOpen());
+  useReportVideo(useFilmOnScreen());
   const held = useAnimationsHeld();
   const oled = useEternal("oled");
   const [id] = useState(() => ++nextStarId);

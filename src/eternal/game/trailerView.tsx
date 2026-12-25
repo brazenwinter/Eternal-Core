@@ -20,17 +20,26 @@ import { gamesRunning, useStore } from "../../store";
 import type { Game } from "../../types";
 import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
 import { useTrailerView } from "./trailerViewState";
-import { TRAILER_BACK_MS, TRAILER_SWALLOW_MS, trailerViewEnds, trailerViewReady, type TrailerBlock } from "./trailerViewRules";
+import { pictureMoving, pictureStuck, samplePicture, TRAILER_BACK_MS, TRAILER_SWALLOW_MS, trailerViewEnds, trailerViewReady, type PictureSample, type TrailerBlock } from "./trailerViewRules";
 import "./trailer-view.css";
 
-/** The trailer behind the page, playing and on screen (Background.tsx's own video, or its YouTube backdrop). */
-const SHOWN = ".bg .bg-trailer-layer.is-shown, .bg .cinema-hero-trailer[data-playing]";
+/** The trailer behind the page, on screen: Background.tsx's own video, or its YouTube backdrop (marked playing only once
+ *  YouTube says it plays and its time is past 1.6 s, CinemaExtras.tsx). */
+const YOUTUBE = ".bg .cinema-hero-trailer[data-playing]";
 const VIDEO = ".bg .bg-trailer-layer.is-shown video";
+/** Core 3.3.0 (G1): the class on <html> while the view is on. 3.2.0 used `core-trailer-view`, the overlay's own class, whose
+ *  rule (position: fixed, opacity 0) then applied to the whole page: that was the black screen. */
+const ROOT_ON = "core-trailer-viewing";
+/** On <html> while a shown native trailer is stuck (black or frozen): the trailer layer steps aside for the game's art. */
+const ROOT_STILL = "core-trailer-still";
 /** Screens over the page that belong to other owners (Options sheets, pickers, the visualiser). */
 const OVER = ".core-sheet-layer, .np-stage, .cc-fullscreen.is-open, .aster-inline-keyboard";
 
-function trailerShown() {
-  return typeof document !== "undefined" && !!document.querySelector(SHOWN);
+/** Which trailer moves behind the page right now, if any. `sample` is the last look at the native video. */
+function movingTrailer(sample: PictureSample | null, at: number): "" | "its own video" | "YouTube" {
+  if (typeof document === "undefined") return "";
+  if (document.querySelector(VIDEO)) return pictureMoving(sample, at) ? "its own video" : "";
+  return document.querySelector(YOUTUBE) ? "YouTube" : "";
 }
 
 export function CoreTrailerView({ game, allowed }: { game: Game | null | undefined; allowed: boolean }) {
@@ -45,31 +54,36 @@ export function CoreTrailerView({ game, allowed }: { game: Game | null | undefin
   onRef.current = on;
   const live = marks && allowed && !!game;
   const why = useRef("");
+  const picture = useRef<PictureSample | null>(null);
+  const source = useRef("");
 
   // Looked at twice a second while the page is up: 8 s idle with the trailer on screen fades it; any input, the trailer
   // ending or something opening over the page brings it back.
   useEffect(() => {
     if (!live) { if (onRef.current) { why.current = "the page closed or something opened over it"; setOn(false); } return; }
     const look = () => {
+      const now = performance.now();
+      const video = document.querySelector<HTMLVideoElement>(VIDEO);
+      picture.current = samplePicture(picture.current, video, now);
+      const stuck = !!video && pictureStuck(picture.current, now);
+      document.documentElement.classList.toggle(ROOT_STILL, stuck);
+      const moving = movingTrailer(picture.current, now);
       const block: TrailerBlock = {
         // The trailer view's own layer ranks above the page while it shows, so the layer count is read only before it.
         covered: busy || (!onRef.current && topPriority() > Layer.page) || !!document.querySelector(OVER),
         playing, typing: textEntryActive(), ambient: !!document.querySelector(".app.is-ambient"), trailersOff,
       };
-      const input = { idleMs: idleFor(), trailerShown: trailerShown(), block };
-      if (!onRef.current && trailerViewReady(input)) { why.current = ""; setOn(true); return; }
+      const input = { idleMs: idleFor(), trailerShown: !!moving, block };
+      if (!onRef.current && trailerViewReady(input)) { why.current = ""; source.current = moving; setOn(true); return; }
       if (onRef.current && trailerViewEnds(input)) {
-        why.current = input.idleMs < 400 ? "a press" : !input.trailerShown ? "the trailer ended" : "something came over the page";
+        why.current = input.idleMs < 400 ? "a press" : !input.trailerShown ? (stuck ? "the trailer stopped for 1.5 s" : "the trailer ended") : "something came over the page";
         setOn(false);
       }
-      if (onRef.current) {
-        const video = document.querySelector<HTMLVideoElement>(VIDEO);
-        if (video && video.duration > 0) setAt(Math.min(1, video.currentTime / video.duration));
-      }
+      if (onRef.current && video && video.duration > 0) setAt(Math.min(1, video.currentTime / video.duration));
     };
     look();
     const timer = window.setInterval(look, 500);
-    return () => window.clearInterval(timer);
+    return () => { window.clearInterval(timer); picture.current = null; document.documentElement.classList.remove(ROOT_STILL); };
   }, [live, busy, playing, trailersOff]);
 
   // The state everything else reads (the chip, the hints), the root class the CSS keys on, and the log.
@@ -77,8 +91,8 @@ export function CoreTrailerView({ game, allowed }: { game: Game | null | undefin
   useEffect(() => {
     const root = document.documentElement;
     useTrailerView.setState({ on });
-    root.classList.toggle("core-trailer-view", on);
-    if (on) { root.classList.remove("core-trailer-back"); void api.log("info", `[core:game] trailer view on (${name}, after 8 s idle)`); return; }
+    root.classList.toggle(ROOT_ON, on);
+    if (on) { root.classList.remove("core-trailer-back"); void api.log("info", `[core:game] trailer view on (${name}, after 8 s idle, on ${source.current || "a trailer"})`); return; }
     if (!why.current) return;
     void api.log("info", `[core:game] trailer view off (${name}, ${why.current})`);
     // The page, bar and hints come back in 0.3 s; after that each keeps its own transitions again.
@@ -88,7 +102,7 @@ export function CoreTrailerView({ game, allowed }: { game: Game | null | undefin
   }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
     useTrailerView.setState({ on: false });
-    document.documentElement.classList.remove("core-trailer-view", "core-trailer-back");
+    document.documentElement.classList.remove(ROOT_ON, ROOT_STILL, "core-trailer-back");
   }, []);
 
   // The first press only brings the page back: every button is taken while the trailer shows, and that button's release

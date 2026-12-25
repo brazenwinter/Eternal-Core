@@ -55,6 +55,8 @@ import { useCoreHold } from "../shell/hold";
 import { avoidBox, cornerFor, type Box, type Context } from "./pipPlace"; // Core 2.4.0
 import { PipSeriesCopy, PIP_START_GRACE_MS, type PipEpisodeSource } from "./pipSeries";
 import type { PipCorner, PipSize, PipState } from "./pip";
+import type { PipEpisode } from "../music/pipFollow"; // 3.3.0 (M3)
+import { togglePodcast, usePodcastPlayer } from "../music/podcastPlayer"; // 3.3.0 (M3): an RSS episode pauses too
 import { BIG_IDLE_MS, BIG_ROW, bigMayFade, bigRowEnabled, pressActsWhileFaded, settleBigFocus, stepBigFocus, XBOX_BIG_LABELS, type BigButton, type BigPadLabels, type BigRowState } from "./pipBigRow";
 import { CONFIRM_MS } from "../controls/map";
 import { COUNTDOWN_SECONDS, PRESS_COUNTDOWN_SECONDS, nextUpPlan } from "../streams/nextUpRules"; // 2.4.0; 2.5.0 the pressed countdown
@@ -74,7 +76,7 @@ export type PipSource =
   | { kind: "mpv"; url: string; at: number; title: string; subtitles?: PipSubtitle[]; wish?: PipWish }
   /** 3.0.0 (L10): the window up at once with the picture's art while its address is still being looked up (fillPip). */
   | { kind: "waiting"; at: number; title: string; art?: string | null; subtitles?: undefined; wish?: undefined };
-type Report = { position: number; duration: number; playing: boolean; ended?: boolean; volume?: number;
+export type Report = { position: number; duration: number; playing: boolean; ended?: boolean; volume?: number;
   /** 2.4.0: where the file's marked credits begin, when it marks them. */
   credits?: number;
   /** 2.2.0: the address the window plays now, and the values of its subtitle and audio buttons. */
@@ -100,6 +102,10 @@ type Active = {
   series: boolean;
   /** 2.2.0: its own copy of that series, so the next episode needs no Streaming player. */
   own?: PipSeriesCopy;
+  /** 3.3.0 (M3): the podcast episode Core opened here itself; the bar and the top indicator follow it (music/pipFollow.ts). */
+  episode?: PipEpisode;
+  /** 3.3.0 (M3): what closing does with the music it paused (the opener decides; `resume` is the usual "play it again"). */
+  closed?: (report: Report, resume: () => void) => void;
 };
 let active: Active | null = null;
 /** 2.4.0: the corner before 2.4.0, from the page's own storage; only read as the starting point of both contexts. */
@@ -112,6 +118,16 @@ let place: { corner: PipCorner; size: PipSize } = (() => {
 })();
 
 // ---- 2.4.0 (2.3.0 tour, PiP): a corner for Home and one in game, in the settings file; never over hints or a panel ----
+
+/** 3.3.0 (W2): the place chosen with Home + the left stick, outside games only (Rust's StickMove in pip.rs). */
+const validSpot = (spot: unknown): { x: number; y: number } | null => {
+  const value = spot as { x?: unknown; y?: unknown } | null;
+  return value && typeof value.x === "number" && typeof value.y === "number" && Number.isFinite(value.x) && Number.isFinite(value.y)
+    ? { x: Math.min(1, Math.max(0, value.x)), y: Math.min(1, Math.max(0, value.y)) } : null;
+};
+const homeSpot = () => pipContext() === "home" ? validSpot(eternalSettings().pipSpot) : null;
+/** What Rust's pip_place gets: the corner and size, and outside games the spot he chose. */
+const placeArgs = () => ({ ...place, spot: homeSpot() ?? undefined });
 
 /** "game" while a game's window is in front of Core (shell/hold.ts), "home" otherwise. */
 const pipContext = (): Context => useCoreHold.getState().game ? "game" : "home";
@@ -140,7 +156,8 @@ function watchPlace() {
   // Over Core's page it keeps clear of the hint bar and any open panel (an Options sheet, or anything marked
   // data-core-pip-avoid), looked at a few times a second while it's open.
   window.setInterval(() => {
-    if (!active || big || document.hidden || pipContext() !== "home") { if (stages.avoid) setPipStage("avoid", null); return; }
+    // 3.3.0 (W2): a place he chose himself with Home + the stick stays where he put it.
+    if (!active || big || document.hidden || pipContext() !== "home" || homeSpot()) { if (stages.avoid) setPipStage("avoid", null); return; }
     const visible = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
     const obstacles: Box[] = [];
     for (const element of document.querySelectorAll(".core-sheet, .core-options-sheet, [data-core-pip-avoid]")) {
@@ -165,7 +182,8 @@ function publish() {
         // build/2.1-cc's Player card reads the detail line as `source`, and offers Next while a series has one.
         source: active.detail, ...upNextState(),
         // 2.2.0: what the Player's Subtitles and Audio buttons show (undefined: nothing to switch, null: subtitles off).
-        subtitles: active.report.tracks?.subtitles, audio: active.report.tracks?.audio, overVideo: overVideo || undefined }
+        subtitles: active.report.tracks?.subtitles, audio: active.report.tracks?.audio, overVideo: overVideo || undefined,
+        episode: active.episode }
     : { active: false };
   window.dispatchEvent(new CustomEvent("core:pip-state", { detail }));
 }
@@ -269,10 +287,16 @@ async function htmlTracks(element: HTMLVideoElement): Promise<{ subtitles?: PipS
 async function pauseMusic(): Promise<(() => void) | undefined> {
   const local = pauseLocalMusicForPreview();
   if (local) return () => void local(400);
+  // 3.3.0 (M3): an RSS podcast episode stops too (it played on under the video), and carries on after.
+  if (usePodcastPlayer.getState().playing) {
+    togglePodcast();
+    return () => { if (!usePodcastPlayer.getState().playing) togglePodcast(); };
+  }
   try {
     const session = await mediaSession(undefined, false, "youtubeMusic");
     if (session?.playing) {
       await mediaSession("pause", false, "youtubeMusic");
+      api.log("info", "[core:pip] paused YouTube Music's player for the video"); // 3.3.0 (M3): his log never said so
       return () => void mediaSession("play", false, "youtubeMusic").catch(() => {});
     }
   } catch { /* nothing to pause */ }
@@ -324,6 +348,7 @@ async function openFromPlaying(how: "chord" | "over-video", onCard = true): Prom
     let own: PipSeriesCopy | undefined;
     try { const copy = series ? next?.series?.() : undefined; own = copy ? new PipSeriesCopy(copy) : undefined; } catch { own = undefined; }
     active = { source, origin, report: { position: source.at, duration: 0, playing: true }, series, own, detail: detailFor(raw, raw.kind === "mpv" || series) };
+    awaitReveal(); // 3.3.0 (W1)
     resetNext();
     active.resumeMusic = await pauseMusic();
     stages = {};
@@ -359,7 +384,7 @@ async function openFromPlaying(how: "chord" | "over-video", onCard = true): Prom
         + `${Math.round(performance.now() - pressed)} ms after the press${glide ? `, gliding ${glide} ms` : ""}`);
     } else {
       if (toCard) api.log("warn", "[core:pip] the Player card's slot didn't show in time; opening in its corner");
-      await core("pip_place", place);
+      await core("pip_place", placeArgs());
     }
     // The game the player was in goes back in front; the video stays above it.
     const running = gamesRunning(useStore.getState())[0];
@@ -374,6 +399,18 @@ async function openFromPlaying(how: "chord" | "over-video", onCard = true): Prom
       error: `(${how}) ${String(error)}` });
     return false;
   } finally { busy = false; }
+}
+
+/** 3.3.0 (W1): whether the window has shown (it waits hidden for its first frame, Rust's pip_reveal; at most 2.5 s), and
+ *  the reshape in flight, which lands before it shows. */
+let revealed = true;
+let shaping: Promise<void> = Promise.resolve();
+let revealTimer = 0;
+function awaitReveal() {
+  revealed = false;
+  shaping = Promise.resolve();
+  window.clearTimeout(revealTimer);
+  revealTimer = window.setTimeout(() => { revealed = true; }, 2600); // Rust shows it by then anyway
 }
 
 /** 3.0.0 (Q1): Core was opened over this video while it played full screen: "card" when that was the Control Center (the
@@ -441,19 +478,22 @@ const BIG_KEEP_MS = 600;
 /** 2.5.0 (2.4.0 tour, Music › Podcasts: "watch should just open it in PIP"): a video Core found itself (not one already
  *  playing on a page) opens straight into the corner, with the music paused, as an episode picture in picture started
  *  itself ("own": the big view stands in for full screen). `from` names where it came from, for the log. */
-export async function openInPip(source: PipSource, from: string, detail?: string): Promise<boolean> {
+export async function openInPip(source: PipSource, from: string, detail?: string,
+  extra?: { episode?: PipEpisode; closed?: (report: Report, resume: () => void) => void }): Promise<boolean> {
   if (!isTauri || busy) return false;
   if (active) await closePip();
   busy = true;
   try {
-    active = { source, origin: { kind: "own" }, report: { position: source.at, duration: 0, playing: true }, series: false, detail };
+    active = { source, origin: { kind: "own" }, report: { position: source.at, duration: 0, playing: true }, series: false, detail,
+      episode: extra?.episode, closed: extra?.closed };
+    awaitReveal(); // 3.3.0 (W1)
     resetNext();
     active.resumeMusic = await pauseMusic();
     stages = {};
     big = false;
     watchPlace();
     syncCorner("opening");
-    await core("pip_place", place);
+    await core("pip_place", placeArgs());
     setVideoAudible(true);
     duck();
     publish();
@@ -462,7 +502,7 @@ export async function openInPip(source: PipSource, from: string, detail?: string
   } catch (error) {
     active = null;
     reportProblem({ area: "pip", what: t("Picture in picture didn't open"), why: t("The video's window didn't take its place in the corner"),
-      action: { label: t("Try again"), run: () => openInPip(source, from, detail) }, error });
+      action: { label: t("Try again"), run: () => openInPip(source, from, detail, extra) }, error });
     return false;
   } finally { busy = false; }
 }
@@ -577,11 +617,14 @@ export async function closePip() {
   try {
     const report = (await finalReport()) ?? was.report;
     if (was.origin.kind === "own") was.own?.record(report.position, report.duration); // 2.2.0: for Continue watching
+    // 3.3.0 (M3): its last place, published once more, so the episode's saved place is where it really got to.
+    if (was.episode) { was.report = { ...was.report, position: report.position, duration: report.duration || was.report.duration }; publish(); }
     ended();
     await core("pip_close", { front: false });
     if (was.origin.kind === "html" && was.origin.element.isConnected) was.origin.element.currentTime = report.position;
     else if (was.origin.kind === "mpv") await import("../../cinemaMpv").then((mpv) => mpv.command("seek", [report.position, "absolute"])).catch(() => {});
-    was.resumeMusic?.();
+    const resume = () => was.resumeMusic?.();
+    if (was.closed) was.closed(report, resume); else resume();
   } finally { busy = false; publish(); }
 }
 
@@ -591,7 +634,8 @@ async function move(change: Partial<typeof place>) {
   // 2.4.0: the corner goes to the settings file, kept for the context it was chosen in.
   if (change.corner) {
     const context = pipContext();
-    void setEternal({ pipCorners: { ...(eternalSettings().pipCorners ?? {}), [context]: change.corner } });
+    // 3.3.0 (W2): a corner chosen with X replaces the place chosen with Home + the stick.
+    void setEternal({ pipCorners: { ...(eternalSettings().pipCorners ?? {}), [context]: change.corner }, ...(context === "home" ? { pipSpot: null } : {}) });
     api.log("info", `Core pip: ${change.corner} kept for ${context === "game" ? "games" : "Home"}`);
   }
   if (!big) await settle(GLIDE_MS);
@@ -619,7 +663,7 @@ async function settle(ms: number) {
     const { label, box, view } = target;
     await core("pip_dock", { label, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, view, ms: glide, warp })
       .catch((error) => dockFailed(`${warp ? "Warp's middle" : target === stages.avoid ? "a free place on Core's page" : "the Player card"} (${label}): ${String(error)}`));
-  } else await core("pip_place", { ...place, aspect: active.aspect, glide, warp }).catch(() => {});
+  } else await core("pip_place", { ...placeArgs(), aspect: active.aspect, glide, warp }).catch(() => {});
 }
 
 /** 2.2.0: a move that failed names itself in Core's log (2.1.0 only told the devtools). */
@@ -944,6 +988,10 @@ async function playOwnNext(was: Active, own: PipSeriesCopy) {
     publish();
     const started = await waitForPicture(source.url, PIP_START_GRACE_MS);
     if (active !== was) return;
+    if (started && own.errorClip(source, was.report.duration)) {
+      api.log("warn", `Core pip: source ${index + 1} is only an error clip (${Math.round(was.report.duration)} s long); the next one`);
+      continue;
+    }
     if (started) {
       own.advance(source);
       resetNext();
@@ -1061,6 +1109,13 @@ function command(cmd: string, level?: number, id?: string) {
     case "toggle": case "play-pause": return void emitToPip("core-pip-command", { cmd: "play-pause" }).catch(() => {});
     case "seek+10": case "forward-10": return void emitToPip("core-pip-command", { cmd: "seek", by: 10 }).catch(() => {});
     case "seek-10": case "back-10": return void emitToPip("core-pip-command", { cmd: "seek", by: -10 }).catch(() => {});
+    // 3.3.0 (M3): the bar's seek line while it follows an episode here: `level` is the second to go to.
+    case "seek-to": {
+      if (!active || typeof level !== "number" || !Number.isFinite(level)) return;
+      const by = Math.round(level - active.report.position);
+      if (by) void emitToPip("core-pip-command", { cmd: "seek", by }).catch(() => {});
+      return;
+    }
     case "corner": return void move({ corner: CORNERS[(CORNERS.indexOf(place.corner) + 1) % CORNERS.length] });
     case "size": return void move({ size: SIZES[(SIZES.indexOf(place.size) + 1) % SIZES.length] });
     case "close": return void closePip();
@@ -1221,7 +1276,36 @@ export function watchPip() {
       if (active.aspect && Math.abs(active.aspect - aspect) < .01) return;
       active.aspect = aspect;
       publish();
-      if (big || !stages.warp && !stages.dock) void settle(220);
+      // 3.3.0 (W1): before the window shows, its shape is set at once, so it never reshapes on screen.
+      if (big || !stages.warp && !stages.dock) shaping = settle(revealed ? 220 : 0);
+    }, { target: "main" });
+    // 3.3.0 (W2): Home + the right stick makes it a size larger or smaller; letting Home go after Home + the left stick keeps
+    // the place for Home (Rust has already settled the window there).
+    void listen<{ phase?: string; by?: number; spot?: { x: number; y: number } | null }>("core-pip-stick", ({ payload }) => {
+      if (!active || big) return;
+      const spot = validSpot(payload?.spot);
+      if (payload?.phase === "size") {
+        const at = SIZES.indexOf(place.size);
+        const size = SIZES[Math.min(SIZES.length - 1, Math.max(0, at + (Number(payload.by) > 0 ? 1 : -1)))];
+        if (size === place.size) return;
+        api.log("info", `[core:pip] Home + right stick: ${size}`);
+        // The place it has now is kept first, so the new size grows from there (not from its corner).
+        void (spot ? setEternal({ pipSpot: spot }) : Promise.resolve()).catch(() => {}).then(() => move({ size }));
+      } else if (payload?.phase === "end" && spot) {
+        void setEternal({ pipSpot: spot });
+        api.log("info", `[core:pip] place kept for Home: ${Math.round(spot.x * 100)}% across, ${Math.round(spot.y * 100)}% down`);
+        publish();
+      }
+    }, { target: "main" });
+    // 3.3.0 (W1): the page has its first frame: once any reshape has landed, the window that waited hidden shows.
+    void listen<{ how?: string }>("core-pip-first-frame", ({ payload }) => {
+      if (!active || revealed) return;
+      const how = String(payload?.how ?? "first frame ready");
+      void shaping.then(() => new Promise((resolve) => window.setTimeout(resolve, 34))).then(async () => {
+        if (!active || revealed) return;
+        revealed = true;
+        await core("pip_reveal", { why: `first frame ready: ${how}` }).catch(() => {});
+      });
     }, { target: "main" });
     void listen<Report>("core-pip-report", ({ payload }) => {
       if (!active) return;

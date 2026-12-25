@@ -12,6 +12,7 @@
 // T13RomOptions and T13Dlc: Game settings and DLC first; Mark as complete, and on a ROM a red Uninstall that takes
 // a second press like every other game's (Vonn: "the same word as other games"), last. Install stays the main
 // button on a ROM's page until the ROM is here.
+import { offersDlc } from "../../gameLanguages"; // Core 3.3.0
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { emulatedGameSettings } from "../../emulator";
 import { errorText, t } from "../../i18n";
@@ -34,8 +35,11 @@ import { sheetBox } from "./sheetBox";
 import { useIsSuspended } from "../resume/api";
 import { openQuickResumePage } from "../resume/open";
 import { useWalkthroughRow } from "./leftOff"; // 3.0.0: Walkthrough left the page for this sheet
+import { useSecondScreenItem } from "../screens/openSecond"; // 3.3.0 (S2): Open on the second screen
+import { openStoreSaves } from "../saves/StoreSaves"; import { storeSavesFor } from "../saves/storeSaveRules"; import { steamSavesHere } from "../devices/directStores"; // 3.3.0
 import { askUninstall } from "./uninstallAsk"; // 3.1.0 (L2): Core's own confirm for a Steam uninstall
 import { openSavesFor } from "../saves/screens"; // 3.1.0 (board M31Saves): Options › Saves on an emulated game's page
+import { arcadeItems } from "../emulation/arcade"; // 3.3.0 (board T25Systems)
 import { useLightsOptionItem } from "../lights/lightsRows"; // 3.2.0 (board M32Lights)
 import "./options.css";
 import { CURVE, SEC } from "../look/motion";
@@ -106,24 +110,31 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   const suspended = useIsSuspended(game.id); // Core 2.4.0
   const walkthrough = useWalkthroughRow(inLibrary ? game : null); // 3.0.0 (review L2)
   const lights = useLightsOptionItem(inLibrary ? game : null); // 3.2.0 (board M32Lights): the game's own scene
+  const second = useSecondScreenItem(inLibrary ? game : null, close); // 3.3.0 (S2): only while the monitor is on
   const none = { first: [], last: [], top: [], mods: [], end: [], sheet: false };
   if (game.kind === "app" || game.site || isSteamUtility(game)) return none;
   const rom = isEmulatedGame(game);
   const steam = game.source === "steam" && inLibrary && (game.steamAppId ?? Number(game.sourceId)) > 0;
+  const addOns = steam || inLibrary && offersDlc(game); // 3.3.0 (T25Dlc): also GOG and Epic games Core installed, and Xbox
   const again = t("Press {button} again", { button: faceLabel("a") });
   // Core 2.0.0: Forge's Mods profile (and Play patched/original), src/eternal/forge/tile.tsx; in the sheet, `mods`.
   const forgeRows = inLibrary ? forgeOptionItems(game) : [];
   const first: Item[] = [
+    ...arcadeItems(game, close), // Core 3.3.0: a game MAME and FinalBurn Neo both have: which one plays it
     ...rommVersionItems(game), // Core 2.4.0: a RomM game's other regions and revisions (one tile per game)
     ...(inLibrary ? [{ id: "core-game-settings", label: t("Game settings"), icon: SETTINGS, sub: t("Performance, launch options, controls"), chevron: true,
       run: () => openCoreGamePage("settings", game) }] : []),
-    ...(steam ? [{ id: "core-dlc", label: t("DLC"), icon: DLC, sub: t("Add-ons you own, and the rest"), chevron: true, run: () => openCoreGamePage("dlc", game) }] : []),
+    ...(addOns ? [{ id: "core-dlc", label: t("DLC"), icon: DLC, sub: t("Add-ons you own, and the rest"), chevron: true, run: () => openCoreGamePage("dlc", game) }] : []),
     // 3.0.0 (2.5.0 tour, review L2, board Tour25GameView): Walkthrough, once he has watched one, beside DLC and Forge.
     ...(walkthrough ? [{ ...walkthrough, run: () => { close(); walkthrough.run(); } }] : []),
     ...(lights ? [lights] : []), // 3.2.0 (board M32Lights): "One game its own scene? Its Options have one."
+    ...(second ? [second] : []), // 3.3.0 (S2, Tour32Second): Open on the second screen, or Move to the TV
     // 3.1.0 (board M31Saves): every save this game has made, where each came from, and one hold to go back.
     ...(rom && inLibrary ? [{ id: "core-saves", label: t("Saves"), icon: SAVES, sub: t("Every save, and going back to one"), chevron: true,
       run: () => { close(); openSavesFor(game); } }] : []),
+    // 3.3.0 (board T25CloudSave): a store game's save backups, the last five.
+    ...(!rom && inLibrary && storeSavesFor(game, steamSavesHere()) ? [{ id: "core-store-saves", label: t("Saves"), icon: SAVES, sub: t("Backups of this game's save"), chevron: true,
+      run: () => { close(); openStoreSaves(game); } }] : []),
     ...(sheet ? [] : forgeRows), // Aster mode: Forge's rows with Core's first ones
     // Core 2.4.0: a suspended game's Options lead to every suspended game (Close all is there).
     ...(suspended ? [{ id: "core-quick-resume", label: t("Quick Resume"), icon: MOON, sub: t("Every suspended game, and Close all"), chevron: true,
@@ -194,7 +205,7 @@ const ASTER_SUBS: Record<string, string> = {
   theme: "Music on the game's page",
   curtain: "What shows while it starts",
   emulator: "This game's emulator settings",
-  enhancements: "Texture packs and fixes",
+  enhancements: "Cheats, patches and texture packs",
 };
 
 /** The sheet's order (2.0.0, board T15Game); Aster mode and apps keep Aster's list as it is. */

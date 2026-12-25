@@ -5,7 +5,8 @@
 
 /** A pause longer than this hides the chip. */
 export const PAUSED_KEEP_MS = 10 * 60_000;
-/** The chip is lit this long after a song change or a press, then dims. */
+/** The chip is lit this long after a song change or a press. 3.3.0 (P2): it no longer dims after (it reads as one line with
+ *  the clock, always at full strength); "lit" only shortens its entrance. */
 export const LIT_MS = 4000;
 
 /** What covers the chip: each one hides it. */
@@ -48,18 +49,24 @@ export function chipLit(now: number, changedAt: number, pressedAt: number): bool
   return now - Math.max(changedAt, pressedAt) < LIT_MS;
 }
 
-/** 3.2.0 (P1): how long the title shows beside a folded chip after a song change. */
-export const TELL_MS = 4000;
+/** Core 3.3.0 (his 3.2.0 tour P2, board Tour32TopMusic, signed off 25 Dec: "Lock in both"): one steady size on every page.
+ *  The indicator is 380 px wide at 1080p (23.75rem), 36 px from the clock (the .status row's own gap is 1.4rem, so the rest
+ *  is its margin). It never folds: a long tab row slides under its soft edge, as Orbit's does. */
+export const CHIP_WIDTH_REM = 23.75;
+export const CHIP_GAP_REM = 2.25;
 
-/** 3.2.0 (P1, "on crowded bars it folds to its cover"): whether the chip shows only its cover. `need` and `have` are the
- *  page's tab row's own width and the room it has now; `full` and `folded` the chip's two widths. Full, it folds once the
- *  row overflows; folded, it opens again only when the row would still fit with the chip full (8 px to spare), so it
- *  never flips back and forth. No tab row on the page (most pages): never folded. */
-export function chipFolds(input: { need: number; have: number; full: number; folded: number; isFolded: boolean }): boolean {
-  if (input.need <= 0 || input.have <= 0) return false;
-  if (!input.isFolded) return input.need > input.have + 1;
-  return input.need > input.have - Math.max(0, input.full - input.folded) - 8;
+/** 3.3.0 (P2): a long title scrolls through once when the song starts, then rests at its start and fades at the edge.
+ *  `overflow`: how far the words run past their room (px). The scroll waits a moment, moves at an even speed, waits at
+ *  the end, then glides back. None when the words fit. */
+export function chipScroll(overflow: number): { distance: number; ms: number } | null {
+  if (!(overflow > 4)) return null;
+  const distance = Math.round(overflow + 24);
+  const travel = Math.round((distance / CHIP_SCROLL_PX_PER_S) * 1000);
+  return { distance, ms: CHIP_SCROLL_REST_MS * 2 + travel * 2 };
 }
+/** The scroll's speed and the pauses at each end. */
+export const CHIP_SCROLL_PX_PER_S = 60;
+export const CHIP_SCROLL_REST_MS = 1200;
 
 /** 3.1.0 (A2), kept for the chip: the words after the title: Core's own notice, a song on its way, "Paused", else the
  *  artist (a podcast with none says Podcast). Up next is the Music page's and the Player widget's, not the chip's. */

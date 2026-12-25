@@ -1,6 +1,7 @@
 // Core 1.4.0's two windows above games, each loaded as index.html?overlay=… by one hook in src/main.tsx:
 // "core-capture" (the capture toast and REC pill, src-tauri/src/eternal/capture.rs) and "core-pip" (picture in
 // picture, src-tauri/src/eternal/pip.rs). Neither takes input.
+import { Dock } from "../screens/dock/Dock"; // Core 3.3.0 (S3)
 import { useEffect } from "react";
 import { core } from "../coreApi";
 import { applyCaptureEvent, useCapture, type CaptureEvent } from "./capture";
@@ -30,6 +31,7 @@ function CaptureOverlay() {
 }
 
 export function coreOverlay(name: string | null) {
+  if (name === "core-dock") return <Dock />; // Core 3.3.0 (S3): the dock on the monitor under the TV
   if (name === "core-capture") return <CaptureOverlay />;
   if (name === "core-pip") return <PipWindow />;
   if (name === "core-mic") return <MicBadge />;

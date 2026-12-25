@@ -1,5 +1,6 @@
 /* Core 3.2.0 (3.1.0 tour G1, board Tour31Trailer): the game page faded into its trailer (trailerView.tsx). While
-   html.core-trailer-view is set, the page, the top bar and the hints fade out over 0.8 s and the shade over the trailer
+   html.core-trailer-viewing is set (3.3.0: renamed from core-trailer-view, the overlay's own class, which blacked out the
+   whole page), the page, the top bar and the hints fade out over 0.8 s and the shade over the trailer
    lifts; a press brings them back in 0.3 s. At 1080p: the logo 104 px from the left with its foot 120 px up (40 px tall),
    "Press any button" under it in 22 px, a soft dark rise behind them, and a 6 px line along the bottom for how far the
    trailer has run. Opacity and transform only. The 60 s screensaver (.app.is-ambient) keeps its own rules. Aster mode:
@@ -13,11 +14,11 @@
 :root.core-trailer-back:not(.core-aster-mode) .app:not(.is-ambient) .bg.bg-page > .bg-shade {
   transition: opacity .3s var(--core-ease-out, ease-out);
 }
-:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .details-page { opacity: 0; pointer-events: none; transition-duration: .8s; }
-:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) > .aster-scene > .topbar,
-:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .core-slim-hint,
-:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) > .hintbar { opacity: 0 !important; pointer-events: none; transition: opacity .8s var(--core-ease-out, ease-out); }
-:root.core-trailer-view:not(.core-aster-mode) .app:not(.is-ambient) .bg.bg-page > .bg-shade { opacity: 0; transition-duration: .8s; }
+:root.core-trailer-viewing:not(.core-aster-mode) .app:not(.is-ambient) .details-page { opacity: 0; pointer-events: none; transition-duration: .8s; }
+:root.core-trailer-viewing:not(.core-aster-mode) .app:not(.is-ambient) > .aster-scene > .topbar,
+:root.core-trailer-viewing:not(.core-aster-mode) .app:not(.is-ambient) .core-slim-hint,
+:root.core-trailer-viewing:not(.core-aster-mode) .app:not(.is-ambient) > .hintbar { opacity: 0 !important; pointer-events: none; transition: opacity .8s var(--core-ease-out, ease-out); }
+:root.core-trailer-viewing:not(.core-aster-mode) .app:not(.is-ambient) .bg.bg-page > .bg-shade { opacity: 0; transition-duration: .8s; }
 
 .core-trailer-view {
   position: fixed; inset: 0; z-index: 24; pointer-events: none; opacity: 0;
@@ -42,3 +43,7 @@
   .core-trailer-view-mark { transform: none; transition: none; }
   .core-trailer-view-line > i { transition: none; }
 }
+
+/* Core 3.3.0 (G1): a shown trailer of Core's own that hasn't moved for 1.5 s (black or frozen) steps aside, so the game's
+   art shows behind the page instead; it comes back the moment it moves again. */
+:root.core-trailer-still:not(.core-aster-mode) .bg .bg-trailer-layer.is-shown { opacity: 0 !important; transition: opacity .3s var(--core-ease-out, ease-out); }

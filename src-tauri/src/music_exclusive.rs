@@ -14,6 +14,7 @@ pub fn music_preview_gain(app: AppHandle, player: String, gain: f32) -> Result<(
             if let Some(spotify) = app.try_state::<crate::spotify_connect::SpotifyConnect>() { spotify.set_preview_gain(gain); }
         }
         "youtubeMusic" => {
+            crate::eternal::ytm_player::page_gain(&app, f64::from(gain)); // Core 3.3.0 (P5): the page player fades too
             if let Some(youtube) = app.try_state::<crate::youtube_music::YouTubeMusic>() { youtube.set_preview_gain(gain)?; }
         }
         _ => return Err("Invalid value"),

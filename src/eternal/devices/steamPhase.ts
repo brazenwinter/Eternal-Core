@@ -104,6 +104,8 @@ export function steamPhaseMark(id: string): string | undefined {
     case "sign_in": return t("Sign in");
     case "downloaded": return t("Downloaded");
     case "steam_closed": return t("Steam closed");
+    case "line": return t("Next");
+    case "licence": return t("Read this");
   }
 }
 
@@ -156,6 +158,8 @@ export function stoppedReason(reason: string | undefined, detail: string | undef
     case "no_steam": return t("Steam isn't installed");
     case "unreachable": return t("Steam didn't answer");
     case "busy": return t("the last try is still stopping");
+    case "licence_declined": return t("you declined its agreement");
+    case "licence_again": return t("Steam asked for the agreement again");
     case "steam_failed": case "failed": return detail ? t("Steam said {words}", { words: detail }) : t("Steam turned it down");
     default: return detail ?? t("Steam never took it");
   }
@@ -190,6 +194,8 @@ export function steamPhaseLabel(id: string, bytes?: Bytes): string | undefined {
     case "blocked": return t("Waiting for {game} to close · A closes it and starts", { game: step.detail || t("a game") });
     case "stopped": return t("Couldn't start: {reason} · A to try again", { reason: stoppedReason(step.reason, step.detail) });
     case "sign_in": return t("Sign in to Steam in Settings · A");
+    case "line": return t("Waits its turn in the queue");
+    case "licence": return t("Its agreement is open in Core. Answer it to go on");
   }
 }
 

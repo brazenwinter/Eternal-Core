@@ -17,6 +17,7 @@ const arrows: Record<Direction, string> = { left: "←", up: "↑", down: "↓",
 
 function directions(button: Button): readonly Direction[] {
   if (button === "dpadx") return ["left", "right"];
+  if (button === "dpaddown") return ["down"];
   if (button === "dpad" || button === "stick") return navigationActions;
   return [];
 }
@@ -37,24 +38,25 @@ export function HintGlyphButton({ button, label, onActivate, size }: {
 /** A button, or a pair that do the same thing in opposite directions. */
 export type Hint = [Button | [Button, Button], string, passive?: boolean, legacyFirst?: boolean, keyLabels?: readonly string[]];
 
-const useHintStore = create<{ stacks: Record<string, { priority: number; items: Hint[]; previewLanguage?: string }> }>(() => ({ stacks: {} }));
+type ViewerControls = "shown" | "idle";
+const useHintStore = create<{ stacks: Record<string, { priority: number; items: Hint[]; previewLanguage?: string; viewer?: ViewerControls }> }>(() => ({ stacks: {} }));
 
 /** Registers the hints for a screen; the bar shows the highest-priority set. */
-export function useHints(items: Hint[], priority: number, active = true, previewLanguage?: string) {
+export function useHints(items: Hint[], priority: number, active = true, previewLanguage?: string, viewer?: ViewerControls) {
   const suspended = useSurfaceSuspended();
   active = active && !suspended;
   const id = useId();
   const key = JSON.stringify(items);
   useEffect(() => {
     if (!active) return;
-    useHintStore.setState((s) => ({ stacks: { ...s.stacks, [id]: { priority, items, previewLanguage } } }));
+    useHintStore.setState((s) => ({ stacks: { ...s.stacks, [id]: { priority, items, previewLanguage, viewer } } }));
     return () =>
       useHintStore.setState((s) => {
         const { [id]: _, ...rest } = s.stacks;
         return { stacks: rest };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, key, priority, active, previewLanguage]);
+  }, [id, key, priority, active, previewLanguage, viewer]);
 }
 
 /** Core 2.0.0: what the screen in front says a button does, from its hints (hold Y talks to Jarvis only where Y is Search). */
@@ -64,7 +66,7 @@ export function coreTopHintLabel(button: Button): string | undefined {
 }
 
 const systemOrder: readonly Button[] = ["home", "view", "menu"];
-const actionOrder: readonly Button[] = ["dpad", "dpadx", "stick", "r3", "l3", "lb", "rb", "lt", "rt", "y", "x", "b", "a"];
+const actionOrder: readonly Button[] = ["dpad", "dpadx", "dpaddown", "stick", "r3", "l3", "lb", "rb", "lt", "rt", "y", "x", "b", "a"];
 const order = new Map([...systemOrder, ...actionOrder].map((button, rank) => [button, rank]));
 const controlCenterHint: Hint = ["home", "Control Center"];
 type TutorialHints = {
@@ -92,9 +94,10 @@ function rank([button]: Hint) {
   return Array.isArray(button) ? Math.min(...button.map((key) => order.get(key)!)) : order.get(button)!;
 }
 
-function HintLine({ items, previewLanguage, device: previewDevice, standalone, onAction = dispatch, tutorial }: {
+function HintLine({ items, previewLanguage, device: previewDevice, standalone, onAction = dispatch, tutorial, viewer }: {
   items: readonly Hint[]; previewLanguage?: string; device?: Device; standalone?: boolean; onAction?: (action: Action) => void;
   tutorial?: TutorialHints;
+  viewer?: ViewerControls;
 }) {
   const currentDevice = useInputDevice();
   const padProfile = usePadProfile();
@@ -166,7 +169,11 @@ function HintLine({ items, previewLanguage, device: previewDevice, standalone, o
     if (typeof button === "string" && !options.length) {
       const countdown = button === "a" ? tutorial?.confirmDelay : undefined;
       const centerKey = controlCenter && device === "keys";
-      const glyph = centerKey && gaming ? <WindowsKeyGlyph /> : <Glyph b={button} device={device} keyLabel={keyLabels?.[0]} />;
+      // AppHints uses R/RS for movement, distinct from pressing R3.
+      const movement = button === "r3" && label === "Scroll" && device === "pad";
+      const glyph = movement ? <span className="glyph round" style={{ "--g": 1 } as CSSProperties} data-input-glyph="">
+        <span style={{ fontSize: "82%" }}>{padProfile.family === "playstation" ? "R" : "RS"}</span>
+      </span> : centerKey && gaming ? <WindowsKeyGlyph /> : <Glyph b={button} device={device} keyLabel={keyLabels?.[0]} />;
       return <button type="button" className={"hint is-pressable" + (controlCenter ? " control-center-hint" : "")}
         aria-keyshortcuts={centerKey ? (gaming ? "Meta" : "Tab") : undefined}
         key={key} {...markers} {...(tutorial && (button !== "a" || tutorial.waiting) ? passive : {})}
@@ -176,7 +183,7 @@ function HintLine({ items, previewLanguage, device: previewDevice, standalone, o
       </button>;
     }
 
-    const defaultAction = options.length === 4 ? "down" : options.length === 2 ? "right" : keys[1] as Action;
+    const defaultAction = options.length === 4 ? "down" : options.length === 2 ? "right" : options[0] ?? keys[1] as Action;
     return <span className="hint is-pressable" key={key} {...markers}>
       {options.length
         ? <span className="hint-direction" data-device={device} data-axes={options.length}>
@@ -199,7 +206,7 @@ function HintLine({ items, previewLanguage, device: previewDevice, standalone, o
   };
 
   return (
-    <div className="hintbar" ref={line} data-fit={standalone || undefined} data-has-start={hasStart || undefined} lang={previewLanguage}>
+    <div className="hintbar" ref={line} data-viewer={viewer} inert={viewer === "idle" || undefined} data-fit={standalone || undefined} data-has-start={hasStart || undefined} lang={previewLanguage}>
       {hasStart && <div className="hint-group" ref={start} data-hint-group="start">
         {system.map(render)}
       </div>}
@@ -270,7 +277,7 @@ export function HintBar({ shellShortcuts = false, navigationShortcut = false, co
   if (main && coreSlim && !tutorial && !inSetup) return <CoreSlimHint items={items} view={view} priority={top?.priority ?? 0}>
     {(list) => <HintLine items={list} previewLanguage={top?.previewLanguage} />}</CoreSlimHint>; // Core 1.4.0
   const shown = items.length > 0 && <HintLine key={singleLine || controlCenterShortcut ? undefined : visibleKey} items={items}
-    previewLanguage={top?.previewLanguage} standalone={!singleLine} tutorial={tutorial} />;
+    previewLanguage={top?.previewLanguage} standalone={!singleLine} tutorial={tutorial} viewer={singleLine || tutorial ? undefined : top?.viewer} />;
   if (!singleLine) return shown || null;
   return <div className="cc-hint-slot" ref={slot}>
     {reserve && <div className="cc-hint-reserve" aria-hidden="true" inert>

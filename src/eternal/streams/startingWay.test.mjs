@@ -6,5 +6,5 @@ import { readFileSync } from "node:fs";
 
 test("a player opened outside a chain clears the starting screen's way (no stale service or add-on)", () => {
   const source = readFileSync(new URL("./useNextEpisode.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(source, /playerStarted\(url: string, torrent: boolean\) \{\n\s*const current = chain\.current;\n(\s*\/\/.*\n)*\s*if \(!current\) \{ setStartingWay\(null\); return; \}/);
+  assert.match(source, /playerStarted\(url: string, torrent: boolean\) \{\n(?:\s*(?:playingUrl|clips)\.current.*\n)*\s*const current = chain\.current;\n(\s*\/\/.*\n)*\s*if \(!current\) \{ setStartingWay\(null\); return; \}/);
 });

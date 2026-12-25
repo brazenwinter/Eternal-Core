@@ -1,3 +1,5 @@
+import { useMusic } from "../music";
+import { useMusicBeat } from "../musicBeat";
 import { Activities } from "./Activities";
 import { BatteryMeter } from "./BatteryMeter";
 import { useLayoutEffect, useRef } from "react";
@@ -129,6 +131,10 @@ export function TopBar({ weather, navigationAvailable, navigationOpen, navigatio
   const gaze = useHomeIntro((state) => state.gaze);
   const navigationStage = useHomeIntro((state) => state.navigationStage);
   const listening = useUserMusicAudible();
+  const bpm = useMusic(state => state.playing ? state.queue[state.index]?.bpm : null);
+  const track = useMusic(state => state.playing ? state.queue[state.index]?.path ?? null : null);
+  const core = useCoreMarks(); // Core
+  const beat = useMusicBeat(listening && !core, bpm, track); // Core: the mascot is not on screen, so nothing listens for its beat
   const emulated = useStore(hasEmulatedGames);
   const tabs = tabsFor(settings, accounts, links, emulated);
   const brand = useRef<HTMLButtonElement>(null);
@@ -140,7 +146,6 @@ export function TopBar({ weather, navigationAvailable, navigationOpen, navigatio
     ? [{ id: "home" as const, icon: "home", label: "Home", visible: true, available: true }, ...tabs] : tabs;
   const now = useClock(settings?.aster?.showSeconds ? 1000 : 5000);
   const power = usePower();
-  const core = useCoreMarks(); // Core
 
   useLayoutEffect(() => {
     const anchor = slot.current;
@@ -167,7 +172,7 @@ export function TopBar({ weather, navigationAvailable, navigationOpen, navigatio
     <header className="topbar" data-intro-navigation={navigationStage ?? undefined}>
       {core ? <CoreBrandButton buttonRef={brand} disabled={!navigationAvailable} /> : <button ref={brand} className="aster-brand" type="button" onClick={openNavigation} disabled={!navigationAvailable}
         aria-label={t("Navigation menu")} aria-expanded={navigationOpen} data-guide-target="navigation-brand">
-        <AccentedAsterLogo className="aster-brand-icon" accent={accent} alt="" gestures smile={smile} gaze={gaze} listening={listening} />
+        <AccentedAsterLogo className="aster-brand-icon" accent={accent} alt="" gestures smile={smile} gaze={gaze} listening={listening} bpm={bpm} beat={beat} />
       </button>}
       <div className="section-navigation-slot" ref={slot}>
         {current && <span className="active-section-divider" aria-hidden="true" data-hidden={hideCurrent || undefined} />}

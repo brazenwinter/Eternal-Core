@@ -90,18 +90,25 @@ export async function pickProfile(pad: LivePad, game: string | null, id: string)
 /** The controls a profile really sends somewhere else, with their new job. Core 2.5.0 (2.4.0 tour: an "RT RT" callout on a
  *  trigger nobody had changed): bindings are compared in one spelling, so a binding that only looks different (or a tuning
  *  change) is no callout; a stick that now works as the mouse, a D-pad or the other stick is. Only controls this pad has. */
+/** 3.3.0 (3.2.0 tour C2, "Left stick | Right sti" cut short): a callout's key names the button the short way, so the
+ *  new job fits beside it. The sticks read LS and RS, their presses L3 and R3; every other key keeps the pad's name. */
+export function calloutKey(def: Pad, control: string): string {
+  const short: Record<string, string> = { ls: "LS", rs: "RS", l3: "L3", r3: "R3" };
+  return short[control] ?? nameOf(def, control);
+}
+
 export function changesOf(def: Pad, profile: Profile | null): { id: string; key: string; text: string }[] {
   if (!profile) return [];
   const has = (control: string) => def.names.some(([id]) => id === control);
   const out = Object.entries(profile.bindings)
     .filter(([control, binding]) => has(control) && !isCoreOwned(control) && isRemap(control, binding))
-    .map(([control, binding]) => ({ id: control, key: nameOf(def, control), text: bindingLabel(binding) }));
+    .map(([control, binding]) => ({ id: control, key: calloutKey(def, control), text: bindingLabel(binding) }));
   for (const stick of ["ls", "rs"] as const) {
     const tune = profile.sticks[stick];
     if (!tune || !has(stick)) continue;
     const text = tune.mode === "mouse" ? t("The mouse") : tune.mode === "dpad" ? t("A D-pad") : tune.mode === "none" ? t("Nothing")
       : tune.to && tune.to !== stick ? nameOf(def, tune.to) : null;
-    if (text) out.push({ id: stick, key: nameOf(def, stick), text });
+    if (text) out.push({ id: stick, key: calloutKey(def, stick), text });
   }
   return out;
 }

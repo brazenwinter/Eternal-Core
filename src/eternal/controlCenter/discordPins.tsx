@@ -252,12 +252,15 @@ export function CoreDiscordCard({ state, conversations, active, leave, priority 
   const keyOf = (pin: CoreDiscordPin) => "pin:" + pin.kind + ":" + pin.id;
   const time = last?.time ? new Date(last.time) : undefined;
   // Leaving the card's buttons (B) forgets the pin in focus, so X on the card gives the card's own options.
-  return <div ref={panel} className="core-dpins" onBlur={(event) => {
+  // 3.3.0 (3.2.0 tour D1, "says the same thing twice"): with no pins the row keeps its one line, the foot line only shows
+  // for something focused, and the friends online take the room the pins would have had.
+  const quiet = !views.length && !face && !shown;
+  return <div ref={panel} className={`core-dpins${views.length ? "" : " is-nopins"}`} onBlur={(event) => {
     if (options.open) return;
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocusKey("");
   }}>
     <header className="core-dpins-head">
-      <strong><DiscordMark />{t("Discord")}</strong>
+      <strong><DiscordMark />{t("Friends")}</strong>{/* 3.3.0 (T25FriendsServices): one Friends card, the mark says whose */}
       <span>{online.length ? t("{count} online", { count: online.length }) : ""}</span>
     </header>
     <p className="core-dpins-label">{t("Pinned")}</p>
@@ -283,7 +286,7 @@ export function CoreDiscordCard({ state, conversations, active, leave, priority 
         </button>;
       })}
     </div>
-    <div className="core-dpins-line" aria-live="polite">
+    {!quiet && <div className="core-dpins-line" aria-live="polite">
       {face ? <><span className="core-dpins-line-head"><b>{face.name}</b><small>{t("Friend")}</small></span>
           <span className="core-dpins-line-text">{activityOf(face) || t("Online")}</span></>
         : shown ? <><span className="core-dpins-line-head">
@@ -296,8 +299,8 @@ export function CoreDiscordCard({ state, conversations, active, leave, priority 
               <DiscordAvatar key={person.name + at} name={person.name} src={person.avatar} size="xs" />)}</span> : null}
             {last ? <><b>{last.author}:</b> {last.text}</> : shown.line}
           </span></>
-        : <span className="core-dpins-line-text">{t("Pins show here first: friends, group chats, servers and channels.")}</span>}
-    </div>
+        : null}
+    </div>}
     {options.open && <WidgetOptionsSheet title={focused ? (focused.pin.kind === "text" ? "#" + focused.pin.name : focused.pin.name) : t("Discord")}
       meta={focused ? focused.kindLine : undefined} rows={rows} onClose={options.close} priority={priority + 5} anchor={panel} />}
   </div>;

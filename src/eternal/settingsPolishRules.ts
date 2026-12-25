@@ -7,6 +7,7 @@ export const CATEGORY_LINES: Record<string, string> = {
   appearance: "Look, Home and the stars",
   video: "Display, HDR and the TV",
   audio: "Output, levels and sounds",
+  devices: "Pads and their drivers", // 3.3.0: Aster mode only, Core has Controllers
   library: "Stores, folders and tabs",
   accounts: "Signed-in services",
   gaming: "Start-up and Steam",
@@ -26,7 +27,7 @@ export const CATEGORY_LINES: Record<string, string> = {
 /** The categories in a few named groups, in the order the list shows them. A category no group names goes last. */
 export const CATEGORY_GROUPS: [string, string[]][] = [
   // 3.0.0 (2.5.0 tour P1): was "Core", which held a category also called Core (the Control Center), so "Core" sat inside "Core".
-  ["Look and sound", ["appearance", "video", "audio", "center"]],
+  ["Look and sound", ["appearance", "video", "audio", "devices", "center"]],
   ["Games", ["library", "controllers", "emulation", "artwork", "gameThemes", "gaming"]],
   ["Watch", ["cinema", "streaming"]],
   ["Music", ["music"]],

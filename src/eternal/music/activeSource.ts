@@ -4,13 +4,18 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { useMusic } from "../../music";
+import { noteMusicSource } from "../../musicLastSource";
 import { onUserMusicStarted } from "../../userMusicPlayback";
 import { usePodcastPlayer } from "./podcastPlayer";
 
 export type ActiveMusicSource = "local" | "youtubeMusic" | "podcast";
 
 const useActive = create<{ source?: ActiveMusicSource; checked: boolean }>(() => ({ checked: false }));
-const follow = (source: ActiveMusicSource) => { if (useActive.getState().source !== source) useActive.setState({ source }); };
+const follow = (source: ActiveMusicSource) => {
+  if (useActive.getState().source !== source) useActive.setState({ source });
+  // 3.3.0: kept across restarts and windows too (Aster 1.2), so the widget opens on what played last.
+  if (source !== "podcast") noteMusicSource(source);
+};
 
 let listening = false;
 function listen() {

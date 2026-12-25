@@ -49,7 +49,11 @@ function findDismissControls(filename, content) {
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
     if (["JSXElement", "JSXSelfClosingElement"].includes(node.type) && isDismissControl(node, content)) {
-      matches.push(node.start);
+      // Core 3.3.0: "Keep Core on this screen?" answers "Go back" (approved drawing T25Screen): it puts Core back on the
+      // screen it was on, it doesn't leave a view.
+      const returnsToTheOldScreen = filename === "eternal/screens/CoreScreens.tsx" &&
+        content.slice(node.start, node.end).includes("onClick={() => void screenBack()}");
+      if (!returnsToTheOldScreen) matches.push(node.start);
     }
     if (node.type === "CallExpression" && node.callee.name === "button" && node.arguments.length >= 3 &&
         labels(node.arguments[1]).some((label) => dismissLabel.test(label))) {

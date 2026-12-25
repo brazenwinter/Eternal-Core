@@ -14,7 +14,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Emulators that don't open archives: the game has to be unzipped.
-const NO_ARCHIVES: [&str; 9] = ["duckstation", "pcsx2", "dolphin", "xemu", "xenia", "cemu", "azahar", "eden", "rpcs3"];
+const NO_ARCHIVES: [&str; 10] = ["duckstation", "pcsx2", "dolphin", "xemu", "xbased", "xenia", "cemu", "azahar", "eden", "rpcs3"];
 
 const XBOX_MARK: &[u8; 20] = b"MICROSOFT*XBOX*MEDIA";
 /// Where the game partition starts in a full Redump copy: XGD1, XGD2, XGD3.
@@ -65,7 +65,7 @@ pub(crate) fn ds_header_ok(mut file: std::fs::File) -> Option<bool> {
 
 fn emulator_name(preset: &str) -> &str {
     match preset {
-        "duckstation" => "DuckStation", "pcsx2" => "PCSX2", "dolphin" => "Dolphin", "xemu" => "xemu", "xenia" => "Xenia",
+        "duckstation" => "DuckStation", "pcsx2" => "PCSX2", "dolphin" => "Dolphin", "xemu" => "xemu", "xbased" => "xbased", "xenia" => "Xenia",
         "cemu" => "Cemu", "azahar" => "Azahar", "eden" => "Eden", "rpcs3" => "RPCS3", "melonds" => "melonDS", _ => "This emulator",
     }
 }
@@ -84,6 +84,9 @@ pub(crate) fn why_not(preset: &str, platform: Option<&str>, rom: &Path) -> Optio
         },
         (Some("xbox"), "iso") => match open().and_then(xbox_layout) {
             Some("xiso") => None,
+            // Core 3.3.0: xbased finds the game partition of a full disc copy itself (xbased_game_improvements.rs reads it too).
+            Some(_) if preset == "xbased" => None,
+            None if preset == "xbased" => Some("This file isn't an Xbox disc xbased can read".into()),
             Some(_) => Some("This Xbox disc is a full Redump copy. xemu needs it as an XISO: extract-xiso makes one, and that copy will start".into()),
             None => Some("This file isn't an Xbox disc xemu can read. xemu needs an XISO".into()),
         },
@@ -153,6 +156,7 @@ mod tests {
         let redump = temp("redump.iso", &[(0x0208_0000 + 0x10000, XBOX_MARK)], 0x0209_0100);
         assert_eq!(xbox_layout(std::fs::File::open(&redump).unwrap()), Some("redump"));
         assert!(why_not("xemu", Some("xbox"), &redump).unwrap().contains("Redump"));
+        assert!(why_not("xbased", Some("xbox"), &redump).is_none());
         let other = temp("other.iso", &[], 0x20000);
         assert!(why_not("xemu", Some("xbox"), &other).unwrap().contains("isn't an Xbox disc"));
     }

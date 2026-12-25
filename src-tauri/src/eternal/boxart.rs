@@ -100,6 +100,11 @@ mod libretro {
             "dreamcast" => "Sega - Dreamcast",
             "xbox" => "Microsoft - Xbox",
             "xbox360" => "Microsoft - Xbox 360",
+            // Core 3.3.0: the four systems Aster 1.2 brought.
+            "sega-cd" => "Sega - Mega-CD - Sega CD",
+            "fbneo" => "FBNeo - Arcade Games",
+            "dos" => "DOS",
+            "scummvm" => "ScummVM",
             _ => return None,
         })
     }

@@ -31,7 +31,7 @@ const CAPTURE: &str = r#"(() => {
   const box = window.__coreHltb = { rows: null };
   const keep = (json) => {
     try {
-      const rows = json && Array.isArray(json.data) ? json.data : null;
+      const rows = !json ? null : Array.isArray(json.data) ? json.data : Array.isArray(json.results) ? json.results : Array.isArray(json.games) ? json.games : null;
       if (rows && rows.some((row) => row && typeof row === "object" && "comp_main" in row)) box.rows = rows.slice(0, 40);
     } catch {}
   };
@@ -63,8 +63,9 @@ const READ: &str = r##"(() => {
   const cards = [];
   if (ready) {
     const seen = new Set();
-    for (const link of document.querySelectorAll('a[href^="/game/"]')) {
-      const id = Number((link.getAttribute("href").match(/^\/game\/(\d+)/) || [])[1]);
+    for (const link of document.querySelectorAll('a[href*="/game/"], a[href*="/game?id="]')) {
+      const href = link.getAttribute("href") || "";
+      const id = Number((href.match(/\/game\/(\d+)/) || href.match(/\/game\/[^/?#]*?-(\d+)(?:[/?#]|$)/) || href.match(/[?&]id=(\d+)/) || [])[1]);
       if (!id || seen.has(id)) continue;
       const card = link.closest("li") || link.parentElement?.parentElement?.parentElement;
       if (!card) continue;
@@ -169,7 +170,9 @@ async fn rows_for(window: &tauri::WebviewWindow) -> Result<Vec<Value>, String> {
             continue;
         }
         if state["empty"].as_bool() == Some(true) && at.elapsed() > Duration::from_millis(1200) { return Ok(Vec::new()); }
-        if at.elapsed() > Duration::from_secs(8) { return Ok(Vec::new()); }
+        // Core 3.3.0 (3.2.0 tour N11, "the site changed"): a page that neither drew a result card nor said "no results" isn't
+        // a miss: its cards may be drawn another way now. Say so, so nothing is remembered as "no times".
+        if at.elapsed() > Duration::from_secs(8) { return Err("the page drew no result cards it could read".into()); }
     }
     Err("the page didn't answer in time".into())
 }

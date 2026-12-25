@@ -1,4 +1,6 @@
 import { coreSteamRowPress } from "../eternal/devices/steamInstall"; // Core 2.1.0
+import { isSteamDirect } from "../eternal/devices/directStores"; import { openCoreGamePage } from "../eternal/game/pages"; import { openSteamDownloads } from "../eternal/devices/steamHandoff"; // Core 3.3.0
+import { coreMarksOn } from "../eternal/shell/marks"; // Core 3.3.0
 import { CoreAchievementsStat, TimeToBeatStat, coreGameActions, timeToBeat, useHltb } from "../eternal/game/gamePage"; // Core: the game page (src/eternal/game)
 import { aboutSize, useSizeBefore } from "../eternal/game/sizeBefore"; // Core 3.1.0 (L1)
 import { useCompletedOn } from "../eternal/game/complete";
@@ -9,6 +11,7 @@ import { useLeftOffPicture } from "../eternal/resume/lastShot"; // Core 2.5.0: Q
 import { downIntoLastRow } from "../eternal/game/pageRules"; // Core 3.0.0 (review B1): Down always reaches the trailers row
 import { gamePageOwnsInput } from "../eternal/shell/overPage"; import { useCoreOverPage } from "../eternal/shell/overPageHook"; // Core 2.2.0
 import { coreStoreActions, CoreStoreStats, isSteamStoreGame, useStorePage } from "../eternal/storefront/details"; import { buyOnXbox } from "../eternal/storefront/data"; // Core 2.5.0
+import { ScrollingDescription } from "../components/ScrollingDescription";
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
 import { usePlayCheck, withPlayCheck } from "../eternal/emulation/readiness"; // Core 3.1.0 (emulation item 4)
@@ -23,8 +26,12 @@ import { artEdge } from "../artLoader";
 import { YouTubeTrailerViewer } from "../components/YouTubeTrailerViewer";
 import { youtubeVideoId } from "../gameMedia";
 import { patchAster } from "../aster";
-import { EditionPicker } from "../components/EditionPicker";
-import { BAG_ICON, DOWNLOAD, SourceIcon, useFaceLabels } from "../components/Glyph";
+import { EditionPicker, type PickerUse } from "../components/EditionPicker";
+import { FolderPicker } from "../components/FolderPicker";
+import { installGameDlc, prefetchGameExtras, useGameDlcs, type GameDlc } from "../gameLanguages";
+import { BAG_ICON, DOWNLOAD, MOVE_ICON, SourceIcon, useFaceLabels } from "../components/Glyph";
+import { cancelGameMove, useGameMove } from "../gameMove";
+import { useCountdown } from "../countdown";
 import { GameName } from "../components/GameName";
 import { GamePassMark } from "../components/GamePassMark";
 import { useHints } from "../components/Hints";
@@ -44,16 +51,18 @@ import { topActionScroll, useScrollFocus } from "../hooks";
 import { errorText, locale, steamLanguage, t } from "../i18n";
 import { Layer, navigationScrollBehavior, useInput } from "../input";
 import { ease, spring, useScreenEntry } from "../motion";
-import { askCancel, checkAccess, isPassTitle, closeGameDetails, closeRunning, gameById, installEdition, isCatalog, isStoreItem, launchFromDetails, openGameMenu, removeCustomGameFromAster, sourceLabel, startInstall, toast, uninstall, useStore } from "../store";
+import { SteamFamily, SteamFriends } from "../components/SteamFamily";
+import { gamePassPartner } from "../gamePassPartners";
+import { askCancel, askStoreAccount, pauseSteamTransfer, resumeSteamTransfer, checkAccess, isPassTitle, closeGameDetails, closeRunning, gameById, installEdition, isCatalog, isStoreItem, launchFromDetails, openGameMenu, removeCustomGameFromAster, sourceLabel, startInstall, steamAchievementSession, toast, uninstall, useStore } from "../store";
 import { watchTrailer } from "../trailer";
 import { claimTrailerAudio } from "../gameThemePreviewAudio";
 import { gameTrailers, preferredTrailer, trailerIdentity } from "../trailerPreference";
 import { featureLabel } from "../featureLabel";
-import { fetchGameInfo, markAchievementsAsked, readAchievementList, rememberAchievements, useCachedGameInfo, type AchievementRead } from "../gameInfo";
+import { fetchGameInfo, markAchievementsAsked, readAchievementList, readSavedAchievements, rememberAchievements, useCachedGameInfo, type AchievementRead } from "../gameInfo";
 import { startHandoff, takesHomeHandoff, TAG_STAGGER, type Handoff } from "../heroHandoff";
 import { useLayoutChanges } from "../layoutChanges";
 import type { BundleItem, Editions, Game, InstallProgress, Video } from "../types";
-import { installLabel, lastPlayed, placeholderHue, playedTime, size } from "../util";
+import { installBarPercent, installLabel, lastPlayed, placeholderHue, playedTime, size } from "../util";
 
 interface Action {
   id: string;
@@ -243,9 +252,48 @@ function useStoreGame(id: string | null): StoreGame {
   return { found, owned, onAccount, offAccount, asking: id !== null && (found === undefined || (!onAccount && editions.some((e) => !(e.id in owned)))) };
 }
 
+/** A game's DLC in the shape of a Store game's editions, for the same list. */
+function dlcEditions(game: Game, dlcs: GameDlc[]): Editions {
+  return { game: game.id, pfn: "", title: game.name,
+    editions: dlcs.map((dlc) => ({ id: dlc.id, title: dlc.title, price: null, was: null, currency: null, parts: [] })) };
+}
+
+/** Installed: nothing to do. On the account: it installs through the update queue (all the DLC the
+ *  copy lacks at once). Not owned: its store page, where it is bought. */
+function dlcChoice(game: Game, dlcs: GameDlc[]): PickerUse {
+  const of = (id: string) => dlcs.find((dlc) => dlc.id === id);
+  return {
+    heading: t("DLC"),
+    note: (edition) => {
+      const dlc = of(edition.id);
+      if (dlc?.installed) return t("Installed");
+      if (dlc?.owned) return t("On your account");
+      if (game.source === "xbox") return dlc?.owned === false ? t("Available in the Store") : "";
+      if (!dlc?.storeUrl) return "";
+      return game.source === "gog" ? t("Open {store}", { store: "GOG" }) : t("Available in the Store");
+    },
+    art: (edition) => of(edition.id)?.art,
+    pick: (edition) => {
+      const dlc = of(edition.id);
+      if (!dlc || dlc.installed) return "edge";
+      if (dlc.owned) {
+        void installGameDlc(game, dlcs).catch((error) => toast(errorText(error), "warn", "installs", game.id));
+        return;
+      }
+      if (game.source === "xbox") {
+        void api.openXboxStore(dlc.id).catch((error) => toast(errorText(error), "warn"));
+        return;
+      }
+      if (!dlc.storeUrl) return "edge";
+      void api.openUrl(dlc.storeUrl).catch((error) => toast(errorText(error), "warn"));
+    },
+  };
+}
+
 /** Two editions stacked: distinct from the game options' lines. */
 const EDITIONS_ICON = <><rect x="8" y="3.5" width="12.5" height="13" rx="2.4" /><path d="M5 7.5v10.6a2.4 2.4 0 0 0 2.4 2.4H16" /></>;
 const PLAY_ICON = <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />;
+const PAUSE_ICON = <path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" stroke="none" />;
 
 /**
  * The page's buttons, and nothing else: Play or Install, Game options, Achievements when the game
@@ -253,11 +301,12 @@ const PLAY_ICON = <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none
  * Favourites, artwork, renaming and the theme live in Game options. Installing always says just
  * "Install": each store's client or Windows' Store installer does the rest.
  */
-function actionsFor(game: Game, running: boolean, install: InstallProgress | undefined, offAccount: boolean, store: StoreGame, showEditions: () => void, beginInstall: (anyway?: boolean) => void, showAchievements: (() => void) | null, installOrigin: () => ActivityOrigin | undefined): Action[] {
+function actionsFor(game: Game, running: boolean, install: InstallProgress | undefined, offAccount: boolean, store: StoreGame, showEditions: () => void, beginInstall: (anyway?: boolean) => void, showAchievements: (() => void) | null, installOrigin: () => ActivityOrigin | undefined, pickProgram?: () => void): Action[] {
   // Core: a game on the RomM server that isn't on this PC: Install with its size, or its download (src/eternal/romm).
   const romm = rommPageActions(game, install, { download: DOWNLOAD }, showAchievements, TROPHY);
   if (romm) return romm;
   // Core: Buy · from the cheapest price (the three ways to buy), Wishlist and DLC (src/eternal/storefront/details.tsx).
+  // Aster 1.1 took Buy off a Steam store game's page; Core keeps its own.
   if (isSteamStoreGame(game)) return coreStoreActions(game);
   const close = () => closeGameDetails(false);
   // A Microsoft Store game with no edition on the account: its Store page sells it.
@@ -271,7 +320,7 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
     }];
   }
   if (install) {
-    const bar: Action = { id: "play", label: installLabel(install), primary: true, progress: install.total > 0 || (game.managedInstall && install.percent > 0) ? install.percent : undefined,
+    const bar: Action = { id: "play", label: installLabel(install), primary: true, progress: install.total > 0 || (game.managedInstall && install.percent > 0) ? installBarPercent(install) : undefined,
       // A download of Aster's own that a crash or a closed Aster interrupted goes on where it was.
       icon: DOWNLOAD, run: () => {
         if (coreSteamRowPress(game)) return; // Core 2.1.0: Start now / Retry on a Steam download (src/eternal/devices/steamInstall.ts)
@@ -282,15 +331,24 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
     const cancel: Action = { id: "cancel", label: t("Cancel"),
       busy: install.state === "canceling", icon: null, run: () => askCancel(game) };
     if (game.source === "steam") {
-      const waiting = install.state === "client";
-      // Core 1.4.0: Cancel takes it out of Steam's queue (src/eternal/devices/steamInstall.ts).
-      return [bar, ...(install.update ? [] : [cancel]), { id: "steam", label: t(waiting ? "Open Steam installation" : "Manage in Steam"), icon: OPEN_ICON,
-        run: () => void (waiting ? openInstallClient(game.id) : api.openSteamDownloads()).catch((e) => toast(errorText(e), "warn")) },
-      ];
+      const waiting = install.state === "client", paused = install.state === "paused";
+      // Aster 1.1's Pause and Resume while Steam can be told, then Core 1.4.0's Cancel, which takes it out of Steam's queue
+      // (src/eternal/devices/steamInstall.ts), and Steam's own page. A direct download (3.3.0) has nothing in Steam yet.
+      return [bar, ...(install.steamControls && (paused || install.state === "downloading") ? [{ id: "steam", label: t(paused ? "Resume" : "Pause"), icon: paused ? PLAY_ICON : PAUSE_ICON,
+        run: () => paused ? resumeSteamTransfer(game.id) : pauseSteamTransfer(game.id) }] : []), ...(install.update ? [] : [cancel]),
+      ...(isSteamDirect(game.id) ? [] : [{ id: "core-steam", label: t(waiting ? "Open Steam installation" : "Manage in Steam"), icon: OPEN_ICON,
+        run: () => void (waiting ? openInstallClient(game.id) : openSteamDownloads()).catch((e) => toast(errorText(e), "warn")) }])];
     }
     if (!game.managedInstall && externalInstall(game.source)) return [bar, { id: "client", label: t("Open {store}", { store: sourceLabel(game) }),
       icon: OPEN_ICON, run: () => void openInstallClient(game.id).catch((error) => toast(errorText(error), "warn")) }];
+    // Everything is downloaded but the store's program isn't in it: the player points at the right one.
+    if (pickProgram && game.managedInstall && install.state === "paused" && install.errorCode === "store.program_missing") {
+      return [bar, { id: "program", label: t("Choose the program"), icon: OPEN_ICON, run: pickProgram }, cancel];
+    }
     return [bar, cancel];
+  }
+  if (game.source === "steam" && game.steamLicenseRevoked && !running) {
+    return [{ id: "play", label: t("License unavailable"), primary: true, busy: true, icon: BAG_ICON, run: () => {} }];
   }
   const play: Action = {
     id: "play",
@@ -307,7 +365,7 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
   };
   const list: Action[] = [play];
   if (isCatalog(game)) {
-    // A publisher's own launcher installs it: the Xbox app starts that.
+    // Publisher-managed games bypass the Windows package picker.
     if (!game.tags?.includes("external")) list[0] = { ...play, run: () => beginInstall(offAccount) };
     // Andrea, 14 Dec: a game on Game Pass says «Installa con Game Pass» first, then «Acquista».
     if (!game.installed) {
@@ -354,60 +412,10 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
 
 
 
-function GameDescription({ text }: { text: string }) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLParagraphElement>(null);
-  const reduced = useReducedMotion();
-  useEffect(() => {
-    const frame = viewport.current, paragraph = content.current;
-    if (!frame || !paragraph || reduced) return;
-    let animation: Animation | undefined;
-    let visible = true;
-    const syncPlayback = () => {
-      if (!animation) return;
-      if (visible && !document.hidden) animation.play();
-      else animation.pause();
-    };
-    const measure = () => {
-      animation?.cancel();
-      animation = undefined;
-      const overflow = paragraph.offsetHeight - frame.clientHeight;
-      if (overflow < 2) return;
-      const pause = 3000;
-      const line = parseFloat(getComputedStyle(paragraph).lineHeight);
-      const travel = overflow / (line * .65) * 1000;
-      // At the end the text fades out, goes back to the top while unseen and fades in from its start:
-      // never a jump back to the top in view.
-      // Still at the end for 2 s, so the last lines can be read, before it fades out.
-      const fade = 600, rest = 2000;
-      const duration = fade + pause + travel + rest + fade;
-      const top = "translateY(0)", end = "translateY(-" + overflow + "px)";
-      const at = (ms: number) => ms / duration;
-      animation = paragraph.animate([
-        { transform: top, opacity: 0, offset: 0 },
-        { transform: top, opacity: 1, offset: at(fade), easing: "linear" },
-        { transform: top, opacity: 1, offset: at(fade + pause) },
-        { transform: end, opacity: 1, offset: at(fade + pause + travel) },
-        { transform: end, opacity: 1, offset: at(fade + pause + travel + rest), easing: "ease-in" },
-        { transform: end, opacity: 0, offset: 1 },
-      ], { duration, iterations: Infinity, easing: "linear" });
-      // The first time it is simply there, already faded in.
-      animation.currentTime = fade;
-      syncPlayback();
-    };
-    const size = new ResizeObserver(measure);
-    size.observe(frame);
-    size.observe(paragraph);
-    const intersection = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; syncPlayback(); });
-    intersection.observe(frame);
-    document.addEventListener("visibilitychange", syncPlayback);
-    return () => {
-      size.disconnect(); intersection.disconnect(); animation?.cancel();
-      document.removeEventListener("visibilitychange", syncPlayback);
-    };
-  }, [text, reduced]);
-  return <div ref={viewport} className="details-description-viewport" tabIndex={reduced ? 0 : undefined}
-    role={reduced ? "region" : undefined} aria-label={reduced ? t("Description") : undefined}><p ref={content}>{text}</p></div>;
+// Preserve the focused button until removal completes.
+function holdPlayWhileUninstalling(actions: Action[], uninstalling: boolean) {
+  const play = uninstalling ? actions.findIndex((action) => action.id === "play") : -1;
+  if (play >= 0) actions[play] = { ...actions[play], busy: true, run: () => {} };
 }
 
 export function Details() {
@@ -430,6 +438,23 @@ export function Details() {
   const game = libraryGame ?? (detailsId ? gameById(detailsId) : null);
   const open = !!game && present;
   const coreButtons = gamePageOwnsInput(open, useCoreOverPage()); // Core 2.2.0: paused while Forge or Core Control is open over the page
+  // Andrea, 24 Dec: after uninstalling The Saboteur the page stayed open with nothing on it and no way out.
+  // «Se uno disinstalla un gioco e poi vuole rimanere all'interno della pagina, sono fatti suoi»: the page is
+  // never closed for what happened to the game. Only a page left without a single command (not even Play)
+  // for a second and a half closes, since nothing on it could.
+  useEffect(() => {
+    if (!storeDetailsId) return;
+    let empty = 0;
+    const timer = window.setInterval(() => {
+      if (useStore.getState().detailsId !== storeDetailsId) return;
+      empty = actionList.current?.isConnected && actionList.current.childElementCount > 0 ? 0 : empty + 1;
+      if (empty < 3) return;
+      window.clearInterval(timer);
+      api.log("warn", `[ui] details page: no command on the page of ${storeDetailsId} for 1.5 s (game known: ${!!gameById(storeDetailsId)}), the page closes`);
+      closeGameDetails();
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [storeDetailsId]);
   const gogPortrait = useGogCover(game, { enabled: open && showCover && !squareCover, edge: artEdge.large() });
   const [, safeToRemove] = usePresence();
   const removeNow = useRef(safeToRemove);
@@ -474,24 +499,36 @@ export function Details() {
   }, [viewer, showViewerControls]);
   const [achievements, setAchievements] = useState(false);
   const [achRevision, refreshAchievements] = useState(0);
+  const accounts = useStore((state) => state.accounts);
+  const steamSession = useStore(() => game?.source === "steam" ? steamAchievementSession() : undefined);
   const [achievementResult, setAchievementResult] = useState<{
     id: string;
     revision: number;
+    steamSession: typeof steamSession;
     value: AchievementRead;
   } | null>(null);
   const achRead = achievementResult?.id === detailsId && achievementResult.revision === associationRevision
-    ? achievementResult.value : null;
+    && achievementResult.steamSession === steamSession ? achievementResult.value : null;
   const [armed, setArmed] = useState(false);
   const [paused, setPaused] = useState(false);
   const [choosing, setChoosing] = useState<{ items: BundleItem[]; anyway: boolean } | null>(null);
-  const uninstalling = useStore((s) => s.uninstalling !== null && s.uninstalling === detailsId);
+  // The folder of a finished download whose program the player is picking.
+  const [programFolder, setProgramFolder] = useState<string | null>(null);
+  const uninstalling = useStore((s) => !!detailsId && s.uninstalling.includes(detailsId));
   const offAccount = useStore((s) => detailsId !== null && s.access[detailsId] === false);
   const [pickingEdition, setPickingEdition] = useState(false);
+  // A GOG or Steam game's DLC, in the same list as a Store game's editions (Andrea, 21 Dec).
+  // Core 3.3.0 (T25Dlc): one DLC page, Core's (src/eternal/game/DlcPage.tsx); a Steam game's stays in its Options.
+  const gameDlcs = useGameDlcs(game?.source === "steam" ? null : game);
+  const [pickingDlc, setPickingDlc] = useState(false);
+  // Its languages too, so the game's Properties have them ready.
+  useEffect(() => { prefetchGameExtras(game); }, [game?.id, game?.installed]); // eslint-disable-line react-hooks/exhaustive-deps
   const passTitle = useStore(() => !!game && isPassTitle(game));
   const askingInstall = useStore((s) => s.installAsk?.id === detailsId ? s.installAsk : null);
   const storeGame = useStoreGame(game && game.source === "xbox" && !game.installed && !isCatalog(game) && !game.tags?.includes("external") ? game.id : null);
   const install = useStore((s) => (detailsId ? s.installs[detailsId] : undefined));
-  const accounts = useStore((state) => state.accounts);
+  const move = useGameMove(detailsId);
+  useCountdown(install?.phase === "retrying" ? install.retryAt : undefined);
   const supportsAchievements = game && !isCatalog(game) && !isStoreItem(game) && achievementSource(game);
   const hasAchievements = !!supportsAchievements && (achRead?.list?.length ?? game?.achievements?.total ?? 0) > 0;
   const canLoadAchievements = !!(game && supportsAchievements && ((game.achievements?.total ?? 0) > 0 ||
@@ -527,6 +564,7 @@ export function Details() {
     setPaused(false);
     setChoosing(null);
     setPickingEdition(false);
+    setPickingDlc(false);
     if (!detailsId) return;
     void fetchGameInfo(detailsId, 30_000).catch(() => {});
     const opened = gameById(detailsId);
@@ -536,25 +574,36 @@ export function Details() {
   const allowPublicCatalog = game?.source === "epic";
   useEffect(() => {
     if (!detailsId || !game || !canLoadAchievements) return;
+    if (steamSession !== undefined && steamSession !== steamAchievementSession()) return;
     let live = true;
-    markAchievementsAsked(detailsId);
+    markAchievementsAsked(detailsId, steamSession);
+    // The list kept from the last read shows at once; Steam's own answer replaces it when it comes.
+    void readSavedAchievements(detailsId, game.source).then((list) => {
+      if (!live || !list || (steamSession !== undefined && steamSession !== steamAchievementSession())) return;
+      setAchievementResult((previous) => {
+        const same = previous?.id === detailsId && previous.steamSession === steamSession && previous.revision === associationRevision;
+        if (same && previous.value.list !== null) return previous;
+        return { id: detailsId, revision: associationRevision, steamSession,
+          value: { list, error: same ? previous.value.error : null, catalogOnly: false } };
+      });
+    });
     void readAchievementList(detailsId, game.source, allowPublicCatalog, achievements).then((result) => {
-      if (!live) return;
+      if (!live || (steamSession !== undefined && steamSession !== steamAchievementSession())) return;
       setAchievementResult((previous) => {
         const keep = result.list === null && previous?.id === detailsId
-          && previous.revision === associationRevision && previous.value.list !== null;
-        return { id: detailsId, revision: associationRevision, value: keep ? { ...previous.value, error: result.error } : result };
+          && previous.steamSession === steamSession && previous.revision === associationRevision && previous.value.list !== null;
+        return { id: detailsId, revision: associationRevision, steamSession, value: keep ? { ...previous.value, error: result.error } : result };
       });
       if (result.list && !result.catalogOnly) rememberAchievements(detailsId, result.list);
     });
     return () => { live = false; };
-  }, [detailsId, game?.source, canLoadAchievements, allowPublicCatalog, achievements, achRevision, associationRevision]);
+  }, [detailsId, game?.source, canLoadAchievements, allowPublicCatalog, achievements, achRevision, associationRevision, steamSession]);
 
 
   const installOrigin = () => activityOrigin(actionList.current?.querySelector(".btn-play"));
   // A bundle with parts to leave out asks first.
   const beginInstall = async (anyway = false) => {
-    if (!game) return;
+    if (!game || askStoreAccount(game)) return;
     const origin = installOrigin();
     const details = info ?? (await api.getDetails(game.id).catch(() => null));
     if (useStore.getState().detailsId !== game.id) return;
@@ -571,8 +620,17 @@ export function Details() {
   const coreSuspendedAt = useCoreSuspendedPage(game, coreFive); // Core 2.3.0: a suspended game's page (moon, Resume)
   const coreBeat = game && !isStoreItem(game) ? timeToBeat(game, coreHltb) : null;
   const coreCompleted = useCompletedOn(game?.id);
-  const actions = game ? withPlayCheck(actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin)
+  // A game moving to another folder shows «Moving…» filling up, with the X beside it, as a download does.
+  const actions: Action[] = game && move ? [
+    { id: "play", label: move.label, primary: true, progress: move.percent, icon: MOVE_ICON, run: () => {} },
+    { id: "cancel", label: t("Cancel"), busy: move.stopping, icon: null, run: () => cancelGameMove(game.id) },
+  ] : game ? withPlayCheck(actionsFor(game, running.some((r) => r.id === game.id), install ?? rommInstall, offAccount, storeGame, () => setPickingEdition(true), beginInstall, hasAchievements ? () => setAchievements(true) : null, installOrigin, () => {
+      void api.installProgramFolder(game.id).then((folder) => {
+        if (folder) setProgramFolder(folder); else void startInstall(game, true);
+      }).catch((error) => toast(errorText(error), "warn", "installs", game.id));
+    })
     .filter(({ id }) => !failedEmulator || id !== "play"), corePlayCheck) : [];
+  holdPlayWhileUninstalling(actions, uninstalling); // Core: Cancel is on a Steam download's row already, so Aster's «Cancel download» isn't added
   // A running game closes from its own page; uninstalling waits until it's closed.
   if (game?.installed && (failedEmulator || running.some((r) => r.id === game.id))) {
     actions.splice(failedEmulator ? 0 : 1, 0, {
@@ -592,7 +650,7 @@ export function Details() {
       },
     });
   }
-  if (game?.installed && (game.managedInstall || game.source === "xbox" || game.source === "steam" || ["itch", "battlenet", "gog", "ea", "ubisoft"].includes(game.source)) && !running.some((r) => r.id === game.id)) {
+  if (game?.installed && !move && !(game.source === "steam" && install) && (game.managedInstall || game.source === "xbox" || game.source === "steam" || ["itch", "battlenet", "gog", "ea", "ubisoft"].includes(game.source)) && !running.some((r) => r.id === game.id)) {
     actions.push({
       id: "uninstall",
       label: uninstalling ? t("Uninstalling…") : armed ? t("Press {button} again", { button: faceLabel("a") }) : t("Uninstall"),
@@ -600,8 +658,7 @@ export function Details() {
       armed,
       run: () => {
         if (uninstalling) return;
-        // Steam's dialog asks for itself; everything else takes a second press.
-        if (game.source !== "steam" && !armed) return setArmed(true);
+        if (!armed) return setArmed(true);
         setArmed(false);
         uninstall(game);
       },
@@ -615,7 +672,7 @@ export function Details() {
       label: armed ? t("Press {button} again", { button: faceLabel("a") }) : remove.label,
       run: () => { if (!armed) return setArmed(true); setArmed(false); return remove.run(); } };
   }
-  // Order: Play/Install (Close game while it runs), Achievements, Game options, Editions, Uninstall.
+  // Order: Play/Install (Close game while it runs), Achievements, Game options, Editions, Uninstall. (Core: its own time to beat, not Aster 1.1's button.)
   if (game) {
     const after = actions.findIndex((action) => action.id === "achievements");
     const at = after >= 0 ? after + 1 : actions.findIndex((action) => action.id === "quit") + 1 || 1;
@@ -623,6 +680,11 @@ export function Details() {
     const editions = actions.findIndex((action) => action.id === "editions");
     const options = actions.findIndex((action) => action.id === "options");
     if (editions >= 0 && editions < options) actions.splice(options, 0, ...actions.splice(editions, 1));
+    // DLC where Editions would be: after Game options.
+    if (gameDlcs.length && !install && !move) {
+      actions.splice(actions.findIndex((action) => action.id === "options") + 1, 0,
+        { id: "dlc", label: t("DLC"), icon: EDITIONS_ICON, run: () => openCoreGamePage("dlc", game, "page") });
+    }
     coreGameActions(game, actions, coreCompleted, isEmulatedGame(game), !isStoreItem(game) && !isCatalog(game)); // Core: Forge, Mark as complete, ROM Uninstall in Options
     if (coreFive) coreIconRow(game, actions); // Core 2.1.0: Play, Achievements, Options, Forge, Controller
     if (coreFive) coreSuspendedActions(game, actions, coreSuspendedAt, () => closeGameDetails()); // Core 2.3.0: Resume through Quick Resume
@@ -680,8 +742,8 @@ export function Details() {
   const fullscreenOverlay = achievements || hasViewing;
   // Andrea, 10 Dec: the game's theme keeps playing over its pictures; only a video, which has its own sound, stops it.
   // Andrea, 11 Dec (E70): the game's theme goes on while its achievements are open over the page.
-  useDetailsThemeCover(detailsId, viewing?.kind === "video" || !!choosing || pickingEdition || uninstalling || !!askingInstall);
-  useScreenEntry(fullscreenOverlay || choosing || pickingEdition ? null : game?.id ?? null, page);
+  useDetailsThemeCover(detailsId, viewing?.kind === "video" || !!choosing || pickingEdition || pickingDlc || uninstalling || !!askingInstall);
+  useScreenEntry(fullscreenOverlay || choosing || pickingEdition || pickingDlc ? null : game?.id ?? null, page);
   useLayoutEffect(() => {
     const closed = wasFullscreen.current && !fullscreenOverlay;
     wasFullscreen.current = fullscreenOverlay;
@@ -847,7 +909,8 @@ export function Details() {
     coreButtons,
   );
   useHints(
-    viewing && viewerIdle ? [] : viewing?.kind === "video"
+    // Left alone, the viewer fades the whole bar out (styles.css) instead of dropping only its own hints.
+    viewing?.kind === "video"
       ? [["dpad", "Browse"], ["a", paused ? "Resume" : "Pause"], ["b", "Back"]]
       : viewing
       ? [["dpad", "Browse"], ["b", "Back"]]
@@ -865,6 +928,8 @@ export function Details() {
           : [["a", "Select"], ["menu", "Game options"], ["b", "Back"]],
     Layer.page,
     coreButtons,
+    undefined,
+    viewing ? (viewerIdle ? "idle" : "shown") : undefined,
   );
 
   // Before the first paint: the Home's elements are taken over where they stand.
@@ -964,11 +1029,13 @@ export function Details() {
   });
   // What moved here from the Home has no entrance of its own.
   const still = {};
+  const friends = game.source === "steam" && accounts?.steam.connected && !game.steamFamilyCopies && !game.steamLicenseRevoked
+    ? <SteamFriends key={game.id + ":" + accounts.steam.user} appid={Number(game.sourceId)} /> : null;
 
   return (
     <motion.div className={sharing ? "details" : "details aster-screen-enter"} key={game.id} data-fullscreen-overlay={fullscreenOverlay || undefined}
       exit={backHome.current ? { opacity: 1 } : { opacity: 0, transition: { duration: .26, ease: [.4, 0, 1, 1] } }} inert={!present}>
-      <CoreTrailerView game={game} allowed={open && coreButtons && !fullscreenOverlay && !choosing && !pickingEdition && !uninstalling && !askingInstall && !coreSuspendedAt} />{/* Core 3.2.0 (G1) */}
+      <CoreTrailerView game={game} allowed={open && coreButtons && !fullscreenOverlay && !choosing && !pickingEdition && !pickingDlc && !uninstalling && !askingInstall && !coreSuspendedAt} />{/* Core 3.2.0 (G1) */}
       <div className="details-page" ref={page} data-details-zone={zone} data-has-media={media.length > 0 || undefined} inert={fullscreenOverlay}>
       <div className="details-body" ref={body}>
         <motion.div ref={eyebrow} className="details-eyebrow" {...(sharing ? still : enter(0.05))}>
@@ -1028,7 +1095,7 @@ export function Details() {
                 focusAction(n);
               }}
               onTransitionEnd={(event) => {
-                if (event.propertyName === "grid-template-columns" && n === focusedAction) refreshActionLayout((revision) => revision + 1);
+                if ((event.propertyName === "grid-template-columns" || event.propertyName === "width") && n === focusedAction) refreshActionLayout((revision) => revision + 1);
               }}
               onClick={() => {
                 setZone("actions");
@@ -1047,14 +1114,16 @@ export function Details() {
         </motion.div>
 
         <LeftOffSheet />{/* Core 2.4.0: the trailers row's X sheet; 3.0.0: the row of cards under the buttons is gone (review L2) */}
+        {game.steamLicenseRevoked && <p className="details-note">{t("This game is no longer shared with your account")}</p>}
+        {game.steamFamilyPoolSize || game.steamFamilyCopies ? <SteamFamily game={game} details friends={friends} /> : friends}
         {isCatalog(game) && game.tags?.includes("external") ? (
-          <p className="details-note is-info">{t("This game installs through its publisher's launcher. The Xbox app can start the install.")}</p>
+          <p className="details-note is-info">{gamePassPartner(game) ? sourceLabel(game) : t("This game installs through its publisher's launcher. The Xbox app can start the install.")}</p>
         ) : (
           ((isCatalog(game) && offAccount) || (!isStoreItem(game) && !storeGame.asking && storeGame.offAccount)) && !install && <p className="details-note">{t("This game isn't on your Microsoft account. Without an active Game Pass or a purchase it won't start after downloading.")}</p>
         )}
         {info?.description && (
           <motion.div className="details-desc" {...enter(0.28)}>
-            <GameDescription key={game.id} text={info.description} />
+            <ScrollingDescription className="details-description-viewport" key={game.id} text={info.description} />
           </motion.div>
         )}
         {!!(info?.developers?.length || info?.publishers?.length || info?.releaseDate) && (
@@ -1078,7 +1147,7 @@ export function Details() {
         transition={{ ...spring.soft, delay: 0.08 }}
       >
         <div className={`details-card-frame${squareCover ? " is-square" : ""}`}>
-          <Img srcs={pcCoverSources(game, squareCover, gogPortrait)} className={`details-card-img${isUninstalledGog(game) ? " preserve-cover" : ""}`} cacheLocalCover showLoading
+          <Img srcs={pcCoverSources(game, squareCover, gogPortrait)} storePortrait={!squareCover && !game.emulationPlatform && game.source !== "custom"} className={`details-card-img${isUninstalledGog(game) ? " preserve-cover" : ""}`} cacheLocalCover showLoading
             fallback={
               <div
                 className="cover-placeholder"
@@ -1138,18 +1207,27 @@ export function Details() {
         {pickingEdition && storeGame.found && (
           <EditionPicker key="edition" found={storeGame.found} owned={storeGame.owned} onClose={() => setPickingEdition(false)} onInstall={() => installEdition(game, storeGame.found!)} />
         )}
+        {pickingDlc && gameDlcs.length > 0 && (
+          <EditionPicker key="dlc" found={dlcEditions(game, gameDlcs)} owned={Object.fromEntries(gameDlcs.map((dlc) => [dlc.id, dlc.owned]))}
+            onClose={() => setPickingDlc(false)} onInstall={() => {}} use={dlcChoice(game, gameDlcs)} />
+        )}
         {choosing && (
           <PackagePicker key="packages" game={game} items={choosing.items} onClose={() => setChoosing(null)} onInstall={(packages, origin) => {
             if (game.source === "xbox") useStore.setState({ installAsk: { id: game.id, packages, anyway: choosing.anyway } });
             else void startInstall(game, choosing.anyway, packages, undefined, origin);
           }} />
         )}
-        {askingInstall && (
+        {askingInstall && !coreMarksOn() && ( /* Core 3.3.0: Core's own sheet is in CoreViews (board T25Install) */
           <StoreInstallDialog key="store-install" game={game} onClose={() => useStore.setState({ installAsk: null })}
             onInstall={(choice, origin) => void startInstall(game, askingInstall.anyway, askingInstall.packages, choice, origin)} />
         )}
       </AnimatePresence>
 
+      {programFolder && <FolderPicker mode="executable" cancelDirect initial={programFolder} title={t("Choose the game's program")}
+        onDone={(path) => {
+          setProgramFolder(null);
+          if (path) void startInstall(game, true, undefined, { program: path });
+        }} />}
 
       <AnimatePresence>{achievements && <AchievementList game={game} list={achRead?.list ?? null} error={achRead?.error ?? null} catalogOnly={achRead?.catalogOnly}
         onChanged={() => refreshAchievements((previous) => previous + 1)}

@@ -903,7 +903,13 @@ pub(crate) fn live(appid: u32) -> Option<crate::steam_update_client::LiveTransfe
     let live = LIVE.lock().ok()?;
     let (_, (at, phase, percent, downloaded, total)) = live.iter().find(|(id, _)| *id == appid)?;
     (at.elapsed() < std::time::Duration::from_secs(10))
-        .then(|| crate::steam_update_client::LiveTransfer { phase: *phase, percent: *percent, downloaded: *downloaded, total: *total })
+        // Core 3.3.0 (Aster 1.2's fields): Steam's own app isn't asked on this route, so it offers no control and no place in line.
+        .then(|| crate::steam_update_client::LiveTransfer {
+            step: match *phase { "paused" => "paused-item", "pending" => "queued", "installing" => "disk", _ => "active" },
+            counter: if *total > 0 { "overview" } else { "missing" }, phase: *phase, stopping: false, controllable: false,
+            partial_progress: false, paused_head: false, position: 0,
+            percent: *percent, downloaded: *downloaded, total: *total,
+        })
 }
 
 /// The remote watcher follows this game (the in-client queue watch stays out of its way).
@@ -1193,11 +1199,17 @@ mod real {
     }
 
     /// Starts a closed Steam in the background (Steam's windows are kept out of sight by steam_silent.rs).
-    fn ensure_steam() -> bool {
-        if super::super::steam_tools::steam_running() { return true; }
-        let Some(client) = crate::library::steam::steam_client() else { return false };
+    /// Core 3.3.0: never while a move or an update keeps it closed (aurelia_library.rs `start_permit`), and says so.
+    async fn ensure_steam() -> Result<(), String> {
+        if super::super::steam_tools::steam_running() { return Ok(()); }
+        let client = crate::library::steam::steam_client().ok_or("Steam isn't installed")?;
+        let _permit = crate::aurelia_library::start_permit().await.map_err(|why| {
+            crate::log::info(&format!("{LOG} Steam stays closed for now: {why}"));
+            why
+        })?;
+        if super::super::steam_tools::steam_running() { return Ok(()); }
         crate::log::info(&format!("{LOG} Steam is closed; starting it in the background"));
-        std::process::Command::new(client).arg("-silent").spawn().is_ok()
+        std::process::Command::new(client).arg("-silent").spawn().map(drop).map_err(|_| "Steam couldn't be started".to_owned())
     }
 
     /// The remote route's answer.
@@ -1225,7 +1237,7 @@ mod real {
     pub(crate) async fn install(app: &AppHandle, id: &str, appid: u32, say: &(dyn Fn(&'static str) + Send + Sync)) -> Asked {
         let account = match download_account(app, id) { Ok(account) => account, Err(why) => return Asked::Fallback(why, String::new()) };
         let was_closed = !super::super::steam_tools::steam_running();
-        if was_closed { say("steam"); if !ensure_steam() { return Asked::Fallback(Fallback::SessionsFailed, "Steam couldn't be started".into()); } }
+        if was_closed { say("steam"); if let Err(why) = ensure_steam().await { return Asked::Fallback(Fallback::SessionsFailed, why); } }
         say("asking");
         let remote = Remote { transport: Web { app: app.clone(), account } };
         let machine = machine();
@@ -1326,7 +1338,7 @@ mod real {
         if let Ok(mut list) = STARTED.lock() { list.retain(|(known, _)| *known != appid); }
         set_live(appid, None);
         if !crate::steam_install::following(appid) {
-            crate::install::publish(app, crate::install::Progress { id: id.to_owned(), state: "done".into(), percent: 100.0, downloaded: total, total, error: None });
+            crate::install::publish(app, crate::install::Progress { id: id.to_owned(), state: "done".into(), percent: 100.0, downloaded: total, total, error: None, error_code: None });
         }
     }
 
@@ -1358,7 +1370,7 @@ mod real {
 
     /// Core 2.5.0: Steam is closed and nothing is running or suspended: started quietly (-silent; steam_silent.rs keeps
     /// its windows out of sight), at most once every five minutes. Whether it was started now.
-    fn start_steam_quietly(id: &str, last: &mut Option<Instant>, app: &AppHandle) -> bool {
+    async fn start_steam_quietly(id: &str, last: &mut Option<Instant>, app: &AppHandle) -> bool {
         if last.is_some_and(|at| at.elapsed() < Duration::from_secs(300)) { return false; }
         if let Some((_, game)) = game_blocking_restart(app) {
             if last.is_none() { crate::log::info(&format!("{LOG} {id}: Steam is closed; it starts once {game} is closed")); }
@@ -1367,7 +1379,7 @@ mod real {
         }
         *last = Some(Instant::now());
         crate::log::info(&format!("{LOG} {id}: Steam is closed and no game is running or suspended; starting it quietly to finish the install"));
-        ensure_steam()
+        ensure_steam().await.is_ok()
     }
 
     /// The row's words, said only when they change.
@@ -1464,7 +1476,7 @@ mod real {
                         }
                         if !running {
                             speak(&say, &app, &id, Said::SteamClosed, &mut row);
-                            if start_steam_quietly(&id, &mut started_steam, &app) {
+                            if start_steam_quietly(&id, &mut started_steam, &app).await {
                                 speak(&say, &app, &id, Said::StartingSteam, &mut row);
                                 every = 10;
                             }
@@ -1505,7 +1517,7 @@ mod real {
                 let record_moving = crate::library::steam::manifest_path(appid).as_deref().and_then(crate::library::steam::read_manifest)
                     .is_some_and(|manifest| manifest.transfer_phase().is_some());
                 if let (Some((phase, percent, downloaded, total)), false) = (live, record_moving) {
-                    crate::install::publish(&app, crate::install::Progress { id: id.clone(), state: phase.into(), percent, downloaded, total, error: None });
+                    crate::install::publish(&app, crate::install::Progress { id: id.clone(), state: phase.into(), percent, downloaded, total, error: None, error_code: None });
                 }
                 let ahead = (hold.is_none() && !mine.moving() && mine.queue_position > 0).then_some(mine.queue_position as u32);
                 let idle = idle_downloaded(&mine, hold.is_some());
@@ -1575,7 +1587,7 @@ mod real {
             Who::Other { .. } => return Err("Steam on this PC is signed in to another account than Core's".into()),
         };
         let was_closed = !super::super::steam_tools::steam_running();
-        if was_closed && !ensure_steam() { return Err("Steam couldn't be started".into()); }
+        if was_closed { ensure_steam().await?; }
         let remote = Remote { transport: Web { app: app.clone(), account } };
         let machine = machine();
         let deadline = Instant::now() + Duration::from_secs(if was_closed { 90 } else { 8 });
@@ -1628,10 +1640,14 @@ pub(crate) fn libraries(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Writes the stub record (temp file and rename; never over an existing record). Answers its path.
-pub(crate) fn write_stub(appid: u32, name: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn write_stub(appid: u32, name: &str, place: Option<&str>) -> Result<std::path::PathBuf, String> {
     let root = crate::library::steam::steam_root().ok_or("Steam isn't installed")?;
     let choices: Vec<_> = libraries(&root).into_iter().map(|apps| { let free = crate::store_game_operations::free_bytes(&apps); (apps, free) }).collect();
-    let apps = pick_library(&choices).ok_or("No Steam library found")?;
+    // Core 3.3.0: the library he picked on the install sheet, when it is one of Steam's; else the one with the most room.
+    let picked = place.map(|place| std::path::Path::new(place).join("steamapps").to_string_lossy().replace('/', "\\").to_lowercase());
+    let named = choices.iter().find(|(apps, _)| Some(apps.to_string_lossy().replace('/', "\\").to_lowercase()) == picked).map(|(apps, _)| apps.clone());
+    if picked.is_some() && named.is_none() { return Err("The drive you picked isn't one of Steam's libraries any more".into()); }
+    let apps = named.or_else(|| pick_library(&choices)).ok_or("No Steam library found")?;
     let path = apps.join(format!("appmanifest_{appid}.acf"));
     if path.exists() { return Err("A record is already there".into()); }
     let temp = apps.join(format!("appmanifest_{appid}.acf.core-tmp"));

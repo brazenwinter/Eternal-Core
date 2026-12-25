@@ -20,6 +20,7 @@ import { useRommLibrary } from "../romm/rommLibrary";
 import { shortConsole } from "../romm/rommLibrary";
 import { quiet } from "../notices/problem";
 import { consolesToCheck, playLabel, actionLabel, readySummary, type ReadyState } from "./readinessRules";
+import { consoleShortName, tileName } from "./consoleShort";
 import { openCoreMove, setUpConsole } from "./coreSetup"; // Core 3.2.0 (tour E3/E5)
 
 export type ConsoleReady = { console: string; name: string; state: ReadyState; line: string; emulator: string | null; profileId: string | null };
@@ -90,8 +91,8 @@ export async function ps4Setup(executable: string): Promise<Ps4Setup | null> {
 
 async function biosFromRomm(entry: ConsoleReady) {
   const url = eternalSettings().rommUrl;
-  const secrets = useCoreSecrets.getState().set;
-  if (!url || !secrets.includes("romm-username")) {
+  // Core 3.3.0: paired by code counts as connected; a system file only ever comes from his own RomM or the BIOS folder.
+  if (!url || !rommSignedIn(useCoreSecrets.getState().set)) {
     toast(t("Put {console}'s BIOS in the BIOS folder (Settings › Emulation), or connect your RomM", { console: shortConsole(entry.name) }), "warn");
     return;
   }
@@ -122,6 +123,7 @@ export function fixConsole(entry: ConsoleReady, setFlow?: (flow: string) => void
     });
   }
   else if (entry.state === "bios" && entry.console === "ps4") toast(t("Copy the firmware modules from your own PS4 into shadPS4's sys_modules folder. Core never downloads them."), "info");
+  else if (entry.state === "bios" && entry.console === "xbox") toast(t("Choose this file in xemu under Machine › Settings › System. Core never downloads it."), "info"); // 3.3.0: only xemu asks for one
   else if (entry.state === "bios") void biosFromRomm(entry);
 }
 
@@ -143,7 +145,8 @@ export function readinessRows(setFlow: (flow: string) => void): Row[] {
     ...ordered.map((entry): Row => {
       const emulator = emulatorOf(entry);
       return {
-        kind: "button", id: "core-ready-" + entry.console, label: shortConsole(entry.name),
+        kind: "button", id: "core-ready-" + entry.console,
+        label: tileName(entry.console) ? consoleShortName(entry.console, entry.name) : shortConsole(entry.name), // 3.3.0: the board's names for the four new systems
         value: busy && (busy === entry.console || busy === entry.emulator) ? t("Working on it…") : t(actionLabel(entry.state, romm)),
         detail: entry.state === "ready" ? emulator ?? undefined
           : entry.state === "emulator" ? `${t("No emulator yet")} · ${entry.line}` : emulator ? `${emulator} · ${entry.line}` : entry.line,

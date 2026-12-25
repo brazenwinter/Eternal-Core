@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { CHECKED, consolesOf, coreFile, coreTargetFor, emulatorLine, groupName, installerPreset, isCoresOwn, moveRows, setupLine } from "./coreSetupRules.ts";
+import { CHECKED, consolesOf, coreFile, coreTargetFor, distinctPrograms, emulatorLine, groupName, installerPreset, isCoresOwn, missingCores,
+  moveRows, setupLine } from "./coreSetupRules.ts";
 import { consoleTitle } from "./consoleShort.ts";
 import { headRows } from "./consoleModel.ts";
 
@@ -12,9 +13,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").repl
 test("E1: the console page pads the scroll it sits in, keyed on the console, not on Library's ref", () => {
   const page = read("./consolePage.tsx");
   assert.match(page, /const scroll = part\?\.parentElement \?\? null;/);
-  assert.match(page, /\}, \[on, console\]\);/);
+  assert.match(page, /\}, \[on, key\]\);/); // 3.3.0: keyed on the console or the mixed tab (key)
   assert.doesNotMatch(page.split("export function CoreConsolePage")[1], /scroller\.current/, "the page never reads Library's ref");
-  assert.match(page, /\[core:console\] \$\{console\}: head \$\{part\.offsetHeight\}px, grid padding set/);
+  assert.match(page, /\[core:console\] \$\{key\}: head \$\{part\.offsetHeight\}px, grid padding set/);
   // The bloom reads the same element.
   assert.match(page, /const shared = useConsoleScroll\(\(state\) => state\.el\)/);
 });
@@ -36,7 +37,9 @@ test("E4: Xbox 360 and N64 map to Core's checked installs", () => {
   assert.deepEqual(coreTargetFor("xbox360", "xenia-canary"), { preset: "xenia", core: null });
   assert.deepEqual(coreTargetFor("n64", "mupen64plus"), { preset: "retroarch", core: "mupen64plus_next_libretro.dll" });
   assert.deepEqual(coreTargetFor("snes", null), { preset: "retroarch", core: "snes9x_libretro.dll" });
-  assert.equal(coreTargetFor("nds", "melonds"), null, "no checked copy of melonDS on its own: the old route");
+  // Core 3.3.0: Aster 1.2 has a checked package for melonDS, mGBA and Mesen; N64's own emulator still has none.
+  assert.deepEqual(coreTargetFor("nds", "melonds"), { preset: "melonds", core: null });
+  assert.equal(coreTargetFor("snes", "snes9x"), null, "no checked copy of Snes9x on its own: the old route");
   assert.match(read("../../../src-tauri/src/eternal/romm_target.rs"), /"xenia-canary" => "xenia",\n\s*"mupen64plus" => "retroarch",/);
 });
 
@@ -66,7 +69,7 @@ test("E5: which saved emulators move, and which consoles they play", () => {
   assert.equal(isCoresOwn(profiles[2], own), true);
   const rows = moveRows(profiles, own, null);
   assert.deepEqual(rows.map((row) => [row.profileId, row.consoles.join("+"), row.checked]),
-    [["a", "snes", true], ["b", "gc+wii", true], ["d", "nds", false], ["e", "gb+gbc+gba", true]]);
+    [["a", "snes", true], ["b", "gc+wii", true], ["d", "nds", true], ["e", "gb+gbc+gba", true]]);
   // Only consoles with games here or on RomM, when that's known.
   assert.deepEqual(moveRows(profiles, own, ["snes", "gc"]).map((row) => row.consoles.join("+")), ["snes", "gc"]);
   assert.equal(coreFile(["-L", "C:\\a\\cores\\Snes9x_Libretro.dll", "{rom}"]), "snes9x_libretro.dll");
@@ -84,4 +87,26 @@ test("E5: Core only offers emulators it pins with a checksum, the same list as R
   for (const preset of list) assert.match(read("../../../src-tauri/src/emulator_portable.rs"), new RegExp(`"${preset}" => Package \\{`), preset);
   // Never moves or deletes EmuDeck's copy: no remove or rename of the source in the move.
   assert.doesNotMatch(rust, /remove_dir_all\(&?from|remove_file\(&?from|rename\(&?from/);
+});
+
+test("3.3.0: a RetroArch from before 3.3.0 gets the cores it lacks, and each move copies the saves again", () => {
+  const old = { snes: "C:\\c\\snes9x_libretro.dll", "mega-drive": "C:\\c\\genesis_plus_gx_libretro.dll" };
+  assert.deepEqual(missingCores("retroarch", ["fbneo"], old), ["fbneo"]);
+  assert.deepEqual(missingCores("retroarch", ["snes", "dos", "scummvm"], old), ["dos", "scummvm"]);
+  assert.deepEqual(missingCores("retroarch", ["ps1"], old), [], "no core of Core's own for it: the installer can't add one");
+  assert.deepEqual(missingCores("dolphin", ["gc"], {}), []);
+  assert.deepEqual(distinctPrograms([{ executable: "C:\\a\\Dolphin.exe" }, { executable: "c:/A/dolphin.exe" }, { executable: "D:\\Dolphin.exe" }]),
+    ["C:\\a\\Dolphin.exe", "D:\\Dolphin.exe"]);
+  const setup = read("./coreSetup.ts");
+  assert.match(setup, /moving = true;\n\s*copiedIn\.clear\(\);/);
+  assert.match(setup, /for \(const program of distinctPrograms\(theirs\)\) await copyIn/);
+});
+
+test("3.3.0 (N13): a second move finds nothing new: no restore point, nothing rewritten", () => {
+  // Every Set up still copies in what's new (saves made since come along); Rust makes the restore point only before the
+  // first file it really writes, and leaves RetroArch's sort settings alone when they're already so.
+  const rust = readFileSync(new URL("../../../src-tauri/src/eternal/emu_move.rs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(rust.includes("if !tally.ready() { tally.moved.failed.push(relative.display().to_string()); return; }"), "the point comes just before the first write");
+  assert.ok(rust.includes("if next == current { return; }"), "RetroArch's sort settings aren't rewritten when they're already so");
+  assert.ok(!/let point = super::backup::keep_before_move\(version, backup_folder/.test(rust), "no point made up front");
 });

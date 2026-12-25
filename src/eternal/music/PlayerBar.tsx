@@ -5,6 +5,9 @@
 // 3.1.0 (3.0.0 tour U5, "Bottom bar could be a bit prettier"; board Tour30Strip): a floating card instead of a band
 // across the screen (bar.css): black glass with the frame's outline, the progress line inside it, a white Play, Up next
 // named with its cover. Start for the full player is in the hint row, so the bar no longer spells it out.
+// 3.3.0 (his 3.2.0 tour P2, "doesn't look even"; board Tour32MusicCard, signed off 25 Dec, "Lock in both"): made even. 104 px
+// in from both sides like the page, 96 px tall; the song on the left (title over artist), the three buttons centred on the
+// screen, Up next on the right, and one line across the card with the times at its ends.
 import { useEffect, useRef, type CSSProperties } from "react";
 import { api } from "../../api";
 import { t } from "../../i18n";
@@ -48,8 +51,10 @@ export function PlayerBar({ active }: { active: boolean }) {
   const next = queue[0];
   // 3.1.0 (U5, board Tour30Strip): the line under the title is the artist and where the song is ("1:24 of 3:58"); a notice
   // or a song on its way takes its place for a moment. Up next is named at the right with its cover.
+  // 3.3.0 (Tour32MusicCard): the times sit at the line's ends now, so the second line is the artist alone.
   const line = current.notice ? current.notice : current.state === "loading" ? t("Getting it ready…")
-    : barLine(current.artist ?? (episode ? t("Podcast") : null), current.position, current.duration);
+    : current.artist ?? (episode ? t("Podcast") : null);
+  const timed = current.duration > 0;
   return <div ref={card} className="cm-playerbar is-card" role="region" aria-label={t("Player")}>
     <span className="cm-playerbar-now">
       <Art src={current.art} className="cm-playerbar-art" title={current.art ? undefined : current.title} />
@@ -66,8 +71,10 @@ export function PlayerBar({ active }: { active: boolean }) {
     <span className="cm-playerbar-side">
       {next && <><span className="cm-playerbar-upnext">{t("Up next")}</span>
         <Art src={next.art} className="cm-playerbar-next-art" title={next.art ? undefined : next.title} />
-        <span className="cm-playerbar-next cm-ell">{next.title}</span></>}
+        <span className="cm-playerbar-next cm-ell">{next.artist ? `${next.title} · ${next.artist}` : next.title}</span></>}
     </span>
+    {timed && <span className="cm-playerbar-time is-at" aria-hidden="true">{clock(current.position)}</span>}
+    {timed && <span className="cm-playerbar-time is-length" aria-hidden="true">{clock(current.duration)}</span>}
     <span className="cm-playerbar-line" aria-hidden="true"><i style={{ "--cm-bar-at": at } as CSSProperties} /></span>
   </div>;
 }
@@ -77,12 +84,6 @@ function clock(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds));
   const h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), s = whole % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
-}
-
-/** 3.1.0 (U5): "The Lowlight Choir · 1:24 of 3:58"; without a length, the artist alone. */
-export function barLine(artist: string | null, position: number, duration: number): string | null {
-  const time = duration > 0 ? t("{at} of {length}", { at: clock(position), length: clock(duration) }) : null;
-  return [artist, time].filter(Boolean).join(" · ") || null;
 }
 
 function BarButton({ id, label, main = false, children, onPress }: { id: string; label: string; main?: boolean; children: React.ReactNode; onPress: () => void }) {

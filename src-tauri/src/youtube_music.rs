@@ -42,6 +42,19 @@ pub struct YouTubeMusicItem {
     seconds: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     upload: Option<bool>,
+    /// What the catalogue knows besides the row's text: shelf, artist, album, length.
+    #[serde(default)]
+    more: Option<serde_json::Value>,
+}
+
+#[cfg(windows)]
+impl YouTubeMusicItem {
+    /// Core 3.3.0: the length Aster's catalogue now knows is the queue's own (`seconds`); the rest of `more` stays
+    /// behind, so a long queue is handed to the player light.
+    fn length_from_more(&mut self) {
+        let more = self.more.take();
+        if self.seconds.is_none() { self.seconds = more.as_ref().and_then(|more| more["duration"].as_f64()); }
+    }
 }
 
 #[derive(Clone)]
@@ -98,6 +111,17 @@ const WAIT_LIMIT: Duration = Duration::from_secs(300);
 const SIGN_IN_STATE: &str = include_str!("youtube_music_sign_in.js");
 const READ_CATALOG: &str = include_str!("youtube_music_catalog.js");
 const ARTWORK: &str = include_str!("youtube_music_artwork.js");
+const ASK_CATALOG: &str = include_str!("youtube_music_innertube.js");
+const ASK_PLAYER: &str = include_str!("youtube_music_player.js");
+/// Lists given before their end (a playlist of thousands of tracks): the page goes on reading the rest,
+/// and the next read of the same list gets it whole.
+static PARTIAL: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether the last read of this list stopped before its end.
+#[tauri::command]
+pub fn youtube_music_partial(path: String) -> bool {
+    content_url(&path).is_some_and(|url| PARTIAL.lock().unwrap().iter().any(|kept| kept == url.as_str()))
+}
 
 fn catalog_expression(saved_artists: bool) -> String {
     format!("(() => {{ const chooseArtwork = {ARTWORK}; const collectSavedArtists = {saved_artists}; return {READ_CATALOG}; }})()")
@@ -170,9 +194,9 @@ impl Browser {
         }
         let account = matches!(label, ACCOUNT_WINDOW | CONSENT_WINDOW);
         let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::External(url.clone()));
-        let builder = if label == ACCOUNT_WINDOW {
-            builder.decorations(true).resizable(true).center()
-        } else if account { crate::login_window::configure(&self.app, builder) } else { builder };
+        // The sign-in is Aster's own sign-in page, as Spotify's: full screen, no frame, over Aster's
+        // window, with the pad, Aster's keyboard and Back to leave. Never a window of the PC.
+        let builder = if account { crate::login_window::configure(&self.app, builder) } else { builder.inner_size(1280.0, 800.0) };
         // WebView2 rejects a second environment with different process options when a
         // Windows policy or runtime override places the profiles in the same data folder.
         let builder = if let Some(args) = crate::login_window::browser_args(&self.app) {
@@ -181,7 +205,6 @@ impl Browser {
         let window = builder
             .title(if label == ACCOUNT_WINDOW { "Google · YouTube Music" } else if account { "Google · Aster" } else { "YouTube Music · Aster" })
             .data_directory(self.profile.clone())
-            .inner_size(if account { 620.0 } else { 1280.0 }, 800.0)
             .visible(account).focused(account).skip_taskbar(!account).devtools(false)
             .on_navigation(allowed_page)
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -305,6 +328,7 @@ impl MusicSession {
                     .as_ref().and_then(Value::as_str) == Some("connected")
         };
         if connected(ACCOUNT_WINDOW) || connected(VERIFY_WINDOW) {
+            crate::youtube_audio::account_changed();
             self.record_link(true);
             self.close_sign_in();
             return Phase::Connected;
@@ -341,7 +365,7 @@ impl MusicSession {
             return Ok(items.clone());
         }
         let items = self.browse_catalog(url, personal, &catalog_expression(false))?;
-        if !items.is_empty() {
+        if !items.is_empty() && !PARTIAL.lock().unwrap().contains(&key) {
             if self.details.len() >= 12 { self.details.pop_front(); }
             self.details.push_back((key, Instant::now(), items.clone()));
         }
@@ -349,26 +373,104 @@ impl MusicSession {
     }
 
     fn saved_artists(&mut self) -> Result<Vec<YouTubeMusicItem>, &'static str> {
+        // The service's own list of the library's artists, with their pictures.
+        if let Ok(artists) = self.browse_catalog(content_url("/library/artists").unwrap(), true, &catalog_expression(false)) {
+            if artists.iter().any(|item| item.kind == "artist") { return Ok(artists); }
+        }
         let expression = catalog_expression(true);
-        let mut result = self.browse_catalog(content_url("/library/songs").unwrap(), true, &expression)?;
+        let mut result = self.browse_by(content_url("/library/songs").unwrap(), true, &expression, false)?;
         let mut known: std::collections::HashSet<_> = result.iter().map(|item| item.id.clone()).collect();
-        if let Ok(albums) = self.browse_catalog(content_url("/library/albums").unwrap(), true, &expression) {
+        if let Ok(albums) = self.browse_by(content_url("/library/albums").unwrap(), true, &expression, false) {
             result.extend(albums.into_iter().filter(|item| known.insert(item.id.clone())));
         }
         Ok(result)
     }
 
+    /// The list asked of the service itself from inside its own page, the way the page does (and
+    /// ytmusicapi, YouTube.js and the players built on them): one answer with every cover and the rest of a
+    /// long list, in a fraction of the time a whole page takes to load and be read. Nothing when the page is
+    /// not ready or the answer is not the expected one: the page is then read as before.
+    fn ask_directly(&mut self, url: &reqwest::Url) -> Option<Value> {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let browser = self.content_browser().ok()?;
+        let there = browser.app.get_webview_window(CATALOG_WINDOW).and_then(|window| window.url().ok())
+            .is_some_and(|at| at.origin().ascii_serialization() == ORIGIN);
+        if !there { browser.window(CATALOG_WINDOW, &ORIGIN.parse().ok()?)?; }
+        let path = serde_json::to_string(&format!("{}{}", url.path(), url.query().map(|query| format!("?{query}")).unwrap_or_default())).ok()?;
+        let started = Instant::now();
+        // A cold profile takes its time to load the page the questions are asked from.
+        let ready_by = started + Duration::from_secs(if there { 4 } else { 14 });
+        let until = started + Duration::from_secs(40);
+        while Instant::now() < until {
+            if browser.requires_consent(CATALOG_WINDOW) { return None; }
+            let key = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let script = format!("(() => {{ if (location.origin !== '{ORIGIN}') return {{ failed: 'origin' }}; const jobs = (window.__asterCatalogue ??= {{}}); const key = 'k{key}'; const chooseArtwork = {ARTWORK}; jobs[key] = {{ done: false }}; ({ASK_CATALOG})({{ path: {path} }}).then((value) => {{ jobs[key] = {{ done: true, value }}; }}, () => {{ jobs[key] = {{ done: true, value: {{ failed: 'error' }} }}; }}); return {{ started: true }}; }})()");
+            let read = format!("(() => {{ const job = window.__asterCatalogue?.k{key}; if (!job?.done) return null; delete window.__asterCatalogue.k{key}; return job.value; }})()");
+            let mut value = browser.evaluate(CATALOG_WINDOW, &script, false).filter(|value| value["started"] == true).map(|_| Value::Null);
+            while value.as_ref().is_some_and(Value::is_null) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(60));
+                value = Some(browser.evaluate(CATALOG_WINDOW, &read, false).unwrap_or(Value::Null));
+            }
+            match value {
+                Some(value) if value["items"].is_array() => return Some(value),
+                // The page has not loaded its own settings yet.
+                Some(value) if matches!(value["failed"].as_str(), Some("context" | "origin")) && Instant::now() < ready_by => {}
+                None if Instant::now() < ready_by => {}
+                Some(value) => {
+                    crate::log::warn(&format!("youtube music catalog path={} way=direct refused ({}), the page is read instead",
+                        url.path().chars().take(24).collect::<String>(), value["failed"].as_str().unwrap_or("no answer")));
+                    return None;
+                }
+                None => return None,
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        None
+    }
+
     fn browse_catalog(&mut self, url: reqwest::Url, personal: bool, expression: &str) -> Result<Vec<YouTubeMusicItem>, &'static str> {
-        let browser = self.content_browser()?;
-        browser.window(CATALOG_WINDOW, &url).ok_or("youtube-music-content")?;
-        let tab = CATALOG_WINDOW;
-        let value = match browser.wait_on(&tab, &url, expression, false) {
+        self.browse_by(url, personal, expression, true)
+    }
+
+    fn browse_by(&mut self, url: reqwest::Url, personal: bool, expression: &str, direct: bool) -> Result<Vec<YouTubeMusicItem>, &'static str> {
+        let started = Instant::now();
+        let asked = if direct { self.ask_directly(&url) } else { None };
+        let way = if asked.is_some() { "direct" } else { "page" };
+        let value = match asked {
             Some(value) => value,
             None => {
-                let consent = browser.requires_consent(&tab);
-                return Err(if consent { "youtube-music-consent" } else { "youtube-music-content" });
+                let browser = self.content_browser()?;
+                browser.window(CATALOG_WINDOW, &url).ok_or("youtube-music-content")?;
+                let tab = CATALOG_WINDOW;
+                match browser.wait_on(&tab, &url, expression, false) {
+                    Some(value) => value,
+                    None => {
+                        let consent = browser.requires_consent(&tab);
+                        crate::log::warn(&format!("youtube music catalog path={} way=page outcome={} read_ms={}",
+                            url.path().chars().take(24).collect::<String>(), if consent { "consent" } else { "no answer" }, started.elapsed().as_millis()));
+                        return Err(if consent { "youtube-music-consent" } else { "youtube-music-content" });
+                    }
+                }
             }
         };
+        {
+            // Counts only: which list came short, by which way and in how long.
+            let rows = value["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let of = |kind: &str| rows.iter().filter(|row| row["kind"] == kind).count();
+            crate::log::info(&format!(
+                "youtube music catalog path={} way={way} rows={} (tracks={} albums={} artists={} playlists={}) no_cover={} video_frames={} covers_looked_up={} parts={} left={} asked_again={} signed_in={} read_ms={}",
+                url.path().chars().take(24).collect::<String>(), rows.len(), of("track"), of("album"), of("artist"), of("playlist"),
+                rows.iter().filter(|row| row["art"].is_null()).count(), value["frames"].as_u64().unwrap_or(0), value["lookedUp"].as_u64().unwrap_or(0), value["pages"].as_u64().unwrap_or(0), value["left"].as_u64().unwrap_or(0), value["again"].as_u64().unwrap_or(0),
+                value["signedIn"].as_bool().map_or("unknown", |signed| if signed { "yes" } else { "no" }), started.elapsed().as_millis()));
+        }
+        {
+            let mut partial = PARTIAL.lock().unwrap();
+            partial.retain(|kept| kept != url.as_str());
+            if value["late"] == true {
+                if partial.len() >= 24 { partial.remove(0); }
+                partial.push(url.as_str().to_owned());
+            }
+        }
         let verified = value["signedIn"].as_bool();
         if verified == Some(true) {
             self.phase = Phase::Connected;
@@ -509,6 +611,10 @@ pub async fn youtube_music_disconnect(service: tauri::State<'_, YouTubeMusic>) -
 pub async fn youtube_music_browse(
     service: tauri::State<'_, YouTubeMusic>, section: String, query: Option<String>, path: Option<String>,
 ) -> Result<Vec<YouTubeMusicItem>, &'static str> {
+    // A list is being looked at: what the first track needs is made ready meanwhile. Core: only while this player is
+    // the backup in use; YouTube Music's own player needs nothing looked up.
+    #[cfg(windows)]
+    if crate::eternal::ytm_player::backup_in_use() { crate::youtube_audio::warm(&service.2); }
     let (url, personal) = match (path, query.filter(|query| !query.trim().is_empty()), section.as_str()) {
         (Some(path), _, _) => {
             let url = content_url(&path).filter(|url| url.path() != "/watch");
@@ -560,6 +666,8 @@ pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: S
     {
         // Core 2.4.0 (the owner's choice): YouTube Music's own player in Core's signed-in page plays it; this player
         // only takes ordinary songs as the backup, when that page failed (eternal/ytm_player.rs).
+        let mut queue = queue;
+        for item in queue.iter_mut().flatten() { item.length_from_more(); }
         let list = serde_json::to_value(&queue).unwrap_or(Value::Null);
         if let Some(result) = crate::eternal::ytm_player::open(&service.2, list, &path, start).await { return result; }
         let items = match queue {
@@ -571,7 +679,7 @@ pub async fn youtube_music_open(service: tauri::State<'_, YouTubeMusic>, path: S
         let mut order = youtube_music_order::Order::start(&items, &path);
         if order.current.is_none() {
             let id = video_id(&url)?;
-            let selected = YouTubeMusicItem { id, path: path.clone(), title: String::new(), kind: "track".into(), subtitle: None, art: None, section: None, description: None, background: None, portrait: None, seconds: None, upload: None };
+            let selected = YouTubeMusicItem { id, path: path.clone(), title: String::new(), kind: "track".into(), subtitle: None, art: None, section: None, description: None, background: None, portrait: None, seconds: None, upload: None, more: None };
             order = youtube_music_order::Order::start(&[selected], &path);
         }
         let gen = {
@@ -1243,6 +1351,49 @@ impl Player {
     }
 }
 
+/// The signed-in page is there to be asked.
+#[cfg(windows)]
+pub(crate) fn page_open(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window(CATALOG_WINDOW).and_then(|window| window.url().ok()).is_some_and(|url| url.origin().ascii_serialization() == ORIGIN)
+}
+
+/// Core: Aster 1.2 reads the account's cookies here for its TV route (youtube_account.rs). In Core the sign-in never
+/// leaves YouTube Music's page (src/eternal/music/noCookies.test.mjs), so that route has none and stays off.
+pub(crate) async fn account_cookies(_app: &tauri::AppHandle) -> Option<Vec<(String, String)>> { None }
+
+/// The service's own player, asked from inside the signed-in page for the audio of one track (see
+/// youtube_music_player.js). Nothing when the page is not open or does not answer.
+#[cfg(windows)]
+pub(crate) async fn page_player(app: &tauri::AppHandle, id: &str, timestamp: u64) -> Option<Value> {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let window = app.get_webview_window(CATALOG_WINDOW)?;
+    if window.url().ok()?.origin().ascii_serialization() != ORIGIN { return None; }
+    let key = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = serde_json::to_string(id).ok()?;
+    let start = format!("(() => {{ const jobs = (window.__asterPlayer ??= {{}}); jobs.k{key} = null; ({ASK_PLAYER})({id}, {timestamp}).then((value) => {{ jobs.k{key} = value; }}, () => {{ jobs.k{key} = {{ failed: 'error' }}; }}); return true; }})()");
+    let read = format!("(() => {{ const value = window.__asterPlayer?.k{key}; if (!value) return null; delete window.__asterPlayer.k{key}; return value; }})()");
+    tauri::async_runtime::spawn_blocking(move || {
+        let evaluate = |script: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.eval_with_callback(script, move |json| { let _ = tx.send(serde_json::from_str::<Value>(&json).ok()); }).ok()?;
+            rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
+        };
+        if evaluate(&start)? != Value::Bool(true) { return None; }
+        let until = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(40));
+            let Some(value) = evaluate(&read).filter(|value| !value.is_null()) else { continue };
+            return Some(value);
+        }
+        None
+    }).await.ok().flatten()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn page_open(_app: &tauri::AppHandle) -> bool { false }
+#[cfg(not(windows))]
+pub(crate) async fn page_player(_app: &tauri::AppHandle, _id: &str, _timestamp: u64) -> Option<serde_json::Value> { None }
+
 #[cfg(windows)]
 static CORE_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
@@ -1341,6 +1492,7 @@ async fn load_order(
                 fresh_tried = true;
                 let current = order.current.as_ref().map(entry_id).unwrap_or_default();
                 crate::eternal::ytm_prefetch::forget_addresses(&format!("{current}'s address was refused at its first byte"), true);
+                crate::youtube_audio::forget_stream(&current); // Core 3.3.0: Aster's fast routes leave this song's address too
                 if state.lock().map_or(true, |player| player.generation != generation) { return Ok(()); }
             }
             Err(error) if skipped < 5 => {
@@ -1409,7 +1561,7 @@ mod cancellation_tests {
     fn song(id: &str, video: &str) -> YouTubeMusicItem {
         YouTubeMusicItem { id: id.into(), title: id.into(), section: None, description: None, background: None, portrait: None,
             subtitle: Some(format!("{id} artist")), art: Some(format!("https://example.invalid/{id}.jpg")), kind: "track".into(),
-            path: format!("/watch?v={video}"), seconds: Some(200.), upload: None }
+            path: format!("/watch?v={video}"), seconds: Some(200.), upload: None, more: None }
     }
 
     /// Core 2.4.0 (2.3.0 review, "Next"): the song a press goes to is what the player shows at once (2.3.0 kept the

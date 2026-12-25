@@ -8,6 +8,8 @@ import { openFailed } from "./catalog";
 import { core } from "../coreApi";
 import { resumeFrom } from "./resume";
 import { markPlayed, saveProgress, useMusicMemory } from "./state";
+import { PIP_STATE_EVENT, type PipState } from "../media/pip";
+import { pipEpisodeDone, pipFollowed, pipSaveDue } from "./pipFollow";
 
 export type EpisodeLike = { id: string; title: string; show?: string | null; art?: string | null; start?: number; seconds?: number };
 
@@ -48,7 +50,11 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
     const { fillPip, openInPip } = await import("../media/pipPlayer");
     const guess = resumeFrom(useMusicMemory.getState().progress[`ytm:${episode.id}`], episode.start, episode.seconds);
     const lookup = episodeVideo(episode.id);
-    const opened = await openInPip({ kind: "waiting", at: guess || 0, title, art: episode.art ?? null }, "Podcasts (video episode)", "YouTube Music");
+    // 3.3.0 (M3, his answer: keep the video in picture in picture): the bar and the top indicator follow it, its place is
+    // saved every 10 s and when it closes, and closing doesn't jump YouTube Music's page back to its old place.
+    const extra = { episode: { id: episode.id, title: episode.title, show, art: episode.art ?? null }, closed: episodeClosed(episode.id) };
+    watchPipEpisode();
+    const opened = await openInPip({ kind: "waiting", at: guess || 0, title, art: episode.art ?? null }, "Podcasts (video episode)", "YouTube Music", extra);
     if (opened) musicLog(`pip: window up ${since()} ms after the press, ${ready ? "the address already found ahead" : "looking up the address"}`);
     const found = await lookup;
     if (found) {
@@ -58,7 +64,7 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
         const how = fillPip(source);
         if (how === "filled") { musicLog(`pip: the video took the window's place ${since()} ms after the press`); return; }
         if (how === "gone") { musicLog("pip: the window was closed before the video was found; nothing more to do"); return; }
-      } else if (await openInPip(source, "Podcasts (video episode)", "YouTube Music")) return;
+      } else if (await openInPip(source, "Podcasts (video episode)", "YouTube Music", extra)) return;
     } else if (opened) {
       const { closePip } = await import("../media/pipPlayer");
       await closePip();
@@ -67,6 +73,52 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
   musicLog(`pip: no video address for the episode after ${since()} ms; opening Core's YouTube page instead`);
   toast(t("That video wouldn't open in the corner just now. Here it is full screen instead."), "info");
   watchYouTubeEpisode(episode);
+}
+
+// ---- 3.3.0 (M3): an episode in picture in picture keeps its place ----
+
+/** What closing picture in picture does with YouTube Music's page player: if the page holds this same episode (he started
+ *  it as audio first, as on his tour), it's moved to where the video got to and left paused, instead of playing on from its
+ *  old place; anything else that was playing carries on as before. */
+function episodeClosed(id: string) {
+  return (report: { position: number }, resume: () => void) => {
+    void youtubeMusicQueue().then((queue) => {
+      const same = videoOf(queue?.current?.uri) === id;
+      if (!same) { resume(); return; }
+      musicLog(`pip episode: closed at ${Math.round(report.position)} s; YouTube Music's page holds it too, moved there and left paused`);
+      return youtubeMusicPlayer({ position: Math.max(0, report.position) });
+    }).catch(() => resume());
+  };
+}
+
+let pipWatching = false;
+/** Saves picture in picture's place in the episode every 10 s while it plays, and once more as it closes. */
+function watchPipEpisode() {
+  if (pipWatching || typeof window === "undefined") return;
+  pipWatching = true;
+  let last: ReturnType<typeof pipFollowed> = null;
+  let savedAt = 0;
+  let told = "";
+  const save = (episode: NonNullable<typeof last>, why: string) => {
+    if (pipEpisodeDone(episode)) { markPlayed(`ytm:${episode.id}`, true); musicLog(`pip episode: finished (${why})`); return; }
+    if (episode.position <= 5) return;
+    saveProgress(`ytm:${episode.id}`, { position: episode.position, duration: episode.duration, at: Date.now(), show: episode.show ?? "",
+      title: episode.title, audio: "", art: episode.art });
+    if (why !== "every 10 s") musicLog(`pip episode: saved at ${Math.round(episode.position)} s (${why})`);
+  };
+  window.addEventListener(PIP_STATE_EVENT, (event) => {
+    const state = (event as CustomEvent<PipState>).detail;
+    const now = pipFollowed(state);
+    if (now) {
+      if (told !== now.id) { told = now.id; musicLog(`pip episode: bar follows picture in picture (${now.id})`); }
+      if (pipSaveDue(now, savedAt, Date.now())) { savedAt = Date.now(); save(now, "every 10 s"); }
+      last = now;
+      return;
+    }
+    if (last && state && !state.active) save(last, "on close");
+    last = null;
+    told = "";
+  });
 }
 
 // ---- 3.0.0 (L10): video addresses looked up ahead and kept a few minutes ----
@@ -126,4 +178,10 @@ async function check() {
   if (player.duration > 30 && player.elapsed > player.duration - 20) { markPlayed(`ytm:${episode.id}`, true); stop(); return; }
   if (player.elapsed > 5) saveProgress(`ytm:${episode.id}`, { position: player.elapsed, duration: player.duration, at: Date.now(),
     show: episode.show, title: episode.title, audio: "", art: episode.art });
+}
+
+/** 3.3.0 (M2, the Player widget's left and right): whether `videoId` is the YouTube Music episode Core opened and
+ *  follows now (an episode keeps 10 s back and on, where a song skips). */
+export function followsEpisode(videoId: string | null | undefined): boolean {
+  return !!videoId && following?.id === videoId;
 }

@@ -48,3 +48,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## What came with Aster 1.2.0 (Core 3.3.0)
+
+Aster credits its own sources in the repo's [CREDITS.md](../../CREDITS.md), which Core keeps. These are new in Core with 3.3.0. The
+license is the one the files in this repo state; where no file here states one, it says so.
+
+Part of Core's program or its installer:
+
+| Component | What it does in Core | License, and where it's stated |
+|---|---|---|
+| Aurelia 0.7.0 by Drackrath (`src-tauri/vendor/aurelia-steam`, with small changes: the name on Steam's sign-in, one Steam Cloud file at a time) | Direct Steam downloads, the QR sign-in, Steam's cloud saves | GPL-3.0-or-later; commits up to 065782b MIT, first based on SteamFlow (its `LICENSE`, `Cargo.toml`). aurelia-steam-vent, -vent-core, -cdn GPL-3.0-or-later; -vent-crypto and the -vent-proto crates MIT (its `README.md`) |
+| Code ported from Efxlve Launcher (`src-tauri/src/ubisoft_direct/`) | Direct Ubisoft downloads | GPL-3.0 (`ubisoft_direct/mod.rs`; GPL-3.0-only in CREDITS.md) |
+| Code ported from Maxima (`src-tauri/src/ea_offers.rs`) | Finding installed EA games | GPL-3.0 (CREDITS.md) |
+| Requests and rules from Aeri, ytm-rs (`src-tauri/src/youtube_account.rs`) | A song's audio with an account: off in Core | GPL-3.0 (that file) |
+| yt-dlp/ejs with astring and meriyah (`src-tauri/src/youtube_embedded.rs`) | The backup player's embedded route | Unlicense, MIT, ISC (that file) |
+| libvirtualgamepad 0.1.0-beta.10, Chase Payne; only its catalog file is bundled, as signed for Vibepollo | The Xbox One controller driver, installed only when asked for | MIT; Vibepollo GPL-3.0 (`resources/ControllerDrivers/xbox-one/LICENSE.txt`, `NOTICE.txt`) |
+| usbip-win2 0.9.8.1, Vadym Hrynchyshyn, drivers only | The Xbox 360 controller driver, installed only when asked for | BSD-2-Clause (`resources/ControllerDrivers/xbox-360/LICENSE.txt`) |
+| Microsoft Visual C++ runtime (`src-tauri/lib`, `resources/AMDPlayHub`: msvcp140, vcruntime140, vcruntime140_1) | Runs Core and Aster's AMD helper without a separate install | Microsoft's own terms; no license file here |
+
+Downloaded from their own sites when a feature needs them, never bundled:
+
+| Component | When | License |
+|---|---|---|
+| xbased 1.4.4 by crazyriddler | Setting up the original Xbox, or Move to xbased | GPL-3.0-or-later (`public/licenses/Emulator-Marks.txt`, which also covers its icon) |
+| xemu 0.8.139 (kept from Core 3.2.0) | An original Xbox already set up with it | Not stated here |
+| mGBA 0.10.5, MesenCE 2.2.1, melonDS 1.1; the melonDS DS core 1.4.0 | Installing that emulator from Core | Not stated here |
+| Cemu graphic packs (release 991) | A Wii U game's graphics packs on Forge | Not stated here |
+| Cheat and patch lists: libretro-database, PeterDelta/PCSX2, CWCheat-Database-Plus, Sharkive, vita3k-patches, NXCheatCode, switch-cheats-db, ibnux/switch-cheat | A game's cheats and patches | Not stated here |
+| ScummVM's game list | Naming ScummVM games | Not stated here |
+
+Not used in Core, though Aster has them: RetroBIOS (BIOS files come only from his own RomM) and the hltb-dataset list (Core has its
+own times).

@@ -13,7 +13,7 @@
 // carousel of up to five (wishlist deals first, then deals rated 7 or better, owned games left out; storeRules.ts):
 // Left/Right on it, five dots, and it turns every 8 s only while focus is on a shelf below. DLC lookups for the tiles'
 // All DLC badge wait half a second and ask only for the tiles on screen.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useHints, type Hint } from "../../components/Hints";
 import { Img } from "../../components/Img";
 import { ShelfRail } from "../../components/ShelfRail";
@@ -32,7 +32,7 @@ import {
   type DlcInfo, type Filters, type SortId,
 } from "./data";
 import { DealCarousel, StorePills, useDealTurn, type Slide } from "./StoreChrome";
-import { DEAL_SOURCE_LINES, DLC_LOOKUP_WAIT_MS, onScreen, showingLine, stepSlide, steamDealPicks, type DealSource, type SectionId } from "./storeRules";
+import { DEAL_SOURCE_LINES, DLC_LOOKUP_WAIT_MS, fillShelves, onScreen, shelfProbe, showingLine, stepSlide, steamDealPicks, type DealSource, type SectionId } from "./storeRules";
 import { steamLanguage } from "../../i18n";
 import "./storefront.css";
 
@@ -175,19 +175,28 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
   }, [isGrid, mode.id, wishlist, pager.games, filters, owned, sort]);
   const sign = currencySign(gridGames.find((g) => g.price && g.price !== "Free")?.price ?? home?.shelves[0]?.games.find((g) => g.price)?.price);
 
+  // Core 3.0.0 (L9): up to five deals from four sources, at most one from the wishlist (storeRules.steamDealPicks), owned
+  // games left out, each with the line saying where it's from.
+  const dealSources = useDealSources(active && mode.id === "featured");
   // ---- Featured: the deal of the day, then shelves.
+  // 3.3.0 (3.2.0 tour T1, "bottom of page empty", third time): Featured never ends short. When fewer than four of Steam's
+  // own shelves came, shelves Core already has fill in (storeRules.fillShelves): Steam's featured picks and the best-rated
+  // deals, games already on a shelf left out.
   const shelves = useMemo(() => {
     const out: { id: string; title: string; note?: string; games: Game[]; more?: ModeId }[] = [];
     const wishDeals = wishlist.filter((g) => g.discount).sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0));
     if (wishDeals.length) out.push({ id: "wish-deals", title: t("Deals on your wishlist"), note: t("{n} on sale", { n: wishDeals.length }), games: wishDeals, more: "wishlist" });
     const shelf = (id: string) => home?.shelves.find((s) => s.id === id)?.games ?? [];
     const named: [string, string, ModeId | undefined][] = [["top", t("Top sellers"), "top"], ["new", t("New and trending"), "new"], ["deals", t("Deals"), "deals"], ["soon", t("Coming soon"), undefined]];
-    for (const [id, title, more] of named) if (shelf(id).length) out.push({ id, title, games: shelf(id).slice(0, 12), more });
+    const steam = named.filter(([id]) => shelf(id).length).map(([id, title, more]) => ({ id, title, games: shelf(id).slice(0, 12), more }));
+    out.push(...steam);
+    const fill = fillShelves(steam.length, out.flatMap((entry) => entry.games.map((game) => game.id)), [
+      { id: "fill-featured", title: t("Featured on Steam"), games: dealSources?.featured ?? [] },
+      { id: "fill-top", title: t("Top deals"), games: dealSources?.topDeals ?? [] },
+    ]);
+    out.push(...fill.map((entry) => ({ ...entry, games: entry.games.slice(0, 12) })));
     return out;
-  }, [home, wishlist]);
-  // Core 3.0.0 (L9): up to five deals from four sources, at most one from the wishlist (storeRules.steamDealPicks), owned
-  // games left out, each with the line saying where it's from.
-  const dealSources = useDealSources(active && mode.id === "featured");
+  }, [home, wishlist, dealSources]);
   const deals = useMemo(() => {
     const tagged = (list: Game[]) => list.map((game) => ({ id: game.id, game, discount: game.discount, score: reviewsOf(game)?.score ?? 0, owned: owned.has(game.id) }));
     return steamDealPicks({ wishlist: tagged(wishlist), specials: tagged(home?.shelves.find((s) => s.id === "deals")?.games ?? []),
@@ -365,26 +374,39 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
       note: best && best.amount != null && (steamAmount == null || best.amount < steamAmount) ? t("Best price, {price} at {shop}", { price: best.price, shop: best.shop }) : null,
     };
   });
-  // Core 3.2.0 (3.1.0 tour T2): one line the first time Featured draws with its deal, so the log shows how the page used the
-  // room the footer left (the carousel now takes a height from the screen, not a fixed one).
-  const featuredLogged = useRef(false);
+  // Core 3.2.0 (3.1.0 tour T2): a line when Featured draws with its deal, so the log shows how the page used the room.
+  // 3.3.0 (3.2.0 tour T1): his log said "shelves fully shown 0" while the shelves were in the data, so the line now names
+  // every shelf with its place, size, opacity and pictures loaded, the body's own height and scroll, and is written again
+  // 4 s later (pictures and late shelves), so the next tour shows exactly what hides them (storeRules.shelfProbe).
+  const featuredLogged = useRef("");
   useEffect(() => {
-    if (featuredLogged.current || mode.id !== "featured" || !hasDeal || !shelves.length) return;
+    if (!active || mode.id !== "featured" || !hasDeal || !shelves.length) return;
     const page = body.current;
-    const frame = requestAnimationFrame(() => {
-      if (!page || featuredLogged.current) return;
+    const key = shelves.map((entry) => `${entry.id}:${entry.games.length}`).join(",");
+    if (!page || featuredLogged.current === key) return;
+    featuredLogged.current = key;
+    const write = (when: string) => {
       const deal = page.querySelector<HTMLElement>(".core-deal-stage");
       const tile = page.querySelector<HTMLElement>(".core-store-rail > .core-store-cap");
-      if (!deal) return;
-      featuredLogged.current = true;
-      const bottom = page.getBoundingClientRect().bottom;
-      const whole = [...page.querySelectorAll<HTMLElement>(".core-store-shelf")].filter((shelf) => shelf.getBoundingClientRect().bottom <= bottom).length;
-      api.log("info", `[core:store] featured: deal ${Math.round(deal.offsetHeight)}px, tiles ${tile ? Math.round(tile.offsetHeight) : 0}px, shelves fully shown ${whole}`);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [mode.id, hasDeal, shelves.length]);
+      const box = page.getBoundingClientRect();
+      const drawn = [...page.querySelectorAll<HTMLElement>(".core-store-shelf")].map((shelf) => {
+        const rect = shelf.getBoundingClientRect();
+        const images = [...shelf.querySelectorAll("img")];
+        return { id: shelf.dataset.shelf ?? "?", top: rect.top - box.top, height: rect.height, opacity: Number(getComputedStyle(shelf).opacity),
+          images: images.length, loaded: images.filter((image) => image.complete && image.naturalWidth > 0).length };
+      });
+      api.log("info", `[core:store] featured (${when}): deal ${Math.round(deal?.offsetHeight ?? 0)}px, tiles ${tile ? Math.round(tile.offsetHeight) : 0}px, ${shelfProbe({
+        bodyHeight: box.height, scrollTop: page.scrollTop, scrollHeight: page.scrollHeight, steamShelves: home?.shelves.map((entry) => `${entry.id} ${entry.games.length}`) ?? null, shelves: drawn })}`);
+    };
+    const frame = requestAnimationFrame(() => write("first draw"));
+    const later = window.setTimeout(() => write("after 4 s"), 4000);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(later); };
+  }, [active, mode.id, hasDeal, shelves]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 3.3.0 (T1): the tiles are sized by the shelves really drawn under the deal (one or two whole ones), not a fixed count.
+  const shownShelves = Math.max(1, Math.min(2, shelves.length));
   return (
-    <main className={`core-store${panel ? " has-panel" : ""}${mode.id === "featured" ? " is-featured" : ""}`} aria-label={t("Steam Store")}>
+    <main className={`core-store${panel ? " has-panel" : ""}${mode.id === "featured" ? " is-featured" : ""}`} aria-label={t("Steam Store")}
+      style={{ "--core-store-shelves": String(shownShelves) } as CSSProperties}>
       <StorePills items={modes.map((entry) => ({ id: entry.id, label: entry.label }))} value={mode.id} onSelect={(id) => toMode(id as ModeId)} />
       <div className="core-store-body" ref={body}>
         {mode.id === "featured" && <>
@@ -395,7 +417,7 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
             const rowIndex = hasDeal ? n + 1 : n;
             const here = rowIndex === r;
             const col = here ? c : -1;
-            return <section key={s.id} className="core-store-shelf">
+            return <section key={s.id} className="core-store-shelf" data-shelf={s.id}>
               {/* 3.1.0 (T4): the focused tile's name and facts sit beside its own shelf's title, never under another row. */}
               <div className="core-store-shelf-head"><h2>{s.title}</h2>
                 {here && col >= 0 && col < s.games.length ? <FocusCaption game={s.games[col]} owned={owned.has(s.games[col].id)} inline />

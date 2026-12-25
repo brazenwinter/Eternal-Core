@@ -10,6 +10,9 @@
 import { api } from "../../api";
 import { getStreams, getSubtitles, safeMediaUrl, type Stream, type Subtitle, type Video } from "../../stremio";
 import { episodeCode, nextCandidates, START_GRACE_MS } from "../streams/nextUp";
+import { failedItem, titleRuntime } from "../streams/wayRules"; // 3.3.0
+import { streamInfo } from "../streams/streamInfo";
+import { markWayFailed } from "../streams/failedWays";
 import type { PipSeries } from "../streams/pipNext";
 import { episodeAfter, episodesFrom, reachable } from "./pipEpisodes";
 
@@ -95,6 +98,14 @@ export class PipSeriesCopy {
     if (!this.series.next) return false;
     this.prepare();
     return (await this.found!.result).streams.some(this.series.playable);
+  }
+
+  /** 3.3.0 (V3, here too): whether a source that shows a picture is only an add-on's error clip, from its length; it is then
+   *  marked as in Streaming, and the next source is tried. */
+  errorClip(source: PipEpisodeSource, duration: number): boolean {
+    if (!failedItem({ duration, position: 0, ended: false, runtime: titleRuntime(source.video, this.series.meta.runtime) })) return false;
+    markWayFailed(streamInfo(source.stream, this.series.locale).identity);
+    return true;
   }
 
   /** The next episode started another way (Streaming's player): the copy moves on with it. */

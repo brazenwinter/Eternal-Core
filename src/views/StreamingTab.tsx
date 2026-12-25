@@ -1,3 +1,4 @@
+import { runtimeSeconds } from "../cinemaDuration";
 import { AsterLoader } from "../components/AsterLoader";
 import { directLink } from "../eternal/directDownload";
 import { QUALITY_FILTERS, subtitleNames } from "../eternal/streams/streamInfo";
@@ -5,7 +6,7 @@ import { useWaysToWatch } from "../eternal/streams/useWaysToWatch";
 import { useNextEpisodePlayback, type NextPick } from "../eternal/streams/useNextEpisode"; // Core 2.0.0: play the next episode, preferred source
 import { sortByPreference, useSourceRanker } from "../eternal/streams/sourcePrefs";
 import { StreamFullDetails, WaysToWatchRow } from "../eternal/streams/WaysToWatch";
-import { WaysHero } from "../eternal/streams/WaysHero";
+import { noWayWords, WaysHero } from "../eternal/streams/WaysHero"; // Core 3.3.0 (V2): noWayWords
 import { WayOptions } from "../eternal/streams/WayOptions"; // Core 3.2.0 (V1)
 import { TitleOptions } from "../eternal/streams/TitleOptions"; // Core 2.3.0: Start on a title opens Options, downloads first
 import { TitleSheet } from "../eternal/streams/TitleSheet"; // Core 2.4.0: X on a whole show or film
@@ -1120,6 +1121,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     const external = safeMediaUrl(stream.externalUrl);
     if (url || (stream.ytId && /^[\w-]{11}$/.test(stream.ytId))) {
       startPlayer({ id, name: title, url: url ?? "", at: resumeAt(id), artwork: current.meta, source: "direct",
+        durationHint: runtimeSeconds(current.meta.type === "series" ? shown?.runtime : current.meta.runtime), // Core: the next episode's own length
         subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...(next?.subtitles ?? subtitles)], youtube: url ? undefined : stream.ytId },
         next?.back ?? (route === "sources" ? "sources" : "detail"));
     } else if (external && !next) void api.openUrl(external);
@@ -1219,7 +1221,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     transient.current = task;
     const pending = { title: data.title, artwork: item.meta, source: stream };
     const preferConversion = /\b(?:[hx][ .-]?265|hevc)\b/i.test([stream.name, stream.title, stream.description].join(" "));
-    const runtime = item.meta.type === "movie" ? Number(item.meta.runtime?.match(/^\s*(\d+)\s*min\b/i)?.[1]) : NaN;
+    const durationHint = runtimeSeconds(item.meta.type === "series" ? (next?.video ?? episode)?.runtime : item.meta.runtime);
     setTorrentLoading(pending);
     const fail = (reason: "timeout" | "transfer" | "unavailable") => {
       if (task.cancelled) return;
@@ -1239,7 +1241,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
         const at = viewing.find((entry) => cinemaId(entry) === cinemaId(item) && entry.videoId === data.videoId)?.position ?? resumeTime(data.videoId);
         setTorrentLoading(null);
         startPlayer({ id: data.videoId, name: data.title, url, at, artwork: item.meta, source: "torrent", torrentJobId: job.id, openingSample: job,
-          preferConversion, durationHint: runtime > 0 ? runtime * 60 : undefined,
+          preferConversion, durationHint,
           subtitles: [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...(next?.subtitles ?? subtitles)] }, back, stream);
         return;
       }
@@ -2043,8 +2045,12 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     if (isSeries) { if (episode) selectEpisode(episode, true); return; }
     const stream = ways.best >= 0 ? visibleStreams[ways.best] : undefined;
     if (stream && isPlayable(stream)) return pickStream(stream);
+    // Core 3.3.0 (V2): ways but no Best match: the first in Ways to watch's order plays, with the usual 20 s hand-over.
+    const first = ways.order.find((index) => isPlayable(visibleStreams[index]));
+    if (first !== undefined) { api.log("info", `[core:streams] play: movie, ${visibleStreams.length} ways, best none, playing the first in order`); return playWay(first); }
     if (sourcesLoading && sourceId) { setAutoArm(sourceId); setArmAsk((n) => n + 1); } // Core 2.2.0: plays by itself once a way turns up
-    toast(t(sourcesLoading ? "Still finding a way to watch it." : "No way to watch this one yet."), "info", "stremio");
+    api.log("info", `[core:streams] play: movie, 0 ways${sourcesLoading ? ", still asking" : matchingSources?.error ? " (the add-ons didn't answer)" : " (none came back)"}`);
+    toast(noWayWords(sourcesLoading, !!matchingSources?.error), "info", "stremio");
   };
   // Core 2.4.0: X's Options on a whole show or film (streams/TitleSheet.tsx). Playing from a tile opens the title's page
   // first and plays once it has its episodes; "from the start" forgets where he stopped.
@@ -2122,7 +2128,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       loading={sourcesLoading && !streams.length} active={active && !modal} ringWhileWaiting={route === "sources"}
       picture={(pixels) => [route === "sources" && selectedEpisode ? safeMediaUrl(selectedEpisode.thumbnail) : undefined, stremioArtwork(current.meta.background, "background", pixels)]}
       ways={ways.order.map((index) => ({ index, focusId: "stream:" + (sourceId ?? "") + ":" + activeProvider + ":" + index + ":watch", info: ways.infos[index],
-        playable: isPlayable(visibleStreams[index]), play: () => playWay(index) }))} />}
+        playable: isPlayable(visibleStreams[index]), play: () => playWay(index), failed: ways.failed[index] }))} />}
     {streams.length > 0 && !core && <div className="cinema-tools core-way-filters">
       {QUALITY_FILTERS.map(({ id, label }) => button(`quality:${id}`, t(label), () => ways.setQuality(id), ways.quality === id))}
       {sourceNames.length > 1 && <span className="core-way-gap" aria-hidden="true" />}
@@ -2183,7 +2189,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
           closePlayer();
           if (stream) playTorrent(stream);
         } : undefined}
-        onProgress={(position, duration) => record(playing, position, duration)}
+        onProgress={(position, duration) => { if (!nextUp.progress(playing.url, position, duration)) record(playing, position, duration); }}
         onStarted={() => nextUp.started(playing.url)} onFailed={() => nextUp.failed(playing.url)} upNext={nextUp.upNext}
         nextEpisode={nextUp.canPlayNext ? () => nextUp.playNext() : current && nextEpisode ? () => {
           const progress = lastProgress.current;

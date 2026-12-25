@@ -7,7 +7,7 @@ export function uninstallStepLine(step: string, _name: string): StepLine | null 
   switch (step) {
     case "asked": return null; // the page already shows "Uninstalling…"
     case "slow": return { text: "Steam is taking its time with {name}. Core keeps watching.", tone: "info" };
-    case "steam-dialog": return { text: "Steam wants to ask about {name} itself this time. The controller works on its window.", tone: "info" };
+    case "steam-dialog": return null; // 3.3.0: the page asks first (uninstallAsk.tsx), before Steam's window comes up
     case "failed": return { text: "{name} is still installed. Steam didn't remove it.", tone: "warn" };
     default: return null;
   }

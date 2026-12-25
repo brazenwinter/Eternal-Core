@@ -254,3 +254,35 @@ export const KEY_STEP = {
   found: "Found on your clipboard after the shop closed. Core keeps no copy.",
   go: "Activate on Steam",
 } as const;
+
+/** Core 3.3.0 (3.2.0 tour T1): shelves Core already has, filling Featured when fewer than four of Steam's own came. Each
+ *  fill shelf leaves out games already shown above it and needs at least four left to be worth a row. */
+export function fillShelves<G extends { id: string }>(steamShelves: number, shown: readonly string[], candidates: readonly { id: string; title: string; games: readonly G[] }[]):
+  { id: string; title: string; games: G[] }[] {
+  const out: { id: string; title: string; games: G[] }[] = [];
+  const seen = new Set(shown);
+  for (const candidate of candidates) {
+    if (steamShelves + out.length >= 4) break;
+    const games = candidate.games.filter((game) => !seen.has(game.id));
+    if (games.length < 4) continue;
+    for (const game of games) seen.add(game.id);
+    out.push({ id: candidate.id, title: candidate.title, games });
+  }
+  return out;
+}
+
+export type ShelfSeen = { id: string; top: number; height: number; opacity: number; images: number; loaded: number };
+
+/** Core 3.3.0 (3.2.0 tour T1): the probe's words, "body 540px (scroll 0 of 900), Steam shelves top 12, new 12; shelves:
+ *  wish-deals at 260 h 150 o1 img 6/6, top at 420 h 150 o1 img 0/6 (cut at the foot); whole 1 of 2". Sizes in CSS px. */
+export function shelfProbe(seen: { bodyHeight: number; scrollTop: number; scrollHeight: number; steamShelves: string[] | null; shelves: readonly ShelfSeen[] }): string {
+  const px = (value: number) => Math.round(value);
+  const whole = seen.shelves.filter((shelf) => shelf.height > 0 && shelf.opacity > 0 && shelf.top + shelf.height <= seen.bodyHeight).length;
+  const list = seen.shelves.map((shelf) => {
+    const where = shelf.height <= 0 ? " (no height)" : shelf.opacity <= 0 ? " (see-through)" : shelf.top >= seen.bodyHeight ? " (below the foot)"
+      : shelf.top + shelf.height > seen.bodyHeight ? " (cut at the foot)" : "";
+    return `${shelf.id} at ${px(shelf.top)} h ${px(shelf.height)} o${Math.round(shelf.opacity * 100) / 100} img ${shelf.loaded}/${shelf.images}${where}`;
+  }).join(", ");
+  const steam = seen.steamShelves == null ? "Steam's front page not read" : seen.steamShelves.length ? `Steam shelves ${seen.steamShelves.join(", ")}` : "Steam shelves none";
+  return `body ${px(seen.bodyHeight)}px (scroll ${px(seen.scrollTop)} of ${px(seen.scrollHeight)}), ${steam}; shelves: ${list || "none"}; whole ${whole} of ${seen.shelves.length}`;
+}

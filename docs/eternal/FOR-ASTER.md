@@ -505,3 +505,66 @@ How to keep this list:
 - **Fix:** leave out Steam apps whose appinfo type is a tool or application (Core reads Steam's `appcache\appinfo.vdf`,
   eternal/steam_types.rs `running_is_tool`), or don't track tools as sessions at all.
 - **Where:** src-tauri/src/pad_battery.rs.
+
+## 48. A Steam game is refused while Steam is still starting (Aster 1.2, Core 3.3.0)
+- **What:** `launch_game` (lib.rs) stops at `steam_access::verify` with "Steam requires your confirmation" while Steam runs
+  with nobody signed in yet (`ActiveUser` 0), in the seconds after it opened. `steam_play.rs` lets exactly that case through
+  on purpose, but the launch never gets that far.
+- **Reproduce:** start Steam, press Play on a Steam game in Aster within a few seconds.
+- **Fix:** `NOT_SIGNED_IN` goes on with a log line; every other answer still stops the launch.
+- **Where:** src-tauri/src/lib.rs `launch_game`.
+
+## 49. A mouse button can stay down while a call's notice is up (Aster 1.1, Core 3.3.0)
+- **What:** the controller loop leaves early while a Discord or Steam call rings (`call_target`), without resetting the
+  `AppController`. A held A (the left button) in an app or in mouse mode stays pressed until the notice goes.
+- **Fix:** `app_controller.reset()` before that `continue`.
+- **Where:** src-tauri/src/guide.rs.
+
+## 50. Friends' names reach aster.log through Steam's chat windows (Aster 1.2, Core 3.3.0)
+- **What:** `window_log.rs` writes every title of steam.exe and steamwebhelper.exe; a chat's window is titled with the
+  friend's name, and the log is sent with reports.
+- **Fix:** only a short list of Steam's own titles is written, else "title not recorded".
+- **Where:** src-tauri/src/window_log.rs `shown_title`.
+
+## 51. Export diagnostics can say where the player lives (Aster 1.2, Core 3.3.0)
+- **What:** `changed_settings` shows short texts and every number as they are: the weather's city and its place's latitude
+  and longitude. The names of JSON values never pass the scrubber, and an IP address is hidden only with its port.
+- **Fix:** city, place, address and name count as private, the weather place's numbers read "«set»", names are scrubbed too
+  and bare addresses are hidden (versions stay); the city goes on the list of personal words.
+- **Where:** src-tauri/src/diagnostics.rs, src-tauri/src/diagnostics/stream.rs.
+
+## 52. An HDR switch goes back after 10 seconds unless the caller confirms it (Core 3.3.0)
+- **What:** `set_display_hdr` starts the 10 s preview of a display change. A caller that never calls `finish_display_mode` loses
+  the change, with nothing in the function's name or comment to say so; Core's own HDR switches ran into it after the merge.
+- **Fix:** a word in its doc comment (Core calls `finish_display_mode` after its own switches).
+- **Where:** src-tauri/src/display_modes.rs.
+
+## 53. A Steam install without the Steam window that stops midway (Aster 1.2, Core 3.3.0)
+- **What:** (a) `aurelia_steam.rs` `download` asks for the game's whole size again on a second try, and holds that whole size
+  while its files fill the folder, so a half-done 100 GB game needs 100 GB more, and other installs see that room as taken.
+  (b) Any `restore_session` failure, a PC without network included, counts as "using Steam instead". (c) `aurelia_library.rs`
+  `uninstall` removes the record's `installdir` without looking whether another `appmanifest` in that library names the same
+  folder (Half-Life and its add-ons do).
+- **Fix (Core 3.3.0):** the room asked for is the size less what the folder holds, and the reservation gets that folder
+  (`Reservation::within`); no answer from Steam is tried again and never handed over; a shared folder is left to Steam.
+- **Where:** src-tauri/src/aurelia_steam.rs, store_disk_space.rs, aurelia_library.rs, eternal/direct_rules.rs `after_trouble`.
+
+## 54. Steam started in the middle of a move (Aster 1.2, Core 3.3.0)
+- **What:** a game launch waits for `aurelia_library.rs`'s gate, but `steam_update_client.rs` `owner_or_start` doesn't: with
+  Steam closed for a move, an update or the install sheet's drive list starts it over the files being moved.
+- **Fix (Core 3.3.0):** `start_permit`: every other start of Steam waits a moment for an update going in and is refused in a move.
+- **Where:** src-tauri/src/aurelia_library.rs, src-tauri/src/steam_update_client.rs.
+
+## 55. Control Center bounce over games (Aster 1.2, Core 3.3.0)
+- **What:** guide.rs `present_detached` takes the Waiting presentation (`take_waiting`) before its focus calls and stores the
+  Visible one after, so the controller loop sees no panel for a tick: input in that tick goes to the game (his input log:
+  "closed after 337 ms", then "opened" again).
+- **Fix (Core 3.3.0):** read a copy, keep Waiting in place, replace it under one lock only if the same request still waits
+  (`peek_detached_waiting`, `commit_detached_visible`). The hosted path already did this.
+- **Where:** src-tauri/src/guide.rs.
+
+## 56. A store switched off while a scan runs keeps its games (Aster 1.2, Core 3.3.0)
+- **What:** Settings › Library's store switches save and then call `rescan(true)`, which returns at once while a scan is running (the
+  one at start, say). That scan began with the old setting, so the games stay, or a store turned on stays empty, until the next one.
+- **Fix (Core 3.3.0, its own two switches only):** `rescanFresh()`, which waits for the running scan, then scans again.
+- **Where:** src/views/Settings.tsx (the `src-` rows), src/store.ts `rescan`.

@@ -17,7 +17,7 @@ type MixerRow = { name: string; core: boolean; path?: string | null };
 /** Emulators by program name: their sound is the running emulated game's. */
 const EMULATORS = new Set(["retroarch", "dolphin", "cemu", "ryujinx", "yuzu", "suyu", "eden", "citron", "sudachi", "pcsx2-qt", "pcsx2", "rpcs3",
   "ppsspp", "ppssppwindows64", "duckstation-qt", "duckstation", "xenia", "xenia_canary", "shadps4", "vita3k", "citra", "citra-qt", "lime3ds",
-  "azahar", "melonds", "mgba", "flycast", "redream", "xemu", "mame", "bsnes", "snes9x", "mesen", "simple64-gui", "rmg", "project64"]);
+  "azahar", "melonds", "mgba", "flycast", "redream", "xemu", "xbased", "mame", "bsnes", "snes9x", "mesen", "simple64-gui", "rmg", "project64"]);
 
 const folder = (path: string) => path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 

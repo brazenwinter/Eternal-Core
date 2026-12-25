@@ -15,11 +15,13 @@ import { ActionConfirmation } from "./ActionConfirmation";
 import { AsterIcon } from "./AsterIcon";
 import { AsterProgress } from "./AsterProgress";
 import { CoverPlaceholder } from "./Cover";
+import { EmulatorMark } from "./EmulatorMark";
 import { Glyph, SourceIcon } from "./Glyph";
 import { useHints, type Hint } from "./Hints";
 import { Img } from "./Img";
 import { SettingsShortcutIcon } from "./SettingsShortcutIcon";
 import { SetupScroll } from "./SetupScroll";
+import { useSteamInstallCancel } from "./SteamInstallCancel";
 import "./activities.css";
 
 // Core: ActivityArt, ActivityTitle, LAUNCHER_HINT, Flight and FlyingActivity are exported for Core's Activities
@@ -41,7 +43,10 @@ type PanelEntry = PanelControl | { kind: "heading"; id: string; title: string };
 export const ActivityArt = memo(function ActivityArt({ item }: { item: ActivityRow }) {
   const game = useStore((state) => item.gameId ? state.games.find(game => game.id === item.gameId) : undefined);
   const images = game ? [...(game.art.squareCover ?? []), ...game.art.cover] : item.image ? [item.image] : [];
-  const fallback = game ? <CoverPlaceholder game={game} /> : <SettingsShortcutIcon id={item.icon ?? "download"} fallback={<AsterIcon name="download" />} />;
+  const fallback = game ? <CoverPlaceholder game={game} />
+    // An emulator being installed or updated shows its own logo, the one Settings lists it with.
+    : item.emulator ? <EmulatorMark preset={item.emulator} />
+    : <SettingsShortcutIcon id={item.icon ?? "download"} fallback={<AsterIcon name="download" />} />;
   return <span className="activity-art" aria-hidden="true">
     {images.length ? <Img className="activity-art-image" srcs={images} fallback={fallback} edge={160} cacheLocalCover decodeBeforeReveal /> : fallback}
   </span>;
@@ -107,10 +112,10 @@ export type Flight = { key: number; item: ActivityRow; from: ActivityOrigin; to:
 
 /** Where to update a game Aster can only report: its store's own program. */
 export const LAUNCHER_HINT: Partial<Record<StoreUpdate["source"], string>> = {
-  steam: "Update it in Steam",
   battlenet: "Update it in Battle.net",
   gog: "Update it in GOG Galaxy",
   epic: "Update it in the Epic Games Launcher",
+  ea: "Update it in the EA app",
 };
 
 function ActivityRowContents({ entry }: { entry: PanelControl }) {
@@ -147,7 +152,7 @@ function ActivityRowContents({ entry }: { entry: PanelControl }) {
         <ActivityTitle title={row.download.title} />
         {!!row.download.speed && <span className="activity-speed">{speedText(row.download.speed)}</span>}
       </span> : <span className="activity-row-detail">{row.secondary ?? t(stateLabels[row.state])}</span>}
-      {row.state === "queued" && !row.progress
+      {(row.state === "queued" || row.state === "paused" || row.idle) && !row.progress
         ? <span className="activity-no-progress" aria-hidden="true" />
         : <AsterProgress label={row.title} value={row.progress?.done} total={row.progress?.total} />}
     </span>
@@ -273,6 +278,9 @@ export function Activities({ active }: { active: boolean }) {
   const selectedIndex = currentIndex < 0 ? Math.min(previousIndex.current, controls.length - 1) : currentIndex;
   const selected = controls[selectedIndex];
   const selectedActivity = selected?.kind === "activity" ? selected.row : undefined;
+  const steamId = opened && active && selectedActivity?.kind === "install" ? selectedActivity.gameId : undefined;
+  const steamCancel = useSteamInstallCancel(steamId ? gameById(steamId) : undefined, steamId ? installs[steamId] : undefined);
+  const confirming = !!confirmation || !!steamCancel.dialog;
   const startingUpdate = (entry: PanelControl) => entry.kind === "activity"
     && entry.id.startsWith("update:game:") && entry.row.state === "queued";
   const pending = rows.find(row => row.id === confirmation);
@@ -374,7 +382,7 @@ export function Activities({ active }: { active: boolean }) {
   }, [confirmation, pending]);
 
   useEffect(() => {
-    if (!active || !opened || confirmation) return;
+    if (!active || !opened || confirming) return;
     const dismiss = (event: MouseEvent) => {
       if (!event.detail || !(event.target instanceof Node)) return;
       if (panel.current?.contains(event.target) || pressable.current?.contains(event.target)) return;
@@ -387,13 +395,13 @@ export function Activities({ active }: { active: boolean }) {
     };
     document.addEventListener("click", dismiss, true);
     return () => document.removeEventListener("click", dismiss, true);
-  }, [active, confirmation, opened]);
+  }, [active, confirming, opened]);
 
   useLayoutEffect(() => {
-    if (!opened || !selected || confirmation) return;
+    if (!opened || !selected || confirming) return;
     previousIndex.current = selectedIndex;
     panel.current?.querySelector<HTMLButtonElement>(`.activity-row[data-id="${CSS.escape(selected.id)}"]`)?.focus({ preventScroll: true });
-  }, [opened, selected?.id, selectedIndex, confirmation]);
+  }, [opened, selected?.id, selectedIndex, confirming]);
   useScrollFocus(list, selected?.id, { enabled: opened });
 
   const run = (action: NonNullable<ActivityRow["action"]>["run"]) => {
@@ -407,7 +415,7 @@ export function Activities({ active }: { active: boolean }) {
       return "silent" as const;
     }
     if (entry.kind === "update") {
-      startStoreUpdate(entry.game);
+      if (entry.game.actionable) startStoreUpdate(entry.game);
       return "silent" as const;
     }
     if (entry.row.resume) {
@@ -425,7 +433,7 @@ export function Activities({ active }: { active: boolean }) {
     return "silent";
   }, installingEmulator ? Layer.modal - .25 : Layer.overlay - 1, canOpen && !opened, undefined, undefined, true);
   useInput((action, repeat) => {
-    if (confirmation) return false;
+    if (confirming) return false;
     if (!repeat && (action === "r3" || action === "b" || action === "view")) { toggle(); return "silent"; }
     if (action === "up" || action === "down") {
       const next = controls[selectedIndex + (action === "up" ? -1 : 1)];
@@ -434,16 +442,23 @@ export function Activities({ active }: { active: boolean }) {
       return;
     }
     if (action === "a" && !repeat && selected) return activate(selected);
+    if (action === "x" && !repeat && selectedActivity?.action?.kind === "pause") {
+      run(selectedActivity.action.run);
+      return;
+    }
     if (action === "x" && !repeat && canCancel) { setConfirmation(selectedActivity.id); return; }
+    if (action === "y" && !repeat && steamCancel.ask) { steamCancel.ask(); return; }
     return "silent";
   }, inputPriority, opened && active);
   const hints: Hint[] = [["b", "Back"], ["r3", "Close"]];
+  if (steamCancel.ask) hints.unshift(["y", "Cancel download"]);
   if (canCancel) hints.unshift(["x", "Cancel activity"]);
+  else if (selectedActivity?.action?.kind === "pause") hints.unshift(["x", "Pause"]);
   if (selectedActivity?.resume) hints.unshift(["a", "Resume"]);
   else if (selectedActivity && !startingUpdate(selected!)) hints.unshift(["a", "Open"]);
   else if (selected?.kind === "update" && selected.game.actionable) hints.unshift(["a", "Update"]);
   else if (selected?.kind === "update-all") hints.unshift(["a", "Update all"]);
-  useHints(hints, inputPriority, opened && active && !confirmation);
+  useHints(hints, inputPriority, opened && active && !confirming);
 
   const host = document.querySelector(".app");
   return <>
@@ -504,6 +519,7 @@ export function Activities({ active }: { active: boolean }) {
       </motion.section>}</AnimatePresence>
     </motion.div>}</AnimatePresence>
     {host && flights.length > 0 && createPortal(flights.map(flight => <FlyingActivity key={flight.key} flight={flight} onLand={() => finishFlight(flight)} />), host)}
+    <AnimatePresence>{steamCancel.dialog}</AnimatePresence>
     <AnimatePresence>{opened && pending?.action?.kind === "cancel" && <ActionConfirmation key={pending.id} showCancel cancelLabel={t("No")}
       title={pending.action.confirmation?.title ?? t("Cancel this activity?")}
       description={pending.action.confirmation?.description ?? pending.title} confirmLabel={t("Yes")} priority={Layer.modal + 1}

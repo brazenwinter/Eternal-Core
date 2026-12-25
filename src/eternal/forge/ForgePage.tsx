@@ -17,8 +17,11 @@
 // chips on L2/R2; a game with no mods opens on Browse; From your phone is Browse's last tile (and stays in X and Start);
 // the Nexus Mods key card shows only on Nexus Mods while there's no key; what has focus is marked for picture in picture
 // to keep clear of (data-core-pip-avoid, media/pipPlayer.ts).
+// Core 3.3.0 (board T25Cheats): a ROM's Installed tab lists its emulator's cheats, patches and Cemu graphics packs, each with
+// its switch (cheatRules.ts); they're read when he opens the tab, never before. Hardcore achievements and cheats exclude each
+// other: asked once for each game, said on the side card, with one button that turns every cheat off.
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { EmulationEnhancements } from "../../components/EmulationEnhancements";
 import { useHints, type Hint } from "../../components/Hints";
@@ -50,8 +53,13 @@ import { thumbSrc } from "../../artLoader";
 import { useCoreTabBar } from "../shell/libraryBar";
 import { useCoreMarks } from "../shell/marks";
 import { clashPair, sortClashes } from "./clashRules";
-import { enhancementsLine, enhancementsState, type EnhancementsAnswer } from "./enhancementsRules";
-import { emulationTexturePack, gameImprovements, type GameImprovements, type TexturePack } from "../../emulator";
+import { enhancementsLine, enhancementsState, enhancementsWhy, offersMove, type EnhancementsAnswer } from "./enhancementsRules";
+import { moveProfileToCore, useCoreMove } from "../emulation/coreSetup"; // Core 3.3.0 (3.2.0 tour F1)
+import { emulationTexturePack, gameHasTexturePack, gameImprovements, saveGameImprovement, type GameImprovements, type TexturePack } from "../../emulator";
+import { core } from "../coreApi";
+import { eternalSettings, setEternal, useEternal } from "../settings";
+import { asksFirst, cheatGamesAfter, choiceName, countOn, forbidsHardcore, patchLine, pinnedCheats, shownCheats, split, toTurnOff,
+  type Improvement, type PackChoice } from "./cheatRules";
 import "./forge.css";
 import { SEC, useTabDirection } from "../look/motion";
 
@@ -98,7 +106,7 @@ export function ForgeLayer({ active }: { active: boolean }) {
 }
 
 type Popup = null | "profiles" | "options" | "remove" | "phone" | "key" | "legacy" | "requirements" | "emulator" | "restore"
-  | { prompt: "add" | "copy" | "rename" | "search" } | { fomod: Job };
+  | { prompt: "add" | "copy" | "rename" | "search" | "cheats" } | { fomod: Job } | { cheat: Improvement } | { choice: PackChoice };
 
 function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const wantedTab = useForgePage((state) => state.tab);
@@ -122,6 +130,12 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const [requirements, setRequirements] = useState<{ listing: Listing; needs: [number, string][] } | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"item" | "page" | null>(null);
+  // 3.3.0: "All 31 cheats" opened, the words he looks for in it, the few shown first, and Cemu's pack choices.
+  const [allCheats, setAllCheats] = useState(false);
+  const [cheatQuery, setCheatQuery] = useState("");
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [choices, setChoices] = useState<PackChoice[]>([]);
+  const savingCheat = useRef(false);
   const allJobs = useForgeJobs((state) => state.jobs);
   const jobs = useMemo(() => allJobs.filter((job) => job.gameId === game.id && !["done", "error", "canceled"].includes(job.state)), [allJobs, game.id]);
   const rom = view?.kind === "rom";
@@ -157,14 +171,15 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   useEffect(() => {
     if (!view || opened.current) return;
     opened.current = true;
-    const first = openingTab(asked, view.mods.length + jobs.length, "browse");
+    // 3.3.0: a ROM opens on Installed, where its cheats and patches are.
+    const first = openingTab(asked ?? (view.kind === "rom" ? "installed" : null), view.mods.length + jobs.length, "browse");
     if (first && first !== wantedTab) useForgePage.setState({ tab: first });
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tabs: ForgeTab[] = rom ? ["installed", "browse", "saves"] : view?.mods.length || view?.bethesda ? ["installed", "browse", "order", "updates", "saves"] : ["installed", "browse", "updates", "saves"];
   // The tab is kept between games: a ROM opened after a PC game's Load order shows Installed, not an empty Load order.
   const tab = view ? shownTab(wantedTab, tabs, "installed") : wantedTab;
-  const setTab = (next: ForgeTab) => { useForgePage.setState({ tab: next }); setFocus(0); setSide(null); setPicked(null); setOrder(null); setPlugins(null); };
+  const setTab = (next: ForgeTab) => { useForgePage.setState({ tab: next }); setFocus(0); setSide(null); setPicked(null); setOrder(null); setPlugins(null); setAllCheats(false); setCheatQuery(""); };
   const close = () => useForgePage.setState({ game: null });
   const act = async (work: Promise<string[]>, done?: string) => {
     try { const notes = await work; say(notes); if (done && !notes.includes("waiting")) toast(done, "good"); }
@@ -224,8 +239,11 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   // 3.1.0 (R2): for a ROM, ask once what the emulator row would hold; it opens only when there is something, and says why
   // in one line when there isn't. Logged ([core:forge]) so his log says why a game shows nothing.
   const [emuAnswer, setEmuAnswer] = useState<{ id: string; answer: EnhancementsAnswer & { improvements?: GameImprovements | null; texture?: TexturePack | null } }>();
+  const [emuAsk, setEmuAsk] = useState(0); // 3.3.0: asked again once its emulator has moved to Core's copy
+  // Only once its Installed tab is open (3.3.0): Aster's lists come from the web, so nothing is asked before he looks.
   useEffect(() => {
-    if (!rom) return;
+    if (!rom || tab !== "installed") return;
+    if (emuAnswer?.id === game.id && !emuAnswer.answer.error) return;
     let live = true;
     const id = game.id;
     void Promise.allSettled([gameImprovements(id), emulationTexturePack(id)]).then(([improvements, texture]) => {
@@ -237,27 +255,107 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       };
       setEmuAnswer({ id, answer });
       api.log("info", `[core:forge] ${enhancementsLine(game.name, answer)}`);
+      if (answer.improvements) { setPinned(pinnedCheats(split(answer.improvements).cheats)); noteCheats(answer.improvements); void readChoices(answer.improvements); }
     });
     return () => { live = false; };
-  }, [rom, game.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rom, game.id, tab, emuAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Keeps the list of games whose cheats stop hardcore (emu_launch.rs reads it at each launch). */
+  const noteCheats = (lists: GameImprovements) => {
+    const next = cheatGamesAfter(eternalSettings().cheatGames, game.id, lists);
+    if (next) void setEternal({ cheatGames: next });
+  };
+  const readChoices = async (lists: GameImprovements) => {
+    if (!split(lists).packs.length) return setChoices([]);
+    setChoices(await core<PackChoice[]>("emu_cemu_choices", { id: game.id }).catch((reason) => { quiet("forge", "Cemu's pack choices weren't read")(reason); return []; }));
+  };
+  const readCheats = async () => {
+    const id = game.id;
+    const improvements = await gameImprovements(id);
+    setEmuAnswer((current) => current?.id === id ? { id, answer: { ...current.answer, improvements } } : current);
+    noteCheats(improvements);
+    await readChoices(improvements);
+  };
+  /** Cheats, patches or packs on or off. The switch moves at once; what the emulator really has is read again after. */
+  const switchCheats = async (entries: Improvement[], on: boolean) => {
+    if (savingCheat.current || !entries.length) return;
+    savingCheat.current = true;
+    const ids = new Set(entries.map((entry) => entry.id));
+    const flip = <E extends { id: string; enabled: boolean }>(entry: E): E => ids.has(entry.id) ? { ...entry, enabled: on } : entry;
+    setEmuAnswer((current) => current?.id === game.id && current.answer.improvements ? { id: game.id, answer: { ...current.answer,
+      improvements: { ...current.answer.improvements, gecko: current.answer.improvements.gecko.map(flip), patches: current.answer.improvements.patches.map(flip) } } } : current);
+    try {
+      // Hardcore goes off for the game before the cheat goes on, so no launch in between ever has both.
+      const kept = eternalSettings();
+      if (on && entries.some(forbidsHardcore)) {
+        await setEternal({ cheatGames: kept.cheatGames.includes(game.id) ? kept.cheatGames : [...kept.cheatGames, game.id],
+          cheatsAsked: kept.cheatsAsked.includes(game.id) ? kept.cheatsAsked : [...kept.cheatsAsked, game.id] });
+      }
+      for (const entry of entries) await saveGameImprovement(game.id, entry.id, on);
+      api.log("info", `[core:forge] ${game.name}: ${entries.length} cheats or patches ${on ? "on" : "off"}`);
+    } catch (reason) { fail(reason); }
+    finally {
+      await readCheats().catch(quiet("forge", "the cheats weren't read again"));
+      savingCheat.current = false;
+    }
+  };
+  const pressCheat = (entry: Improvement) => {
+    if (asksFirst(entry, !entry.enabled, game.id, eternalSettings().cheatsAsked)) return setPopup({ cheat: entry });
+    void switchCheats([entry], !entry.enabled);
+  };
+  const chooseInPack = (choice: PackChoice, value: string) => void core<void>("emu_cemu_choose", { id: game.id, key: choice.key, category: choice.category, value })
+    .then(() => toast(t("{name}: {value}, from the next start", { name: choiceName(choice), value }), "good"), fail).then(readCheats).catch(quiet("forge", "the pack's choice wasn't read again"));
   const emuKnown = emuAnswer?.id === game.id ? emuAnswer.answer : undefined;
   const emuState = enhancementsState(emuKnown);
   const emuOpens = emuState === "some";
-  const emuLine = emuState === "checking" ? t("Checking what this game's emulator offers…")
-    : emuState === "unsupported" ? t("None here: this game's emulator isn't one set up from Core, so its codes and texture packs can't be changed from here.")
+  // 3.3.0 (3.2.0 tour F1, F2): the real reason in plain words, or the counts; A moves a game that still plays from an old
+  // copy to Core's own (his press, the same move as Settings › Emulation's "Move from EmuDeck").
+  const emuProfile = emuKnown?.texture?.profile;
+  const emuStep = useCoreMove((state) => emuProfile ? state.steps[emuProfile]?.state : undefined);
+  const emuMoving = emuStep === "waiting" || emuStep === "running";
+  const emuMoves = offersMove(emuKnown) && !emuMoving;
+  // The move takes a while: the row says so meanwhile, and asks again only once the game really plays from Core's copy.
+  const wasMoving = useRef(false);
+  useEffect(() => {
+    if (emuMoving) { wasMoving.current = true; return; }
+    if (!wasMoving.current) return;
+    wasMoving.current = false;
+    if (emuStep === "done") { setEmuAnswer(undefined); setEmuAsk((n) => n + 1); }
+  }, [emuMoving, emuStep]);
+  const emuLine = emuMoving ? t("Moving it to Core's copy. Activities shows how it's going.") : emuState === "checking" ? t("Checking what this game's emulator offers…")
     : emuState === "error" ? t("Couldn't check: {why}", { why: emuKnown?.error ?? "" })
-    : emuState === "none" ? t("None found for this game.")
-    : t("The emulator's own: texture packs, Gecko and pnach codes, widescreen patches");
+    : emuKnown ? t(enhancementsWhy(emuKnown)) : "";
+  const moveEmulator = () => {
+    if (!emuProfile) return;
+    void moveProfileToCore(emuProfile).then((why) => toast(why ?? t("Moving it to Core's copy. Activities shows how it's going."), why ? "warn" : "info"));
+  };
 
   // ——— Lists per tab ———
   const mods = view?.mods ?? [];
   const missingFrameworks = (view?.frameworks ?? []).filter((fw) => !fw.installed);
-  const installedRows: ({ kind: "job"; job: Job } | { kind: "framework"; id: string; name: string; from: string } | { kind: "mod"; mod: ModView } | { kind: "emulator" })[] = [
+  // 3.3.0 (board T25Cheats): the emulator's own lists, told apart; the last row stays for texture packs and his own codes.
+  const lists = rom ? emuKnown?.improvements : null;
+  const { cheats, patches, packs } = split(lists);
+  const fewCheats = shownCheats(cheats, false, "", pinned);
+  const turnOff = toTurnOff(lists);
+  const listed = cheats.length + patches.length + packs.length > 0;
+  const moreToAdd = !listed || !!lists?.addGecko || gameHasTexturePack(emuKnown?.texture ?? undefined);
+  type CheatRow = { kind: "cheat"; entry: Improvement } | { kind: "patch"; entry: Improvement } | { kind: "pack"; entry: Improvement } | { kind: "all" } | { kind: "choice"; choice: PackChoice };
+  const cheatRows: CheatRow[] = [
+    ...fewCheats.map((entry) => ({ kind: "cheat" as const, entry })),
+    ...(cheats.length > fewCheats.length ? [{ kind: "all" as const }] : []),
+    ...patches.map((entry) => ({ kind: "patch" as const, entry })),
+    ...packs.flatMap((entry): CheatRow[] => [{ kind: "pack", entry }, ...choices.filter((choice) => choice.key === entry.id && entry.enabled).map((choice) => ({ kind: "choice" as const, choice }))]),
+  ];
+  const installedRows: ({ kind: "job"; job: Job } | { kind: "framework"; id: string; name: string; from: string } | { kind: "mod"; mod: ModView } | { kind: "emulator" } | CheatRow)[] = allCheats && listed
+    ? shownCheats(cheats, true, cheatQuery, pinned).map((entry) => ({ kind: "cheat" as const, entry })) : [
     ...jobs.map((job) => ({ kind: "job" as const, job })),
     ...(!rom ? missingFrameworks.map((fw) => ({ kind: "framework" as const, ...fw })) : []),
     ...mods.map((entry) => ({ kind: "mod" as const, mod: entry })),
-    ...(rom ? [{ kind: "emulator" as const }] : []),
+    ...cheatRows,
+    ...(rom && moreToAdd ? [{ kind: "emulator" as const }] : []),
   ];
+  const leaveAllCheats = () => { setAllCheats(false); setCheatQuery(""); setSide(null); setFocus(jobs.length + mods.length + fewCheats.length); };
+  const emuTitle = !listed ? "Texture pack, codes and patches" : lists?.addGecko ? "Texture pack and codes of your own" : "Texture pack";
   const updatable = mods.filter((entry) => entry.update);
   const orderList = view?.bethesda ? (plugins ?? view.plugins).map((plugin) => plugin.name) : (order ?? mods.map((entry) => entry.id));
   const listings = browse?.items ?? [];
@@ -269,6 +367,11 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const at = Math.max(0, Math.min(focus, count - 1));
   const focusedRow = tab === "installed" ? installedRows[at] : undefined;
   const focusedMod = focusedRow?.kind === "mod" ? focusedRow.mod : undefined;
+  const focusedCheat = focusedRow && (focusedRow.kind === "cheat" || focusedRow.kind === "patch" || focusedRow.kind === "pack") ? focusedRow.entry : undefined;
+  const onCheats = !!focusedCheat || focusedRow?.kind === "all" || focusedRow?.kind === "choice" || (allCheats && listed);
+  // The side card's button: there only while a cheat is on.
+  const canTurnOff = tab === "installed" && onCheats && turnOff.length > 0;
+  useEffect(() => { if (side !== null && !focusedMod && !canTurnOff) setSide(null); }, [side, !!focusedMod, canTurnOff]);
   const clashesOf = (entry?: ModView) => entry ? (view?.clashes ?? []).filter((clash) => clash.mods.includes(entry.id)) : [];
   const modClashes = sortClashes(clashesOf(focusedMod), focusedMod?.id ?? ""); // 2.4.0: grouped by the other mod
   const nameOf = (id: string) => mods.find((entry) => entry.id === id)?.name ?? id;
@@ -350,6 +453,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const select = () => {
     // Forge couldn't open this game: A tries again.
     if (!view && error && tab !== "browse") { setError(""); void reload(); return; }
+    if (side !== null && canTurnOff) { setSide(null); void switchCheats(turnOff, false); return; }
     if (side !== null) return swapWinner();
     if (tab === "browse") {
       if (at === slots.key) return setPopup("key");
@@ -369,7 +473,10 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         if (focusedRow.job.state === "choosing" && focusedRow.job.installer) return setPopup({ fomod: focusedRow.job });
         return "silent" as const;
       }
-      if (focusedRow?.kind === "emulator") return emuOpens ? setPopup("emulator") : "silent" as const;
+      if (focusedCheat) return pressCheat(focusedCheat);
+      if (focusedRow?.kind === "all") { setAllCheats(true); setFocus(0); return; }
+      if (focusedRow?.kind === "choice") return setPopup({ choice: focusedRow.choice });
+      if (focusedRow?.kind === "emulator") return emuOpens ? setPopup("emulator") : emuMoves ? moveEmulator() : "silent" as const;
       return "silent" as const;
     }
     if (tab === "order") {
@@ -390,6 +497,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   const back = () => {
     if (picked !== null) { setPicked(null); setOrder(null); setPlugins(null); return; }
     if (side !== null) { setSide(null); return; }
+    if (allCheats && listed) return leaveAllCheats();
     return close();
   };
 
@@ -417,7 +525,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
       const next = listMove(at, count, action);
       return next === "edge" ? "edge" : setFocus(next);
     }
-    if (tab === "installed" && action === "right" && focusedMod && modClashes.length) return setSide(0);
+    if (tab === "installed" && action === "right" && ((focusedMod && modClashes.length) || canTurnOff)) return setSide(0);
     return false;
   }, PRIORITY, inputOn);
   useMeanings("screen", {
@@ -437,18 +545,25 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   // Core 3.0.0 (review B3): Y is Forge's own "Search mods" on every tab, not Core's search: from another tab it goes to Browse
   // and asks for the words (controls/state.ts claimSearch; Core's Y hands it here while Forge is open).
   const searchMods = useRef<() => void>(() => {});
-  searchMods.current = () => { if (tab !== "browse") setTab("browse"); setPopup({ prompt: "search" }); };
+  const searchesCheats = tab === "installed" && cheats.length > 0; // 3.3.0: on a page with cheats, Y looks through them
+  searchMods.current = () => { if (searchesCheats) return setPopup({ prompt: "cheats" }); if (tab !== "browse") setTab("browse"); setPopup({ prompt: "search" }); };
   useEffect(() => (inputOn ? claimSearch(() => searchMods.current()) : undefined), [inputOn]);
 
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (!view && error && tab !== "browse") hints.push(["a", "Try again"], ["b", "Back"]);
   else if (tab === "installed") {
-    if (side !== null) hints.push(["a", "Swap winner"], ["x", "Options"], ["b", "Back"]);
+    if (side !== null && canTurnOff) hints.push(["a", "Turn all cheats off"], ["b", "Back"]);
+    else if (side !== null) hints.push(["a", "Swap winner"], ["x", "Options"], ["b", "Back"]);
     else {
       if (focusedRow?.kind === "mod") hints.push(["a", "On or off"]);
+      if (focusedCheat) hints.push(["a", "On or off"]);
+      if (focusedRow?.kind === "all") hints.push(["a", "Open"]);
+      if (focusedRow?.kind === "choice") hints.push(["a", "Choose"]);
+      if (canTurnOff) hints.push(["dpadx", "Turn all off"]);
       if (focusedRow?.kind === "framework") hints.push(["a", "Install"]);
       if (focusedRow?.kind === "job" && focusedRow.job.state === "nexus-page") hints.push(["a", "Open Nexus page"]);
       if (focusedRow?.kind === "emulator" && emuOpens) hints.push(["a", "Open"]);
+      if (focusedRow?.kind === "emulator" && !emuOpens && emuMoves) hints.push(["a", "Move to Core's copy"]);
       if (focusedMod && modClashes.length) hints.push(["dpadx", "Clashes"]);
       hints.push(["x", "Options"], ["b", "Back"]);
     }
@@ -457,7 +572,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     ["x", "Options"], ["b", picked === null ? "Back" : "Put back"]);
   else if (tab === "updates") hints.push(...(updatable.length ? [["a", "Update"]] as Hint[] : []), ["x", "Options"], ["b", "Back"]);
   else hints.push(...(view?.saves.length ? [["a", "Restore"]] as Hint[] : []), ["x", "Options"], ["b", "Back"]);
-  if (tab !== "browse" && (view || tab === "installed")) hints.splice(hints.length - 1, 0, ["y", "Search mods"]); // B3: Y searches from every tab
+  if (tab !== "browse" && (view || tab === "installed")) hints.splice(hints.length - 1, 0, ["y", searchesCheats ? "Search" : "Search mods"]); // B3: Y searches from every tab
   hints.push(["menu", "Forge"]);
   useHints(hints, PRIORITY, inputOn);
 
@@ -521,7 +636,16 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     }
     if (focusedRow?.kind === "framework" && ref) itemRows.push({ id: "framework", label: t("Install {name}", { name: focusedRow.name }), icon: SHEET_ICONS.download,
       run: () => void forge.installFramework(ref, focusedRow.id).then(() => { toast(t("{name} is on its way.", { name: focusedRow.name }), "info"); watchJobs(); }, fail) });
-    if (focusedRow?.kind === "emulator" && emuOpens) itemRows.push({ id: "emulator", label: t("Texture pack, codes and patches"), icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup("emulator") });
+    if (focusedCheat) itemRows.push({ id: "cheat", label: focusedCheat.enabled ? t("Turn off") : t("Turn on"), sub: t("Works from the next start"), icon: SHEET_ICONS.power,
+      value: focusedCheat.enabled ? t("On") : t("Off"), run: () => pressCheat(focusedCheat) });
+    if (focusedRow?.kind === "choice") { const { choice } = focusedRow; itemRows.push({ id: "choice", label: t(choiceName(choice)), sub: choice.pack, value: choice.value, icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup({ choice }) }); }
+    if (cheats.length) itemRows.push({ id: "find-cheat", label: t("Search cheats"), icon: SHEET_ICONS.eye, run: () => setPopup({ prompt: "cheats" }) });
+    if (cheats.length > fewCheats.length) itemRows.push(allCheats ? { id: "few", label: t("Back to the short list"), icon: SHEET_ICONS.list, run: leaveAllCheats }
+      : { id: "all-cheats", label: t("All {n} cheats", { n: cheats.length }), icon: SHEET_ICONS.list, chevron: true, run: () => { setAllCheats(true); setFocus(0); } });
+    if (turnOff.length) itemRows.push({ id: "cheats-off", label: t("Turn all cheats off"), sub: t("Hardcore can come back then"), icon: SHEET_ICONS.close, run: () => void switchCheats(turnOff, false) });
+    if (focusedRow?.kind === "emulator" && emuOpens) itemRows.push({ id: "emulator", label: t(emuTitle), icon: SHEET_ICONS.sliders, chevron: true, run: () => setPopup("emulator") });
+    if (focusedRow?.kind === "emulator" && !emuOpens && emuMoves) itemRows.push({ id: "emulator-move", label: t("Move to Core's copy"),
+      sub: t("Its saves and settings come along; the old copy stays as it was"), icon: SHEET_ICONS.play, run: moveEmulator });
     if (rom && view?.romPatched) itemRows.push({ id: "rom", label: t("When you press Play"), icon: SHEET_ICONS.play,
       value: view.romChoice === "original" ? t("Original") : t("Patched"), run: () => { flipRom(); return "stay"; } });
     if (focusedMod) itemRows.push({ id: "remove", label: t("Remove"), sub: t("Off in every profile; its files go to the Recycle Bin"), icon: SHEET_ICONS.trash, danger: true,
@@ -560,6 +684,7 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     ...(ref ? [{ id: "copy", label: t("Copy saves now"), icon: SHEET_ICONS.folder, run: copySaves }] : []),
   ];
 
+  const hardcoreOn = useEternal("hardcoreGames").includes(game.id);
   const marks = useCoreMarks();
   const barTrack = useRef<HTMLDivElement>(null);
   const bar = useCoreTabBar(barTrack, tab, marks);
@@ -597,7 +722,10 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
     <div className="core-forge-list" ref={listRef}>
       {!view && !error && <div className="core-forge-empty">{t("Opening Forge…")}</div>}
       {error && <div className="core-forge-empty">{error}{!view && <span>{t("A tries again.")}</span>}</div>}
-      {view && !installedRows.length && <div className="core-forge-empty">{t("No mods yet. Browse has some, or send one from your phone.")}<span>{t("Browse is one tab to the right.")}</span></div>}
+      {view && allCheats && listed && <div className="core-forge-sec core-forge-sec-row"><span>{cheatQuery ? t("Cheats with “{q}”", { q: cheatQuery }) : t("All {n} cheats", { n: cheats.length })}</span>
+        <span>{t("{on} of {n} on", { on: countOn(cheats), n: cheats.length })}</span></div>}
+      {view && allCheats && listed && !installedRows.length && <div className="core-forge-empty">{t("No cheat with those words.")}<span>{t("Y looks again; B goes back.")}</span></div>}
+      {view && !allCheats && !installedRows.length && <div className="core-forge-empty">{t("No mods yet. Browse has some, or send one from your phone.")}<span>{t("Browse is one tab to the right.")}</span></div>}
       {rom && installedRows.some((row) => row.kind === "mod" && row.mod.place === "rom-patch") && <div className="core-forge-sec">{t("ROM patches")}</div>}
       {installedRows.map((row, index) => {
         const focused = index === at && side === null;
@@ -612,9 +740,24 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
             <div className="core-forge-meta">{t("Most mods for this game need it · {from}", { from: row.from })}</div></div>
           <span className="core-forge-badge is-amber">{t("Install")}</span>
         </div>;
+        const heading = allCheats && listed || installedRows[index - 1]?.kind === row.kind || row.kind === "all" || row.kind === "choice" || installedRows[index - 1]?.kind === "choice" ? null
+          : row.kind === "cheat" ? [t("Cheats"), t("{on} of {n} on", { on: countOn(cheats), n: cheats.length })] : row.kind === "patch" ? [t("Patches"), ""]
+          : row.kind === "pack" ? [t("Graphics packs"), "Cemu"] : null;
+        const head = heading && <div className="core-forge-sec core-forge-sec-row"><span>{heading[0]}</span><span>{heading[1]}</span></div>;
+        if (row.kind === "cheat" || row.kind === "patch" || row.kind === "pack") return <Fragment key={row.entry.id}>{head}
+          <div className={`core-forge-row${focused ? " is-focused" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
+            <span className={`core-forge-tog${row.entry.enabled ? " on" : ""}`} aria-hidden="true" />
+            <div className="core-forge-row-text"><div className="core-forge-ell">{row.entry.id === "flycast:widescreen" ? t("Widescreen") : row.entry.name}</div>
+              <div className="core-forge-meta">{t(row.kind === "patch" ? patchLine(row.entry.name) : "Works from the next start")}</div></div>
+            {row.kind === "patch" && forbidsHardcore(row.entry) && <span className="core-forge-badge is-grey">{t("Stops hardcore")}</span>}
+          </div></Fragment>;
+        if (row.kind === "all") return <div key="all-cheats" className={`core-forge-row is-small${focused ? " is-focused" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
+          <span className="core-forge-ell" style={{ flex: 1 }}>{t("All {n} cheats", { n: cheats.length })}</span><Svg><path d="m9 6 6 6-6 6" /></Svg></div>;
+        if (row.kind === "choice") return <div key={`${row.choice.key}:${row.choice.category}`} className={`core-forge-row is-small is-under${focused ? " is-focused" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
+          <span className="core-forge-ell" style={{ flex: 1 }}>{choiceName(row.choice)}</span><span className="core-forge-value">{row.choice.value}</span><Svg><path d="m9 6 6 6-6 6" /></Svg></div>;
         if (row.kind === "emulator") return <div key="emulator" className={`core-forge-row${focused ? " is-focused" : ""}`} data-core-pip-avoid={focused ? "" : undefined}>
           <span className="core-forge-ico"><Svg>{PAD}</Svg></span>
-          <div className="core-forge-row-text"><div className="core-forge-ell">{t("Texture pack, codes and patches")}</div>
+          <div className="core-forge-row-text"><div className="core-forge-ell">{t(emuTitle)}</div>
             <div className="core-forge-meta">{emuLine}</div></div>
         </div>;
         const entry = row.mod;
@@ -635,7 +778,19 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
           : t("No anti-cheat in this game · every kind of mod allowed")}</div></div>}
     </div>
     <aside className="core-forge-card">
-      {rom && view ? <>
+      {rom && view && onCheats ? <>
+        {focusedRow?.kind === "pack" || focusedRow?.kind === "choice" ? <h3 className="core-forge-card-title">{t("Graphics packs")}</h3> : <>
+          <h3 className="core-forge-card-title">{t(turnOff.length ? "Hardcore is off" : hardcoreOn ? "Hardcore is on" : "Hardcore isn't on for this game")}</h3>
+          <p className="core-forge-note is-lead">{t(turnOff.length ? "Cheats turn off RetroAchievements' hardcore mode while they're on. Achievements you earn count as softcore."
+            : hardcoreOn ? "A cheat turns it off for this game while the cheat is on." : "Its switch is in the game's settings, under Emulator. A cheat keeps it off.")}</p>
+          {turnOff.length > 0 && <>
+            <dl className="core-forge-kv"><dt>{t("Hardcore comes back when")}</dt><dd>{t("every cheat for this game is off")}</dd></dl>
+            <button type="button" tabIndex={-1} className={`core-forge-row is-small core-forge-off${side !== null ? " is-focused" : ""}`} data-core-pip-avoid={side !== null ? "" : undefined}
+              onClick={() => { setSide(null); void switchCheats(turnOff, false); }}>{t("Turn all cheats off")}</button>
+          </>}
+        </>}
+        <p className="core-forge-note">{t("Cheats and packs load beside the game, so your files and RomM never change.")}</p>
+      </> : rom && view ? <>
         <div className="core-forge-sec">{t("When you press Play")}</div>
         <div className={`core-forge-opt${view.romChoice !== "original" && view.romPatched ? " is-on" : ""}`}><span className={`core-forge-radio${view.romChoice !== "original" && view.romPatched ? " on" : ""}`} />
           <span><strong>{t("Play patched")}</strong><small>{view.romPatched ? mods.filter((entry) => entry.on && entry.place === "rom-patch").map((entry) => entry.name).join(", ") : t("Turn on a ROM patch first")}</small></span></div>
@@ -756,6 +911,8 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
   </div>;
 
   const prompt = popup && typeof popup === "object" && "prompt" in popup ? popup.prompt : null;
+  const asking = popup && typeof popup === "object" && "cheat" in popup ? popup.cheat : null;
+  const choosingIn = popup && typeof popup === "object" && "choice" in popup ? popup.choice : null;
   const fomodJob = popup && typeof popup === "object" && "fomod" in popup ? popup.fomod : null;
 
   const tabDir = useTabDirection(tab, tabs, "forge"); // 3.0.0 (M3): tabs slide toward L1/R1, never a cut
@@ -790,8 +947,15 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
         setPopup(null);
         if (done) window.setTimeout(() => void forge.nexusStatus(true).then(setNexus).catch(() => {}), 1500);
       }} />}
-      {popup === "emulator" && <EmulationEnhancements key="emulator" game={game} onClose={() => setPopup(null)}
+      {popup === "emulator" && <EmulationEnhancements key="emulator" game={game} onClose={() => { setPopup(null); void readCheats().catch(quiet("forge", "the cheats weren't read again")); }}
         initialImprovements={emuKnown?.improvements ?? undefined} initialTexture={emuKnown?.texture ?? undefined} />}
+      {asking && <ActionConfirmation key="cheats-ask" title={t("Turn on cheats for this game?")}
+        description={t("Hardcore achievements stop until you turn them off again. The achievements you have stay yours.")}
+        confirmLabel={t("Turn on")} cancelLabel={t("Not now")} showCancel initialAction="confirm" priority={Layer.modal + 2}
+        close={() => setPopup(null)} confirm={() => { setPopup(null); void switchCheats([asking], true); }} />}
+      {choosingIn && <SettingsPopup key="pack-choice" label={t(choiceName(choosingIn))} heading={t(choiceName(choosingIn))} intro={t("Works from the next start")}
+        initialId={`v:${choosingIn.value}`} rows={choosingIn.options.map((value) => ({ id: `v:${value}`, label: value, checked: value === choosingIn.value,
+          run: () => { setPopup(null); if (value !== choosingIn.value) chooseInPack(choosingIn, value); } }))} onClose={() => setPopup(null)} />}
       {popup === "legacy" && <ActionConfirmation key="legacy" title={t("Bring over Forge Legacy's mods?")}
         description={t("Core reads only Forge Legacy's list of placed mods from its settings file, once. Your Nexus key in that file is never read, and the file isn't changed. The mods stay where they are.")}
         confirmLabel={t("Bring them over")} cancelLabel={t("Not now")} showCancel initialAction="confirm" priority={Layer.modal + 2}
@@ -801,11 +965,12 @@ function ForgePage({ game, active }: { game: Game; active: boolean }) {
           // Core 3.0.0 (R3): one runner with Settings' "Bring over again"; the games it couldn't match open the pick sheet.
           void runLegacyImport(false).then(() => { void reload(); void refreshOverview(); });
         }} />}
-      {prompt && <TextPrompt key={`prompt-${prompt}`} title={prompt === "search" ? t("Search mods") : prompt === "rename" ? t("Rename {name}", { name: view?.active ?? "" }) : t("Name the profile")}
-        hint={prompt === "search" ? t("A mod's name or a word from it") : t("Up to 40 letters")} initial={prompt === "search" ? query : prompt === "rename" ? view?.active ?? "" : ""} maxLength={prompt === "search" ? 100 : 40}
+      {prompt && <TextPrompt key={`prompt-${prompt}`} title={prompt === "cheats" ? t("Search cheats") : prompt === "search" ? t("Search mods") : prompt === "rename" ? t("Rename {name}", { name: view?.active ?? "" }) : t("Name the profile")}
+        hint={prompt === "cheats" ? t("A cheat's name or a word from it") : prompt === "search" ? t("A mod's name or a word from it") : t("Up to 40 letters")} initial={prompt === "cheats" ? cheatQuery : prompt === "search" ? query : prompt === "rename" ? view?.active ?? "" : ""} maxLength={prompt === "search" || prompt === "cheats" ? 100 : 40}
         inputPriority={Layer.modal + 3}
         onDone={(value) => {
           setPopup(null);
+          if (prompt === "cheats") { if (value !== null) { setCheatQuery(value.trim()); setAllCheats(true); setSide(null); setFocus(0); } return; }
           if (value === null || !ref || !view) return;
           if (prompt === "search") { setQuery(value.trim()); setFocus(0); void runBrowse(value.trim(), source); return; }
           if (!value.trim()) return;

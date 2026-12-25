@@ -293,10 +293,44 @@ async fn search(state: &mut State, path: &str, terms: &[String]) -> Result<Vec<V
     let response = request.send().await.map_err(|error| format!("{path}: no answer ({})", if error.is_timeout() { "timed out" } else { "connection" }))?;
     let status = response.status();
     if !status.is_success() { state.token = None; return Err(format!("{path}: HTTP {}", status.as_u16())); }
-    let json: Value = response.json().await.map_err(|_| format!("{path}: not JSON"))?;
-    json.get("data").and_then(Value::as_array).map(|rows| rows.iter().take(40).cloned().collect())
+    // Core 3.3.0 (3.2.0 tour N11, "every API path returns not JSON"): read the text, so a guard prefix or a plain-text
+    // type doesn't lose a real answer, and say what came instead (an HTML page, the site's bot check, nothing).
+    let text = response.text().await.map_err(|_| format!("{path}: the answer broke off"))?;
+    let json = parse_answer(&text).ok_or_else(|| format!("{path}: not JSON ({})", answer_kind(&text)))?;
+    rows_of(&json).map(|rows| rows.iter().take(40).cloned().collect())
         .ok_or_else(|| format!("{path}: no data in the answer"))
 }
+
+/// Core 3.3.0: the search answer as JSON, also when it comes after a guard prefix (`)]}'`) or surrounding spaces.
+fn parse_answer(text: &str) -> Option<Value> {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    serde_json::from_str(trimmed).ok().or_else(|| {
+        let start = trimmed.find(['{', '['])?;
+        if start > 8 { return None; }
+        serde_json::from_str(&trimmed[start..]).ok()
+    })
+}
+
+/// Core 3.3.0: the rows of a search answer: `data`, or the same list under `results` or `games`, or the answer itself.
+fn rows_of(json: &Value) -> Option<&Vec<Value>> {
+    ["data", "results", "games"].iter().find_map(|key| json.get(*key).and_then(Value::as_array)).or_else(|| json.as_array())
+}
+
+/// Core 3.3.0: what came back where JSON was expected, in a few words for the log (never the text itself).
+fn answer_kind(text: &str) -> String {
+    let head = text.trim_start();
+    let lower = head.chars().take(4096).collect::<String>().to_ascii_lowercase();
+    let size = if text.len() >= 1024 { format!("{} KB", text.len() / 1024) } else { format!("{} bytes", text.len()) };
+    if head.is_empty() { return "an empty answer".into(); }
+    if lower.contains("just a moment") || lower.contains("cf-chl") || lower.contains("challenge-platform") || lower.contains("captcha") {
+        return format!("the site's bot check, {size}");
+    }
+    if lower.starts_with('<') { return format!("an HTML page, {size}"); }
+    format!("plain text, {size}")
+}
+
+/// Core 3.3.0: a bot check stops the call for every path alike, so the others aren't asked (the page reader answers).
+fn is_bot_check(reason: &str) -> bool { reason.contains("bot check") }
 
 /// Shorter names to try when the full one finds nothing: the part before a subtitle, and the name
 /// without edition words ("Game of the Year Edition", "Definitive Edition", "Remastered").
@@ -350,7 +384,11 @@ pub async fn lookup(name: &str, app_id: Option<u32>) -> Result<Option<HltbTimes>
                 crate::log::info(&format!("[core] hltb miss: {name}: {} rows, none matched", rows.len()));
                 return Ok(None);
             }
-            Err(reason) => reasons.push(reason),
+            Err(reason) => {
+                let stop = is_bot_check(&reason);
+                reasons.push(reason);
+                if stop { break; }
+            }
         }
     }
     state.paused_until = Some(Instant::now() + PAUSE);
@@ -392,6 +430,17 @@ mod tests {
         assert!(urls[0].starts_with("https://howlongtobeat.com/api/find/abc/init?t="));
         assert!(urls[1].starts_with("https://howlongtobeat.com/api/find/init?t="));
         assert_eq!(init_urls("/api/search").len(), 1);
+    }
+
+    #[test]
+    fn answers_are_read_past_a_guard_and_named_when_they_are_not_json() {
+        assert_eq!(parse_answer(")]}'\n{\"data\":[{\"game_id\":1}]}").and_then(|json| rows_of(&json).map(Vec::len)), Some(1));
+        assert_eq!(parse_answer("  {\"results\":[]} ").and_then(|json| rows_of(&json).map(Vec::len)), Some(0));
+        assert!(parse_answer("<!DOCTYPE html><html>").is_none());
+        assert_eq!(answer_kind(""), "an empty answer");
+        assert!(answer_kind("<!DOCTYPE html><title>Just a moment...</title>").starts_with("the site's bot check"));
+        assert!(answer_kind("<html><body>Not found</body></html>").starts_with("an HTML page"));
+        assert!(is_bot_check("/api/search: not JSON (the site's bot check, 3 KB)"));
     }
 
     #[test]

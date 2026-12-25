@@ -59,3 +59,11 @@ export function pillLine(pill: { left: number; right: number }, box: { left: num
   return `pill at x=${round(pill.left)}..${round(pill.right)}; notices' box ${round(box.left)}..${round(box.left + box.width)}, `
     + `middle ${round(off) === 0 ? "on" : `${round(off) > 0 ? "+" : ""}${round(off)} px from`} the notices' middle`;
 }
+
+/** 3.3.0 (pure): the notices whose time runs. Aster 1.2 starts a banner's time (its sound, its hand-over to the window above
+ *  a game, its end) only once the banner is measured and has room in Aster's corner (src/noticeQueue.ts). Core's notices are
+ *  never in that corner, so the ones Core takes always have room: their time starts as they arrive, as it always did. */
+export function withCoreNotices<T extends { id: string }>(visible: ReadonlySet<string>, banners: readonly T[], takes: (banner: T) => boolean): ReadonlySet<string> {
+  const ours = banners.filter(takes);
+  return ours.length ? new Set([...visible, ...ours.map((banner) => banner.id)]) : visible;
+}

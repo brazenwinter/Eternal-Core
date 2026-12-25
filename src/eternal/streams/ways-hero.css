@@ -46,6 +46,10 @@
 .core-ways-ready[data-ready] { color: #f4f4f1; }
 .core-ways-ready > svg { width: 1.65rem; height: 1.65rem; flex: none; color: #F5B84B; }
 .core-ways-ready[data-ready] > svg { color: #4fd58b; }
+/* 3.3.0 (board Tour32Ways): Not checked in plain grey; (V3) a way that didn't work within the day, dimmed. */
+.core-ways-ready[data-state="unchecked"], .core-ways-ready[data-state="unchecked"] > svg { color: rgb(244 244 241 / .58); }
+.core-ways-ready[data-state="failed"], .core-ways-ready[data-state="failed"] > svg { color: rgb(244 244 241 / .46); }
+.core-ways-row.is-failed { opacity: .62; }
 .core-ways-size { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .core-ways-ring-fill { transition: none; } .core-ways-play.is-waiting::after { animation: none; opacity: .35; transform: none; width: 100%; } }
 :root[data-animations-off] .core-ways-play.is-waiting::after { animation: none; opacity: .35; transform: none; width: 100%; }
@@ -96,6 +100,7 @@
 .core-way-sheet { display: grid; gap: .5rem; padding-bottom: 1.125rem; margin-bottom: .5rem; box-shadow: inset 0 -1.2px 0 rgb(244 244 241 / .1); }
 .core-way-sheet-ready .core-ways-ready { font-size: 1.375rem; }
 .core-way-sheet-size { margin: 0; font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-way-sheet-note { margin: .5rem 0 0; font-size: 1.25rem; line-height: 1.4; font-weight: 500; color: rgb(244 244 241 / .78); }
 .core-way-sheet-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem .75rem; margin: 1rem 0 0; }
 .core-way-sheet-facts dt { font-size: 1.0625rem; font-weight: 650; color: rgb(244 244 241 / .58); }
 .core-way-sheet-facts dd { margin: .375rem 0 0; font-size: 1.25rem; font-weight: 650; color: #f4f4f1; overflow-wrap: anywhere; }

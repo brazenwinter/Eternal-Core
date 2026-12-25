@@ -135,3 +135,13 @@ watchReplies();
 // Core 3.2.0 (board M32Lights): the room follows a game or a film through Home Assistant, lights and scenes only (lights/).
 import { watchLights } from "./lights/lights";
 watchLights();
+// Core 3.3.0 (boards T25Friends…): the Friends tab's name and icon, where Discord's openings land, "A friend starts a game".
+import { watchFriends } from "./friends";
+watchFriends();
+// Core 3.3.0 (M1): YouTube Music's page and Home warmed a little after start, when no game runs (music/warm.ts).
+import { warmMusicAtIdle } from "./music/warm";
+warmMusicAtIdle();
+// Core 3.3.0 (S1-S3, R3): the second screen, when there is one: which screen is the lower one, and its pieces coming back
+// to the TV by themselves when it goes (screens/second.ts, screens/secondWatch.ts).
+import { watchSecondScreen } from "./screens/secondWatch";
+watchSecondScreen();

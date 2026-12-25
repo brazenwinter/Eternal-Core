@@ -5,6 +5,8 @@
 // the hooks below are always called in the same order.
 import { useCorePlayer } from "../../components/ControlCenterMusic";
 import { toSrc } from "../../api";
+import { followsEpisode } from "../music/ytmEpisode";
+import { dpadMode } from "./playerDpad";
 
 type Source = "local" | "youtubeMusic" | "podcast" | string;
 type Now = {
@@ -38,6 +40,8 @@ export type PlayerModel = {
   setVolume: (level: number) => void;
   /** Seconds, where the source can seek. */
   seek?: (seconds: number) => void;
+  /** 3.3.0 (M2): what left and right do on the compact card: songs skip, long items (episodes, over 20 min) seek 10 s. */
+  dpad: "skip" | "seek";
   queue: { id: string; title: string; subtitle?: string; cover?: string }[];
   playQueued: (id: string) => void;
   /** Save to the library (YouTube Music), where known. */
@@ -60,7 +64,9 @@ function useRichModel(active: boolean): PlayerModel {
     sources: [], toggle: () => control("toggle"), next: () => control("next"), previous: () => control("previous"),
     toggleShuffle: () => control("shuffle"), nextRepeat: () => control("repeat"),
     setVolume: (level) => control("volume", Math.max(0, Math.min(100, Math.round(level)))),
-    seek: now && !now.podcast ? (seconds) => control("seek", Math.max(0, Math.min(now.duration || seconds, seconds))) : undefined,
+    // 3.3.0 (M2): a feed's podcast seeks too (its player jumps by the difference), so its 10 s back and on are real seeks.
+    seek: now ? (seconds) => control("seek", Math.max(0, Math.min(now.duration || seconds, seconds))) : undefined,
+    dpad: now ? dpadMode({ episode: now.podcast || followsEpisode(now.videoId), duration: now.duration }) : "skip",
     queue: upNext.slice(0, 12).map((item) => ({ id: item.id, title: item.title, subtitle: item.artist ?? undefined, cover: art(item.art) })),
     playQueued: (id) => { const item = upNext.find((entry) => entry.id === id); if (item) void music.playUpNext?.(item); },
     saved: extras && extras.canSave && extras.saved != null ? { on: extras.saved, toggle: () => void extras.toggleSave() } : undefined,
@@ -78,7 +84,7 @@ function useBasicModel(active: boolean): PlayerModel {
     toggle: () => player.change({ action: "toggle" }), next: () => player.change({ action: "next" }), previous: () => player.change({ action: "previous" }),
     toggleShuffle: () => player.change({ shuffle: !player.shuffle }), nextRepeat: () => player.change({ repeat: player.nextRepeat(player.repeat) }),
     setVolume: (level) => player.change({ volume: Math.max(0, Math.min(100, level)) / 100 }),
-    queue: player.queue, playQueued: player.playQueued,
+    queue: player.queue, playQueued: player.playQueued, dpad: "skip",
   };
 }
 

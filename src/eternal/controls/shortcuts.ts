@@ -244,7 +244,7 @@ function frontGame(frontExe: string | null): { id?: string; title?: string; emul
   const running = [...gamesRunning(state)].sort((a, b) => b.startedAt - a.startedAt)[0];
   const game = running ? state.games.find((entry) => entry.id === running.id) : undefined;
   const emulated = !!game && (!!game.emulationPlatform || (game.source === "custom" && game.sourceId.startsWith("emu-")))
-    || /^(retroarch|duckstation|pcsx2|ppsspp|dolphin|cemu|ryujinx|yuzu|eden|citron|rpcs3|xemu|xenia|azahar|melonds|mgba|mesen|snes9x|flycast|vita3k|shadps4|mame|bsnes|redream|citra|lime3ds|mednafen)/i.test(frontExe ?? "");
+    || /^(retroarch|duckstation|pcsx2|ppsspp|dolphin|cemu|ryujinx|yuzu|eden|citron|rpcs3|xemu|xbased|xenia|azahar|melonds|mgba|mesen|snes9x|flycast|vita3k|shadps4|mame|bsnes|redream|citra|lime3ds|mednafen)/i.test(frontExe ?? "");
   return { id: game?.id, title: game?.name, emulated };
 }
 

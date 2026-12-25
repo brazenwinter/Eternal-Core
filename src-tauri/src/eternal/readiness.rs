@@ -35,9 +35,16 @@ pub(crate) type BiosGap = (String, bool);
 
 /// The required BIOS files that aren't there or aren't the right ones, from Aster's BIOS check (its JSON form).
 pub(crate) fn bios_gaps(status: &Value) -> Vec<BiosGap> {
-    status.get("requirements").and_then(Value::as_array).into_iter().flatten().filter(|requirement| {
-        requirement.get("need").and_then(Value::as_str) == Some("required")
-            && !matches!(requirement.get("validation").and_then(Value::as_str), Some("verified" | "installed" | "candidate"))
+    let good = |requirement: &&Value| matches!(requirement.get("validation").and_then(Value::as_str), Some("verified" | "installed" | "candidate"));
+    let listed = || status.get("requirements").and_then(Value::as_array).into_iter().flatten();
+    // Core 3.3.0: Sega CD needs one of its three regions' BIOS files, so it's missing only when none is there.
+    let sega_cd: Vec<&Value> = listed().filter(|requirement| requirement.get("need").and_then(Value::as_str) == Some("conditional")
+        && requirement.get("label").and_then(Value::as_str).is_some_and(|label| label.starts_with("Sega CD BIOS ("))).collect();
+    if !sega_cd.is_empty() && !sega_cd.iter().any(good) {
+        return vec![("Sega CD BIOS".into(), sega_cd.iter().any(|requirement| requirement.get("found").and_then(Value::as_bool) == Some(true)))];
+    }
+    listed().filter(|requirement| {
+        requirement.get("need").and_then(Value::as_str) == Some("required") && !good(requirement)
     }).map(|requirement| (
         requirement.get("label").and_then(Value::as_str).unwrap_or("Its BIOS").to_string(),
         requirement.get("found").and_then(Value::as_bool).unwrap_or(false),
@@ -47,7 +54,7 @@ pub(crate) fn bios_gaps(status: &Value) -> Vec<BiosGap> {
 fn emulator_label(preset: &str) -> &str {
     match preset {
         "retroarch" => "RetroArch", "melonds" => "melonDS", "duckstation" => "DuckStation", "pcsx2" => "PCSX2", "rpcs3" => "RPCS3",
-        "dolphin" => "Dolphin", "cemu" => "Cemu", "azahar" => "Azahar", "eden" => "Eden", "ppsspp" => "PPSSPP", "xemu" => "xemu",
+        "dolphin" => "Dolphin", "cemu" => "Cemu", "azahar" => "Azahar", "eden" => "Eden", "ppsspp" => "PPSSPP", "xemu" => "xemu", "xbased" => "xbased",
         "xenia" => "Xenia Canary", "flycast" => "Flycast", "vita3k" => "Vita3K", "mgba" => "mGBA", "mesen" => "Mesen", "mednafen" => "Mednafen",
         "mame" => "MAME", "snes9x" => "Snes9x", "mupen64plus" => "Mupen64Plus", "shadps4" => "shadPS4", _ => preset,
     }
@@ -79,6 +86,19 @@ fn ps4_verdict(executable: &str) -> (&'static str, String) {
     }
 }
 
+/// Core 3.3.0: what's missing for one emulator and console: xemu's own three files (Aster's check for xemu is gone,
+/// xemu_files.rs), else Aster's BIOS check.
+async fn gaps_of(preset: &str, executable: &str, folder: Option<String>, platform: &str, core: Option<String>, arguments: &[String]) -> Vec<BiosGap> {
+    if preset == "xemu" {
+        let (program, arguments) = (std::path::PathBuf::from(executable), arguments.to_vec());
+        return tauri::async_runtime::spawn_blocking(move || super::xemu_files::gaps(&program, &arguments)).await.unwrap_or_default();
+    }
+    bios_status(preset, executable, folder, platform, core, arguments).await.map(|status| bios_gaps(&status)).unwrap_or_default()
+}
+
+/// Core 3.3.0: xemu's files are named in xemu's own settings, so RomM can't put them right with a press.
+fn from_romm(lacking: &Lack, romm: bool) -> bool { romm && !matches!(lacking, Lack::Nothing { preset, .. } if preset == "xemu") }
+
 /// Aster's BIOS check for one emulator and console, as JSON (its own command, off the main thread).
 async fn bios_status(preset: &str, executable: &str, folder: Option<String>, platform: &str, core: Option<String>, arguments: &[String]) -> Option<Value> {
     let context = serde_json::from_value(json!({ "platform": platform, "core": core, "arguments": arguments })).ok()?;
@@ -98,7 +118,8 @@ fn log_changed(key: &str, line: &str) {
 fn romm_set_up(settings: &crate::store::Settings) -> bool {
     let url = settings.aster.as_ref().and_then(|aster| aster.get("eternal")).and_then(|eternal| eternal.get("rommUrl"))
         .and_then(Value::as_str).is_some_and(|url| !url.trim().is_empty());
-    url && super::vault::get("romm-username").is_some()
+    // Core 3.3.0: paired by code counts too (romm.rs `authorization` uses that first).
+    url && (super::vault::get_held(super::romm_pair::TOKEN).is_some() || super::vault::get("romm-username").is_some())
 }
 
 /// Each console's state (the page names the consoles: those with games here or on his RomM, and DS).
@@ -113,12 +134,12 @@ pub async fn consoles(app: &AppHandle, consoles: Vec<String>) -> Vec<ConsoleRead
             // Core 3.1.0: PS4's firmware modules are shadPS4's own folder, not Aster's BIOS check (eternal/ps4.rs).
             Lack::Nothing { .. } if found.id == "ps4" => Vec::new(),
             Lack::Nothing { preset, executable, bios_folder, arguments, core, .. } =>
-                bios_status(preset, executable, bios_folder.clone(), found.id, core.clone(), arguments).await.map(|status| bios_gaps(&status)).unwrap_or_default(),
+                gaps_of(preset, executable, bios_folder.clone(), found.id, core.clone(), arguments).await,
             _ => Vec::new(),
         };
         let (state, line) = match (&lacking, found.id) {
             (Lack::Nothing { executable, .. }, "ps4") => ps4_verdict(executable),
-            _ => verdict(&lacking, &gaps, romm),
+            _ => verdict(&lacking, &gaps, from_romm(&lacking, romm)),
         };
         match &lacking {
             Lack::Core(core) => log_changed(found.id, &format!("{line} ({})", core.trim_end_matches(".dll"))),
@@ -165,11 +186,10 @@ pub async fn play_check(app: &AppHandle, game_id: &str) -> PlayCheck {
             (_, line) => { log_changed(&format!("{game_id} modules"), &line); PlayCheck { blocking: false, note: Some("Modules missing".into()), line: Some(line) } }
         };
     }
-    let gaps = bios_status(&setup.preset, &setup.executable, setup.bios_folder.clone(), platform, setup.core.clone(), &setup.arguments).await
-        .map(|status| bios_gaps(&status)).unwrap_or_default();
+    let gaps = gaps_of(&setup.preset, &setup.executable, setup.bios_folder.clone(), platform, setup.core.clone(), &setup.arguments).await;
     let lacking = Lack::Nothing { id: setup.profile_id, preset: setup.preset, executable: setup.executable, name: String::new(),
         bios_folder: setup.bios_folder, arguments: setup.arguments, core: setup.core };
-    match verdict(&lacking, &gaps, romm_set_up(&settings)) {
+    match verdict(&lacking, &gaps, from_romm(&lacking, romm_set_up(&settings))) {
         ("ready", _) => PlayCheck::default(),
         (_, line) => { log_changed(&format!("{game_id} bios"), &line); PlayCheck { blocking: false, note: Some("BIOS missing".into()), line: Some(line) } }
     }
@@ -197,6 +217,15 @@ mod tests {
     }
 
     #[test]
+    fn an_xemu_without_its_files_is_not_ready() {
+        let xemu = Lack::Nothing { id: "x".into(), preset: "xemu".into(), executable: "C:/e/xemu.exe".into(), name: "xemu".into(),
+            bios_folder: None, arguments: Vec::new(), core: None };
+        let gaps = [("the Xbox boot ROM (mcpx_1.0.bin)".to_string(), false)];
+        assert_eq!(verdict(&xemu, &gaps, from_romm(&xemu, true)), ("bios", "Needs the Xbox boot ROM (mcpx_1.0.bin)".to_string()));
+        assert!(from_romm(&set_up(), true) && !from_romm(&set_up(), false));
+    }
+
+    #[test]
     fn only_required_bios_that_isnt_verified_counts() {
         let status = json!({"requirements": [
             {"label": "PS2 BIOS", "need": "required", "validation": "missing", "found": false},
@@ -207,5 +236,18 @@ mod tests {
         ]});
         assert_eq!(bios_gaps(&status), vec![("PS2 BIOS".to_string(), false), ("Wrong".to_string(), true)]);
         assert!(bios_gaps(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn sega_cd_needs_one_region() {
+        let region = |name: &str, validation: &str, found: bool|
+            json!({"label": format!("Sega CD BIOS ({name})"), "need": "conditional", "validation": validation, "found": found});
+        let none = json!({"requirements": [region("Europe", "missing", false), region("North America", "missing", false)]});
+        assert_eq!(bios_gaps(&none), vec![("Sega CD BIOS".to_string(), false)]);
+        assert_eq!(verdict(&set_up(), &bios_gaps(&none), true).1, "Needs Sega CD BIOS. A brings it from your RomM");
+        let one = json!({"requirements": [region("Europe", "missing", false), region("North America", "candidate", true)]});
+        assert!(bios_gaps(&one).is_empty());
+        // Other files that only some games need stay out of the row.
+        assert!(bios_gaps(&json!({"requirements": [{"label": "Famicom Disk System BIOS", "need": "conditional", "validation": "missing"}]})).is_empty());
     }
 }

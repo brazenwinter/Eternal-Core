@@ -69,8 +69,11 @@ bar, notices, music, small states) and the keyhole (boot and wake, Searching, fu
 screen), which morph into each other round a fixed heart. The top bar's ball is the Moon (shell/moon.ts), and
 the starfield and the marks rest only while a game's window is in front of Core or a video plays
 (shell/hold.ts, with the `animation_hold` command; since 1.4.0 a tool in front, such as Lossless Scaling or Steam,
-never counts). Tools are one rule everywhere: `isTool` in src/eternal/utilities.ts. Not yet swapped: the setup guide's small cartoon scenes (components/asterScenes, the eye with props) and
-the emulation setup's intro art, which draw the «a» themselves.
+never counts). Tools are one rule everywhere: `isTool` in src/eternal/utilities.ts. Not yet swapped: the props of the setup guide's small cartoon scenes (components/asterScenes), drawn for the eye, and
+the emulation setup's intro art, which draws the «a» itself. Setup's first and last screens say Core since 3.3.0: C, R and E round the
+guide's orb, which is the O (`src/eternal/setup/CoreName.tsx`, places in `coreNameRules.ts`); everywhere else CORE stands beside the orb.
+
+Aster 1.2 (or later) and Core 3.3.0 beside each other would write the same settings, library and sign-ins: never install both.
 
 ## Core Control (2.0.0)
 
@@ -343,6 +346,9 @@ has Watch beside it, which opens Core's YouTube page.
   (`src/eternal/system/RestoreSheet.tsx`). Copies and restore points never take settings that look reset.
 ## Steam downloads in 2.4.0: the Downloads check and honest rows (build/2.4-dl)
 
+This is the usual way, and the backup of a direct download (3.3.0, "Direct downloads" below). Since 3.3.0 it starts when the game's
+turn comes in the one queue ("Download queue" below), on the drive he picked (`begin_in`), and its last resort, a quiet restart,
+also waits two minutes after a game closed (`aster_guards::steam_must_stay`).
 - **Routes, in order** (`src-tauri/src/eternal/steam_install.rs` `install_with`): Steam's Remote Downloads
   (`steam_remote.rs`), then one 60-second try in Steam's app (`in_client`, silent, only with "Let Core run Steam updates"),
   then the quiet restart (`last_resort`), only with no game running or suspended; while one is, the row says `blocked` and
@@ -358,7 +364,7 @@ has Watch beside it, which opens Core's YouTube page.
   Steam sign-in's own storage.
 - **The check** (`src-tauri/src/eternal/steam_check.rs`, commands `steam_download_check` and `steam_download_try`;
   front end `src/eternal/downloads/`: `check.ts` state, `DownloadsCheck.tsx` the page, `layer.tsx` mounted in
-  CoreViews.tsx, `rules.ts` the row's pure rules). Settings › Gaming Mode › Steam › Check downloads, X › Check why on a
+  CoreViews.tsx, `rules.ts` the row's pure rules). Settings › Library › Steam › Check downloads, X › Check why on a
   Steam row in Activities, and A on a row that hasn't changed for 20 s. Every line is logged as `[core:downloads] check:`.
   "Steam is downloading it" comes only from Steam's own figures (`steam_remote::steam_is_downloading`).
 - **Rows** (`src/eternal/devices/steamPhase.ts`, `steamInstall.ts`): one line per step (`asking`, `accepted`, `app`, `taken`,
@@ -429,7 +435,11 @@ and a half of the view.
 - **Uploads** play in YouTube Music's own player in Core's page (below); `Source::Page`, `Audio::open_page` and the
   page's `pageLoad`/`pageState`/`pageControl` are gone.
 - The music source choice is `eternal.musicSource` in the settings file (source.ts; the 2.3.0 page storage value is
-  carried over once).
+  carried over once). Since 3.3.0 what played last is kept across restarts too (`activeSource.ts`, Aster 1.2's
+  `musicLastSource`), so the widget opens on it. The widget's sources change with their buttons; L2 and R2 are the volume there
+  (`asterGuards.ts` `WIDGET_SOURCE_BY_TRIGGERS`). Aster's L2/R2 between its library's filters is in Aster mode only.
+- Settings › Music › Open Now playing when a track starts (3.3.0, `musicAutoStage`, off): a song started in the Music tab opens
+  the full player (player.ts).
 
 ## Music: YouTube Music's own player (2.4.0, build/2.4-musicpage)
 
@@ -451,8 +461,11 @@ uploads and YouTube Music episodes, with YouTube Music's own queue as Up next.
   the page), `after_failure` (two failed starts in a row: the backup, or for an upload no backup), `press_line`,
   `optimistic_now`/`optimistic_queue` (a press shows at once). The page is kept on show with a normal memory target while
   it holds a song; it reports `throttled`, `paused` (by itself), `frozen` and `visibility`, each logged.
-- **Backup** youtube_music.rs's own player with ytm_prefetch.rs, account-free (yt-dlp, no account; the page's player
-  answer is no longer asked for); uploads have no backup (`NO_BACKUP_FOR_UPLOADS`).
+- **Backup** youtube_music.rs's own player with ytm_prefetch.rs, account-free; uploads have no backup
+  (`NO_BACKUP_FOR_UPLOADS`). Since 3.3.0 each song's address is asked in this order: Aster 1.2's two fast ways (youtube_audio.rs
+  `quick`: YouTube's own app route, then its embedded player; half a second where they answer), then yt-dlp's clients
+  (about ten seconds). Aster's ways through his account stay off (`aster_guards::YOUTUBE_ACCOUNT_AUDIO`), and its warm-up runs
+  only while the backup is in use.
 - **Volume, mixer, visualiser**: Core's volume is the page player's own; the Sound menu's player row is named "YouTube
   Music" while it plays (playerVolume.ts); the visualiser meters the page's WebView2 browser process (provider_visuals.rs,
   Windows process loopback).
@@ -491,7 +504,8 @@ uploads and YouTube Music episodes, with YouTube Music's own queue as Up next.
 - **FPS overlay** (src-tauri/src/eternal/perf_overlay.rs): shown and hidden with Win32 alike (`SetWindowPos … SWP_SHOWWINDOW`,
   `ShowWindow(SW_HIDE)`); tao's own `hide()` was a no-op because tao never learned the window was shown. Off always wins (its
   hide ignores the show token) and closes the window. Over a game only: anything else in front hides it within the loop's
-  second. The top spots sit 7rem (at 1080 lines) lower, under Core's clock bar. Log lines `[core:overlay] shown over <exe>`
+  second. The top spots keep only a TV's edge (16 px at 1080 lines; 3.3.0, his 3.2.0 tour I1: they sat 7rem lower, under
+  Core's clock bar, which hid nothing over a game). Log lines `[core:overlay] shown over <exe>`
   and `[core:overlay] overlay hidden: visible=<what Windows says after the hide> (<why>)`, on change only. The Now Playing
   tile toggles Off and the last level (`overlayToggle`), L2/R2 step the level (`overlayStep`, overlayRules.ts).
 - **Control Center** (src/eternal/controlCenter/, widgets25.css): no Lossless Scaling button; dead quick-setting tiles are
@@ -868,6 +882,11 @@ deletes there, and BIOS files come only from his own RomM's firmware.
 - `src-tauri/src/eternal/start_times.rs`: at each emulated launch a watcher logs `[core:start] emulator=… console=…
   window_ms=… first_frame_ms=… game="…"` (the frame only when PresentMon's capture is already running); the tour report's
   self-checks.txt gets a "Start times" section per emulator and game. Nothing in Core's screens shows or promises a time.
+- `src-tauri/src/eternal/boot_report.rs` (Core 3.3.0): Core's own starts for the tour report. One thread per start, asleep in
+  between, looks twice: after 2 minutes it reads this start's `startup native`/`startup web` lines and writes
+  `[core:startup] start version=… load_ms=… window_ms=… page_ms=… ready_ms=… home_ms=…`, and after 2 and 10 minutes
+  `[core:startup] at_min=… procs=… private_mb=… commit_mb=… threads=… handles=… cpu_s=… cpu_pct=… front=…` (Core, its aster*.exe
+  helpers and their web views; never a game). Numbers only. `self-checks.txt` sums them ("Core's own starts").
 ## Pictures for the TV, less delay, black frames (3.1.0, build/3.1-picture)
 
 Emulation items 7, 19 and 21 share one page and one set of launch settings: `src-tauri/src/eternal/picture.rs` (pure rules with
@@ -1242,7 +1261,7 @@ Wi-Fi only, nothing is uploaded).
   Control Center's rise is a CSS transform animation (`core-cc-rising`), the page behind it is hidden with `visibility`
   once the rise has landed, and its device readings start from the last ones and land 420 ms after it opens. The
   Emulation page no longer re-publishes an unchanged RomM list on every visit, and matches server tiles against the
-  library without a pass per tile. Library scrolling is left for the Aster 1.2 merge.
+  library without a pass per tile. Library scrolling is Aster 1.2's since 3.3.0.
 
 ## Steam in 3.2.0: X stays Core's, Steam stays quiet, shops that refuse search, the key step (build/3.2-tsteam; tour fixes P3, P4, T1, T2, B2)
 
@@ -1308,8 +1327,9 @@ Wi-Fi only, nothing is uploaded).
 - **Debrid links** (`wayRules.ts` `wayFacts`, `streamInfo.ts`): a debrid link that is marked uncached, or not marked
   cached, is "Has to download first", never Starts fast, and ranks after ready ones. A way picked by hand gets 20 s
   (`HAND_GRACE_MS`), then the next way starts with a toast. Each pick is logged (`[core:streams] picked … → first frame
-  in N ms | gave up after N s`). As Aster 1.2: a stream shows once its clock has run 1.5 s (`clockHasRun`, MpvPlayback
-  and CinemaPlayer) instead of failing at 35 s.
+  in N ms | gave up after N s`). A stream whose picture is never confirmed shows once its clock has run (1.5 s in mpv, 1 s in the
+  browser player) instead of failing at 35 s: Aster's own `revealRunning` and `showIfRunning` since 3.3.0 (Core's
+  `clockHasRun` is gone).
 - **Starting screen** (`Starting.tsx`, `startingWay.ts`): names the step it waits on (finding the way, the service
   getting it ready, the first picture), three step marks and a fill line; after 10 s "Taking longer than usual · the next
   way starts at 20 s".
@@ -1351,3 +1371,350 @@ Wi-Fi only, nothing is uploaded).
   name from kinds.json; battery percent with the connection, a dim outline when unknown; "Game sees: …" or, on a pad that
   isn't player 1, "A makes it player 1" (A does it). The profile sits in the card's heading (`heading.tsx`). Page dots keep
   the shared 14 px. C3: `pad_battery.rs` `paused()` leaves out Steam tools (`steam_types.rs` `running_is_tool`).
+
+## Aster 1.2.0 in Core 3.3.0
+
+How the merge was done, what stays off and the lines in Aster's files: UPSTREAM.md, "3.3.0: Aster 1.2.0 merged". The next six
+sections are what Core built on it (the thirteen T25 boards, "Lock in all 13", 24 Dec).
+
+## Direct downloads, the install sheet, two different saves (3.3.0; boards T25SteamSignIn, T25Install, T25CloudSave)
+
+- **Direct downloads**: Core downloads a Steam or Ubisoft game itself. A switch per store, off at first (Settings › Library › Direct
+  downloads). One game first: installed, listed by the store's app, started, and started again after a Windows restart; then his
+  press makes it the usual way. A direct download that fails goes on in the store's app and says so in one line.
+  - `src-tauri/src/eternal/direct_rules.rs`: the rules alone (trial steps, restart of Core, the kept sign-in's parts), with tests.
+  - `direct_downloads.rs`: the switches and the trial (`Data\core-direct.json`), the gates, the watcher, event `core-direct`.
+  - `direct_jobs.rs`: direct Steam downloads across a restart (`Data\core-direct-jobs.json`): pause, resume, cancel, clearing.
+  - `src/eternal/devices/`: `directRules.ts` (words and sums, tests), `directStores.ts` (state, settings rows, backup lines),
+    `DirectPages.tsx` (QR page, Ubisoft warning, one game first).
+- **Sign-ins**: Steam's QR session is Aurelia's file, sealed with a key in Credential Manager; Ubisoft's whole sign-in is in Credential
+  Manager (`ubisoft_session.rs`: `Core/ubisoft-session`, `-a1`..`-b12`), moved once from user.json. Neither is ever logged.
+- **Install sheet**, every store: `src/eternal/devices/InstallSheet.tsx`, `direct.css`; Rust `install_places.rs` (drives and room,
+  Steam's licence text), `steam_size.rs` (also the download size and many sizes at once). X: the store's app from the start,
+  another folder, the language.
+- **Two different saves** (Steam with the direct sign-in on; Epic and GOG games Core installed): `src-tauri/src/eternal/store_saves.rs`
+  (backups noted in `Data\core-save-copies.json`, the last 5, bring back), `src/eternal/saves/storeSaveRules.ts` (tests),
+  `StoreSaves.tsx` (the choice; Options › Saves), `store-saves.css`. Emulated games' saves are the RomM sync's, never these.
+
+## Ubisoft and EA switched off whole (3.3.0; 24 Dec 2026: "I don't ever use ubisoft", and of the others, "EA")
+
+- **One rule**: `src-tauri/src/eternal/store_switch.rs` (Rust) and `src/eternal/storeSwitchRules.ts` (the page). A store in `WHOLE`
+  is off and hidden everywhere until its switch is on. The switch is Aster's own `settings.sources.<store>`, no second kind;
+  for Aster it only decides the library scan, and for every store not in `WHOLE` it still does just that. To add a store:
+  `WHOLE`, `switch` and `settle` in Rust, `WHOLE_STORES` on the page, `false` in `Sources::default`.
+- **Where**: Settings › Library › Stores that start off (`src/eternal/storeSwitch.ts`, rows `src-ubisoft` and `src-ea`). Applied
+  without a restart: saved, the page's list, Ubisoft's sign-in read (`ubisoft_session::wake`), a fresh scan, the folders and
+  keys watched (`library::watch::wake`).
+- **Once for an update**: `sources.settled` is missing in settings from before 3.3.0; `AppState::load` then turns both off and sets
+  it. It sits beside the switches, so a backup from before 3.3.0 changes neither (`restored`), and one from after brings his choice.
+- **Two ways to ask in Rust**: `hidden(&sources, store)` where the settings are at hand, `shows(id)` where a lock is held. `shows` is
+  a mirror kept by `AppState::load`, `save_user` and `save_user_checked`; it answers "off" until the settings are read.
+- **Off**: the last scan's rows go at start and in `snapshot`; no scan, no watched key (EA's is also Battle.net's, so it stays for
+  that), no catalogue read with his tokens, no link or sign-in, Credential Manager not read, no direct download or trial, no
+  update question, no interrupted download shown, not in Setup, Accounts, Direct downloads, the prices or the "not on
+  Steam" lists. A new Ubisoft download under way pauses with its files; an install or update followed in the store's own app
+  goes on there, unwatched.
+- **Kept**: `meta` (favourites, play time, art picks), `cache.art`, `cache.owned_external`, Aster's registries of installed games, saves,
+  `core-direct.json`, every sign-in.
+- **The launcher as a partner is another thing.** A Steam, Epic, GOG or Xbox game that brings the EA app or Ubisoft Connect never meets
+  the switch: `launch_clients.rs` reads the game's own folder, `launch_curtain.rs`, `launcher_windows.rs`, `warp_launchers.rs` and `warp.rs`
+  go by the launcher's programs and windows, the licence watch (`ea_licence.rs`) by the game's installer data. `storeSwitch.test.mjs`
+  fails if one of those files asks.
+- Still there with both off: Game Pass titles of EA and Ubisoft (they are Xbox's; A opens the publisher's app, and an installed copy
+  isn't recognised without the switch), and a launcher he adds to the Apps page himself.
+
+## Download queue, game settings, DLC (3.3.0; boards T25Queue, T25GameSettings, T25Dlc)
+
+**Download queue** (`src-tauri/src/eternal/download_queue.rs`, `src/eternal/downloads/queue.ts`, `queueRules.ts`; log `[core:queue]`):
+- One line for every store, one download at a time. Activities shows Now, Next (numbered), Paused, then Updates ready. A
+  Steam row says "Core is downloading it" (direct) or "Steam is downloading it".
+- X: Pause, Resume, Download now, Move up, Move down, Take out of the queue or Cancel, only what the route can do. Hold A
+  picks a row up, the D-pad moves it, A drops it.
+- Pause works on new Epic, GOG, Amazon, Ubisoft and direct Steam games. Updates and file checks have only Cancel: they would
+  start over. The line isn't kept over a restart of Core.
+- Not in the line, since their own program downloads: Xbox, the EA app, Battle.net, Ubisoft Connect, updates Steam starts.
+- Steam keeps its turn while it works: 5 minutes without a byte, 20 while installing, or its own pause let the next one go.
+- "Waiting for {game} to close": a finished Steam change waits for Steam to be free. A store's own setup programs (Visual
+  C++, DirectX) wait the same way, since Windows may ask for an administrator.
+- A Steam licence shows in Core's reader during a silent install; phase "licence". Declined: the install ends and says so.
+
+**Game settings** (`game/fileRows.tsx`, `fileRowRules.ts`): Files (Where it's installed, Check the files, Language, PCGamingWiki) and
+In your Library (Sort as, Tag); How it starts and Its program sit under Launch. A row a store can't do stays and says why.
+
+**DLC** (`game/DlcPage.tsx`, `dlcRules.ts`): one page for Steam, GOG, Epic and Xbox, from Options and from the game page's DLC
+button (B returns to where it was opened).
+- Steam: switches and Buy as before. With direct downloads the usual way, turning on a missing one downloads it in Core, and the
+  list works without Steam's window.
+- GOG, Epic, Xbox: Install on an owned one, a green check on an installed one, no switch (none can be taken off alone). GOG
+  brings every missing owned one at once. One not owned opens its store page; there are no prices or sizes.
+
+## Friends (3.3.0; boards T25Friends, T25FriendsChat, T25FriendsServices)
+
+- `src/eternal/friends/`: the one Friends page (view id `discord`, unchanged) and widget (id `discord`, unchanged).
+  `friendsRules.ts` rules and tests; `tabRule.ts` when the tab shows; `open.ts` which service, and `openFriends()`;
+  `FriendsTab.tsx` + `FriendsHead.tsx` L2/R2, Discord's own tab kept inside; `SteamPane.tsx`, `XboxPane.tsx` the two pages (also
+  drawn in the Control Center's larger view); `FriendsCard.tsx` the widget (the right stick turns it); `parts.tsx` faces, rows, the
+  call bar; `columns.ts` the focus; `steamEvents.ts`, `xbox.ts` the reads; `noticeOpen.ts` a notice's mark and what A opens;
+  `index.ts` the tab's name and "A friend starts a game" (setting `steamFriendStarts`).
+- Steam's messages and calls go through the Steam app on this PC with "Let Core run Steam updates" on, and only while Core is in front.
+- `src-tauri/src/eternal/xbox_friends.rs`: `xbox_friends_read` (people hub, then Microsoft's documented services; read only,
+  45 s kept, rests when Xbox Live says so) and `xbox_game_bar_open`. The log gets counts and states, never a name, id or token.
+- Kept on this PC in localStorage: `core.friends.last`, `core.friends.card`, `core.friends.steamSeen`, `core.friends.steamRecent`
+  (opaque per-account keys and times, never a name or a word).
+- `steamFriends` is in `RETIRED_CORE_WIDGETS`: hidden in Core's look, its id stays in saved lists.
+- There is no way to write on Xbox anywhere, and no Messages tab there: Microsoft documents no way for another app. A test keeps it
+  so until the owner says yes.
+
+## The screen, mouse mode, settings, drivers (3.3.0; boards T25Screen, T25MouseMode)
+
+- `src-tauri/src/eternal/screen_choice.rs`: the picked screen for every Core window, the 15 s trial (in Rust, so a dead page still
+  goes back), a screen that goes and returns.
+- `src/eternal/screens/`: the picture, the question, the rows of Settings › Video (only with more than one screen). `chosen.ts` is
+  what HDR reads.
+- `src-tauri/src/eternal/mouse_mode.rs`: the ring, when the mode ends, "Mouse mode when it opens", hold Y.
+- `src/eternal/mouse/`: the pill (`pill.ts` when, `MousePill.tsx` how) and the per-game row for PC games (`opens.tsx`, in Game settings ›
+  Controls).
+- `src/eternal/controls/shortcutRows.ts` `mouseRows`: the mode's button map, for the Home + L3 list and Settings › Controllers ›
+  Shortcuts.
+- `src-tauri/src/eternal/driver_removal.rs`, `src/eternal/devices/drivers.tsx`, `driverRules.ts`: Settings › Controllers › Controller
+  drivers: asked first, and removable.
+- `src/eternal/settingsSearch.ts`, `settingsSearchRules.ts`: Settings' search goes through Core's pages.
+- `src/eternal/accounts/xboxAgain.ts`: Settings › Accounts, the quiet row for the new Xbox sign-in.
+- Commands: `core_screens`, `core_screen_try`, `core_screen_keep`, `core_screen_done`, `core_drivers`, `core_driver_remove`. Event:
+  `core-screens`.
+- Settings: `outputDisplay` and `outputMainInGaming` (Aster's); `eternal.mouseOnOpen` (game ids), `eternal.pauseUnderPanel` (off).
+- Registry: `HKLM\SOFTWARE\Eternal\Core` `WithoutHidHide`, `WithoutViGEmBus` (taken out by him; Core's setup clears them), beside
+  `ControllerAccess` (the setup's "Use my controller in administrator windows too").
+
+## Emulation in 3.3.0 (boards T25Cheats, T25Systems)
+
+- `src/eternal/forge/cheatRules.ts`: tells cheats, patches and Cemu packs apart, the short list, hardcore rules. The page is
+  `ForgePage.tsx` › Installed for a ROM.
+- `src/eternal/emulation/systemMarks.tsx` + `system-marks.css`: the drawings of Sega CD, FinalBurn Neo, MS-DOS and ScummVM (tab badge,
+  tile badge, page banner). `consoleShort.ts` `tileName`, `consoleModel.ts` `systemKind`.
+- `src/eternal/emulation/arcadeTwins.ts`, `arcade.tsx`: one tile for a game MAME and FinalBurn Neo both have; the pick is
+  `eternal.arcadeWith`.
+- `src/eternal/emulation/xboxMove.tsx`: X on the Xbox page, xemu to xbased and back. New original Xbox setups get xbased; an xemu
+  one stays until he asks.
+- `src-tauri/src/eternal/xbox_move.rs` (inside emulators.rs as `core_xbox`): how xemu was set up, in
+  `<emulators>\xbox-before-xbased.json`.
+- `src-tauri/src/eternal/emu_own_saves.rs`: mGBA's and melonDS's saves beside the games (backup, sync), or in the one folder their settings name (EmuDeck's): a move copies those into Core's copy's own `saves` and `states` and names them in its settings (`bring`, `tell`).
+- `src-tauri/src/eternal/cemu_choices.rs` (inside cemu_graphics.rs): a pack's `[Preset]` choices in Cemu's settings.xml.
+- Commands: `emu_xbox_state`, `emu_xbox_to_xbased`, `emu_xbox_back`, `emu_cemu_choices`, `emu_cemu_choose`, `emu_patches_now`.
+- Settings: `cheatGames` and `cheatsAsked` (hardcore off while a cheat is on, `emu_launch::hardcore_wanted`), `emuPatches` (off),
+  `arcadeWith`.
+- RomM: `romm.rs` `console_for` ("win"/"pc" is never MS-DOS; neogeo*, fbneo, fba are FinalBurn Neo), `platform_ids` (all platforms
+  of a console, for its BIOS).
+- Saves: `places::kind_for` refuses Sega CD, FinalBurn Neo, MS-DOS, ScummVM; `backup::beside_folder` is where a copy's folders
+  really are (RetroArch's settings, `portable` for Cemu, Vita3K, RPCS3).
+
+Since the whole-build review (3.3.0):
+
+- `direct_jobs.rs`: direct Steam downloads from the press to their end (`Data\core-direct-jobs.json`): pause, resume, cancel,
+  clearing. An entry goes only when installed, taken by Steam's app, or cancelled (then its folder first, its row after).
+- `src-tauri/src/eternal/emu_save_folders.rs`: where each emulator's own settings say its saves are (backup, move, sync), cards kept apart, and the choices Core's copy needs to read them. `missing`: a folder the settings name (or a link leads to) that isn't there stops a move, as settings that can't be read do; one with no saves yet moves with 0.
+- `src-tauri/src/eternal/xemu_files.rs`: xemu's boot ROM, BIOS, hard disk and EEPROM: readiness and the move.
+
+## Shell in 3.3.0 (build/3.3-t-shell; his 3.2.0 tour P1, P2, P4, P5, I1, I3, A1, G1, W1, W2, M3, N7, N8)
+
+- **Top bar with picture in picture (P1):** a Streaming film held by picture in picture (`html.core-pip-holds-stream`) no
+  longer hides the top bar or the hint bar: aster.css and cinema-player.css's hiding rules start with
+  `html:not(.core-pip-holds-stream)`, and App.tsx and Starfield.tsx read `useFilmOnScreen()` (streams/pipHome.ts: the player is
+  open and not held) instead of `useCinemaPlayerOpen()`.
+- **Music at the top (P2, Tour32TopMusic):** music/chip/: the top indicator keeps one width (23.75rem), sits on the clock's
+  line (`--core-chip-line-top`, read from `.topbar-clock`), never folds, and a long title scrolls once (Web Animations, after
+  1.2 s). Log `[core:music] chip: in the top bar at x=…, y=…, N px wide`.
+- **Music card (P2, Tour32MusicCard):** music/bar.css + PlayerBar.tsx: 96 px tall, 84 px up, 104 px in; buttons (all 52 px)
+  centred on the screen; the second line is the artist; Up next is text on the right; one 4 px line 68 px in from each side
+  with the times at its ends (`.cm-playerbar-time.is-at`, `.is-length`). barLayout.ts's foot check is a tenth of the screen.
+- **Volume pop-up (P4):** shell/VolumeMeter.tsx + volume-pill.css: one pill, in Core and over a game. The notice overlay
+  draws it (`CoreOverlayVolume`) when notice_overlay.rs's `coreLook` is on (not Aster mode, notices from the clock).
+- **Music fade (P5):** warpMusicRules.ts: 6 s, even in decibels (to -40 dB, then silence). The level also reaches YouTube
+  Music's page player (`gain` in ytm_player.js, `ytm_player::page_gain`, called from music_exclusive.rs). Log `[core:warp]
+  music: level X applied to the page player`, once per quarter.
+- **FPS overlay (I1):** see the 2.5.0 section above (`tv_edge`).
+- **Close fully (I3):** resume/api.ts's Close fully ends a suspended game at once (`resume_force_close`) without waking it;
+  the old close is the fallback, and the way for an emulated game (`endsFrozen`: RetroArch writes the game's save only as it
+  closes). For those, quiet_close.rs moves the game's windows off every screen before it thaws, never hides them (only a
+  visible window is asked to close), and puts them back when the close fails (`failed`) or after 15 s. `force_close` lifts
+  the mute first (Windows keeps it for the game's next start) and keeps the game listed when Windows won't end it. Log `[core:close] …: Close fully ended it at once, without waking it`.
+- **Clock after the drawer (A1):** CoreActivities.tsx drops `data-core-clock-open` as the close starts and logs the clock's
+  look at +0, 180, 400 and 1000 ms (`[core:activities] clock after close +N ms: …`).
+- **Game view black (G1):** trailerView.tsx's root class is `core-trailer-viewing` (`core-trailer-view` was also the overlay's
+  own class, `position: fixed; opacity: 0`, so the whole page went black); a trailer stuck for 1.5 s ends the view
+  (`core-trailer-still` fades its layer). trailerViewRules.ts `pictureMoving`/`pictureStuck`.
+- **Picture in picture (W1, W2, Tour32Pip):** pip.rs: a new window waits hidden at its final place and shape until the page's
+  first frame (`core-pip-first-frame` → `pip_reveal`, 2.5 s at most), then the page settles in (`.core-pip.is-entering`). A
+  glide sets the size once (`glide_start`) and only moves after (`SWP_NOSIZE`). Outside games, Home + the left stick moves it
+  (`StickMove`, called once per frame from guide.rs), Home + the right stick sizes it, a thin outline shows
+  (`.core-pip.is-moving`), and letting Home go settles it against near edges (`Area::snap`) and keeps the place in
+  `eternal.pipSpot` (shares of the free room; X's corner clears it; it never dodges panels).
+- **Podcast in picture in picture (M3):** music/pipFollow.ts: while picture in picture plays an episode Core opened, YouTube
+  Music's page player is paused, and the top indicator, the Music card and every `usePlayer` screen show the episode and drive
+  picture in picture (playerEngine.ts's PIP-follow hook; −10 s, +30 s, play/pause, seek). ytmEpisode.ts saves its place every
+  10 s and on close.
+- **Steam Controller (N7):** steam_desktop.rs quiets Steam's Steam Controller desktop layouts too (`steam_controller_layout`,
+  every `group_source_bindings` "active" made "inactive"), upgrading files 3.2.0 quieted, and lists one still live.
+- **Steam web passes (N8):** steam_web_read.rs keeps one hidden reader window (`core-steam-read`) and navigates it, for 90 s
+  after the last read, instead of making a WebView2 window per read (each one held the main thread for seconds).
+
+## Media in 3.3.0: Music's page, Next, the widget, the backup check, moves, mpv (build/3.3-t-media; tour items M1, M2, N5, N6, N10, N13, N14)
+- **Page messages (N6).** `ytm_player.js` `post` sends text (`JSON.stringify`), and `ytm_player.rs` `hook` reads text first
+  (`page_message`). An object never got past the window's first WebMessageReceived listener (wry's, which reads text and
+  fails on an object), so Core's listener, added after it, heard nothing. Aster's own page bridges send text too. Every page
+  message now also reaches Tauri's IPC listener, which can't read it and writes one `console.error` into the hidden page.
+- **Next and Previous (N5).** Merged while one is on its way, at three places with one rule (under 6 s, no new song yet):
+  `music/skipMerge.ts` (screens), `ytm_player.rs` `skip_pending`, `ytm_player.js` `stepMerge` (which also drops a press that
+  reaches the page more than 3 s after Rust sent it, `sentAt`). Where the app's queue doesn't follow the song playing
+  (`queueFollows`), a step is `own`: the player's `nextVideo`/`previousVideo`, checked after 1.2 s, then navigation. A pick in a
+  queue that does follow is checked after 1.5 s (was 2.5 s).
+- **Player widget (M2).** `controlCenter/playerDpad.ts`: left and right skip songs; episodes (a feed's, or the YouTube Music
+  episode `ytmEpisode.ts` `followsEpisode` follows), anything over 20 minutes and a PIP video keep 10 s. `PlayerModel.dpad`.
+- **Home first (M1).** `music/homeFirst.ts` (rules), `music/warm.ts` (20 s after start, main window, signed in, no game:
+  `loadYouTubeHome(null, false, "warm")`), `ytm.ts` keeps the last Home in page storage (`core.music.home.v1`, Core's own WebView2
+  profile, never OneDrive) and shows it with "Updating"; `libraryStore.ts` waits for Home (10 s at most) before a stale re-read.
+  Log: `[core:music] home: answer in N ms (open|warm) …`, `[core:music] YouTube Music page: up in N ms (made now)`,
+  `[core:music] warm-up: …`.
+- **Backup player check (N10).** `ytm_native.rs` `decode_silently` takes the player's own path (ranged download with the
+  address's headers, fed to FFmpeg); `decode_problem` names why it didn't decode, in the self-check and the log.
+- **Moves (N13).** `emu_move.rs` `Tally::ready`: the restore point is made just before the first file is written, so a move
+  that finds nothing new keeps none; RetroArch's sort settings and xemu's file names are written only when they change.
+- **mpv (N14).** `streams/mpvSmooth.ts`: display sync not active at the 5 s read is looked at 2 s and 6 s later; if mpv never
+  starts it, interpolation and display sync are set off together for that film (`MpvPlayback.tsx`).
+
+## Pages in 3.3.0 (his 3.2.0 tour: P3 J1 E1-E3 K1 D1 T1 C1 C2 F1 F2 N9 N11 N12; boards Tour32Tabs, Tour32Console, Tour32Club)
+
+- Emulation: `emulation/consolePage.tsx` draws one frame for a console and for All games, Favorites and Installed
+  (`FRAMED_TABS`, `collection` prop): name and count line, Continue playing beside the name, On this PC as small cards,
+  the grid's caption. `consoleModel.ts` `hereFirst`, `onThisPc`, `gridCaption`, `nothingHere`; X › Only on this PC is saved per
+  console (`eternal.consoleOnlyHere`). `views/libraryRows.ts` `evenRows` keeps every box one height in the mixed tabs, and
+  `follow` lets the head keep the scroll while it has the focus.
+- Club: `club/pastModel.ts` (filter, order, rows, moves) under `ClubTab.tsx` `PastPicks` (hero, rows by year, caption).
+- Forge: `emulation_textures.rs` says why a game has nothing (`Why`, `Unread`), `forge/enhancementsRules.ts` words it, and
+  `emulation/coreSetup.ts` `moveProfileToCore` moves the game's emulator to Core's copy from the row.
+- Store: `storefront/storeRules.ts` `fillShelves` and `shelfProbe` (`[core:store]` lines with each shelf's place).
+- Control: the widget's art box is `.core-ctl-wstage`; Core Control's own pads are published as virtual (`guide.rs`,
+  `guide_pad_state.rs` `as_core_pad`).
+- Readers: `eternal/hltb.rs` and `hltb_page.rs` read past guards and name an answer that isn't JSON; `metadata_sources.rs` asks
+  Epic's catalog at graphql.epicgames.com first and pauses quietly when both addresses refuse; `steam_web_read.rs` renews the
+  store and games page before a pass is called signed out (`steam_check.rs` `signed_out_detail`).
+
+## Screens in 3.2.0's tour: the second screen (3.3.0, build/3.3-t-screens; boards Tour32TwoScreens, Tour32Second, Tour32Dock, DockLooks, DockBoth, Tour32Screens)
+
+His rule (25 Dec): well integrated everywhere when the monitor is there, not relied on at all when it isn't. Without it, nothing
+below shows, runs or writes.
+
+- `src-tauri/src/eternal/two_screens.rs`: which screen is the TV, the lower screen (his pick, else the screen under the TV), the
+  watch every 2 s (`core-second-screen`), `when_changed` for each piece that puts something on the monitor, the tour report's
+  "Second screen" section. Setting `eternal.lowerScreen`.
+- `src-tauri/src/eternal/screen_controls.rs`, `src/eternal/screens/ScreensWidget.tsx`, `second.ts`, `secondRules.ts`, `trouble.ts`,
+  `voice.ts`: the Screens card (the LG TV over webOS, the monitor over DDC/CI) and Jarvis's TV and monitor commands.
+  `lgtv.rs` gained `ask` (several requests on one connection).
+- `src-tauri/src/eternal/two_screen_games.rs`, `src/eternal/screens/LowerScreen.tsx`: DS (standalone melonDS, the save copied
+  across and back), 3DS (Azahar's separate windows), Wii U (Cemu's GamePad view). Settings written for one launch and put back
+  (journal `two-screens-session.json` in Core's folder), the black cover on the monitor, the pointer kept there, Swap screens
+  (Now Playing), the touchpad and right stick pointing at the lower screen (control/mod.rs). Settings `eternal.twoScreens`,
+  `twoScreensDs`, `twoScreens3ds`, `twoScreensWiiU`, `twoScreensSwap`, `twoScreensGames`. Event `core-two-screens`.
+- `src-tauri/src/eternal/two_screen_saves.rs`: the DS save across to melonDS and back: the rule (`decide`, by the MD5 both sides
+  last had), the note of what's under way (`two-screens-saves.json` in Core's folder), the kept copies, both emulators' save places.
+  `saves/mod.rs` (`run`, `with_save_file`) waits for it first; `emu_move.rs` doesn't move RetroArch or melonDS while a save is out.
+  `saves/places.rs` finds a RetroArch save sorted by core by the core's own folder name (`corename` in its info file).
+- `src-tauri/src/eternal/dock.rs`, `src/eternal/screens/dock/`: the dock window (`index.html?overlay=core-dock`), fed by the main
+  window (`DockFeed.tsx`, event `core-dock-feed`), its pages and four looks (`Dock.tsx`, `rules.ts`), its rows on the Screens card
+  (`dockRows.ts`), and the frame-cost gate (`dock-gate.json` in Core's folder; under 1% beside a game or the dock stays off
+  beside games). Settings `eternal.dock`, `dockPin`, `dockLook`.
+- `src-tauri/src/eternal/second_open.rs`, `src/eternal/screens/openSecond.tsx`: "Open on the second screen" for a game and a
+  Stremio title, "Move to the TV", everything back when the monitor goes. Event `core-second-open`.
+- `src-tauri/src/eternal/control/screens.rs`, `src/eternal/screens/controllerScreen.ts`, `src/eternal/controls/home.ts`: each
+  controller on one screen; Home twice moves it. With the monitor on, the native Home reader holds the first tap up to 300 ms
+  for a second press (`home_keys.rs` `DoubleHome`, called from guide.rs through `screens::home_frame`), so a double press never
+  opens the Control Center; a glow on that controller's screen shows the press within 50 ms (`core-home-glow`: Core's window,
+  the notice window above a game, or the dock's `core-dock-glow`; CSS `screens/homeGlow.css`). A controller on the monitor:
+  in a Core Control game its virtual pad rests; with Steam Input or "Game sees your controller" its real pad is hidden through
+  `hidhide.rs` (`hide_pad`, `show_pad`, `hide_paths`; one pad by SDL's device path, never its twin) and shown again when it's
+  back, when it goes away, when the monitor goes, and after a Core Control game shows everything (`after_restore`). Guitar and
+  Wii Remotes stay on the TV. Events `core-controller-screen`, `core-home-glow`.
+- Commands: `core_second_screen`, `core_tv_state`, `core_tv_do`, `core_monitor_state`, `core_monitor_do`, `core_two_screens`,
+  `core_two_screens_swap`, `core_dock_show`, `core_dock_gate`, `core_dock_measure`, `core_second_open_state`, `core_second_arm`,
+  `core_second_move`, `core_controller_move`. Logs: `[core:second]`, `[core:screens]`, `[core:twoscreens]`, `[core:dock]`.
+
+## Motion in 3.3.0 (3.2.0 tour, review "Motion"; build/3.3-t-motion)
+
+- **What the two script sites were** (his 3.2.0 log, 93 of 107 blamed long frames, mapped through a build of 82643eb):
+  `index-*.js:21384` is React's scheduler (`performWorkUntilDeadline`, `scheduler:121`), i.e. React's own render work;
+  `input-*.js:40088` is the gamepad poll's frame callback (`src/input.ts:1254`, `poll`): a press that changes the store's
+  `view`, `overlay` or `detailsId` renders every subscriber synchronously at the end of that callback.
+- **Kept-alive tabs are memo** (`App.tsx` lazy imports, `CoreViewsLayer = memo(CoreViews)`, Club and Store in
+  `CoreViews.tsx`): until 3.3.0 every App render (a page change, the Control Center opening) rendered every kept-alive tab
+  again (Music, Streaming, Discord/Friends, Club, Store) and every Core page, whichever was in front.
+- **Tabs learn a page change in a transition** (`src/eternal/look/settle.ts`, `useSettledView`, `tabOn`): the store's
+  `view` still starts the fade-through and the Orbit pill on the press; each tab's `active` (and a first visit's mount)
+  follows `useDeferredValue`, which React renders in ~5 ms slices between frames. The tab being left stops taking input at
+  once; the tab being opened takes it when its render lands. A cover (Control Center, Search, a game's page or menu) has
+  its own higher input layer, so the tab underneath learns it is covered a few frames later.
+- **Library bar** (`shell/libraryBar.tsx`, `useBarLead`): the collection commit 140 ms into the glide is a
+  `startTransition`, the lead let go in the same transition.
+- **Streaming under the Control Center** (`views/CinemaExtras.tsx`, `CinemaBackdropTrailer`): the trailer holds still
+  (paused, the title's picture over it) instead of being torn down and reloaded. Log: `[core:motion] cinema trailer: held
+  still under the Control Center` / `resumed after the Control Center`.
+- **The probe** (`look/motionTrace.ts`, `motionLine.ts`): `move_ms` (press to the first visible movement; a page change
+  watches the page being left), `ready_ms` (a page change: the new tab's render landing; the line runs until then, up to
+  1.5 s), and `src` as a source file and line, looked up in `motion-sites/<chunk>.txt`, which the build writes beside
+  each script (`vite-motion-sites.ts` at the root, `look/motionSitesCodec.ts`, `look/motionSites.ts`). The build asks for
+  hidden source maps only to read them; no `.map` is shipped.
+- **Tour report** (`tour_report.rs`, Motion check): judged for nine moves in ten (fps at the 10th percentile, press,
+  first movement and first frame at the 90th); the review's six moves first; long frames counted by source.
+
+## First in 3.3.0 (build/3.3-t-first; his 3.2.0 tour N1, I2/N2, N3, V1-V3/N4, R1/R2)
+
+- `src-tauri/src/eternal/main_watch.rs`: freeze breadcrumbs (the last Core step on the main thread, the run loop's last event,
+  the page command in flight, a game held under the Control Center), a heartbeat every 5 min, a line for any hold of 1.5 s or
+  more, and at the 5 s warning and before exit 76 the main thread's stack sampled twice (`[core:watch] …`).
+- `src-tauri/src/eternal/home_guard.rs`: a Valve pad's trackpad "stick" counts for the Home dial only when clicked or pushed past
+  0.8 (`dial_reading`, `trackpad_like`); the trackpads and gyro stay away from the game while Home is held (`hushed`).
+- `src/eternal/streams/failedWays.ts`: a way that played an error clip is dimmed "Didn't work last time" for a day (by a one-way
+  hash of its identity, never its link). wayRules.ts reads every AIOStreams formatter's ready/unchecked/download marks.
+- `src/eternal/motion/lgtvRules.ts`: when a press asks the TV to come back (after Core's saver or 10 quiet minutes, once a
+  minute at most); lgtv.rs `wake_for` reads the TV's power state first.
+
+## The 3.3.0 join (build/3.3-tour)
+
+- The six tour slices joined on build/3.3-aster 1e2fc2a. Combined notes: docs/eternal/core-3.3.0-tour.md.
+- `control::session_hides` (control/mod.rs): a controller leaving the monitor keeps its HidHide entries hidden while a Core
+  Control game hides that model (screens.rs `show_again`).
+
+## Small windows load all of Core (looked at for 3.3.0, left for 3.4.0)
+
+`src/main.tsx` imports `App` statically, so every overlay (notices, the dial, HUD, mic badge, picture in picture, FPS, hints, keyboard,
+dock and covers) loads App's 1,270 files, though the notice window needs 138 and the dial 2. Loading `App` only in the last branch looks
+like one line, but it wasn't done without a build to look at, because (counted on the 3.3.0 sources):
+
+- **CSS order.** 59 of App's 198 stylesheets are also an overlay's or Core's (`import("./eternal")`). Split off, they load before App's
+  own 139; 1,153 pairs change places and 204 of those set the same property on the same class. The main window's look could change.
+- **Overlays lean on App's CSS**: the keyboard's `cc-hint-slot` and `cc-hint-reserve` (control-center.css), the hints' `hint-group`
+  (controller-hints.css, slim-hint.css), the notices' `aster-toast-icon` (eternal/anywhere/anywhere.css).
+- **Load order of the code.** Twelve files import each other in a ring (coreApi, eternal/settings, mouse/pill, system/recovery, …). App
+  enters it at one place, each overlay would enter at another; a wrong one is a crash at load, in that window only.
+- **The start.** `./eternal` has to run after App, as now, so its import can't simply run beside App's.
+
+What 3.4.0 should do, in this order, with a build and the render script to compare each window before and after:
+
+1. One file that imports App's stylesheets in today's order, imported by main.tsx in App's place, with a test that keeps it equal to App's
+   own order. Only the code splits then; no rule moves and no overlay loses one.
+2. `const app = isMain ? import("./App") : null` as main.tsx's first statement after its imports, then
+   `app.then(...)` waits for `import("./eternal")` and renders. Its chunk is preloaded, so the main window starts no later. Compare
+   `module-ready` and `welcome-ready` in startup_trace, and `gray_guard`'s first frame, with 3.3.0's.
+3. Open every overlay once in the built app (each `index.html?overlay=…`) and look for a load error, for the ring above.
+4. Then a test like the counts above: no overlay's graph reaches `src/App.tsx`.
+
+## OptiScaler's settings in 3.3.0 (build/3.3-opti)
+
+- `src-tauri/src/eternal/optiscaler_ini.rs`: every key and value name Core writes in OptiScaler.ini, in one place, pure, with tests
+  against `optiscaler_v0.9.5.ini` (a trimmed copy of the shipped one). A name is written only if the installed release's own ini
+  lists it (`Reference`: the copy unpacked in `%LOCALAPPDATA%\Core\Tools\OptiScaler\<version>`); the rest is logged as
+  `[core:optiscaler] <version> doesn't take …` and told to the player. `optiscaler.rs` keeps the files and the commands.
+- Frame generation is FGInput=upscaler with FGOutput=fsrfg (and HUDFix) or xefg since OptiScaler 0.9.0, FGType with [OptiFG]
+  Enabled before it. `optiscaler::start` corrects games set up before 3.3.0 once, never while one runs or is suspended.
+- It and Lossless Scaling's never stack, whichever comes on last (`perf/menus.tsx` `stopOptiFrames`, `configureOpti`, OptiMenu's `save`).
+- Not done: FGInput=dlssg or fsrfg for a game with frame generation of its own. Which one it runs can't be told from its files.
+- OptiScaler's main branch moves its runtimes into an `OptiScaler` folder and calls fsr31 `ffx`: both already handled.

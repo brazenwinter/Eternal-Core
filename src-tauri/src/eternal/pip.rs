@@ -34,6 +34,20 @@ static MOVE: AtomicU64 = AtomicU64::new(0);
 static BIG: AtomicBool = AtomicBool::new(false);
 /// 2.1.0: each opening of the window gets a number; its keep-on-top watch ends when a newer one starts.
 static KEEPER: AtomicU64 = AtomicU64::new(0);
+/// 3.3.0 (W1, his 3.2.0 tour: "the podcast PIP showed an empty window for 1.2 s"): a new window waits hidden at its place
+/// until its page has the video's first frame (`reveal`), or `REVEAL_WAIT_MS` at most.
+static SHOWN: AtomicBool = AtomicBool::new(true);
+/// When the hidden window was placed (ms since Core started), for the log line.
+static PLACED_MS: AtomicU64 = AtomicU64::new(0);
+/// 3.3.0 (W1): a glide asked for while the window was still hidden; it runs once the window shows.
+static PENDING: std::sync::Mutex<Option<(Rect, u32)>> = std::sync::Mutex::new(None);
+/// 3.3.0 (W1): the longest a new window stays hidden waiting for its first frame.
+const REVEAL_WAIT_MS: u64 = 2500;
+
+fn since_start_ms() -> u64 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_millis() as u64
+}
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
@@ -46,6 +60,40 @@ pub enum Size { Small, Medium, Large }
 impl Size {
     /// The window's share of the screen's width.
     fn share(self) -> f64 { match self { Size::Small => 0.24, Size::Medium => 0.33, Size::Large => 0.45 } }
+}
+
+/// 3.3.0 (W2): a place he chose with Home + the left stick, as shares of the free room across and down the screen's work
+/// area (0: against the left or top margin, 1: against the right or bottom one), so it holds at any size.
+#[derive(Deserialize, serde::Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct Spot { pub x: f64, pub y: f64 }
+
+/// 3.3.0 (W2): a screen's work area, in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+
+impl Area {
+    fn margin(self) -> i32 { (f64::from(self.right - self.left) * 0.0125).round() as i32 }
+    /// The window's top-left corner for `spot` at this size.
+    pub fn at(self, spot: Spot, width: i32, height: i32) -> (i32, i32) {
+        let margin = self.margin();
+        let room_x = f64::from((self.right - self.left - 2 * margin - width).max(0));
+        let room_y = f64::from((self.bottom - self.top - 2 * margin - height).max(0));
+        (self.left + margin + (room_x * spot.x.clamp(0.0, 1.0)).round() as i32, self.top + margin + (room_y * spot.y.clamp(0.0, 1.0)).round() as i32)
+    }
+    /// Where a window that was moved freely settles when Home is let go: against each edge it is near (within 8 % of the
+    /// screen's width of it), else where it was; and the spot that place is.
+    pub fn snap(self, rect: Rect) -> (Rect, Spot) {
+        let margin = self.margin();
+        let near = (f64::from(self.right - self.left) * 0.08).round() as i32;
+        let (left, top) = (self.left + margin, self.top + margin);
+        let (right, bottom) = (self.right - margin - rect.width, self.bottom - margin - rect.height);
+        let mut x = rect.x.clamp(left, right.max(left));
+        let mut y = rect.y.clamp(top, bottom.max(top));
+        if x - left < near { x = left } else if right - x < near { x = right }
+        if y - top < near { y = top } else if bottom - y < near { y = bottom }
+        let share = |at: i32, low: i32, high: i32| if high > low { f64::from(at - low) / f64::from(high - low) } else { 0.0 };
+        (Rect { x, y, ..rect }, Spot { x: share(x, left, right), y: share(y, top, bottom) })
+    }
 }
 
 /// A place on the screen, in physical pixels.
@@ -141,13 +189,13 @@ fn control_center_up() -> bool {
 
 /// The corner's rectangle for a video of `aspect` (width over height; None: 16:9) on the screen in front.
 #[cfg(windows)]
-fn corner_rect(corner: Corner, size: Size, aspect: Option<f64>) -> Result<Rect, String> {
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+fn corner_rect(corner: Corner, size: Size, aspect: Option<f64>, spot: Option<Spot>) -> Result<Rect, String> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-    // The screen the game (or Core) is on; the work area keeps it clear of a taskbar on a desktop.
+    // 3.3.0: the screen chosen for Core and games, else the one the game (or Core) is on; the work area keeps it clear of a taskbar on a desktop.
     let work = unsafe {
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
-        if GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+        if GetMonitorInfoW(crate::eternal::screen_choice::monitor_for(GetForegroundWindow()), &mut info) == 0 {
             return Err("No screen to show it on".to_owned());
         }
         info.rcWork
@@ -161,21 +209,38 @@ fn corner_rect(corner: Corner, size: Size, aspect: Option<f64>) -> Result<Rect, 
     if height > tallest { height = tallest; width = height * aspect; }
     let (width, height) = (width.round() as i32, height.round() as i32);
     let margin = (screen_w * 0.0125).round() as i32;
+    // 3.3.0 (W2): a place he chose with Home + the left stick, at this size.
+    if let Some(spot) = spot {
+        let (x, y) = Area { left: work.left, top: work.top, right: work.right, bottom: work.bottom }.at(spot, width, height);
+        return Ok(Rect { x, y, width, height });
+    }
     let x = match corner { Corner::TopLeft | Corner::BottomLeft => work.left + margin, _ => work.right - margin - width };
     let y = match corner { Corner::TopLeft | Corner::TopRight => work.top + margin, _ => work.bottom - margin - height };
     Ok(Rect { x, y, width, height })
 }
 
+/// 3.3.0 (W2): the work area of the screen picture in picture is on.
+#[cfg(windows)]
+fn area_of(hwnd: isize) -> Option<Area> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+        if GetMonitorInfoW(MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST), &mut info) == 0 { return None; }
+        let work = info.rcWork;
+        Some(Area { left: work.left, top: work.top, right: work.right, bottom: work.bottom })
+    }
+}
+
 /// Opens (or moves) the window to its corner. `glide_ms` moves an open window there smoothly from where it is.
-pub(crate) fn place(app: &AppHandle, corner: Corner, size: Size, aspect: Option<f64>, glide_ms: u32) -> Result<(), String> {
+pub(crate) fn place(app: &AppHandle, corner: Corner, size: Size, aspect: Option<f64>, glide_ms: u32, spot: Option<Spot>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let target = corner_rect(corner, size, aspect)?;
+        let target = corner_rect(corner, size, aspect, spot)?;
         if is_open() && app.get_webview_window(LABEL).is_some() && glide_ms > 0 { return glide(app, target, glide_ms); }
         open_at(app, target)
     }
     #[cfg(not(windows))]
-    { let _ = (app, corner, size, aspect, glide_ms); Err("Picture in picture needs Windows".into()) }
+    { let _ = (app, corner, size, aspect, glide_ms, spot); Err("Picture in picture needs Windows".into()) }
 }
 
 #[cfg(windows)]
@@ -194,9 +259,11 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
         let result = (|| {
+            let mut made = false;
             let window = match handle.get_webview_window(LABEL) {
                 Some(window) => window,
                 None => {
+                    made = true;
                     let mut builder = WebviewWindowBuilder::new(&handle, LABEL, WebviewUrl::App("index.html?overlay=core-pip".into()))
                         .title("Core").visible(false).focused(false).focusable(false).decorations(false)
                         .transparent(true).resizable(false).skip_taskbar(true).shadow(false).always_on_top(true)
@@ -211,10 +278,17 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
                 }
             };
             let hwnd = window.hwnd().map_err(|_| "The window didn't open".to_owned())?;
+            // 3.3.0 (W1): a new window is placed at its final size and waits there hidden for its first frame.
+            if made {
+                SHOWN.store(false, Ordering::Release);
+                PLACED_MS.store(since_start_ms(), Ordering::Release);
+                *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            let show = if SHOWN.load(Ordering::Acquire) { SWP_SHOWWINDOW } else { 0 };
             unsafe {
                 let style = GetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE);
                 SetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize);
-                if SetWindowPos(hwnd.0 as _, HWND_TOPMOST, target.x, target.y, target.width, target.height, SWP_NOACTIVATE | SWP_SHOWWINDOW) == 0 {
+                if SetWindowPos(hwnd.0 as _, HWND_TOPMOST, target.x, target.y, target.width, target.height, SWP_NOACTIVATE | show) == 0 {
                     return Err("The window couldn't be placed".to_owned());
                 }
             }
@@ -223,6 +297,7 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
             PIP_HWND.store(hwnd.0 as usize, Ordering::Release);
             let opening = !OPEN.swap(true, Ordering::AcqRel);
             if opening { keep_on_top(&handle, hwnd.0 as isize); }
+            if made { reveal_later(&handle); }
             Ok(())
         })();
         let _ = sender.send(result);
@@ -254,10 +329,16 @@ pub(crate) fn glide(app: &AppHandle, target: Rect, ms: u32) -> Result<(), String
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE};
         if target.width < 32 || target.height < 18 { return Err("That's too small to show a video".into()); }
         let Some(window) = app.get_webview_window(LABEL) else { return Ok(()) };
         let hwnd = window.hwnd().map_err(|_| "The window isn't there".to_owned())?.0 as isize;
+        // 3.3.0 (W1): a window still waiting for its first frame keeps its place; the glide runs once it shows.
+        if !SHOWN.load(Ordering::Acquire) && ms > 0 {
+            MOVE.fetch_add(1, Ordering::AcqRel);
+            *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((target, ms));
+            return Ok(());
+        }
         let serial = MOVE.fetch_add(1, Ordering::AcqRel) + 1;
         let mut from = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let start = if unsafe { GetWindowRect(hwnd as _, &mut from) } != 0 {
@@ -267,17 +348,22 @@ pub(crate) fn glide(app: &AppHandle, target: Rect, ms: u32) -> Result<(), String
             SetWindowPos(hwnd as _, HWND_TOPMOST, rect.x, rect.y, rect.width, rect.height, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         };
         if ms == 0 || start == target { set(target); return Ok(()); }
+        // 3.3.0 (W1, "the glide resizes the native window every 8 ms, which stutters"): the size is set once, where the
+        // window is (see `glide_start`), and only the place glides after that, which Windows moves without a redraw.
+        let from = glide_start(start, target);
+        if from.width != start.width || from.height != start.height { set(from); }
+        let slide = move |x: i32, y: i32| unsafe {
+            SetWindowPos(hwnd as _, HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSIZE);
+        };
         std::thread::Builder::new().name("core-pip-glide".into()).spawn(move || {
             let began = std::time::Instant::now();
             let total = f64::from(ms.min(3000));
             loop {
                 if MOVE.load(Ordering::Acquire) != serial || !is_open() { return; }
                 let t = (began.elapsed().as_secs_f64() * 1000.0 / total).min(1.0);
-                // Close to Core's cubic-bezier(.16, 1, .3, 1): quick to leave, long to settle.
-                let k = 1.0 - (1.0 - t).powi(5);
-                let mix = |a: i32, b: i32| (f64::from(a) + (f64::from(b) - f64::from(a)) * k).round() as i32;
-                set(Rect { x: mix(start.x, target.x), y: mix(start.y, target.y), width: mix(start.width, target.width), height: mix(start.height, target.height) });
-                if t >= 1.0 { return; }
+                let (x, y) = glide_point(from, target, t);
+                slide(x, y);
+                if t >= 1.0 { set(target); return; }
                 std::thread::sleep(std::time::Duration::from_millis(8));
             }
         }).map_err(|_| "The window couldn't move".to_owned())?;
@@ -285,6 +371,181 @@ pub(crate) fn glide(app: &AppHandle, target: Rect, ms: u32) -> Result<(), String
     }
     #[cfg(not(windows))]
     { let _ = (app, target, ms); Ok(()) }
+}
+
+/// 3.3.0 (W1): where a glide starts once the window has its final size: centred where the window was, kept inside the
+/// box both places cover (so a window growing from a corner doesn't start half off the screen).
+pub(crate) fn glide_start(start: Rect, target: Rect) -> Rect {
+    let (width, height) = (target.width, target.height);
+    let left = start.x.min(target.x);
+    let top = start.y.min(target.y);
+    let right = (start.x + start.width).max(target.x + target.width);
+    let bottom = (start.y + start.height).max(target.y + target.height);
+    let x = (start.x + start.width / 2 - width / 2).clamp(left, (right - width).max(left));
+    let y = (start.y + start.height / 2 - height / 2).clamp(top, (bottom - height).max(top));
+    Rect { x, y, width, height }
+}
+
+/// 3.3.0 (W1): the place at `t` (0 to 1) of a glide, on a curve close to Core's cubic-bezier(.16, 1, .3, 1): quick to
+/// leave, long to settle.
+pub(crate) fn glide_point(from: Rect, to: Rect, t: f64) -> (i32, i32) {
+    let k = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(5);
+    let mix = |a: i32, b: i32| (f64::from(a) + (f64::from(b) - f64::from(a)) * k).round() as i32;
+    (mix(from.x, to.x), mix(from.y, to.y))
+}
+
+/// 3.3.0 (W1): shows the window that waited hidden for its first frame (`why` goes in the log), then runs a glide asked
+/// for meanwhile. The page plays its own entrance when it hears "core-pip-revealed".
+pub(crate) fn reveal(app: &AppHandle, why: &str) {
+    if SHOWN.swap(true, Ordering::AcqRel) || !is_open() { return; }
+    let Some(window) = app.get_webview_window(LABEL) else { return };
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindowAsync, HWND_TOPMOST, SWP_ASYNCWINDOWPOS,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE};
+        unsafe {
+            ShowWindowAsync(hwnd.0 as _, SW_SHOWNOACTIVATE);
+            SetWindowPos(hwnd.0 as _, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        }
+    }
+    let waited = since_start_ms().saturating_sub(PLACED_MS.load(Ordering::Acquire));
+    crate::log::info(&format!("[core:pip] window shown {waited} ms after it was placed ({why})"));
+    let _ = window.emit_to(LABEL, "core-pip-revealed", ());
+    let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((target, ms)) = pending { let _ = glide(app, target, ms); }
+}
+
+/// 3.3.0 (W1): a window whose first frame never comes still shows after `REVEAL_WAIT_MS`.
+fn reveal_later(app: &AppHandle) {
+    let app = app.clone();
+    let opening = KEEPER.load(Ordering::Acquire);
+    let _ = std::thread::Builder::new().name("core-pip-reveal".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(REVEAL_WAIT_MS));
+        if KEEPER.load(Ordering::Acquire) == opening { reveal(&app, "no first frame after 2.5 s; shown anyway"); }
+    });
+}
+
+/// 3.3.0 (W2, his 3.2.0 tour: "Home + stick moves and resizes PIP outside games"; board Tour32Pip): outside a game, while
+/// Home is held, the left stick moves the window freely (faster the further it's pushed) and the right stick, pushed up or
+/// down, makes it a size larger or smaller. A thin outline shows while it moves; when Home is let go it settles against
+/// the edges it's near, and the page keeps that place for Home (eternal.pipSpot). guide.rs calls `step` every frame.
+#[derive(Default)]
+pub(crate) struct StickMove {
+    /// Home + a stick is moving the window now.
+    on: bool,
+    /// The window's place as it moves (fractions of pixels kept between frames).
+    at: Option<(f64, f64)>,
+    last: Option<std::time::Instant>,
+    /// The right stick sized the window and must come back to rest before it sizes it again.
+    sized: bool,
+}
+
+/// The stick's dead zone and the speed at full push (a share of the screen's width per second).
+const STICK_DEAD: f64 = 0.24;
+const STICK_SPEED: f64 = 0.9;
+
+/// 3.3.0 (W2): how far the window goes this frame for a stick at (x, y) (each -1 to 1), over `dt` seconds on a screen
+/// `screen_w` pixels wide: nothing inside the dead zone, then faster the further it's pushed.
+pub(crate) fn stick_step(x: f64, y: f64, dt: f64, screen_w: f64) -> (f64, f64) {
+    let push = x.hypot(y);
+    if push <= STICK_DEAD { return (0.0, 0.0); }
+    let strength = ((push.min(1.0) - STICK_DEAD) / (1.0 - STICK_DEAD)).powf(1.6);
+    let speed = screen_w * STICK_SPEED * strength * dt.clamp(0.0, 0.05);
+    (x / push * speed, y / push * speed)
+}
+
+impl StickMove {
+    /// One frame. `held`: Home is held outside a game; `armed`: each stick has been at rest since Home went down. Returns
+    /// whether a stick did something (the Home press then counts as a chord, not a tap).
+    pub(crate) fn step(&mut self, app: &AppHandle, held: bool, armed: (bool, bool), left: (i16, i16), right: (i16, i16)) -> bool {
+        let now = std::time::Instant::now();
+        let ready = held && is_open() && !big() && SHOWN.load(Ordering::Acquire);
+        if !ready {
+            if self.on { self.finish(app); }
+            self.sized = false;
+            self.last = None;
+            return false;
+        }
+        let dt = self.last.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f64());
+        self.last = Some(now);
+        let unit = |value: i16| (f64::from(value) / 32767.0).clamp(-1.0, 1.0);
+        let mut used = false;
+        // The right stick: up a size, down a size (once per push).
+        let (_, ry) = (unit(right.0), unit(right.1));
+        if armed.1 && !self.sized && ry.abs() > 0.6 {
+            self.sized = true;
+            used = true;
+            let spot = self.spot_now(app);
+            let _ = app.emit_to("main", "core-pip-stick", serde_json::json!({ "phase": "size", "by": if ry < 0.0 { 1 } else { -1 }, "spot": spot }));
+        } else if ry.abs() < 0.3 { self.sized = false; }
+        // The left stick: a free move.
+        let (lx, ly) = (unit(left.0), unit(left.1));
+        if armed.0 && lx.hypot(ly) > STICK_DEAD {
+            used = true;
+            self.slide(app, lx, ly, dt);
+        }
+        used || self.on
+    }
+
+    #[cfg(windows)]
+    fn slide(&mut self, app: &AppHandle, x: f64, y: f64, dt: f64) {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE};
+        let Some(hwnd) = app.get_webview_window(LABEL).and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize) else { return };
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(hwnd as _, &mut rect) } == 0 { return; }
+        let Some(area) = area_of(hwnd) else { return };
+        if !self.on {
+            self.on = true;
+            MOVE.fetch_add(1, Ordering::AcqRel); // any glide under way stops
+            let _ = app.emit_to(LABEL, "core-pip-moving", true);
+            crate::log::info("[core:pip] Home + left stick: moving");
+        }
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        let (dx, dy) = stick_step(x, y, dt, f64::from(area.right - area.left));
+        let (mut fx, mut fy) = self.at.unwrap_or((f64::from(rect.left), f64::from(rect.top)));
+        fx = (fx + dx).clamp(f64::from(area.left), f64::from(area.right - width));
+        fy = (fy + dy).clamp(f64::from(area.top), f64::from(area.bottom - height));
+        self.at = Some((fx, fy));
+        unsafe { SetWindowPos(hwnd as _, HWND_TOPMOST, fx.round() as i32, fy.round() as i32, 0, 0, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSIZE); }
+    }
+    #[cfg(not(windows))]
+    fn slide(&mut self, _: &AppHandle, _: f64, _: f64, _: f64) {}
+
+    /// The window's place now, as a spot (no settling against the edges).
+    #[cfg(windows)]
+    fn spot_now(&self, app: &AppHandle) -> Option<Spot> {
+        let (rect, area) = Self::window_now(app)?;
+        let margin = area.margin();
+        let share = |at: i32, low: i32, high: i32| if high > low { (f64::from(at - low) / f64::from(high - low)).clamp(0.0, 1.0) } else { 0.0 };
+        Some(Spot { x: share(rect.x, area.left + margin, area.right - margin - rect.width), y: share(rect.y, area.top + margin, area.bottom - margin - rect.height) })
+    }
+    #[cfg(not(windows))]
+    fn spot_now(&self, _: &AppHandle) -> Option<Spot> { None }
+
+    #[cfg(windows)]
+    fn window_now(app: &AppHandle) -> Option<(Rect, Area)> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let hwnd = app.get_webview_window(LABEL)?.hwnd().ok()?.0 as isize;
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(hwnd as _, &mut rect) } == 0 { return None; }
+        Some((Rect { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }, area_of(hwnd)?))
+    }
+
+    /// Home was let go after a move: the window settles against the edges it's near and the page keeps the place.
+    fn finish(&mut self, app: &AppHandle) {
+        self.on = false;
+        self.at = None;
+        let _ = app.emit_to(LABEL, "core-pip-moving", false);
+        #[cfg(windows)]
+        if let Some((rect, area)) = Self::window_now(app) {
+            let (settled, spot) = area.snap(rect);
+            let _ = glide(app, settled, 200);
+            crate::log::info(&format!("[core:pip] Home let go: settled at {:.0}% across, {:.0}% down", spot.x * 100.0, spot.y * 100.0));
+            let _ = app.emit_to("main", "core-pip-stick", serde_json::json!({ "phase": "end", "spot": spot }));
+        }
+    }
 }
 
 /// 2.1.0: onto a slot of a Core page (the Player card's), given in that page's CSS pixels with the page's own size,
@@ -351,11 +612,11 @@ pub(crate) fn set_big(app: &AppHandle, on: bool, aspect: Option<f64>, ms: u32) -
 
 #[cfg(windows)]
 fn big_rect(app: &AppHandle, aspect: Option<f64>) -> Result<Rect, String> {
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     let hwnd = app.get_webview_window(LABEL).and_then(|window| window.hwnd().ok()).map(|hwnd| hwnd.0 as isize).ok_or("The window isn't there")?;
     let screen = unsafe {
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
-        if GetMonitorInfoW(MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST), &mut info) == 0 { return Err("No screen to show it on".into()); }
+        if GetMonitorInfoW(crate::eternal::screen_choice::monitor_for(hwnd as _), &mut info) == 0 { return Err("No screen to show it on".into()); }
         info.rcMonitor
     };
     let (screen_w, screen_h) = (f64::from(screen.right - screen.left), f64::from(screen.bottom - screen.top));
@@ -570,6 +831,8 @@ fn covering(hwnd: isize, main: isize) -> Option<isize> {
 /// the video to carry on full screen.
 pub(crate) fn close(app: &AppHandle, front: bool) {
     OPEN.store(false, Ordering::Release);
+    SHOWN.store(true, Ordering::Release); // 3.3.0 (W1)
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     BIG.store(false, Ordering::Release);
     KEEPER.fetch_add(1, Ordering::AcqRel);
     stop_keeper();
@@ -649,5 +912,56 @@ fn lower_new_sessions() {
         super::mixer::set_pid_volume(session.pid, set);
         duck_state(|duck| { duck.lowered.insert(session.pid, (session.level, set)); });
         crate::log::info(&format!("pip: lowered process {} to {:.0}%", session.pid, set * 100.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glide_sets_the_size_once_and_then_only_moves() {
+        // 3.3.0 (W1): full screen into a corner: the small window starts in the middle of where the big one was.
+        let full = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let corner = Rect { x: 1400, y: 760, width: 480, height: 270 };
+        assert_eq!(glide_start(full, corner), Rect { x: 720, y: 405, width: 480, height: 270 });
+        // Growing from a corner: kept inside the box both places cover, never half off the screen.
+        let big = Rect { x: 144, y: 81, width: 1632, height: 918 };
+        let from = glide_start(corner, big);
+        assert_eq!((from.width, from.height), (1632, 918));
+        assert!(from.x >= 144 && from.x + from.width <= 1880 && from.y >= 81 && from.y + from.height <= 1030, "{from:?}");
+        // The place runs from the start to the end, quick to leave and long to settle.
+        let start = glide_start(full, corner);
+        assert_eq!(glide_point(start, corner, 0.0), (720, 405));
+        assert_eq!(glide_point(start, corner, 1.0), (1400, 760));
+        let (half, _) = glide_point(start, corner, 0.5);
+        assert!(half > 1300, "past most of the way by half time: {half}");
+    }
+
+    #[test]
+    fn home_and_the_left_stick_move_it_and_letting_go_settles_it_against_near_edges() {
+        // 3.3.0 (W2): nothing inside the dead zone, then faster the further the stick is pushed.
+        assert_eq!(stick_step(0.2, 0.0, 0.016, 1920.0), (0.0, 0.0));
+        let (slow, _) = stick_step(0.5, 0.0, 0.016, 1920.0);
+        let (fast, _) = stick_step(1.0, 0.0, 0.016, 1920.0);
+        assert!(slow > 0.0 && fast > slow * 2.0, "{slow} {fast}");
+        assert!((fast - 1920.0 * 0.9 * 0.016).abs() < 0.01);
+        let area = Area { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let margin = 24;
+        // Near the right and bottom edges: against both, the bottom-right corner's spot.
+        let (settled, spot) = area.snap(Rect { x: 1300, y: 690, width: 480, height: 270 });
+        assert_eq!((settled.x, settled.y), (1920 - margin - 480, 1040 - margin - 270));
+        assert_eq!(spot, Spot { x: 1.0, y: 1.0 });
+        // In the middle of the top: against the top only, left where it was across.
+        let (settled, spot) = area.snap(Rect { x: 700, y: 60, width: 480, height: 270 });
+        assert_eq!((settled.x, settled.y), (700, margin));
+        assert!((spot.x - f64::from(700 - margin) / f64::from(1920 - 2 * margin - 480)).abs() < 1e-9 && spot.y == 0.0);
+        // A spot comes back to the same place at that size.
+        assert_eq!(area.at(spot, 480, 270), (700, margin));
+    }
+
+    #[test]
+    fn a_new_window_waits_hidden_for_at_most_two_and_a_half_seconds() {
+        assert_eq!(REVEAL_WAIT_MS, 2500);
     }
 }

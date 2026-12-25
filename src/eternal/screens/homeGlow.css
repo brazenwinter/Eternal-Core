@@ -1,0 +1,8 @@
+/* Core 3.3.0 (F-screencontrols, his "Lock in both"): with the monitor on, Home's first press waits up to 0.3 s for a second
+   one before the Control Center opens; this soft glow along the top says at once that the press landed. Core's window and
+   the notice window above a game both draw it (controllerScreen.ts, NoticeOverlay.tsx). Opacity only. */
+.core-home-glow { position: fixed; inset: 0 0 auto 0; height: 9vh; pointer-events: none; z-index: 2147483000;
+  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--accent, #E0314A) 55%, transparent) 0%, transparent 100%);
+  animation: core-home-glow 800ms var(--core-ease-out, cubic-bezier(.2, .8, .2, 1)) both; }
+@keyframes core-home-glow { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .core-home-glow { animation-duration: 500ms; } }

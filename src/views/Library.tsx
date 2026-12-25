@@ -1,12 +1,13 @@
+import { useShelfFocus } from "../useShelfFocus";
 import { useShallow } from "zustand/react/shallow";
 import { coreEmptyLine, coreLibraryCollections, useCoreStoreFilter } from "../eternal/library";
 import { orderLibraryTabs, useLibraryTabPrefs } from "../eternal/libraryTabs";
 import { useCoreVr } from "../eternal/vr";
 import { coreEmulationCollections, useCoreTabDraft, useCoreTabMover } from "../eternal/emulation/tabs";
 import { consoleShortName } from "../eternal/emulation/consoleShort"; // Core 2.4.0
-import { CoreConsoleBloom, CoreConsolePage, coreConsoleUp, useConsolePickKey } from "../eternal/emulation/consolePage"; // Core 3.1.0
+import { CoreConsoleBloom, CoreConsolePage, consoleOrder, coreConsoleUp, coreGridMoved, FRAMED_TABS, useConsoleHeadFocused, useConsolePickKey } from "../eternal/emulation/consolePage"; // Core 3.1.0
 import { CoreStoreFilter, coreStoreStep } from "../eternal/libraryStores";
-import { CoreLibraryCount, useBarLead, useGridSlide } from "../eternal/shell/libraryBar"; import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0: the bar moves like Orbit
+import { CoreLibraryCount, useBarLead, useGridSlide } from "../eternal/shell/libraryBar"; import { coreMarksOn, useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0 (coreMarksOn 3.3.0): the bar moves like Orbit
 import { installRommGame, isRommServerGame, useRommInstall, useRommServerTiles } from "../eternal/romm/rommLibrary";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -31,7 +32,7 @@ import { gamePassGames, isGame, isPassTitle, openGameDetails, openGameMenu, open
 import type { Game, Source } from "../types";
 import { SOURCE_NAME } from "../util";
 import { useJustifiedRows, useLibraryRows } from "./libraryRows";
-import { consoleAspect, PORTRAIT_ASPECT, tileAspect, useEmulationCoverAspects } from "../emulationCovers";
+import { consoleAspect, hasWideBoxes, PORTRAIT_ASPECT, tileAspect, useEmulationCoverAspects } from "../emulationCovers";
 import { useCleanArtVersion } from "../eternal/game/boxArt"; // Core 2.4.0
 import { uniqueGames } from "./Browse";
 import { GamePassMark } from "../components/GamePassMark";
@@ -41,6 +42,7 @@ import { applyLibraryView, libraryView, libraryViewChanges, libraryViewOptions, 
 import "./library-rows.css";
 import { useGameSeries } from "../gameSeries";
 import { useSuspendedIds } from "../eternal/home/suspended"; // Core 2.5.0
+import { gameNameOrder } from "../gameOrder";
 
 /** A store whose games the library only shows in full after signing in. */
 type Account = "steam" | "xbox";
@@ -110,7 +112,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const emulationSquare = pcSquare;
   const square = emulation ? emulationSquare : pcSquare;
   const original = emulation && !emulationSquare;
-  const aspects = useEmulationCoverAspects(original);
+  const aspects = useEmulationCoverAspects(emulation);
   const language = useStore((s) => s.settings?.language);
   const reduced = useReducedMotion();
   // Progress ticks update Cover directly. Only membership or a replacement
@@ -144,7 +146,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
         : custom.rules.every((rule) => matchesRule(game, rule))));
       return [{ id: custom.id, label: custom.name, games: found, signIn: [] }] satisfies Filter[];
     }
-    const name = (a: Game, b: Game) => a.name.localeCompare(b.name, locale());
+    const name = gameNameOrder(locale());
     if (emulation) {
       // The Emulation tab: every console game, the favourites, then one collection per console
       // in the order of the consoles' own list.
@@ -217,7 +219,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     const options = libraryViewOptions(entry.id, entry.games, !!entry.source);
     const value = libraryView(options, views[entry.id]);
     const changes = libraryViewChanges(value, options);
-    return { ...entry, games: applyLibraryView(entry.games, value, options, sagaDates, series),
+    return { ...entry, games: consoleOrder(emulation && !custom ? entry.console : undefined, applyLibraryView(entry.games, value, options, sagaDates, series)), // Core 3.3.0: on this PC first
       view: { value, options, changes, key: changes ? JSON.stringify(value) : "" } };
   }), [collections, views, language, sagaDates, series]);
   const [viewPanel, setViewPanel] = useState(false);
@@ -243,6 +245,8 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const barValue = filters[barLead.lead ?? f]?.id ?? filter.id;
   // A new sort or filter enters like another collection: the grid fades in again from the top.
   const page = filter.id + (filter.view?.key ? ":" + filter.view.key : "");
+  const guideShown = active && !custom && !emulation && !guide.complete;
+  const shelfFocus = useShelfFocus(active && !viewPanel && !guideShown);
   const filterPage = useScreenEntry<HTMLDivElement>(page);
   // …and from its first game, as when the collection is chosen.
   const viewKey = filter.view?.key;
@@ -254,12 +258,17 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   }, [filter.id, viewKey]);
   useEffect(() => { if (!active) setViewPanel(false); }, [active]);
   useLayoutEffect(() => { if (filter.id === "others") setSelection({ index: 0 }); }, [coreStore]); // eslint-disable-line react-hooks/exhaustive-deps -- Core: another store starts from its first game
-  const tiles = useMemo<Tile[]>(() => [...filter.games.map((game) => ({ kind: "game" as const, game })), ...filter.signIn.map((store) => ({ kind: "sign-in" as const, store }))], [filter]);
+  // The sign-in comes first: after the last game nobody found it, and the store looked like it only had installed games.
+  const tiles = useMemo<Tile[]>(() => [...filter.signIn.map((store) => ({ kind: "sign-in" as const, store })), ...filter.games.map((game) => ({ kind: "game" as const, game }))], [filter]);
   // Andrea, 14 Dec: the vertical covers of the GOG games not installed are looked up for the whole shelf.
   useEffect(() => { if (active) prefetchGogCovers(filter.games); }, [active, filter.games]);
-  const anchoredIndex = selection.id ? filter.games.findIndex((game) => game.id === selection.id) : -1;
+  const anchoredIndex = selection.id ? tiles.findIndex((x) => x.kind === "game" && x.game.id === selection.id) : -1;
   const i = anchoredIndex >= 0 ? anchoredIndex : Math.min(selection.index, Math.max(0, tiles.length - 1));
-  const setIndex = (index: number) => setSelection({ index, id: filter.games[index]?.id });
+  const setIndex = (index: number) => {
+    const next = tiles[index] as Tile | undefined;
+    if (emulation && !custom) coreGridMoved(); // Core 3.3.0
+    setSelection({ index, id: next?.kind === "game" ? next.game.id : undefined });
+  };
   const tile = tiles[i] as Tile | undefined;
   const game = tile?.kind === "game" ? tile.game : undefined;
 
@@ -281,9 +290,13 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     const list = tiles.map((x) => x.kind === "game" ? tileAspect(aspects, x.game) : PORTRAIT_ASPECT);
     return !filter.console || list.some((value) => Math.abs(value - list[0]) > .01) ? list : null;
   }, [original, filter.console, tiles, aspects, cleanArt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const columnsLayout = useLibraryRows(tiles.length, i, page, rowAspect, active && !tileAspects, !!reduced);
-  const justified = useJustifiedRows(tileAspects, i, page, active, !!reduced);
-  const { grid, scroller, positioning, onScroll } = tileAspects ? justified : columnsLayout;
+  // Core 3.3.0 (3.2.0 tour E1, E3): Core mode's All, Favorites and Installed keep every box one height (evenRows), and while a
+  // console page's head has the focus the grid leaves the scroll to it.
+  const headFocused = useConsoleHeadFocused();
+  const evenTab = emulation && !custom && !filter.console && filter.id in FRAMED_TABS && coreMarksOn();
+  const columnsLayout = useLibraryRows(tiles.length, i, page, rowAspect, active && !tileAspects, !!reduced, !headFocused);
+  const justified = useJustifiedRows(tileAspects, i, page, active, !!reduced, evenTab, !headFocused);
+  const { grid, scroller, range, position, onScroll } = tileAspects ? justified : columnsLayout;
   useGridSlide(grid, filterPage, f, filters.length, coreBar && !reduced); // Core 3.1.0 (M3): L1/R1's grid slides in from that side
   const { start, end } = tileAspects ? justified : columnsLayout;
   const tileHeight = tileAspects ? justified.target : columnsLayout.tileHeight;
@@ -305,8 +318,10 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   });
   // The rows just outside the painted window, decoded before they scroll in: more of them ahead in
   // the direction of travel, and more again while a direction is held.
+  // In the time between two frames: with hundreds of games the list alone takes longer than one frame has.
   useEffect(() => {
     if (!active || !cols || !tileEdge) return;
+    const task = requestIdleCallback(() => {
     const ahead = (isFastNavigation() ? 10 : 4) * cols;
     const up = dir === "u";
     const before = tiles.slice(Math.max(0, start - (up ? ahead : cols * 2)), start);
@@ -329,6 +344,8 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     preloadImages(beyond.reverse(), Priority.preload, libraryPreloads);
     preloadImages(far.reverse(), Priority.preload, libraryPreloads);
     preloadImages(near, Priority.near, libraryPreloads);
+    }, { timeout: 120 });
+    return () => cancelIdleCallback(task);
   }, [active, cols, start, end, tiles, dir, square, tileEdge]);
   // The scaled copies of every cover at this size, made in the background (this collection's first):
   // a row scrolled to for the first time is then a file read, not a picture to decode and scale.
@@ -485,7 +502,6 @@ export function Library({ active, custom, emulation = false }: { active: boolean
       text: "These games are in your store libraries. Pick one to see how to install it." }] : []),
   ];
   // Show the collection each guide step describes.
-  const guideShown = active && !custom && !emulation && !guide.complete;
   const guideStep = libraryGuide[Math.min(guide.index, libraryGuide.length - 1)]?.target;
   useLayoutEffect(() => {
     if (!guideShown || !guideStep) return;
@@ -536,25 +552,30 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           if (guide.index === 0) return guide.finish();
           guide.setIndex(guide.index - 1);
         }} />}
-      <CoreConsoleBloom console={emulation && !custom ? filter.console : undefined} scroller={scroller} />{/* Core 3.1.0 */}
+      <CoreConsoleBloom console={emulation && !custom ? filter.console ?? (filter.id in FRAMED_TABS ? "core" : undefined) : undefined} scroller={scroller} />{/* Core 3.1.0; 3.3.0: the mixed tabs too */}
       {header}
       <div className="library-viewport" ref={filterPage}>
         <div className="grid-scroll library-windowed-scroll" ref={scroller} onScroll={onScroll}>
-          <CoreConsolePage console={emulation && !custom ? filter.console : undefined} index={f} active={active && !viewPanel} scroller={scroller} />
-          <div className={`library-scroll-range ${positioning ? "is-measured" : ""}`} style={positioning}>
-            <div className={`grid library-windowed-grid${tileAspects ? " is-justified" : ""}`} ref={grid} key={page} data-dir={dir}
-              data-console={emulation ? filter.console : undefined} data-core-tab={filter.id /* Core: the Complete tab's Mastery edge */}>
+          <CoreConsolePage console={emulation && !custom ? filter.console : undefined} index={f} active={active && !viewPanel} scroller={scroller}
+            count={filter.games.length} sort={filter.view?.value.sort}
+            collection={emulation && !custom && !filter.console ? { id: filter.id, label: filter.label, games: filter.games } : undefined} />
+          <div className={`library-scroll-range ${range ? "is-measured" : ""}`} style={range}>
+            <div className={`grid library-windowed-grid${tileAspects ? " is-justified" : ""}`} ref={grid} key={page} data-dir={dir} style={position}
+              data-wide-boxes={(emulation && hasWideBoxes(aspects, filter.console)) || undefined} data-core-tab={filter.id /* Core: the Complete tab's Mastery edge */}>
               {(tileEdge ? tiles.slice(start, end) : []).map((x, offset) => {
                 const n = start + offset;
                 if (x.kind === "game") {
-                  const cover = <Cover key={x.game.id} game={x.game} focused={n === i} running={runningIds.has(x.game.id)} coreSuspended={suspendedIds.has(x.game.id)} onClick={pick} onOptions={options} artEdge={tileEdge}
+                  const cover = <Cover shelfFocus={shelfFocus} key={x.game.id} game={x.game} focused={n === i} running={runningIds.has(x.game.id)} coreSuspended={suspendedIds.has(x.game.id)} onClick={pick} onOptions={options} artEdge={tileEdge}
                     storeCoverVisible={active}
                     shape={emulation ? (square ? "square" : "original") : undefined}
                     aspect={original ? tileAspect(aspects, x.game) : undefined} />;
                   return tileAspects ? <div key={x.game.id} className="library-justified-cell" style={justified.cell(n)}>{cover}</div> : cover;
                 }
                 return (
-                  <div key={`sign-in:${x.store}`} className={`cover library-card store-tile ${n === i ? "is-focused" : ""}`} data-ui-click="" onClick={() => (n === i ? openSignIn(x.store) : setIndex(n))}>
+                  <div key={`sign-in:${x.store}`} className={`cover library-card store-tile ${n === i ? "is-focused" : ""}`} role="button"
+                    ref={n === i ? shelfFocus : undefined} tabIndex={n === i ? -1 : undefined}
+                    aria-label={[SOURCE_NAME[x.store], t("Sign in to see all your games")].join(", ")}
+                    data-ui-click="" onClick={() => (n === i ? openSignIn(x.store) : setIndex(n))}>
                     <div className="cover-frame">
                       <div className="library-card-inner store-tile-action">
                         <SourceIcon source={x.store} />

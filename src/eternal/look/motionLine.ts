@@ -13,6 +13,10 @@
 //   layout and paint), forced_ms (style and layout a script forced) and src (where the longest script is: its function's
 //   name, or file:character in the minified build, which the matching source map turns into a line), so the next run
 //   tells whether a stall is script, rendering, or a forced layout, and where.
+// - 3.3.0 (tour Motion, step 3 and 4): move_ms, from the press (or the ask, with no press) to the first frame where what
+//   moves had visibly moved (a page: the page being left starting its fade); ready_ms, for a page change, when the new
+//   tab's own render landed (it renders in slices since 3.3.0, settle.ts); src names the source file and line
+//   (`src=src/input.ts:1254`), looked up in the table the build writes (motionSites.ts) before the line is written.
 // Leaf file (no imports), so node's tests read it as it is (src/eternal/look/motionLine.test.ts).
 
 /** 3.1.0 (M5): "drop" is the Activities drop opening or closing (what=open|close). */
@@ -42,6 +46,10 @@ export type MoveSample = {
   renderMs?: number;
   forcedMs?: number;
   src?: string;
+  /** 3.3.0: to the first visible movement (from the press, or from the ask when no press started it). */
+  moveMs?: number;
+  /** 3.3.0: a page change, to the moment the new tab's own render landed. */
+  readyMs?: number;
 };
 
 /** A long-animation-frame entry, only the parts the probe reads (PerformanceLongAnimationFrameTiming). */
@@ -118,11 +126,26 @@ export function cleanPage(page: string): string {
   return (plain || "unknown").slice(0, 40);
 }
 
+/** 3.3.0: a source site safe for a key=value line (`src/input.ts:1254`, `@tauri-apps/api:12`, `index-Ab12.js:21384`). */
+export function cleanSite(site: string): string {
+  const plain = site.trim().replace(/[^A-Za-z0-9_.:/@-]+/g, "-").replace(/^-+|-+$/g, "");
+  return (plain || "unknown").slice(0, 80);
+}
+
+/** 3.3.0: the first frame (a time on the frames' clock) where the look of what moves differs from its look at the start. */
+export function firstMovement(looks: readonly { at: number; look: string }[], before: string): number | null {
+  for (const frame of looks) if (frame.look !== before) return frame.at;
+  return null;
+}
+
 /** The log line (without the logger's own prefix). */
 export function moveLine(sample: MoveSample): string {
   const parts = [
     `kind=${sample.kind}`, `page=${sample.page}`, ...(sample.what ? [`what=${sample.what}`] : []),
-    `press_ms=${sample.pressMs ?? "-"}`, `first_ms=${sample.firstMs}`, `frames=${sample.frames}`, `dur_ms=${sample.durMs}`,
+    `press_ms=${sample.pressMs ?? "-"}`, `first_ms=${sample.firstMs}`,
+    ...(sample.moveMs !== undefined ? [`move_ms=${Math.round(sample.moveMs)}`] : []),
+    ...(sample.readyMs !== undefined ? [`ready_ms=${Math.round(sample.readyMs)}`] : []),
+    `frames=${sample.frames}`, `dur_ms=${sample.durMs}`,
     `fps=${sample.fps}`, `hz=${sample.hz}`, `worst_ms=${sample.worstMs}`, `over_17ms=${sample.over17}`, `over_25ms=${sample.over25}`,
   ];
   if (sample.longMs) parts.push(`long_ms=${Math.round(sample.longMs)}`);
@@ -130,6 +153,6 @@ export function moveLine(sample: MoveSample): string {
   if (sample.longMs && sample.scriptMs !== undefined) parts.push(`script_ms=${Math.round(sample.scriptMs)}`);
   if (sample.longMs && sample.renderMs !== undefined) parts.push(`render_ms=${Math.round(sample.renderMs)}`);
   if (sample.longMs && sample.forcedMs) parts.push(`forced_ms=${Math.round(sample.forcedMs)}`);
-  if (sample.longMs && sample.src) parts.push(`src=${cleanPage(sample.src)}`);
+  if (sample.longMs && sample.src) parts.push(`src=${cleanSite(sample.src)}`);
   return `[motion] ${parts.join(" ")}`;
 }

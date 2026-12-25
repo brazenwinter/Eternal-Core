@@ -20,7 +20,7 @@ export async function openSteamStorePage(appid: number, wishlist = false) {
     console.warn("[core] store window", reason);
     void core("store_window_fallback", { reason }).catch(() => api.log("warn", `[core] store window: falling back to Steam: ${reason}`));
     try { await core("buy_on_steam", { appid }); }
-    catch { await api.openSteamStore(appid); }
+    catch { await api.openUrl(`https://store.steampowered.com/app/${appid}`); } // 3.3.0: Aster 1.1 dropped open_steam_store
   }
 }
 

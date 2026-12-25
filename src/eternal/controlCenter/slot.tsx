@@ -35,6 +35,7 @@ import { ICONS, agoText, tierFill } from "./xpanel";
 import { WidgetDots } from "./dots";
 import { WidgetOptionsSheet, useWidgetOptions, type SheetRow } from "./options";
 import { discRows } from "../emulation/discs"; // Core 3.1.0: Change disc
+import { swapScreenRows } from "../screens/LowerScreen"; // Core 3.3.0 (S1): Swap screens in a two-screen game
 import { chooseOverlayLevel, lastOverlayLevel, useOverlayChoice, LEVEL_NAMES } from "../perf/state";
 import { nowPlayingPages } from "./cc23";
 import { setSlotEntered, slotTitleKind, usePublishSlotTitle } from "./slotTitle";
@@ -232,6 +233,7 @@ export function nowPlayingRows(game: Game, verdict: { ok: boolean; reason?: stri
     { id: "suspend", title: t("Suspend"), icon: ICONS.moon, disabled: !verdict?.ok, sub: verdict === undefined ? "…" : verdict.ok ? t("Back in seconds") : verdict.reason ?? t("Not for this game"),
       press: () => leave(() => void suspendNow(game), false, true) },
     ...discRows(game, leave), // Core 3.1.0 (emulation item 10): Change disc, for a multi-disc emulated game
+    ...swapScreenRows(game.id, leave), // Core 3.3.0 (S1): Swap screens, while it plays on two screens
     { id: "overlay", title: t("FPS overlay"), icon: ICONS.gauge, value: t(overlay === "off" ? "Off" : LEVEL_NAMES[overlay]), sub: t("More in Start's view"),
       press: () => chooseOverlayLevel(overlayToggle(overlay, lastOverlayLevel())) }, // 2.5.0: Off and the last level, no flashing
     { id: "back", title: t("Back to the game"), icon: ICONS.play, sub: game.name, press: back },

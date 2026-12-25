@@ -1,3 +1,7 @@
+//! Core 3.3.0: xemu's picture and controllers for each launch, kept for an original Xbox that still plays with xemu. Aster
+//! 1.1 removed this file with xemu (xbased plays the original Xbox there); in Core nothing moves to xbased by itself, so a
+//! setup made with xemu keeps working as it did (eternal/aster_guards.rs `XBOX_MOVES_BY_ITSELF`). New setups get xbased.
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -7,11 +11,25 @@ use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item};
 
 use super::{managed_binary_running, managed_emulator_root, rom_discovery::plain_path, GraphicsPreference, GraphicsPreset, VideoCleanup};
-use crate::emulator_bios::{prepare_xemu_first_start, read_firmware_config, store_firmware_config, table_at, write_emulator_config, BIOS_IMPORT};
+use crate::emulator_bios::{read_firmware_config, store_firmware_config, table_at, write_emulator_config, BIOS_IMPORT};
 
 const CONFIG: &str = "xemu.toml";
 const SESSION: &str = ".aster-game-graphics.json";
 const CONFIG_ERROR: &str = "Could not apply the Xbox graphics settings";
+
+/// Core 3.3.0: no welcome screen at the first start once the system files xemu names are all there (Aster's firmware reader
+/// for xemu checked their contents too; it left with xemu).
+fn skip_welcome(root: &Path, document: &mut DocumentMut) -> bool {
+    let general = document.get("general").and_then(Item::as_table_like);
+    if general.and_then(|table| table.get("show_welcome")).is_some() { return false; }
+    let files = document.get("sys").and_then(Item::as_table_like).and_then(|sys| sys.get("files")).and_then(Item::as_table_like);
+    let ready = files.is_some_and(|files| ["bootrom_path", "flashrom_path", "hdd_path"].iter().all(|key|
+        files.get(key).and_then(Item::as_str).is_some_and(|path| !path.is_empty() && root.join(path).is_file())));
+    if !ready { return false; }
+    let Some(general) = table_at(document.as_table_mut(), "general") else { return false };
+    general.insert("show_welcome", toml_edit::value(false));
+    true
+}
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct VideoSettings {
@@ -113,8 +131,8 @@ fn write_video(document: &mut DocumentMut, current: &VideoSettings, next: &Video
         ("window", "fullscreen_exclusive", next.exclusive.map(toml_edit::value), current.exclusive != next.exclusive),
     ] {
         if !changed { continue; }
-        let display = table_at(document.as_table_mut(), "display").map_err(|_| CONFIG_ERROR)?;
-        let settings = table_at(display, group).map_err(|_| CONFIG_ERROR)?;
+        let display = table_at(document.as_table_mut(), "display").ok_or(CONFIG_ERROR)?;
+        let settings = table_at(display, group).ok_or(CONFIG_ERROR)?;
         if let Some(value) = value {
             settings.insert(key, value);
         } else {
@@ -130,7 +148,7 @@ fn update_profile(root: &Path, preference: Option<GraphicsPreference>, monitor: 
     if !plain_path(&config) || !missing(&backup) && (!plain_path(&backup) || !backup.is_file()) { return Err(CONFIG_ERROR); }
     let original = read_firmware_config(&config, CONFIG_ERROR)?.ok_or(CONFIG_ERROR)?;
     let mut document = original.parse::<DocumentMut>().map_err(|_| CONFIG_ERROR)?;
-    let welcome_changed = prepare_xemu_first_start(root, &mut document).map_err(|_| CONFIG_ERROR)?;
+    let welcome_changed = skip_welcome(root, &mut document);
     let before = read_video(&document)?;
     let mut applied = before.clone();
     if before.exclusive == Some(true) { applied.exclusive = Some(false); }
@@ -162,8 +180,8 @@ fn update_profile(root: &Path, preference: Option<GraphicsPreference>, monitor: 
 /// pad are left free: xemu puts a pad connected during play on the first free port. A port bound in the
 /// emulator's settings in Aster stays as chosen.
 fn pad_ports(document: &mut DocumentMut, pads: &[[u8; 16]], native: &super::Overrides) -> Result<bool, &'static str> {
-    let input = table_at(document.as_table_mut(), "input").map_err(|_| CONFIG_ERROR)?;
-    let bindings = table_at(input, "bindings").map_err(|_| CONFIG_ERROR)?;
+    let input = table_at(document.as_table_mut(), "input").ok_or(CONFIG_ERROR)?;
+    let bindings = table_at(input, "bindings").ok_or(CONFIG_ERROR)?;
     let mut changed = false;
     for port in 1..=4usize {
         let key = format!("port{port}");

@@ -47,15 +47,20 @@ pub(crate) fn summary(fetch: &BiosFetch, console: &str) -> String {
 pub async fn fetch(app: AppHandle, address: String, console: String) -> Result<BiosFetch, String> {
     let base = super::romm::server(&address)?;
     super::romm::authorization()?;
-    let platform = super::romm::platforms(&base).await?.into_iter().find(|platform| platform.console.as_deref() == Some(console.as_str()))
-        .ok_or("Your RomM has no platform for that console")?;
-    // The platform comes from the list Core already reads (platforms with games on the server).
-    let response = super::romm::client().get(format!("{base}/api/firmware")).query(&[("platform_id", platform.id.to_string())])
-        .header("Authorization", super::romm::authorization()?).timeout(std::time::Duration::from_secs(30)).send().await
-        .map_err(|_| "Couldn't reach your RomM server".to_string())?;
-    if !response.status().is_success() { return Err(format!("RomM answered {}", response.status().as_u16())); }
-    let list: Value = response.json().await.map_err(|_| "Couldn't read RomM's answer".to_string())?;
-    let files = firmware_files(&list);
+    // Core 3.3.0: every platform that is this console, with games on the server or not.
+    let platforms = super::romm::platform_ids(&base, &console).await?;
+    if platforms.is_empty() { return Err("Your RomM has no platform for that console".into()); }
+    let mut files = Vec::new();
+    for platform in platforms {
+        let response = super::romm::client().get(format!("{base}/api/firmware")).query(&[("platform_id", platform.to_string())])
+            .header("Authorization", super::romm::authorization()?).timeout(std::time::Duration::from_secs(30)).send().await
+            .map_err(|_| "Couldn't reach your RomM server".to_string())?;
+        if !response.status().is_success() { return Err(format!("RomM answered {}", response.status().as_u16())); }
+        let list: Value = response.json().await.map_err(|_| "Couldn't read RomM's answer".to_string())?;
+        for file in firmware_files(&list) {
+            if !files.iter().any(|(_, name, ..): &(u64, String, Option<u64>, super::romm_files::Hashes)| *name == file.1) { files.push(file); }
+        }
+    }
     let settings = app.state::<crate::store::AppState>().user.lock().map(|user| user.settings.clone()).map_err(|_| "busy")?;
     let folder = crate::bios_folder::location(&settings);
     let mut result = BiosFetch { listed: files.len(), ..Default::default() };

@@ -11,7 +11,7 @@
 //   the shoulder pressed (`useGridSlide`, 3.1.0 M3). The one deliberate difference from Orbit, as the board says.
 // FilterRibbon.tsx calls `useCoreTabBar` when Library.tsx passes `coreBar`; Aster mode keeps Aster's ribbon. The Show tab
 // names setting means the same on both bars: off, every tab is an icon, the one you're on too.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { glidePill, glideScroll, pillOff } from "./orbitGlide";
 import { DUR, EASE, staggerMs, tabDirection } from "../look/motion";
 import { useReducedMotionSetting } from "./marks";
@@ -107,8 +107,13 @@ export function useBarLead(commit: (index: number) => void, count: number, off: 
     if (off) { setLead(null); latest.current(next); return; }
     setLead(next);
     timer.current = window.setTimeout(() => {
-      setLead(null);
-      latest.current(next);
+      // 3.3.0 (tour Motion: Library tab 22 fps, a 200 to 330 ms frame in React's scheduler at this commit): the new
+      // collection's grid renders as a transition, in slices that let the pill keep gliding, instead of one long frame
+      // 140 ms into the glide. The lead is let go in the same transition, so the bar never steps back to the old tab.
+      startTransition(() => {
+        setLead(null);
+        latest.current(next);
+      });
     }, BAR_LEAD_MS);
   };
   /** A click or a guide step chose a collection outright: no lead. */

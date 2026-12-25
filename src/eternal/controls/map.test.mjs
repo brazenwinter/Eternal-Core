@@ -94,7 +94,7 @@ test("shortcut defaults are Home and one Core button, unique, and every one work
   assert.equal(map.comboProblem("home+view"), "select");
   assert.equal(map.comboProblem("home+lt"), "volume");
   assert.equal(map.comboProblem("home+rt"), "volume");
-  assert.equal(map.comboProblem("home+r3"), "later"); // mouse mode waits for Aster 1.1
+  assert.equal(map.comboProblem("home+r3"), "mouse"); // 3.3.0: Aster 1.1's mouse and keyboard anywhere
   assert.equal(map.comboProblem("home+up"), "later"); // the house waits for his lights
   assert.equal(map.comboProblem("home+a+b"), "many");
   // Core 3.1.0 (A4, his answer 23 Dec): Home + L3 is the shortcut list, and Home + Start held is its press on pads with no
@@ -104,7 +104,7 @@ test("shortcut defaults are Home and one Core button, unique, and every one work
   assert.equal(map.comboProblem("home+menu@confirm"), "list");
   assert.equal(map.comboProblem("home+menu"), undefined);
   assert.equal(map.comboProblem("r4"), undefined);
-  for (const problem of ["single", "home", "select", "noHome", "volume", "later", "list", "many", "invalid"]) assert.ok(map.COMBO_PROBLEM_WORDS[problem], problem);
+  for (const problem of ["single", "home", "select", "noHome", "volume", "mouse", "later", "list", "many", "invalid"]) assert.ok(map.COMBO_PROBLEM_WORDS[problem], problem);
   assert.equal(map.comboKey({ buttons: ["x", "home"], gesture: "hold" }), "home+x@hold");
   assert.deepEqual(map.parseCombo("home+b@confirm"), { buttons: ["home", "b"], gesture: "confirm" });
   for (const action of map.SHORTCUT_ACTIONS) if (action.defaultCombo) assert.ok(action.inGames, action.id);

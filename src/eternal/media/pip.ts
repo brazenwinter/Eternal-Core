@@ -63,6 +63,9 @@ export type PipState = {
    *  "subtitles" and "audio" commands move each to the next one. */
   subtitles?: string | null;
   audio?: string;
+  /** 3.3.0 (M3): the episode Core opened in picture in picture itself (Music › Podcasts); while it is set, the bar and the
+   *  top indicator follow picture in picture (music/pipFollow.ts). Never set for Stremio's videos. */
+  episode?: { id: string; title: string; show?: string | null; art?: string | null };
 };
 export type PipCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type PipSize = "small" | "medium" | "large";

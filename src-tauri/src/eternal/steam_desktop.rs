@@ -25,6 +25,14 @@
 //!   picks the moment: Core's start before Steam is up, or a quiet restart with nothing running (never while a game runs),
 //!   after his yes once.
 //!
+//! Core 3.3.0 (his 3.2.0 tour N7, "Steam's Desktop layout still drives the Steam Controller": 392 copies of its keys and
+//! clicks dropped, R3 holds cancelled by its trackpad mouse). For the Steam Controller's own Desktop layouts (the Steam
+//! Controller, the Deck's "neptune" and the 2026 controller's "triton" files, and any layout of his for them) the quiet layout
+//! now unbinds everything while Gaming Mode is on: every group the layout's presets switch on is switched off ("active" becomes
+//! "inactive" in `group_source_bindings`, the form Steam itself uses for its mode-shift groups), so no button, pad, stick,
+//! trigger or gyro sends Steam a key, a click or a mouse move. Nothing else in the file changes, and it comes back from the
+//! same backup as before. Other controllers keep 3.2.0's rule (only face buttons bound to Steam's own actions).
+//!
 //! Every step is logged with `[core:steam-desktop]`; the account folder's number is never logged.
 
 use crate::eternal::control::layouts::{parse, Node};
@@ -179,6 +187,57 @@ pub fn quiet_text(text: &str) -> Option<(String, Vec<Bound>)> {
     }
     let taken: Vec<Bound> = bound.into_iter().filter(|b| !steam_bound(&next).contains(b)).collect();
     (!taken.is_empty() && parse(&next).is_some()).then_some((next, taken))
+}
+
+/// Core 3.3.0 (N7): whether a layout file is one of the Steam Controller family's (Steam drives those pads with it outside
+/// games): the original Steam Controller's `desktop.vdf`, the Deck's "neptune" and the 2026 controller's "triton" files, or a
+/// saved layout of his whose place names one of them.
+pub fn steam_controller_layout(path: &str) -> bool {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    name == "desktop.vdf" || ["neptune", "triton", "steamcontroller", "steam_controller"].iter().any(|word| lower.contains(word))
+}
+
+/// Pure (3.3.0, N7): the layout with every group its presets switch on switched off ("active" to "inactive" in each
+/// `group_source_bindings` value), so nothing in it sends input. Returns the new text and how many groups went quiet; None
+/// when none is active (already quiet) or the file can't be read.
+pub fn silent_text(text: &str) -> Option<(String, usize)> {
+    parse(text)?;
+    let list = tokens(text);
+    let mut path: Vec<String> = Vec::new();
+    let mut pending: Option<usize> = None;
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut i = 0;
+    while i < list.len() {
+        let token = &list[i];
+        match token.brace {
+            Some('{') => { path.push(pending.map(|at| list[at].text.to_ascii_lowercase()).unwrap_or_default()); pending = None; }
+            Some(_) => { path.pop(); }
+            None => {
+                if list.get(i + 1).is_some_and(|next| next.brace == Some('{')) { pending = Some(i); }
+                else if let Some(value) = list.get(i + 1).filter(|next| next.brace.is_none()) {
+                    if path.last().map(String::as_str) == Some("group_source_bindings") {
+                        let words: Vec<&str> = value.text.split_whitespace().collect();
+                        if words.iter().any(|word| word.eq_ignore_ascii_case("active")) {
+                            let next: Vec<&str> = words.iter().map(|word| if word.eq_ignore_ascii_case("active") { "inactive" } else { *word }).collect();
+                            edits.push((value.start, value.end, format!("\"{}\"", next.join(" "))));
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    if !path.is_empty() || edits.is_empty() { return None; }
+    let mut next = text.to_owned();
+    for (start, end, value) in edits.iter().rev() { next.replace_range(*start..*end, value); }
+    parse(&next).map(|_| (next, edits.len()))
+}
+
+/// Pure (3.3.0, N7): whether a layout has presets and switches none of their groups on (Core's silent layout).
+pub fn fully_silent(text: &str) -> bool {
+    text.contains("group_source_bindings") && silent_text(text).is_none() && parse(text).is_some()
 }
 
 fn block_bindings(block: &str) -> Vec<String> {
@@ -369,15 +428,25 @@ fn quiet(owed: &mut Owed, root: &Path) -> Vec<String> {
         let file = path.to_string_lossy().into_owned();
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let known = owed.files.iter().position(|q| q.file == file);
-        if known.is_some_and(|at| owed.files[at].written == hash(&text)) { continue; } // still Core's quiet layout
-        let Some((next, taken)) = quiet_text(&text) else {
+        // Still Core's quiet layout. 3.3.0 (N7): a Steam Controller layout Core quieted the 3.2.0 way (face buttons only) is
+        // taken on to fully quiet; its backup already holds his own layout, so it isn't made again.
+        let ours = known.is_some_and(|at| owed.files[at].written == hash(&text));
+        if ours && !(steam_controller_layout(&file) && silent_text(&text).is_some()) { continue; }
+        // 3.3.0 (N7): the Steam Controller family's layouts go fully quiet; other pads keep the face-button rule.
+        let silenced = steam_controller_layout(&file).then(|| silent_text(&text)).flatten();
+        let changed = match silenced {
+            Some((next, groups)) => Some((next, vec![Bound { button: "every input".into(), action: format!("{groups} group(s) switched off") }])),
+            None if steam_controller_layout(&file) && fully_silent(&text) => None,
+            None => quiet_text(&text),
+        };
+        let Some((next, taken)) = changed else {
             // Nothing bound to Steam actions now. If Core had quieted it, it changed since (his edit, or Steam's): it's his.
             if let Some(at) = known { owed.files.remove(at); said.push(format!("{}: changed since Core quieted it, so it stays his (the backup is kept)", shown(&path))); }
             continue;
         };
         // His file as it is now is the copy Core puts back later. An older copy that differs is kept beside it, never lost.
         let backup = backup_of(&path);
-        let same = std::fs::read_to_string(&backup).is_ok_and(|old| old == text);
+        let same = (ours && backup.exists()) || std::fs::read_to_string(&backup).is_ok_and(|old| old == text);
         if !same {
             if backup.exists() {
                 let mut older = backup.file_name().map(|n| n.to_os_string()).unwrap_or_default();
@@ -428,6 +497,14 @@ pub fn status() -> Status {
     let mut quiet = !owed.files.is_empty();
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap_or_default();
+        // 3.3.0 (N7): a Steam Controller layout Core switched off has its bindings still written, but none is live.
+        if steam_controller_layout(&path.to_string_lossy()) {
+            if fully_silent(&text) { continue; }
+            if text.contains("group_source_bindings") {
+                let live = Bound { button: "Steam Controller".into(), action: "Desktop layout still live".into() };
+                if !bound.contains(&live) { bound.push(live); }
+            }
+        }
         for b in steam_bound(&text) { if !bound.contains(&b) { bound.push(b); } }
         let file = path.to_string_lossy();
         if owed.files.iter().any(|q| q.file == file && q.written != hash(&text)) { quiet = false; }
@@ -502,6 +579,32 @@ mod tests {
     use super::*;
 
     const LAYOUT: &str = "\"controller_mappings\"\n{\n\t\"version\"\t\t\"3\"\n\t\"title\"\t\t\"Desktop\"\n\t\"group\"\n\t{\n\t\t\"id\"\t\t\"0\"\n\t\t\"mode\"\t\t\"four_buttons\"\n\t\t\"inputs\"\n\t\t{\n\t\t\t\"button_a\"\n\t\t\t{\n\t\t\t\t\"activators\"\n\t\t\t\t{\n\t\t\t\t\t\"Full_Press\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"bindings\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"binding\"\t\t\"key_press RETURN, Enter\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\t\"button_x\"\n\t\t\t{\n\t\t\t\t\"activators\"\n\t\t\t\t{\n\t\t\t\t\t\"Full_Press\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"bindings\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"binding\"\t\t\"controller_action SHOW_KEYBOARD, Keyboard\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\t\"button_y\"\n\t\t\t{\n\t\t\t\t\"activators\"\n\t\t\t\t{\n\t\t\t\t\t\"Full_Press\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"bindings\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"binding\"\t\t\"controller_action SCREENSHOT\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\t\"group\"\n\t{\n\t\t\"id\"\t\t\"1\"\n\t\t\"mode\"\t\t\"absolute_mouse\"\n\t\t\"inputs\"\n\t\t{\n\t\t\t\"click\"\n\t\t\t{\n\t\t\t\t\"activators\"\n\t\t\t\t{\n\t\t\t\t\t\"Full_Press\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"bindings\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"binding\"\t\t\"mouse_button LEFT\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\t\"preset\"\n\t{\n\t\t\"id\"\t\t\"0\"\n\t\t\"group_source_bindings\"\n\t\t{\n\t\t\t\"0\"\t\t\"button_diamond active\"\n\t\t\t\"1\"\t\t\"right_trackpad active\"\n\t\t}\n\t}\n}\n";
+
+    #[test]
+    fn the_steam_controllers_desktop_layout_goes_fully_quiet() {
+        // Core 3.3.0 (N7): every group switched off, nothing else changed; already quiet means nothing to write.
+        let (silent, groups) = silent_text(LAYOUT).expect("changes");
+        assert_eq!(groups, 2);
+        assert!(silent.contains("\"0\"\t\t\"button_diamond inactive\""));
+        assert!(silent.contains("\"1\"\t\t\"right_trackpad inactive\""));
+        assert!(!silent.contains(" active\""));
+        assert_eq!(silent.replace("inactive", "active"), LAYOUT, "only the switches change");
+        assert!(silent_text(&silent).is_none());
+        assert!(fully_silent(&silent));
+        assert!(!fully_silent(LAYOUT));
+        // A mode-shift group already off stays off, words around it kept.
+        let shifted = LAYOUT.replace("\"right_trackpad active\"", "\"right_trackpad inactive modeshift\"");
+        let (silent, groups) = silent_text(&shifted).expect("changes");
+        assert_eq!(groups, 1);
+        assert!(silent.contains("right_trackpad inactive modeshift"));
+        assert!(silent_text("not a layout {").is_none());
+        // Which files: the Steam Controller family only.
+        assert!(steam_controller_layout("C:\\Steam\\controller_base\\desktop_neptune.vdf"));
+        assert!(steam_controller_layout("C:\\Steam\\controller_base\\templates\\desktop_triton.vdf"));
+        assert!(steam_controller_layout("C:\\Steam\\controller_base\\desktop.vdf"));
+        assert!(!steam_controller_layout("C:\\Steam\\controller_base\\controller_xboxone_desktop.vdf"));
+        assert!(!steam_controller_layout("C:\\Steam\\controller_base\\templates\\desktop_ps5.vdf"));
+    }
 
     #[test]
     fn spots_face_buttons_bound_to_steam_actions() {

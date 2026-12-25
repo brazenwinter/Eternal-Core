@@ -1,3 +1,4 @@
+import { dialogueSample } from "../subtitleSync";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, isTauri } from "../api";
 import { languageCodeVariants } from "../languageCodes";
@@ -18,7 +19,7 @@ import { CinemaOptions, type CinemaOptionSection } from "./CinemaOptions";
 import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard"; // Core 2.0.0: play the next episode
 import { creditsStart } from "../eternal/streams/nextUpRules"; // Core 2.4.0: early only at marked credits
 import { streamSeeThrough, usePipHoldsStream } from "../eternal/streams/pipHome"; // Core 2.3.0
-import { clockHasRun } from "../eternal/streams/wayRules"; // Core 3.2.0 (V2): show a stream once its clock has run 1.5 s
+import { settleSmoothMotion } from "../eternal/streams/mpvSmooth"; // Core 3.3.0 (N14)
 
 /**
  * Stremio playback through libmpv, drawn by mpv under a transparent WebView: every container and codec,
@@ -48,6 +49,8 @@ const OBSERVED = [
   ["seeking", "flag"],
   ["eof-reached", "flag", "none"],
   ["track-list", "node", "none"],
+  ["sub-start", "double", "none"],
+  ["secondary-sub-start", "double", "none"],
   ["volume", "double"],
   ["current-ao", "string", "none"],
   ["vo-configured", "flag"],
@@ -56,7 +59,7 @@ const OBSERVED = [
 ] as const satisfies MpvObservableProperty[];
 
 type MpvTrack = { id: number; type: "video" | "audio" | "sub"; lang?: string; title?: string; codec?: string; selected?: boolean;
-  "demux-channel-count"?: number; "audio-channels"?: number; external?: boolean; default?: boolean; forced?: boolean };
+  "demux-channel-count"?: number; "audio-channels"?: number; external?: boolean; default?: boolean; forced?: boolean; commentary?: boolean; "main-selection"?: number };
 type MpvAudioRecovery = { alive: boolean; attempted: boolean; pending?: Promise<void>; confirmation?: number };
 const hasAudioDevice = (output: unknown) => typeof output === "string" && !!output.trim() && output !== "null";
 const pcmOutput = (format: unknown, rate: unknown) => typeof format === "string" && /^(?:u8|s16|s32|s64|float|double)p?$/i.test(format)
@@ -109,9 +112,11 @@ async function logMpvState(reason: string, engine: CinemaEngineSettings) {
   api.log("info", line);
   if (import.meta.env.DEV) console.info(line);
   const warn = (message: string) => { api.log("warn", message); if (import.meta.env.DEV) console.warn(message); };
+  // Core 3.3.0 (N14): display sync not on yet is looked at again (eternal/streams/mpvSmooth.ts), and set off together
+  // with interpolation if mpv never starts it; this line only says how it stood at the first read.
   if (engine.smoothMotion && state["display-sync-active"] !== "yes")
-    warn(`Cinema mpv smooth motion requested but display sync is not active (video-sync=${state["video-sync"]}, display-fps=${state["display-fps"] ?? "unknown"}, vo=${state["current-vo"]}): no interpolation`);
-  if (engine.smoothMotion && state["interpolation"] !== "yes") warn("Cinema mpv smooth motion requested but interpolation is off");
+    api.log("info", `Cinema mpv smooth motion: display sync not active yet (video-sync=${state["video-sync"]}, display-fps=${state["display-fps"] ?? "unknown"}, vo=${state["current-vo"]}); looking again`);
+  else if (engine.smoothMotion && state["interpolation"] !== "yes") warn("Cinema mpv smooth motion requested but interpolation is off");
   if (engine.exclusive && state["current-ao"] && state["current-ao"] !== "wasapi")
     warn(`Cinema mpv exclusive audio requested but the output is ${state["current-ao"]}: WASAPI refused it`);
   return state;
@@ -135,7 +140,13 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   const [audioOutput, setAudioOutput] = useState<string | null>(null);
   const audioRecovery = useRef<MpvAudioRecovery | null>(null);
   const requestedAudio = useRef<string | null>(null);
-  const [subtitleDelay, setSubtitleDelay] = useState(captions.delay);
+  const [manualDelay, setManualDelay] = useState<number | undefined>(captions.delay || undefined);
+  const [automaticDelay, setAutomaticDelay] = useState<{ key: string; delay: number; speed: number }>();
+  const captionSample = useRef<ReturnType<typeof dialogueSample> | null>(null);
+  const subtitleWrites = useRef(Promise.resolve());
+  const queueSubtitleWrite = (write: () => Promise<unknown>) => {
+    subtitleWrites.current = subtitleWrites.current.then(write).then(() => {}, () => {});
+  };
   const [failure, setFailure] = useState("");
   const [options, setOptions] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -183,7 +194,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
     let clockAdvanced = false;
     let clockSteps = 0;
     let lastClockProbe = 0;
-    let runningFrom: number | undefined; // Core 3.2.0 (V2)
+    let runFrom: number | undefined;
     let checking = false;
     let checkAgain = false;
     const stops: (() => void)[] = [];
@@ -193,7 +204,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       advancedAt = performance.now();
     };
     const report = (outcome: string) => {
-      api.log("info", `Cinema mpv startup source=${local ? "file" : "online"} phase=${phase} elapsed_ms=${Math.round(performance.now() - openedAt)} loaded=${fileLoaded} restarted=${restarted} clock=${clockAdvanced} seeking=${seeking} keyframe_retry=${resumeRetried} outcome=${outcome}`);
+      api.log("info", `Cinema mpv startup source=${local ? "file" : "online"} phase=${phase} elapsed_ms=${Math.round(performance.now() - openedAt)} loaded=${fileLoaded} restarted=${restarted} clock=${clockAdvanced} seeking=${seeking} keyframe_retry=${resumeRetried} duration=${Math.round(progress.current.duration || 0)} outcome=${outcome}`); // Core 3.3.0 (V3): the item's length
     };
     const giveUp = (reason: string) => {
       if (!alive || startedRef.current) return;
@@ -232,8 +243,8 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       report("presented");
       api.log("info", `Cinema mpv first playback frame (${videoPresented ? "picture" : "audio only"})`);
     };
-    // Core 3.2.0 (V2, as Aster 1.2's revealRunning): the clock has run 1.5 s, so the stream plays: it shows now rather than
-    // waiting for mpv to say a picture is up (a dead link still fails at the deadline).
+    // The film is running but mpv never confirmed its picture: the opening screen stayed over it until the
+    // 35-second limit called it a failure. A clock that has gone on for a second and a half is proof enough.
     const revealRunning = () => {
       if (!alive || startedRef.current) return;
       setVideoOut(true);
@@ -241,9 +252,9 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       window.clearTimeout(deadline);
       window.clearTimeout(localWatch);
       window.clearTimeout(resumeWatch);
+      setBuffering(false);
       setStarted(true);
-      report("presented-running");
-      api.log("info", "[core:streams] the stream's clock ran 1.5 s, so Core shows it");
+      report("presented-by-clock");
     };
     const retryResume = async () => {
       if (!alive || startedRef.current || resumeRetried) return;
@@ -270,7 +281,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       if (!alive) return;
       // No preferred subtitle language for mpv to pick on its own: whether subtitles start on is decided below,
       // from the user's automatic-subtitles setting and the audio tracks of this film.
-      const options: Record<string, string> = { ...mpvOptions(engine, { size: captions.size, delay: captions.delay, languages: [], audioLanguages }), ...subtitlePlacement(captions.position), sid: "no" };
+      const options: Record<string, string> = { ...mpvOptions(engine, { size: captions.size, delay: captions.delay, languages: [], audioLanguages }), ...subtitlePlacement(captions.position), sid: "no", "secondary-sid": "no", "secondary-sub-visibility": "no" };
       if (target) options.wid = target.wid;
       if (local) {
         options.cache = "auto";
@@ -291,14 +302,14 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
         else if (name === "time-pos" && typeof value === "number") {
           if (!startedRef.current && Number.isFinite(value) && value >= 0) {
             const step = lastPosition === undefined ? 0 : value - lastPosition;
+            if (runFrom === undefined || step < 0 || step > .5) runFrom = value;
+            else if (fileLoaded && value - runFrom >= 1.5) revealRunning();
             if (step < 0 || step > 1.5 || seeking) clockSteps = 0;
             else if (step > 0) clockSteps++;
             if (clockSteps >= 2 && !clockAdvanced) {
               clockAdvanced = true;
               advancedAt = performance.now();
-              runningFrom = value; // Core 3.2.0 (V2)
             }
-            if (!seeking && clockHasRun(runningFrom, value)) revealRunning(); // Core 3.2.0 (V2): Aster 1.2's revealRunning
             const now = performance.now();
             if (step > 0 && clockAdvanced && !seeking && now - lastClockProbe >= 250) {
               lastClockProbe = now;
@@ -319,12 +330,16 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
         else if (name === "chapter-list") setChapters(value); // Core 2.4.0
         else if (name === "seeking") {
           seeking = !!value;
+          if (seeking) captionSample.current?.seek();
           setBuffering(seeking);
           if (!seeking) void reveal();
         }
         else if (name === "paused-for-cache") setBuffering(!!value);
         else if (name === "eof-reached") setEnded(!!value);
         else if (name === "track-list") setTracks(Array.isArray(value) ? value as MpvTrack[] : []);
+        else if ((name === "sub-start" || name === "secondary-sub-start") && typeof value === "number") {
+          void captionSample.current?.capture(name === "secondary-sub-start", value);
+        }
         else if (name === "volume" && typeof value === "number") setVolume(value);
         else if (name === "current-ao") setAudioOutput(typeof value === "string" && value ? value : null);
         else if ((name === "vo-configured" || name === "video-out-params/w") && value) void reveal();
@@ -375,8 +390,9 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
         setReady(true);
       }
     };
-    const launch = start().catch(() => {
+    const launch = start().catch((error) => {
       if (!alive) return;
+      api.log("warn", `Cinema mpv could not start: ${String(error).replace(/https?:\/\/\S+/g, "address").slice(0, 300)}`);
       giveUp(local ? "mpv-local-open-error" : "mpv-online-open-error");
     });
     return () => {
@@ -389,6 +405,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       if (!releaseSession) return;
       void launch.then(async () => {
         await audio.pending;
+        await subtitleWrites.current;
         await Promise.allSettled(stops.map((stop) => Promise.resolve().then(stop)));
         if (initialized) await destroy().catch(() => {});
       }).catch(() => {}).finally(releaseSession);
@@ -399,7 +416,6 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   // Live settings: audio delay, subtitle size, place and delay, speakers, passthrough.
   useEffect(() => { if (ready) void setProperty("audio-delay", engine.audioDelay).catch(() => {}); }, [ready, engine.audioDelay]);
   useEffect(() => { if (ready) void setProperty("sub-scale", captions.size / 100).catch(() => {}); }, [ready, captions.size]);
-  useEffect(() => { if (ready) void setProperty("sub-delay", subtitleDelay).catch(() => {}); }, [ready, subtitleDelay]);
   useEffect(() => {
     if (!ready) return;
     for (const [name, value] of Object.entries(subtitlePlacement(captions.position))) void setProperty(name, value).catch(() => {});
@@ -488,14 +504,73 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   // Once the picture runs, the active values go to the log: what to check when a setting seems to do nothing.
   useEffect(() => {
     if (!started) return;
-    const timer = window.setTimeout(() => void logMpvState("playing", engine), 5000);
-    return () => window.clearTimeout(timer);
+    let live = true;
+    const timer = window.setTimeout(() => void logMpvState("playing", engine).then((state) => // Core 3.3.0 (N14)
+      settleSmoothMotion(engine.smoothMotion, state["display-sync-active"], { getText, setProperty, log: (level, line) => api.log(level, line) }, () => live)), 5000);
+    return () => { live = false; window.clearTimeout(timer); };
   }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const audioTracks = tracks.filter((track) => track.type === "audio");
   const subtitleTracks = tracks.filter((track) => track.type === "sub");
   const currentAudio = audioTracks.find((track) => track.selected);
-  const currentSubtitle = subtitleTracks.find((track) => track.selected);
+  const currentSubtitle = subtitleTracks.find((track) => track.selected && track["main-selection"] !== 1);
+  // A second, invisible dialogue track supplies timings from this copy of the film.
+  // Never request another subtitle from the network or inspect the audio stream.
+  const textTrack = (track: MpvTrack) => !track.forced && /^(subrip|srt|ass|ssa|webvtt|mov_text|text)$/i.test(track.codec ?? "");
+  const embedded = subtitleTracks.filter((track) => track.external === false && textTrack(track) && !track.commentary);
+  const preferred = audioOrCaptionLanguage(currentSubtitle?.lang);
+  const spoken = audioOrCaptionLanguage(currentAudio?.lang);
+  const reference = currentSubtitle?.external && textTrack(currentSubtitle) && currentAudio
+    ? embedded.find((track) => preferred && audioOrCaptionLanguage(track.lang) === preferred)
+      ?? embedded.find((track) => spoken && audioOrCaptionLanguage(track.lang) === spoken)
+      ?? embedded.find((track) => track.default) ?? embedded[0]
+    : undefined;
+  const syncKey = reference ? [currentSubtitle?.id, reference.id, currentAudio?.id].join("/") : "";
+  const syncReady = ready && loaded && started && !ended && !failure;
+  const manual = manualDelay !== undefined;
+  useEffect(() => {
+    if (!syncReady || !syncKey || manual || !reference || automaticDelay?.key === syncKey) return;
+    const timeout = window.setTimeout(() => sample.expire(), 8 * 60_000);
+    const sample = dialogueSample(getText, (delay, speed = 1) => {
+      window.clearTimeout(timeout);
+      if (delay !== undefined) setAutomaticDelay({ key: syncKey, delay, speed });
+      api.log("info", delay === undefined ? "Cinema captions: no consistent offset"
+        : "Cinema captions: matched embedded dialogue, delay " + delay + " s, speed " + speed.toFixed(5));
+      queueSubtitleWrite(() => setProperty("secondary-sid", "no"));
+      captionSample.current = null;
+    });
+    const id = String(reference.id);
+    captionSample.current = sample;
+    queueSubtitleWrite(async () => {
+      if (captionSample.current === sample) await setProperty("secondary-sid", id);
+    });
+    return () => {
+      window.clearTimeout(timeout);
+      sample.cancel();
+      if (captionSample.current === sample) {
+        captionSample.current = null;
+        queueSubtitleWrite(() => setProperty("secondary-sid", "no"));
+      }
+    };
+  }, [syncReady, syncKey, manual, reference?.id, automaticDelay?.key]);
+  const subtitleDelay = manualDelay ?? (automaticDelay?.key === syncKey ? automaticDelay.delay : 0);
+  // A hand-made delay keeps the speed found for this subtitle: only the shift is the user's.
+  const subtitleSpeed = automaticDelay?.key === syncKey ? automaticDelay.speed : 1;
+  useEffect(() => {
+    if (ready) queueSubtitleWrite(() => setProperty("sub-delay", subtitleDelay));
+  }, [ready, subtitleDelay]);
+  useEffect(() => {
+    if (ready) queueSubtitleWrite(() => setProperty("sub-speed", subtitleSpeed));
+  }, [ready, subtitleSpeed]);
+
+  const chooseSubtitle = (id: string) => {
+    if (id === String(currentSubtitle?.id ?? "no")) return;
+    queueSubtitleWrite(async () => {
+      // Selecting the hidden reference for display requires releasing it first.
+      await setProperty("secondary-sid", "no").catch(() => {});
+      await setProperty("sid", id);
+    });
+  };
 
   // Subtitles on by themselves ("always", or "foreign" when no audio track speaks the preferred language),
   // decided once the file's tracks are known. The preferred language's own tracks first, not forced ones.
@@ -607,9 +682,9 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       { kind: "choice", id: "subtitles", icon: "subtitles", label: c("Subtitle track"), title: t("Subtitles"), selected: String(currentSubtitle?.id ?? "no"),
         choices: [{ id: "no", label: c("Subtitles off") }, ...subtitleChoiceOrder(subtitleTracks.map((track, index) =>
           ({ id: String(track.id), language: track.lang, label: trackLabel(track, index) })), captions.language)],
-        choose: (id) => void setProperty("sid", id).catch(() => {}) },
+        choose: chooseSubtitle },
       { kind: "adjust", id: "sub-delay", icon: "clock", label: c("Subtitle delay"), value: t("{n} s", { n: signed.format(subtitleDelay) }),
-        adjust: (step) => setSubtitleDelay((value) => Math.round((value + step * .1) * 10) / 10) },
+        adjust: (step) => setManualDelay((value) => Math.round(((value ?? subtitleDelay) + step * .1) * 10) / 10) },
       { kind: "choice", id: "caption-position", icon: "arrows-vertical", label: c("Subtitle position"), selected: String(captions.position),
         choices: [...new Set([...captionPositions, captions.position])].sort((x, y) => x - y)
           .map((value) => ({ id: String(value), label: c("{n}% from the bottom", { n: number.format(value) }) })),

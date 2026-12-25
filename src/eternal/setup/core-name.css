@@ -1,0 +1,3 @@
+/* The slot of Core's name on Setup's first and last screens: room for the C left of the orb and R, E right of it
+   (coreNameRules.ts NAME_ROOM; setup-guide.css gives it Aster's «ster»). */
+:root:not(.core-aster-mode) .setup-guide-slot.is-wordmark { --ext-l: .55; --ext-r: 1.292; }

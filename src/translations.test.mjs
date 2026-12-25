@@ -86,6 +86,11 @@ const invariantKeys = new Map([
   ["SEGA Dreamcast", "Sega's Dreamcast, by its full name."],
   ["SEGA Master System", "Sega's Master System, by its full name."],
   ["SEGA Mega Drive", "Sega's Mega Drive, by its full name."],
+  ["SEGA CD", "Sega's CD add-on, by its product name."],
+  ["MS-DOS", "Microsoft operating system name."],
+  ["ScummVM", "The ScummVM project name."],
+  ["FinalBurn Neo", "The FinalBurn Neo arcade emulator name."],
+  ["Arcade (FinalBurn Neo)", "Arcade category with its emulator name."],
   ["SEGA Saturn", "Sega's Saturn, by its full name."],
   ["Sony PlayStation", "Sony's original PlayStation, by its full name."],
   ["Sony PlayStation 2", "Sony's PlayStation 2, by its full name."],
@@ -174,6 +179,9 @@ const invariantKeys = new Map([
   ["720p", "Standard notation for a video resolution."],
   ["1080p", "Standard notation for a video resolution."],
   ["4K", "Standard notation for a video resolution."],
+  // Core 3.3.0: the notification themes go through t() so that Aster's own reads Core; these two are brands.
+  ["Android", "Google's operating system brand, a notification theme."],
+  ["GOG Galaxy", "CD Projekt's launcher brand, a notification theme."],
 ]);
 const identicalIn = new Map([
   ["Album", { it: "The music catalog uses « Album ».", fr: "The music catalog uses « Album ».",
@@ -204,7 +212,6 @@ const identicalIn = new Map([
 const localTables = [
   // These tables are checked even for rows whose callers obtain the key at runtime.
   ["components/GamingSplash.tsx", "splashText", "indexes", "object", "splashText[name]?.[indexes[language()] ?? -1]"],
-  ["components/PowerSettingsPanel.tsx", "labels", "languages", "object", "labels[key]?.[languages.indexOf(language())]"],
   ["components/amdControls.ts", "labels", "languages", "object", "labels[key]?.[languages.indexOf(language())]"],
   ["components/nvidiaControls.ts", "labels", null, "object-with-english"],
   ["components/SystemMonitor.tsx", "headings", "locales", "map", "headings.get(key)?.[locales.indexOf(language())]"],

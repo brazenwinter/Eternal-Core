@@ -21,6 +21,11 @@ pub(super) fn resolve(template: &str, install: &Path, account: &str) -> Option<P
     Some(path)
 }
 
+/// Core 3.3.0: whether `resolve` turned the game's save folder down because OneDrive holds it.
+pub(super) fn held_by_onedrive(template: &str, install: &Path, account: &str) -> bool {
+    resolve_with(template, install, account, known).is_some_and(|path| crate::eternal::core_folders::is_onedrive(&path))
+}
+
 fn resolve_with(
     template: &str, install: &Path, account: &str, locate: impl Fn(Known) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
@@ -101,6 +106,8 @@ pub(super) fn relative(raw: &str) -> Option<PathBuf> {
 pub(super) fn safe_target(path: &Path) -> io::Result<()> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid cloud save path");
     if !path.is_absolute() { return Err(invalid()); }
+    // Core 3.3.0: a save folder that OneDrive holds is never written (this check comes before every cloud save write).
+    if crate::eternal::core_folders::is_onedrive(path) { return Err(invalid()); }
     let mut at = PathBuf::new();
     let mut parts = path.components().peekable();
     while let Some(part) = parts.next() {

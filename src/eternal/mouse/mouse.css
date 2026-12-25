@@ -1,0 +1,18 @@
+/* Core 3.3.0 (board T25MouseMode): the mouse and keyboard pill, the volume pill's shape (shell/core-activities.css). */
+.core-mouse-pill { display: flex; flex-direction: column; align-items: flex-end; gap: .75rem; color: #f4f4f1; }
+.core-mouse-pill-time { font-size: 1.625rem; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 .125rem .75rem rgb(0 0 0 / .8), 0 0 .25rem rgb(0 0 0 / .6); }
+.core-mouse-pill-body {
+  display: flex; align-items: center; gap: .75rem; height: 2.75rem; padding: 0 1.25rem 0 1rem; box-sizing: border-box; white-space: nowrap;
+  border-radius: 999px; background: rgb(20 21 24 / .96); box-shadow: 0 0 0 1px rgb(244 244 241 / .2), 0 .75rem 2rem rgb(0 0 0 / .45);
+  font-size: 1.0625rem; font-weight: 650; line-height: 1.2;
+}
+.core-mouse-pill-body > svg { flex: none; width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.core-mouse-pill-body > svg.is-on { stroke: #E0314A; }
+.core-mouse-pill-line { font-weight: 600; color: rgb(244 244 241 / .64); }
+/* Over a program the notice stack holds it (notifications.css): its own size there, in rem, which already follows the
+   screen. It slides in once and folds away with the banner; its size and place never change while it is up. */
+.aster-notifications .toasts .aster-toast.core-mouse-pill { width: auto; height: auto; zoom: 1; font-family: var(--font-ui, "Google Sans Variable", "Segoe UI", sans-serif); }
+@keyframes core-mouse-pill-in { from { opacity: 0; transform: translateY(-.5rem); } }
+.aster-toast.core-mouse-pill > * { animation: core-mouse-pill-in 200ms cubic-bezier(.2, .8, .2, 1) backwards; }
+.aster-toast.core-mouse-pill.is-leaving > * { opacity: 0; transform: translateY(-.5rem); transition: opacity 200ms cubic-bezier(.4, 0, 1, 1), transform 200ms cubic-bezier(.4, 0, 1, 1); }
+@media (prefers-reduced-motion: reduce) { .aster-toast.core-mouse-pill > * { animation: none; } }

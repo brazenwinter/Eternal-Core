@@ -206,14 +206,7 @@
 /* The volume: a slim gunmetal pill, 300 px, centred in the notices' box under the clock (the window's rule below). */
 .core-volume-window { position: fixed; z-index: 71; top: var(--core-drop-top, 7rem); left: auto; pointer-events: none; }
 .core-volume-window:empty { display: none; }
-.core-volume-pill {
-  display: flex; align-items: center; gap: .875rem; width: 18.75rem; height: 2.75rem; padding: 0 1.125rem; box-sizing: border-box;
-  border-radius: 999px; background: rgb(35 40 46 / .96); box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45); color: #f4f4f1;
-}
-.core-volume-pill .aster-icon { flex: none; width: 1.375rem; height: 1.375rem; }
-.core-volume-track { position: relative; flex: 1; height: .375rem; border-radius: 999px; background: rgb(244 244 241 / .14); overflow: hidden; }
-.core-volume-track > b { position: absolute; inset: 0; border-radius: inherit; background: #f4f4f1; transform: translateX(calc((var(--core-fill, 0) - 1) * 100%)); transition: transform var(--core-dur-1) var(--core-ease-out); }
-.core-volume-level { flex: none; min-width: 2ch; text-align: right; font-size: 1.0625rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 3.3.0 (P4): the pill itself (.core-volume-pill, its track and number) is in volume-pill.css, shared with the overlay. */
 .core-aster-mode .core-volume-window { display: none; }
 
 /* 2.5.0 (Vonn's 2.4.0 tour and his correction of 22 Dec, board T24Activities): the clock heads the box, the box drops from

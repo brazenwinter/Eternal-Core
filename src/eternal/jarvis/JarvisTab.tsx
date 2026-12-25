@@ -42,7 +42,7 @@ import { carOf, homeGrid, HUB_LABELS, HUB_SECTIONS, nextSection, sliderOf, statu
 import { HomeTile, Icon, type HubIcon } from "./HomeTile";
 import { JarvisCore } from "./marks";
 import { useCoreMarks } from "../shell/marks";
-import { todayPicks } from "./picks";
+import { squarePickArt, todayPicks } from "./picks";
 import { JarvisPlay } from "./Play";
 import { jarvisSpeak } from "./speak";
 import { publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
@@ -301,7 +301,7 @@ function TodaySection({ active, go, rows }: { active: boolean; go: (section: Hub
     <div className="core-hub-picks">
       {picks.map((pick) => {
         const hours = hltbCached(pick.game)?.main;
-        const art = pick.game.art.hero.length ? pick.game.art.hero : pick.game.art.cover;
+        const art = squarePickArt(pick.game);
         return <button key={pick.game.id} type="button" data-hub-item={`pick:${pick.game.id}`} className={`core-hub-pick${focus(`pick:${pick.game.id}`)}`}
           onClick={() => openGameDetails(pick.game)}>
           <span className="core-hub-art" aria-hidden="true">{art.length > 0 && <Img srcs={art} />}</span>

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, existsSync } from "node:fs";
-import { chipFolds, chipLit, chipShown, chipSubject, LIT_MS, MUSIC_VIEWS, PAUSED_KEEP_MS, TELL_MS } from "./chipRules.ts";
+import { CHIP_GAP_REM, CHIP_SCROLL_REST_MS, CHIP_WIDTH_REM, chipLit, chipScroll, chipShown, chipSubject, LIT_MS, MUSIC_VIEWS, PAUSED_KEEP_MS } from "./chipRules.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const clear = { game: false, video: false, pipBig: false, motion: false, controlCenter: false, sheet: false, drop: false, trailer: false, away: false, hidden: false };
@@ -21,20 +21,20 @@ test("not on the Music page (its own card is the player), and anything covering 
   for (const key of Object.keys(clear)) assert.equal(chipShown({ ...base, cover: { ...clear, [key]: true } }), false, key);
 });
 
-test("lit for 4 s after a change or a press; a folded chip tells the new title for 4 s", () => {
+test("lit for 4 s after a change or a press", () => {
   assert.equal(chipLit(10_000, 9_000, 0), true);
   assert.equal(chipLit(10_000 + LIT_MS, 10_000, 0), false);
-  assert.equal(TELL_MS, 4000);
 });
 
-test("folds when the page's tab row runs out of room, and opens only when it would fit again", () => {
-  const chip = { full: 320, folded: 60 };
-  assert.equal(chipFolds({ need: 0, have: 0, ...chip, isFolded: false }), false, "no tab row: never folded");
-  assert.equal(chipFolds({ need: 800, have: 900, ...chip, isFolded: false }), false);
-  assert.equal(chipFolds({ need: 1200, have: 900, ...chip, isFolded: false }), true, "Emulation's consoles");
-  // Folded, the row got 260 px back: it stays folded until the row fits with the chip full.
-  assert.equal(chipFolds({ need: 1000, have: 1160, ...chip, isFolded: true }), true, "would overflow again: stays folded");
-  assert.equal(chipFolds({ need: 880, have: 1160, ...chip, isFolded: true }), false, "fits with room to spare: opens");
+test("3.3.0 P2: one steady size, 36 px from the clock; a long title scrolls once, a short one doesn't", () => {
+  assert.equal(CHIP_WIDTH_REM, 23.75, "380 px at 1080p");
+  assert.equal(CHIP_GAP_REM, 2.25, "36 px at 1080p");
+  assert.equal(chipScroll(0), null);
+  assert.equal(chipScroll(3), null, "a few pixels over: the edge fade is enough");
+  const plan = chipScroll(120);
+  assert.equal(plan.distance, 144);
+  assert.ok(plan.ms > CHIP_SCROLL_REST_MS * 2, "waits at both ends and moves in between");
+  assert.ok(chipScroll(400).ms > plan.ms, "an even speed: further takes longer");
 });
 
 test("the words after the title: the notice, a song on its way, Paused, the artist", () => {
@@ -45,23 +45,32 @@ test("the words after the title: the notice, a song on its way, Paused, the arti
   assert.equal(chipSubject({ loading: false, paused: false, artist: null, episode: true }, words), "Podcast");
 });
 
-test("board Tour31Player: a 46 px chip with a 32 px cover in the top bar, left of the clock", () => {
+test("board Tour32TopMusic: 380 px, no box, the clock's type and the clock's line, never folded", () => {
   const css = read("./chip.css");
-  const rule = css.slice(css.indexOf(".core-chip {"), css.indexOf("}", css.indexOf(".core-chip {")));
-  assert.match(rule, /height: 2\.875rem/);
-  assert.match(rule, /border-radius: \.875rem/);
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = plain.slice(plain.indexOf(".core-chip {"), plain.indexOf("}", plain.indexOf(".core-chip {")));
+  assert.match(rule, /width: 23\.75rem/);
+  assert.match(rule, /margin-right: calc\(2\.25rem - 1\.4rem\)/, "36 px from the clock, with the row's 1.4rem gap");
   assert.match(rule, /pointer-events: none/);
+  assert.doesNotMatch(rule, /background|box-shadow|border-radius/, "no glass box");
   assert.match(css, /\.core-chip-art \{[^}]*width: 2rem; height: 2rem/);
-  assert.match(css, /\.core-chip-words \{[^}]*font-size: 1\.25rem/);
-  assert.match(css, /\.core-chip\.is-folded \{ width: 2\.875rem/);
+  assert.match(css, /\.core-chip-words \{[^}]*font-size: var\(--shell-clock-font-size/, "the clock's own type size");
+  assert.match(css, /\.core-chip-line \{[^}]*height: \.25rem/, "a 4 px line, like the download line");
+  assert.match(css, /top: calc\(var\(--core-chip-line-top[^;]*\+ \.375rem\)/, "6 px under, at the clock's line");
   assert.match(css, /transform: scaleX\(var\(--core-chip-at/);
-  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /transition:[^;]*\b(width|height|left|top|right|bottom)\b/, "motion on transform and opacity only");
+  assert.match(css, /\.core-chip\.is-long:not\(\.is-scrolling\) \.core-chip-words \{[^}]*mask-image: linear-gradient\(90deg, #000 82%, transparent\)/);
+  assert.doesNotMatch(plain, /is-folded/, "it never folds");
+  assert.doesNotMatch(plain, /transition:[^;]*\b(width|height|left|top|right|bottom)\b/, "motion on transform and opacity only");
   assert.match(css, /html\.core-aster-mode \.core-chip \{ display: none; \}/);
   const bar = read("../../../components/TopBar.tsx");
   assert.match(bar, /\{core && <PlayerChip \/>\}\n\s*<ShellHeaderStatus/, "mounted in the bar, just before the clock");
   const chip = read("./PlayerChip.tsx");
   assert.match(chip, /\[core:music\] chip: in the top bar at/);
+  assert.match(chip, /px wide/);
   assert.match(chip, /usePlayerChipAway/);
+  assert.match(chip, /querySelector<HTMLElement>\("\.topbar \.topbar-clock"\)/, "the line is placed from the clock");
+  assert.match(chip, /inner\.animate\(/, "the scroll runs on the compositor");
+  assert.doesNotMatch(chip, /chipFolds|TAB_ROW/);
 });
 
 test("the old strip at the page's foot is gone, and nothing keeps room for it", () => {

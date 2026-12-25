@@ -94,7 +94,7 @@ export function MusicHome({ active, linked, signIn }: { active: boolean; linked:
     </Shelf>}
 
     {picks.length > 0 && <section className="cm-section cm-picks24" aria-label={t(quick?.title || "Quick picks")} data-cm-section="">
-      <header className="cm-head"><h2>{t(quick?.title || "Quick picks")}</h2><span className="cm-note">{t("Start radio from a song")}</span></header>
+      <header className="cm-head"><h2>{t(quick?.title || "Quick picks")}</h2><span className="cm-note" role="status">{home.fromDisk && home.loading ? t("Updating") : t("Start radio from a song")}</span></header>
       <Row id={rows[1].id} layout={lines(3)} className="cm-cards">
         {picks.map((item, index) => <SongRow key={item.key} id={`pick:${item.key}`} title={item.title} subtitle={item.artist ?? undefined}
           art={item.art} duration={item.duration} item={item} onPress={() => void player.playQueue(picks, index)} />)}

@@ -33,6 +33,30 @@ function pressWords(kind: string | null | undefined, parts: readonly PadPart[], 
 const labelOf = (action: string) => SHORTCUT_ACTIONS.find((entry) => entry.id === action)?.label ?? action;
 const order = (action: string) => { const at = SHORTCUT_ACTIONS.findIndex((entry) => entry.id === action); return at < 0 ? 99 : at; };
 
+/** Core 3.3.0 (board T25MouseMode): what each button does while the mouse and keyboard mode is on. The map is Aster's own
+ *  (src-tauri/src/app_controller.rs CONTROLS, for `Scope::Anywhere`), and the keyboard's hold is for his apps and web pages,
+ *  where a press of the same button is Escape (src-tauri/src/eternal/mouse_mode.rs HoldY). */
+const MOUSE_MAP: readonly { id: string; parts: readonly PadPart[]; does: string; detail?: string; held?: boolean }[] = [
+  { id: "move", parts: ["leftStick"], does: "Move the pointer" },
+  { id: "scroll", parts: ["rightStick"], does: "Scroll" },
+  { id: "click", parts: ["a"], does: "Click", detail: "hold: drag" },
+  { id: "right", parts: ["x"], does: "Right click" },
+  { id: "escape", parts: ["b"], does: "Escape" },
+  { id: "keyboard", parts: ["y"], does: "Keyboard on screen" },
+  { id: "enter", parts: ["menu"], does: "Enter" },
+  { id: "arrows", parts: ["up", "down", "left", "right"], does: "Arrow keys" },
+  { id: "pages", parts: ["lb", "rb"], does: "Back and forward" },
+  { id: "volume", parts: ["lt", "rt"], does: "Quieter or louder" },
+  { id: "apps", parts: ["y"], held: true, does: "Keyboard on screen", detail: "in apps and web pages, mode off" },
+];
+/** Pure: that map in this pad's words. Only a part the pad lacks dims a row: on their own the N64's C buttons are X and Y. */
+export function mouseRows(kind: string | null | undefined): ListRow[] {
+  return MOUSE_MAP.map(({ id, parts, does, detail, held }): ListRow => {
+    const words = parts.length > 2 ? "D-pad" : parts.map((part) => partName(kind, part) ?? partName("generic", part) ?? part).join(" / ");
+    return { id: `mouse-${id}`, press: held ? `Hold ${words}` : words, does, detail, dim: whyNot(kind, parts.filter((part) => !partName(kind, part))) };
+  });
+}
+
 /** Pure: the whole list for a pad kind (null: Core doesn't know which pad is in his hand) and his table. */
 export function shortcutList(kind: string | null | undefined, table: ListTable): ListSection[] {
   const sections: ListSection[] = [];
@@ -68,11 +92,13 @@ export function shortcutList(kind: string | null | undefined, table: ListTable):
   if (!!quieter === !!louder) core.push({ id: "core-volume", press: `${home} + ${partName(kind, "lt") ?? "L2"} / ${partName(kind, "rt") ?? "R2"}`, does: "Quieter or louder", dim: quieter });
   else core.push({ id: "core-quieter", press: pressWords(kind, ["lt"]), does: "Quieter", dim: quieter },
     { id: "core-louder", press: pressWords(kind, ["rt"]), does: "Louder", dim: louder });
-  core.push({ id: "core-mouse", press: pressWords(kind, ["r3"]), does: "Mouse mode", dim: partProblem(kind, "r3") ?? "Comes with Aster 1.1" });
+  core.push({ id: "core-mouse", press: pressWords(kind, ["r3"]), does: "Mouse and keyboard mode", detail: `${partName(kind, "y") ?? "Y"}: the keyboard`, dim: whyNot(kind, ["r3"]) });
   const list = listPress(kind);
   core.push({ id: "core-list", press: hasStickClick(kind) ? pressWords(kind, ["l3"]) : pressWords(kind, ["menu"], true), does: "This list",
     detail: list.combo === "home+menu@hold" ? "no stick to click" : undefined });
   sections.push({ title: "Core", sub: "Home + a button", rows: core });
+
+  sections.push({ title: "Mouse and keyboard", sub: "While the mode is on", rows: mouseRows(kind) });
 
   // The sticks: emulators on the right one, PC games on the left one.
   const stick = (side: "right" | "left"): ListRow[] => STICK_SHORTCUTS.filter((item) => item.stick === side).map((item) => {

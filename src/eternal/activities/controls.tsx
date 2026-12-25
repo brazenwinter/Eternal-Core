@@ -11,8 +11,15 @@ import { noticeRows } from "./noticeRows";
 import { pressSteamRow, steamRowAction, updateNotice, type Entry, type useActivityModel } from "./model";
 import { coreSteamCheckWhy } from "../devices/steamInstall";
 import { steamPhase } from "../devices/steamPhase";
+import { queueAct } from "../downloads/queue";
+import type { Act } from "../downloads/queueRules";
+import { SHEET_ICONS, sheetIcon } from "../ui/OptionsSheet";
 
 type Model = ReturnType<typeof useActivityModel>;
+const NOW = sheetIcon("M5 4h14M12 20V8M7 13l5-5 5 5");
+const UP = sheetIcon("M12 20V5M6 11l6-6 6 6");
+const DOWN = sheetIcon("M12 4v15M6 13l6 6 6-6");
+const PAUSE = sheetIcon("M8 5v14M16 5v14");
 /** How long a cleared notice slides out before it goes. */
 export const SLIDE_MS = 200;
 
@@ -39,8 +46,25 @@ export function activitySheetRows(model: Model, selected: Entry | undefined, cle
     const row = selected.row;
     rows.push({ id: "check", label: t("Check why"), detail: row.title, run: () => coreSteamCheckWhy({ id: row.gameId!, name: row.title }) });
   }
+  // 3.3.0 (board T25Queue): the queue's own rows, only what this download's store can really do: Download now, Move up and
+  // down, Pause where it goes on from the same files, and Cancel.
+  if (selected?.kind === "activity" && selected.row.queue) {
+    const { gameId, title, queue } = selected.row;
+    const can = (action: Act) => !!gameId && queue.place.acts.includes(action);
+    const act = (action: Act) => () => { sound.success(); queueAct(gameId!, action); };
+    if (can("resume")) rows.push({ id: "queue-resume", label: t("Resume"), detail: title, icon: SHEET_ICONS.play, run: act("resume") });
+    if (can("now")) rows.push({ id: "queue-now", label: t("Download now"), detail: t("The one downloading now waits, or finishes first where it can't"), icon: NOW, run: act("now") });
+    if (can("up")) rows.push({ id: "queue-up", label: t("Move up"), icon: UP, run: act("up") });
+    if (can("down")) rows.push({ id: "queue-down", label: t("Move down"), icon: DOWN, run: act("down") });
+    if (queue.pause) rows.push({ id: "pause", label: t("Pause"), detail: title, icon: PAUSE, run: queue.pause });
+    if (selected.row.action?.kind === "open-client") {
+      const action = selected.row.action;
+      rows.push({ id: "open-client", label: t("Open its store"), detail: t("It downloads there"), icon: SHEET_ICONS.external, run: () => model.run(action.run) });
+    }
+  }
   if (selected && model.canCancel(selected)) {
-    rows.push({ id: "cancel", label: t("Cancel"), detail: selected.kind === "activity" ? selected.row.title : undefined, danger: true, run: () => model.clearEntry(selected) });
+    const waits = selected.kind === "activity" && selected.row.queue && selected.row.queue.place.section === "next";
+    rows.push({ id: "cancel", label: waits ? t("Take out of the queue") : t("Cancel"), detail: selected.kind === "activity" ? selected.row.title : undefined, danger: true, run: () => model.clearEntry(selected) });
   }
   return rows;
 }

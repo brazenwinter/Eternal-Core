@@ -20,13 +20,15 @@ import { isEmulatedGame } from "../../views/libraryView";
 import { core } from "../coreApi";
 import { useLosslessProperty } from "../lossless/lossless";
 import { isSteamUtility } from "../utilities";
-import { addOptiScaler, configureOpti, optiRowText, removeOptiScaler, useOptiState } from "../perf/menus";
+import { addOptiScaler, configureOpti, optiNotWritten, optiRowText, removeOptiScaler, useOptiState } from "../perf/menus";
 import { OPTI_DEFAULT, saveGameOverlay, saveOptiChoice, useGameOverlay, useOptiChoice, type GameOverlay, type OptiChoice } from "../perf/state";
 import { SettingsPopup } from "../../components/SettingsPopup";
 import { setCoreGameSettings, useCoreGameSettings, useGamePref, type CoreGameSettings } from "./prefs";
 import { openCoreGamePage } from "./pages";
 import { settingNotSaved } from "../notices/problem";
+import { useMouseOpensRow } from "../mouse/opens"; // Core 3.3.0
 import { useHardcoreRows } from "../emulation/emuFixes"; // Core 3.0.0
+import { useGameFileRows } from "./fileRows"; // Core 3.3.0 (T25GameSettings): Files, In your Library, How it starts
 
 const toggle = (on: boolean) => <span aria-hidden="true" className={`switch${on ? " on" : ""}`}><span /></span>;
 
@@ -68,7 +70,11 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
   const optiChoice = useOptiChoice(live.id);
   const [optiBusy, setOptiBusy] = useState(false);
   const overlay = useGameOverlay(live.id);
+  const inLibrary = useStore((state) => state.games.some((entry) => entry.id === game.id));
+  const own = useGameFileRows(live, pc, inLibrary); // Core 3.3.0
   const hardcore = useHardcoreRows(live, rom && live.installed); // Core 3.0.0: hardcore achievements, one switch per game
+
+  const mouseOpens = useMouseOpensRow(live, pc && live.installed); // Core 3.3.0: the controller as a mouse, per game
 
   useEffect(() => {
     let active = true;
@@ -90,7 +96,7 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
     const next: OptiChoice = { ...OPTI_DEFAULT, ...optiChoice, upscaler, quality };
     const save = (): Promise<unknown> => saveOptiChoice(live.id, next).catch((error) => settingNotSaved(t("OptiScaler"), save, error, "game"));
     void save();
-    void configureOpti(live, next).catch((error) => toast(errorText(error), "warn"));
+    void configureOpti(live, next).catch(optiNotWritten);
   };
   const optiRow = (): PanelRow[] => {
     const state = opti.state;
@@ -146,6 +152,8 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
     },
   ];
   const launch: PanelRow[] = [
+    ...(pc ? own.start : []),
+    ...own.program,
     ...(pc && launchAvailable ? [{ id: "launch-options", label: t("Launch options"), detail: t("Added to the game's command line"),
       value: launchOptions || t("None"), run: () => setPopin("launch") }] : []),
     ...(pc ? [{
@@ -163,23 +171,25 @@ export function GameSettingsPage({ game, onClose }: { game: Game; onClose: () =>
       run: () => change({ skipLauncher: saved.skipLauncher === false ? undefined : false }),
     }] : []),
   ];
-  const controls: PanelRow[] = steamAppId > 0 && !rom ? [{
+  const controls: PanelRow[] = [...mouseOpens, ...(steamAppId > 0 && !rom ? [{
     id: "controller-layout", label: t("Controller layout"), detail: t("Steam's layout for this game"),
     value: <PanelRowAction label={t("Open Steam Input")} />,
     run: () => void core("steam_controller_layout", { appid: steamAppId }).catch((error) => toast(errorText(error), "warn")),
-  }] : [];
+  }] : [])];
   const emulator: PanelRow[] = rom && live.installed ? [
     { id: "emulation", label: t("Emulator and ROM file"), detail: t("Which emulator runs this game, and its file"), run: () => setPopin("emulation") },
     ...(ownEmulatorSettings ? [{ id: "emulator", label: t("Emulator settings"), detail: t("The emulator's own settings, for this game alone"), run: () => setPopin("emulator") }] : []),
     ...hardcore,
   ] : [];
   const section = (title: string, rows: PanelRow[]) => rows.map((row, index) => index === 0 ? { ...row, sectionTitle: title } : row);
-  const rows = [...section(t("Performance"), performance), ...section(t("Launch"), launch), ...section(t("Controls"), controls), ...section(t("Emulator"), emulator)];
+  const rows = [...section(t("Performance"), performance), ...section(t("Launch"), launch), ...section(t("Controls"), controls), ...section(t("Emulator"), emulator),
+    ...section(t("Files"), own.files), ...section(t("In your Library"), own.library)];
 
   if (popin === "emulation") return <EmulatedGameSettings game={live} onClose={() => setPopin(null)} />;
   if (popin === "emulator") return <EmulatorNativeSettings game={{ id: live.id, name: live.name }} onClose={() => setPopin(null)} />;
   return <>
-    <PanelList game={live} title={t("Game settings")} rows={rows} active={!popin} themedScroll onClose={onClose} />
+    <PanelList game={live} title={t("Game settings")} rows={rows} active={!popin && !own.open} themedScroll onClose={onClose} />
+    {own.popin}
     {popin === "opti" && <SettingsPopup label={t("Add OptiScaler to {game}?", { game: live.name })} heading={t("Add OptiScaler to {game}?", { game: live.name })}
       intro={t("Core gets OptiScaler's latest release from its official page and puts its files in {game}'s folder. Turn it off and they're taken out again, with {game}'s own files left as they were.", { game: live.name })}
       initialId="add" onClose={() => setPopin(null)} rows={[

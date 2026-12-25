@@ -297,23 +297,48 @@ pub(crate) fn warm(media: &crate::youtube_audio::YouTubeAudio) {
 
 /// Core 2.4.0, Settings › Health › Music: decodes `seconds` of a song from its address with nothing played aloud
 /// (Core's own output is left alone). Answers the time to the first sound and how many seconds were decoded.
+/// 3.3.0 (N10, his 3.2.0 self-check: "a song didn't decode on it just now"): the check now takes the player's own
+/// path, the song's bytes downloaded in ranged pieces with the address's own headers and fed to FFmpeg, where 2.4.0
+/// had FFmpeg fetch the whole address itself with only its user agent (YouTube refuses or slows such a request,
+/// and the player never makes it). Errors: ADDRESS_REFUSED when the address didn't answer, FAIL for the decoder.
 pub(crate) fn decode_silently(app: &tauri::AppHandle, media: &crate::youtube_audio::YouTubeAudio, seconds: f64) -> Result<(Duration, f64), &'static str> {
     let began = Instant::now();
     let ffmpeg = crate::cinema_transcode::ffmpeg(app).ok_or(FAIL)?;
-    let url = crate::youtube_audio::youtube_media_url(&media.url).ok_or(FAIL)?;
+    crate::youtube_audio::youtube_media_url(&media.url).ok_or(FAIL)?;
+    let bytes = bytes_for(media);
+    wait_total(&bytes, Duration::from_secs(12)).ok_or(ADDRESS_REFUSED)?;
     let mut command = Command::new(ffmpeg);
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
-        .stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null())
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm",
-            "-protocol_whitelist", "https,tls,tcp", "-rw_timeout", "12000000"]);
-    if let Some((_, agent)) = headers(media).into_iter().find(|(name, _)| name.eq_ignore_ascii_case("user-agent")) {
-        command.arg("-user_agent").arg(agent);
-    }
-    command.arg("-i").arg(url.as_str()).arg("-t").arg(format!("{seconds:.1}"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .args(["-hide_banner", "-loglevel", "error", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm",
+            "-protocol_whitelist", "pipe", "-i", "pipe:0"])
+        .arg("-t").arg(format!("{seconds:.1}"))
         .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ar", "44100", "-ac", "2", "-f", "f32le", "pipe:1"]);
     let mut child = command.spawn().map_err(|_| FAIL)?;
+    let stdin = child.stdin.take();
     let mut stdout = child.stdout.take().ok_or(FAIL)?;
     let _decoder = Decoder(Arc::new(Mutex::new(child)));
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Some(mut stdin) = stdin {
+        let (source, stop) = (bytes.clone(), stop.clone());
+        std::thread::Builder::new().name("youtube-check-feed".into()).spawn(move || {
+            let mut sent = 0usize;
+            loop {
+                if stop.load(Ordering::Acquire) { return; }
+                let chunk = {
+                    let mut data = source.data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    while data.len() <= sent && !source.complete.load(Ordering::Acquire) && !source.failed.load(Ordering::Acquire)
+                        && !stop.load(Ordering::Acquire) {
+                        data = source.ready.wait_timeout(data, Duration::from_millis(200)).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
+                    }
+                    if data.len() <= sent { None } else { let end = data.len().min(sent + 256 * 1024); Some(data[sent..end].to_vec()) }
+                };
+                let Some(chunk) = chunk else { return };
+                if stdin.write_all(&chunk).is_err() { return; }
+                sent += chunk.len();
+            }
+        }).map_err(|_| FAIL)?;
+    }
     let mut first = None;
     let mut samples = 0usize;
     loop {
@@ -324,8 +349,22 @@ pub(crate) fn decode_silently(app: &tauri::AppHandle, media: &crate::youtube_aud
         }
         if began.elapsed() > Duration::from_secs(30) { break; }
     }
+    stop.store(true, Ordering::Release);
     let decoded = samples as f64 / 2. / f64::from(RATE);
-    first.map(|first| (first, decoded)).ok_or(ADDRESS_REFUSED)
+    match first {
+        Some(first) => Ok((first, decoded)),
+        None if bytes.failed.load(Ordering::Acquire) => Err(ADDRESS_REFUSED),
+        None => Err(FAIL),
+    }
+}
+
+/// 3.3.0 (N10): the self-check's words for a silent decode that didn't give a song's worth of sound.
+pub(crate) fn decode_problem(result: &Result<(Duration, f64), &'static str>) -> String {
+    match result {
+        Ok((_, seconds)) => format!("only {seconds:.1} s of sound came out"),
+        Err(ADDRESS_REFUSED) => "the song's address didn't answer".into(),
+        Err(_) => "FFmpeg didn't decode what came".into(),
+    }
 }
 
 /// Waits until the length is known (or the download failed): Some(total).

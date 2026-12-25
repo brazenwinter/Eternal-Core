@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "core-dock",
+  "description": "Core 3.3.0 (S3): the dock on the monitor under the TV hears what the main window sends it, nothing more",
+  "webviews": ["core-dock"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

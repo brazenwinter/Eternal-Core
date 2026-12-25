@@ -5,7 +5,7 @@ import type { PanelRow } from "./PanelList";
 import { SettingsPopup } from "./SettingsPopup";
 import { SettingsShortcutIcon } from "./SettingsShortcutIcon";
 
-const SORTS: Record<LibrarySort, string> = {
+export const SORTS: Record<LibrarySort, string> = {
   az: "Title A–Z",
   za: "Title Z–A",
   newest: "Release year (newest first)",

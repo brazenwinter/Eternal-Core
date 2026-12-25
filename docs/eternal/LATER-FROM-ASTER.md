@@ -23,6 +23,20 @@ Vonn's sign-off), then move its entry to "Brought in later" below.
 | Notification banner size | Core's notices have their own size and place (they drop under the clock). | Banners read too small or too large on the TV at 4K. |
 | Apps row order | Core's Apps page has its own sections and order. | Core's Apps page gets a row order choice; Aster's code may save the work. |
 
+## From Aster 1.2.0 (sorted and signed off by Vonn, 24 Dec 2026)
+
+| Change | Why it was left out | Look again when |
+|---|---|---|
+| Spotify and YouTube Music in the widget by L2/R2 | Core's music widget uses L2 and R2 for volume, and Spotify is leaving. | Core gets a second music source. |
+| Mascot follows the beat | Core draws its own orb in place of Aster's mascot. | The orb gets a music reaction of its own. |
+| Going back keeps your place | Core already keeps your place. | Core loses it on a page where Aster's doesn't. |
+| Scrolling artists and albums | Core's own text motion covers it. | Long names are cut on Core's Music pages. |
+| Account moved to Settings, Library | Core's Settings has its own order. | Core's Settings are reordered. |
+| Spotify silent on some accounts | Spotify's code leaves Core after the 3.3.0 merge. | Vonn wants Spotify back. |
+| Spotify stopped at a resolution change | Spotify's code leaves Core after the 3.3.0 merge. | Vonn wants Spotify back. |
+| Automatic BIOS download from a public page (code only) | Core's rule: BIOS files come only from his own RomM. | Only if Vonn asks. |
+| Steam Controller support turned off (code only) | Core reads the 2026 Steam Controller itself. | Never needed while Core's own support works. |
+
 ## Brought in later
 
 None yet.

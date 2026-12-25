@@ -3,8 +3,11 @@
 // tests load them as they are (warpMusicRules.test.mjs); warpMusic.tsx does the fading. Plain TypeScript, no imports.
 
 /** How long the music takes to fade out. Core 3.2.0 (tour P2, his words: "it's stopping before the game even starts"):
- *  the fade starts at the game's first frame (the launch's "revealed" state), no longer when Warp starts. */
-export const WARP_FADE_MS = 3000;
+ *  the fade starts at the game's first frame (the launch's "revealed" state), no longer when Warp starts.
+ *  Core 3.3.0 (his 3.2.0 tour P5, "it should slowly lower volume until it fades out"): about 6 s, evenly in loudness. */
+export const WARP_FADE_MS = 6000;
+/** Core 3.3.0 (P5): how far down the fade goes before the pause (in decibels): quiet enough that stopping isn't heard. */
+export const WARP_FADE_FLOOR_DB = -40;
 /** Core 3.2.0: if the game never takes the screen, the music still fades this long after Warp began. */
 export const WARP_FADE_SAFETY_MS = 30_000;
 /** How quickly it comes back when Y keeps it after all. */
@@ -25,11 +28,14 @@ export function warpMusicShows(state: { playing: boolean; pipActive: boolean; wa
   return state.warpOn && state.playing && !state.pipActive;
 }
 
-/** The music's level `elapsed` ms into a fade that started at `from` (0 to 1): eased, so the end is gentle. */
+/** The music's level `elapsed` ms into a fade that started at `from` (0 to 1). Core 3.3.0 (P5): even in loudness, a
+ *  straight line in decibels from the starting level down to WARP_FADE_FLOOR_DB, then silence. 3.2.0's curve fell fastest
+ *  at the start (44% after 1 s, 11% after 2 s), which sounded like a dip and a long quiet tail. */
 export function fadeLevel(elapsed: number, from = 1, ms = WARP_FADE_MS): number {
   if (ms <= 0) return 0;
   const t = Math.max(0, Math.min(1, elapsed / ms));
-  return Math.max(0, from * (1 - (1 - Math.pow(1 - t, 2))));
+  if (t >= 1) return 0;
+  return Math.max(0, from * Math.pow(10, (WARP_FADE_FLOOR_DB * t) / 20));
 }
 
 /** The words on the card's chip. */

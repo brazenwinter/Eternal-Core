@@ -7,7 +7,13 @@ const SHORT: Record<string, string> = {
   ps1: "PlayStation", ps2: "PS2", ps3: "PS3", ps4: "PS4", psp: "PSP", vita: "Vita",
   "master-system": "Master System", "mega-drive": "Mega Drive", saturn: "Saturn", dreamcast: "Dreamcast",
   xbox: "Xbox", xbox360: "Xbox 360", arcade: "Arcade",
+  // Core 3.3.0 (board T25Systems)
+  "sega-cd": "Sega CD", fbneo: "FinalBurn Neo", dos: "MS-DOS", scummvm: "ScummVM",
 };
+
+/** Core 3.3.0 (board T25Systems, "Short names on tiles"): the four systems with a badge on their tiles. */
+const TILES: Record<string, string> = { "sega-cd": "CD", fbneo: "Neo", dos: "DOS", scummvm: "Scumm" };
+export const tileName = (consoleId: string): string | null => TILES[consoleId] ?? null;
 
 /** The console's name as the tab shows it: short and plain ("DS", "PS2"), the full name for one Core doesn't know. */
 export const consoleShortName = (consoleId: string, fullName: string) => SHORT[consoleId] ?? fullName;
@@ -27,6 +33,7 @@ const CATALOG: Record<string, string> = {
 /** The console page's title: readiness's catalog name when it has answered, else the same name from this copy, else
  *  the name Aster gives it (whole, never cut). */
 export function consoleTitle(consoleId: string, readinessName: string | null | undefined, asterName: string): string {
+  if (TILES[consoleId]) return SHORT[consoleId]; // Core 3.3.0: these four go by the board's names, not "SEGA CD" and "Arcade (FinalBurn Neo)"
   const named = readinessName?.trim();
   return named || CATALOG[consoleId] || asterName;
 }

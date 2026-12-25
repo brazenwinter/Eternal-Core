@@ -59,7 +59,14 @@ impl PadState {
 }
 
 impl PadIdentity {
+    pub(super) fn touchpad_view(&self) -> bool {
+        matches!(self.model, Some("dualshock4" | "dualsense"))
+    }
+
     pub(super) fn is_virtual(&self) -> bool { self.r#virtual }
+    /// Core 3.3.0: one of Core Control's own virtual pads, which SDL reports as a real Xbox pad. The interface gets it
+    /// marked virtual, so no player chip or battery is shown for it.
+    pub(super) fn as_core_pad(mut self) -> Self { self.r#virtual = true; self }
     /// Core 1.4.0: the capture button differs by family (eternal/capture.rs).
     pub(crate) fn playstation(&self) -> bool { self.family == "playstation" }
     pub(crate) fn xbox(&self) -> bool { self.family == "xbox" && !self.steam_controller() }
@@ -68,6 +75,14 @@ impl PadIdentity {
     /// Core 3.0.0: a guitar; its whammy and tilt never move Core's menus or count as holding the pad.
     pub(crate) fn guitar(&self) -> bool {
         crate::eternal::pads::is_guitar(self.vendor_id.unwrap_or(0), self.product_id.unwrap_or(0), self.name.as_deref().unwrap_or_default())
+    }
+
+    /// Andrea, 22 Dec: «Use Controller as Xbox One Controller… non soltanto al DualSense, ma a tutti i
+    /// controller». Every real pad a game may not understand; one Windows already shows as an Xbox pad
+    /// would only be doubled. The Steam Controller counts: outside Steam nothing speaks for it. (Core: its own model name.)
+    #[cfg(windows)]
+    pub(super) fn becomes_xbox(&self) -> bool {
+        !self.r#virtual && (self.family != "xbox" || self.steam_controller())
     }
 
     #[cfg(windows)]
@@ -322,6 +337,8 @@ mod tests {
         );
         let triton = PadIdentity::new(8, Some("Steam Controller".into()), 0x28de, 0x1304, 1, 1, false);
         assert!(triton.steam_controller() && !triton.xbox() && !triton.is_virtual());
+        let unknown = PadIdentity::new(8, None, 0, 0, 1, 1, false);
+        assert_eq!((unknown.family, unknown.model, unknown.r#virtual), ("generic", None, false));
     }
 
     #[test]
@@ -417,6 +434,17 @@ mod tests {
         let without_clock = serde_json::to_value(&state).unwrap();
         assert_eq!(without_clock["activitySequence"], 4);
         assert!(without_clock["activityAtUnixMs"].is_null());
+    }
+
+    #[test]
+    fn core_controls_own_pad_is_published_as_virtual() {
+        // Core 3.3.0: an Xbox pad Core Control plugged in reads as real to SDL; the interface must see it as virtual.
+        let pad = PadIdentity::new(9, Some("Xbox 360 Controller".into()), 0x045e, 0x028e, 0, 0, false);
+        assert!(!pad.is_virtual());
+        let own = pad.clone().as_core_pad();
+        assert!(own.is_virtual());
+        assert_eq!(serde_json::to_value(&own).unwrap()["virtual"], true);
+        assert_eq!(serde_json::to_value(&pad).unwrap()["virtual"], false);
     }
 
     #[test]

@@ -189,7 +189,7 @@ pub fn set_table(list: &[Entry]) {
 }
 
 /// The buttons a Home chord may use for a shortcut: not the triggers (the volume, read in guide.rs), not Select (Home +
-/// Select is Jarvis), not R3 (mouse mode, once Aster 1.1 is merged), not the D-pad (the house, once his lights are in).
+/// Select is Jarvis), not R3 (mouse mode, 3.3.0, read in guide.rs), not the D-pad (the house, once his lights are in).
 pub const RESERVED: u32 = crate::eternal::home_keys::bits::LT | crate::eternal::home_keys::bits::RT | crate::eternal::home_keys::bits::VIEW
     | crate::eternal::home_keys::bits::R3 | crate::eternal::home_keys::bits::DPAD;
 

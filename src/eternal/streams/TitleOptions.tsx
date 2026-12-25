@@ -5,6 +5,7 @@
 // (values that change on press), then Add to Library and Autoplay. Direct links only: the http(s) files the add-ons link
 // to, through Core's own downloader (directDownload.ts, Rust re-checks the scheme). Torrent-only ways aren't offered, since
 // Aster's torrent downloads share pieces while they run. Downloads are queued with the others and show in Activities.
+import { secondScreenFilmRows } from "../screens/openSecond"; // Core 3.3.0 (S2)
 import { useMemo, useState } from "react";
 import type { CinemaDownload, CinemaDownloadRequest } from "../../cinemaState";
 import { language, t } from "../../i18n";
@@ -121,6 +122,7 @@ export function TitleOptions({ open, host, onClose }: { open: boolean; host: Tit
   const more: SheetRow[] = [
     { id: "library", label: host.inLibrary ? t("Remove from Library") : t("Add to Library"), icon: SHEET_ICONS.star, danger: host.inLibrary,
       run: () => host.toggleLibrary() },
+    ...secondScreenFilmRows(host.name, onClose), // Core 3.3.0 (S2): Open on the second screen, while the monitor is on
     { id: "autoplay", label: t("Play the best match by itself"), sub: t("After a short countdown"), icon: SHEET_ICONS.play, value: autoplay ? t("On") : t("Off"),
       run: () => { void setEternal({ autoPlayBest: !autoplay }); return "stay"; } },
   ];

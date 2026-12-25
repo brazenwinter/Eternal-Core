@@ -6,8 +6,9 @@
 import { consoleShortName } from "./consoleShort.ts";
 
 /** The emulators Core installs from its own pinned, checksummed packages (src-tauri/src/emulator_portable.rs). */
-export const CHECKED = new Set(["flycast", "xemu", "ppsspp", "xenia", "pcsx2", "rpcs3", "retroarch", "dolphin", "cemu", "azahar", "eden",
-  "vita3k", "duckstation", "mednafen", "shadps4", "mame"]);
+export const CHECKED = new Set(["flycast", "xbased", "xemu", "ppsspp", "xenia", "pcsx2", "rpcs3", "retroarch", "dolphin", "cemu", "azahar", "eden",
+  "vita3k", "duckstation", "mednafen", "shadps4", "mame",
+  "mgba", "mesen", "melonds"]); // Core 3.3.0: Aster 1.2 has a checked package for these three too
 
 /** RetroArch's core for each console it plays, from Core's checked cores pack (emulator_portable.rs RETROARCH_PLATFORMS). */
 export const RETROARCH_CORES: Record<string, { core: string; extensions: string[] }> = {
@@ -16,17 +17,22 @@ export const RETROARCH_CORES: Record<string, { core: string; extensions: string[
   snes: { core: "snes9x_libretro.dll", extensions: ["sfc", "smc", "swc", "fig"] },
   gb: { core: "mgba_libretro.dll", extensions: ["gb"] },
   gbc: { core: "mgba_libretro.dll", extensions: ["gbc"] },
-  gba: { core: "mgba_libretro.dll", extensions: ["gba", "zip"] },
+  gba: { core: "mgba_libretro.dll", extensions: ["gba", "zip", "7z"] },
   n64: { core: "mupen64plus_next_libretro.dll", extensions: ["n64", "v64", "z64"] },
   nds: { core: "melondsds_libretro.dll", extensions: ["nds"] },
   "master-system": { core: "genesis_plus_gx_libretro.dll", extensions: ["sms"] },
   "mega-drive": { core: "genesis_plus_gx_libretro.dll", extensions: ["gen", "mdx", "md", "smd", "bin"] },
+  // Core 3.3.0: the consoles Aster 1.1 added.
+  "sega-cd": { core: "genesis_plus_gx_libretro.dll", extensions: ["chd", "cue"] },
+  fbneo: { core: "fbneo_libretro.dll", extensions: ["zip", "7z"] },
+  dos: { core: "dosbox_pure_libretro.dll", extensions: ["dosz", "zip"] },
+  scummvm: { core: "scummvm_libretro.dll", extensions: ["scummvm"] },
 };
 
 /** The consoles each stand-alone emulator plays (the catalog's defaults and alternatives). */
 const PLAYS: Record<string, string[]> = {
   dolphin: ["gc", "wii"], cemu: ["wiiu"], azahar: ["3ds"], eden: ["switch"], mednafen: ["ps1", "saturn"], duckstation: ["ps1"],
-  pcsx2: ["ps2"], rpcs3: ["ps3"], ppsspp: ["psp"], vita3k: ["vita"], shadps4: ["ps4"], flycast: ["dreamcast"], xemu: ["xbox"],
+  pcsx2: ["ps2"], rpcs3: ["ps3"], ppsspp: ["psp"], vita3k: ["vita"], shadps4: ["ps4"], flycast: ["dreamcast"], xbased: ["xbox"], xemu: ["xbox"],
   xenia: ["xbox360"], mame: ["arcade"], melonds: ["nds"], mgba: ["gb", "gbc", "gba"], mesen: ["nes", "fds", "snes"], snes9x: ["snes"],
   mupen64plus: ["n64"],
 };
@@ -48,6 +54,11 @@ export function coreTargetFor(console: string, emulator: string | null | undefin
     return core ? { preset, core } : null;
   }
   return { preset, core: null };
+}
+
+/** Core 3.3.0: which of `consoles` Core's RetroArch pack plays but the copy that's here has no core for yet. */
+export function missingCores(preset: string, consoles: readonly string[], cores: Readonly<Record<string, string>>): string[] {
+  return preset === "retroarch" ? consoles.filter((console) => !!RETROARCH_CORES[console] && !cores[console]) : [];
 }
 
 export type ProfileLike = { id: string; name: string; preset: string; executable: string; arguments: string[]; platform?: string };
@@ -74,6 +85,11 @@ export function consolesOf(profile: ProfileLike): string[] {
 
 /** A path compared the way Windows does: case and slashes aside. */
 export const samePath = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
+
+/** Core 3.3.0: the programs of these saved emulators, each once. */
+export function distinctPrograms(profiles: readonly { executable: string }[]): string[] {
+  return profiles.map((profile) => profile.executable).filter((path, index, all) => all.findIndex((other) => samePath(other, path)) === index);
+}
 
 /** Whether a saved emulator is Core's own copy (its program is Core's copy's program). */
 export function isCoresOwn(profile: ProfileLike, coreExecutables: Readonly<Record<string, string>>): boolean {
@@ -110,9 +126,12 @@ export function groupName(consoles: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** Core 3.3.0: emulators whose saves are beside the games, so a move leaves them where they are (emu_own_saves.rs). */
+export const SAVES_BESIDE_GAMES = new Set(["mgba", "melonds"]);
+
 const LABELS: Record<string, string> = { retroarch: "RetroArch", dolphin: "Dolphin", pcsx2: "PCSX2", xenia: "Xenia Canary", cemu: "Cemu", azahar: "Azahar",
   eden: "Eden", ppsspp: "PPSSPP", rpcs3: "RPCS3", vita3k: "Vita3K", duckstation: "DuckStation", mednafen: "Mednafen", shadps4: "shadPS4", mame: "MAME",
-  flycast: "Flycast", xemu: "xemu", melonds: "melonDS", mgba: "mGBA", mesen: "Mesen", snes9x: "Snes9x", mupen64plus: "Mupen64Plus" };
+  flycast: "Flycast", xbased: "xbased", xemu: "xemu", melonds: "melonDS", mgba: "mGBA", mesen: "Mesen", snes9x: "Snes9x", mupen64plus: "Mupen64Plus" };
 export const emulatorLabel = (preset: string) => LABELS[preset] ?? preset;
 
 /** The emulator line under a console: "RetroArch · snes9x core", "Dolphin". */

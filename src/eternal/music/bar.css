@@ -11,7 +11,7 @@
    (fixed, 72 px up, 104 px in from each side), not to the page. PlayerBar.tsx logs where they all end
    ([core:music] bar: …). The pages slice moves the player into the top bar on other pages; this page keeps its card. */
 :root:not(.core-aster-mode) .aster-tab-page.core-music14.has-playerbar {
-  --cm-bar-bottom: 4.5rem; --cm-bar-height: 6.25rem; --cm-bar-top: calc(var(--cm-bar-bottom) + var(--cm-bar-height));
+  --cm-bar-bottom: 5.25rem; --cm-bar-height: 6rem; --cm-bar-top: calc(var(--cm-bar-bottom) + var(--cm-bar-height));
   bottom: var(--core-page-bottom, 2.25rem);
 }
 :root:not(.core-aster-mode) .aster-tab-page.core-music14.has-playerbar .cm-scroll { max-height: 100%; min-height: 0; }
@@ -25,23 +25,49 @@
 
 :root:not(.core-aster-mode) .cm-playerbar.is-card {
   position: fixed; left: var(--pad-x, 6.5rem); right: var(--pad-x, 6.5rem); top: auto;
-  bottom: var(--cm-bar-bottom, 4.5rem);
-  height: var(--cm-bar-height, 6.25rem); padding: 0 1.375rem 0 1.125rem; gap: 1.5rem; border-radius: 1.5rem;
-  background: rgb(0 0 0 / .72); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
-  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .16), 0 1.125rem 3.125rem rgb(0 0 0 / .6);
+  bottom: var(--cm-bar-bottom, 5.25rem);
+  height: var(--cm-bar-height, 6rem); padding: 0 1.25rem; gap: 1.5rem; border-radius: 1.125rem;
+  display: block;
+  background: rgb(244 244 241 / .06); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .12), 0 1.125rem 3.125rem rgb(0 0 0 / .6);
 }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-now { gap: 1.125rem; }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-art { width: 4rem; border-radius: .75rem; }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-copy strong { font-size: 1.375rem; }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-copy small { font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
-/* The buttons: Previous and Next 52 px, Play 64 px and white; focus is the accent ring and the short white line. */
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-controls { gap: 1.375rem; }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button { width: 3.25rem; height: 3.25rem; }
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button.is-main { width: 4rem; height: 4rem; background: #f4f4f1; color: #0b0b0c; }
+/* 3.3.0 (his 3.2.0 tour P2, board Tour32MusicCard, signed off 25 Dec, "Lock in both"): the card made even. 96 px tall, 84 px
+   up, 104 px in from both sides like the page. The song at the left (a 52 px cover, the title over the artist), the three
+   52 px buttons centred on the screen (the card is centred on it, so its middle is the screen's), Up next at the right
+   (its label over the song), and one 4 px line across the card, 68 px in from each side, with the times at its ends. */
+:root:not(.core-aster-mode) .cm-playerbar.is-card > .cm-playerbar-now {
+  position: absolute; left: 1.25rem; top: .75rem; max-width: calc(50% - 7.5rem); gap: 1rem;
+}
+:root:not(.core-aster-mode) .cm-playerbar.is-card > .cm-playerbar-controls {
+  position: absolute; left: 50%; top: .875rem; transform: translateX(-50%); gap: .75rem;
+}
+:root:not(.core-aster-mode) .cm-playerbar.is-card > .cm-playerbar-side {
+  position: absolute; right: 1.25rem; top: 1rem; max-width: calc(50% - 7.5rem);
+  display: grid; justify-items: end; gap: .125rem; text-align: right;
+}
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-time {
+  position: absolute; bottom: .625rem; font-size: .875rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+  color: rgb(244 244 241 / .42);
+}
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-time.is-at { left: 1.25rem; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-time.is-length { right: 1.25rem; }
+.cm-playerbar-time { display: none; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-time { display: block; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-art { width: 3.25rem; border-radius: .5625rem; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-copy strong { font-size: 1.375rem; font-weight: 650; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-copy small { font-size: 1.125rem; }
+/* The buttons: all three 52 px, Previous and Next on a faint disc, Play white (3.3.0, Tour32MusicCard: 3.1.0's Play was
+   64 px); focus is the accent ring and the short white line. */
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button { width: 3.25rem; height: 3.25rem; background: rgb(244 244 241 / .1); }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button.is-main { width: 3.25rem; height: 3.25rem; background: #f4f4f1; color: #0b0b0c; }
 :root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button.is-main.is-focused { box-shadow: 0 0 0 4px #000, 0 0 0 7px var(--ui-accent, var(--core-crimson)); }
 :root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-button .cm-focus-line { bottom: -.5rem; }
-/* Up next: a small label, the cover, the title. */
-:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-side { gap: .75rem; max-width: 27rem; justify-self: end; color: #f4f4f1; }
+/* Up next: a small label over the song (3.3.0: right-aligned text, no cover, as the board draws it). */
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-side { color: rgb(244 244 241 / .62); }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-next-art { display: none; }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-upnext { padding: 0; box-shadow: none; font-size: 1rem; font-weight: 600; letter-spacing: 0;
+  text-transform: none; color: rgb(244 244 241 / .42); }
+:root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-next { max-width: 100%; font-size: 1.125rem; font-weight: 600; }
 .cm-playerbar-upnext { flex: none; padding: .25rem .625rem; border-radius: 999px; font-size: .8125rem; font-weight: 750; letter-spacing: .06em;
   text-transform: uppercase; color: rgb(244 244 241 / .66); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .22); }
 .cm-playerbar-next-art { flex: none; width: 2.75rem; border-radius: .5rem; }
@@ -49,7 +75,7 @@
 .cm-playerbar-next { min-width: 0; font-size: 1.1875rem; font-weight: 650; }
 /* The progress line inside the card, under the words: scaleX, never width. */
 :root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-line {
-  inset: auto 1.375rem .625rem 6.25rem; height: 3px; border-radius: 2px; overflow: hidden; background: rgb(244 244 241 / .18);
+  inset: auto 4.25rem .75rem 4.25rem; height: .25rem; border-radius: 999px; overflow: hidden; background: rgb(244 244 241 / .16);
 }
 :root:not(.core-aster-mode) .cm-playerbar.is-card .cm-playerbar-line > i {
   inset: 0; width: auto; border-radius: inherit; background: #f4f4f1; transform-origin: left center; transform: scaleX(var(--cm-bar-at, 0));

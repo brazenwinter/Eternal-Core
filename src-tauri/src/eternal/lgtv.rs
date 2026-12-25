@@ -65,6 +65,10 @@ pub struct Outcome {
     pub input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate: Option<String>,
+    /// Core 3.3.0 (R1): from a wake, who lit the TV: "core" (Core turned it on), "screen" (Core turned its screen back on),
+    /// "already" (it was already on, on Core's input), "other" (with inUse: on, and showing something else).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub woke: Option<String>,
 }
 
 fn outcome(word: &str) -> Outcome { Outcome { outcome: word.to_owned(), ..Default::default() } }
@@ -432,7 +436,7 @@ pub fn pair(address: &str) -> Outcome {
             let mac = mac_of(address);
             crate::log::info(&format!("[core] LG TV: paired (input {}, MAC {})", input.as_deref().unwrap_or("not read"),
                 if mac.is_some() { "read" } else { "not read" }));
-            Outcome { outcome: "done".into(), mac, input, certificate: Some(session.certificate.clone()) }
+            Outcome { outcome: "done".into(), mac, input, certificate: Some(session.certificate.clone()), ..Default::default() }
         }
         session::Registered::Declined => { crate::log::info("[core] LG TV: pairing declined on the TV"); outcome("declined") }
         session::Registered::TimedOut => { crate::log::info("[core] LG TV: pairing prompt not accepted in time"); outcome("timedOut") }
@@ -440,63 +444,180 @@ pub fn pair(address: &str) -> Outcome {
     }
 }
 
-/// Core starts or the PC wakes: the TV comes on and switches to Core's input. A TV that's already on and showing
-/// something else is someone's, and is left as it is.
+/// Core 3.3.0 (his 3.2.0 tour, R1: "the TV stays off after a PC restart, sometimes after sleep"): what the TV's power state
+/// means. 3.2.0 asked what the TV showed before asking whether it was on, and a C9 in standby that is still on the network
+/// names its last input, so Core logged "already on Core's input" over a dark screen and never sent the wake packet. webOS
+/// says "Active", "Screen Saver", "Screen Off", "Active Standby", "Suspend" or "Power Off" (and "Request …" while it changes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power { On, ScreenOff, Standby, Unknown }
+
+pub fn power_of(state: Option<&str>) -> Power {
+    let Some(state) = state.map(|text| text.trim().to_ascii_lowercase()).filter(|text| !text.is_empty()) else { return Power::Unknown };
+    match state.as_str() {
+        "active" | "screen saver" => Power::On,
+        "screen off" => Power::ScreenOff,
+        _ => Power::Standby,
+    }
+}
+
+/// What a wake does with what the TV said. A TV that's truly on and showing something else is someone's and is left alone;
+/// so is one with its screen off on another input (someone may be listening). Only "Active" on Core's input is "already on".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeStep { AlreadyOn, InUse, ScreenOn, Wake }
+
+pub fn wake_step(power: Power, on_core_input: bool) -> WakeStep {
+    match (power, on_core_input) {
+        (Power::On, true) => WakeStep::AlreadyOn,
+        (Power::On, false) | (Power::ScreenOff, false) => WakeStep::InUse,
+        (Power::ScreenOff, true) => WakeStep::ScreenOn,
+        // Standby names its last input, so the input says nothing; a state Core couldn't read on another input is left
+        // alone as before, on Core's input the wake packet goes (it does nothing to a TV that's already on).
+        (Power::Standby, _) | (Power::Unknown, true) => WakeStep::Wake,
+        (Power::Unknown, false) => WakeStep::InUse,
+    }
+}
+
+/// How long a wake keeps trying: 2 minutes after Core starts and after every Windows resume (the network can take that long
+/// after a restart); 20 s for other asks.
+pub const WAKE_AFTER_START_S: u64 = 120;
+pub const WAKE_DEFAULT_S: u64 = 20;
+
 #[cfg(windows)]
-pub fn wake(tv: &Tv) -> Outcome {
+fn power_words(state: &Option<String>) -> String { state.clone().unwrap_or_else(|| "not read".into()) }
+
+/// Core starts, the PC wakes, or a press comes after the TV went dark: the TV comes on and switches to Core's input. A TV
+/// that's truly on and showing something else is someone's, and is left as it is. `seconds`: how long to keep trying.
+#[cfg(windows)]
+#[allow(dead_code)] // kept for other callers (R3's TV controls may wake it)
+pub fn wake(tv: &Tv) -> Outcome { wake_for(tv, WAKE_DEFAULT_S) }
+
+#[cfg(windows)]
+pub fn wake_for(tv: &Tv, seconds: u64) -> Outcome {
     use std::time::{Duration, Instant};
     let input = tv.input.as_deref().and_then(normalize_input).unwrap_or_else(|| "HDMI_2".into());
-    // Asked before Wake-on-LAN: on and in use means leave it.
-    match open(tv, Duration::from_millis(2500)) {
-        Ok(mut session) => {
-            let state = session.power_state(Duration::from_secs(2)).unwrap_or_default().to_ascii_lowercase();
-            let app = session.foreground_app(Duration::from_secs(2));
-            if shows_input(app.as_deref(), &input) { crate::log::info("[core] LG TV: already on Core's input"); return outcome("done"); }
-            if matches!(state.as_str(), "active" | "screen off" | "screen saver") {
-                crate::log::info("[core] LG TV: already on and showing something else; left as it is");
-                return outcome("inUse");
-            }
-        }
-        Err(stop) if stop.outcome != "unreachable" => return stop,
-        Err(_) => {}
-    }
     let mac = tv.mac.as_deref().and_then(parse_mac);
-    if mac.is_none() { crate::log::info("[core] LG TV: no MAC address saved; trying the input switch only"); }
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(seconds.clamp(5, 300));
     let mut last_wake: Option<Instant> = None;
+    let mut first: Option<String> = None; // the first power state read, for the log line that says who turned it on
+    let mut said: Option<String> = None;
+    let mut packets = 0u32;
+    let mut screen_tried = false;
+    let mut screen_asks = 0u32;
     while Instant::now() < until {
-        if let Some(mac) = mac.filter(|_| last_wake.is_none_or(|at| at.elapsed() >= Duration::from_millis(1200))) {
-            send_wake(mac, &tv.address);
-            last_wake = Some(Instant::now());
-        }
         match open(tv, Duration::from_millis(2500)) {
             Ok(mut session) => {
-                // The TV answers a moment before its inputs do; a couple of tries.
-                for _ in 0..3 {
-                    if shows_input(session.foreground_app(Duration::from_secs(2)).as_deref(), &input) {
-                        crate::log::info("[core] LG TV: on Core's input");
-                        return outcome("done");
-                    }
-                    if session.ok("ssap://tv/switchInput", Some(serde_json::json!({ "inputId": input })), Duration::from_secs(3)) {
-                        crate::log::info(&format!("[core] LG TV: woke and switched to {input}"));
-                        return outcome("done");
-                    }
-                    std::thread::sleep(Duration::from_millis(800));
+                let state = session.power_state(Duration::from_secs(2));
+                let power = power_of(state.as_deref());
+                let app = session.foreground_app(Duration::from_secs(2));
+                let on_core = shows_input(app.as_deref(), &input);
+                if said != state {
+                    crate::log::info(&format!("[core:tv] power state: {} (on Core's input: {on_core})", power_words(&state)));
+                    said = state.clone();
                 }
-                return outcome("failed");
+                let was = first.get_or_insert_with(|| power_words(&state)).clone();
+                match wake_step(power, on_core) {
+                    WakeStep::AlreadyOn if packets == 0 && !screen_tried => {
+                        crate::log::info("[core:tv] the TV was already on, on Core's input");
+                        return Outcome { woke: Some("already".into()), ..outcome("done") };
+                    }
+                    WakeStep::AlreadyOn => {
+                        let words = if screen_tried { "turned the TV's screen back on" } else { "turned the TV on" };
+                        crate::log::info(&format!("[core:tv] Core {words} (it was {was}); on {input}"));
+                        return Outcome { woke: Some(if screen_tried { "screen" } else { "core" }.into()), ..outcome("done") };
+                    }
+                    WakeStep::InUse if packets == 0 && !screen_tried => {
+                        crate::log::info(&format!("[core:tv] the TV was already on and showing something else ({}); left as it is", power_words(&state)));
+                        // "other": truly on (not a state Core couldn't read), so nobody has to bring it back any more.
+                        return Outcome { woke: (power == Power::On).then(|| "other".to_owned()), ..outcome("inUse") };
+                    }
+                    WakeStep::InUse => {
+                        // It came on after Core's packet: Core's own input now, a few tries (the TV answers before its inputs do).
+                        for _ in 0..3 {
+                            if session.ok("ssap://tv/switchInput", Some(serde_json::json!({ "inputId": input })), Duration::from_secs(3)) {
+                                crate::log::info(&format!("[core:tv] Core turned the TV on (it was {was}) and switched it to {input}"));
+                                return Outcome { woke: Some("core".into()), ..outcome("done") };
+                            }
+                            std::thread::sleep(Duration::from_millis(800));
+                            if shows_input(session.foreground_app(Duration::from_secs(2)).as_deref(), &input) {
+                                crate::log::info(&format!("[core:tv] Core turned the TV on (it was {was}); on {input}"));
+                                return Outcome { woke: Some("core".into()), ..outcome("done") };
+                            }
+                        }
+                        return outcome("failed");
+                    }
+                    WakeStep::ScreenOn if screen_asks < 3 => {
+                        screen_tried = true;
+                        screen_asks += 1;
+                        let lit = session.ok("ssap://com.webos.service.tvpower/power/turnOnScreen", None, Duration::from_secs(3))
+                            || session.ok("ssap://com.webos.service.tvpower/power/turnOnScreen", Some(serde_json::json!({ "standbyMode": "active" })), Duration::from_secs(3));
+                        if screen_asks == 1 {
+                            crate::log::info(&format!("[core:tv] the TV's screen was off on Core's input: screen-on request {}", if lit { "taken" } else { "refused" }));
+                        }
+                        std::thread::sleep(Duration::from_millis(900));
+                        continue;
+                    }
+                    // Three screen-on requests and still dark: the wake packet, which lights a screen-off TV on some sets.
+                    WakeStep::ScreenOn => {}
+                    WakeStep::Wake => {
+                        if on_core && power == Power::Unknown && packets > 0 {
+                            // The state can't be read but the packets went: Core's input is up.
+                            crate::log::info("[core:tv] the TV answers on Core's input after the wake packet (power state not read)");
+                            return Outcome { woke: Some("core".into()), ..outcome("done") };
+                        }
+                        if power == Power::Standby && !on_core && packets > 0 {
+                            let _ = session.ok("ssap://tv/switchInput", Some(serde_json::json!({ "inputId": input })), Duration::from_secs(2));
+                        }
+                    }
+                }
             }
             Err(stop) if stop.outcome != "unreachable" => return stop,
-            Err(_) => std::thread::sleep(Duration::from_millis(1000)),
+            Err(_) => {
+                if first.is_none() { first = Some("off the network".into()); }
+                if said.as_deref() != Some("unreachable") {
+                    crate::log::info("[core:tv] the TV doesn't answer on the network (off, or the network isn't up yet)");
+                    said = Some("unreachable".into());
+                }
+            }
         }
+        // Not truly on: the wake packet, again every 1.2 s while Core keeps trying.
+        match mac {
+            Some(mac) if last_wake.is_none_or(|at| at.elapsed() >= Duration::from_millis(1200)) => {
+                if send_wake(mac, &tv.address) > 0 { packets += 1; }
+                last_wake = Some(Instant::now());
+                if packets == 1 { crate::log::info("[core:tv] sending the wake packet"); }
+            }
+            None if packets == 0 && last_wake.is_none() => {
+                crate::log::info("[core:tv] no MAC address saved, so no wake packet; trying the input switch only");
+                last_wake = Some(Instant::now());
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(1000));
     }
-    crate::log::info("[core] LG TV: didn't answer after Wake-on-LAN (is \"Turn on via Wi-Fi\" on?)");
+    crate::log::info(&format!("[core:tv] the TV didn't come on in {seconds} s ({} wake packet(s); is \"Turn on via Wi-Fi\" on?)", packets));
     outcome("unreachable")
 }
+
+/// Core 3.3.0 (R1): Windows says the PC woke (system.rs's resume report, not a gap between timer ticks, so a short sleep
+/// counts too): Core's page wakes the TV through the same path, trying for 2 minutes.
+pub fn pc_resumed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Emitter;
+    crate::log::info("[core:tv] Windows resumed: Core's page asks the TV to come on");
+    let _ = app.emit_to("main", "core-pc-resumed", ());
+}
+
+/// Core 3.3.0 (review): whether Core can turn this TV on again (the wake packet needs its MAC address). Everything has to work
+/// without the TV's remote, so Core never turns off a TV it couldn't turn on.
+pub fn can_wake(tv: &Tv) -> bool { tv.mac.as_deref().and_then(parse_mac).is_some() }
 
 /// Core puts the PC to sleep: the TV turns off, but only while it shows Core's input.
 #[cfg(windows)]
 pub fn sleep(tv: &Tv) -> Outcome {
     use std::time::Duration;
+    if !can_wake(tv) {
+        crate::log::info("[core] LG TV: left on; its network address isn't known, so Core couldn't turn it on again");
+        return outcome("noWake");
+    }
     let input = tv.input.as_deref().and_then(normalize_input).unwrap_or_else(|| "HDMI_2".into());
     let mut session = match open(tv, Duration::from_secs(2)) { Ok(session) => session, Err(stop) => return stop };
     let app = session.foreground_app(Duration::from_secs(2));
@@ -519,8 +640,20 @@ pub fn switch_now(tv: &Tv) -> Outcome {
     if session.ok("ssap://tv/switchInput", Some(serde_json::json!({ "inputId": input })), Duration::from_secs(4)) { outcome("done") } else { outcome("failed") }
 }
 
+/// Core 3.3.0 (R3, the screens slice, eternal/screen_controls.rs): several requests on one session with the saved key, for
+/// the Screens card and Jarvis. Each answer is that request's payload, or None where the TV refused or didn't answer it.
+#[cfg(windows)]
+pub(crate) fn ask(tv: &Tv, requests: &[(&str, Option<serde_json::Value>)]) -> Result<Vec<Option<serde_json::Value>>, Outcome> {
+    use std::time::Duration;
+    let mut session = open(tv, Duration::from_millis(2500))?;
+    Ok(requests.iter().map(|(uri, payload)| session.request(uri, payload.clone(), Duration::from_secs(2))).collect())
+}
+#[cfg(not(windows))]
+pub(crate) fn ask(_tv: &Tv, _requests: &[(&str, Option<serde_json::Value>)]) -> Result<Vec<Option<serde_json::Value>>, Outcome> { Err(outcome("failed")) }
+
 #[cfg(not(windows))] pub fn pair(_address: &str) -> Outcome { outcome("failed") }
-#[cfg(not(windows))] pub fn wake(_tv: &Tv) -> Outcome { outcome("failed") }
+#[cfg(not(windows))] #[allow(dead_code)] pub fn wake(_tv: &Tv) -> Outcome { outcome("failed") }
+#[cfg(not(windows))] pub fn wake_for(_tv: &Tv, _seconds: u64) -> Outcome { outcome("failed") }
 #[cfg(not(windows))] pub fn sleep(_tv: &Tv) -> Outcome { outcome("failed") }
 #[cfg(not(windows))] pub fn switch_now(_tv: &Tv) -> Outcome { outcome("failed") }
 
@@ -544,6 +677,32 @@ mod tests {
         assert!(shows_input(Some("com.webos.app.hdmi2"), "HDMI_2"));
         assert!(!shows_input(Some("netflix"), "HDMI_2"));
     }
+    #[test]
+    fn wake_asks_the_power_state_first() {
+        // His C9 in standby still named its last input: that's a wake, not "already on".
+        assert_eq!(wake_step(power_of(Some("Active Standby")), true), WakeStep::Wake);
+        assert_eq!(wake_step(power_of(Some("Suspend")), true), WakeStep::Wake);
+        assert_eq!(wake_step(power_of(Some("Power Off")), false), WakeStep::Wake);
+        assert_eq!(wake_step(power_of(Some("Request Active Standby")), true), WakeStep::Wake);
+        assert_eq!(wake_step(power_of(Some("Active")), true), WakeStep::AlreadyOn);
+        assert_eq!(wake_step(power_of(Some("Screen Saver")), true), WakeStep::AlreadyOn);
+        // Someone's watching something else: left alone.
+        assert_eq!(wake_step(power_of(Some("Active")), false), WakeStep::InUse);
+        assert_eq!(wake_step(power_of(Some("Screen Off")), false), WakeStep::InUse);
+        // Dark screen on Core's input: its own screen-on request.
+        assert_eq!(wake_step(power_of(Some("Screen Off")), true), WakeStep::ScreenOn);
+        // Not read: the packet on Core's input (harmless if it's on), alone on another.
+        assert_eq!(wake_step(power_of(None), true), WakeStep::Wake);
+        assert_eq!(wake_step(power_of(Some("  ")), false), WakeStep::InUse);
+    }
+
+    #[test]
+    fn a_tv_core_cant_wake_is_never_turned_off() {
+        let tv = |mac: Option<&str>| Tv { address: "192.168.1.40".into(), mac: mac.map(str::to_owned), input: None, certificate: None };
+        assert!(can_wake(&tv(Some("aa:bb:cc:dd:ee:ff"))));
+        assert!(!can_wake(&tv(None)) && !can_wake(&tv(Some(""))) && !can_wake(&tv(Some("00:00:00:00:00:00"))));
+    }
+
     #[test]
     fn macs() {
         assert_eq!(parse_mac("aa:bb:cc:dd:ee:ff"), Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));

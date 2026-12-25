@@ -100,6 +100,8 @@ const paths: Record<string, string> = {
   systemMuted: "M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5 M16 10l4 4m0 -4l-4 4",
   micInput: "M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5 M5 10a7 7 0 0 0 14 0 M8 21l8 0 M12 17l0 4",
   micLevel: "M15 12.9a5 5 0 1 0 -3.902 -3.9 M15 12.9l-3.902 -3.899l-7.513 8.584a2 2 0 1 0 2.827 2.83l8.588 -7.515",
+  // Core 3.3.0: a game's saves (Tabler «device-floppy»), for their notices.
+  saves: "M6 4h10l4 4v10a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2 M12 14m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M14 4v4h-6v-4",
   displayBrightness: "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M12 5l0 -2 M17 7l1.4 -1.4 M19 12l2 0 M17 17l1.4 1.4 M12 19l0 2 M7 17l-1.4 1.4 M6 12l-2 0 M7 7l-1.4 -1.4",
 };
 
@@ -113,13 +115,17 @@ brands.steamgriddb = "M0 6.12H18.8V6.91H1.27V14.09H0ZM1.73 7.38H20.53V8.18H3V15.
 brands.launchbox = "M23.1,6.41L12,0L0.9,6.41v11.18L12,24l11.1,-6.41V6.41zM12,1.21l4.24,2.45L12,6.11L7.76,3.66L12,1.21zM6.19,19.43L1.95,16.99v-4.08l3.18,1.84l1.06,0.61V19.43zM6.19,14.15l-3.18,-1.84l-1.06,-0.61V7.62l4.24,2.45V14.15zM2.47,6.71l4.24,-2.45l4.24,2.45L6.71,9.16L2.47,6.71zM11.48,22.49l-2.35,-1.36l-1.89,-1.09v-4.08L10.42,17.8l1.06,0.61V22.49zM11.48,17.2L8.3,15.36L7.24,14.75V10.67l4.24,2.45V17.2zM12,12.21L7.76,9.76l4.24,-2.45l4.24,2.45L12,12.21zM16.76,20.04l-1.64,0.95l-2.6,1.5V18.41l1.06,-0.61l3.18,-1.84V20.04zM16.76,14.75l-1.06,0.61l-3.18,1.84v-4.08L16.76,10.67V14.75zM13.05,6.71l4.24,-2.45l4.24,2.45L17.29,9.16L13.05,6.71zM22.05,16.99l-4.24,2.45v-4.08l1.06,-0.61l3.18,-1.84V16.99zM22.05,11.7l-1.06,0.61l-3.18,1.84V10.07L22.05,7.62V11.7z";
 // Tabler «Star (Filled)», the Nintendo source in the artwork filters (Andrea, 11 Dec).
 brands.starFilled = "M8.243 7.34l-6.38 .925l-.113 .023a1 1 0 0 0 -.44 1.684l4.622 4.499l-1.09 6.355l-.013 .11a1 1 0 0 0 1.464 .944l5.706 -3l5.693 3l.1 .046a1 1 0 0 0 1.352 -1.1l-1.091 -6.355l4.624 -4.5l.078 -.085a1 1 0 0 0 -.633 -1.62l-6.38 -.926l-2.852 -5.78a1 1 0 0 0 -1.794 0l-2.853 5.78z";
+// Tabler «device-desktop», «cloud» and «arrow-right»: the two copies of a game's saves (Andrea, 21 Dec).
+paths.deviceDesktop = paths.desktopMode;
+paths.cloud = "M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878";
+paths.arrowRight = "M5 12l14 0 M13 18l6 -6 M13 6l6 6";
 paths.folderMusic ="M3 7h7l2 2h9v11H3ZM9 17c0 1-2 1-2 0s2-1 2 0Zm0 0v-5l6-1v4m0 0c0 1-2 1-2 0s2-1 2 0Z";
 // Core 3.2.0 (board M32Anywhere): the phone on the notice that says home asked for something ("Asked from your phone").
 paths.phone = "M9 2.5h6a2.8 2.8 0 0 1 2.8 2.8v13.4a2.8 2.8 0 0 1-2.8 2.8H9a2.8 2.8 0 0 1-2.8-2.8V5.3A2.8 2.8 0 0 1 9 2.5zM10.5 18.5h3";
 
 export function AsterIcon({ name, viewBox = "0 0 24 24" }: { name: string; viewBox?: string }) {
   const brand = brands[name];
-  return <svg className="aster-icon" aria-hidden="true" viewBox={viewBox} fill={brand ? "currentColor" : "none"} stroke={brand ? "none" : "currentColor"} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+  return <svg className="aster-icon" aria-hidden="true" data-brand={brand ? "" : undefined} viewBox={viewBox} fill={brand ? "currentColor" : "none"} stroke={brand ? "none" : "currentColor"} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
     <path d={brand ?? paths[name] ?? paths.collection} />
   </svg>;
 }

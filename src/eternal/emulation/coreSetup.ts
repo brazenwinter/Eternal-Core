@@ -9,12 +9,12 @@
 //   brings missing system files from his RomM.
 // - `moveRows()` / `startMoving()` (E5): the Move from EmuDeck to Core screen (MoveFromEmuDeck.tsx); each console carries
 //   on in Activities while he does something else.
-// An emulator Core has no checked copy of (melonDS, mGBA on their own) isn't moved: its console stays on the readiness
+// An emulator Core has no checked copy of (Snes9x, Mupen64Plus on their own) isn't moved: its console stays on the readiness
 // button. Log lines: `[core:setup] …`.
 import { create } from "zustand";
 import { trackActivityTransfer } from "../../activityTransfers";
 import { isTauri } from "../../api";
-import { createEmulatorProfile, discoverEmulators, emulatorPresets, installEmulator, persistEmulatorProfiles, withRetroArchCore,
+import { createEmulatorProfile, discoverEmulators, emulationTexturePack, emulatorPresets, installEmulator, persistEmulatorProfiles, withRetroArchCore,
   type SavedEmulatorProfile } from "../../emulator";
 import { errorText, t } from "../../i18n";
 import { openAsterSettings } from "../../settingsRoute";
@@ -23,8 +23,8 @@ import { core, rommSignedIn, useCoreSecrets } from "../coreApi";
 import { coreLog } from "../downloads/log";
 import { reportProblem } from "../notices/problem";
 import { eternalSettings } from "../settings";
-import { CHECKED, RETROARCH_CORES, consolesOf, coreTargetFor, emulatorLabel, groupName, moveName, moveRows as rowsOf, samePath,
-  type MoveRow } from "./coreSetupRules";
+import { CHECKED, RETROARCH_CORES, consolesOf, coreTargetFor, distinctPrograms, emulatorLabel, groupName, missingCores, moveName, moveRows as rowsOf, samePath,
+  SAVES_BESIDE_GAMES, type MoveRow } from "./coreSetupRules";
 import { refreshReadiness, useReadiness, type ConsoleReady } from "./readiness";
 
 export type CoreCopy = { preset: string; executable: string; installed: boolean; cores: Record<string, string> };
@@ -52,8 +52,10 @@ export async function refreshCoreCopies(): Promise<CoreCopy[]> {
   }
 }
 
-/** Core's own copy of `preset`, installed from its checked package when it isn't there yet. */
-async function ensureCopy(preset: string, step: (line: string) => void): Promise<CoreCopy> {
+/** Core's own copy of `preset`, installed from its checked package when it isn't there yet. `consoles`: what it has to play;
+ *  Core 3.3.0: a RetroArch set up before 3.3.0 has no core for the newer consoles, so the installer adds the missing ones
+ *  (it only adds cores to a copy that's there; settings and saves stay). */
+async function ensureCopy(preset: string, consoles: readonly string[], step: (line: string) => void): Promise<CoreCopy> {
   let copy = (await refreshCoreCopies()).find((entry) => entry.preset === preset);
   if (!copy) throw new Error(t("Core has no checked copy of {name}", { name: emulatorLabel(preset) }));
   if (!copy.installed) {
@@ -62,6 +64,13 @@ async function ensureCopy(preset: string, step: (line: string) => void): Promise
     await installEmulator(preset, true);
     copy = (await refreshCoreCopies()).find((entry) => entry.preset === preset);
     if (!copy?.installed) throw new Error(t("{name} didn't install", { name: emulatorLabel(preset) }));
+  }
+  const missing = missingCores(preset, consoles, copy.cores);
+  if (missing.length) {
+    step(t("Installing the emulator core it needs"));
+    log(`${preset}: Core's copy has no core for ${missing.join(", ")}; adding the missing cores`);
+    await installEmulator(preset, true);
+    copy = (await refreshCoreCopies()).find((entry) => entry.preset === preset) ?? copy;
   }
   return copy;
 }
@@ -85,7 +94,7 @@ async function biosFromRomm(consoles: readonly string[], step: (line: string) =>
   await refreshReadiness();
   const list = useReadiness.getState().list ?? [];
   for (const console of consoles) {
-    if (list.find((entry) => entry.console === console)?.state !== "bios" || console === "ps4") continue;
+    if (list.find((entry) => entry.console === console)?.state !== "bios" || console === "ps4" || console === "xbox") continue; // 3.3.0: xemu's files are named in its own settings
     step(t("System files from your RomM"));
     try {
       const result = await core<{ line: string; failed: number }>("romm_fetch_bios", { address: eternalSettings().rommUrl, console });
@@ -124,12 +133,14 @@ export async function setUpConsole(entry: ConsoleReady): Promise<boolean> {
   const step = (line: string) => job.update({ secondary: line });
   log(`${entry.console}: set up with Core's ${target.preset}${target.core ? ` (${target.core})` : ""}`);
   try {
-    const copy = await ensureCopy(target.preset, step);
+    const copy = await ensureCopy(target.preset, [entry.console], step);
     const same = profiles().filter((profile) => profile.preset === target.preset && fitsConsole(profile, entry.console));
     // The saves of the copy he had for it (or, for RetroArch, any RetroArch Core doesn't own) come in first.
     const external = (profile: Profile) => !samePath(profile.executable, copy.executable);
-    const theirs = same.find(external) ?? profiles().find((profile) => profile.preset === target.preset && external(profile));
-    if (theirs) await copyIn(target.preset, theirs.executable, copy.executable, step);
+    // Core 3.3.0: every copy that's about to be switched, not only the first, so none is left behind with its saves.
+    const theirs = same.filter(external);
+    if (!theirs.length) theirs.push(...profiles().filter((profile) => profile.preset === target.preset && external(profile)).slice(0, 1));
+    for (const program of distinctPrograms(theirs)) await copyIn(target.preset, program, copy.executable, step);
     step(t("Setting {console} up", { console: name }));
     if (same.length) {
       await persistEmulatorProfiles((list) => list.map((profile) => same.some((one) => one.id === profile.id) ? pointedAt(profile as Profile, copy, entry.console) : profile));
@@ -184,6 +195,7 @@ export function startMoving(rows: readonly MoveRow[]) {
   if (!chosen.length || moving) return;
   for (const row of chosen) setStep(row.profileId, { state: "waiting", line: t("Waiting") });
   moving = true;
+  copiedIn.clear(); // Core 3.3.0: a later move copies again, so what was saved since comes along
   log(`moving ${chosen.length} from EmuDeck to Core's own copies`);
   void (async () => {
     try { for (const row of chosen) await moveOne(row); }
@@ -200,7 +212,7 @@ async function moveOne(row: MoveRow) {
     const profile = profiles().find((entry) => entry.id === row.profileId);
     if (!profile) throw new Error(t("That emulator isn't set up any more"));
     if (!CHECKED.has(profile.preset)) throw new Error(t("Core has no checked copy of {name}", { name: emulatorLabel(profile.preset) }));
-    const copy = await ensureCopy(profile.preset, step);
+    const copy = await ensureCopy(profile.preset, row.consoles.slice(0, 1), step);
     const key = `${profile.preset}|${profile.executable.toLowerCase()}`;
     const moved = copiedIn.get(key) ?? await copyIn(profile.preset, profile.executable, copy.executable, step);
     copiedIn.set(key, moved);
@@ -208,14 +220,44 @@ async function moveOne(row: MoveRow) {
     step(t("Switching to Core's copy"));
     await persistEmulatorProfiles((list) => list.map((entry) => entry.id === row.profileId ? pointedAt(entry as Profile, copy, row.consoles[0] ?? null) : entry));
     const kept = moved.saves + moved.states;
-    const line = t("{name} · {n} saves kept", { name: emulatorLabel(profile.preset), n: kept });
+    const line = SAVES_BESIDE_GAMES.has(profile.preset) && !kept && !moved.kept ? t("{name} · its saves stay beside the games", { name: emulatorLabel(profile.preset) }) // 3.3.0: unless they were in one folder (EmuDeck's), which was copied
+      : t("{name} · {n} saves kept", { name: emulatorLabel(profile.preset), n: kept });
     setStep(row.profileId, { state: "done", line });
     toast(t("{console} is ready", { console: name }) + " · " + line, "good");
     log(`${row.consoles.join(",")}: moved to Core's ${profile.preset}; the old copy is left as it was`);
+    void forgeCheck(row.consoles);
   } catch (error) {
     setStep(row.profileId, { state: "failed", line: errorText(error) });
     reportProblem({ what: t("{console} wasn't moved", { console: name }), why: errorText(error), area: "setup", error });
   } finally {
     job.finish();
   }
+}
+
+/** Core 3.3.0 (3.2.0 tour F1, "still says the emulator isn't set up"): after a move, Forge's check on one game of each console
+ *  moved, logged, so the next tour shows whether Core's copy now passes ("Forge check passed") or why not. Reads only. */
+async function forgeCheck(consoles: readonly string[]) {
+  for (const console of consoles) {
+    const game = useStore.getState().games.find((entry) => entry.emulationPlatform === console);
+    if (!game) continue;
+    try {
+      const answer = await emulationTexturePack(game.id);
+      const passed = answer.state !== "unsupported";
+      log(`${console}: Forge check ${passed ? "passed" : "didn't pass"} on one game (textures ${answer.state}${answer.reason ? `, reason ${answer.reason}` : ""}${answer.serial ? `, id ${answer.serial}` : ""})`);
+    } catch (error) { coreLog("warn", `[core:setup] ${console}: Forge check couldn't run`, error); }
+  }
+}
+
+/** Core 3.3.0 (3.2.0 tour F1): Forge's "Move to Core's copy" on a game that still plays from an old copy. The same move as
+ *  the Move from EmuDeck screen, for that one saved emulator, on his press. Null once it has started, else why not, in words. */
+export async function moveProfileToCore(profileId: string): Promise<string | null> {
+  await Promise.all([refreshCoreCopies(), refreshReadiness()]).catch(() => undefined);
+  const row = moveRows().find((entry) => entry.profileId === profileId);
+  if (!row || !row.checked || moving) {
+    log(`forge: no move for that emulator (${!row ? "not found" : !row.checked ? "no checked copy" : "a move is running"})`);
+    return t(!row ? "That emulator isn't set up any more" : !row.checked ? "Core has no checked copy of this emulator." : "Another move is running. Try again when it's done.");
+  }
+  useCoreMove.setState((state) => ({ picked: { ...state.picked, [row.profileId]: true } }));
+  startMoving([row]);
+  return null;
 }

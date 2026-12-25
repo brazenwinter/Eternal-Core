@@ -178,7 +178,7 @@ pub async fn go_back(id: String) -> Result<Vec<Row>, String> {
         std::fs::rename(&kept, &staged).map_err(|error| format!("Couldn't take the kept version out ({error})"))?;
         if let Err(error) = crate::emulator_portable::replace_installed(&root, &target, &staged) {
             let _ = std::fs::rename(&staged, &kept);
-            return Err(error);
+            return Err(error.into());
         }
         let _ = std::fs::write(target.join(HOLD), &was);
         log(&format!("{id}: went back from {was} to {to} at his press; your saves and settings came along, updates wait until you allow them"));

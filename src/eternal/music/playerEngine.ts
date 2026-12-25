@@ -25,6 +25,10 @@ import { activeChosen, chooseWidgetSource, useActiveMusicSource, type ActiveMusi
 import { applyQueueChange, type QueueChange } from "./queueOps";
 import { createHighlighter } from "./highlight";
 import { reportProblem } from "../notices/problem";
+// 3.3.0 (M3, the shell slice's PIP-follow hook): an episode Core opened in picture in picture takes the bar and its buttons.
+import { PIP_COMMAND_EVENT, PIP_STATE_EVENT, sendPipCommand, sendPipVolume, usePipState, type PipState } from "../media/pip";
+import { pipCommandFor, pipFollowed } from "./pipFollow";
+import { skipMerges, type SentSkip } from "./skipMerge";
 
 // ---- YouTube Music: the Rust player's events ----
 
@@ -116,8 +120,28 @@ function useTicking(on: boolean) {
   }, [on]);
 }
 
+/** 3.3.0 (M3): picture in picture's last state, for the actions (which run outside React). */
+let pipNow: PipState = { active: false };
+if (typeof window !== "undefined") {
+  window.addEventListener(PIP_STATE_EVENT, (event) => {
+    const detail = (event as CustomEvent<PipState>).detail;
+    if (detail && typeof detail.active === "boolean") pipNow = detail;
+  });
+}
+
+/** 3.3.0 (M3): what every bar shows while picture in picture plays an episode Core opened itself. */
+function pipView(pip: PipState): PlayerView | null {
+  const followed = pipFollowed(pip);
+  if (!followed) return null;
+  const current: NowItem = { key: itemKey("ytm", "episode", followed.id), kind: "episode", source: "ytm", id: followed.id, title: followed.title,
+    artist: followed.show, art: followed.art, duration: followed.duration, position: followed.position,
+    state: followed.playing ? "playing" : "paused", isUpload: false };
+  return { current, queue: [], shuffle: false, repeat: "off", volume: Math.round(pip.volume ?? 100), episode: true, canShuffle: false, canRepeat: false };
+}
+
 export function usePlayerState(active = true): PlayerView {
   useEffect(() => { listen(); }, []);
+  const followedPip = pipView(usePipState());
   const chosen = useActiveMusicSource();
   const ytm = useYtmPlayer();
   const music = useMusic();
@@ -128,9 +152,9 @@ export function usePlayerState(active = true): PlayerView {
   useTicking(active && playing && source === "youtubeMusic");
   const queue = useMemo(() => {
     if (source === "youtubeMusic") return (ytm.queue?.next ?? []).map(entryItem);
-    if (source === "local") return upcomingTrackIndices(music.queue.length, music.index, music.shuffle).map((index) => trackItem(music.queue[index]));
+    if (source === "local") return upcomingTrackIndices(music.queue.length, music.index, music.shuffle, music.repeat).map((index) => trackItem(music.queue[index]));
     return [];
-  }, [source, ytm.queue, music.queue, music.index, music.shuffle]);
+  }, [source, ytm.queue, music.queue, music.index, music.shuffle, music.repeat]);
 
   let current: NowItem | null = null;
   if (source === "youtubeMusic" && ytm.now) {
@@ -153,6 +177,7 @@ export function usePlayerState(active = true): PlayerView {
       artist: episode.show, art: episode.art ?? null, path: episode.audio, position: podcast.position, duration: podcast.duration,
       state: podcast.playing ? "playing" : "paused", isUpload: false };
   }
+  if (followedPip) return followedPip; // 3.3.0 (M3)
   return {
     current, queue,
     shuffle: source === "youtubeMusic" ? !!ytm.now?.shuffle : source === "local" ? music.shuffle : false,
@@ -258,6 +283,7 @@ export const playerActions: PlayerActions = {
   next() { control("next"); },
   previous() { control("previous"); },
   seek(seconds) {
+    if (pipFollowed(pipNow)) { window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd: "seek-to", level: seconds } })); return; } // 3.3.0 (M3)
     const source = activeSource();
     if (source === "podcast") jumpPodcast(seconds - usePodcastPlayer.getState().position);
     else if (source === "local") seekMusic(seconds);
@@ -268,6 +294,7 @@ export const playerActions: PlayerActions = {
     }
   },
   setVolume(volume) {
+    if (pipFollowed(pipNow)) { sendPipVolume(volume); return; } // 3.3.0 (M3)
     const source = activeSource();
     if (source === "podcast") setPodcastVolume(volume / 100);
     else if (source === "local") setMusicVolume(volume);
@@ -290,7 +317,7 @@ export const playerActions: PlayerActions = {
     const source = activeSource();
     if (source === "local") {
       const music = useMusic.getState();
-      const position = upcomingTrackIndices(music.queue.length, music.index, music.shuffle)[index];
+      const position = upcomingTrackIndices(music.queue.length, music.index, music.shuffle, music.repeat)[index];
       if (position !== undefined) selectQueuedTrack(position);
       return;
     }
@@ -329,9 +356,20 @@ export const usePlayerPulse = create<{ at: number }>(() => ({ at: 0 }));
 /** Whether any of the three players holds something (a song, a file, an episode). */
 export function playerHasSomething(): boolean { return activeSource() !== undefined; }
 
+/** 3.3.0 (N5): the last Next or Previous sent to YouTube Music's page, and the song it left. */
+let sentSkip: SentSkip | null = null;
+
 function control(action: "play" | "pause" | "toggle" | "next" | "previous") {
   const source = activeSource();
   usePlayerPulse.setState({ at: Date.now() });
+  // 3.3.0 (M3): while the bar follows an episode in picture in picture, its buttons drive picture in picture.
+  const followed = pipFollowed(pipNow);
+  if (followed) {
+    const press = pipCommandFor(action, followed);
+    if (press?.cmd === "play-pause") sendPipCommand("play-pause");
+    else if (press) window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd: "seek-to", level: press.level } }));
+    return;
+  }
   if (source === "podcast") {
     if (action === "next") jumpPodcast(30);
     else if (action === "previous") jumpPodcast(-10);
@@ -345,6 +383,13 @@ function control(action: "play" | "pause" | "toggle" | "next" | "previous") {
   }
   if (source !== "youtubeMusic") return;
   const state = useYtmPlayer.getState();
+  // 3.3.0 (N5): a Next or Previous while the last one is on its way merges into it (skipMerge.ts). Previous more than
+  // 3 s in only starts the song again, so it is never on its way.
+  if (action === "next" || (action === "previous" && (state.now?.elapsed ?? 0) <= 3)) {
+    const at = Date.now();
+    if (skipMerges(sentSkip, at, state.now)) return;
+    sentSkip = { at, from: state.now?.videoId ?? null };
+  }
   if (action === "next") showAhead(1);
   else if (action === "previous") { /* Previous may restart the song: the event says which */ }
   else if (state.now) {

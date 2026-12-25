@@ -821,12 +821,12 @@ mod platform {
     /// screen the front window is on (2.5.0: the board's 160 × 46 pill at 1080p, scaled to the screen; `rules::badge_rect`).
     pub fn badge(app: &AppHandle, show: bool, turn: u64) {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
-        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
             HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT};
         let bounds = show.then(|| unsafe {
             let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
-            (GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST), &mut info) != 0).then_some(info.rcMonitor)
+            (GetMonitorInfoW(crate::eternal::screen_choice::monitor_for(GetForegroundWindow()), &mut info) != 0).then_some(info.rcMonitor)
         }).flatten();
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {

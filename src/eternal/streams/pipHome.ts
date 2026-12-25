@@ -18,6 +18,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { api } from "../../api";
 import { gamesRunning, useStore } from "../../store";
+import { useCinemaPlayerOpen } from "../../cinemaState";
 import { PIP_STATE_EVENT, type PipState } from "../media/pip";
 import { requestWidgetFocus } from "../controlCenter/focusRequest";
 import "./streams.css";
@@ -30,6 +31,19 @@ function hold(held: boolean) {
   usePipHoldsStream.setState({ held });
   document.documentElement.classList.toggle("core-pip-holds-stream", held);
   try { api.log("info", `[core:pip] Streaming's player ${held ? "held behind Home (not drawn, no see-through)" : "back in front or closed"}`); } catch { /* outside the app */ }
+}
+
+/** Core 3.3.0 (P1): a film is on screen only while Streaming's player is up and picture in picture isn't holding it.
+ *  The held player is still mounted (so it still counts for `useCinemaPlayerOpen`), but it isn't a full-screen film:
+ *  interface music, the screensaver and the controls' full-screen video rule follow this instead. */
+export function filmOnScreen(playerOpen: boolean, held: boolean): boolean {
+  return playerOpen && !held;
+}
+
+export function useFilmOnScreen(): boolean {
+  const open = useCinemaPlayerOpen();
+  const held = usePipHoldsStream((state) => state.held);
+  return filmOnScreen(open, held);
 }
 
 /** mpv's page goes see-through only while its picture is the screen: never while picture in picture holds it. */

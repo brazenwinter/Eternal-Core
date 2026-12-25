@@ -4,6 +4,8 @@
 //! Core 2.4.0 (the owner's choice, 22 Dec: "Yes, I have Premium"): YouTube Music's own player in Core's signed-in page
 //! plays every song, upload and episode (ytm_player.rs). This resolver now serves only the backup player, which plays
 //! ordinary songs when that page fails (youtube_music.rs), and it uses no account at all:
+//! 0. Core 3.3.0: Aster 1.2's two fast ways first (the service's own app, then its embedded player, asked directly;
+//!    youtube_audio.rs `quick`), half a second where they answer.
 //! 1. yt-dlp with the `visionos` client first (no JS runtime or PO token needed), then `tv_downgraded,web_embedded`,
 //!    then yt-dlp's own default; one retry each (youtube_audio.rs). No account, cookie or sign-in is ever handed to
 //!    yt-dlp, and the signed-in page's own player answer is no longer asked for.
@@ -160,6 +162,7 @@ pub(crate) fn playing(id: Option<&str>) {
 /// Forgets `id`'s address (it stalled or failed): the next lookup asks again.
 pub(crate) fn invalidate(id: &str) {
     if let Ok(mut state) = STATE.lock() { state.ready.remove(id); }
+    if !cfg!(test) { crate::youtube_audio::forget_stream(id); } // 3.3.0: Aster's fast routes keep it too
 }
 
 fn cached(id: &str) -> Option<YouTubeAudio> {
@@ -196,6 +199,14 @@ async fn probe(audio: &YouTubeAudio) -> bool {
 
 async fn look_up(app: &tauri::AppHandle, id: &str) -> Result<Source, String> {
     if is_upload(id) { return Err(NO_BACKUP_FOR_UPLOADS.into()); }
+    // 3.3.0 (Aster 1.2): the service's own app and its embedded player answer in half a second; yt-dlp takes ten.
+    if let Some(audio) = crate::youtube_audio::quick(app, id).await {
+        if probe(&audio).await {
+            keep(id, &audio, Duration::from_secs(4 * 3600));
+            return Ok(Source::Stream(audio));
+        }
+        crate::youtube_audio::forget_stream(id);
+    }
     let mut reason = String::from("no address");
     for client in CLIENTS {
         match crate::youtube_audio::resolve_with_client(app, id, *client).await {
@@ -330,6 +341,7 @@ pub(crate) fn forget_addresses(why: &str, _first_byte: bool) {
     let Ok(mut state) = STATE.lock() else { return };
     let count = state.ready.len();
     state.ready.clear();
+    crate::youtube_audio::forget_kept(); // 3.3.0
     crate::log::info(&format!("[core:music] fresh song addresses from now on ({why}; {count} dropped)"));
 }
 

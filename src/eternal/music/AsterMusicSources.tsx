@@ -37,8 +37,8 @@ export function AsterMusicSources({ active, selectedFolderId, setHomeWaiting }: 
 
   // A folder opened from Home is local music.
   useEffect(() => { if (selectedFolderId && hasFolder) chooseMusicSource("local"); }, [selectedFolderId, hasFolder]);
-  // Only local music has the Home loader.
-  useLayoutEffect(() => { if (shown !== "local") setHomeWaiting(false); }, [shown, setHomeWaiting]);
+  // The sign-in page has no Home loader; the two sources' own tabs do (Aster 1.2).
+  useLayoutEffect(() => { if (signInPage) setHomeWaiting(false); }, [signInPage, setHomeWaiting]);
   // The Music widget asked for the sign-in.
   const seenSignIn = useRef(signIn);
   useEffect(() => {
@@ -72,7 +72,7 @@ export function AsterMusicSources({ active, selectedFolderId, setHomeWaiting }: 
       </button>)}
     </nav>}
     {shown === "local" ? <LocalMusicBigPicture active={active} selectedFolderId={selectedFolderId} setHomeWaiting={setHomeWaiting} />
-      : linked ? <YouTubeMusicTab active={active} />
+      : linked ? <YouTubeMusicTab active={active} setHomeWaiting={setHomeWaiting} />
       : <YouTubeMusicSignIn active={active && !account} sources={sources.length} openSignIn={() => setAccount(true)}
         notNow={() => hasFolder ? chooseMusicSource("local") : useStore.setState({ view: "home", detailsId: null })} />}
     {account && active && <MusicAccount provider="youtubeMusic" startPairing completion="stay"

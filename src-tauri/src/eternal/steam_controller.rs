@@ -75,6 +75,8 @@ pub fn state() -> ControllerState {
 /// Starts Steam in the background (`-silent`), as Aster does before launching a game.
 pub fn start_steam() -> Result<(), String> {
     let client = crate::library::steam::steam_client().ok_or("Steam isn't installed")?;
+    #[cfg(windows)]
+    let _permit = crate::aurelia_library::start_permit_here()?; // Core 3.3.0: not while a move or an update has Steam closed
     std::process::Command::new(client).arg("-silent").spawn().map(|_| ()).map_err(|error| format!("Couldn't start Steam: {error}"))
 }
 

@@ -114,7 +114,7 @@ pub(crate) fn screen_light(hmonitor: isize) -> Option<ScreenLight> {
 
     // The screen's GDI name ("\\.\DISPLAY1"): the primary when Core captures "the screen".
     let monitor = if hmonitor != 0 { hmonitor as windows_sys::Win32::Graphics::Gdi::HMONITOR }
-        else { unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) } };
+        else { crate::eternal::screen_choice::chosen_monitor().unwrap_or_else(|| unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }) };
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     if unsafe { GetMonitorInfoW(monitor, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO) } == 0 { return None; }

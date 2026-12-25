@@ -7,6 +7,8 @@
 //!   plugged in before or during the game. A controller plays as the emulated remote only when no remote is on, or for a
 //!   game that needs a Nunchuk when none is plugged in (his correction, 23 Dec).
 //! - Item 6: hardcore achievements, a switch for each game (`eternal.hardcoreGames`), off by default.
+//! - Core 3.3.0: while a game has a cheat on (`eternal.cheatGames`), its hardcore stays off, and game patches come by
+//!   themselves only with his switch (`eternal.emuPatches`, off at first).
 //! - Item 9: console startup screens. PS2's comes back (PCSX2 `-slowboot` for this launch), GameCube's plays when his own
 //!   IPL.bin is in Dolphin's folder (`Dolphin.Core.SkipIPL=False` for this launch). One switch (`eternal.consoleIntros`)
 //!   turns both off.
@@ -25,11 +27,31 @@ fn eternal_bool(settings: &crate::store::Settings, key: &str, default: bool) -> 
 
 // ——— Item 6: hardcore achievements, one switch per game ———
 
-/// Whether this game's hardcore switch is on (Game settings › Emulator). Off for every game unless switched on.
+/// Whether this game's hardcore switch is on (Game settings › Emulator). Off for every game unless switched on, and off
+/// while one of its cheats is on (Core 3.3.0: hardcore and cheats exclude each other).
 pub fn hardcore_wanted(settings: &crate::store::Settings, game_id: &str) -> bool {
-    eternal(settings, "hardcoreGames").and_then(|value| value.as_array().cloned()).unwrap_or_default()
+    listed(settings, "hardcoreGames", game_id) && !listed(settings, "cheatGames", game_id)
+}
+
+/// Whether a list of games in Core's settings has this one.
+fn listed(settings: &crate::store::Settings, key: &str, game_id: &str) -> bool {
+    eternal(settings, key).and_then(|value| value.as_array().cloned()).unwrap_or_default()
         .iter().any(|entry| entry.as_str() == Some(game_id))
 }
+
+// ——— Core 3.3.0: game patches that come by themselves ———
+
+/// Settings › Emulation › Game patches: whether Core gets new patch lists (PCSX2, RPCS3, Xenia) and picks xbased's patches for
+/// each game (aster_guards.rs `xbox_patches_by_themselves`) without a press. Off at first.
+pub fn patches_on(settings: &crate::store::Settings) -> bool { eternal_bool(settings, "emuPatches", false) }
+
+pub fn patches_by_themselves(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<crate::store::AppState>().user.lock().map(|user| patches_on(&user.settings)).unwrap_or(false)
+}
+
+/// The same where no app handle is at hand (an emulator being installed). Without Core running: no.
+pub fn patches_by_themselves_here() -> bool { crate::eternal::resume::app().is_some_and(patches_by_themselves) }
 
 // ——— Item 9: console startup screens ———
 
@@ -151,6 +173,17 @@ pub fn prepare_wii(settings: &crate::store::Settings, disc_id: Option<&str>, pad
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardcore_and_cheats_exclude_each_other_and_patches_wait_for_his_switch() {
+        let settings = |eternal: serde_json::Value| crate::store::Settings { aster: Some(serde_json::json!({ "eternal": eternal })), ..Default::default() };
+        let on = settings(serde_json::json!({ "hardcoreGames": ["custom:a", "custom:b"], "cheatGames": ["custom:b"] }));
+        assert!(hardcore_wanted(&on, "custom:a"));
+        assert!(!hardcore_wanted(&on, "custom:b"), "a cheat is on for it");
+        assert!(!hardcore_wanted(&on, "custom:c"));
+        assert!(!patches_on(&on), "nothing downloads by itself at first");
+        assert!(patches_on(&settings(serde_json::json!({ "emuPatches": true }))));
+    }
 
     fn remote(slot: u8, nunchuk: bool) -> RemoteInfo { RemoteInfo { slot, battery: Some(80), nunchuk } }
 

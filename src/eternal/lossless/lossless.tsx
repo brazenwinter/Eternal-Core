@@ -12,6 +12,7 @@ import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { isTool } from "../utilities";
+import { stopOptiFrames } from "../perf/menus"; // Core 3.3.0: OptiScaler's frame generation and this one never stack
 import { refreshLossless, useLossless, watchLosslessState } from "./state";
 import "./lossless.css";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
@@ -77,7 +78,7 @@ export function useLosslessProperty(game: Game, eligible: boolean) {
   return [{
     id: "property-core-lossless", label: t("Scale with Lossless Scaling"), checked: on, note,
     icon: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 12h6" />,
-    run: () => void setEternal({ losslessGames: on ? games.filter((id) => id !== game.id) : [...games, game.id] }),
+    run: () => { void setEternal({ losslessGames: on ? games.filter((id) => id !== game.id) : [...games, game.id] }); stopOptiFrames(game); },
   }];
 }
 

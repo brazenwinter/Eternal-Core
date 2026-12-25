@@ -32,6 +32,8 @@ pub struct Device {
     pub xusb: Option<String>,
     pub vendor: u16,
     pub product: u16,
+    /// Core 3.3.0: the physical controller this entry belongs to (HidHide's base container), so one pad's entries go together.
+    pub base: String,
 }
 
 static WATCHDOG: Mutex<Option<std::process::Child>> = Mutex::new(None);
@@ -41,6 +43,17 @@ static WATCHDOG: Mutex<Option<std::process::Child>> = Mutex::new(None);
 /// so the record of what Core hid is never read and written by two at once.
 static CLI: Mutex<()> = Mutex::new(());
 static SEQUENCE: Mutex<()> = Mutex::new(());
+/// Core 3.3.0 (review): HidHide refused to show something again (its device was busy): the record still names it, and Core
+/// Control's 20 second check (control/mod.rs `init`) tries again, so a controller never waits for Core's next start.
+static OWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn owe(yes: bool) { OWED.store(yes, std::sync::atomic::Ordering::Release); }
+/// Something Core hid should be showing again and isn't yet.
+pub fn owes_restore() -> bool { OWED.load(std::sync::atomic::Ordering::Acquire) }
+/// Core 3.3.0 (second review): Windows is ending the session: what was just shown stays shown. A Core Control game that Windows
+/// closes next would otherwise hide a controller still on the monitor again (screens.rs `after_restore`), over the restart.
+static ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const ENDING_SAID: &str = "Windows is ending the session";
+fn ending() -> bool { ENDING.load(std::sync::atomic::Ordering::Acquire) }
 /// Tries when HidHide says its device is busy (another program, such as HidHide's own Configuration Client, has it open).
 const BUSY_TRIES: u32 = 3;
 
@@ -139,7 +152,8 @@ pub fn parse_devices(json: &str) -> Vec<Device> {
                     let virtual_pad = upper.contains("VIBESHINE") || base.contains("VIBESHINE") || upper.starts_with("ROOT\\") || base.starts_with("ROOT\\");
                     if let (true, false, Some((vendor, product))) = (present, virtual_pad, ids) {
                         let xusb = map.get("xusbDeviceInstancePath").and_then(|v| v.as_str()).filter(|path| !path.is_empty()).map(str::to_owned);
-                        found.push(Device { instance: instance.to_owned(), xusb, vendor, product });
+                        let base = map.get("baseContainerDeviceInstancePath").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                        found.push(Device { instance: instance.to_owned(), xusb, vendor, product, base });
                     }
                 }
                 map.values().for_each(|item| walk(item, found));
@@ -177,11 +191,23 @@ pub fn ids_of(devices: &[Device], asked: &[(u16, u16)]) -> Vec<(u16, u16)> {
     out
 }
 
+/// Pure: which of these entries HidHide is asked to hide. Those on Core's record are hidden already, unless HidHide refused a
+/// run since (`owed`): the record is written first, so after a refused hide it names entries that still show, and a retry
+/// that skipped them said "hidden" while the game heard the real controller beside its virtual one.
+fn to_ask(paths: Vec<String>, recorded: &[String], owed: bool) -> Vec<String> {
+    paths.into_iter().filter(|path| owed || !recorded.contains(path)).collect()
+}
+/// Each entry once on the record.
+fn note(record: &mut Record, paths: &[String]) {
+    for path in paths { if !record.devices.contains(path) { record.devices.push(path.clone()); } }
+}
+
 /// Hides the real pads with these USB ids from every program but Core. Returns the entries hidden by this call and the
 /// ids that are hidden now (Core 2.5.0: only those; a pad HidHide doesn't list stays visible and gets no virtual pad).
 pub fn hide(ids: &[(u16, u16)]) -> Result<Hidden, String> {
     if ids.is_empty() { return Ok(Hidden::default()); }
     let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
+    if ending() { return Err(ENDING_SAID.into()); }
     if on(&run(&["--inv-state".into()])?, "--inv-on") {
         return Err("HidHide is set up by another program (inverse mode), so Core left it alone".into());
     }
@@ -189,21 +215,21 @@ pub fn hide(ids: &[(u16, u16)]) -> Result<Hidden, String> {
     let devices: Vec<Device> = parse_devices(&run(&["--dev-gaming".into()])?).into_iter()
         .filter(|device| ids.contains(&(device.vendor, device.product))).collect();
     let mut record = read_record();
-    let mut paths: Vec<String> = devices.iter().flat_map(|device| std::iter::once(device.instance.clone()).chain(device.xusb.clone())).collect();
+    let paths: Vec<String> = devices.iter().flat_map(|device| std::iter::once(device.instance.clone()).chain(device.xusb.clone())).collect();
     if paths.is_empty() && record.devices.is_empty() { return Err("HidHide doesn't list this controller".into()); }
     let found = ids_of(&devices, ids);
-    paths.retain(|path| !record.devices.contains(path));
+    let paths = to_ask(paths, &record.devices, owes_restore());
     if paths.is_empty() { return Ok(Hidden { paths, ids: found }); }
     // Write down first, so a crash between the two still lets Core (or uninstall) put it back.
     if record.devices.is_empty() { record.cloak_was_off = cloak_was_off; }
-    record.devices.extend(paths.iter().cloned());
+    note(&mut record, &paths);
     record.pid = std::process::id();
     write_record(&record)?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut args = vec!["--app-reg".to_string(), exe.to_string_lossy().into_owned()];
     for path in &paths { args.push("--dev-hide".into()); args.push(path.clone()); }
     args.push("--cloak-on".into());
-    run(&args)?;
+    run(&args).inspect_err(|_| owe(true))?; // part of it may have been done: the record says what to undo
     let named: Vec<String> = found.iter().map(|(vendor, product)| format!("{vendor:04x}:{product:04x}")).collect();
     crate::log::info(&format!("[core] control: hid {} device entries from other programs ({})", paths.len(), named.join(", ")));
     Ok(Hidden { paths, ids: found })
@@ -213,18 +239,146 @@ pub fn hide(ids: &[(u16, u16)]) -> Result<Hidden, String> {
 pub fn restore() {
     let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
     let record = read_record();
-    if record.devices.is_empty() && !record.cloak_was_off { stop_watchdog(); return; }
+    if record.devices.is_empty() && !record.cloak_was_off { owe(false); stop_watchdog(); return; }
     let mut args = Vec::new();
     for path in &record.devices { args.push("--dev-unhide".to_string()); args.push(path.clone()); }
     if record.cloak_was_off { args.push("--cloak-off".into()); }
     if !args.is_empty() {
         match run(&args) {
             Ok(_) => crate::log::info(&format!("[core] control: showed {} device entries again", record.devices.len())),
-            Err(error) => { crate::log::warn(&format!("[core] control: couldn't show the controllers again: {error}")); return; }
+            Err(error) => { crate::log::warn(&format!("[core] control: couldn't show the controllers again: {error}")); owe(true); return; }
         }
     }
     let _ = write_record(&Record::default());
+    owe(false);
     stop_watchdog();
+}
+
+/// Core 3.3.0 (review): Windows is ending the session (power_guard.rs). HidHide keeps its list over a restart and the watchdog
+/// goes with the session, so without this every game would miss the controller until Core starts again. Never holds Windows
+/// for more than 2.5 seconds; what couldn't be shown in time stays on the record for Core's next start.
+pub fn restore_before_end() {
+    ENDING.store(true, std::sync::atomic::Ordering::Release);
+    if read_record().devices.is_empty() { return; }
+    let (done, wait) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("Core Control end".into()).spawn(move || { restore(); let _ = done.send(()); });
+    let _ = wait.recv_timeout(std::time::Duration::from_millis(2500));
+}
+
+/// Core 3.3.0 (second screen, his "Lock in both"): SDL's path for a pad read through HID is Windows' device interface
+/// (`\\?\HID#VID_054C&PID_0CE6&MI_03#8&1a2b&0&0000#{guid}`), which names the same device as HidHide's instance path
+/// (`HID\VID_054C&PID_0CE6&MI_03\8&1A2B&0&0000`). None for a path that isn't one (an XInput slot, say).
+pub fn instance_of_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("\\\\?\\").or_else(|| path.strip_prefix("\\\\.\\"))?;
+    let parts: Vec<&str> = rest.split('#').collect();
+    if parts.len() < 3 || parts[..3].iter().any(|part| part.is_empty()) { return None; }
+    Some(format!("{}\\{}\\{}", parts[0], parts[1], parts[2]).to_ascii_uppercase())
+}
+
+/// Pure: HidHide's entries for one controller, never another one's. The entry SDL's path names, with every entry of the
+/// same physical controller (its base container); without a path that matches, all entries with its USB ids, but only
+/// when no other controller of that model is connected (`same_model`: how many are, this one included).
+pub fn pad_entries(devices: &[Device], vendor: u16, product: u16, path: Option<&str>, same_model: usize) -> Vec<String> {
+    let model: Vec<&Device> = devices.iter().filter(|device| (device.vendor, device.product) == (vendor, product)).collect();
+    let named = path.and_then(instance_of_path)
+        .and_then(|instance| model.iter().find(|device| device.instance.eq_ignore_ascii_case(&instance)).copied());
+    let chosen: Vec<&Device> = match named {
+        Some(device) if !device.base.is_empty() => model.iter().copied().filter(|other| other.base.eq_ignore_ascii_case(&device.base)).collect(),
+        Some(device) => vec![device],
+        None if same_model <= 1 => model,
+        None => Vec::new(),
+    };
+    let mut paths: Vec<String> = Vec::new();
+    for device in chosen {
+        for path in std::iter::once(device.instance.clone()).chain(device.xusb.clone()) {
+            if !paths.contains(&path) { paths.push(path); }
+        }
+    }
+    paths
+}
+
+/// Core 3.3.0: hides one controller from every program but Core (a Steam Input or "Game sees your controller" game then sees
+/// it unplugged) while it is on the monitor. The same path as `hide`: the record is written first, Core is the one program
+/// allowed, the watchdog and `restore` put it back if Core goes. Returns the entries hidden (empty: HidHide doesn't list it).
+pub fn hide_pad(vendor: u16, product: u16, path: Option<&str>, same_model: usize) -> Result<Vec<String>, String> {
+    let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
+    let devices = parse_devices(&run(&["--dev-gaming".into()])?);
+    let paths = pad_entries(&devices, vendor, product, path, same_model);
+    if paths.is_empty() { return Ok(Vec::new()); }
+    hide_entries(paths)
+}
+
+/// Core 3.3.0: these exact entries hidden again (a controller still on the monitor once a Core Control game showed
+/// everything again). The same path and record as `hide_pad`.
+pub fn hide_paths(paths: &[String]) -> Result<Vec<String>, String> {
+    let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
+    if paths.is_empty() { return Ok(Vec::new()); }
+    hide_entries(paths.to_vec())
+}
+
+/// Hides these entries (the caller holds SEQUENCE): the record first, then HidHide, Core the one program allowed.
+fn hide_entries(all: Vec<String>) -> Result<Vec<String>, String> {
+    if ending() { return Err(ENDING_SAID.into()); }
+    if on(&run(&["--inv-state".into()])?, "--inv-on") {
+        return Err("HidHide is set up by another program (inverse mode), so Core left it alone".into());
+    }
+    let cloak_was_off = !on(&run(&["--cloak-state".into()])?, "--cloak-on");
+    let mut record = read_record();
+    let paths = to_ask(all.clone(), &record.devices, owes_restore());
+    if paths.is_empty() { return Ok(all); }
+    if record.devices.is_empty() { record.cloak_was_off = cloak_was_off; }
+    note(&mut record, &paths);
+    record.pid = std::process::id();
+    write_record(&record)?;
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let mut args = vec!["--app-reg".to_string(), exe.to_string_lossy().into_owned()];
+    for path in &paths { args.push("--dev-hide".into()); args.push(path.clone()); }
+    args.push("--cloak-on".into());
+    run(&args).inspect_err(|_| owe(true))?;
+    crate::log::info(&format!("[core:screens] hid {} device entries of one controller while it's on the monitor", paths.len()));
+    Ok(all)
+}
+
+/// Core 3.3.0: shows again only these entries (a controller back on the TV), and takes them off the record. The cloak goes
+/// back as it was once Core has nothing else hidden. Safe to call for entries that are no longer hidden.
+pub fn show_pad(paths: &[String]) {
+    let _piece = SEQUENCE.lock().unwrap_or_else(|error| error.into_inner());
+    let mut record = read_record();
+    let mine: Vec<String> = paths.iter().filter(|path| record.devices.contains(path)).cloned().collect();
+    if mine.is_empty() { return; }
+    let mut args = Vec::new();
+    for path in &mine { args.push("--dev-unhide".to_string()); args.push(path.clone()); }
+    record.devices.retain(|path| !mine.contains(path));
+    let last = record.devices.is_empty();
+    if last && record.cloak_was_off { args.push("--cloak-off".into()); }
+    match run(&args) {
+        Ok(_) => crate::log::info(&format!("[core:screens] showed {} device entries of one controller again", mine.len())),
+        // Left on the record: the 20 second check, Core's next start, the watchdog or the session's end shows them.
+        Err(error) => { crate::log::warn(&format!("[core:screens] couldn't show a controller again yet: {error}")); owe(true); return; }
+    }
+    if last { record.cloak_was_off = false; }
+    if write_record(&record).is_ok() && last { stop_watchdog(); }
+}
+
+/// Pure: the watchdog's script. It waits for Core, then undoes what Core's own record says, as Core would. Core 3.3.0 (review):
+/// - HidHide takes one client at a time: refused, it tries again for 10 seconds, and the record is cleared only once HidHide
+///   took it. Before, one busy moment cleared the record with the controller still hidden, and nothing could show it again.
+/// - only a record this same Core wrote: after an update's restart the new Core may have put its own there meanwhile.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn watchdog_script(pid: u32, record: &str, cli: &str) -> String {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let (record, cli) = (quote(record), quote(cli));
+    format!(
+        "try {{ Wait-Process -Id {pid} -ErrorAction SilentlyContinue }} catch {{}}; \
+         for ($i = 0; $i -lt 20; $i++) {{ \
+         try {{ $r = Get-Content -Raw -LiteralPath {record} -ErrorAction Stop | ConvertFrom-Json }} catch {{ Start-Sleep -Milliseconds 500; continue }}; \
+         if ($r.pid -ne {pid}) {{ exit }}; \
+         $a = @(); foreach ($d in $r.devices) {{ $a += '--dev-unhide'; $a += $d }}; \
+         if ($r.cloakWasOff) {{ $a += '--cloak-off' }}; \
+         if ($a.Count -eq 0) {{ exit }}; \
+         & {cli} @a; \
+         if ($LASTEXITCODE -eq 0) {{ Set-Content -LiteralPath {record} -Value '{{}}'; exit }}; \
+         Start-Sleep -Milliseconds 500 }}")
 }
 
 /// Starts the watchdog that shows the controllers again if Core's process ends without doing it.
@@ -234,15 +388,7 @@ pub fn start_watchdog() {
     let mut slot = WATCHDOG.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(child) = slot.as_mut() { if matches!(child.try_wait(), Ok(None)) { return; } }
     let (Some(cli), Some(record)) = (cli(), record_path()) else { return };
-    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
-    // Waits for Core, then reads Core's own record and undoes exactly that, as Core would.
-    let script = format!(
-        "try {{ Wait-Process -Id {pid} -ErrorAction SilentlyContinue }} catch {{}}; \
-         try {{ $r = Get-Content -Raw -LiteralPath {record} | ConvertFrom-Json }} catch {{ exit }}; \
-         $a = @(); foreach ($d in $r.devices) {{ $a += '--dev-unhide'; $a += $d }}; \
-         if ($r.cloakWasOff) {{ $a += '--cloak-off' }}; \
-         if ($a.Count -gt 0) {{ & {cli} @a; Set-Content -LiteralPath {record} -Value '{{}}' }}",
-        pid = std::process::id(), record = quote(&record.to_string_lossy()), cli = quote(&cli.to_string_lossy()));
+    let script = watchdog_script(std::process::id(), &record.to_string_lossy(), &cli.to_string_lossy());
     let spawn = |flags: u32| std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(flags).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
@@ -272,6 +418,50 @@ mod tests {
         assert!(busy("HidHide refused: Error code 0x0005 at src\\FilterDriverProxy.cpp(33) `anonymous-namespace'::Device: Access is denied."));
         assert!(!busy("HidHide isn't installed"));
         assert!(!busy("HidHide doesn't list this controller"));
+    }
+
+    #[test]
+    fn after_a_refused_hide_the_entries_on_the_record_are_asked_for_again() {
+        let text = |list: &[&str]| list.iter().map(|one| one.to_string()).collect::<Vec<_>>();
+        let mut record = Record { devices: text(&["A"]), ..Default::default() };
+        assert_eq!(to_ask(text(&["A", "B"]), &record.devices, false), text(&["B"]), "A is hidden already");
+        assert_eq!(to_ask(text(&["A", "B"]), &record.devices, true), text(&["A", "B"]), "HidHide refused since: A may still show");
+        note(&mut record, &text(&["A", "B"]));
+        assert_eq!(record.devices, text(&["A", "B"]), "each once, or the restore would name it twice");
+    }
+
+    #[test]
+    fn the_watchdog_clears_the_record_only_once_hidhide_took_it_and_only_its_own_cores() {
+        let script = watchdog_script(4242, "C:\\Users\\O'Neil\\hidden.json", "C:\\HidHideCLI.exe");
+        assert!(script.contains("Wait-Process -Id 4242") && script.contains("if ($r.pid -ne 4242) { exit }"));
+        assert!(script.contains("'C:\\Users\\O''Neil\\hidden.json'"), "a quote in the path is doubled");
+        let (asked, taken, cleared) = (script.find("& 'C:").unwrap(), script.find("if ($LASTEXITCODE -eq 0)").unwrap(), script.find("Set-Content").unwrap());
+        assert!(asked < taken && taken < cleared);
+        assert_eq!(script.matches('{').count(), script.matches('}').count());
+    }
+
+    #[test]
+    fn sdls_path_names_hidhides_entry() {
+        assert_eq!(instance_of_path("\\\\?\\HID#VID_054C&PID_0CE6&MI_03#8&1a2b&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}").as_deref(),
+            Some("HID\\VID_054C&PID_0CE6&MI_03\\8&1A2B&0&0000"));
+        assert_eq!(instance_of_path("XInput#0"), None);
+        assert_eq!(instance_of_path(""), None);
+    }
+
+    #[test]
+    fn one_controller_is_hidden_never_its_twin() {
+        let device = |instance: &str, base: &str| Device { instance: instance.into(), xusb: None, vendor: 0x054c, product: 0x0ce6, base: base.into() };
+        let devices = vec![
+            device("HID\\VID_054C&PID_0CE6&MI_03\\8&AAA&0&0000", "USB\\VID_054C&PID_0CE6\\5&ONE"),
+            device("HID\\VID_054C&PID_0CE6&MI_03\\8&AAA&0&0001", "USB\\VID_054C&PID_0CE6\\5&ONE"),
+            device("HID\\VID_054C&PID_0CE6&MI_03\\8&BBB&0&0000", "USB\\VID_054C&PID_0CE6\\5&TWO"),
+        ];
+        let first = "\\\\?\\hid#vid_054c&pid_0ce6&mi_03#8&aaa&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert_eq!(pad_entries(&devices, 0x054c, 0x0ce6, Some(first), 2).len(), 2, "both entries of the first pad, none of the second");
+        assert!(pad_entries(&devices, 0x054c, 0x0ce6, Some(first), 2).iter().all(|path| path.contains("AAA")));
+        assert!(pad_entries(&devices, 0x054c, 0x0ce6, Some("XInput#1"), 2).is_empty(), "two of that model and no path: none");
+        assert_eq!(pad_entries(&devices[..2], 0x054c, 0x0ce6, None, 1).len(), 2, "the only one of its model: by its ids");
+        assert!(pad_entries(&devices, 0x045e, 0x0b13, None, 1).is_empty(), "another model");
     }
 
     #[test]

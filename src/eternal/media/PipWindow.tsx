@@ -49,6 +49,15 @@ const describe = (crop: Crop) => `top ${(crop.top * 100).toFixed(1)}%, bottom ${
 const getter = (api: typeof import("tauri-plugin-libmpv-api")): MpvGet => (name, format) => api.getProperty<unknown>(name, format);
 const pipLog = (line: string) => void import("../../api").then(({ api: app }) => app.log("info", `[core:pip] ${line}`)).catch(() => {});
 
+/** 3.3.0 (W1): the window waits hidden at its place until its first frame; this tells Core once per window. */
+let firstFrameSaid = false;
+async function tellFirstFrame(how: string) {
+  if (firstFrameSaid) return;
+  firstFrameSaid = true;
+  const { emitTo } = await import("@tauri-apps/api/event");
+  await emitTo("main", "core-pip-first-frame", { how });
+}
+
 async function tellShape(aspect: number | null, crop?: string) {
   if (!aspect && !crop) return;
   const { emitTo } = await import("@tauri-apps/api/event");
@@ -131,6 +140,10 @@ export function PipWindow() {
     return () => window.clearTimeout(timer);
   }, [nudged]);
   const [ring, setRing] = useState<{ on: boolean; ms: number }>({ on: false, ms: 1000 });
+  /** 3.3.0 (W1): the window just showed; its page plays a short entrance (Tour32Pip). */
+  const [entering, setEntering] = useState(false);
+  /** 3.3.0 (W2): Home + the left stick is moving the window; a thin outline shows meanwhile. */
+  const [moving, setMoving] = useState(false);
   const [volumeShown, setVolumeShown] = useState(false);
   const volumeTimer = useRef(0);
 
@@ -144,6 +157,14 @@ export function PipWindow() {
     let stop: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen, emitTo }) => {
       stop = await listen<PipSource>("core-pip-source", ({ payload }) => setSource((current) => current ?? payload));
+      // 3.3.0 (W1): the window showed after waiting for its first frame; the entrance plays once.
+      const unreveal = await listen("core-pip-revealed", () => {
+        setEntering(true);
+        window.setTimeout(() => setEntering(false), 700);
+      });
+      const unmoving = await listen<boolean>("core-pip-moving", ({ payload }) => setMoving(payload === true));
+      const unsource = stop;
+      stop = () => { unsource(); unreveal(); unmoving(); };
       await emitTo("main", "core-pip-ready", null);
     });
     return () => stop?.();
@@ -181,6 +202,7 @@ export function PipWindow() {
       for (let tries = 0; alive && tries < 40 && !(dw && dh); tries++) { await sleep(250); dw = await number("dwidth"); dh = await number("dheight"); }
       if (!alive || !dw || !dh) return;
       await tellShape(shapeOf(dw, dh));
+      void tellFirstFrame("mpv has the picture's size"); // 3.3.0 (W1)
       // 2.2.0: the add-on subtitles Streaming had, and the subtitle and audio track chosen there. 3.0.0 (B7): each add is
       // counted in the log, so a hand-over that loses them says where.
       let added = 0;
@@ -463,7 +485,7 @@ export function PipWindow() {
     : undefined) as CSSProperties | undefined;
   const share = status.duration > 0 ? Math.min(1, status.position / status.duration) : 0;
   const style = { "--core-pip-accent": accent } as CSSProperties;
-  return <div className={`core-pip${source.kind === "html" || source.kind === "waiting" ? " is-html" : ""}${status.playing || big ? "" : " is-paused"}${big ? " is-big" : ""}`}
+  return <div className={`core-pip${source.kind === "html" || source.kind === "waiting" ? " is-html" : ""}${status.playing || big ? "" : " is-paused"}${big ? " is-big" : ""}${entering ? " is-entering" : ""}${moving ? " is-moving" : ""}`}
     style={style} aria-label={t("Picture in picture")}>
     {source.kind === "html" && <video key={source.url} ref={video} src={source.url} autoPlay playsInline style={videoStyle}
       onLoadedMetadata={(event) => {
@@ -471,7 +493,7 @@ export function PipWindow() {
         if (source.at > 0) element.currentTime = source.at;
         void tellShape(shapeOf(element.videoWidth, element.videoHeight));
       }}
-      onPlaying={(event) => lookForBars(event.currentTarget)}
+      onPlaying={(event) => { lookForBars(event.currentTarget); void tellFirstFrame("the video is playing"); }}
       onEnded={() => { ended.current = true; }}>
       {(source.subtitles ?? []).map((sub, index) => <track key={sub.url} kind="subtitles" src={vttUrls[index] ?? sub.url} srcLang={sub.lang} label={sub.title || sub.lang}
         default={!!source.wish?.sub && index === (source.subtitles ?? []).findIndex((item) => item.lang === source.wish?.sub?.lang)} />)}

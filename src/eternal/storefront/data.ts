@@ -7,6 +7,7 @@ import { errorText, locale, steamLanguage, t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import type { Game, StorePage } from "../../types";
 import { core, refreshCoreSecrets, useCoreSecrets } from "../coreApi";
+import { shopHidden } from "../storeSwitchRules"; // Core 3.3.0
 import { purchaseScreenBack, watchForPurchase, watchNewGames } from "./afterBuy";
 
 // ---- Facts on a store game -------------------------------------------------------------------------
@@ -125,7 +126,7 @@ function combine(game: Game, found: AllPrices): GamePrices {
   for (const deal of found.cheapshark?.stores ?? []) add({ shop: deal.shop, price: deal.price, amount: deal.amount, was: deal.cut ? deal.regular : null, cut: deal.cut, source: "cheapshark" });
   const stores = [...official.values()].sort((a, b) => (a.amount ?? Infinity) - (b.amount ?? Infinity));
   const keys: Offer | null = gg?.keys ? { shop: "gg.deals", price: gg.keys, amount: gg.keysAmount ?? priceAmount(gg.keys), source: "ggdeals" } : null;
-  const elsewhere = (found.itad?.elsewhere ?? []).slice(0, 2).map(({ shop, price }) => ({ shop, price }));
+  const elsewhere = (found.itad?.elsewhere ?? []).filter(({ shop }) => !shopHidden(useStore.getState().settings?.sources, shop)).slice(0, 2).map(({ shop, price }) => ({ shop, price }));
   const sources = [found.itad && "IsThereAnyDeal", found.cheapshark && "CheapShark", gg && "gg.deals"].filter(Boolean) as string[];
   return { at: Date.now(), steam, stores, keys, elsewhere, lowest: found.itad?.lowest ?? found.cheapshark?.lowest ?? gg?.lowestRetail ?? null, sources, problems: found.problems ?? [] };
 }

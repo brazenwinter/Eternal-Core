@@ -293,6 +293,7 @@ pub fn step(phase: Phase, known: &mut Known, remote: &mut dyn Remote, local: &mu
         }
         Decision::Upload(why) => {
             let Some((bytes, view)) = current else { return Outcome::Failed("the save file is gone".into()) };
+            if bytes.is_empty() { return Outcome::Failed("this PC's save is empty, so it isn't sent".into()); } // Core 3.3.0
             match remote.upload(&bytes, &view.hash) {
                 Ok(Sent::Taken) => { agreed(known, &view.hash, local.now()); Outcome::Uploaded(why) }
                 // RomM changed meanwhile: now both changed.
@@ -322,6 +323,7 @@ pub fn apply(pick: Pick, known: &mut Known, remote: &mut dyn Remote, local: &mut
     }
     if plan.upload {
         let Some((bytes, view)) = current else { return Outcome::Failed("this PC has no save for it".into()) };
+        if bytes.is_empty() { return Outcome::Failed("this PC's save is empty, so it isn't sent".into()); } // Core 3.3.0
         // RomM's current save comes down into the kept folder first: it stays on RomM too, and RomM then counts this
         // device as having synced its latest, so the upload below is a new version on top, not a replacement.
         if plan.keep_server_copy {

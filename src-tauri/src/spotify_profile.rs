@@ -12,6 +12,7 @@ use reqwest::{Client, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use crate::eternal::aster_guards::SPOTIFY_RUNS; // Core 3.3.0: off
 
 #[cfg(windows)]
 #[path = "spotify_home.rs"]
@@ -75,7 +76,7 @@ pub struct ProfileStatus {
 impl SpotifyProfile {
     pub fn new(dir: &Path) -> Self {
         let path = dir.join("spotify-profile.bin");
-        let mut grant: Grant = std::fs::read(&path).ok().and_then(|bytes| crate::store::secret::unprotect(&bytes))
+        let mut grant: Grant = SPOTIFY_RUNS.then(|| std::fs::read(&path).ok()).flatten().and_then(|bytes| crate::store::secret::unprotect(&bytes))
             .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         if grant.client_id.is_empty() {
             if let Some(id) = option_env!("ASTER_SPOTIFY_CLIENT_ID").filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -112,6 +113,7 @@ impl SpotifyProfile {
     }
 
     async fn exchange(&self, form: &[(&str, &str)]) -> Result<Token, &'static str> {
+        if !SPOTIFY_RUNS { return Err("spotify-profile-unavailable"); } // Core 3.3.0: no token is asked for or renewed
         let response = self.client.post(format!("{ACCOUNT}/api/token")).form(form).send().await
             .map_err(|_| "spotify-profile-unavailable")?;
         if matches!(response.status(), StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED) {
@@ -288,6 +290,7 @@ pub fn spotify_profile_status(profile: tauri::State<'_, SpotifyProfile>) -> Prof
 
 #[tauri::command]
 pub async fn spotify_profile_link(app: tauri::AppHandle, profile: tauri::State<'_, SpotifyProfile>, receiver: tauri::State<'_, crate::spotify_connect::SpotifyConnect>, client_id: String, playback: Option<bool>) -> Result<(), &'static str> {
+    if !SPOTIFY_RUNS { return Err("spotify-profile-unavailable"); } // Core 3.3.0
     let mut account = profile.account.lock().unwrap();
     if account.pending { return Ok(()); }
     let playback = playback.unwrap_or(false);
@@ -297,7 +300,11 @@ pub async fn spotify_profile_link(app: tauri::AppHandle, profile: tauri::State<'
         return Err("spotify-profile-client");
     }
     let (redirect, port) = if playback { (PLAYBACK_REDIRECT, 8898) } else { (REDIRECT, 43821) };
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|_| "spotify-profile-callback")?;
+    // Spotify answers only at the address it knows, so the port cannot change: say that it is taken.
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|error| {
+        crate::log::warn(&format!("spotify: port {port} for the sign-in reply is not free ({:?})", error.kind()));
+        "spotify-port-busy"
+    })?;
     let state = random()?;
     let verifier = random()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -347,7 +354,7 @@ pub async fn spotify_profile_link(app: tauri::AppHandle, profile: tauri::State<'
 #[tauri::command]
 pub fn spotify_profile_unlink(profile: tauri::State<'_, SpotifyProfile>) -> Result<(), &'static str> {
     let mut account = profile.account.lock().unwrap();
-    if account.pending { return Err("spotify-profile-authorization"); }
+    if account.pending || !SPOTIFY_RUNS { return Err("spotify-profile-authorization"); } // Core 3.3.0: his file stays
     let grant = Grant { client_id: account.grant.client_id.clone(), refresh_token: String::new() };
     profile.store(&grant)?;
     let generation = account.generation + 1;
@@ -447,7 +454,7 @@ mod native_playback_live {
                 assert!(ready, "saved Spotify receiver did not register");
             }
             eprintln!("Native receiver registered");
-            receiver.play_catalog(vec!["spotify:track:4cOdK2wGLETKBW3PvgPWqT".into()],0).await.expect("native playback");
+            receiver.play_catalog(vec!["spotify:track:4cOdK2wGLETKBW3PvgPWqT".into()],0,None).await.expect("native playback");
             let mut sampled=false;
             for _ in 0..90 {
                 tokio::time::sleep(Duration::from_millis(200)).await;
