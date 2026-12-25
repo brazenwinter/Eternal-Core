@@ -944,7 +944,13 @@ async fn launch_game(app: &AppHandle, args: &Value) -> Result<Value, String> {
     // failed sync never holds the game back.
     let _operation = if crate::cloud_saves::applies(&game) {
         let permit = crate::cloud_saves::game_operation(&game.id).ok_or("Wait for cloud saves to finish")?;
-        let _ = tokio::time::timeout(crate::cloud_saves::BEFORE_LAUNCH, crate::cloud_saves::before_launch(app, &game)).await;
+        // Core 3.3.0: upstream's before_launch now takes a `current` closure (false when another launch replaced
+        // this one) and returns Start; an MCP launch has no curtain ticket, so it is always current. A cancel
+        // (the player went back at the save choice) skips the launch, as Aster's own launch does.
+        if crate::cloud_saves::before_launch(app, &game, || true).await == crate::cloud_saves::Start::Cancel {
+            let skipped = serde_json::to_value(launcher::SkippedLaunch::Superseded).unwrap_or(Value::Null);
+            return Ok(json!({"launched": false, "skipped": skipped}));
+        }
         Some(permit)
     } else {
         None
