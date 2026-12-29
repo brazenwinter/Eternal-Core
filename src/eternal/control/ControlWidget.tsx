@@ -32,7 +32,7 @@ import { ControllerDrawing } from "./Drawing";
 import { useLivePads } from "./live";
 import { setWidgetOwnsPad } from "../controlCenter/controls";
 import { useWidgetPager } from "../controlCenter/pager";
-import { batteryOf, connectionOf, makeFirstPlayer, padTitle, pickProfile, profileChoices, useConnections, usePadProfile, usePadVariant } from "./widgetModel";
+import { batteryOf, connectionOf, makeFirstPlayer, padTitle, pickProfile, profileChoices, useConnections, usePadProfile, usePadVariant, profileForEdit } from "./widgetModel";
 import { batteryWords, padLine, promotes, shortPadName } from "./widgetLines";
 import { coreLog } from "../downloads/log";
 import { create } from "zustand";
@@ -201,9 +201,12 @@ export function ControlWidgetPreview({ active, priority, leave }: {
     const groups = choiceGroups();
     setList({ title: t("{control} sends", { control: nameOf(def, control) }), selected: profile.bindings[control] ?? defaultBinding(control),
       items: choices().map((choice) => ({ value: choice.value, label: choice.label, group: groups[choice.group] })),
-      pick: (value) => {
+      pick: async (value) => {
         setList(null);
-        const next: Profile = JSON.parse(JSON.stringify(profile));
+        let into = profile;
+        try { if (pad) into = await profileForEdit(profile, game, state?.gameName ?? "", pad.kind); } // Core 3.4.0 (N1175)
+        catch (error) { toast(errorText(error), "warn"); return; }
+        const next: Profile = JSON.parse(JSON.stringify(into));
         if (value === defaultBinding(control)) delete next.bindings[control]; else next.bindings[control] = value;
         setProfile(next);
         lastPress.current = Date.now();
@@ -225,7 +228,7 @@ export function ControlWidgetPreview({ active, priority, leave }: {
   return <div className={`core-ctl-widget is-31${inside ? " is-inside" : ""}${action ? " is-action" : ""}`}>
     <div className="core-ctl-wstage">
       <span className="core-ctl-floor" aria-hidden="true" />
-      {pad && <ControllerDrawing key={pad.key} pad={def} view={view} variant={variant} lit={action ? new Set(shown ? [shown] : []) : lit} focused={action ? shown : null} width={300} height={212} />}
+      {pad && <ControllerDrawing key={pad.key} pad={def} view={view} variant={variant} lit={action ? undefined : lit} focused={action ? shown : null} width={300} height={212} />}
     </div>
     {action ? <div className="core-ctl-widget-info31">
       {shown && !list ? <div className="core-ctl-widget-callout">

@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use sysinfo::{DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -8,6 +9,10 @@ use sysinfo::{DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToU
 pub(crate) struct Snapshot {
     cpu: Option<f32>,
     gpu: Option<f64>,
+    /// Degrees Celsius; absent when the card or its driver has no sensor.
+    gpu_temperature: Option<f32>,
+    gpu_memory: Option<u64>,
+    gpu_memory_total: Option<u64>,
     memory: u64,
     memory_total: u64,
     download: Option<f64>,
@@ -92,9 +97,20 @@ impl Monitor {
             self.disks = None;
             (None, None)
         };
+        #[cfg(windows)]
+        let card = crate::gpu_sensors::main_card(|luid| self.counters.as_ref()?.gpu_memory(luid));
+        #[cfg(windows)]
+        let (gpu_temperature, gpu_memory_total) = (card.as_ref().and_then(|card| card.temperature), card.as_ref().map(|card| card.memory_total));
+        #[cfg(windows)]
+        let gpu_memory = card.as_ref().and_then(|card| Some(card.memory_used?.min(card.memory_total)));
+        #[cfg(not(windows))]
+        let (gpu_temperature, gpu_memory, gpu_memory_total) = (None, None, None);
         let snapshot = Snapshot {
             cpu: measured.then(|| self.system.global_cpu_usage().clamp(0.0, 100.0)),
             gpu,
+            gpu_temperature,
+            gpu_memory,
+            gpu_memory_total,
             memory: self.system.used_memory(),
             memory_total: self.system.total_memory(),
             download: byte_rate(false),
@@ -110,6 +126,52 @@ impl Monitor {
     }
 }
 
+/// The memory of the graphics card, asked now and then while a game is played: nothing else is measured.
+#[cfg(windows)]
+pub(crate) struct VideoMemory(performance::Counters);
+#[cfg(windows)]
+impl VideoMemory {
+    pub(crate) fn open() -> Option<Self> { performance::Counters::open_memory().map(Self) }
+    /// In use by every program together, and how much there is. In bytes.
+    pub(crate) fn read(&mut self) -> Option<(u64, u64)> {
+        self.0.sample();
+        let card = crate::gpu_sensors::main_card(|luid| self.0.gpu_memory(luid))?;
+        Some((card.memory_used?, card.memory_total))
+    }
+    /// Of the card in use now, in degrees Celsius.
+    pub(crate) fn temperature(&mut self) -> Option<f32> {
+        self.0.sample();
+        crate::gpu_sensors::main_card(|luid| self.0.gpu_memory(luid))?.temperature
+    }
+}
+
+/// How busy the PC is, for the performance overlay. Memory in bytes: used, and how much there is.
+#[derive(Clone, Default)]
+pub(crate) struct Load {
+    pub(crate) cpu: Option<f32>, pub(crate) gpu: Option<f32>,
+    pub(crate) memory: Option<(u64, u64)>, pub(crate) video: Option<(u64, u64)>,
+}
+#[cfg(windows)]
+pub(crate) struct LoadMeter { system: System, counters: Option<performance::Counters>, measured: bool }
+#[cfg(windows)]
+impl LoadMeter {
+    pub(crate) fn new() -> Self { Self { system: System::new(), counters: performance::Counters::open_card(), measured: false } }
+    /// Not more than about once a second: both loads are what happened since the last time.
+    pub(crate) fn read(&mut self) -> Load {
+        self.system.refresh_cpu_usage();
+        self.system.refresh_memory();
+        let gpu = self.counters.as_mut().and_then(|counters| counters.sample().0);
+        let card = crate::gpu_sensors::main_card(|luid| self.counters.as_ref()?.gpu_memory(luid));
+        let first = !std::mem::replace(&mut self.measured, true);
+        Load {
+            cpu: (!first).then(|| self.system.global_cpu_usage().clamp(0.0, 100.0)),
+            gpu: gpu.map(|gpu| gpu.clamp(0.0, 100.0) as f32),
+            memory: Some((self.system.used_memory(), self.system.total_memory())).filter(|(_, total)| *total > 0),
+            video: card.and_then(|card| Some((card.memory_used?.min(card.memory_total), card.memory_total))),
+        }
+    }
+}
+
 fn capture_processes(logical: usize) -> Vec<ProcessRow> {
     let mut system = System::new();
     let refresh = ProcessRefreshKind::nothing().with_cpu().with_memory();
@@ -117,19 +179,109 @@ fn capture_processes(logical: usize) -> Vec<ProcessRow> {
     let started: std::collections::HashSet<_> = system.processes().keys().copied().collect();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
-    system.processes().values().filter_map(|process| {
+    let own = own_memory();
+    let rows: Vec<_> = system.processes().values().filter_map(|process| {
         let name = process.name().to_string_lossy().trim().chars().take(170).collect::<String>();
         let pid = process.pid().as_u32();
         if name.is_empty() || pid == 0 { return None; }
-        Some(ProcessRow {
+        let parent = process.parent().map(|parent| parent.as_u32());
+        Some((parent, ProcessRow {
             pid,
             can_end: process.start_time() > 0 && !protected_process(pid, &name),
             started_at: process.start_time(),
             name,
             cpu: started.contains(&process.pid()).then(|| (process.cpu_usage() / logical.max(1) as f32).clamp(0.0, 100.0)),
-            memory: process.memory(),
-        })
-    }).collect()
+            memory: own.get(&pid).copied().unwrap_or_else(|| process.memory()),
+        }))
+    }).collect();
+    by_program(rows, std::process::id())
+}
+
+/// Pages are drawn by processes of WebView2: they count for the program they work for, as in Task Manager. On their own
+/// they hid most of what Aster itself uses. Aster's own second process is Aster too.
+fn by_program(rows: Vec<(Option<u32>, ProcessRow)>, aster: u32) -> Vec<ProcessRow> {
+    let page = |name: &str| name.eq_ignore_ascii_case("msedgewebview2.exe");
+    let known: HashMap<u32, (Option<u32>, u64, bool, bool)> = rows.iter()
+        .map(|(parent, row)| (row.pid, (*parent, row.started_at, page(&row.name), row.name.eq_ignore_ascii_case("aster.exe")))).collect();
+    let program = |mut pid: u32| {
+        // The number of a process that has ended may belong to a newer one: that is nobody's parent.
+        for _ in 0..8 {
+            let Some((parent, started, true, _)) = known.get(&pid) else { break };
+            let Some(above) = parent.filter(|above| known.get(above).is_some_and(|(_, before, ..)| before <= started)) else { break };
+            pid = above;
+        }
+        if known.contains_key(&aster) && known.get(&pid).is_some_and(|(.., own)| *own) { aster } else { pid }
+    };
+    let mut programs: HashMap<u32, ProcessRow> = HashMap::new();
+    let mut parts = Vec::new();
+    for (_, row) in rows {
+        let of = program(row.pid);
+        if of == row.pid { programs.insert(row.pid, row); } else { parts.push((of, row)); }
+    }
+    for (of, row) in parts {
+        let Some(whole) = programs.get_mut(&of) else { programs.insert(row.pid, row); continue };
+        whole.memory += row.memory;
+        whole.cpu = match (whole.cpu, row.cpu) { (Some(one), Some(other)) => Some((one + other).min(100.0)), (one, other) => one.or(other) };
+    }
+    programs.into_values().collect()
+}
+
+/// The memory each process has for itself, which is what Task Manager shows: what it shares with others would be counted
+/// once for each of them. Empty when Windows does not say.
+#[cfg(windows)]
+fn own_memory() -> HashMap<u32, u64> {
+    // The beginning of SYSTEM_PROCESS_INFORMATION, as Windows has it since Vista.
+    #[repr(C)]
+    struct Entry { next: u32, threads: u32, own: i64, times: [u8; 40], name: [usize; 2], priority: i32, pid: usize }
+    const PROCESSES: i32 = 5;
+    const TOO_SMALL: i32 = 0xC0000004u32 as i32;
+    #[link(name = "ntdll")]
+    unsafe extern "system" { fn NtQuerySystemInformation(class: i32, data: *mut std::ffi::c_void, size: u32, needed: *mut u32) -> i32; }
+    let mut found = HashMap::new();
+    let mut data = vec![0u64; 128 * 1024];
+    for _ in 0..4 {
+        let size = data.len() * std::mem::size_of::<u64>();
+        let mut needed = 0;
+        match unsafe { NtQuerySystemInformation(PROCESSES, data.as_mut_ptr().cast(), size as u32, &mut needed) } {
+            0 => {}
+            // Programs can start between the two questions.
+            TOO_SMALL => { data = vec![0; (needed as usize).max(size) / 8 + 32 * 1024]; continue; }
+            _ => break,
+        }
+        let mut at = 0;
+        while at + std::mem::size_of::<Entry>() <= size {
+            let entry = unsafe { std::ptr::read_unaligned(data.as_ptr().cast::<u8>().add(at).cast::<Entry>()) };
+            if entry.own > 0 { found.insert(entry.pid as u32, entry.own as u64); }
+            if entry.next == 0 { break; }
+            at += entry.next as usize;
+        }
+        break;
+    }
+    found
+}
+#[cfg(not(windows))]
+fn own_memory() -> HashMap<u32, u64> { HashMap::new() }
+
+#[cfg(test)]
+#[test]
+fn a_page_counts_for_the_program_it_works_for() {
+    let row = |pid, name: &str, started_at, memory, cpu| ProcessRow { pid, name: name.into(), cpu, memory, started_at, can_end: false };
+    let web = "msedgewebview2.exe";
+    let rows = by_program(vec![
+        (Some(1), row(10, "aster.exe", 100, 200, Some(1.0))), (Some(10), row(11, web, 101, 50, Some(2.0))), (Some(11), row(12, web, 102, 900, None)),
+        (Some(1), row(20, "aster.exe", 90, 4, Some(0.5))), (Some(1), row(30, "mail.exe", 50, 70, None)), (Some(30), row(31, web, 51, 30, Some(3.0))),
+        // Its parent has ended, and a younger program has the same number.
+        (Some(41), row(40, web, 60, 5, None)), (Some(1), row(41, "game.exe", 500, 9, None)),
+    ], 10);
+    let of = |pid| rows.iter().find(|row| row.pid == pid).map(|row| (row.memory, row.cpu));
+    assert_eq!((of(10), of(30), of(40), of(41)), (Some((1154, Some(3.5))), Some((100, Some(3.0))), Some((5, None)), Some((9, None))));
+    assert_eq!(rows.len(), 4);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_says_how_much_memory_this_process_has_for_itself() {
+    assert!(own_memory().get(&std::process::id()).is_some_and(|bytes| (100_000..8 << 30).contains(bytes)));
 }
 
 #[tauri::command]
@@ -177,6 +329,7 @@ mod performance {
     pub struct Counters {
         query: Handle,
         gpu: Option<Handle>,
+        gpu_memory: Option<Handle>,
         disk_read: Option<Handle>,
         disk_write: Option<Handle>,
         disk_read_instances: Option<Handle>,
@@ -192,6 +345,28 @@ mod performance {
             Self::open_for(false)
         }
 
+        /// The card alone: how busy it is, and its memory.
+        pub fn open_card() -> Option<Self> {
+            let mut counters = Self::open_for(false)?;
+            let path: Vec<u16> = r"\GPU Adapter Memory(*)\Dedicated Usage".encode_utf16().chain(std::iter::once(0)).collect();
+            let mut counter = 0;
+            if unsafe { PdhAddEnglishCounterW(counters.query, path.as_ptr(), 0, &mut counter) } == 0 { counters.gpu_memory = Some(counter); }
+            Some(counters)
+        }
+
+        pub fn open_memory() -> Option<Self> {
+            let mut query = 0;
+            if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 { return None; }
+            // Made before the counter: leaving here closes the query.
+            let mut counters = Self { query, gpu: None, gpu_memory: None, disk_read: None, disk_write: None,
+                disk_read_instances: None, disk_write_instances: None };
+            let path: Vec<u16> = r"\GPU Adapter Memory(*)\Dedicated Usage".encode_utf16().chain(std::iter::once(0)).collect();
+            let mut counter = 0;
+            if unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) } != 0 { return None; }
+            counters.gpu_memory = Some(counter);
+            Some(counters)
+        }
+
         fn open_for(include_disks: bool) -> Option<Self> {
             let mut query = 0;
             if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 { return None; }
@@ -203,6 +378,7 @@ mod performance {
             let counters = Self {
                 query,
                 gpu: add(r"\GPU Engine(*)\Utilization Percentage"),
+                gpu_memory: include_disks.then(|| add(r"\GPU Adapter Memory(*)\Dedicated Usage")).flatten(),
                 disk_read: include_disks.then(|| add(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec")).flatten(),
                 disk_write: include_disks.then(|| add(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec")).flatten(),
                 disk_read_instances: include_disks.then(|| add(r"\PhysicalDisk(*)\Disk Read Bytes/sec")).flatten(),
@@ -215,6 +391,15 @@ mod performance {
         pub fn sample(&mut self) -> (Option<f64>, Option<f64>, Option<f64>) {
             if unsafe { PdhCollectQueryData(self.query) } != 0 { return (None, None, None); }
             (self.gpu.and_then(gpu), self.disk_read.and_then(value), self.disk_write.and_then(value))
+        }
+
+        /// Bytes in use on one card, every program together. Read after `sample`.
+        pub(super) fn gpu_memory(&self, luid: &str) -> Option<u64> {
+            let entries = formatted_entries(self.gpu_memory?);
+            let mut used = entries.iter().filter(|(name, _)| name.get(..luid.len()).is_some_and(|start| start.eq_ignore_ascii_case(luid)))
+                .map(|(_, bytes)| *bytes).peekable();
+            used.peek()?;
+            Some(used.sum::<f64>() as u64)
         }
 
         pub(super) fn disk_instances(&self) -> Vec<DiskSample> {

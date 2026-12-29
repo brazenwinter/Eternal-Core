@@ -1,5 +1,6 @@
 import type { Details, Video } from "./types";
 import { youtubeVideoId } from "./gameMedia";
+import { silentKey, silentTrailers } from "./eternal/game/trailerSound"; // Core 3.4.0 (tour 21)
 
 export function trailerIdentity(source: string) {
   const youtube = youtubeVideoId(source);
@@ -20,8 +21,13 @@ export function preferredTrailer(details: Details | null | undefined, preferred?
  */
 export function backgroundTrailer(details: Details | null | undefined, preferred?: string) {
   const chosen = preferredTrailer(details, preferred);
-  if (chosen && !youtubeVideoId(chosen)) return chosen;
-  return details?.videos?.find(({ url }) => !youtubeVideoId(url))?.url ?? null;
+  // Core 3.4.0 (tour 21): a store trailer found to have no sound gives way to one with sound, unless he picked it.
+  const silent = silentTrailers();
+  const heard = (url: string) => !silent.has(silentKey(url));
+  if (chosen && !youtubeVideoId(chosen) && (preferred || heard(chosen))) return chosen;
+  return details?.videos?.find(({ url }) => !youtubeVideoId(url) && heard(url))?.url
+    ?? (chosen && !youtubeVideoId(chosen) ? chosen : null)
+    ?? details?.videos?.find(({ url }) => !youtubeVideoId(url))?.url ?? null;
 }
 
 /** Official direct trailer CDNs. Community clips and YouTube have their own editorial content. */

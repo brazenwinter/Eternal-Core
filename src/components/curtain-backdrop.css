@@ -26,6 +26,8 @@
 }
 /* Only the popup's own title: a list inside the card keeps its section titles (h2) at their size. */
 .curtain-backdrop-popin > h2, .curtain-backdrop-popin > header h2 { margin: 0; font-size: clamp(20px, 2.6rem, 50px); line-height: 1.1; letter-spacing: -.04em; }
+.texture-manager-title { position: relative; display: flex; align-items: center; gap: max(10px, .9rem); }
+.texture-manager-title > span { display: inline-grid; flex: none; font-size: clamp(18px, 2.1rem, 40px); }
 .curtain-backdrop-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: max(9px,.8rem); }
 .curtain-backdrop-source { display: flex; align-items: center; min-width: 0; padding: .35rem .7rem; border-radius: .55rem; text-align: start; color: var(--ink); }
 .curtain-backdrop-source::after { content: none; }

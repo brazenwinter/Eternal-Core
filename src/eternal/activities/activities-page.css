@@ -23,3 +23,10 @@
 .core-activity-row .core-queue-number { font-size: 1.125rem; font-weight: 700; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums; }
 .core-activity-row.is-moving { background: #22262b; transform: translateX(.375rem); transition: transform var(--core-dur-2, .2s) var(--core-ease-out, ease-out); }
 @media (prefers-reduced-motion: reduce) { .core-activity-row.is-moving { transform: none; transition: none; } }
+/* 3.4.0 (board M34Activities): the page's three groups. Needs you's count in the drop's crimson pill; a fold's notices,
+   once A opens it, sit a step in under it. */
+.core-ap-section .core-ap-needs { min-width: 1.875rem; height: 1.75rem; padding: 0 .5rem; border-radius: .875rem; text-align: center; line-height: 1.75rem;
+  font-size: 1.0625rem; font-weight: 700; color: #FF8A9C; background: rgb(224 49 74 / .22); }
+.core-ap-frame.is-member { padding-left: 2.25rem; }
+.core-ap-frame.is-member .activity-art { width: 4rem; height: 2.75rem; border-radius: .5rem; }
+.core-activities-page .core-activity-row.is-fold.is-open .core-activity-when { color: #f4f4f1; }

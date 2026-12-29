@@ -21,6 +21,12 @@ export function JarvisTilesFlow({ onClose }: { onClose: () => void }) {
       run: () => { void setEternal({ jarvisHomeTiles: toggleWidgetTile(chosen, entity.id) }); return "stay" as const; },
     };
   });
+  // A chosen tile Home Assistant no longer has still holds one of the six: it gets a row, so A can take it off.
+  if (hub) for (const id of chosen) {
+    if (hub.entities.some((entity) => entity.id === id)) continue;
+    rows.push({ id, label: id, sub: t("No longer in Home Assistant"), chosen: true, value: t("Tile {n}", { n: chosen.indexOf(id) + 1 }),
+      run: () => { void setEternal({ jarvisHomeTiles: toggleWidgetTile(chosen, id) }); return "stay" as const; } });
+  }
   const note = !hub ? (error ? t("Home Assistant didn't answer: {why}", { why: error }) : t("Asking the house…"))
     : !rows.length ? t("Nothing carries the Core label in Home Assistant yet.")
     : chosen.length ? t("{n} of six chosen. A adds or takes one off.", { n: chosen.length }) : t("None chosen: the widget shows the first six. A adds one.");

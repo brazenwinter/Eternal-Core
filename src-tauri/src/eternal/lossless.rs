@@ -289,8 +289,15 @@ pub fn toggle(app: &tauri::AppHandle, game: Option<String>, delay_ms: u64, wait_
     if crate::eternal::procs::core_in_front() || !game_in_front(app, game.as_deref()) {
         return Err("The game isn't in front".into());
     }
-    press(&read_settings().hotkey)?;
+    // Core 3.4.0 (code check N0144): the wait above can last minutes, and he may turn scaling on himself meanwhile. The last step
+    // runs under the lock (so two presses never cross) and reads the state again: the automatic press never turns scaling off.
+    let hotkey = read_settings().hotkey;
     let mut scaling = SCALING.lock().unwrap_or_else(|e| e.into_inner());
+    if only_start && scaling.is_some() {
+        crate::log::info("[core] lossless scaling: already on by the time the game was ready; the automatic press is skipped");
+        return Ok(true);
+    }
+    press(&hotkey)?;
     *scaling = if scaling.is_some() { None } else { Some(game.unwrap_or_default()) };
     crate::log::info(&format!("[core] lossless scaling: key pressed, scaling={}", scaling.is_some()));
     Ok(scaling.is_some())

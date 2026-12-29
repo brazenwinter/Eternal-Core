@@ -69,7 +69,14 @@ pub struct Reading {
     pub frame_ms: f64,
     pub pid: u32,
     pub app: String,
+    /// Core 3.4.0 (build notes, "Lossless Scaling frames in Core's overlay"): the frame rate LosslessScaling.exe shows while
+    /// it makes frames for the game ("60 → 120"). None when it isn't presenting. It may read only with its DXGI capture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated: Option<f64>,
 }
+
+/// Lossless Scaling's own program, which presents the frames it makes.
+pub fn is_lossless(app: &str) -> bool { app.trim().eq_ignore_ascii_case("losslessscaling.exe") }
 
 struct Frames { app: String, times: VecDeque<(Instant, f64)> }
 
@@ -394,13 +401,20 @@ async fn run(program: PathBuf, generation: u64) -> Result<(), String> {
 async fn run_task(generation: u64) -> Result<(), String> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let path = live_csv().ok_or("No place for Core's tools")?;
+    // Core 3.4.0 (code check N0176): whether the old capture file is really gone. PresentMon also writes nothing while no program
+    // presents; its CSV is still open then, removing it fails, and `/Run` with IgnoreNew starts no new run. Reading that same file
+    // again from the start replayed old frames as new ones, so the place in the file is kept unless the file went away.
+    let clear = |path: &PathBuf| match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
     let start = |path: &PathBuf| {
-        let _ = std::fs::remove_file(path);
+        let cleared = clear(path);
         let started = schtasks(&["/Run", "/TN", TASK]);
         if !started { crate::log::warn("[core] fps: Windows didn't start the frame-rate task"); }
-        started
+        (started, cleared)
     };
-    if !start(&path) { forget_task_state(); return Err("the frame-rate task didn't start".into()); }
+    if !start(&path).0 { forget_task_state(); return Err("the frame-rate task didn't start".into()); }
     crate::log::info("[core] fps: PresentMon started (Core's task)");
     let (mut offset, mut partial, mut layout) = (0u64, String::new(), None::<Columns>);
     let (mut grew, mut started_at) = (Instant::now(), Instant::now());
@@ -428,7 +442,8 @@ async fn run_task(generation: u64) -> Result<(), String> {
         // A run ends by itself after a few minutes: start the next while frame rates are still wanted.
         if grew.elapsed() > Duration::from_secs(5) && started_at.elapsed() > Duration::from_secs(8) {
             started_at = Instant::now();
-            if start(&path) { offset = 0; partial.clear(); layout = None; }
+            let (started, cleared) = start(&path);
+            if started && cleared { offset = 0; partial.clear(); layout = None; }
         }
     }
     if !schtasks(&["/End", "/TN", TASK]) {
@@ -452,6 +467,7 @@ fn summary(frames: &Frames, pid: u32) -> Option<Reading> {
         frame_ms: (average * 10.0).round() / 10.0,
         pid,
         app: frames.app.clone(),
+        generated: None,
     })
 }
 
@@ -462,12 +478,19 @@ pub fn reading() -> Option<Reading> {
     let front = crate::eternal::procs::foreground_pid();
     let own = std::process::id();
     let capture = CAPTURE.lock().ok()?;
-    if let Some(found) = front.filter(|pid| *pid != own).and_then(|pid| capture.frames.get(&pid).and_then(|frames| summary(frames, pid))) {
-        return Some(found);
+    // Core 3.4.0: Lossless Scaling presents the frames it makes as a program of its own; it is never "the game", and its rate is
+    // shown beside the game's.
+    let generated = capture.frames.iter().filter(|(_, frames)| is_lossless(&frames.app))
+        .filter_map(|(pid, frames)| summary(frames, *pid)).map(|reading| reading.fps).reduce(f64::max);
+    let with = |mut reading: Reading| { reading.generated = generated.filter(|made| *made > reading.fps + 1.0); reading };
+    if let Some(found) = front.filter(|pid| *pid != own).and_then(|pid| capture.frames.get(&pid).filter(|frames| !is_lossless(&frames.app))
+        .and_then(|frames| summary(frames, pid))) {
+        return Some(with(found));
     }
-    capture.frames.iter().filter(|(pid, _)| **pid != own)
+    capture.frames.iter().filter(|(pid, frames)| **pid != own && !is_lossless(&frames.app))
         .filter_map(|(pid, frames)| summary(frames, *pid))
         .max_by(|a, b| a.fps.partial_cmp(&b.fps).unwrap_or(std::cmp::Ordering::Equal))
+        .map(with)
 }
 
 /// Core 2.1.0: whether this process has shown frames in the last second and a half, from a capture that is already
@@ -484,6 +507,13 @@ fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_lossless_scalings_own_program() {
+        assert!(is_lossless("LosslessScaling.exe"));
+        assert!(is_lossless("losslessscaling.exe "));
+        assert!(!is_lossless("Game.exe"));
+    }
 
     #[test]
     fn finds_the_frame_time_column() {

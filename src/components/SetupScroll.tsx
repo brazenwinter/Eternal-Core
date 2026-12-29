@@ -56,13 +56,14 @@ export function SetupScroll({ children, label, className = "", frameClassName = 
     // Pictures mounting in a long page (Stremio's rows) change the tree many times a second: read the
     // layout once per frame, when it is computed anyway, instead of forcing it after every change.
     let frame = 0;
+    const view = node.ownerDocument.defaultView ?? window;
     const changes = new MutationObserver(() => {
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; refreshContent(); });
+      if (!frame) frame = view.requestAnimationFrame(() => { frame = 0; refreshContent(); });
     });
     changes.observe(node, { childList: true, subtree: true });
     refreshContent();
     return () => {
-      observer.disconnect(); changes.disconnect(); cancelAnimationFrame(frame);
+      observer.disconnect(); changes.disconnect(); view.cancelAnimationFrame(frame);
       settled.forEach((timer) => window.clearTimeout(timer));
       node.removeEventListener("transitionend", ended);
       node.removeEventListener("animationend", ended);

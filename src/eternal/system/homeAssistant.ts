@@ -8,6 +8,7 @@
 // Core 2.2.0: holding Y asks Jarvis at home through the same address and token (src/eternal/jarvis/home.ts).
 // Core 3.2.0 (board M32Anywhere): home may ask for more (open and resume games, play/pause/skip, volume, search), each
 // behind its switch in Settings › Home Assistant › What home may ask; the asks are answered in ../anywhere/anywhere.ts.
+import { isAdult } from "../adult/adult"; // Core 3.5.0
 import { create } from "zustand";
 import { api, isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
@@ -91,25 +92,37 @@ async function fire(kind: string, data: Record<string, string> = {}, homeHears =
 }
 
 /** Before Core sleeps: Home Assistant hears it while the network is still up (at most a second and a half). */
+/** 3.4.0 (N1396): set as Core says it's going to sleep, so the minute's re-send doesn't say "awake" again before the PC sleeps. */
+let goingToSleepAt = 0;
 export async function haGoingToSleep() {
   if (!haConfigured()) return;
+  goingToSleepAt = Date.now();
   await Promise.race([Promise.all([publish("binary_sensor.core_awake", "off"), fire("sleeping")]), new Promise((done) => setTimeout(done, 1500))]);
 }
 
 // ——— What Core shares ———
 
 let playing = "";
+let playingName = "";
+let playingAdult = false;
 function sharePlaying() {
   const state = useStore.getState();
   const running = gamesRunning(state);
   const game = running.length ? state.games.find((entry) => entry.id === running[running.length - 1].id) : undefined;
-  const name = game?.name ?? (running.length ? t("A game") : "");
-  if (name !== playing) {
-    if (name) void fire("game_started", { game: name }); else if (playing) void fire("game_ended", { game: playing });
-    playing = name;
+  // Core 3.5.0 (adult games, drawing 61): never reported as being played. Home gets "Nothing" and no game_started or
+  // game_ended; Core's own listeners still hear it, so the room's lights react, without a name.
+  const adult = !!game && isAdult(game);
+  const name = adult ? t("A game") : game?.name ?? (running.length ? t("A game") : "");
+  const key = adult ? `adult:${game!.id}` : name;
+  if (key !== playing) {
+    if (name && adult && playing && !playingAdult) void fire("game_ended", { game: playingName }); // home hears the last game end
+    if (name) void fire("game_started", { game: name }, !adult); else if (playing) void fire("game_ended", { game: playingName }, !playingAdult);
+    playing = key;
+    playingName = name;
+    playingAdult = adult;
   }
   const started = running.length ? running[running.length - 1].startedAt : null;
-  void publish("sensor.core_playing", name || "Nothing", game ? { store: game.source, started: started ? new Date(started).toISOString() : null } : {});
+  void publish("sensor.core_playing", adult ? "Nothing" : name || "Nothing", game && !adult ? { store: game.source, started: started ? new Date(started).toISOString() : null } : {});
 }
 
 let video = false;
@@ -219,6 +232,8 @@ function stop() {
 async function start() {
   const prefs = eternalSettings();
   const key = JSON.stringify([prefs.haUrl, prefs.haShare, prefs.haAllow]);
+  // 3.4.0 (N0562, N1395): no token (or no address) stops the bridge, even when the address and switches are unchanged.
+  if (!haConfigured()) { stop(); return; }
   if (key === runningFor) return;
   stop();
   if (!haConfigured()) return;
@@ -239,11 +254,20 @@ async function start() {
   timers.push(window.setInterval(() => void shareControllers(), 30_000));
   // Awake again after the PC slept (a gap in the clock).
   let tick = Date.now();
+  const awakeAgain = () => { goingToSleepAt = 0; delete last["binary_sensor.core_awake"]; void publish("binary_sensor.core_awake", "on"); void fire("awake"); };
   timers.push(window.setInterval(() => {
     const now = Date.now();
-    if (now - tick > 3 * 60_000) { delete last["binary_sensor.core_awake"]; void publish("binary_sensor.core_awake", "on"); void fire("awake"); }
+    if (now - tick > 3 * 60_000) awakeAgain();
+    // 3.4.0 (N0564, N1396): awake, playing and video are sent again each minute; a send that failed (network not up yet,
+    // Home Assistant restarting) is retried, and one that went through costs nothing (publish skips what's unchanged).
+    // Not in the two minutes after "going to sleep", so a sleep about to happen isn't answered with "awake".
+    else if (!goingToSleepAt || now - goingToSleepAt > 2 * 60_000) { goingToSleepAt = 0; void publish("binary_sensor.core_awake", "on"); }
+    sharePlaying(); shareVideo();
     tick = now;
   }, 60_000));
+  // 3.4.0 (N1396): a short sleep leaves no gap in the clock, so Windows' resume says it too (as the TV code hears it).
+  void import("@tauri-apps/api/event").then(({ listen }) => listen("core-pc-resumed", () => awakeAgain()))
+    .then((off) => { if (runningFor === key) unsubscribers.push(off); else off(); }).catch(() => {});
   if (anyAskOn(prefs.haAllow)) {
     const { listen } = await import("@tauri-apps/api/event");
     const off = await listen<Command>("core-ha-command", ({ payload }) => void answer(payload));
@@ -268,6 +292,14 @@ export async function testHomeAssistant() {
     useHomeAssistant.setState({ test: null, testError: errorText(error) });
   }
   await refreshHaStatus();
+}
+
+/** 3.4.0 (N0562, N1395): a token saved or replaced restarts the bridge, so the listener runs with the token as it is now
+ *  (the secrets list only says a token is there, not which). A removed one stops it (start's haConfigured check). */
+export function restartHomeAssistant() {
+  if (!isTauri) return;
+  stop();
+  void start();
 }
 
 /** Started once: follows Settings (address, token, switches) and runs the bridge only while it's set up. */

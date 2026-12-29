@@ -34,7 +34,7 @@ async function discard(id: string, queued: boolean, withdrawal?: string) {
 }
 
 /** Steam also reports other apps' downloads. Recheck ownership when a live transfer becomes eligible again. */
-export function useSteamInstallCancel(game: Game | null | undefined, transfer: InstallProgress | undefined) {
+export function useSteamInstallCancel(game: Game | null | undefined, transfer: InstallProgress | undefined, priority: number = Layer.modal + 1) {
   const id = candidate(game, transfer);
   const phase = id && transfer?.state;
   const queued = phase === "pending";
@@ -65,7 +65,7 @@ export function useSteamInstallCancel(game: Game | null | undefined, transfer: I
       description={queued ? t("{name} will be removed from the download queue.", { name: game.name })
         : t("Steam will delete the partial download for {name}.", { name: game.name })}
       confirmLabel={t("Cancel download")} cancelLabel={t("No")} showCancel danger icon="trash"
-      priority={Layer.modal + 1} close={close} confirm={() => {
+      priority={priority} close={close} confirm={() => {
         close();
         void discard(id, queued, asking.withdrawal).finally(() => {
           // A replacement may have the same title, phase and byte count.

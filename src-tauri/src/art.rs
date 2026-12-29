@@ -61,17 +61,28 @@ pub async fn resolve(games: Vec<Lookup>, sgdb_key: String) -> HashMap<String, Re
                     }
                 }
                 let mut steam_app_id = None;
+                let mut steam_answered = false;
                 for name in &names {
-                    steam_app_id = steam_search(&http, name).await;
+                    // Core 3.4.0: whether Steam's search answered at all, so a failed lookup isn't kept as «no art».
+                    let Some(candidates) = steam_apps(&http, name).await else { continue };
+                    steam_answered = true;
+                    steam_app_id = crate::art_match::unique(&candidates, |(title, id)| Some((crate::art_match::score(name, title), *id)))
+                        .and_then(|index| candidates.get(index).map(|(_, id)| *id));
                     if steam_app_id.is_some() { break; }
                 }
                 if let Some(appid) = steam_app_id {
                     art.extend(&steam_cdn_art(appid));
                 }
-                (g.id, ResolvedArt { art, steam_app_id, at: now(), aliases: !g.aliases.is_empty(), ..Default::default() })
+                // Core 3.4.0: nothing found and Steam's search never answered (offline at start, rate limited): left
+                // out, so the game is looked up again next time instead of waiting a week as «looked up, no art».
+                if art.is_empty() && !steam_answered {
+                    return None;
+                }
+                Some((g.id, ResolvedArt { art, steam_app_id, at: now(), aliases: !g.aliases.is_empty(), ..Default::default() }))
             }
         })
         .buffer_unordered(6)
+        .filter_map(|found| async move { found })
         .collect()
         .await
 }
@@ -86,11 +97,14 @@ fn normalize(name: &str) -> String {
 }
 
 pub async fn get_json(req: reqwest::RequestBuilder) -> Option<Value> {
-    let res = req.send().await.ok()?;
-    if !res.status().is_success() {
-        return None;
-    }
-    res.json().await.ok()
+    fetch_json(req).await.ok()
+}
+
+/// The answer, or why there is none, in words that can go in a log: never the address, its query or a header.
+pub(crate) async fn fetch_json(req: reqwest::RequestBuilder) -> Result<Value, String> {
+    let res = req.send().await.map_err(|error| error.without_url().to_string())?;
+    if !res.status().is_success() { return Err(format!("HTTP {}", res.status().as_u16())); }
+    res.json().await.map_err(|error| error.without_url().to_string())
 }
 
 pub(crate) async fn steam_apps(http: &reqwest::Client, name: &str) -> Option<Vec<(String, u32)>> {
@@ -147,17 +161,6 @@ pub(crate) async fn catalog_release_year(http: &reqwest::Client, id: u32) -> Opt
         .find(|year| (1970..=2100).contains(year))
 }
 
-pub async fn steam_search(http: &reqwest::Client, name: &str) -> Option<u32> {
-    steam_match(http, name).await.map(|(id, _)| id)
-}
-
-/// Like `steam_search`, with the matched app's own title.
-pub async fn steam_match(http: &reqwest::Client, name: &str) -> Option<(u32, String)> {
-    let candidates = steam_apps(http, name).await?;
-    let index = crate::art_match::unique(&candidates, |(title,id)| Some((crate::art_match::score(name,title),*id)))?;
-    let (title, id) = candidates.into_iter().nth(index)?;
-    Some((id, title))
-}
 
 /// Words a store title can end on without naming a different game.
 const EDITION_WORDS: &[&str] =
@@ -210,11 +213,16 @@ fn activity_heroes(urls: impl IntoIterator<Item = String>) -> Vec<String> {
 #[path = "discord_scenes.rs"]
 mod discord_scenes;
 
-/// Only a game title leaves this command. No write to the library or artwork selection.
+/// Only a game's title, or Discord's own number for it, leaves this command. No write to the library or artwork selection.
 #[tauri::command]
-pub(crate) async fn discord_game_art(state: tauri::State<'_, crate::AppState>, title: String) -> Result<Vec<String>, String> {
+pub(crate) async fn discord_game_art(state: tauri::State<'_, crate::AppState>, title: String, app: Option<String>) -> Result<Vec<String>, String> {
     let Some(title) = activity_title(&title) else { return Ok(Vec::new()); };
-    Ok(discord_scenes::lookup(title, &state).await)
+    Ok(discord_scenes::lookup(title, app.as_deref().filter(|id| discord_application(id)), &state).await)
+}
+
+/// The number Discord gives a game, and nothing else that could become part of an address.
+fn discord_application(id: &str) -> bool {
+    (16..=20).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
 }
 
 #[derive(Clone, Copy)]
@@ -906,6 +914,20 @@ fn features(d: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// A game that lives on its server, by Steam's own numbers: massively multiplayer, or online with no way to
+/// play alone or on one screen. The Control Center does not stop such a game.
+fn online_only(d: &Value) -> bool {
+    let has = |key, id| listed(d, key, id);
+    has("genres", 29) || has("categories", 20)
+        || (has("categories", 36) || has("categories", 38)) && !has("categories", 2) && !has("categories", 24)
+}
+
+fn listed(d: &Value, key: &str, id: u64) -> bool {
+    d.get(key).and_then(Value::as_array).is_some_and(|list| list.iter().any(|entry| {
+        entry.get("id").is_some_and(|value| value.as_u64().or_else(|| value.as_str()?.parse::<u64>().ok()) == Some(id))
+    }))
+}
+
 fn trailer(d: &Value) -> Option<String> {
     let movies = d.get("movies")?.as_array()?;
     let playable = || movies.iter().filter_map(|movie| Some((movie, steam_movie_url(movie)?)));
@@ -1022,6 +1044,7 @@ fn steam_details_page(appid: u32, language: &str, response: &Value) -> Option<Va
         "trailer": trailer(d),
         "videos": videos(d),
         "features": features(d),
+        "online": online_only(d),
         "language": language,
     });
     (!crate::local_metadata::is_blank(&page)).then_some(page)
@@ -1030,6 +1053,12 @@ fn steam_details_page(appid: u32, language: &str, response: &Value) -> Option<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_that_lives_on_its_server_is_told_from_one_that_can_be_played_alone() {
+        let page = |ids: &[u64]| json!({ "categories": ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() });
+        assert!(online_only(&page(&[20])) && online_only(&page(&[1, 36])) && !online_only(&page(&[2, 1, 9, 38])) && !online_only(&json!({})));
+    }
 
     #[test]
     fn gog_box_art_takes_the_sharper_galaxy_vertical_cover() {
@@ -1059,6 +1088,10 @@ mod tests {
         assert_eq!(activity_title("大神 絶景版"), Some("大神 絶景版"));
         for bad in ["", " ", "\nTest", "https://example.com", r"C:\title", "/game", "@someone", &"x".repeat(121)] {
             assert_eq!(activity_title(bad), None);
+        }
+        assert!(discord_application("300000000000000004"));
+        for bad in ["", "123", "30000000000000000/", "../../users/@me00", "３００００００００００００００００４"] {
+            assert!(!discord_application(bad));
         }
         let heroes = activity_heroes([
             "file:///image.png", "http://cdn.steamgriddb.com/a", "https://cdn.steamgriddb.com.fake.org/a",
@@ -1091,6 +1124,7 @@ mod tests {
     fn emulated_art_main_title_drops_only_a_real_subtitle() {
         assert_eq!(main_title("Alpha Protocol: The Espionage RPG"), Some("Alpha Protocol"));
         assert_eq!(main_title("Star Wars - Racer Revenge"), Some("Star Wars"));
+        assert_eq!(main_title("World of Warcraft: Forever"), Some("World of Warcraft"));
         assert_eq!(main_title("Rez"), None);
         assert_eq!(main_title("Ico: Remastered"), None);
     }

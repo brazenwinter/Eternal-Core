@@ -69,6 +69,17 @@ export function GameSavesPage({ game }: { game: Game }) {
       void goBackTo(live, focused, suspended).finally(() => { setGoing(false); setFocus(0); });
     },
   });
+  // Core 3.4.0 (code check note): a fresh list arriving (a new save at the top) keeps the highlight on the same save, and a
+  // hold under way stops, so A never goes back to a save he didn't pick.
+  const focusedKey = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const was = focusedKey.current;
+    if (!was || focused?.key === was) return;
+    hold.cancel();
+    const index = entries.findIndex((entry) => entry.key === was);
+    if (index >= 0) setFocus(index);
+  }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { focusedKey.current = focused?.key; }, [focused?.key]);
   const active = !options;
   useInput((action: Action, repeat, phase, origin, key) => {
     if (action === "up" || action === "down") {

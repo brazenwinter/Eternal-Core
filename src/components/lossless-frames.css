@@ -1,0 +1,129 @@
+/* Lossless Scaling's own widget: the game's frames in a row, the added ones in colour. */
+.cc-frames {
+  --added: var(--ink-3);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: max(6px, .8rem);
+  min-width: 0;
+  min-height: 0;
+  margin-block-start: .5rem;
+}
+.cc-frames.is-lit { --added: var(--ui-accent-line, var(--accent)); }
+.cc-frames-strip { position: relative; flex: 1; min-height: 0; container-type: size; }
+/* Whole pictures, one behind the other, as far apart as the card allows. An empty place waits, unseen, behind the
+   frame before it: a piece comes out from there and goes back there. */
+.cc-frame {
+  --wide: min(47cqw, 94cqh * 16 / 9);
+  --free: calc(100cqw - var(--wide));
+  --step: min(var(--free) / var(--gaps), var(--wide) * .66);
+  --late: calc(var(--turn) * var(--pace) * 1ms);
+  position: absolute;
+  top: 50%;
+  left: calc((var(--free) - var(--step) * var(--gaps)) / 2 + var(--step) * var(--at));
+  width: var(--wide);
+  aspect-ratio: 16 / 9;
+  translate: 0 -50%;
+  scale: calc(.8 + .2 * var(--at) / var(--gaps));
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent);
+  border-radius: var(--ui-radius-sm); corner-shape: var(--ui-corner);
+  background: color-mix(in srgb, var(--ink) 16%, var(--bg));
+  /* The closer they are, the more their shadows add up. */
+  box-shadow: -5px 0 16px rgb(0 0 0 / min(.42, .1 + .64 / var(--gaps)));
+  transition: left .32s cubic-bezier(.2, .8, .25, 1) var(--late), width .32s cubic-bezier(.2, .8, .25, 1) var(--late), scale .32s cubic-bezier(.2, .8, .25, 1) var(--late), opacity .18s linear var(--late);
+}
+/* Nothing to count: the picture alone, larger. */
+.is-alone > .cc-frame { --wide: min(66cqw, 84cqh * 16 / 9); left: calc(var(--free) / 2); scale: 1; box-shadow: none; }
+.cc-frame.is-away { scale: .74; opacity: 0; }
+/* A game of any shape fills the frame in its own proportions: its edges go, it is never stretched. */
+.cc-frame > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; }
+.cc-frame.is-added { border-color: var(--added); }
+.cc-frame.is-added::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--added) 48%, transparent); transition: background-color .25s; }
+.cc-frames-field { position: relative; min-width: 0; }
+.cc-frames-choice {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .8rem;
+  min-width: 0;
+  padding: 1.1rem 1.4rem max(28px, 2.7rem);
+  border: 1px solid var(--stroke);
+  border-radius: var(--ui-radius-lg); corner-shape: var(--ui-corner);
+  background: var(--glass);
+  color: var(--ink);
+  text-align: start;
+}
+.cc-frames-choice:is(:focus-visible, .is-focused), .cc-frames-switch:is(:focus-visible, .is-focused) {
+  outline: 2px solid var(--cc-highlight, var(--accent));
+  outline-offset: 1px;
+  box-shadow: var(--ui-focus-halo);
+}
+.cc-frames-choice.is-grabbed { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.cc-frames-label { color: var(--ink-2); font-size: max(13px, 1.25rem); line-height: 1.2; }
+.cc-frames-choice > strong { font-size: max(22px, 2.4rem); font-weight: 680; line-height: 1; font-variant-numeric: tabular-nums; }
+/* In the card: what it is and how much, over a slider like the music's volume. */
+.cc-frames-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .15rem .8rem;
+  min-width: 0;
+}
+.cc-frames-volume > .cc-frames-label { overflow: hidden; font-size: max(calc(11 * var(--shell-px, 1px)), 1.05rem); text-overflow: ellipsis; white-space: nowrap; }
+.cc-frames-volume > strong { color: var(--ink); font-size: max(calc(15 * var(--shell-px, 1px)), 1.75rem); font-weight: 680; line-height: 1; font-variant-numeric: tabular-nums; }
+.cc-frames-volume > .volume-slider { --volume-accent: var(--ink-2); grid-column: 1 / -1; width: 100%; min-width: 0; }
+.cc-widget-lossless .cc-frames-volume > .volume-slider:is(:focus, :not(:focus)) { outline: none; }
+.is-lit > .cc-frames-volume > .volume-slider { --volume-accent: var(--added); }
+.cc-frames-volume:is(:hover, :focus-within) > .volume-slider::-webkit-slider-thumb { opacity: 1; }
+.cc-frames-volume:is(:hover, :focus-within) > .volume-slider::-moz-range-thumb { opacity: 1; }
+/* On the page: over the lower part of the button. */
+.cc-frames-slider.volume-slider {
+  --volume-accent: var(--ink-2);
+  position: absolute;
+  inset: auto 1.4rem .4rem;
+  width: auto;
+}
+.cc-frames.is-lit .cc-frames-slider { --volume-accent: var(--added); }
+.cc-frames-choice:is(:focus-visible, .is-focused) + .cc-frames-slider::-webkit-slider-thumb { opacity: 1; }
+.cc-frames-choice:is(:focus-visible, .is-focused) + .cc-frames-slider::-moz-range-thumb { opacity: 1; }
+/* In the card it is beside the title. */
+.cc-frames-switch { display: flex; align-items: center; border: 0; background: none; color: var(--ink); }
+.cc-frames-switch:disabled { display: none; }
+.cc-widget-lossless .cc-frames-switch { position: absolute; inset-block-start: 1.05rem; inset-inline-end: 1.05rem; padding: .15rem; border-radius: 99px; }
+.cc-widget:not(.is-focused) .cc-frames button:focus:not(:focus-visible) { outline: none; }
+
+/* The page: the frames on one side, everything else beside them. */
+.cc-frames-page { display: grid; flex: 1; min-height: 0; grid-template: auto minmax(0, 1fr) / minmax(0, 5fr) minmax(0, 7fr); gap: clamp(.9rem, 2.4vh, 1.7rem) clamp(1rem, 2.2vw, 2.6rem); align-items: start; }
+.cc-frames-page > .cc-quick-settings-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.05vw, 18px); padding-block: .25rem 0; }
+.cc-frames.is-expanded { grid-row: 1 / span 2; margin: .25rem; gap: 1.2rem; }
+.is-expanded .cc-frames-strip { flex: none; height: clamp(96px, 20vh, 17rem); }
+.is-expanded .cc-frame { border-radius: var(--ui-radius-md); }
+.is-expanded .cc-frames-switch {
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.4rem;
+  padding: .4rem 1.4rem;
+  border: 1px solid var(--stroke);
+  border-radius: var(--ui-radius-md); corner-shape: var(--ui-corner);
+  background: var(--glass);
+  font-size: max(13px, 1.2rem);
+  font-weight: 620;
+  text-align: start;
+}
+.is-expanded .cc-frames-switch:disabled { display: none; }
+.cc-frames-switch > .scrolling-text { flex: 1; min-width: 0; }
+.cc-frames-switch > .switch { flex: none; }
+/* The explanation of what is in hand, under the tiles. */
+.cc-frames-help { grid-column: 2; align-self: start; min-height: 5.4rem; padding-inline: .3rem; }
+.cc-frames-help h3 { margin: 0 0 .45rem; color: var(--ink); font-size: max(15px, 1.45rem); font-weight: 640; }
+.cc-frames-help p { margin: 0; max-width: 62ch; color: var(--ink-2); font-size: max(13px, 1.2rem); line-height: 1.45; text-wrap: pretty; }
+@media (max-width: 900px) {
+  .cc-frames-page { grid-template: none / minmax(0, 1fr); }
+  .cc-frames.is-expanded { grid-row: auto; }
+  .cc-frames-help { grid-column: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-frames * { transition: none; }
+}

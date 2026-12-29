@@ -136,6 +136,10 @@ fn unix_ms() -> u64 {
 pub(crate) async fn retry_wait(delay: std::time::Duration) {
     // Shorter waits pass before the row could even redraw.
     const SHOWN_FROM: std::time::Duration = std::time::Duration::from_secs(2);
+    // The network takes some seconds to come back after a sleep: a few quick tries would all fail and leave the download paused.
+    let delay = if crate::system::woke_lately() && TRANSFER.try_with(|_| ()).is_ok() {
+        delay.max(std::time::Duration::from_secs(10))
+    } else { delay };
     let at = unix_ms().saturating_add(delay.as_millis() as u64);
     let shown = delay >= SHOWN_FROM
         && TRANSFER.try_with(|(app, id)| show_phase(app, id, Some(Phase::Retrying { at }))).is_ok();
@@ -273,7 +277,7 @@ $ErrorActionPreference = 'Stop'
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
   $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-  function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
+  function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); if (-not $task.Wait(60000)) { try { $op.Cancel() } catch {} ; throw 'the Store did not answer' }; $task.Result }
   [Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager, Windows.ApplicationModel.Store.Preview, ContentType = WindowsRuntime] | Out-Null
   [Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallOptions, Windows.ApplicationModel.Store.Preview, ContentType = WindowsRuntime] | Out-Null
   $targets = {targets}
@@ -534,6 +538,12 @@ fn start_with_store(fallback: &Fallback, packages: &[String], reason: &str)
             let mut all = packages.to_vec();
             all.extend(targets.iter().cloned());
             // One product per call; a bundle's parts are followed together below.
+            // Core 3.4.0: the Store's command line takes one product, so several chosen ones (add-ons) aren't
+            // handed to it, where only the first would go in and the row would still say done.
+            if targets.len() > 1 {
+                crate::log::warn(&format!("install: Windows did not start the job ({reason}); the Store's command line takes one product, not {}", targets.len()));
+                return None;
+            }
             let first = targets.first()?;
             (store_cli::install(first), all, None)
         }

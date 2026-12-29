@@ -10,7 +10,8 @@ import { Layer, onInputOwnerLost, useInput, type Device } from "../input";
 import { t } from "../i18n";
 import { gameById, useStore } from "../store";
 import { installLabel } from "../util";
-import { LaunchScene, HIDE_HOLD_MS, hideResidual, type HideHold } from "./LaunchScene";
+import { holdResidual } from "../holdSpring";
+import { LaunchScene, HIDE_HOLD_MS, type HideHold } from "./LaunchScene";
 import { SteamDialogFrame } from "./SteamDialogFrame";
 import { AsterIcon } from "./AsterIcon";
 import { HintBar } from "./Hints";
@@ -75,7 +76,7 @@ export function LaunchOverlay() {
     if (pressing.current) return;
     const now = performance.now();
     const previous = recoil.current;
-    const credit = previous ? previous.elapsed * hideResidual(now - previous.at) : 0;
+    const credit = previous ? previous.elapsed * holdResidual(now - previous.at) : 0;
     recoil.current = undefined;
     pressing.current = { device, started: now - credit };
     setHold(pressing.current);

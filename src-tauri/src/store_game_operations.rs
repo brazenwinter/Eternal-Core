@@ -46,7 +46,9 @@ const BAD: &str = "Aster couldn't verify this installation";
 const GAME_BUSY: &str = "This game is still being installed, updated or moved. Wait for it to finish, or cancel it first.";
 /// The download is whole, but the program the store names isn't in it. The files stay.
 pub(crate) const PROGRAM_MISSING: Failure = Failure::fixed(Code::StoreProgramMissing, "The download finished but the game's program wasn't found");
-const PROGRAM_OUTSIDE: &str = "Choose a program inside the game's folder";
+// Core 3.4.0: a pick outside the game's folder pauses the job (retryable, like a missing program) instead of failing it,
+// which deleted the whole finished download.
+const PROGRAM_OUTSIDE: Failure = Failure::fixed(Code::StoreProgramMissing, "Choose a program inside the game's folder");
 /// A folder being removed carries this ending until its last file is gone.
 const REMOVING: &str = ".aster-removing";
 const PREFIX: &str = ".aster-managed-install";
@@ -239,15 +241,32 @@ pub(crate) fn chosen_roots(app: &AppHandle) -> Vec<PathBuf> {
     fs::read(file).ok().and_then(|d| serde_json::from_slice::<Vec<String>>(&d).ok()).unwrap_or_default()
         .into_iter().map(PathBuf::from).filter(|p| p.is_absolute()).collect()
 }
+/// A record about to be written again. No file means none yet; one that can't be read now is never written over, and
+/// a damaged one is kept aside.
+fn kept_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> Result<T, String> {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(_) => return Err(BAD.into()),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            fs::rename(file, file.with_extension("json.damaged")).map_err(|_| BAD)?;
+            crate::log::warn(&format!("{} was damaged; kept aside", file.file_name().unwrap_or_default().to_string_lossy()));
+            Ok(T::default())
+        }
+    }
+}
 fn remember_root(app: &AppHandle, root: &Path) -> Result<(), String> {
     static ROOTS: Mutex<()> = Mutex::new(());
     let _guard = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut roots = chosen_roots(app);
+    let file = app.state::<AppState>().dir().join(LOCATIONS);
+    let mut roots: Vec<PathBuf> = kept_json::<Vec<String>>(&file)?.into_iter().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
     roots.retain(|p| p != root);
     roots.insert(0, root.to_owned());
     // This is also the list of roots used to locate installed games. Never evict an older drive.
     let list: Vec<String> = roots.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    let file = app.state::<AppState>().dir().join(LOCATIONS);
     let tmp = file.with_extension("json.new");
     fs::write(&tmp, serde_json::to_vec_pretty(&list).map_err(|_| BAD)?).and_then(|_| fs::rename(&tmp, &file)).map_err(|_| BAD.into())
 }
@@ -285,14 +304,51 @@ fn install_root(app: &AppHandle, g: &Game, chosen: Option<&Path>) -> PathBuf {
     roots.iter().find(|base| desired(base, g).join(PREFIX).is_file()).cloned().unwrap_or_else(|| default_root(app))
 }
 
-/// A folder picked in the install dialog: an existing, ordinary folder given by its full path.
+fn same_root(a: &Path, b: &Path) -> bool {
+    let mut left = a.components();
+    let mut right = b.components();
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) => {
+                #[cfg(windows)]
+                let equal = x.as_os_str().to_string_lossy().eq_ignore_ascii_case(&y.as_os_str().to_string_lossy());
+                #[cfg(not(windows))]
+                let equal = x == y;
+                if !equal { return false; }
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Aster's own default Games folder may not exist yet before the first install (and is removed
+/// again if that first download is canceled): accept it when absent as long as its nearest
+/// existing ancestor is a folder.
+fn can_create_default(path: &Path) -> bool {
+    if !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+        return false;
+    }
+    path.ancestors().skip(1).find(|p| fs::symlink_metadata(p).is_ok())
+        .is_some_and(Path::is_dir)
+}
+
+/// A folder picked in the install dialog: an existing, ordinary folder given by its full path,
+/// or Aster's own default Games folder before the first install creates it.
 fn checked_root(raw: &str) -> Result<PathBuf, String> {
+    checked_root_with_default(raw, &crate::paths::get().game_roots()[0])
+}
+
+fn checked_root_with_default(raw: &str, default: &Path) -> Result<PathBuf, String> {
     let path = PathBuf::from(raw.trim());
     if raw.trim().is_empty() || !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("Choose a folder on this PC for the game".into());
     }
-    if !path.is_dir() || !ordinary(&path) { return Err("Aster can't install games in this folder".into()); }
-    Ok(path)
+    if path.is_dir() && ordinary(&path) {
+        return Ok(if same_root(&path, default) { default.to_owned() } else { path });
+    }
+    if same_root(&path, default) && can_create_default(&path) { return Ok(default.to_owned()); }
+    Err("Aster can't install games in this folder".into())
 }
 
 /// What the install dialog chose: the game folder and the game's language.
@@ -517,7 +573,9 @@ fn write_registry(app: &AppHandle, store: Store, id: &str, row: Option<Value>) -
         }.map_err(|_| BAD)?;
         if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| BAD)?; }
         let tmp = path.with_extension("json.new");
-        fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path)).map_err(|_| BAD)?;
+        // Core 3.4.0: flushed to disk before the rename, so a power cut can't leave the new name with empty contents.
+        let written = fs::File::create(&tmp).and_then(|mut file| { std::io::Write::write_all(&mut file, &data)?; file.sync_all() });
+        written.and_then(|_| fs::rename(&tmp, path)).map_err(|_| BAD)?;
     }
     Ok(())
 }
@@ -634,7 +692,6 @@ pub(crate) fn scan_installed(app: &AppHandle, games: &mut Vec<Game>, sources: &c
         }
     }
     let state = app.state::<AppState>();
-    let cache = state.cache.lock().unwrap();
     let mut present: HashSet<String> = games.iter().map(|game| game.id.clone()).collect();
     for (store, name, enabled) in [(Store::Epic, "epic", sources.epic), (Store::Gog, "gog", sources.gog), (Store::Amazon, "amazon", sources.amazon),
         (Store::Ubisoft, "ubisoft", sources.ubisoft)] {
@@ -646,14 +703,15 @@ pub(crate) fn scan_installed(app: &AppHandle, games: &mut Vec<Game>, sources: &c
             if present.contains(&key) {
                 continue;
             }
-            let known = cache
-                .library
-                .iter()
-                .chain(cache.owned_external.get(name).into_iter().flatten())
-                .find(|game| game.id == key);
+            // Let go before the install folder is read below: its drive may be asleep.
+            let known = {
+                let cache = state.cache.lock().unwrap();
+                let found = cache.library.iter().chain(cache.owned_external.get(name).into_iter().flatten())
+                    .find(|game| game.id == key).cloned();
+                found
+            };
             let title = row["title"].as_str().unwrap_or(&id);
             let Some(mut game) = known
-                .cloned()
                 .or_else(|| crate::external_stores::entry(name, id.clone(), title, None))
             else {
                 continue;
@@ -806,13 +864,13 @@ fn write_pending(data: &Path, rows: &HashMap<String, Pending>) -> Result<(), Str
 /// Changes (or starts) the record of one download.
 fn note_pending(data: &Path, id: &str, change: impl FnOnce(&mut Pending)) -> Result<(), String> {
     let _guard = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut rows = read_pending(data);
+    let mut rows: HashMap<String, Pending> = kept_json(&data.join(PENDING))?;
     change(rows.entry(id.to_owned()).or_default());
     write_pending(data, &rows)
 }
 fn forget_pending(data: &Path, id: &str) -> Result<(), String> {
     let _guard = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut rows = read_pending(data);
+    let mut rows: HashMap<String, Pending> = kept_json(&data.join(PENDING))?;
     if rows.remove(id).is_none() { return Ok(()); }
     write_pending(data, &rows)
 }
@@ -1060,6 +1118,7 @@ async fn install_one(app: &AppHandle, g: &Game, choice: &InstallChoice, cancel: 
     }
     let data = app.state::<AppState>().dir().to_owned();
     if let Some(picked) = choice.program.as_deref() {
+        // Core 3.4.0 (code check 38): a wrong pick keeps the finished download (retryable, like a missing program).
         let program = picked_program(&dir, picked).ok_or(PROGRAM_OUTSIDE)?;
         note_pending(&data, &g.id, |record| record.program = Some(program))?;
     }
@@ -1184,6 +1243,12 @@ pub(crate) fn start(app: &AppHandle, g: &Game, choice: InstallChoice) -> Result<
         return Err(sign_in_needed(g).into());
     }
     let store = provider(g).ok_or(BAD)?;
+    // Core 3.4.0 (code check 38): a program outside the game's folder is refused here, before anything starts, so the
+    // finished download it was picked for is never thrown away.
+    if let Some(picked) = choice.program.as_deref() {
+        let dir = pending_for(app, &g.id).map(|record| PathBuf::from(record.dir)).filter(|dir| !dir.as_os_str().is_empty());
+        if dir.is_none_or(|dir| picked_program(&dir, picked).is_none()) { return Err(PROGRAM_OUTSIDE.into()); }
+    }
     let token = Arc::new(AtomicBool::new(false));
     let ticket = {
         let mut jobs = JOBS.lock().unwrap();
@@ -1545,7 +1610,10 @@ pub(crate) fn cancel(app: &AppHandle, id: &str) -> bool {
         crate::eternal::download_queue::cancel_over_pause(id); // Core 3.3.0: before the token, see `start`
         token.store(true, Ordering::Release);
         crate::eternal::download_queue::poke();
-        return true;
+        // Core 3.5.0 (code check N0910): a download that paused on an error just before the token was set no longer reads
+        // it; then the paused download is discarded below, as a cancel of a paused one is.
+        let still_running = JOBS.lock().unwrap().get(id).is_some_and(|now| Arc::ptr_eq(now, &token));
+        if still_running { return true; }
     }
     if !read_pending(app.state::<AppState>().dir()).contains_key(id) { return false; }
     let Ok(job) = GameOperation::claim(id) else { return false };
@@ -1887,6 +1955,40 @@ mod tests {
         let temp = std::env::temp_dir();
         assert_eq!(checked_root(&temp.to_string_lossy()).unwrap(), temp);
         assert!(checked_root(&temp.join("..").to_string_lossy()).is_err());
+
+        // Aster's own default Games folder is accepted before the first install creates it,
+        // while arbitrary missing folders and a file in the default folder's place or its parent
+        // are still refused.
+        let base = scratch("default-root");
+        let default = base.join("Games");
+        assert!(!default.exists());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        #[cfg(windows)]
+        {
+            let variant = format!("{}\\", default.to_string_lossy().to_ascii_lowercase().replace('\\', "/"));
+            assert_eq!(checked_root_with_default(&variant, &default).unwrap(), default);
+        }
+        assert!(checked_root_with_default(&base.join("Other").to_string_lossy(), &default).is_err());
+        // A regular file where an ancestor or the default folder itself sits is refused.
+        let file_parent = base.join("blocked");
+        fs::write(&file_parent, b"not a folder").unwrap();
+        let blocked_default = file_parent.join("Games");
+        assert!(checked_root_with_default(&blocked_default.to_string_lossy(), &blocked_default).is_err());
+        fs::write(&default, b"not a folder").unwrap();
+        assert!(checked_root_with_default(&default.to_string_lossy(), &default).is_err());
+        fs::remove_file(&default).unwrap();
+        // A first download creates the default folder; canceling removes it again, and a retry
+        // still accepts the absent default folder.
+        let data = scratch("default-root-data");
+        let dir = partial_download(&data, &default, "epic:Tumeric");
+        assert!(default.is_dir() && dir.is_dir());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        let record = read_pending(&data).remove("epic:Tumeric").unwrap();
+        discard(&data, "epic:Tumeric", &record).unwrap();
+        assert!(!default.exists());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        fs::remove_dir_all(data).unwrap();
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

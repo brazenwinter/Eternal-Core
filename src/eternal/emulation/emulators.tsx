@@ -116,7 +116,10 @@ export const CORE_EMULATOR_ICONS: Record<string, ReactNode> = {
   "core-emu-disc": <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.2" /><path d="M15.5 6.5a6.5 6.5 0 0 1 2.4 3.2" /></>,
 };
 
-const run = (action: string) => () => void core("emulator_action", { action }).catch((error) => toast(errorText(error), "warn"));
+// Core 3.4.0: RetroArch's own notices are off, so Core shows what the row did (it answers the words when it should).
+const run = (action: string) => () => void core<string | null>("emulator_action", { action })
+  .then((notice) => { if (notice) toast(t(notice)); })
+  .catch((error) => toast(errorText(error), "warn"));
 
 /** The rows Core's menu adds while an emulated game is the one running (Save state first). Each gives the game
  *  the screen back, then presses the emulator's own shortcut. */

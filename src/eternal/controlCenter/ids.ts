@@ -30,4 +30,4 @@ export const widgetSpan = (_id: string) => 1;
  *  stays in the lists so a saved order keeps its place; Aster mode still offers the card. */
 // Core 3.3.0 (board T25FriendsServices): Aster's Steam Friends card too; Steam's friends are a page of the Friends widget
 // (friends/FriendsCard.tsx, the id "discord").
-export const RETIRED_CORE_WIDGETS: readonly string[] = ["performance", "steamFriends"];
+export const RETIRED_CORE_WIDGETS: readonly string[] = ["performance", "steamFriends", "lossless"]; // 3.5.0: Aster 1.3's Lossless Scaling card; Core keeps its own tile

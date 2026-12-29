@@ -44,7 +44,8 @@ export function WindowsUpdate({ onClose }: { onClose: () => void }) {
   // Entering the page is the search: nothing to press first.
   useEffect(() => {
     let current = true;
-    void resumeWindowsUpdateInstall().then(() => {
+    // Core 3.4.0 (code check N1063): a failed resume still goes on to the search, so the page never waits for ever.
+    void resumeWindowsUpdateInstall().catch(() => {}).then(() => {
       if (current && !useWindowsUpdateInstall.getState().active) void check();
     });
     return () => { current = false; request.current = null; };

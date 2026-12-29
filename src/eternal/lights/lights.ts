@@ -86,7 +86,8 @@ async function startRoom(moment: Moment, choice: LightChoice, game: string) {
 async function endRoom(moment: Moment) {
   const prefs = lightSettings();
   const outcome = await core<Outcome>("ha_lights_end", { address: address(), restore: prefs.restore });
-  useLights.setState({ following: null, look: "after" });
+  // 3.4.0 (N0432): following was cleared as the end came in (onEvent); a newer start may hold it by now.
+  if (!useLights.getState().following) useLights.setState({ look: "after" });
   if (outcome.done === "nothing") return;
   log(`${moment} ended: ${outcome.done} (${outcome.changed} back, ${outcome.left} left alone)`);
   // Nothing at all on the TV when the room comes back (the board's "One line as it starts").
@@ -98,7 +99,8 @@ function onEvent(kind: string, data: Record<string, string>) {
   const step = roomStep(useLights.getState().following, kind);
   if (!step) return;
   const moment: Moment = kind.startsWith("game") ? "game" : "film";
-  if (step === "end") { void inTurn(() => endRoom(moment)).catch((error) => log(`the room didn't come back: ${errorText(error)}`)); return; }
+  // 3.4.0 (N0432): let go at once, so the next start is followed even while (or if) Home Assistant is slow to put the room back.
+  if (step === "end") { useLights.setState({ following: null }); void inTurn(() => endRoom(moment)).catch((error) => log(`the room didn't come back: ${errorText(error)}`)); return; }
   if (!prefs.on) return;
   const running = gamesRunning(useStore.getState());
   const gameId = moment === "game" ? running[running.length - 1]?.id ?? null : null;

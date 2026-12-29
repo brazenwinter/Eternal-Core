@@ -33,7 +33,7 @@ const source = [
   between(read("./storeUpdates.ts"), "const steam = (steamEnabled", "const availableXbox"),
   "return steam; }",
   between(details, "const PLAY_ICON =", "export function Details("),
-  "function buttons(game, install, running, armed, uninstalling, steamCancel = {}) {",
+  "function buttons(game, install, running, armed, uninstalling, steamCancel = {}, update) {",
   // No game is moving here: a move replaces these actions with «Moving…» and its X.
   "const move = undefined;",
   // Core: Aster's plain row (Core's icon row, Quick Resume and RomM are other pages' business here).
@@ -111,10 +111,11 @@ function fixture(direct = true, sheet = false) {
     TRASH: null, DOWNLOAD: null, BAG_ICON: null, TROPHY: null /* Core */, SettingsShortcutIcon: noop,
     faceLabel: key => key.toUpperCase(), setArmed: value => { state.armed = value; },
     installOrigin: noop, beginInstall: noop, offAccount: false, storeGame: {}, gameDlcs: [], setPickingDlc: noop,
+    UPDATE_ICON: null, startStoreUpdate: row => calls.push(["startStoreUpdate", row.id]),
     hasAchievements: false, failedEmulator: false, closing: false, playtime: [],
     activityOrigin: noop, locale: () => "en", size: String,
   });
-  const actions = (title = game, install) => result.buttons(title, install, state.running, !!state.armed, state.uninstalling.includes(title.id));
+  const actions = (title = game, install) => result.buttons(title, install, state.running, !!state.armed, state.uninstalling.includes(title.id), undefined, state.update);
   return { ...result, actions, state, handlers, calls, notices, setSteam, observers, installStarts };
 }
 
@@ -471,6 +472,20 @@ test("overlapping removals guard Play and updates by store ID", async () => {
   assert.ok(ui.state.games.includes(other));
   assert.ok(!ui.state.games.includes(game));
   assert.equal(ui.state.uninstalling.length, 0);
+});
+
+test("an update waiting stands before Play, and only when nothing else is happening to the game", () => {
+  const ui = fixture();
+  ui.state.update = { id: game.id, source: "steam", actionable: true };
+  assert.deepEqual([...ui.actions()].slice(0, 2).map(b => b.id), ["update", "play"]);
+  ui.actions()[0].run();
+  assert.deepEqual(ui.calls, [["startStoreUpdate", game.id]]);
+  assert.ok(!ui.actions(game, { id: game.id, state: "downloading" }).some(b => b.id === "update"));
+  ui.state.running = [{ id: game.id }];
+  assert.ok(!ui.actions().some(b => b.id === "update"));
+  ui.state.running = [];
+  ui.state.update = { ...ui.state.update, actionable: false };
+  assert.ok(!ui.actions().some(b => b.id === "update"));
 });
 
 test("an unsuccessful uninstall leaves the local game and its actions intact", async () => {

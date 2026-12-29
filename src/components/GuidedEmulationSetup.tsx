@@ -366,7 +366,9 @@ export function GuidedEmulationSetup(props: Props) {
       running.current = false;
       setBusy(false);
     }
-    if (onFinish && !firstGame && !needsReview) finish();
+    // Core 3.4.0 (code check N1015): a retry of one console doesn't close the results while others still failed.
+    const othersFailed = jobs.some((item, i) => item.selected && !indices.includes(i) && item.stage === "failed");
+    if (onFinish && !firstGame && !needsReview && !othersFailed) finish();
     else if (needsReview) props.onAttention?.();
   };
 

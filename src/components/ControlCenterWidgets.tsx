@@ -3,7 +3,7 @@ import { isLocalArt, thumbSrc } from "../artLoader";
 import { discordPlainText } from "./DiscordMarkup";
 import { discordApi } from "../discordData";
 import { discordInvoke, discordMessagePreview, openDiscordSection, readDiscordExcerpts } from "../discord";
-import { discordContacts, discordSpotlight, discordWidgetPeople, mergeDiscordFaces, type DiscordFaceLike, type FriendActivityReply } from "../discordContacts";
+import { discordContacts, discordPinOwner, discordSpotlight, discordWidgetPeople, mergeDiscordFaces, type DiscordFaceLike, type FriendActivityReply } from "../discordContacts";
 import { formatCalendarDate } from "../clock";
 import { AsterLoader } from "./AsterLoader";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -45,7 +45,7 @@ import { CoreQuickPage } from "../eternal/controlCenter/quickExtended"; // Core 
 import { CoreDiscordCard } from "../eternal/controlCenter/discordPins"; // Core 2.3.0: pins of any kind
 import { FriendsExtended, FriendsPreview } from "../eternal/friends/FriendsCard"; // Core 3.3.0
 import { useCoreMarks } from "../eternal/shell/marks"; // Core 2.3.0
-import { QuickSettingsPreview, QuickSettingsWidget, type QuickDevice, type QuickPage } from "./QuickSettingsControls";
+import { LosslessPreview, LosslessWidget, QuickSettingsPreview, QuickSettingsWidget, type QuickDevice, type QuickPage } from "./QuickSettingsControls";
 import { carouselMotion, useCarousel } from "./ControlCenterCarousel";
 import { headlineKey, prepareHeadline, readyHeadline, watchHeadline } from "./newsPreviewPictures";
 import "./control-center-previews.css";
@@ -59,7 +59,7 @@ import { withCoreTitles } from "../eternal/controlCenter/titles"; // Core 2.0.0
 import "./discord-call-preview.css";
 
 export const WIDGET_TITLES: Record<WidgetId, string> = withCoreTitles({ // Core 2.0.0: Music is the Player in Core
-  activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends",
+  activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends", lossless: "Lossless Scaling",
   ...CORE_WIDGET_TITLES, // Core
 });
 
@@ -169,7 +169,8 @@ export function WidgetPageContent({ id, back, leave, device, quickPage, article,
     case "music": return <CorePlayerPage extended={extended} back={back} leave={leave as LeaveCenter} device={device} priority={CENTER_PRIORITY + 1}>{/* Core 2.1.0: Start = the Player, extended */}
       <ControlCenterMusic back={back} leave={leave} active priority={CENTER_PRIORITY + 1} /></CorePlayerPage>;
     case "audio": return <CoreQuickPage extended={extended} back={back} device={device} priority={CENTER_PRIORITY + 1}>{/* Core 2.3.0: Start = every tile */}
-      <QuickSettingsWidget back={back} device={device} initialPage={quickPage} priority={CENTER_PRIORITY + 1} /></CoreQuickPage>;
+      <QuickSettingsWidget back={back} device={device} openApp={(app) => openWidgetApp(app, appRunning(app), leave)} initialPage={quickPage} priority={CENTER_PRIORITY + 1} /></CoreQuickPage>;
+    case "lossless": return <LosslessWidget back={back} priority={CENTER_PRIORITY + 1} />;
     case "apps": return <AppsWidget back={back} leave={leave} />;
   }
 }
@@ -206,7 +207,8 @@ export function WidgetPreview({ id, active, inside, onPaged, leave, expand, open
     case "steamFriends": return <SteamFriendsPreview active={active} leave={leave} expand={expand} />;
     case "discord": return <FriendsPreview active={active} leave={leave} expand={expand} priority={CENTER_PRIORITY + 1}>{/* Core 3.3.0: Discord, Steam, Xbox */}
       <DiscordPreview active={active} leave={leave} expand={expand} /></FriendsPreview>;
-    case "audio": return <QuickSettingsPreview active={active} device={device} openPage={openQuickPage} priority={CENTER_PRIORITY + 1} />;
+    case "audio": return <QuickSettingsPreview active={active} device={device} openPage={openQuickPage} openApp={(app) => openWidgetApp(app, appRunning(app), leave)} priority={CENTER_PRIORITY + 1} />;
+    case "lossless": return <LosslessPreview active={active} priority={CENTER_PRIORITY + 1} />;
     case "apps": return <AppsPreview leave={leave} />;
   }
 }
@@ -237,6 +239,7 @@ function WeatherPreview() {
   const firstHour = hourly && now ? hourly.time?.findIndex((time) => time > now.time) ?? -1 : -1;
   const hours = firstHour < 0 ? [] : hourly?.time.slice(firstHour, firstHour + 4) ?? [];
   const rain = firstHour < 0 ? undefined : hourly?.precipitation_probability[firstHour];
+  const snowing = [now?.weather_code, hourly?.weather_code[firstHour]].some((sky) => sky !== undefined && weatherLabel(sky) === "Snow");
   if (!query) return <div className="cc-widget-state cc-weather-unset">
     <p>{t("Weather")}</p><span>{t("Choose your city to see the forecast.")}</span>
   </div>;
@@ -255,7 +258,7 @@ function WeatherPreview() {
         </div>
         {(Number.isFinite(now.apparent_temperature) || (rain != null && rain > 0)) && <div className="cc-weather-metrics">
           {Number.isFinite(now.apparent_temperature) && <span>{t("Feels like {temperature}", { temperature: temp(now.apparent_temperature) })}</span>}
-          {rain != null && Number.isFinite(rain) && rain > 0 && <span>{t("Rain chance {percent}%", { percent: rain })}</span>}
+          {rain != null && Number.isFinite(rain) && rain > 0 && <span>{t(snowing ? "Precipitation chance {percent}%" : "Rain chance {percent}%", { percent: rain })}</span>}
         </div>}
       </div>
       {hourly && hours.length > 0 && <div className="cc-weather-strip cc-preview-change" aria-label={t("Hourly forecast")}>
@@ -435,11 +438,7 @@ const NO_DISCORD_LINKS: import("../discord").DiscordLink[] = [];
 function discordRows(state: DiscordWidgetState | null, pins: typeof NO_DISCORD_LINKS, connected: boolean) {
   const known = new Map((state?.friends ?? []).map((friend) => [friend.id, friend]));
   // A pin Discord has not drawn this time still has its friend, from the client's own conversations.
-  const pinned: DiscordFriend[] = visibleDiscordPins(pins, state, connected).map((pin) => {
-    const entry: DiscordFriend = { ...pin, ...known.get(pin.id) };
-    const owner = state?.dmOwners?.[pin.id];
-    return !entry.recipientId && owner && owner !== state?.accountId ? { ...entry, recipientId: owner } : entry;
-  });
+  const pinned: DiscordFriend[] = visibleDiscordPins(pins, state, connected).map((pin) => discordPinOwner({ ...pin, ...known.get(pin.id) }, state));
   // Pinned first, then what has unread messages, then the rest in Discord's order.
   const conversations = [...pinned, ...(state?.friends ?? []).filter((friend) => !friend.bot && !pinned.some((pin) => pin.id === friend.id))]
     .map((entry, index) => ({ entry, index })).sort((a, b) => Number(!!b.entry.unread) - Number(!!a.entry.unread) || a.index - b.index).map(({ entry }) => entry);
@@ -447,7 +446,7 @@ function discordRows(state: DiscordWidgetState | null, pins: typeof NO_DISCORD_L
 }
 
 function discordFaces(state: DiscordWidgetState | null, conversations: DiscordFriend[], pinned: DiscordFriend[]) {
-  const contacts = discordContacts(conversations, discordWidgetPeople(state), state?.dmOwners);
+  const contacts = discordContacts(conversations, discordWidgetPeople(state), state?.dmOwners, state?.friendsAll ?? state?.friendLists?.all, state?.dmOthers);
   const pins = new Set(pinned.map(pin => pin.id));
   const dms = [...new Map(conversations.map(dm => [dm.id, contacts.enrich(dm)])).values()];
   const listed: DiscordFace[] = dms.filter(dm => pins.has(dm.id)).map(entry => ({
@@ -486,7 +485,7 @@ function DiscordPreview({ active, leave, expand }: { active: boolean; leave: Lea
       <span>{t(connected ? "Sign in again to see your messages, friends and servers." : "Sign in to talk with friends while you play.")}</span>
     </div>
     <button type="button" className="cc-discord-open" data-cc-widget-control="discord-signin"
-      onClick={() => leave(connected ? () => void openDiscordWeb() : openDiscordLogin, false)}>
+      onClick={() => leave(connected ? () => void openDiscordWeb() : openDiscordLogin, false, !connected)}>
       <DiscordMark /><span>{t("Sign in to Discord")}</span>
     </button>
   </div>;
@@ -541,8 +540,7 @@ function DiscordCallPreview({ call, active, expand, leave, accountId }: {
     if (snapshot?.accountId && snapshot.accountId !== self) return expand();
     const peer = snapshot?.people?.find(person => person.id === id);
     if (peer?.blocked || peer?.bot || peer?.request) return expand();
-    const person = peer ?? { id, name: "" };
-    const dm = discordContacts(snapshot?.friends ?? [], [person]).match(person);
+    const dm = snapshot?.friends.find(friend => (friend.recipientId ?? snapshot.dmOwners?.[friend.id]) === id);
     leave(() => {
       if (dm) queueDiscordConversation(dm.id); else queueDiscordPerson(id);
       openDiscordTab();
@@ -602,8 +600,10 @@ const statusText = (status?: DiscordStatus, own = false) => status === "idle" ? 
   : status === "offline" ? t(own ? "Invisible" : "Offline") : status === "online" ? t("Online") : "";
 const gameKey = (name: string) => name.normalize("NFC").toLowerCase().replace(/[™®]/g, "").trim().replace(/\s+/g, " ");
 
-const sceneCache = new Map<string, { until: number; urls: Promise<string[]> }>();
-function resolveFriendArt(title: string) {
+const sceneCache = new Map<string, { until: number; misses: number; urls: Promise<string[]> }>();
+// Discord's icon for the game carries the number Discord knows it by.
+const applicationOf = (icon?: string) => /\/app-icons\/(\d{16,20})\//.exec(icon ?? "")?.[1];
+function resolveFriendArt(title: string, icon?: string) {
   const key = gameKey(title);
   const old = sceneCache.get(key);
   if (old && old.until > Date.now()) {
@@ -612,11 +612,12 @@ function resolveFriendArt(title: string) {
   }
   sceneCache.delete(key);
   if (sceneCache.size >= 6) sceneCache.delete(sceneCache.keys().next().value!);
-  const request = discordInvoke<string[]>("discord_game_art", { title }).then(urls =>
+  const request = discordInvoke<string[]>("discord_game_art", { title, app: applicationOf(icon) }).then(urls =>
     Array.isArray(urls) ? urls.filter(url => url.startsWith("data:image/jpeg;base64,") && url.length <= 350000).slice(0, 1) : []).catch(() => []);
-  const item = { until: Date.now() + 1800000, urls: request };
+  const item = { until: Date.now() + 1800000, misses: old?.misses ?? 0, urls: request };
   sceneCache.set(key, item);
-  void request.then(urls => { if (!urls.length) item.until = Date.now() + 60000; });
+  // A game without a picture was searched again every minute for the whole evening: each miss waits longer.
+  void request.then(urls => { if (!urls.length) item.until = Date.now() + Math.min(1800000, 60000 * 4 ** item.misses++); });
   return request;
 }
 
@@ -677,15 +678,15 @@ export function DiscordScenePrimer() {
         const rows = discordRows(state, pins, true);
         const first = discordFaces(state, rows.conversations, rows.pinned).faces[0];
         if (!first) return;
-        let { title } = discordSpotlight(first);
+        let { title, icon } = discordSpotlight(first);
         if (!title && state.accountId && first.person && first.person !== state.accountId && /^\d{16,20}$/.test(first.person)) {
           const key = activityKey(state.accountId, first);
           const info = await activityRequest(key, state.accountId, first.person).data;
-          if (info) title = discordSpotlight(first, info).title;
+          if (info) ({ title, icon } = discordSpotlight(first, info));
         }
         if (!title || !mayRun()) return;
         const local = localScene(useStore.getState().games, title);
-        const src = local || (await resolveFriendArt(title))[0];
+        const src = local || (await resolveFriendArt(title, icon))[0];
         const identity = local ?? sceneCache.get(gameKey(title))?.urls;
         if (!src || !mayRun() || (identity && decoded === identity)) return;
         const image = new Image();
@@ -822,7 +823,7 @@ function withFriendGame(face: DiscordFace, read?: FriendActivityReply): DiscordF
   return recent ? { ...face, recentGame: recent } : face;
 }
 
-function FriendScene({ title, local, active }: { title: string; local?: string; active: boolean }) {
+function FriendScene({ title, icon, local, active }: { title: string; icon?: string; local?: string; active: boolean }) {
   const [choices, setChoices] = useState<string[]>();
   const [at, setAt] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -834,7 +835,7 @@ function FriendScene({ title, local, active }: { title: string; local?: string; 
     // stays selected. Reopening respects the existing negative cache.
     let retried = false;
     const fetchScene = async () => {
-      const urls = await resolveFriendArt(title);
+      const urls = await resolveFriendArt(title, icon);
       if (!live) return;
       if (urls.length) { setChoices(urls); return; }
       if (retried || !active) return;
@@ -845,7 +846,7 @@ function FriendScene({ title, local, active }: { title: string; local?: string; 
     const hit = sceneCache.get(gameKey(title));
     let timer = window.setTimeout(fetchScene, hit && hit.until > Date.now() ? 0 : active ? 140 : 300);
     return () => { live = false; clearTimeout(timer); };
-  }, [title, active, choices, src]);
+  }, [title, icon, active, choices, src]);
   return src ? <img key={src} src={src} alt="" decoding="async" referrerPolicy="no-referrer" hidden={!loaded}
     onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); setAt(i => i + 1); }} /> : null;
 }
@@ -871,7 +872,7 @@ function FriendSpotlight({ face, open, active, account }: { face: DiscordFace; o
   return <div key={face.key} ref={card} className="cc-friend-spotlight">
     <button className="cc-spotlight-hit" type="button" aria-label={label} tabIndex={-1} onClick={open} />
     <div className="cc-friend-scene" aria-hidden="true">
-      {title && <FriendScene key={title + (art ?? "")} title={title} local={art} active={active} />}
+      {title && <FriendScene key={title + (art ?? "")} title={title} icon={icon} local={art} active={active} />}
     </div>
     <div className="cc-friend-info" aria-live="polite">
       {caption && <small><i data-presence={status} />{caption}{when && " · " + when}</small>}
@@ -1067,6 +1068,8 @@ function WidgetAppIcon({ app, running = false }: { app: Game; running?: boolean 
   </span>;
 }
 
+const appRunning = (app: Game) => useStore.getState().running.some((item) => item.detected && item.id === app.id);
+
 function openWidgetApp(app: Game, running: boolean, leave: LeaveCenter) {
   leave(() => {
     if (running) void api.switchToGame(app.id).then((ok) => { if (!ok) toast(t("Could not switch to the app"), "warn"); })
@@ -1093,7 +1096,10 @@ function AppsWidget({ back, leave }: { back: () => void; leave: LeaveCenter }) {
   useScrollFocus(view, ids[index]);
   const open = (app: Game) => openWidgetApp(app, activeApps.has(app.id), leave);
   const openAdd = () => { setSelected("add"); setAdding(true); };
-  const closeAdd = () => { setAdding(false); requestAnimationFrame(() => add.current?.focus({ preventScroll: true })); };
+  const closeAdd = () => {
+    setAdding(false);
+    (add.current?.ownerDocument.defaultView ?? window).requestAnimationFrame(() => add.current?.focus({ preventScroll: true }));
+  };
   useInput((action) => {
     if (action === "home") return false;
     if (action === "b") return back();

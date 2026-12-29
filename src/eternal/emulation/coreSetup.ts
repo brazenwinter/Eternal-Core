@@ -22,7 +22,7 @@ import { toast, useStore } from "../../store";
 import { core, rommSignedIn, useCoreSecrets } from "../coreApi";
 import { coreLog } from "../downloads/log";
 import { reportProblem } from "../notices/problem";
-import { eternalSettings } from "../settings";
+import { eternalSettings, setEternal } from "../settings";
 import { CHECKED, RETROARCH_CORES, consolesOf, coreTargetFor, distinctPrograms, emulatorLabel, groupName, missingCores, moveName, moveRows as rowsOf, samePath,
   SAVES_BESIDE_GAMES, type MoveRow } from "./coreSetupRules";
 import { refreshReadiness, useReadiness, type ConsoleReady } from "./readiness";
@@ -113,11 +113,68 @@ async function copyIn(preset: string, from: string, into: string, step: (line: s
 
 function fitsConsole(profile: Profile, console: string) { return consolesOf(profile).includes(console); }
 
-/** The game folder for a console: the one a saved emulator for it already reads, else the one Core found. */
+/** The game folder for a console: the one a saved emulator for it already reads, else the one Core found, else (Core 3.4.0,
+ *  his "Azahar has no game folder yet") one Core makes beside the other console folders (console_folder.rs). */
 async function folderFor(console: string): Promise<string | undefined> {
   const known = profiles().find((profile) => fitsConsole(profile, console) && profile.folder)?.folder;
   if (known) return known;
-  try { return (await discoverEmulators()).romPlatforms?.find((entry) => entry.platform === console)?.folder; } catch { return undefined; }
+  try {
+    const found = (await discoverEmulators()).romPlatforms?.find((entry) => entry.platform === console)?.folder;
+    if (found) return found;
+  } catch { /* falls through to making one */ }
+  return makeConsoleFolder(console);
+}
+
+async function makeConsoleFolder(console: string): Promise<string | undefined> {
+  try { return (await core<string | null>("emu_console_folder", { console })) ?? undefined; }
+  catch (error) { coreLog("warn", `[core:setup] ${console}: no game folder made`, error); return undefined; }
+}
+
+/** Core 3.4.0: the console's game folder (made when there is none) linked to each emulator saved for it that has none.
+ *  Answers the folder, or null when Core can't tell where his games are kept. */
+export async function linkConsoleFolder(console: string): Promise<string | null> {
+  const folder = await folderFor(console);
+  if (!folder) return null;
+  const without = profiles().filter((profile) => fitsConsole(profile, console) && !profile.folder);
+  if (without.length) {
+    await persistEmulatorProfiles((list) => list.map((profile) => without.some((one) => one.id === profile.id) ? { ...profile, folder } : profile));
+    log(`${console}: game folder linked to ${without.length} emulator(s)`);
+  }
+  return folder;
+}
+
+type DeadEmulator = { id: string; preset: string; console: string; usual: string };
+let replacing = false;
+/** Core 3.4.0 (his "Original Xbox games found but not added"): a saved emulator whose program is gone (an xemu he removed)
+ *  is replaced by the console's usual one when Core's own copy of it is here (xbased for the Xbox), with a notice. Nothing
+ *  is installed for it and nothing is deleted. Runs at set-up and after each scan. */
+export async function replaceDeadEmulators(): Promise<void> {
+  if (!isTauri || replacing) return;
+  replacing = true;
+  try {
+    const dead = await core<DeadEmulator[]>("emu_dead_emulators");
+    if (!dead.length) return;
+    const copies = await refreshCoreCopies();
+    for (const entry of dead) {
+      const copy = copies.find((one) => one.preset === entry.usual && one.installed);
+      const template = emulatorPresets.find((preset) => preset.id === entry.usual);
+      if (!copy || !template || entry.usual === "retroarch") {
+        log(`${entry.console}: its ${entry.preset} is gone and Core's ${entry.usual} isn't here yet, so it stays as it is`);
+        continue;
+      }
+      await persistEmulatorProfiles((list) => list.map((profile) => profile.id !== entry.id ? profile : {
+        ...createEmulatorProfile(template), id: profile.id, executable: copy.executable, platform: entry.console,
+        ...(profile.folder ? { folder: profile.folder } : {}), coreMovedFrom: profile.executable,
+      } as Profile));
+      const name = moveName(entry.console);
+      log(`${entry.console}: ${entry.preset} was gone; now plays with Core's ${entry.usual}`);
+      toast(t("{console} now plays with {name}: the emulator it used isn't on this PC any more", { console: name, name: emulatorLabel(entry.usual) }), "info");
+    }
+  } catch (error) {
+    coreLog("warn", "[core:setup] emulators that are gone weren't checked", error);
+  } finally {
+    replacing = false;
+  }
 }
 
 /** E3 (board Tour31Cores): "Set up <console>". Core's own copy, saves of a copy he had copied in first, the console pointed
@@ -126,6 +183,7 @@ export async function setUpConsole(entry: ConsoleReady): Promise<boolean> {
   const target = coreTargetFor(entry.console, entry.emulator);
   if (!target) return false;
   if (useReadiness.getState().busy) return true;
+  if (moving) { toast(t("Another move or set-up is running. Try again when it's done."), "warn"); return true; } // N1333
   const name = moveName(entry.console);
   useReadiness.setState({ busy: entry.console });
   const job = trackActivityTransfer({ id: `core:setup:${entry.console}`, kind: "batch", state: "running", icon: "emulator",
@@ -133,6 +191,7 @@ export async function setUpConsole(entry: ConsoleReady): Promise<boolean> {
   const step = (line: string) => job.update({ secondary: line });
   log(`${entry.console}: set up with Core's ${target.preset}${target.core ? ` (${target.core})` : ""}`);
   try {
+    await replaceDeadEmulators();
     const copy = await ensureCopy(target.preset, [entry.console], step);
     const same = profiles().filter((profile) => profile.preset === target.preset && fitsConsole(profile, entry.console));
     // The saves of the copy he had for it (or, for RetroArch, any RetroArch Core doesn't own) come in first.
@@ -144,6 +203,7 @@ export async function setUpConsole(entry: ConsoleReady): Promise<boolean> {
     step(t("Setting {console} up", { console: name }));
     if (same.length) {
       await persistEmulatorProfiles((list) => list.map((profile) => same.some((one) => one.id === profile.id) ? pointedAt(profile as Profile, copy, entry.console) : profile));
+      await linkConsoleFolder(entry.console); // Core 3.4.0: never left without a game folder
     } else {
       const template = emulatorPresets.find((preset) => preset.id === target.preset);
       if (!template) throw new Error(t("Core has no checked copy of {name}", { name: emulatorLabel(target.preset) }));
@@ -172,9 +232,37 @@ export async function setUpConsole(entry: ConsoleReady): Promise<boolean> {
 
 /** The screen's rows: every saved emulator that isn't Core's own, with the consoles it plays. */
 export function moveRows(): MoveRow[] {
-  const executables = Object.fromEntries((useCoreMove.getState().copies ?? []).map((copy) => [copy.preset, copy.executable]));
+  const copies = useCoreMove.getState().copies;
+  if (copies === null) return []; // N1335: until Core's own copies are read, none of them is offered as one to move
+  const executables = Object.fromEntries(copies.map((copy) => [copy.preset, copy.executable]));
   const known = useReadiness.getState().list?.map((entry) => entry.console) ?? null;
   return rowsOf(profiles(), executables, known);
+}
+
+/** Core 3.5.0 (his 3.4.0 tour item 28, "still says emulator not added after adding them all in forge"): the move to Core's
+ *  copies only ran once he met Forge's message. Core now offers it by itself, once: when readiness is read and a console
+ *  still plays from an old copy Core can move, one notice says so and A opens Move from EmuDeck. Never again after that
+ *  (the setting remembers it was offered); the move itself still waits for his press. */
+let offering = false;
+export async function offerMoveOnce(): Promise<void> {
+  if (!isTauri || offering || eternalSettings().coreMoveOffered) return;
+  offering = true;
+  try {
+    await refreshCoreCopies();
+    const rows = moveRows().filter((row) => row.checked);
+    if (!rows.length) return;
+    const consoles = [...new Set(rows.flatMap((row) => row.consoles))];
+    await setEternal({ coreMoveOffered: true });
+    coreLog("info", `[core:setup] offered the move once: ${consoles.length} console(s) still on old emulator copies (${consoles.join(", ")})`);
+    reportProblem({ area: "emulation",
+      what: t(consoles.length === 1 ? "{consoles} still plays from your old emulator" : "{consoles} still play from your old emulators", { consoles: groupName(consoles) }),
+      why: t("Core's own copies bring codes, packs and its fixes, and the saves come along."),
+      action: { label: t("Move them"), run: openCoreMove } });
+  } catch (error) {
+    coreLog("warn", "[core:setup] the move offer wasn't made", error);
+  } finally {
+    offering = false;
+  }
 }
 
 export function openCoreMove() {
@@ -190,20 +278,39 @@ let moving = false;
 /** The copies already copied in this run (preset and program), so RetroArch's saves come over once for all its consoles. */
 const copiedIn = new Map<string, Moved>();
 /** Starts moving the chosen rows, one console after another; each shows in Activities. Leaving the screen doesn't stop it. */
-export function startMoving(rows: readonly MoveRow[]) {
+export function startMoving(rows: readonly MoveRow[]): boolean {
   const chosen = rows.filter((row) => row.checked && useCoreMove.getState().picked[row.profileId] !== false);
-  if (!chosen.length || moving) return;
+  if (!chosen.length) return false;
+  // N1332, N1333: one job at a time, a move or a set-up; the screen says so instead of closing as if it had started.
+  if (moving || useReadiness.getState().busy) {
+    toast(t("Another move or set-up is running. Try again when it's done."), "warn");
+    return false;
+  }
   for (const row of chosen) setStep(row.profileId, { state: "waiting", line: t("Waiting") });
   moving = true;
   copiedIn.clear(); // Core 3.3.0: a later move copies again, so what was saved since comes along
   log(`moving ${chosen.length} from EmuDeck to Core's own copies`);
   void (async () => {
-    try { for (const row of chosen) await moveOne(row); }
-    finally { moving = false; void refreshReadiness(); }
+    const moved: string[] = [];
+    const stayed: string[] = [];
+    try {
+      for (const row of chosen) (await moveOne(row) ? moved : stayed).push(groupName(row.consoles));
+    } finally {
+      moving = false;
+      void refreshReadiness();
+      // Core 3.4.0 (his 3.3.0 tour, 32): one list of what moved and what stayed, once every console is done.
+      if (chosen.length > 1) {
+        const line = [moved.length ? t("Moved to Core: {list}", { list: moved.join(", ") }) : "",
+          stayed.length ? t("Stayed as they were: {list}", { list: stayed.join(", ") }) : ""].filter(Boolean).join(" · ");
+        if (line) toast(line, stayed.length ? "warn" : "good");
+      }
+      log(`move finished: ${moved.length} moved (${moved.join(", ") || "none"}), ${stayed.length} stayed (${stayed.join(", ") || "none"})`);
+    }
   })();
+  return true;
 }
 
-async function moveOne(row: MoveRow) {
+async function moveOne(row: MoveRow): Promise<boolean> {
   const name = groupName(row.consoles);
   const job = trackActivityTransfer({ id: `core:move:${row.profileId}`, kind: "batch", state: "running", icon: "emulator",
     title: t("Moving {console}", { console: name }), secondary: t("Core's checked copy"), open: openCoreMove });
@@ -213,12 +320,13 @@ async function moveOne(row: MoveRow) {
     if (!profile) throw new Error(t("That emulator isn't set up any more"));
     if (!CHECKED.has(profile.preset)) throw new Error(t("Core has no checked copy of {name}", { name: emulatorLabel(profile.preset) }));
     const copy = await ensureCopy(profile.preset, row.consoles.slice(0, 1), step);
+    if (samePath(profile.executable, copy.executable)) throw new Error(t("That one is already Core's own copy")); // N1335
     const key = `${profile.preset}|${profile.executable.toLowerCase()}`;
     const moved = copiedIn.get(key) ?? await copyIn(profile.preset, profile.executable, copy.executable, step);
     copiedIn.set(key, moved);
-    await biosFromRomm(row.consoles, step);
     step(t("Switching to Core's copy"));
     await persistEmulatorProfiles((list) => list.map((entry) => entry.id === row.profileId ? pointedAt(entry as Profile, copy, row.consoles[0] ?? null) : entry));
+    await biosFromRomm(row.consoles, step); // N0364: after the switch, so the files go to Core's copy
     const kept = moved.saves + moved.states;
     const line = SAVES_BESIDE_GAMES.has(profile.preset) && !kept && !moved.kept ? t("{name} · its saves stay beside the games", { name: emulatorLabel(profile.preset) }) // 3.3.0: unless they were in one folder (EmuDeck's), which was copied
       : t("{name} · {n} saves kept", { name: emulatorLabel(profile.preset), n: kept });
@@ -226,9 +334,11 @@ async function moveOne(row: MoveRow) {
     toast(t("{console} is ready", { console: name }) + " · " + line, "good");
     log(`${row.consoles.join(",")}: moved to Core's ${profile.preset}; the old copy is left as it was`);
     void forgeCheck(row.consoles);
+    return true;
   } catch (error) {
     setStep(row.profileId, { state: "failed", line: errorText(error) });
     reportProblem({ what: t("{console} wasn't moved", { console: name }), why: errorText(error), area: "setup", error });
+    return false;
   } finally {
     job.finish();
   }
@@ -257,7 +367,9 @@ export async function moveProfileToCore(profileId: string): Promise<string | nul
     log(`forge: no move for that emulator (${!row ? "not found" : !row.checked ? "no checked copy" : "a move is running"})`);
     return t(!row ? "That emulator isn't set up any more" : !row.checked ? "Core has no checked copy of this emulator." : "Another move is running. Try again when it's done.");
   }
+  // Core 3.4.0 (his 3.3.0 tour, 32): every console still on an old copy moves in the same go, this one first.
+  const rest = moveRows().filter((entry) => entry.checked && entry.profileId !== row.profileId && useCoreMove.getState().picked[entry.profileId] !== false);
   useCoreMove.setState((state) => ({ picked: { ...state.picked, [row.profileId]: true } }));
-  startMoving([row]);
-  return null;
+  log(`forge: moving ${1 + rest.length} consoles to Core's copies`);
+  return startMoving([row, ...rest]) ? null : t("Another move or set-up is running. Try again when it's done.");
 }

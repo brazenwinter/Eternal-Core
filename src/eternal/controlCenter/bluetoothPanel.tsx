@@ -148,6 +148,7 @@ function BluetoothPanel({ priority, close }: { priority: number; close: () => vo
   const [focus, setFocus] = useState<{ zone: Zone; index: number }>({ zone: "tiles", index: 0 });
   const [sheet, setSheet] = useState<Sheet>(null);
   const [working, setWorking] = useState<string | null>(null);
+  const forgetNext = useRef<PairedDevice | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const found = search.found.filter((device) => device.kind !== "other").concat(search.found.filter((device) => device.kind === "other"));
@@ -180,8 +181,8 @@ function BluetoothPanel({ priority, close }: { priority: number; close: () => vo
   const options = (target: PairedDevice) => setSheet({ title: target.name, meta: `${kindLabel(target.kind)} · ${t(target.connected ? "Connected" : "Not connected")}`,
     rows: [
       ...(target.audio ? [{ id: "link", title: t(target.connected ? "Disconnect" : "Connect"), press: () => connect(target, !target.connected) }] : []),
-      // The sheet closes before the question opens, so it opens a moment later.
-      { id: "forget", title: t("Forget"), sub: t("Asks first"), danger: true, press: () => { window.setTimeout(() => askForget(target), 200); } },
+      // 3.4.0 (N0330): the question opens once this sheet has finished closing (its onClose), not after a guessed delay.
+      { id: "forget", title: t("Forget"), sub: t("Asks first"), danger: true, press: () => { forgetNext.current = target; } },
     ] });
 
   const move = (action: string) => {
@@ -283,7 +284,8 @@ function BluetoothPanel({ priority, close }: { priority: number; close: () => vo
               </div>)}
             </div>
             {search.pin && search.pin.mode !== "enter" && <div className="core-btp-code" role="status">
-              <strong>{t("Pair {name}?", { name: search.pin.name })}</strong>
+              {/* 3.4.0 (N0331): Windows accepts these itself (devices.rs), so this is news, not a question. */}
+              <strong>{t("Pairing {name}", { name: search.pin.name })}</strong>
               <small>{search.pin.mode === "display" ? t("Type this code on it, then press its Enter") : t("If it shows a code, check it matches")}</small>
               <output>{search.pin.pin}</output>
             </div>}
@@ -291,7 +293,8 @@ function BluetoothPanel({ priority, close }: { priority: number; close: () => vo
         </div>
       </XPanel>
     </div>
-    {sheet && <WidgetOptionsSheet title={sheet.title} meta={sheet.meta} rows={sheet.rows} priority={priority + 5} anchor={anchor} onClose={() => setSheet(null)} />}
+    {sheet && <WidgetOptionsSheet key={sheet.title} title={sheet.title} meta={sheet.meta} rows={sheet.rows} priority={priority + 5} anchor={anchor}
+      onClose={() => { const next = forgetNext.current; forgetNext.current = null; if (next) askForget(next); else setSheet(null); }} />}
     {search.pin?.mode === "enter" && <TextPrompt title={t("Pairing code for {name}", { name: search.pin.name })} hint={t("Type the code the device shows")}
       initial="" maxLength={16} inputPriority={priority + 6}
       onDone={(value) => { search.setPin(null); void api.bluetoothPin(value?.trim() ? value.trim() : null); }} />}

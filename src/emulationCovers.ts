@@ -67,6 +67,11 @@ export function hasWideBoxes(aspects: Record<string, number>, console?: string |
   return !!console && (WIDE_CONSOLES.has(console) || (aspects[console] ?? 0) >= .85);
 }
 
+/** Consoles whose boxes lie on their side (Nintendo 64, Super Nintendo…): five in a row, at their own shape. */
+export function hasLandscapeBoxes(aspects: Record<string, number>, console?: string | null) {
+  return consoleAspect(aspects, console) >= 1.1;
+}
+
 /** The box shape of a console, or the usual portrait one while it isn't known. */
 export function consoleAspect(aspects: Record<string, number>, console?: string | null) {
   // Core 2.4.0: no longer forced portrait for every tile; a tile showing clean art is portrait through tileAspect.

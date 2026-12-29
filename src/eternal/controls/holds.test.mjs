@@ -208,3 +208,33 @@ test("the Steam Controller's quick access button is Activities, never a screensh
   const guide = read("../../../src-tauri/src/guide.rs");
   assert.match(guide, /!super::valve_pad\(&pad\.identity\) && (!pad\.identity\.steam_controller\(\) && )?pressed\(pad\.handle, 15\)/);
 });
+
+test("Core 3.4.0 (N0349): a controller that drops out mid-hold never confirms it", () => {
+  const gone = hold(CONFIRM_MS, (t) => t < 500 ? "down" : "unknown");
+  gone.clock.advance(1500);
+  assert.equal(gone.seen.outcome, undefined, "not done at the ring's end with no controller");
+  gone.clock.advance(SILENCE_MS);
+  assert.deepEqual(gone.seen.outcome, { result: "cancel", reason: "silence" });
+});
+
+test("Core 3.4.0 (N1205): a stall doesn't turn a tap into a hold", () => {
+  // A clock whose timer is held up for 900 ms right after the press, as when the interface freezes.
+  let now = 0;
+  let timer;
+  const clock = { now: () => now, every(ms, tick) { timer = tick; return () => { timer = undefined; }; } };
+  let outcome;
+  const run = runHold({ ms: CONFIRM_MS, clock, read: () => (now < 100 ? "down" : "up"), onEnd: (result) => { outcome = result; } });
+  for (now = 20; now <= 80; now += 20) timer?.();
+  now = 1080; // the tap was let go at 0.1 s, but nothing ran until now
+  run.release();
+  assert.deepEqual(outcome, { result: "tap" });
+  // A stale "down" read late after a stall doesn't finish it either.
+  let at = 0;
+  let tick2;
+  const clock2 = { now: () => at, every(ms, tick) { tick2 = tick; return () => { tick2 = undefined; }; } };
+  let outcome2;
+  runHold({ ms: CONFIRM_MS, clock: clock2, read: () => "down", onEnd: (result) => { outcome2 = result; } });
+  for (at = 20; at <= 100; at += 20) tick2?.();
+  at = 1100; tick2?.();
+  assert.equal(outcome2, undefined, "the 1 s stall isn't counted");
+});

@@ -52,7 +52,7 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
   } else if (phase === "installed") {
     actions.push({ id: "restart", icon: "sync", label: t("Restart Aster"), run: unlessPlaying(() => void restartAster()) });
   } else if (phase === "error") {
-    actions.push({ id: "retry", icon: "sync", label: t("Retry"), run: () => void (release ? installAsterUpdate() : checkAsterUpdate()) });
+    actions.push({ id: "retry", icon: "sync", label: t("Retry"), run: release ? unlessPlaying(() => void installAsterUpdate()) : () => void checkAsterUpdate() }); // Core 3.4.0 (code check N0976)
   }
 
   const status = checking ? t("Looking for Aster updates")
@@ -62,7 +62,7 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
     : installing ? t("Aster stays open while the update installs.")
     : phase === "installed" ? t("Restart Aster to start using version {version}.", { version: release?.version ?? "" })
     : t("The update didn’t go through");
-  const blocked = gameOpen && (phase === "available" || phase === "installed");
+  const blocked = gameOpen && (phase === "available" || phase === "installed" || phase === "error" && !!release);
   const showNotes = !!release?.notes.trim() && phase !== "current" && !checking;
   const host = document.querySelector(".app") ?? document.body;
 

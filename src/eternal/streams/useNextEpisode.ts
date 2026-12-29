@@ -23,7 +23,8 @@ import type { UpNext } from "./NextEpisodeCard";
 import { bingeGroupOf, episodeCode, isReleased, nextCandidates, NEXT_TRIES, START_GRACE_MS, TORRENT_GRACE_MS } from "./nextUp";
 import { streamInfo } from "./streamInfo";
 import { failedItem, HAND_GRACE_MS, pickWords, titleRuntime } from "./wayRules";
-import { markWayFailed, wayFailed } from "./failedWays";
+import { clearWayFailed, markWayFailed, wayFailed } from "./failedWays";
+import { markShowSourceFailed, markShowSourceWorked, showJudge } from "./showSources";
 import { setStartingWay } from "./startingWay";
 import { qualityWord } from "./WaysHero";
 import { nextEpisodeGaveUp, nextEpisodeStarted, publishPipUpNext, type PipSeries } from "./pipNext";
@@ -71,12 +72,13 @@ function wayWords(stream: Stream) {
   const info = streamInfo(stream, language());
   return pickWords({ quality: qualityWord(info), provider: stream.provider, service: info.service, readiness: info.readiness, uncachedMarked: info.uncachedMarked });
 }
-/** 3.2.0 (V2): one line when a tried way ends: its first picture, or why Core gave up on it. */
-function triedLine(chain: Chain, outcome: string) {
+/** 3.2.0 (V2): one line when a tried way ends: its first picture, or why Core gave up on it. `show` (3.5.0): the title's
+ *  id, so a source that failed is remembered for the show's next episodes too. */
+function triedLine(chain: Chain, outcome: string, show?: string) {
   if (!chain.tried) return;
   // 3.3.0 (V3): a way that couldn't open or showed no picture is dimmed "Didn't work last time" for a day.
   const way = chain.candidates[chain.index];
-  if (outcome !== "started" && way) markWayFailed(streamInfo(way, language()).identity);
+  if (outcome !== "started" && way) { markWayFailed(streamInfo(way, language()).identity); markShowSourceFailed(show, way, language()); }
   const seconds = Math.round((performance.now() - chain.tried.at) / 100) / 10;
   api.log(outcome === "started" ? "info" : "warn", `[core:streams] picked ${chain.tried.words} → ${outcome === "started"
     ? `first frame in ${Math.round(seconds * 1000)} ms` : `gave up after ${seconds} s (${outcome})`}`);
@@ -84,6 +86,7 @@ function triedLine(chain: Chain, outcome: string) {
 }
 
 const FETCH_CAP_MS = 12_000;
+const SUBTITLE_WAIT_MS = 3_000;
 const NOTES = [
   "That source didn't start. Trying another way to watch it.",
   "Still nothing from that one. Trying the next.",
@@ -121,7 +124,9 @@ export function useNextEpisodePlayback(host: NextHost) {
       if (prefetch.current?.id === video.id) return prefetch.current.result;
       const { addons } = hostRef.current;
       const group = bingeGroupOf(lastPick.current);
-      const subtitles = getSubtitles(addons, "series", video.id).catch((): Subtitle[] => []);
+      // Core 3.4.0 (code check N0548): a slow subtitle add-on never holds the episode back; after 3 s it plays without them.
+      const subtitles = Promise.race([getSubtitles(addons, "series", video.id).catch((): Subtitle[] => []),
+        new Promise<Subtitle[]>((resolve) => window.setTimeout(() => resolve([]), SUBTITLE_WAIT_MS))]);
       const streams = new Promise<Stream[]>((resolve) => {
         let latest: Stream[] = [];
         const cap = window.setTimeout(() => resolve(latest), FETCH_CAP_MS);
@@ -179,7 +184,7 @@ export function useNextEpisodePlayback(host: NextHost) {
       const mine = token.current;
       const index = current.index;
       hostRef.current.pick(stream, { video, back, subtitles,
-        onFail: () => { if (token.current === mine && chain.current?.index === index) { triedLine(current, "it couldn't open"); tryNext(); } } });
+        onFail: () => { if (token.current === mine && chain.current?.index === index) { triedLine(current, "it couldn't open", hostRef.current.meta?.id); tryNext(); } } });
     };
 
     const playNext = (video?: Video) => {
@@ -192,7 +197,9 @@ export function useNextEpisodePlayback(host: NextHost) {
       const back = h.back;
       void fetchFor(target).then(({ streams, subtitles }) => {
         if (token.current !== mine) return;
-        const candidates = nextCandidates(streams, lastPick.current, hostRef.current.playable, rankerRef.current, language());
+        // 3.5.0 (note 24): the show's memory: the source that played last time first, one that failed for the show last.
+        const candidates = nextCandidates(streams, lastPick.current, hostRef.current.playable, rankerRef.current, language(),
+          showJudge(hostRef.current.meta?.id, language()));
         if (!candidates.length) {
           toast(t("No way to watch the next episode yet. Its sources are here."), "info", "stremio");
           nextEpisodeGaveUp(); // Core 2.1.0
@@ -204,7 +211,7 @@ export function useNextEpisodePlayback(host: NextHost) {
       });
     };
 
-    return {
+    const self = {
       /** A source picked by hand: the next episode starts from it. */
       picked(stream: Stream) { stop(); lastPick.current = stream; },
       /** The player opened a source of the chain: it must show a picture in time. */
@@ -221,7 +228,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         current.timer = window.setTimeout(() => {
           if (chain.current !== current || current.index !== index) return;
           api.log("warn", `Core ${current.hand ? "way picked" : current.best ? "best match" : "next episode"}: no picture in time from source ${index + 1}`);
-          triedLine(current, "no picture in time");
+          triedLine(current, "no picture in time", hostRef.current.meta?.id);
           tryNext();
         }, current.hand ? HAND_GRACE_MS : torrent ? TORRENT_GRACE_MS : START_GRACE_MS);
       },
@@ -242,7 +249,32 @@ export function useNextEpisodePlayback(host: NextHost) {
       /** The player gave up on a stream. Only the one being tried counts. */
       failed(url: string) {
         const current = chain.current;
-        if (current && current.attempt === url) { triedLine(current, "the player couldn't play it"); tryNext(); }
+        if (current && current.attempt === url) { triedLine(current, "the player couldn't play it", hostRef.current.meta?.id); tryNext(); }
+      },
+      /** 3.5.0 (his 3.4.0 tour, note 24: "It checks the length before showing anything"): the item's length the moment
+       *  the player knows it. A way still being tried whose item is an add-on's error clip is dropped there and then, before
+       *  its first picture (in his log Core needed about 8 s, then a picture of the clip, to notice); the next way starts at
+       *  once. After the first picture it is the same check as `progress`. True when `url` is such a clip. */
+      length(url: string, duration: number): boolean {
+        if (!(duration > 0)) return clips.current.has(url);
+        const current = chain.current;
+        if (!current || current.attempt !== url) return self.progress(url, 0, duration);
+        const runtime = titleRuntime(current.video, hostRef.current.meta?.runtime);
+        const why = failedItem({ duration, position: 0, ended: false, runtime });
+        // A way marked "Didn't work last time" that he picked himself plays as it is (see `progress`).
+        if (!why || current.trusted && current.index === 0) return false;
+        clips.current.add(url);
+        const way = current.candidates[current.index];
+        const words = current.tried?.words ?? (way ? wayWords(way) : "a way");
+        const seconds = current.tried ? Math.round((performance.now() - current.tried.at) / 100) / 10 : 0;
+        current.tried = undefined; // this line says it: triedLine stays quiet
+        api.log("warn", `[core:streams] picked ${words} → error clip before its first picture (${Math.round(duration)} s long, `
+          + `title ${runtime ? `${Math.round(runtime / 60)} min` : "unknown"}, ${seconds} s in); next way`);
+        markWayFailed(way ? streamInfo(way, language()).identity : undefined);
+        markShowSourceFailed(hostRef.current.meta?.id, way, language());
+        toast(t("That way only had an error clip. Trying the next one."), "info", "stremio");
+        tryNext(true);
+        return true;
       },
       /** 3.3.0 (V3): where the item that is playing is, and how long it is (from the player, every few seconds). An item under
        *  two minutes on a film or an episode (or under five on a title known to be over twenty) is the add-on's error clip:
@@ -263,7 +295,12 @@ export function useNextEpisodePlayback(host: NextHost) {
         if (why && done.chain.trusted && done.chain.index === 0) return true;
         if (!why) {
           // Two minutes in and long enough: it's the real thing.
-          if (position > 120) settled.current = null;
+          if (position > 120) {
+            const way = done.chain.candidates[done.chain.index];
+            clearWayFailed(way ? streamInfo(way, language()).identity : undefined); // 3.4.0 (N1308)
+            markShowSourceWorked(hostRef.current.meta?.id, way, language()); // 3.5.0 (note 24): next time, this one first
+            settled.current = null;
+          }
           return false;
         }
         done.failed = true;
@@ -271,6 +308,7 @@ export function useNextEpisodePlayback(host: NextHost) {
         api.log("warn", `[core:streams] picked ${done.words} → ${why === "clip" ? "error clip" : "ended early"} (${Math.round(duration)} s long, title ${title}); next way`);
         const way = done.chain.candidates[done.chain.index];
         markWayFailed(way ? streamInfo(way, language()).identity : undefined);
+        markShowSourceFailed(hostRef.current.meta?.id, way, language()); // 3.5.0 (note 24)
         toast(t("That way only had an error clip. Trying the next one."), "info", "stremio");
         stop();
         settled.current = null;
@@ -289,8 +327,12 @@ export function useNextEpisodePlayback(host: NextHost) {
       /** Core 2.2.0: plays the page's Best match (`best`), handing over to the next best way when it doesn't start. */
       playBest(streams: Stream[], best: Stream, video: Video | undefined, back: Back, subtitles: Subtitle[]) {
         stop();
-        const rest = nextCandidates(streams, undefined, hostRef.current.playable, rankerRef.current, language()).filter((stream) => stream !== best);
-        chain.current = { video, back, candidates: [best, ...rest].slice(0, NEXT_TRIES), subtitles, index: -1, best: true };
+        // 3.5.0 (note 24): a Best match whose source failed for this show is tried last, after the one that worked.
+        const judge = showJudge(hostRef.current.meta?.id, language());
+        const rest = nextCandidates(streams, undefined, hostRef.current.playable, rankerRef.current, language(), judge).filter((stream) => stream !== best);
+        const ordered = judge?.(best).failed ? [...rest.slice(0, NEXT_TRIES - 1), best] : [best, ...rest];
+        if (judge?.(best).failed) api.log("info", "[core:streams] best match failed on this show before; the way that worked goes first");
+        chain.current = { video, back, candidates: ordered.slice(0, NEXT_TRIES), subtitles, index: -1, best: true };
         tryNext();
       },
       /** 3.2.0 (V2): a way he picked (`ways[0]`), with the ways after it to try if it shows no picture in 20 s. */
@@ -303,6 +345,7 @@ export function useNextEpisodePlayback(host: NextHost) {
       },
       prepare(video: Video) { if (hostRef.current.addons.length) void fetchFor(video); },
     };
+    return self;
   }, []);
 
   const { next, meta, back } = host;

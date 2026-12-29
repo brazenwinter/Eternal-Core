@@ -31,6 +31,10 @@ test("the first one, or the last", () => {
   assert.equal(ordinal("the last one", 3), 2);
   assert.equal(ordinal("the last one", 2), 1);
   assert.equal(ordinal("the third", 2), null, "there are only two");
+  // Core 3.4.0: "one" inside "the second one" no longer wins.
+  assert.equal(ordinal("the second one", 3), 1);
+  assert.equal(ordinal("the third one", 3), 2);
+  assert.equal(ordinal("the third one", 2), null);
   assert.equal(ordinal("i think the one with the boat that I played last week maybe", 3), null);
   assert.equal(noneOfThese("none of these"), true);
   assert.equal(noneOfThese("Neither."), true);

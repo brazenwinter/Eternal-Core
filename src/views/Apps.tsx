@@ -44,7 +44,7 @@ function AppTile({ app, focused, nearby, running, starting, armed, closing, onCl
         {/* Andrea, 18 Dec: an app's artwork is a square cover, which fills its tile; until one is chosen the
             icon Aster reads from the program stays, as before. */}
         {app.art.squareCover?.length
-          ? <Img srcs={[...app.art.squareCover]} className="app-tile-cover" lazy={!nearby} showLoading
+          ? <Img srcs={[...app.art.squareCover]} className="app-tile-cover" cacheLocalCover edge={512} lazy={!nearby} showLoading
               fallback={<Img srcs={app.art.icon} className="app-tile-icon" trim fallback={<span className="app-tile-letter">{app.name.slice(0, 1)}</span>} />} />
           : <Img srcs={app.art.icon} className="app-tile-icon" lazy={!nearby} trim showLoading fallback={<span className="app-tile-letter">{app.name.slice(0, 1)}</span>} />}
         {/* Open, as a dock marks it: a dot, no clock. */}

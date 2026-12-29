@@ -8,11 +8,13 @@ import { AccountCard, type AccountAction } from "./AccountCard";
 import { HintBar, useHints } from "./Hints";
 import "./action-confirmation.css";
 
-export function ActionConfirmation({ title, description, confirmLabel, cancelLabel, icon = "check", close, confirm, priority, showCancel = false, danger = false, initialAction }: {
+export function ActionConfirmation({ title, description, confirmLabel, cancelLabel, icon = "check", close, confirm, priority, showCancel = false, danger = false, initialAction, cancelFirst = false }: {
   title: string; description: string; confirmLabel: string; icon?: "check" | "trash";
   close: () => void; confirm: () => void; priority: number; showCancel?: boolean; cancelLabel?: string; danger?: boolean;
   /** Where the focus starts when both actions are shown. Cancel unless the question is a harmless offer. */
   initialAction?: "confirm" | "cancel";
+  /** Core 3.5.0 (drawing 51): the cancel ("Not now") stands first, as on Core's risky questions. */
+  cancelFirst?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const settled = useRef(false);
@@ -25,7 +27,7 @@ export function ActionConfirmation({ title, description, confirmLabel, cancelLab
     action();
   };
   const actions: AccountAction[] = [{ id: "confirm", icon, label: confirmLabel, run: () => finish(confirm), danger }];
-  if (showCancel) actions.push({ id: "cancel", icon: danger ? "back" : "cancel", label: cancelLabel ?? t("Cancel"), run: () => finish(close) });
+  if (showCancel) actions[cancelFirst ? "unshift" : "push"]({ id: "cancel", icon: danger ? "back" : "cancel", label: cancelLabel ?? t("Cancel"), run: () => finish(close) });
   useInput((action, repeat) => {
     if (!present || settled.current) return "silent";
     if (!repeat && action === "b") finish(close);
@@ -41,7 +43,7 @@ export function ActionConfirmation({ title, description, confirmLabel, cancelLab
     onCancel={(event) => { event.preventDefault(); finish(close); }}>
     <motion.div className="action-confirm-layer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       transition={{ duration: reduced ? 0 : screenEntryDuration, ease }}>
-      <AccountCard role="alertdialog" active={present} title={title} inputPriority={danger ? priority - .5 : undefined}
+      <AccountCard role="alertdialog" active={present} title={title} inputPriority={danger ? priority - .5 : Math.max(Layer.modal, priority - .5)}
         intro={description} onClose={() => finish(close)} backLabel="Cancel"
         actions={actions} initialAction={showCancel ? initialAction ?? "cancel" : undefined} />
       <HintBar />

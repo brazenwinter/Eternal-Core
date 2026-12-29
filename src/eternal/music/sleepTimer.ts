@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { toast } from "../../store";
 import { t } from "../../i18n";
 import { player } from "./player";
-import { nowPlayingKey } from "./playerEngine";
+import { nowPlayingAtEnd, nowPlayingKey } from "./playerEngine";
 import { nextSleep, sleepMinutes, type SleepStep } from "./songRows";
 
 type Sleep = { step: SleepStep; until: number | null; song: string | null };
@@ -24,7 +24,9 @@ function fall(why: string) {
 
 /** The next value (A on the row): Off, End of song, 15, 30, 60 min, Off. */
 export function stepSleepTimer() {
-  const step = nextSleep(useSleepTimer.getState().step);
+  let step = nextSleep(useSleepTimer.getState().step);
+  // 3.4.0 (code check N1225): "End of song" needs a song; with nothing playing it is passed over.
+  if (step === "End of song" && !nowPlayingKey()) step = nextSleep(step);
   stop();
   if (step === "Off") { useSleepTimer.setState({ step, until: null, song: null }); api.log("info", "[core:music] sleep timer: off"); return; }
   const minutes = sleepMinutes(step);
@@ -34,7 +36,13 @@ export function stepSleepTimer() {
     const state = useSleepTimer.getState();
     if (state.until && Date.now() >= state.until) { fall(state.step); return; }
     // End of song: the moment another song (or nothing) is playing.
-    if (state.step === "End of song" && nowPlayingKey() !== state.song) fall("end of song");
+    if (state.step === "End of song" && nowPlayingKey() !== state.song) { fall("end of song"); return; }
+    // N1225: the last song ran out with nothing after it: the timer ends there, not on the next music started later.
+    if (state.step === "End of song" && nowPlayingAtEnd()) {
+      stop();
+      useSleepTimer.setState({ step: "Off", until: null, song: null });
+      api.log("info", "[core:music] sleep timer: the song ended; off");
+    }
   }, 1000);
 }
 

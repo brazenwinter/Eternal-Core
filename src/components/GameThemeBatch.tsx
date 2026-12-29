@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { api, isTauri } from "../api";
-import { justInstalled } from "../autoGameThemes";
+import { justInstalled, newGameQueue } from "../autoGameThemes";
 import { downloadYouTubeAudio, onThemeDownloadProgress, type YouTubeResult } from "../asterApi";
 import { searchCurtainSoundbites, downloadCurtainSoundbite } from "../curtainMediaApi";
 import { cancelBatch, enqueueBatch, hideBatch, isBatchPending, queuedDescription, showBatch, updateBatch, useBatchQueue, type Batch } from "../backgroundBatches";
@@ -83,13 +83,21 @@ async function downloadMissingSoundbite(entry: Entry, signal: AbortSignal, chang
   if (signal.aborted) return;
   if (!items.length) { rememberThemeMiss("soundbite", entry.name); change({ status: "missing" }); return; }
   change({ status: "downloading" });
+  // Core 3.4.0 (code check N1010): the first soundbite that downloads is the one assigned, whatever happens to the
+  // rest; one failed or cancelled download no longer throws the finished ones away.
   let first: { path: string; title: string } | undefined;
+  let failure: unknown;
   for (const item of items) {
-    if (signal.aborted) return;
-    const saved = await trackDownload(entry.name, requestId => downloadCurtainSoundbite(entry.id, item, requestId));
-    first ??= saved;
+    if (signal.aborted) break;
+    try {
+      const saved = await trackDownload(entry.name, requestId => downloadCurtainSoundbite(entry.id, item, requestId));
+      first ??= saved;
+    } catch (error) {
+      if (themesLimited(error)) throw error;
+      failure ??= error;
+    }
   }
-  if (!first || signal.aborted) return;
+  if (!first) { if (failure !== undefined && !signal.aborted) throw failure; return; }
   if (!liveGames().some(game => game.id === entry.id) || hasAsset(entry.id, "soundbite")) {
     change({ status: "skipped" });
     return;
@@ -112,6 +120,8 @@ function changeEntry(delivery: Delivery, id: string, patch: Partial<Entry>) {
   }));
 }
 
+const newGames = newGameQueue(localStorage);
+
 /** `fresh` asks the service again for the games it had nothing for: «Retry» does, an automatic pass does not.
  *  `only`: the games just installed, looked after in the background and without a notice. */
 export function startGameThemeBatch(delivery: Delivery, scope: Scope, origin?: ActivityOrigin, fresh = false, only?: readonly string[]) {
@@ -123,6 +133,8 @@ export function startGameThemeBatch(delivery: Delivery, scope: Scope, origin?: A
     if (only) update({ onComplete: () => {} });
     const queue: Entry[] = games.filter(g => !hasAsset(g.id, delivery)).map(({ id, name }) => ({ id, name, status: "queued" }));
     update({ data: queue, done: 0, total: queue.length });
+    // Gone meanwhile, or with a theme already.
+    if (only) newGames.done(only.filter(id => !queue.some(entry => entry.id === id)));
     const titles = liveGames().map(g => g.name);
     let index = 0;
     let current: { requestId: string; title: string; sample?: DownloadSample } | undefined;
@@ -179,7 +191,7 @@ export function startGameThemeBatch(delivery: Delivery, scope: Scope, origin?: A
         else void found.catch(() => undefined);
       }
     };
-    let refusedInRow = 0;
+    let refusedInRow = 0, refused = false;
     try {
       for (const [position, entry] of queue.entries()) {
         if (signal.aborted) break;
@@ -217,13 +229,18 @@ export function startGameThemeBatch(delivery: Delivery, scope: Scope, origin?: A
           if (signal.aborted) break;
           change({ status: "failed", reason: errorText(error) });
           // The service limit applies to the whole batch. Keep later items available for retry.
-          if (themesLimited(error)) break;
+          refused = themesLimited(error);
+          if (refused) break;
           refusedInRow = verificationRequired(error) ? refusedInRow + 1 : 0;
-          if (refusedInRow >= VERIFICATION_STOP) break;
+          refused = refusedInRow >= VERIFICATION_STOP;
+          if (refused) break;
         } finally {
+          if (only && !refused && !signal.aborted) newGames.done([entry.id]);
           update({ done: ++index });
         }
       }
+      // Stopped by the player: that is an answer too.
+      if (only && signal.aborted) newGames.done(only);
       const entries = useBatchQueue.getState().jobs[id]!.data as Entry[];
       update({ detail: summary(entries) });
       if (only && !signal.aborted) {
@@ -235,23 +252,27 @@ export function startGameThemeBatch(delivery: Delivery, scope: Scope, origin?: A
   }, origin, only && { background: true });
 }
 
-/** Settings › Game themes › «Download themes for new games». One pass at a time: a game installed while themes are
- *  being downloaded waits for its own. */
+/** Settings › Game themes › «Download themes for new games». One pass at a time: a game installed or
+ *  imported while themes are being downloaded waits for its own. */
 export function watchInstalledGameThemes() {
-  const waiting = new Set<string>();
   const start = () => {
-    if (!waiting.size || isBatchPending(useBatchQueue.getState().jobs.gameThemesDownload?.phase)) return;
-    const games = [...waiting];
-    waiting.clear();
-    startGameThemeBatch("download", "installed", undefined, false, games);
+    const state = useStore.getState();
+    if (!state.games.length || !state.settings?.aster?.gameThemeAfterInstall || isBatchPending(useBatchQueue.getState().jobs.gameThemesDownload?.phase)) return;
+    const games = newGames.next();
+    if (games.length) startGameThemeBatch("download", "installed", undefined, false, games);
   };
   const offGames = useStore.subscribe((state, previous) => {
-    if (state.games === previous.games || !state.settings?.aster?.gameThemeAfterInstall) return;
-    for (const id of justInstalled(previous.games, state.games, Date.now() / 1000)) waiting.add(id);
+    if (state.games === previous.games && !!state.settings === !!previous.settings) return;
+    if (!state.settings) return;
+    // Turned off: nothing waits for the day it is turned on again.
+    if (!state.settings.aster?.gameThemeAfterInstall) return newGames.clear();
+    newGames.add(justInstalled(previous.games, state.games, Date.now() / 1000));
     start();
   });
   // The queue frees the finished job right after saying so.
-  const offQueue = useBatchQueue.subscribe(() => { if (waiting.size) window.setTimeout(start, 0); });
+  const offQueue = useBatchQueue.subscribe((state, previous) => {
+    if (state.jobs.gameThemesDownload?.phase !== previous.jobs.gameThemesDownload?.phase) window.setTimeout(start, 0);
+  });
   return () => { offGames(); offQueue(); };
 }
 

@@ -247,7 +247,8 @@ function NowPlayingPanel({ game, startedAt, back, leave, priority, extended, ope
   const left = [["achievements"], ["guide"], ["suspend"], ["close"]];
   // 2.3.0 (T22QuickResume): X on the FPS overlay tile opens its options (the levels, where only A chooses, then corner, look
   // and colour); X anywhere else is this game's options, Close game first.
-  const [sheet, setSheet] = useState<"overlay" | "game" | null>(null);
+  const [sheet, setSheet] = useState<"overlay" | "game" | "tile" | null>(null);
+  const [sheetTile, setSheetTile] = useState<string | null>(null); // Core 3.4.0: a tile with its own sheet (Frame generation)
   const anchor = useRef<HTMLSpanElement>(null);
   const overlayRows = useOverlaySheetRows();
   const overlay = useOverlayChoice();
@@ -286,8 +287,13 @@ function NowPlayingPanel({ game, startedAt, back, leave, priority, extended, ope
   // the grid can reach is ever clipped at the panel's foot.
   const leftCol = useKeepInView(focus);
   // X: options (the FPS overlay tile's own, or this game's).
-  useMeanings("extended", { options: () => { setSheet(tiles.find((tile) => tile.id === focus)?.options ? "overlay" : "game"); return "silent"; } },
-    priority + 1, !sheet);
+  useMeanings("extended", { options: () => {
+    const tile = tiles.find((item) => item.id === focus);
+    if (tile?.options && tile.sheetRows) { setSheetTile(tile.id); setSheet("tile"); return "silent"; }
+    setSheet(tile?.options ? "overlay" : "game");
+    return "silent";
+  } }, priority + 1, !sheet);
+  const sheetOf = sheet === "tile" ? tiles.find((tile) => tile.id === sheetTile) : undefined;
   // Hold A on Close game (1 s, the ring) closes it fully (his 22 Dec answer); a tap suspends it when it can.
   const closeHold = useHoldToCloseFully({ game, active: !sheet && focus === "close", priority: priority + 1, onTap: closeNow, forGood: closeFull,
     where: "Now Playing" });
@@ -303,6 +309,8 @@ function NowPlayingPanel({ game, startedAt, back, leave, priority, extended, ope
     {sheet === "overlay" && <><OverlayLivePreview anchor={anchor} />
       <WidgetOptionsSheet title={t("FPS overlay")} meta={t("A picks a level")} anchor={anchor} priority={priority + 5} onClose={() => setSheet(null)}
         rows={overlayRows} start={`level:${overlay}`} note={t("Moving only moves the focus. A picks a level, so Off stays off.")} /></>}
+    {sheet === "tile" && sheetOf?.sheetRows && <WidgetOptionsSheet title={t(sheetOf.label)} meta={sheetOf.sheetMeta ?? t("Now Playing")} anchor={anchor}
+      priority={priority + 5} onClose={() => setSheet(null)} rows={sheetOf.sheetRows} note={sheetOf.sheetNote} />}
     {sheet === "game" && <WidgetOptionsSheet title={game.name} meta={t("Now Playing")} anchor={anchor} priority={priority + 5} onClose={() => setSheet(null)}
       rows={nowPlayingRows(game, verdict, overlay, leave, () => leave(() => {}, true))} />}
     <div className="core-xp-split core-np-x">
@@ -341,7 +349,7 @@ function NowPlayingPanel({ game, startedAt, back, leave, priority, extended, ope
           {/* 3.0.0 (2.5.0 tour P1): a six-part grid where a short last row stretches, so hidden tiles leave no hole. */}
           <div className="core-vt-grid is-six">
             {tiles.map((tile, index) => <ValueTile key={tile.id} id={tile.id} label={tile.label} value={tile.value} icon={tile.icon} title={tile.note}
-              span={spans[index]} focused={focus === tile.id} disabled={tile.disabled} onPress={() => press(tile.id)}
+              span={spans[index]} roll={tile.roll} trace={tile.trace} focused={focus === tile.id} disabled={tile.disabled} onPress={() => press(tile.id)}
               badge={tile.options ? <span className="core-vt-x" aria-label={t("X: options")}><Glyph b="x" size={.62} /></span> : undefined} />)}
           </div>
         </div>

@@ -80,7 +80,10 @@ export function AccountCard({
   const [selected, setSelected] = useState(() => (actions.find(action => action.id === initialAction) ?? actions[0])?.id);
   const place = useRef(0);
   const found = actions.findIndex(action => action.id === selected);
-  const i = found >= 0 ? found : Math.max(0, Math.min(place.current, actions.length - 1));
+  const near = Math.max(0, Math.min(place.current, actions.length - 1));
+  // Never on its own onto an action that undoes: once signed in to Ubisoft, «Sign in» became «Sign out» under the focus.
+  const undoes = (action?: AccountAction) => !!action && (action.danger || action.icon === "signout" || action.icon === "trash");
+  const i = found >= 0 ? found : undoes(actions[near]) ? Math.max(0, actions.findIndex(action => !undoes(action))) : near;
   place.current = i;
   const setIndex = (position: number) => setSelected(actions[position]?.id);
   const offered = !!selectAction && actions.some(action => action.id === selectAction);
@@ -147,7 +150,7 @@ export function AccountCard({
           'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
         )].filter(element => !element.closest("[inert]") && element.getClientRects().length);
         if (!controls.length) return;
-        const at = controls.indexOf(document.activeElement as HTMLElement);
+        const at = controls.indexOf(event.currentTarget.ownerDocument.activeElement as HTMLElement);
         const next = event.shiftKey ? (at <= 0 ? controls.length - 1 : at - 1) : (at + 1) % controls.length;
         controls[next].focus({ preventScroll: true });
       }}

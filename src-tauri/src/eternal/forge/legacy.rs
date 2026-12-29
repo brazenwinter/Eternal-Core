@@ -316,7 +316,7 @@ fn build(game: &LibraryGame, domain: &str, records: &Value) -> (GameRec, usize) 
             std::fs::metadata(&path).ok().filter(|meta| meta.is_file()).map(|meta| ModFile { rel: rel.clone(), size: meta.len(), hash: None })
         }).collect();
         for file in &present {
-            record.placed.insert(places::key(&file.rel), Placed { mod_id: id.clone(), how: "legacy".into(), size: file.size, modified: places::modified(&places::join(&dir, &file.rel)) });
+            record.placed.insert(places::key(&file.rel), Placed { mod_id: id.clone(), how: "legacy".into(), size: file.size, modified: places::modified(&places::join(&dir, &file.rel)), ..Default::default() });
         }
         let mod_id: Option<u64> = legacy.get("mod_id").and_then(Value::as_u64).filter(|id| *id > 0);
         if !present.is_empty() { if let Some(profile) = record.profiles.iter_mut().find(|profile| profile.name == MODDED) { profile.enabled.push(id.clone()); } }
@@ -341,9 +341,16 @@ fn merge(games: Vec<GameRec>) -> Result<(), String> {
             match db.games.get_mut(&game.id) {
                 Some(existing) => {
                     if existing.domain.is_none() { existing.domain = game.domain.clone(); }
+                    // Core 3.4.0 (code check notes N0092, N1277): a mod Legacy had on stays on in the game Forge already knew.
+                    let on: Vec<String> = game.profiles.iter().find(|profile| profile.name == MODDED).map(|profile| profile.enabled.clone()).unwrap_or_default();
                     for entry in game.mods {
                         if existing.mods.iter().any(|m| m.name == entry.name) { continue; }
-                        for file in &entry.files { existing.placed.entry(places::key(&file.rel)).or_insert_with(|| Placed { mod_id: entry.id.clone(), how: "legacy".into(), size: file.size, modified: 0 }); }
+                        if on.contains(&entry.id) {
+                            if let Some(profile) = existing.profiles.iter_mut().find(|profile| profile.name == MODDED) {
+                                if !profile.enabled.contains(&entry.id) { profile.enabled.push(entry.id.clone()); }
+                            }
+                        }
+                        for file in &entry.files { existing.placed.entry(places::key(&file.rel)).or_insert_with(|| Placed { mod_id: entry.id.clone(), how: "legacy".into(), size: file.size, modified: 0, ..Default::default() }); }
                         existing.mods.push(entry);
                     }
                 }

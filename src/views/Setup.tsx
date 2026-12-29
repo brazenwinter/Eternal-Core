@@ -7,8 +7,8 @@ import { headphoneStep, preloadHeadphoneSong, startHeadphoneLeak, useHeadphoneSo
 import { SetupAccentCarousel } from "../components/SetupAccentCarousel";
 import { SetupProgress } from "../components/SetupProgress";
 import { ChatScene, CatalogScene, CoversScene, FarewellScene, FolderScene, GreetScene, MusicScene, NewsScene, ScreenScene, StartScene, ThemeScene, WeatherScene, AccentScene } from "../components/asterScenes";
-import { api, toSrc } from "../api";
-import { preloadImages } from "../artLoader";
+import { api } from "../api";
+import { preloadImages, thumbSrc } from "../artLoader";
 import { useEaConnection } from "../useEaConnection";
 import { externalStoreStatus, type ExternalStore, type ExternalStoreStatus } from "../asterApi";
 import { DEFAULT_ACCENT, patchAster, saveSetupPad, saveStartupChoice, saveStartupMode } from "../aster";
@@ -250,12 +250,17 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const startupGaming = startupModeDraft ?? (startupMode.failed ? undefined : startupMode.enabled);
   const desktopMode = startupGaming !== true;
   // Whether Aster opens when the PC starts at all: the two modes are a choice only then.
-  const [startupEntry, setStartupEntry] = useState(false);
+  // Core 3.4.0 (code check N1131): unknown until Windows answers; Continue waits for it (or for his own choice), so a
+  // slow or failed read never saves "off" for someone whose PC already opens Aster.
+  const [startupEntry, setStartupEntry] = useState<boolean>();
   const [startupOpenDraft, setStartupOpenDraft] = useState<boolean>();
   useEffect(() => {
-    if (id === "start" && interactive) void api.getAutostart().then(setStartupEntry, () => {});
+    if (id !== "start" || !interactive) return;
+    setStartupEntry(undefined);
+    void api.getAutostart().then(setStartupEntry, () => toast(t("Couldn't read whether Aster opens with Windows. Set the switch yourself."), "warn"));
   }, [id, interactive]);
-  const startupOpen = startupOpenDraft ?? (startupGaming === true || startupEntry);
+  const startupOpen = startupOpenDraft ?? (startupGaming === true || startupEntry === true);
+  const startupKnown = startupOpenDraft !== undefined || startupGaming === true || (startupGaming === false && startupEntry !== undefined);
   const [startupStage, setStartupStage] = useState<StartupStage>("modes");
   const [startupReady, setStartupReady] = useState<StartupStage>("modes");
   // The stage on screen: the guide's line (and the room the heading keeps for it) changes only once the
@@ -338,6 +343,8 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const [backupFocused, setBackupFocused] = useState(false);
   /** Appearance comes in two moments: the theme, then the accent colour. */
   const [appearanceStage, setAppearanceStage] = useState<"theme" | "accent">("theme");
+  // Core 3.5.0 (code check N1133): the stage that has finished appearing; a quick second A waits for the accent stage.
+  const [appearanceReady, setAppearanceReady] = useState<"theme" | "accent">("theme");
   // Once the row starts moving the selected swatch itself remains the pupil.
   const [carouselPupil, setCarouselPupil] = useState(false);
   const hasDualSense = useControllerBatteries().some(pad => pad.profile.model === "dualsense");
@@ -365,6 +372,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
       setAppearanceAccent(settings?.aster?.accent ?? DEFAULT_ACCENT);
       const back = dir.current.back;
       setAppearanceStage(back ? "accent" : "theme");
+      setAppearanceReady(back ? "accent" : "theme");
       setCarouselPupil(false);
       setIndex(back ? 0 : theme === "light" ? 1 : 0);
     } else if (id === "coverShape") {
@@ -424,7 +432,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
 
   useEffect(() => {
     if (!beforeLibraries) return;
-    preloadImages(libraries.flatMap(({ covers }) => covers.map(game => toSrc(libraryCovers(game)[0]))));
+    preloadImages(libraries.flatMap(({ covers }) => covers.map(game => thumbSrc(libraryCovers(game)[0], 192))));
   }, [libraries, beforeLibraries]);
 
   useEaConnection(id === "games" && flow !== "ea" && !storeHidden(sources, "ea"), status => setExternalStores(previous => ({ ...previous, ea: status })));
@@ -486,7 +494,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
     }
   };
   const startupNext = () => {
-    if (startupOpen && startupGaming === undefined) return;
+    if (!startupKnown || startupOpen && startupGaming === undefined) return;
     if (!startupOpen || desktopMode || startupStage === "options") { void completeStartup(); return; }
     setStartupStage("options");
     setIndex(0);
@@ -630,7 +638,8 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
     return () => clearTimeout(timer);
   }, [id]);
   const busy = settledStep.current !== id || leaving || launching || appearanceBusy || coverSaving || padSaving || startupBusy || startupProcesses
-    || id === "language" && languageChosen || id === "start" && startupReady !== startupStage;
+    || id === "language" && languageChosen || id === "start" && startupReady !== startupStage
+    || id === "appearance" && appearanceReady !== appearanceStage;
   useLayoutEffect(() => {
     if ((id !== "start" && id !== "setupPad" && id !== "coverShape" && id !== "emulationCoverShape") || paused || busy || pointerDelayOpen) return;
     const target = scrollStep.current?.querySelector<HTMLButtonElement>("button.is-focused");
@@ -724,7 +733,8 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
     // line below, Continue last. The theme words flank the eye; the colours turn through it.
     content = <AnimatePresence mode="wait" initial={false}>
       {appearanceStage === "theme" ? <motion.section key="theme" className="setup-stage is-theme"
-        variants={stageMotion} initial="enter" animate="show" exit="exit">
+        variants={stageMotion} initial="enter" animate="show" exit="exit"
+        onAnimationComplete={(phase) => { if (phase === "show") setAppearanceReady("theme"); }}>
         <h1 className="setup-stage-title">{t("Theme")}</h1>
         <div className="setup-stage-center setup-theme-choices" role="group" aria-label={t("Theme")}>
           {appearanceThemes.map(([theme, label], n) => {
@@ -738,7 +748,8 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
         <div className="setup-guide-say" aria-hidden="true" />
         <div className="setup-stage-actions">{action("next", t("Continue"))}</div>
       </motion.section> : <motion.section key="accent" className="setup-stage is-accent"
-        variants={stageMotion} initial="enter" animate="show" exit="exit">
+        variants={stageMotion} initial="enter" animate="show" exit="exit"
+        onAnimationComplete={(phase) => { if (phase === "show") setAppearanceReady("accent"); }}>
         <h1 className="setup-stage-title">{t("Accent color")}</h1>
         <div className="setup-stage-center">
           <div className="setup-guide-slot is-stage" aria-hidden="true" />
@@ -786,7 +797,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
                 <b>{store.name}{store.tag && <span className="setup-tag">{store.tag}</span>}</b>
                 <span className="setup-store-count">{count ? (count === 1 ? t("1 game") : t("{n} games", { n: count })) : external && !signedIn ? "" : t("No games")}</span>
                 <span className="setup-minis" aria-hidden="true">
-                  {covers.map((g) => <span key={g.id} className="setup-mini"><Img srcs={libraryCovers(g)} /></span>)}
+                  {covers.map((g) => <span key={g.id} className="setup-mini"><Img srcs={libraryCovers(g)} cacheLocalCover edge={192} /></span>)}
                 </span>
                 <span className={`setup-state ${signedIn ? "is-good" : "is-do"}${connects ? " is-action" : ""}`}>{connects && <Glyph b="a" size={.8} />}{actionLabel}</span>
               </button>
@@ -970,7 +981,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
             {t("Could not read the mode configured for Windows sign-in")}
           </small>}
           <motion.div className="setup-gaming-actions" variants={groupMotion} layout={reducedMotion ? false : "position"}>
-            {action("next", t("Continue"), startupBusy || startupOpen && startupGaming === undefined)}
+            {action("next", t("Continue"), startupBusy || !startupKnown || startupOpen && startupGaming === undefined)}
           </motion.div>
           </motion.div>
         </motion.div>

@@ -74,6 +74,11 @@ export const artEdge = {
   large: () => roundUp(clamp(screenPixels().height, 768, 2048)),
   /** The Home's background: the screen's width. */
   hero: () => roundUp(clamp(screenPixels().width, 960, 3840)),
+  /** A background filling a card of the Control Center. The card is about 36% of the screen high and a background can be
+   *  three times as wide as it is high: this is the width it needs to come out sharp at that height. */
+  card: () => roundUp(clamp(screenPixels().height * 1.15, 768, 2560)),
+  /** The game's picture in Lossless Scaling's card and on its page: the same copy for both. */
+  frame: () => roundUp(clamp(screenPixels().width * .19, 256, 768)),
   /** A portrait cover stretched and blurred as a background: detail is lost anyway. */
   soft: () => 512,
   /** Enough to read the dominant colour. */
@@ -102,6 +107,26 @@ export function thumbSrc(path: string, edge: number, storePortrait = false) {
   return `${convert(path, "aster-thumb")}?max=${size}`;
 }
 
+/** The address of a gallery's picture made small in memory (art_preview.rs), Steam's and Microsoft's too: their
+ *  backgrounds are 3840 px wide. `hero` shows a background's own composition, without its empty margins. */
+export function previewSrc(source: string, edge: number, hero = false) {
+  const convert = internals()?.convertFileSrc;
+  if (!convert || !edge || !(isLocalArt(source) || /^https?:\/\//i.test(source))) return "";
+  return `${convert("", "aster-thumb").replace(/\/?$/, "/")}preview?source=${encodeURIComponent(source)}&max=${roundUp(edge)}${hero ? "&hero=1" : ""}`;
+}
+
+/** A logo: a catalog's comes from its copy on disk, not from the web again at every start. */
+export const logoSrc = (path: string) => isRemoteArt(path) ? thumbSrc(path, artEdge.large()) : toSrc(path);
+
+/** Settles once the start has opened the stores' folders (lib.rs), or after ten seconds: a drive may never answer. */
+export function storePicturesOpen(): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return Promise.race([
+    invoke<number>("prepare_art_thumbs", { items: [] }).then(() => {}, () => {}),
+    new Promise<void>((resolve) => { setTimeout(resolve, 10_000); }),
+  ]);
+}
+
 export function isThumbSrc(src: string) {
   return /^(?:aster-thumb:|https?:\/\/aster-thumb\.localhost\/)/i.test(src);
 }
@@ -121,7 +146,12 @@ interface Entry {
   wanted: number;
   /** Who asked for it ahead of time (see cancelPreloads): the Library's rows, or nothing for the Home's backgrounds. */
   group?: string;
+  /** Core 3.4.0 (code check N0964): when it failed, so a later ask tries again (the network may be back). */
+  failedAt?: number;
 }
+
+/** A picture that failed is tried again when asked for after this long. */
+export const RETRY_FAILED_MS = 30_000;
 
 const PARALLEL = 6;
 /**
@@ -197,6 +227,7 @@ function start(entry: Entry) {
       evict();
     } else {
       entry.state = "failed";
+      entry.failedAt = Date.now();
       entry.resolve(null);
     }
     pump();
@@ -207,6 +238,8 @@ function start(entry: Entry) {
 
 /** Decodes `url` (once; later calls share the result). Resolves null when it fails. */
 export function loadImage(url: string, priority = Priority.now, group?: string): Promise<HTMLImageElement | null> {
+  const stale = entries.get(url);
+  if (stale?.state === "failed" && Date.now() - (stale.failedAt ?? 0) > RETRY_FAILED_MS) entries.delete(url);
   const known = entries.get(url);
   if (known) {
     known.wanted = ++stamp;
@@ -322,7 +355,7 @@ async function drainThumbnails() {
       const [name, items] = pendingThumbnails.entries().next().value!;
       const unique = new Map<string, [string, number]>();
       for (const { path, edge } of items) {
-        if (!path || !isLocalArt(path)) continue;
+        if (!path || !isScalableArt(path)) continue;
         const pixels = roundUp(edge);
         unique.set(`${pixels}|${path}`, [path, pixels]);
       }

@@ -8,7 +8,8 @@ export type HeroCrop = { path: string; width: number; height: number; centered?:
 type Entry = { result?: HeroCrop | null; pending: Promise<HeroCrop | null> };
 const crops = new Map<string, Entry>();
 
-function eligible(source: string) {
+/** Only these can have empty margins round their composition. */
+export function eligible(source: string) {
   return isTauri() && /^(?:https:\/\/|[a-z]:[\\/]|[\\/])/i.test(source) &&
     !/\.(?:jpg|jpeg|gif|svg|bmp)(?:[?#]|$)/i.test(source);
 }

@@ -171,14 +171,29 @@ fn folder_bytes(path: &Path) -> u64 {
     total
 }
 
+/// Core 3.4.0 (code check 1): what a copy left out, so a safety copy or a restore that missed files says so instead of
+/// reporting success. `replace`: each file goes through a temporary file and a rename (restores, so a copy that breaks
+/// off never cuts a live save short). Backups stay lenient: a file the emulator holds open is skipped there.
+#[derive(Default)]
+struct Tally { failed: u32, skipped: u32, replace: bool }
+
+impl Tally {
+    fn complete(&self) -> bool { self.failed == 0 && self.skipped == 0 }
+    fn copy(&mut self, from: &Path, to: &Path) -> bool {
+        let copied = if self.replace { super::safe_files::copy_replace(from, to).is_ok() } else { std::fs::copy(from, to).is_ok() };
+        if !copied { self.failed += 1; }
+        copied
+    }
+}
+
 /// Copies a folder (no links), stopping once `budget` bytes are used. Never removes anything.
-fn copy_tree(from: &Path, to: &Path, budget: &mut u64) -> std::io::Result<()> {
-    copy_tree_where(from, to, budget, Path::new(""), &|_: &Path| true)
+fn copy_tree(from: &Path, to: &Path, budget: &mut u64, tally: &mut Tally) -> std::io::Result<()> {
+    copy_tree_where(from, to, budget, Path::new(""), &|_: &Path| true, tally)
 }
 
 /// Core 3.0.0: the same, leaving out the folders `keep` turns down (by their path inside the copied folder), such as the
 /// installed games beside 3DS saves.
-fn copy_tree_where(from: &Path, to: &Path, budget: &mut u64, inside: &Path, keep: &dyn Fn(&Path) -> bool) -> std::io::Result<()> {
+fn copy_tree_where(from: &Path, to: &Path, budget: &mut u64, inside: &Path, keep: &dyn Fn(&Path) -> bool, tally: &mut Tally) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)?.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
@@ -190,21 +205,22 @@ fn copy_tree_where(from: &Path, to: &Path, budget: &mut u64, inside: &Path, keep
         let target = to.join(entry.file_name());
         if kind.is_dir() {
             let relative = inside.join(entry.file_name());
-            if keep(&relative) { let _ = copy_tree_where(&entry.path(), &target, budget, &relative, keep); }
+            if keep(&relative) && copy_tree_where(&entry.path(), &target, budget, &relative, keep, tally).is_err() { tally.failed += 1; }
             continue;
         }
         let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-        if size > *budget { continue; }
-        // A file the emulator holds open is skipped, not fatal.
-        if std::fs::copy(entry.path(), &target).is_ok() { *budget -= size; }
+        if size > *budget { tally.skipped += 1; continue; }
+        // A file the emulator holds open is skipped (counted, so a restore or a safety copy can say so).
+        if tally.copy(&entry.path(), &target) { *budget -= size; }
     }
     Ok(())
 }
 
 /// Core 3.3.0: one file, under the same budget.
-fn copy_one(from: &Path, to: &Path, budget: &mut u64) -> bool {
+fn copy_one(from: &Path, to: &Path, budget: &mut u64, tally: &mut Tally) -> bool {
     let size = std::fs::metadata(from).map(|meta| meta.len()).unwrap_or(u64::MAX);
-    if size > *budget || !to.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok()) || std::fs::copy(from, to).is_err() { return false; }
+    if size > *budget { tally.skipped += 1; return false; }
+    if !to.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok()) || !tally.copy(from, to) { if tally.failed == 0 { tally.failed += 1; } return false; }
     *budget -= size;
     true
 }
@@ -326,9 +342,10 @@ fn settings_point(dir: &Path, kind: &str, version: &str, other: Option<&str>) ->
     // Core 2.0.0: Core Control's profiles go with the settings (Mark II spec › Files and settings Core keeps).
     if let Some(profiles) = crate::eternal::control::store::root().map(|dir| dir.join("profiles")).filter(|dir| dir.is_dir()) {
         let mut budget = 64 * 1024 * 1024;
-        let _ = copy_tree(&profiles, &point_dir.join("control-profiles"), &mut budget);
+        let _ = copy_tree(&profiles, &point_dir.join("control-profiles"), &mut budget, &mut Tally { failed: 0, skipped: 0, replace: false });
     }
     super::pad_pictures::copy_into(&point_dir); // Core 3.0.0: his controller pictures (the one packed file) go with them
+    super::dated_log::copy_into(&point_dir); // Core 3.4.0: the dated log goes with them (never OneDrive)
     let mut point = finish(&point_dir, point)?;
     point.place = place.into();
     prune(&root, keep);
@@ -422,7 +439,14 @@ fn run_ludusavi(args: &[&std::ffi::OsStr]) -> Option<Value> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
     let output = rx.recv_timeout(std::time::Duration::from_secs(30 * 60)).ok()?.ok()?;
+    // Core 3.4.0 (code check note N0003): a run that ended in failure isn't an answer, whatever it printed.
+    if !output.status.success() { crate::log::warn(&format!("[core:backup] Ludusavi ended with {}", output.status)); return None; }
     serde_json::from_slice(&output.stdout).ok()
+}
+
+/// Core 3.4.0 (code check note N0003): Ludusavi's own word that some games failed.
+fn ludusavi_failed(answer: &Value) -> bool {
+    answer.pointer("/errors/someGamesFailed").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn ludusavi_games(answer: &Value) -> Vec<String> {
@@ -513,7 +537,9 @@ fn beside_folder(preset: &str, program: &Path, relative: &str) -> Option<PathBuf
     place
 }
 
-fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> {
+fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> { copy_emulators_counted(point_dir, emulators, &mut Tally::default()) }
+
+fn copy_emulators_counted(point_dir: &Path, emulators: &[EmulatorPlace], tally: &mut Tally) -> Vec<String> {
     let mut budget = EMULATOR_BUDGET;
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let mut done = Vec::new();
@@ -529,29 +555,29 @@ fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> 
         let target = point_dir.join("emulators").join(&place.preset);
         for relative in beside {
             let Some(from) = beside_folder(&place.preset, &program, relative) else { continue };
-            if from.is_dir() && copy_tree_where(&from, &target.join("beside").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
+            if from.is_dir() && copy_tree_where(&from, &target.join("beside").join(relative), &mut budget, Path::new(""), &keep, tally).is_ok() { copied = true; }
         }
         // Core 3.3.0: cards and folders its settings keep apart from those.
         for entry in super::emu_save_folders::also(&place.preset, &program).into_iter().filter(|entry| entry.path.exists()) {
             let into = target.join("named").join(&entry.key);
-            let done = if entry.path.is_dir() { copy_tree_where(&entry.path, &into, &mut budget, Path::new(""), &keep).is_ok() } else { copy_one(&entry.path, &into, &mut budget) };
+            let done = if entry.path.is_dir() { copy_tree_where(&entry.path, &into, &mut budget, Path::new(""), &keep, tally).is_ok() } else { copy_one(&entry.path, &into, &mut budget, tally) };
             if done { copied = true; }
         }
         if let Some(documents) = &documents {
             for relative in in_documents {
                 let from = documents.join(relative);
-                if from.is_dir() && copy_tree_where(&from, &target.join("documents").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
+                if from.is_dir() && copy_tree_where(&from, &target.join("documents").join(relative), &mut budget, Path::new(""), &keep, tally).is_ok() { copied = true; }
             }
         }
         if let Some(appdata) = &appdata {
             for relative in appdata_folders(&place.preset) {
                 let from = appdata.join(relative);
-                if from.is_dir() && copy_tree_where(&from, &target.join("appdata").join(relative), &mut budget, Path::new(""), &keep).is_ok() { copied = true; }
+                if from.is_dir() && copy_tree_where(&from, &target.join("appdata").join(relative), &mut budget, Path::new(""), &keep, tally).is_ok() { copied = true; }
             }
         }
         // Core 3.3.0: mGBA's and melonDS's saves beside the games (or in the folder their settings name).
         if super::emu_own_saves::beside_games(&place.preset)
-            && super::emu_own_saves::keep(&place.preset, &program, &place.folders, &target, &mut budget) { copied = true; }
+            && super::emu_own_saves::keep(&place.preset, &program, &place.folders, &target, &mut budget, &mut tally.failed) { copied = true; }
         if place.preset == "xemu" {
             if let Some((disk, name)) = xemu_hdd(&program).and_then(|disk| disk.file_name().map(|name| (disk.clone(), name.to_owned()))) {
                 let size = std::fs::metadata(&disk).map(|meta| meta.len()).unwrap_or(u64::MAX);
@@ -560,6 +586,7 @@ fn copy_emulators(point_dir: &Path, emulators: &[EmulatorPlace]) -> Vec<String> 
                     budget -= size;
                     copied = true;
                 } else {
+                    tally.failed += 1;
                     crate::log::warn(&format!("[core] backup: the Xbox hard disk image wasn't copied ({} MB, {} MB left in this point, or xemu has it open)", size / 1_048_576, budget / 1_048_576));
                 }
             }
@@ -579,6 +606,7 @@ fn restore_emulator(point_dir: &Path, place: &EmulatorPlace) -> Result<(), Strin
     // Documents is, which is where the emulator looks). Where the emulator keeps its data isn't changed.
     let documents = if in_documents.is_empty() { None } else { crate::eternal::core_folders::emulator_documents(&place.preset, in_documents) };
     let mut budget = u64::MAX;
+    let mut tally = Tally { replace: true, ..Default::default() };
     let source = point_dir.join("emulators").join(&place.preset);
     // Core 3.3.0: every place first, so one Core may not write to (OneDrive, his rule) stops it before anything changes.
     let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -621,10 +649,15 @@ fn restore_emulator(point_dir: &Path, place: &EmulatorPlace) -> Result<(), Strin
         super::emu_own_saves::put_back(&place.preset, &program, &place.folders, &source)?;
     }
     for (from, into) in &jobs {
-        if from.is_dir() { copy_tree(from, into, &mut budget).map_err(|_| "Couldn't put the saves back")?; }
-        else if !copy_one(from, into, &mut budget) {
+        if from.is_dir() { copy_tree(from, into, &mut budget, &mut tally).map_err(|_| "Couldn't put the saves back")?; }
+        else if !copy_one(from, into, &mut budget, &mut tally) {
             return Err(if place.preset == "xemu" { "Couldn't put the Xbox hard disk back. Is xemu still open?" } else { "Couldn't put the saves back" }.into());
         }
+    }
+    // Core 3.4.0 (code check 1): any file that didn't go back is said, never a quiet success.
+    if !tally.complete() {
+        crate::log::warn(&format!("[core:backup] {}: {} file(s) not put back", place.preset, tally.failed + tally.skipped));
+        return Err(format!("{} save file(s) couldn't be put back. Is the emulator still open? The saves from before are in a restore point of their own.", tally.failed + tally.skipped));
     }
     Ok(())
 }
@@ -677,8 +710,13 @@ pub async fn create(app: AppHandle, request: Request) -> Result<Point, String> {
         let (games, copied) = tauri::async_runtime::spawn_blocking(move || {
             let games = if ludusavi().is_some() {
                 let _ = std::fs::create_dir_all(&saves);
-                run_ludusavi(&[os("backup"), os("--force"), os("--api"), os("--path"), saves.as_os_str()])
-                    .map(|answer| ludusavi_games(&answer)).unwrap_or_default()
+                match run_ludusavi(&[os("backup"), os("--force"), os("--api"), os("--path"), saves.as_os_str()]) {
+                    Some(answer) => {
+                        if ludusavi_failed(&answer) { add_note("Ludusavi couldn't back up some game saves in the last restore point.".into()); }
+                        ludusavi_games(&answer)
+                    }
+                    None => { add_note("Ludusavi couldn't back up game saves in the last restore point.".into()); Vec::new() }
+                }
             } else { Vec::new() };
             (games, copy_emulators(&point_dir, &emulators))
         }).await.unwrap_or_default();
@@ -688,8 +726,12 @@ pub async fn create(app: AppHandle, request: Request) -> Result<Point, String> {
     if request.artwork {
         point.artwork = crate::aster_backup::create_aster_backup(app.clone(), dir.clone()).await.is_ok();
     }
-    let mut point = tauri::async_runtime::spawn_blocking(move || finish(&dir, point)).await.ok().flatten()
-        .ok_or("Couldn't finish the restore point")?;
+    let made = dir.clone();
+    let Some(mut point) = tauri::async_runtime::spawn_blocking(move || finish(&dir, point)).await.ok().flatten() else {
+        // Core 3.4.0 (code check note N0002): a point that didn't finish isn't left to fill the disk.
+        let _ = std::fs::remove_dir_all(&made);
+        return Err("Couldn't finish the restore point".into());
+    };
     point.place = place.into();
     let keep = if request.keep == 0 { 10 } else { request.keep };
     let _ = tauri::async_runtime::spawn_blocking(move || prune(&root, keep)).await;
@@ -748,16 +790,28 @@ pub async fn restore_settings(app: AppHandle, folder: String, id: String) -> Res
     let current = serde_json::to_value(state.user.lock().unwrap().settings.clone()).map_err(|_| "Couldn't read the settings")?;
     // What's there now, as a point of its own.
     let (root, _) = destination(&folder);
-    if let Ok((before, mut point)) = new_point(&root, "before-restore", &version) {
-        point.settings = write_json(&before.join(SETTINGS), &portable(&current));
-        finish(&before, point);
+    // Core 3.4.0 (code check 1, note N0000): the copy of what's there now must be made, or nothing is restored.
+    let (before, mut point) = new_point(&root, "before-restore", &version).map_err(|_| "Couldn't keep the current settings first, so nothing was changed".to_owned())?;
+    point.settings = write_json(&before.join(SETTINGS), &portable(&current));
+    if !point.settings || finish(&before, point).is_none() {
+        let _ = std::fs::remove_dir_all(&before);
+        return Err("Couldn't keep the current settings first, so nothing was changed".into());
     }
     // Every key, token and password stays as it is now.
     fn keep_secrets(target: &mut Value, current: &Value) {
         let (Value::Object(target), Value::Object(current)) = (target, current) else { return };
+        // Core 3.4.0 (code check note N0005): a part the older point doesn't have yet keeps its keys and tokens too.
+        fn has_secret(value: &Value) -> bool {
+            match value {
+                Value::Object(map) => map.iter().any(|(key, inner)| is_secret_key(key) || has_secret(inner)),
+                Value::Array(list) => list.iter().any(has_secret),
+                _ => false,
+            }
+        }
         for (key, value) in current {
             if is_secret_key(key) { target.insert(key.clone(), value.clone()); }
             else if let Some(inner) = target.get_mut(key) { keep_secrets(inner, value); }
+            else if has_secret(value) { target.insert(key.clone(), value.clone()); }
         }
     }
     keep_secrets(&mut restored, &current);
@@ -784,24 +838,37 @@ pub async fn restore_saves(app: AppHandle, folder: String, id: String, item: Str
     let version = app.package_info().version.to_string();
     let (root, _) = destination(&folder);
     tauri::async_runtime::spawn_blocking(move || {
-        let (before, mut kept) = new_point(&root, "before-restore", &version).map_err(|_| "Couldn't keep the current saves first".to_owned())?;
+        const KEEP_FAILED: &str = "Couldn't keep the current saves first, so nothing was changed";
+        let (before, mut kept) = new_point(&root, "before-restore", &version).map_err(|_| KEEP_FAILED.to_owned())?;
+        // Core 3.4.0 (code check 1, note N0002): the point made just before must be whole, or nothing is restored; a
+        // point that didn't finish goes again (it's Core's own folder), so it never fills the disk.
+        let give_up = |before: &Path, why: &str| -> String {
+            crate::log::warn(&format!("[core:backup] restore stopped: the point of the current saves failed ({why})"));
+            let _ = std::fs::remove_dir_all(before);
+            KEEP_FAILED.to_owned()
+        };
         if let Some(preset) = item.strip_prefix("emulator:") {
-            if !point.emulators.iter().any(|name| name == preset) { return Err("That restore point has no saves for it".into()); }
-            let place = merged(&emulators).into_iter().find(|place| place.preset == preset).ok_or("That emulator isn't on this PC")?;
-            kept.emulators = copy_emulators(&before, std::slice::from_ref(&place));
-            finish(&before, kept);
+            if !point.emulators.iter().any(|name| name == preset) { let _ = std::fs::remove_dir_all(&before); return Err("That restore point has no saves for it".into()); }
+            let Some(place) = merged(&emulators).into_iter().find(|place| place.preset == preset) else { let _ = std::fs::remove_dir_all(&before); return Err("That emulator isn't on this PC".into()) };
+            let mut tally = Tally::default();
+            kept.emulators = copy_emulators_counted(&before, std::slice::from_ref(&place), &mut tally);
+            if !tally.complete() { return Err(give_up(&before, &format!("{} file(s) not copied", tally.failed + tally.skipped))); }
+            if finish(&before, kept).is_none() { return Err(give_up(&before, "its record couldn't be written")); }
             restore_emulator(&dir, &place)
         } else {
-            if !game_name(&item) || !point.games.iter().any(|name| name == &item) { return Err("That restore point has no saves for it".into()); }
+            if !game_name(&item) || !point.games.iter().any(|name| name == &item) { let _ = std::fs::remove_dir_all(&before); return Err("That restore point has no saves for it".into()); }
             let current = before.join("saves");
             let _ = std::fs::create_dir_all(&current);
-            if let Some(answer) = run_ludusavi(&[os("backup"), os("--force"), os("--api"), os("--path"), current.as_os_str(), os(&item)]) {
-                kept.games = ludusavi_games(&answer);
+            match run_ludusavi(&[os("backup"), os("--force"), os("--api"), os("--path"), current.as_os_str(), os(&item)]) {
+                Some(answer) if !ludusavi_failed(&answer) => kept.games = ludusavi_games(&answer),
+                _ => return Err(give_up(&before, "Ludusavi's backup failed")),
             }
-            finish(&before, kept);
+            if finish(&before, kept).is_none() { return Err(give_up(&before, "its record couldn't be written")); }
             let source = dir.join("saves");
-            run_ludusavi(&[os("restore"), os("--force"), os("--api"), os("--path"), source.as_os_str(), os(&item)])
-                .map(|_| ()).ok_or_else(|| "Ludusavi couldn't put the saves back".to_owned())
+            match run_ludusavi(&[os("restore"), os("--force"), os("--api"), os("--path"), source.as_os_str(), os(&item)]) {
+                Some(answer) if !ludusavi_failed(&answer) => Ok(()),
+                _ => Err("Ludusavi couldn't put the saves back".to_owned()),
+            }
         }
     }).await.map_err(|_| "Couldn't put the saves back".to_owned())?
 }
@@ -844,7 +911,7 @@ mod tests {
         std::fs::write(from.join("id0/title/00040000/1/data/save.bin"), b"save").unwrap();
         std::fs::write(from.join("id0/title/00040000/1/content/game.app"), b"game").unwrap();
         let mut budget = u64::MAX;
-        copy_tree_where(&from, &root.join("to"), &mut budget, Path::new(""), &|relative: &Path| keeps("azahar", relative)).unwrap();
+        copy_tree_where(&from, &root.join("to"), &mut budget, Path::new(""), &|relative: &Path| keeps("azahar", relative), &mut Tally::default()).unwrap();
         assert!(root.join("to/id0/title/00040000/1/data/save.bin").is_file());
         assert!(!root.join("to/id0/title/00040000/1/content").exists());
 

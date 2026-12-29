@@ -15,6 +15,7 @@ import { gameStarts, type Playing } from "./friendsRules";
 import { FRIENDS_ICON } from "./icon";
 import { followDiscordOpenings } from "./open";
 import { steamAccount } from "./steamEvents";
+import { watchXboxMessages } from "./xboxMessages"; // Core 3.5.0 (tour 14)
 
 function nameTab() {
   const tab = BUILTIN_TABS.find((entry) => entry.id === "discord");
@@ -52,4 +53,5 @@ export function watchFriends() {
   useStore.subscribe(nameTab);
   followDiscordOpenings();
   if (isTauri) window.setInterval(() => void lookForStarts(), STARTS_PACE);
+  watchXboxMessages(); // asks nothing while "Xbox messages in Core" is off
 }

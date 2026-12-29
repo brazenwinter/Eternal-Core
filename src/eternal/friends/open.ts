@@ -20,16 +20,18 @@ type FriendsPage = {
   place: FriendsPlace;
   /** The Steam chat that is open: the friend's opaque key. */
   steamChat: string;
+  /** Core 3.5.0: the Xbox chat that is open, by the friend's opaque key ("" picks the newest). */
+  xboxChat: string;
   /** Something asked for this service: the page opens on it, whatever else is unread. */
   asked: boolean;
   /** The widget's page. */
   card: FriendsService;
 };
 export const useFriendsPage = create<FriendsPage>(() => ({
-  service: serviceOr(read(LAST)), chosen: !!read(LAST), place: "friends", steamChat: "", asked: false, card: serviceOr(read(CARD)),
+  service: serviceOr(read(LAST)), chosen: !!read(LAST), place: "friends", steamChat: "", xboxChat: "", asked: false, card: serviceOr(read(CARD)),
 }));
 
-export function showService(service: FriendsService, patch: Partial<Pick<FriendsPage, "place" | "steamChat" | "asked">> = {}) {
+export function showService(service: FriendsService, patch: Partial<Pick<FriendsPage, "place" | "steamChat" | "xboxChat" | "asked">> = {}) {
   keep(LAST, service);
   useFriendsPage.setState({ service, chosen: true, ...patch });
 }
@@ -39,8 +41,9 @@ export function showCardPage(card: FriendsService) {
 }
 
 /** The Friends page on Steam or Xbox, on a place or in one Steam chat. (Discord: discord.ts openDiscordTab.) */
-export function openFriends(service: Exclude<FriendsService, "discord">, to: { place?: FriendsPlace; steamChat?: string } = {}) {
-  showService(service, { asked: true, place: to.place ?? (to.steamChat ? "messages" : "friends"), ...(to.steamChat ? { steamChat: to.steamChat } : {}) });
+export function openFriends(service: Exclude<FriendsService, "discord">, to: { place?: FriendsPlace; steamChat?: string; xboxChat?: string } = {}) {
+  showService(service, { asked: true, place: to.place ?? (to.steamChat ? "messages" : "friends"), ...(to.steamChat ? { steamChat: to.steamChat } : {}),
+    ...(to.xboxChat ? { xboxChat: to.xboxChat } : {}) });
   const hidden = useStore.getState().settings?.aster?.hiddenTabs?.includes("discord") ?? false;
   useStore.setState({ view: "discord", overlay: null, detailsId: null, detailsBackToSearch: false, resumeSearch: false, mediaFromHome: hidden, mediaFolderId: null });
 }

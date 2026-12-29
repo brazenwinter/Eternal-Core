@@ -141,7 +141,7 @@ export function GuitarPage({ active, pad, pads, onPickPad, overGame }: {
   const view = shown?.id === "backdpad" && tab === "Buttons" ? "back" : "front";
   const focusedPart = zone === "strip" || zone === "panel" ? (tab === "Whammy and tilt" ? "whammy" : shown?.part ?? null) : null;
 
-  if (checking) return <CheckPage padKey={pad.key} onLeave={() => { setTab("Buttons"); setTabAt(0); }} />;
+  if (checking) return <CheckPage padKey={pad.key} onLeave={() => { setTab("Buttons"); setTabAt(0); }} active={active} />;
   return <div className={`core-gtr${overGame ? " is-over-game" : ""}`}>
     <OptionsSheet open={sheet && active} title={t("Options")} context={t("CRKD Gibson guitar")} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} />
     <div className="core-ctl-top">

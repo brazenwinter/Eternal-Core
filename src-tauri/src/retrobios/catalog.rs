@@ -330,6 +330,15 @@ async fn resolve_into(group: &'static Group, folder: &Path, incoming: &Path) -> 
         let stage = incoming.join(&entry.name);
         let client = &client;
         jobs.push(async move {
+            // Core 3.4.0 (N0858): a cached member that fails its size or hash check is a damaged copy in Core's own
+            // cache: it goes, and is downloaded again (a good one is checked with the rest below).
+            if fs::symlink_metadata(&target).is_ok() {
+                let (check, size, hash) = (target.clone(), entry.size, entry.sha256.clone());
+                let good = tokio::task::spawn_blocking(move || fetch::verified(&check, size, &hash)).await.map_err(|_| CACHE)?;
+                if !good && fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file()) && plain_path(&target) {
+                    let _ = fs::remove_file(&target);
+                }
+            }
             match fs::symlink_metadata(&target) {
                 Ok(_) => {} // Verify all members together before handing off to the importer.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

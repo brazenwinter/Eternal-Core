@@ -13,6 +13,7 @@ import { toast, useStore } from "../../store";
 import { openFailed, playEntry, tracksFor, type MusicEntry } from "./catalog";
 import type { MusicRef, MusicSource } from "./state";
 import { settingNotSaved } from "../notices/problem";
+import { playYouTubeEpisode } from "./ytmEpisode";
 
 export const SPEED_DIAL_SIZE = 6;
 
@@ -128,6 +129,10 @@ export async function playSpeedDial(pin: SpeedDialPin) {
       return;
     }
     if (pin.kind === "episode" && pin.path) {
+      // 3.4.0 (code check N1239): an episode plays the way the Podcasts tab plays it, from its saved place, and saves a
+      // new one as it goes.
+      const id = /[?&]v=([0-9A-Za-z_-]{11})/.exec(pin.path)?.[1] ?? pin.videoId ?? null;
+      if (id) { playYouTubeEpisode({ id, title: pin.title, show: pin.subtitle ?? null, art: pin.art ?? null }); return; }
       await youtubeMusicOpen(pin.path, [{ id: pin.id, title: pin.title, subtitle: pin.subtitle ?? null, art: pin.art ?? null, kind: "track", path: pin.path }], false);
       return;
     }

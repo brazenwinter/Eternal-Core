@@ -151,8 +151,11 @@ fn pads(text: &str, devices: &[String], automatic_ports: [bool; 4]) -> (Option<S
     for port in 0..names.len() {
         if !managed[port] { continue; }
         assigned[port] = if devices.is_empty() {
-            current[port].as_ref().filter(|value| value.starts_with("SDL/")).cloned()
-                .or_else(|| (port < 2).then(|| fallback_device(port + 1)))
+            // Core 3.5.0 (code check N0713): with no controller found, a keyboard on the port stays the keyboard (and its
+            // bindings), as the Wii side already does.
+            if current[port].as_deref().is_some_and(|value| value.contains("Keyboard")) { None }
+            else { current[port].as_ref().filter(|value| value.starts_with("SDL/")).cloned()
+                .or_else(|| (port < 2).then(|| fallback_device(port + 1))) }
         } else {
             let device = available.next();
             if device.is_some() { enabled.push(port); }
@@ -188,7 +191,7 @@ pub(crate) fn prepare(config: &Path) -> Result<(String, Vec<usize>), String> {
     if !crate::emulators::rom_discovery::plain_path(config) { return Err("Dolphin configuration folder not usable".into()); }
     let profiles = config.join("Profiles/GCPad");
     let profile = profiles.join(format!("{PROFILE_NAME}.ini"));
-    let names: Vec<_> = crate::guide::connected_pads().into_iter().filter_map(|pad| pad.sdl_name).collect();
+    let names: Vec<_> = crate::eternal::steam_controller::pads_for_emulators().into_iter().filter_map(|pad| pad.sdl_name).collect();
     let names = seen_names(config, &names);
     let devices = names_to_devices(names.iter().map(String::as_str));
     let file = config.join("GCPadNew.ini");
@@ -217,7 +220,7 @@ pub(crate) fn prepare(config: &Path) -> Result<(String, Vec<usize>), String> {
         fs::create_dir_all(&profiles).map_err(|error| error.to_string())?;
         let default = fallback_device(1);
         let first = devices.first().unwrap_or(&default);
-        fs::write(&profile, section("Profile", first)).map_err(|error| error.to_string())?;
+        crate::store::write_whole(&profile, section("Profile", first).as_bytes()).map_err(|error| error.to_string())?;
     }
     if let Some(text) = updated {
         if !current.is_empty() {
@@ -353,7 +356,7 @@ pub(crate) fn prepare_wii(binary: &Path, rom: &Path, real: usize) -> Result<bool
     if crate::emulators::managed_binary_running(binary).map_err(|_| WII_ERROR)? { return Ok(false); }
     let root = binary.parent().ok_or(WII_ERROR)?;
     let config = root.join("User/Config");
-    let names: Vec<String> = crate::guide::connected_pads().into_iter().filter_map(|pad| pad.sdl_name).collect();
+    let names: Vec<String> = crate::eternal::steam_controller::pads_for_emulators().into_iter().filter_map(|pad| pad.sdl_name).collect();
     let names: Vec<String> = seen_names(&config, &names).into_iter()
         .filter(|name| !name.is_empty() && !name.contains([':', '`', '#', ';', '\r', '\n'])).collect();
     let devices = names_to_devices(names.iter().map(String::as_str));
@@ -421,6 +424,13 @@ mod tests {
         let second = wii_remote_settings("[Wiimote2]\nSource = 0\n", "Wiimote2", Some("SDL/0/Xbox One Controller")).unwrap();
         assert!(second.contains("Source = 1"));
         assert!(wii_remote_settings(&second, "Wiimote2", None).unwrap().contains("Source = 0"));
+    }
+    #[test]
+    fn core_lows_a_keyboard_port_stays_when_no_controller_is_found() {
+        let mine = "[GCPad1]\nDevice = DInput/0/Keyboard Mouse\nButtons/A = `X`\n";
+        let (updated, _) = pads(mine, &[], [true; 4]);
+        let text = updated.unwrap_or_else(|| mine.to_owned());
+        assert!(text.contains("[GCPad1]\nDevice = DInput/0/Keyboard Mouse\nButtons/A = `X`\n"), "{text}");
     }
     #[test]
     fn assigns_named_devices_in_connection_order_and_promotes_surviving_pad() {

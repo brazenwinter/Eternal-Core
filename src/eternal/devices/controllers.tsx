@@ -158,6 +158,7 @@ export function useCoreDevices(active: boolean, category: string): { context?: R
   useSteamDesktop((s) => s.status); // Core 3.1.0 (A6)
   useSteamQuiet((s) => s.status); // Core 3.2.0 (P3, P4)
   useAmdDriver((s) => s.driver);
+  useAmdDriver((s) => s.newest); useAmdDriver((s) => s.checking); // Core 3.5.0 (item 31): the newest driver row follows
   useCoreDrivers((s) => s.own); useCoreDrivers((s) => s.removing); // Core 3.3.0: Controller drivers
   useStore((s) => s.settings?.aster?.eternal);
   useXboxAgain((s) => s.busy); // Core 3.3.0: Settings › Accounts
@@ -472,6 +473,11 @@ function ControllerPage({ onClose }: { onClose: () => void }) {
   useEternal("buttonMaps"); // redraws the remap rows when a button changes
   const [unpairing, setUnpairing] = useState<ConnectedController | null>(null);
   const controller = open === "wiimote" ? null : list.find((c) => c.id === open);
+  // Core 3.4.0 (code check N0358, N1372): a controller that switched off or was unpaired closes its page properly, so
+  // Settings isn't left holding a flow with nothing on screen.
+  const listLoaded = useControllers((s) => s.list) != null;
+  const gone = listLoaded && open !== "wiimote" && !controller;
+  useEffect(() => { if (gone) onClose(); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const kind: Kind = open === "wiimote" ? "wiimote" : controller ? kindOf(controller) : "other";
   const name = controller ? nameOf(controller) : t("Wii Remote");
   const intro = controller ? [connectionLabel(controller), batteryOf(controller, batteries, list.length)].filter(Boolean).join(" · ")
@@ -492,7 +498,10 @@ function ControllerPage({ onClose }: { onClose: () => void }) {
       id: `core-remap-${button}`, label: t("{button} button", { button: padButtonLabel(family, standard as Parameters<typeof padButtonLabel>[1]) }),
       sectionTitle: index === 0 ? t("Buttons in Core") : undefined,
       choice: { value: map[button], options: REMAP_ACTIONS.map(([action, label]) => ({ id: action, label: t(label) })),
-        onSelect: (action) => void setButton(key, button, action as Parameters<typeof setButton>[2]) },
+        onSelect: (action) => void setButton(key, button, action as Parameters<typeof setButton>[2]).then((done) => {
+          // Core 3.4.0 (code check 55): a change that would leave no Select or Back button isn't made.
+          if (done === false) toast(t("Another button needs to do Select (A) and Back (B) first."), "warn");
+        }) },
     })),
     ...(changed ? [{ id: "core-remap-reset", label: t("Put every button back"), detail: t("{n} changed", { n: changed }),
       run: () => void resetButtons(key) } satisfies Row] : []),

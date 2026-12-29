@@ -3,9 +3,9 @@
 //! original COM session and restores on EOF (including parent death) or a lapsed heartbeat.
 //! Neither endpoint volume nor the user's session volume/mute is ever written.
 use std::{
-    io::{BufRead, Write},
+    io::{BufRead, BufReader, Write},
     os::windows::{io::{FromRawHandle, OwnedHandle}, process::CommandExt},
-    process::{Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     ptr::null,
     sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     thread,
@@ -202,8 +202,18 @@ impl Session {
                     let mut original = vec![0.; count as usize];
                     channels.GetAllVolumes(&mut original).ok()?;
                     if !valid_levels(&original) || original.iter().all(|&v| v == 0.) { return None; }
-                    found = Some(Self { id: instance(&control)?, control, volume, channels, target,
-                        expected: original.clone(), original, dirty: false });
+                    // Core 3.4.0: levels no louder than the held -60 dB are what an earlier launch left when its
+                    // restore failed (the device went away, the helper was ended). Windows can keep them, so they
+                    // are read as held, not as the game's own: the fade brings the game back to full instead.
+                    let loudest = original.iter().copied().fold(0f32, f32::max);
+                    let (original, expected, dirty) = if loudest <= HELD * 1.5 {
+                        crate::log::warn("[core:launch-audio] the game's sound was still held from an earlier launch; bringing it back");
+                        let held = original.clone();
+                        (held.iter().map(|&level| (level / HELD).min(1.)).collect::<Vec<f32>>(), held, true)
+                    } else {
+                        (original.clone(), original, false)
+                    };
+                    found = Some(Self { id: instance(&control)?, control, volume, channels, target, expected, original, dirty });
                 }
             }
         }
@@ -259,6 +269,93 @@ impl Session {
         }
         self.dirty = false;
         true
+    }
+}
+
+/// How long Aster waits for the helper: its first answer includes its own start.
+const ANSWER: Duration = Duration::from_millis(1500);
+
+/// The sound of a game at rest under the Control Center, held down while the game breathes for a moment.
+/// Windows keeps these levels even after a restart of the PC, so here too a helper writes them, and puts them back
+/// when Aster ends in any way. Like the finestra d'avvio's, it never writes the person's own volume or mute.
+pub(crate) struct Hush { pipe: Option<ChildStdin>, answers: Receiver<bool> }
+
+impl Hush {
+    pub(crate) fn open(pid: u32, birth: u64) -> Option<Self> {
+        if !(Target { pid, birth }).live() { return None; }
+        let mut child = Command::new(std::env::current_exe().ok()?).arg("--breath-audio").creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let (mut pipe, said) = (child.stdin.take()?, child.stdout.take()?);
+        let (tx, answers) = mpsc::channel();
+        thread::Builder::new().name("breath-audio".into()).spawn(move || {
+            for line in BufReader::new(said).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line == "down").is_err() { break; }
+            }
+            let _ = child.wait();
+        }).ok()?;
+        writeln!(pipe, "{pid} {birth}").ok()?;
+        Some(Self { pipe: Some(pipe), answers })
+    }
+
+    /// The helper ended or stopped answering: another one is needed.
+    pub(crate) fn lost(&self) -> bool { self.pipe.is_none() }
+
+    /// Down while the returned value lives. `None` for a game that is silent now, or whose sound cannot be told apart
+    /// with certainty: nothing is touched then.
+    pub(crate) fn down(&mut self) -> Option<Hushed<'_>> {
+        if self.ask("down") { Some(Hushed(self)) } else { None }
+    }
+
+    fn ask(&mut self, word: &str) -> bool {
+        let Some(pipe) = self.pipe.as_mut() else { return false };
+        if writeln!(pipe, "{word}").is_ok() {
+            if let Ok(down) = self.answers.recv_timeout(ANSWER) { return down; }
+        }
+        // Closing the pipe is what makes the helper put the levels back.
+        self.pipe = None;
+        false
+    }
+}
+
+pub(crate) struct Hushed<'a>(&'a mut Hush);
+impl Drop for Hushed<'_> {
+    fn drop(&mut self) { self.0.ask("up"); }
+}
+
+/// The helper: the sound is looked for at every breath, so a session or an output that came later counts too.
+fn breathe(devices: &IMMDeviceEnumerator, rx: Receiver<String>) {
+    let Some(target) = rx.recv_timeout(EXPIRE).ok().and_then(|line| parse(&line)) else { return };
+    let Some(_lock) = claim(target) else { return };
+    let mut held: Option<Session> = None;
+    loop {
+        // While the sound is down, silence from Aster is enough to put it back.
+        let line = if held.is_some() { rx.recv_timeout(EXPIRE).ok() } else { rx.recv().ok() };
+        let Some(line) = line else { break };
+        // Dropping a session puts its levels back.
+        drop(held.take());
+        if line == "down" {
+            held = Session::find(devices, target).and_then(|mut session| session.write(HELD).then_some(session));
+        }
+        if writeln!(std::io::stdout(), "{}", if held.is_some() { "down" } else { "up" }).is_err() { break; }
+    }
+}
+
+pub fn watch_breath_audio() {
+    if !crate::shell_ready::same_executable_parent() { return; }
+    let (tx, rx) = mpsc::sync_channel(1);
+    if thread::Builder::new().name("breath-watch".into()).spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() { break; }
+        }
+    }).is_err() { return; }
+    unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() { return; }
+        if let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+            breathe(&devices, rx);
+        }
+        CoUninitialize();
     }
 }
 

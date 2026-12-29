@@ -53,7 +53,7 @@
   overflow: hidden;
   font-size: var(--ui-text-title-3, max(18px, 1.7rem));
   font-weight: 650;
-  letter-spacing: -.02em;
+  letter-spacing: -.02em; padding-inline-end: .06em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

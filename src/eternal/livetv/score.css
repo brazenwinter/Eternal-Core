@@ -1,0 +1,33 @@
+/* Core 3.4.0 (boards M34Score, M34Wait): the score at the top, left of the music. At 1080p (1rem = 16 px): 36 px team discs with
+   their letters, the points in the clock's type at weight 700 (the side behind dimmer), the time at 24 px, no box, one steady
+   size; small dots under it when games take turns. Motion (M34Motion "Somebody scores"): new points roll in from below on the
+   spring; the next game takes its turn with a short slide. Transform and opacity only; Reduce Motion keeps the fades. */
+.core-score-chip { position: relative; flex: none; display: flex; align-items: center; height: 2.25rem; margin-right: calc(2.25rem - 1.4rem);
+  color: #f4f4f1; white-space: nowrap; pointer-events: none; animation: core-fade-in var(--core-dur-3) var(--core-ease-out) both; }
+.core-score-turn { display: inline-flex; animation: core-score-turn-in var(--core-dur-3) var(--core-ease-out) both; }
+@keyframes core-score-turn-in { from { opacity: 0; transform: translate3d(calc(.75rem * var(--core-travel)), 0, 0); } }
+.core-score-line { display: inline-flex; align-items: center; gap: .5625rem; font-size: var(--shell-clock-font-size, 1.6875rem); line-height: 1; }
+.core-score-disc { flex: none; width: 2.28rem; height: 2.28rem; border-radius: 50%; display: grid; place-items: center;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .3); }
+.core-score-disc b { font-size: .729rem; font-weight: 700; color: #fff; letter-spacing: .02em; }
+.core-score-points { font-weight: 700; color: #f4f4f1; margin-right: .5rem; display: inline-block; }
+.core-score-points.is-behind { color: rgb(244 244 241 / .72); }
+.core-score-points.is-rolling { animation: core-score-roll var(--core-dur-3) var(--core-ease-spring) both; }
+@keyframes core-score-roll { from { opacity: 0; transform: translate3d(0, calc(.6em * var(--core-travel)), 0); } }
+.core-score-at { font-size: .85em; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-score-time { font-size: 1.5rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-score-dots { position: absolute; left: 50%; bottom: -.6rem; display: flex; gap: .3rem; transform: translateX(-50%); }
+.core-score-dots i { width: .5rem; height: .25rem; border-radius: 2px; background: rgb(244 244 241 / .3); transition: background-color var(--core-dur-2) var(--core-ease-out); }
+.core-score-dots i[data-on] { background: #f4f4f1; }
+html.core-aster-mode .core-score-chip { display: none; }
+
+/* Tonight's games in Activities (ScoreGames.tsx): your games on top, A plays the best working channel. */
+.core-score-games { display: grid; gap: .5rem; margin: 0 0 .75rem; padding: 0 .25rem .75rem; border-bottom: 1px solid rgb(244 244 241 / .1); }
+.core-score-games > header { display: flex; justify-content: space-between; font-size: 1.125rem; font-weight: 700; color: rgb(244 244 241 / .72); }
+.core-score-games > header small { font-weight: 500; font-size: .9375rem; }
+.core-score-game { display: grid; gap: .3rem; padding: .7rem 1rem; border-radius: 1rem; color: #f4f4f1;
+  transition: box-shadow var(--core-dur-1) var(--core-ease-out); }
+.core-score-game.is-focused { box-shadow: 0 0 0 3px var(--accent, #E0314A); }
+.core-score-game .core-score-line { font-size: 1.5rem; }
+.core-score-game small { font-size: 1rem; color: rgb(244 244 241 / .58); }
+

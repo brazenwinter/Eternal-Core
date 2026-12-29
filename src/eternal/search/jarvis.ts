@@ -1,6 +1,7 @@
 // Jarvis's answer in Search (Core 1.4.0, T14Search): one short line from what Core already knows, in his calm,
 // slightly dry voice. Questions that need more than that wait for his full brain (a later Mark); until then he
 // says so plainly and points at what Search found.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61)
 import { locale, t } from "../../i18n";
 import { isGame, useStore } from "../../store";
 import type { Game } from "../../types";
@@ -30,7 +31,7 @@ export function jarvisAnswer(query: string, games: Game[], total: number): Jarvi
   if (text.length < 2) return null;
   const hours = lengthQuery(text);
   if (hours != null) {
-    const short = useStore.getState().games.filter((game) => isGame(game) && game.installed && !game.hidden).filter((game) => {
+    const short = useStore.getState().games.filter((game) => isGame(game) && game.installed && !game.hidden && !isAdult(game)).filter((game) => { // 3.5.0: Jarvis never suggests an adult game
       const times = hltbCached(game);
       const main = times ? times.main || times.extras || times.completionist : 0;
       return main > 0 && main < hours;
@@ -38,7 +39,7 @@ export function jarvisAnswer(query: string, games: Game[], total: number): Jarvi
     if (!short.length) return { text: t("Nothing installed under {hours} hours that I know of. HowLongToBeat hasn't timed everything yet.", { hours }) };
     return { text: t("{n} installed games run under {hours} hours: {names}.", { n: short.length, hours, names: list(short.slice(0, 3).map((game) => game.name)) }), game: short[0] };
   }
-  const game = games.find((entry) => isGame(entry) && !isTool(entry) && !!entry.lastPlayed); // 2.5.0: a tool is never "last played"
+  const game = games.find((entry) => isGame(entry) && !isTool(entry) && !!entry.lastPlayed && !isAdult(entry)); // 2.5.0: a tool is never "last played"; 3.5.0: nor an adult game
   if (game?.lastPlayed) {
     const played = game.playtimeMinutes >= 60 ? t("{n} hours", { n: Math.round(game.playtimeMinutes / 60) }) : t("{n} minutes", { n: Math.max(1, game.playtimeMinutes) });
     const achievements = game.achievements?.total ? t(", with {n} of {total} achievements", { n: game.achievements.unlocked, total: game.achievements.total }) : "";

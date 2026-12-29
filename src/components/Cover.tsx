@@ -1,4 +1,6 @@
 import { comingLabel } from "../eternal/store";
+import { coveredTitle, useCovered } from "../eternal/adult/adult"; // Core 3.5.0
+import { CoveredArt } from "../eternal/adult/Covered";
 import { useCoreFamily } from "../eternal/family";
 
 import { useRommInstall } from "../eternal/romm/rommLibrary";
@@ -6,6 +8,7 @@ import { useSourceInstall } from "../eternal/home/rail";
 import { isTool } from "../eternal/utilities"; // Core: one rule for tools
 import { CoreInstallMark } from "../eternal/game/installMark"; // Core 2.0.0: the install mark and download ring
 import { useCoreMarks } from "../eternal/shell/marks";
+import "../eternal/aster13/aster13.css"; // Core 3.5.0 (drawing 52): the update mark's landing
 import { SuspendedBadge } from "../eternal/game/suspendedBadge"; // Core 2.5.0: Suspended, not Playing, in Quick Resume
 import { coreNoteArtRatio, useCoreBoxArt } from "../eternal/game/boxArt"; // Core: box art option 2; 2.4.0 the art's own shape
 import { SteamFamily } from "./SteamFamily";
@@ -17,6 +20,8 @@ import { installBarPercent, placeholderHue } from "../util";
 import { BAG_ICON, DOWNLOAD, SourceIcon } from "./Glyph";
 import { Img } from "./Img";
 import { CoverTag } from "./CoverTag";
+import { AsterIcon } from "./AsterIcon";
+import { useGameUpdate } from "../storeUpdates";
 import { artEdge, isScalableArt, thumbSrc } from "../artLoader";
 import { gogPortraitSources, isUninstalledGog, knownGogPortrait, useGogCover } from "../gogCover";
 
@@ -151,12 +156,14 @@ export const Cover = memo(function Cover({
   /** Only global search fills the entire square and distinguishes buying from downloading. */
   searchResult?: "buy" | "download" | "ready";
 }) {
+  const coreCovered = useCovered(game); // Core 3.5.0 (drawing 61): Cover and Hide cover an adult game's picture and name
   const rommInstall = useRommInstall(game.id); // Core: a RomM download shows its bar like any install
   const sourceInstall = useSourceInstall(game.id); // Core 2.0.0: a My sources download on Home's rail (src/eternal/home/rail.ts)
   const install = useStore((s) => s.installs[game.id]) ?? rommInstall ?? sourceInstall;
   const progress = install && installBarPercent(install);
   const pcSquare = useStore((s) => !storeArtwork && isGame(game) && s.settings?.aster?.gameCoverShape === "square");
   const search = searchResult !== undefined;
+  const update = useGameUpdate(game.installed && !install ? game.id : undefined);
   const buy = searchResult === "buy";
   const square = search || (shape ? shape === "square" : alwaysSquare || pcSquare);
   const emulation = Boolean(shape || game.emulationPlatform);
@@ -196,7 +203,7 @@ export const Cover = memo(function Cover({
     <div className={`cover ${square ? "game-cover-square" : ""} ${isGame(game) ? "game-cover" : ""} ${focused ? "is-focused" : ""} ${game.installed || storeArtwork ? "" : "is-uninstalled"}${coreRunLine ? " core-is-running" : ""}${coreSuspendLine ? " core-is-suspended" : ""}${coreInstall ? " core-install" : ""} ${className}`} onClick={onClick && (() => onClick(game))} data-id={game.id}
       ref={focused ? shelfFocus : undefined}
       role={shelfFocus ? "button" : undefined} tabIndex={shelfFocus && focused ? -1 : undefined}
-      aria-label={shelfFocus ? [game.name, t(game.installed ? "Installed" : "Not installed")].join(", ") : undefined}
+      aria-label={shelfFocus ? [coreCovered ? coveredTitle() : game.name, t(game.installed ? "Installed" : "Not installed"), ...(update ? [t("Update available")] : [])].join(", ") : undefined}
       data-ui-click={onClick ? "" : undefined} data-ui-context={onOptions ? "" : undefined}
       data-core-family={useCoreFamily(game, storeArtwork, isGame(game))} /* Core: platform focus edge (src/eternal/family) */
       data-core-boxart={coreBox.mode}
@@ -208,7 +215,7 @@ export const Cover = memo(function Cover({
       })}>
       <div className="cover-frame" ref={coverFrame}>
         {/* Point 199: in search too an emulated game's box is fitted, never cut to fill the square. */}
-        {(emulation || !search) && (square || emulation || isUninstalledGog(game))
+        {coreCovered ? <CoveredArt /> : (emulation || !search) && (square || emulation || isUninstalledGog(game))
           ? <FittedCoverArt key={art.join("|")} game={game} sources={art} lazy={lazy} edge={edge}
               aspect={square ? 1 : aspect ?? 2 / 3} emulation={emulation} />
           : <Img srcs={art} className="cover-img" lazy={lazy} cacheLocalCover tilePreview storePortrait={!square && !emulation && game.source !== "custom"} edge={edge} showLoading
@@ -244,15 +251,19 @@ export const Cover = memo(function Cover({
             {(showStore || showPass) && <span className={`cover-store${showPass ? " is-pass" : ""}`}>{showPass ? <><SourceIcon source="xbox" />Game Pass</> : <SourceIcon source={game.source} />}</span>}
           </span>
         )}
+        {update && (coreMarks
+          // Core 3.5.0 (drawings 51, 52): a red arrow on the cover that lands once; it leaves when the update is in.
+          ? <span className="core-cover-update" role="img" aria-label={t("Update available")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M6 11l6-6 6 6" /></svg></span>
+          : <span className="cover-update" role="img" aria-label={t("Update available")}><AsterIcon name="libraryRefresh" /></span>)}
         {showFavorite && (
           <span className="cover-fav" aria-label={t("Favorited")}>
             <svg viewBox="0 0 24 24"><path d="M12 3.5l2.5 5.4 5.9.6-4.4 4 1.3 5.8L12 16.4l-5.3 2.9L8 13.5l-4.4-4 5.9-.6z" /></svg>
           </span>
         )}
       </div>
-      {game.userTag?.trim() && <CoverTag tag={game.userTag.trim()} focused={focused} frame={coverFrame} />}
+      {!coreCovered && game.userTag?.trim() && <CoverTag tag={game.userTag.trim()} focused={focused} frame={coverFrame} />}
       {bottomPassBadge && !install && !playing && passBadge}
-      {showName && <div className="cover-name">{game.name}</div>}
+      {showName && <div className="cover-name">{coreCovered ? coveredTitle() : game.name}</div>}
     </div>
   );
 });

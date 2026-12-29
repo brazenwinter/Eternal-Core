@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { ControllerDriverId } from "../controllerDrivers";
 import { useCoreMarks } from "../eternal/shell/marks"; // Core
 import { t } from "../i18n";
@@ -21,13 +21,14 @@ export function GamePadTypeField({ type, selected, open, onOpen, onClose, onSele
   onOpen: () => void; onClose: () => void; onSelect: () => void; onChoose: (type: XboxPadType) => void;
 }) {
   const [focus, setFocus] = useState<string>(type);
+  // With the pad the page opens it, not show(): either way it opens on the choice in use, not on the last one looked at.
+  useLayoutEffect(() => { if (open) setFocus(type); }, [open]);
   const options = [{ id: "xboxone", label: t("Xbox One") }, { id: "xbox360", label: t("Xbox 360") }];
   const choose = (id: string) => {
     onClose();
     if (id !== type) onChoose(id === "xbox360" ? "xbox360" : "xboxone");
   };
   const show = () => {
-    setFocus(type);
     onSelect();
     onOpen();
   };

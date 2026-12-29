@@ -79,8 +79,12 @@ fn migrate(app: &AppHandle) -> Option<Session> {
 }
 
 fn stored(app: &AppHandle) -> Option<Session> {
-    fs::read_to_string(root(app).join("session.dpapi")).ok().and_then(|s| secret::open_sealed(&s))
-        .and_then(|json| serde_json::from_str(&json).ok()).or_else(|| migrate(app))
+    match fs::read_to_string(root(app).join("session.dpapi")) {
+        Ok(sealed) => secret::open_sealed(&sealed).and_then(|json| serde_json::from_str(&json).ok()),
+        // Only an Aster without a session of its own takes the one of an earlier version.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => migrate(app),
+        Err(_) => None,
+    }
 }
 
 pub(crate) fn signed_in(app: &AppHandle) -> bool {
@@ -142,22 +146,50 @@ pub(crate) fn entitlement(app: &AppHandle, product_id: &str) -> Option<(String, 
 pub(crate) async fn read_collection(app: &AppHandle, interactive: bool) -> Result<Vec<Game>, String> {
     let epoch = signin::current_epoch();
     let client = http()?;
-    let s = match session(app, &client).await {
+    // Core 3.5.0 (code check N0638): only a missing or refused sign-in opens the login; an outage stays an outage.
+    let signed_out = |e: &Failure| e.is(Code::AmazonSignInRequired) || e.is(Code::AmazonSignIn);
+    let mut s = match session(app, &client).await {
         Ok(s) => s,
-        Err(_) if interactive => {
+        Err(e) if signed_out(&e) && interactive => {
             let s = signin::login(app, &client, epoch).await?;
             save_session(app, &s)?;
             s
         }
-        Err(_) => return Err(protocol::SIGN_IN.into()),
+        Err(e) if signed_out(&e) => return Err(protocol::SIGN_IN.into()),
+        Err(e) => return Err(e.into()),
     };
-    let rows = protocol::entitlements(&client, &s).await?;
+    // Core 3.5.0 (code check N0637): a token Amazon refused before its stored expiry gets one refresh, then the login.
+    let rows = match protocol::entitlements(&client, &s).await {
+        Ok(rows) => rows,
+        Err(e) if e.is(Code::AmazonSignIn) => {
+            crate::log::info("[core:amazon] the access token was refused early; refreshing it once");
+            let retried = match protocol::refresh(&client, &mut s).await {
+                Ok(()) => { save_session(app, &s)?; protocol::entitlements(&client, &s).await }
+                Err(e) => Err(e),
+            };
+            match retried {
+                Ok(rows) => rows,
+                Err(e) if signed_out(&e) && interactive => {
+                    s = signin::login(app, &client, epoch).await?;
+                    save_session(app, &s)?;
+                    protocol::entitlements(&client, &s).await?
+                }
+                Err(e) if signed_out(&e) => return Err(protocol::SIGN_IN.into()),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
     save_library(app, &rows)?;
     games(&rows)
 }
 
 pub(crate) async fn disconnect(app: &AppHandle) -> Result<(), String> {
-    if let (Ok(client), Some(s)) = (http(), stored(app)) { protocol::deregister(&client, &s).await; }
+    // Core 3.5.0 (code check N0640): a fresh token, so the device is really removed from the account.
+    if let Ok(client) = http() {
+        let fresh = match session(app, &client).await { Ok(s) => Some(s), Err(_) => stored(app) };
+        if let Some(s) = fresh { protocol::deregister(&client, &s).await; }
+    }
     for name in ["session.dpapi", "library.json"] { let _ = fs::remove_file(root(app).join(name)); }
     // Earlier versions' Nile account files; installs and their registry stay.
     if let Ok(entries) = fs::read_dir(legacy(app)) {
@@ -202,6 +234,12 @@ pub(crate) async fn install(app: &AppHandle, g: &Game, dir: &Path, cancel: &Atom
         tokio::select! {
             result = &mut job => { result?; break; }
             _ = tokio::time::sleep(Duration::from_millis(300)) => {
+                // Core 3.5.0 (code check N0639): cancel works while every worker waits on a silent connection.
+                if check().is_err() {
+                    let leftovers = dir.to_path_buf();
+                    let _ = tokio::task::spawn_blocking(move || protocol::remove_partials(&leftovers, 0)).await;
+                    return Err(Failure::canceled());
+                }
                 let (done, total) = (counters.done.load(std::sync::atomic::Ordering::Relaxed), counters.total.load(std::sync::atomic::Ordering::Relaxed));
                 report(if total == 0 { 0.0 } else { (done as f64 / total as f64 * 100.0) as f32 }, done, total);
             }

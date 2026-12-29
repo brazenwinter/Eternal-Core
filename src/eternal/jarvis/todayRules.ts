@@ -59,50 +59,63 @@ export function durationWords(minutes: number): string {
 }
 
 // ---- Close to finishing ------------------------------------------------------------------------------------------------
+// Core 3.4.0 (his 3.3.0 tour 22): "Persona 4 Golden, 4 hours left" was the story's usual length minus his play time, which
+// says nothing about where he is. Now a game is close only when its story achievements say so, or when he said so himself
+// (Options › Near the end); no hours are shown.
 
-/** A game counts as close when what's left of its main story is at most this much, or a quarter of the story. */
-const CLOSE_MINUTES = 120;
-/** Played this long past the usual time, he's probably done or stuck: it stops being offered. */
-const PAST_FRACTION = 0.25;
 /** Only games played in the last ninety days: an old one isn't "close" any more. */
 const RECENT_DAYS = 90;
 
-export type FinishPick = { game: FinishGame; mainHours: number; leftMinutes: number; progress: number; trophiesLeft: number };
+export type FinishPick = { game: FinishGame; storyLeft: number | null; saidSo: boolean; progress: number; trophiesLeft: number };
+/** An achievement as the lists keep it. */
+export type StoryAchievement = { name: string; description?: string | null; unlocked: boolean };
 
-/** Games close to their end, closest first: played recently, a HowLongToBeat main story known (`hours(game)`), not marked
- *  complete or at 100 %, and not "Not this one". `now` in seconds. */
-export function closeToFinishing(games: readonly FinishGame[], hours: (game: FinishGame) => number | null | undefined, now: number,
-  notThis: readonly string[], complete: (game: FinishGame) => boolean = () => false): FinishPick[] {
+const STORY = /\b(chapter|act|episode|part|story|ending|credits|prologue|epilogue|finale|final boss|arc)\b/i;
+const ENDING = /\b(ending|credits|epilogue|finale|final boss|(finish|finished|complete|completed|beat|clear|cleared) the (game|story|main story))\b/i;
+
+/** Pure: what a game's achievements say about its story: how many story achievements are left, or null when they don't
+ *  say (too few story achievements, an ending already unlocked, or less than 60 % of the story ones done). */
+export function storyLeft(list: readonly StoryAchievement[] | null | undefined): { left: number; done: number; total: number } | null {
+  if (!list?.length) return null;
+  const text = (item: StoryAchievement) => `${item.name} ${item.description ?? ""}`;
+  const story = list.filter((item) => STORY.test(text(item)) || ENDING.test(text(item)));
+  const endings = story.filter((item) => ENDING.test(text(item)));
+  if (story.length < 3 || !endings.length || endings.some((item) => item.unlocked)) return null;
+  const done = story.filter((item) => item.unlocked).length;
+  if (done / story.length < 0.6) return null;
+  return { left: story.length - done, done, total: story.length };
+}
+
+/** Games close to their end, closest first: played recently, not marked complete or at 100 %, not "Not this one", and
+ *  either their story achievements say so (`story(game)`) or he said so (`saidNear`, keys from finishKey). `now` in seconds. */
+export function closeToFinishing(games: readonly FinishGame[], story: (game: FinishGame) => ReturnType<typeof storyLeft>, now: number,
+  notThis: readonly string[], complete: (game: FinishGame) => boolean = () => false, saidNear: readonly string[] = []): FinishPick[] {
   const hidden = new Set(notThis);
+  const said = new Set(saidNear);
   const out: FinishPick[] = [];
   for (const game of games) {
     if (hidden.has(finishKey(game)) || complete(game)) continue;
     if (!(game.playtimeMinutes > 0) || !game.lastPlayed || now - game.lastPlayed > RECENT_DAYS * 86_400) continue;
     if ((game.achievements?.percent ?? 0) >= 100) continue;
-    const main = hours(game);
-    if (!main || !(main > 0)) continue;
-    const total = main * 60;
-    const left = total - game.playtimeMinutes;
-    if (left > Math.max(CLOSE_MINUTES, total * 0.25) || left < -total * PAST_FRACTION) continue;
-    // Not started properly yet: a two-hour game with ten minutes played is "short", not "close".
-    if (game.playtimeMinutes < total * 0.4) continue;
+    const saidSo = said.has(finishKey(game));
+    const known = story(game);
+    if (!known && !saidSo) continue;
     const trophies = game.achievements && game.achievements.total > 0 ? Math.max(0, game.achievements.total - game.achievements.unlocked) : 0;
-    out.push({ game, mainHours: main, leftMinutes: Math.round(left), progress: Math.min(1, Math.max(0, game.playtimeMinutes / total)), trophiesLeft: trophies });
+    out.push({ game, storyLeft: known?.left ?? null, saidSo, progress: known ? known.done / known.total : 0.9, trophiesLeft: trophies });
   }
-  return out.sort((a, b) => Math.max(0, a.leftMinutes) - Math.max(0, b.leftMinutes) || (b.game.lastPlayed ?? 0) - (a.game.lastPlayed ?? 0));
+  return out.sort((a, b) => (a.storyLeft ?? 99) - (b.storyLeft ?? 99) || (b.game.lastPlayed ?? 0) - (a.game.lastPlayed ?? 0));
 }
 
-/** "50 min left", "About 2 h left", or past the usual time. */
-export function leftWords(minutes: number): string {
-  if (minutes <= 5) return "Past the usual finish";
-  if (minutes < 60) return `${Math.round(minutes / 5) * 5 || 5} min left`;
-  return `About ${Math.round(minutes / 30) / 2} h left`.replace(".5 h", "½ h");
+/** "2 story achievements to go", "The last story achievement to go", or "You said you're near the end". */
+export function leftWords(pick: Pick<FinishPick, "storyLeft" | "saidSo">): string {
+  if (pick.storyLeft == null) return "You said you're near the end";
+  return pick.storyLeft <= 1 ? "The last story achievement to go" : `${pick.storyLeft} story achievements to go`;
 }
 
-/** The card's second line: time left, and trophies to go when there are any. */
-export function finishLine(pick: Pick<FinishPick, "leftMinutes" | "trophiesLeft">): string {
+/** The card's second line: where the story is, and trophies to go when there are any. */
+export function finishLine(pick: Pick<FinishPick, "storyLeft" | "saidSo" | "trophiesLeft">): string {
   const trophies = pick.trophiesLeft === 1 ? "1 trophy to go" : pick.trophiesLeft > 1 ? `${pick.trophiesLeft} trophies to go` : "";
-  return [leftWords(pick.leftMinutes), trophies].filter(Boolean).join(" · ");
+  return [leftWords(pick), trophies].filter(Boolean).join(" · ");
 }
 
 // ---- Your PC needs -----------------------------------------------------------------------------------------------------

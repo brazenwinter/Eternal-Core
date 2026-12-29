@@ -75,7 +75,7 @@
             headers: { Accept: "application/octet-stream" },
             signal: AbortSignal.timeout(7000),
         };
-        if (service === "FamilyGroups" || method === "GetOwnedGames" || method === "GetPlayerLinkDetails") options.cache = "no-store";
+        if (service === "FamilyGroups" || method === "GetOwnedGames" || method === "GetPlayerLinkDetails" || method === "ClientGetLastPlayedTimes") options.cache = "no-store";
         if (post) {
             options.method = "POST";
             options.body = packet;
@@ -89,7 +89,8 @@
             const result = Number(response.headers.get("x-eresult"));
             const type = response.headers.get("Content-Type") || "";
             if (!response.ok || result !== 1 || !type.startsWith("application/octet-stream")) {
-                return { status, result };
+                const wait = response.headers.get("Retry-After");
+                return { status, result, wait: wait === null ? 1.5 : Number(wait) };
             }
             const bytes = new Uint8Array(await response.arrayBuffer());
             if (bytes.length <= 768 * 1024) return { status, result, body: encodeBytes(bytes) };
@@ -109,8 +110,10 @@
     };
     const answers = await Promise.all(calls.map(async call => {
         const first = await request(call);
-        if (first.status !== 0 && first.status < 500) return first;
-        await new Promise(resolve => setTimeout(resolve, 350));
+        // "Too many requests" is asked again only when Steam wants a moment, not minutes.
+        const busy = first.status === 429 && first.wait <= 3;
+        if (first.status !== 0 && first.status < 500 && !busy) return first;
+        await new Promise(resolve => setTimeout(resolve, busy ? Math.max(first.wait * 1000, 350) : 350));
         if (!sameAccount()) return { status: 0 };
         return request(call);
     }));

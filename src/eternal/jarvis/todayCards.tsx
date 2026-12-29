@@ -4,6 +4,7 @@
 // open the game, or the sheet of what the PC needs, each with one press that fixes it); X on a card is its Options, with
 // "Not this one", which drops that suggestion for good. A card with nothing to say isn't there. Logged as [core:home], counts
 // and kinds only. The rules are pure in todayRules.ts.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61)
 import { useEffect, useMemo, useState } from "react";
 import { api, isTauri, type InstalledDrive } from "../../api";
 import { readCinemaAccount, readCinemaHistory, readCinemaLibrary } from "../../cinemaState";
@@ -11,9 +12,7 @@ import { t } from "../../i18n";
 import { openAsterSettings } from "../../settingsRoute";
 import { launchFromDetails, openGameDetails, useStore, isGame } from "../../store";
 import { useServiceLinks } from "../../serviceLinks";
-import type { Game } from "../../types";
 import { completedOn } from "../game/complete";
-import { hltbCached, hltbFor } from "../hltb";
 import { continueArt, continueList, knownMetas, type WatchAccount, type WatchHistory, type WatchMeta } from "../home/continueRules";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { useBackups } from "../system/backup";
@@ -22,7 +21,8 @@ import { OptionsSheet, SHEET_ICONS, type SheetRow, type SheetSection } from "../
 import { isTool } from "../utilities";
 import type { HubIcon } from "./HomeTile";
 import { addNotThis, closeToFinishing, durationWords, episodeOf, finishKey, finishLine, minutesLeft, pcCard, pcKey, pcNeeds, watchKey, watchNext,
-  type FinishGame, type PcNeed, type WatchEntry } from "./todayRules";
+  storyLeft, type FinishGame, type PcNeed, type WatchEntry } from "./todayRules";
+import { useAchievementLists } from "../achievements/data"; // 3.4.0 (tour 22): story achievements
 
 export type TodayCard = { id: string; label: string; value: string; detail: string; icon: HubIcon; run?: () => void;
   /** 3.2.0: the board's big cards: art behind (darkened to the left), a progress bar, an amber or green caption. */
@@ -69,6 +69,7 @@ let drivesKept: { at: number; drives: InstalledDrive[] } | null = null;
 function useDrives(active: boolean): InstalledDrive[] {
   const [drives, setDrives] = useState<InstalledDrive[]>(drivesKept?.drives ?? []);
   useEffect(() => {
+    if (active && drivesKept) setDrives(drivesKept.drives); // a read that finished while away, or one the sheet made
     if (!active || !isTauri || (drivesKept && Date.now() - drivesKept.at < 10 * 60_000)) return;
     let live = true;
     void api.installedDrives().then((list) => { drivesKept = { at: Date.now(), drives: list }; if (live) setDrives(list); }, () => {});
@@ -77,29 +78,13 @@ function useDrives(active: boolean): InstalledDrive[] {
   return drives;
 }
 
-/** Recently played games' times to beat, asked once each (HowLongToBeat, cached a week); a tick redraws as they arrive. */
-function useBeatTimes(active: boolean, games: Game[]): number {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const now = Date.now() / 1000;
-    const recent = games.filter((game) => game.playtimeMinutes > 0 && game.lastPlayed && now - game.lastPlayed < 90 * 86_400 && hltbCached(game) === undefined)
-      .sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)).slice(0, 12);
-    let live = true;
-    for (const game of recent) void hltbFor(game).then(() => { if (live) setTick((n) => n + 1); });
-    return () => { live = false; };
-  }, [active, games]);
-  return tick;
-}
-
-// ---- The cards ---------------------------------------------------------------------------------------------------------
-
 export function useNewTodayCards(active: boolean, openPc: () => void): { cards: TodayCard[]; lines: BriefLine[]; needs: PcNeed[] } {
   const hidden = useEternal("jarvisNotThis");
   const games = useStore((state) => state.games);
   const { list: watching, known } = useWatchList(active);
-  const playable = useMemo(() => games.filter((game) => !game.hidden && isGame(game) && !isTool(game)), [games]);
-  const tick = useBeatTimes(active, playable);
+  const playable = useMemo(() => games.filter((game) => !game.hidden && isGame(game) && !isTool(game) && !isAdult(game)), [games]); // 3.5.0: never an adult game (Watch next, Close to finishing)
+  const tick = useAchievementLists((state) => state.lists); // 3.4.0 (tour 22): story achievements, not times to beat
+  const saidNear = useEternal("jarvisNearEnd");
   const rows = useHealth((state) => state.rows);
   const checked = useHealth((state) => state.checkedAt);
   const drives = useDrives(active);
@@ -126,10 +111,10 @@ export function useNewTodayCards(active: boolean, openPc: () => void): { cards: 
     }
     // Close to finishing
     const byId = new Map(playable.map((game) => [game.id, game]));
-    const picks = closeToFinishing(playable as FinishGame[], (game) => {
-      const times = hltbCached(byId.get(game.id)!);
-      return times && !times.multiplayerOnly ? times.main || null : null;
-    }, Date.now() / 1000, hidden, (game) => !!completedOn(game.id));
+    // 3.4.0 (tour 22): close only from story achievements or his own answer, never from the story's usual length.
+    const kept = useAchievementLists.getState().lists;
+    const picks = closeToFinishing(playable as FinishGame[], (game) => storyLeft(kept[game.id]?.list), Date.now() / 1000, hidden,
+      (game) => !!completedOn(game.id), saidNear ?? []);
     const near = picks[0];
     if (near) {
       const game = byId.get(near.game.id)!;
@@ -139,11 +124,11 @@ export function useNewTodayCards(active: boolean, openPc: () => void): { cards: 
         run: () => openGameDetails(game),
         sheet: { title: game.name, context: t("Close to finishing"), rows: [
           { id: "play", label: t("Play"), sub: t("Carry on where you left it"), icon: SHEET_ICONS.play, run: () => { openGameDetails(game); void launchFromDetails(game); } },
-          { id: "left", label: t("What's left"), sub: near.trophiesLeft ? t("{n} trophies, and {time}", { n: near.trophiesLeft, time: t(line.split(" · ")[0]).toLowerCase() })
-            : t(line), icon: SHEET_ICONS.star, chevron: true, run: () => openGameDetails(game) },
+          { id: "left", label: t("What's left"), sub: t(line), icon: SHEET_ICONS.star, chevron: true, run: () => openGameDetails(game) },
           notThisRow(finishKey(game), "close to finishing"),
         ] } });
-      lines.push({ icon: "trophy", text: t("{name}: {left}.", { name: game.name, left: t(line.split(" · ")[0]).toLowerCase() }) });
+      lines.push({ icon: "trophy", text: near.storyLeft == null ? t("{name}: you said you're near the end.", { name: game.name })
+        : t("{name}: {left}.", { name: game.name, left: t(line.split(" · ")[0]).toLowerCase() }) });
     }
     // Your PC needs
     const healthRows = rows.map((row) => ({ id: row.id, title: row.title, detail: row.detail, state: row.state, fixLabel: row.fix?.label ?? null }));
@@ -163,7 +148,7 @@ export function useNewTodayCards(active: boolean, openPc: () => void): { cards: 
         : t("{what}, and {n} more things for the PC.", { what: needs[0].title, n: needs.length - 1 }) });
     }
     return { cards, lines, needs };
-  }, [watching, known, hidden, playable, tick, rows, checked, drives]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [watching, known, hidden, playable, tick, saidNear, rows, checked, drives]); // eslint-disable-line react-hooks/exhaustive-deps
   // One line per showing of Today, counts and kinds only.
   const signature = `${result.cards.map((card) => card.id).join(",")}:${result.needs.length}`;
   useEffect(() => { if (active) log(`${result.cards.length ? result.cards.map((card) => card.id).join(", ") : "no new cards"} (${result.needs.length} PC needs)`); },

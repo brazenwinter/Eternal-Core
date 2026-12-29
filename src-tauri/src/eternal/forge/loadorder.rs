@@ -16,9 +16,19 @@ fn is_plugin(name: &str) -> bool {
 /// Plugins the enabled mods put in Data (top level only), with the staged file each comes from.
 fn enabled_plugins(game: &GameRec) -> Vec<(String, PathBuf)> {
     let enabled = game.enabled();
+    plugins_of(game, |id| enabled.iter().any(|on| on == id))
+}
+
+/// Core 3.4.0 (code check notes N0093, N1288): the plugins of every installed mod, on or off.
+fn installed_plugins(game: &GameRec) -> Vec<(String, PathBuf)> { plugins_of(game, |_| true) }
+
+/// The names of the plugins the enabled mods bring (what Plugins.txt and the page list).
+pub fn enabled_names(game: &GameRec) -> HashSet<String> { enabled_plugins(game).into_iter().map(|(name, _)| name.to_lowercase()).collect() }
+
+fn plugins_of(game: &GameRec, wanted: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
     let staging = game.staging();
     let mut out: Vec<(String, PathBuf)> = Vec::new();
-    for entry in game.mods.iter().filter(|entry| enabled.contains(&entry.id)) {
+    for entry in game.mods.iter().filter(|entry| wanted(&entry.id)) {
         for file in &entry.files {
             let parts: Vec<&str> = file.rel.split('/').collect();
             if parts.len() == 2 && parts[0].eq_ignore_ascii_case("data") && is_plugin(parts[1]) && !out.iter().any(|(name, _)| name.eq_ignore_ascii_case(parts[1])) {
@@ -29,10 +39,13 @@ fn enabled_plugins(game: &GameRec) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Keeps `game.plugins` in step with the enabled mods: new plugins on, at the end; gone ones dropped.
+/// Keeps `game.plugins` in step with the mods: new plugins of enabled mods on, at the end; a plugin goes only with its
+/// mod. Core 3.4.0 (notes N0093, N1288): a mod switched off (or another profile) keeps its plugins' place and on/off
+/// state, so its plugins come back where they were; Plugins.txt lists only the enabled ones.
 pub fn sync(game: &mut GameRec) {
+    let installed = installed_plugins(game);
+    game.plugins.retain(|plugin| installed.iter().any(|(name, _)| name.eq_ignore_ascii_case(&plugin.name)));
     let present = enabled_plugins(game);
-    game.plugins.retain(|plugin| present.iter().any(|(name, _)| name.eq_ignore_ascii_case(&plugin.name)));
     for (name, _) in present {
         if !game.plugins.iter().any(|plugin| plugin.name.eq_ignore_ascii_case(&name)) { game.plugins.push(Plugin { name, on: true }); }
     }
@@ -56,8 +69,17 @@ pub fn write(game: &mut GameRec) -> Result<(), String> {
     let Some(path) = plugins_txt(folder) else { return Ok(()) };
     let ours: HashSet<String> = game.mods.iter().flat_map(|entry| entry.files.iter())
         .filter_map(|file| file.rel.split('/').nth(1).filter(|name| is_plugin(name) && file.rel.split('/').count() == 2).map(str::to_lowercase)).collect();
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    if game.plugins.is_empty() && !existing.lines().any(|line| ours.contains(&line.trim().trim_start_matches('*').to_lowercase())) { return Ok(()); }
+    // Core 3.4.0 (code check note N0094): only "not there" counts as empty; a file that can't be read now (held by the
+    // game or a launcher) is left alone, and lines in another code page are kept byte for byte.
+    let raw = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("Plugins.txt couldn't be read, so it wasn't changed: {error}")),
+    };
+    let existing_lines: Vec<Vec<u8>> = raw.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line).to_vec()).filter(|line| !line.is_empty()).collect();
+    let text_of = |line: &[u8]| String::from_utf8_lossy(line).trim().trim_start_matches('*').to_lowercase();
+    let enabled = enabled_names(game);
+    if game.plugins.is_empty() && !existing_lines.iter().any(|line| ours.contains(&text_of(line))) { return Ok(()); }
     // A copy of the player's Plugins.txt from before Forge first wrote to it.
     let backup = places::originals(&game.staging()).join("Plugins.txt.before-forge");
     if !backup.exists() && path.is_file() {
@@ -65,19 +87,16 @@ pub fn write(game: &mut GameRec) -> Result<(), String> {
         let _ = std::fs::copy(&path, &backup);
     }
     let base: HashSet<String> = curated.base_plugins.iter().map(|name| name.to_lowercase()).collect();
-    let mut lines: Vec<String> = existing.lines()
-        .filter(|line| !ours.contains(&line.trim().trim_start_matches('*').to_lowercase()))
-        .map(str::to_owned).collect();
+    let mut lines: Vec<Vec<u8>> = existing_lines.into_iter().filter(|line| !ours.contains(&text_of(line))).collect();
     let star = starred(game.appid);
     for plugin in &game.plugins {
-        if base.contains(&plugin.name.to_lowercase()) { continue; }
-        if star { lines.push(format!("{}{}", if plugin.on { "*" } else { "" }, plugin.name)); }
-        else if plugin.on { lines.push(plugin.name.clone()); }
+        if base.contains(&plugin.name.to_lowercase()) || !enabled.contains(&plugin.name.to_lowercase()) { continue; }
+        if star { lines.push(format!("{}{}", if plugin.on { "*" } else { "" }, plugin.name).into_bytes()); }
+        else if plugin.on { lines.push(plugin.name.clone().into_bytes()); }
     }
-    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
-    let temporary = path.with_extension("txt.core-tmp");
-    std::fs::write(&temporary, lines.join("\r\n") + "\r\n").map_err(|error| error.to_string())?;
-    std::fs::rename(&temporary, &path).map_err(|error| format!("Plugins.txt: {error}"))
+    let mut out: Vec<u8> = Vec::new();
+    for line in lines { out.extend_from_slice(&line); out.extend_from_slice(b"\r\n"); }
+    crate::eternal::safe_files::write_replace(&path, &out).map_err(|error| format!("Plugins.txt: {error}"))
 }
 
 /// A plugin's header: (is a master, its masters), from the TES4 record at the top of the file.

@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { ease } from "../motion";
 import { useHints, type Hint } from "./Hints";
+import { artEdge } from "../artLoader";
 import { Img } from "./Img";
 import "./artwork-preview.css";
 
@@ -79,7 +80,7 @@ export function ArtworkPreview({ image, onClose, onApply, actions = [] }: {
       </header>
       <div className="artwork-preview-body">
         <div className="artwork-preview-media">
-          <Img srcs={image.sources} className="artwork-preview-image" hero={image.hero || undefined}
+          <Img srcs={image.sources} className="artwork-preview-image" preview={artEdge.large()} hero={image.hero || undefined}
             onLoad={(_src, loaded) => { if (image.hero || !image.dimensions) setSize(loaded); }}
             fallback={<p role="status">{t("Image unavailable")}</p>} />
         </div>

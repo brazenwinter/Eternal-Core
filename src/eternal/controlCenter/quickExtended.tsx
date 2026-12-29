@@ -93,7 +93,8 @@ function QuickExtended({ back, device, priority }: { back: () => void; device: Q
     const current = pins.slice(0, MAX_PINS);
     if (current.includes(id)) {
       if (current.length < 2) return;
-      void patchAster({ quickPins: pins.filter((pin) => pin !== id), coreQuickPins23: true }).catch((error) => notify(errorText(error), "warn"));
+      // 3.4.0 (N0343): only the card's six are kept, so a hidden seventh pin never slides onto the card in its place.
+      void patchAster({ quickPins: current.filter((pin) => pin !== id), coreQuickPins23: true }).catch((error) => notify(errorText(error), "warn"));
       notify(t("Off the card"), "info");
       return;
     }

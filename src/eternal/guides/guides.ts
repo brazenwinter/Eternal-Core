@@ -14,8 +14,34 @@ export type GuideText = { title: string; sections: GuideSection[] };
 const DAY = 24 * 3600 * 1000;
 const memory = new Map<string, Promise<unknown>>();
 
+const PREFIX = "core.guides.v1:";
+
+/** Core 3.4.0 (code check N0409): guides older than a day are deleted, not only skipped, so read guides never fill
+ *  the storage that walkthrough progress and other choices are kept in. Once a session, and again when a write fails. */
+export function pruneExpiredGuides(now = Date.now()): number {
+  let removed = 0;
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const name = localStorage.key(index);
+      if (!name?.startsWith(PREFIX)) continue;
+      let at = 0;
+      try { at = (JSON.parse(localStorage.getItem(name) ?? "null") as { at?: number } | null)?.at ?? 0; } catch { /* broken: removed */ }
+      if (!(now - at < DAY)) { localStorage.removeItem(name); removed++; }
+    }
+  } catch { /* storage unavailable */ }
+  return removed;
+}
+let pruned = false;
+/** Writes, and when the storage is full, clears old guides and tries once more. */
+function store(name: string, value: string) {
+  if (!pruned) { pruned = true; pruneExpiredGuides(); }
+  try { localStorage.setItem(name, value); return; } catch { /* full */ }
+  pruneExpiredGuides();
+  try { localStorage.setItem(name, value); } catch { /* still full */ }
+}
+
 function remembered<T>(key: string, ask: () => Promise<T>): Promise<T> {
-  const storageKey = "core.guides.v1:" + key;
+  const storageKey = PREFIX + key;
   try {
     const entry = JSON.parse(localStorage.getItem(storageKey) ?? "null") as { at: number; value: T } | null;
     if (entry && Date.now() - entry.at < DAY) return Promise.resolve(entry.value);
@@ -23,7 +49,7 @@ function remembered<T>(key: string, ask: () => Promise<T>): Promise<T> {
   const running = memory.get(key) as Promise<T> | undefined;
   if (running) return running;
   const request = ask().then((value) => {
-    try { localStorage.setItem(storageKey, JSON.stringify({ at: Date.now(), value })); } catch { /* full */ }
+    try { store(storageKey, JSON.stringify({ at: Date.now(), value })); } catch { /* unserialisable */ }
     return value;
   }).finally(() => memory.delete(key));
   memory.set(key, request);
@@ -43,7 +69,7 @@ export function guideProgress(game: Game): Progress {
   try { return JSON.parse(localStorage.getItem(progressKey(game)) ?? "{}") as Progress; } catch { return {}; }
 }
 export function saveGuideProgress(game: Game, progress: Progress) {
-  try { localStorage.setItem(progressKey(game), JSON.stringify({ ...guideProgress(game), ...progress, at: Date.now() })); } catch { /* full */ }
+  store(progressKey(game), JSON.stringify({ ...guideProgress(game), ...progress, at: Date.now() }));
 }
 
 const words = (text: string) => new Set(text.toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").split(/\s+/).filter((word) => word.length > 2));

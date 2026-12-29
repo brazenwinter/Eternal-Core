@@ -201,6 +201,19 @@ const entries = [
   ["The trailer of the title in focus plays behind it", "Il trailer del titolo selezionato parte alle sue spalle", "La bande-annonce du titre sélectionné se lance derrière lui", "Der Trailer des gewählten Titels läuft dahinter", "El tráiler del título seleccionado se reproduce detrás", "Трейлер выбранного названия идёт позади него"],
   ["Trailer sound in the Home", "Audio dei trailer nella Home", "Son des bandes-annonces dans l’accueil", "Trailer-Ton in der Startansicht", "Sonido de los tráileres en Inicio", "Звук трейлеров на главной"],
   ["While you listen to music, trailers stay silent", "Se ascolti musica, i trailer restano muti", "Si tu écoutes de la musique, les bandes-annonces restent muettes", "Wenn du Musik hörst, bleiben Trailer stumm", "Si escuchas música, los tráileres se quedan en silencio", "Пока играет музыка, трейлеры остаются без звука"],
+  // Core 3.4.0 (Stremio slice: drawings 25, 27, 38 and the second screen)
+  ["Carrying on from {time}, {quality}, on the next link", "Si riprende da {time}, {quality}, con il link successivo", "On reprend à {time}, {quality}, sur le lien suivant", "Weiter ab {time}, {quality}, über den nächsten Link", "Seguimos desde {time}, {quality}, con el siguiente enlace", "Продолжаем с {time}, {quality}, по следующей ссылке"],
+  ["Did you mean {title}?", "Forse cercavi {title}?", "Vouliez-vous dire {title} ?", "Meintest du {title}?", "¿Quisiste decir {title}?", "Вы имели в виду {title}?"],
+  ["Films and shows", "Film e serie", "Films et séries", "Filme und Serien", "Películas y series", "Фильмы и сериалы"],
+  ["No other link works right now. You're at {time}. Your place is kept.", "Nessun altro link funziona ora. Sei a {time}. Il punto in cui eri resta salvato.", "Aucun autre lien ne marche pour l’instant. Tu es à {time}. Ta position est gardée.", "Gerade funktioniert kein anderer Link. Du bist bei {time}. Deine Stelle bleibt gespeichert.", "Ahora no funciona ningún otro enlace. Vas por {time}. Tu punto queda guardado.", "Сейчас другие ссылки не работают. Вы на {time}. Место сохранено."],
+  ["None of these would start by itself. Pick one here.", "Nessuno di questi è partito da solo. Scegline uno qui.", "Aucun ne s’est lancé tout seul. Choisis-en un ici.", "Keiner davon startete von selbst. Wähle hier einen aus.", "Ninguno arrancó solo. Elige uno aquí.", "Ни один не запустился сам. Выберите здесь."],
+  ["Nothing called “{query}”", "Niente di nome “{query}”", "Rien qui s’appelle « {query} »", "Nichts namens „{query}“", "Nada llamado «{query}»", "Ничего под названием «{query}»"],
+  ["Search films and shows", "Cerca film e serie", "Rechercher des films et séries", "Filme und Serien suchen", "Buscar películas y series", "Поиск фильмов и сериалов"],
+  ["Search films and shows, or browse below", "Cerca film e serie, o sfoglia qui sotto", "Recherche des films et séries, ou parcours ci-dessous", "Suche Filme und Serien oder stöbere unten", "Busca películas y series, o explora abajo", "Ищите фильмы и сериалы или смотрите ниже"],
+  ["Search for that", "Cerca questo", "Rechercher ceci", "Danach suchen", "Buscar eso", "Искать это"],
+  ["That link stopped. Opening the next one at {time}", "Quel link si è fermato. Apro il successivo a {time}", "Ce lien s’est arrêté. J’ouvre le suivant à {time}", "Dieser Link ist abgebrochen. Ich öffne den nächsten bei {time}", "Ese enlace se detuvo. Abro el siguiente en {time}", "Эта ссылка оборвалась. Открываю следующую с {time}"],
+  ["Top 10 films today", "I 10 film più visti oggi", "Top 10 des films aujourd’hui", "Top 10 Filme heute", "Top 10 películas de hoy", "Топ-10 фильмов сегодня"],
+  ["Top 10 series today", "Le 10 serie più viste oggi", "Top 10 des séries aujourd’hui", "Top 10 Serien heute", "Top 10 series de hoy", "Топ-10 сериалов сегодня"],
 ] as const;
 
 const rows = new Map<string, readonly string[]>(entries.map((entry) => [entry[0], entry]));

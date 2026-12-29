@@ -32,7 +32,7 @@ import { keepOnFocusLine, useRowFocus } from "./focus/useRowFocus";
 import { FullPlayer } from "./FullPlayer";
 import { MusicHome, playFromPhone } from "./Home";
 import type { MusicItem } from "./item";
-import { MusicLibrary, type LibraryFilter } from "./LibraryScreen";
+import { MusicLibrary, resetLibraryOrder, type LibraryFilter } from "./LibraryScreen";
 import { prefetch, refreshLibrary } from "./library";
 import { musicBack, openMusicPlayer, useMusicNav } from "./nav";
 import { CollectionPage } from "./Pages";
@@ -40,7 +40,7 @@ import { usePlayer } from "./player";
 import { PlayerBar } from "./PlayerBar";
 import { episodeMarkOf, episodeSheetRows, MusicPodcasts, toggleEpisodePlayed } from "./Podcasts";
 import { screenSheetRows } from "./screenOptions";
-import { MusicSearch } from "./Search";
+import { MusicSearch, resetSearchScreen } from "./Search";
 import { useCoreMusic } from "./source";
 import type { MusicRef, PodcastShow } from "./state";
 import { FocusContext, ScrollRootContext } from "./ui";
@@ -111,7 +111,10 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
     const left = focused;
     if (left && !left.startsWith(BAR)) remembered.current[shown.current] = left;
     shown.current = screen;
-    const back = remembered.current[screen];
+    // Core 3.4.0 (code check N1213): the full player opens with its Up next panel closed, so a remembered Up next row
+    // (hidden and inert then) isn't taken back; it starts on Play as it places itself.
+    const kept = remembered.current[screen];
+    const back = screen === "player" && kept?.startsWith("fp:q:") ? undefined : kept;
     setFocused((prev) => back ?? (prev !== left ? prev : ""));
     if (!back) viewport.current?.scrollTo({ top: 0, behavior: "instant" });
   }, [screen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -152,6 +155,7 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
   }, [focused, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function go(next: Tab) {
+    if (next !== tab) { resetSearchScreen(); resetLibraryOrder(); }
     useMusicNav.setState({ stack: [] });
     setOpenShow(null);
     if (next !== tab) setTab(next);
@@ -165,6 +169,14 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
   };
 
   const ready = active && !account;
+  /** Down past a screen's end: focus goes to the player bar (false when there is none). */
+  function toBar() {
+    const bar = barNodes();
+    if (!bar.length) return false;
+    remembered.current[screen] = focused;
+    setFocused((bar.find((node) => node.dataset.cm === "bar:play") ?? bar[0]).dataset.cm ?? "");
+    return true;
+  }
   useInput((action, repeat) => {
     if (action === "b") return back();
     if (action === "a") {
@@ -185,19 +197,15 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
       return;
     }
     const moved = rows.move(screen, action);
-    if (moved === "edge" && action === "down" && screen !== "player") {
-      const bar = barNodes();
-      if (!bar.length) return "edge";
-      remembered.current[screen] = focused;
-      setFocused((bar.find((node) => node.dataset.cm === "bar:play") ?? bar[0]).dataset.cm ?? "");
-      return;
-    }
+    if (moved === "edge" && action === "down" && screen !== "player") return toBar() ? undefined : "edge";
     return moved;
   }, Layer.view + 1, ready);
 
   // The control map: L1/R1 tabs, L2/R2 the screen's ends, X Options, Y Search, Start the full player (or the Music menu),
   // the right stick scrolls. Search's own Y (the keyboard), the Library's list and the full player bind over these.
   const [sheet, setSheet] = useState<"item" | "musicMenu" | SongSheetNext | null>(null);
+  // Core 3.4.0 (code check N1220): an Options sheet closes when Music leaves the front, so it can't hold the controller.
+  useEffect(() => { if (!active) setSheet(null); }, [active]);
   const stick = useStickScrollHandler(viewport);
   useMeanings("screen", {
     tabs: (side) => go(ORDER[(Math.max(0, ORDER.indexOf(tab)) + (side < 0 ? ORDER.length - 1 : 1)) % ORDER.length]),
@@ -324,7 +332,7 @@ export function CoreMusic({ active, setHomeWaiting, selectedFolderId }: {
           {top?.kind === "player" && <FullPlayer active={ready && !sheet} openSheet={() => setSheet("item")} back={() => { musicBack(); }} />}
           {top?.kind === "collection" && <CollectionPage key={top.item.key} item={top.item} active={ready && !sheet} />}
           {!top && tab === "home" && <MusicHome active={active} linked={linked} signIn={() => setAccount(true)} />}
-          {!top && tab === "library" && <MusicLibrary filter={filter} setFilter={setFilter} linked={linked} active={ready && !sheet}
+          {!top && tab === "library" && <MusicLibrary filter={filter} setFilter={setFilter} linked={linked} active={ready && !sheet} toBar={toBar}
             openShow={(show) => { setOpenShow(show); setTab("podcasts"); }} />}
           {!top && tab === "podcasts" && <MusicPodcasts active={active} openShow={openShow} setOpenShow={(show) => setOpenShow(show)} />}
           {!top && tab === "search" && <MusicSearch active={ready && !sheet} exit={() => go("home")} podcasts={() => go("podcasts")}

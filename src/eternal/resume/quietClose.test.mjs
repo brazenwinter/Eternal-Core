@@ -23,14 +23,15 @@ test("the log line says what was freed, in whole megabytes", () => {
   assert.equal(freedMegabytes(Number.NaN), 0);
 });
 
-test("Warp skips it, the close says it once under the clock with the cover, and both views draw the card leaving", () => {
+test("Warp skips it, the close goes to the log, and both views draw the card leaving", () => {
   const warp = read("../motion/warp.tsx");
   assert.match(warp, /isRealGame\(gameById\(id\)\) \|\| noWarpFor\(id\)\) return;[^\n]*\n\s+setClosing/);
   assert.match(warp, /export function beginWarpClose[\s\S]{0,400}if \(noWarpFor\(id\)\)/);
   const api = read("./api.ts");
   assert.match(api, /if \(isSuspended\(id\)\) \{\n\s+await closeSuspended\(id\);/);
-  assert.ok(api.includes('t("{game} closed · {size} freed", { game: name, size: size(bytes) })'));
-  assert.match(api, /notify\([\s\S]{0,200}"good", "system", false, \{ gameId: id \}\)/);
+  // 3.5.0 (tour item 4): no "closed" notice any more, only the log line; "suspended" still speaks.
+  assert.ok(!api.includes('t("{game} closed · {size} freed"'));
+  assert.match(api, /Suspended \{game\}\. Quick Resume has it/);
   assert.ok(api.includes("api.log(\"info\", closedLogLine(name, bytes))"));
   assert.ok(read("./QuickResumePage.tsx").includes('core-is-leaving'));
   assert.ok(read("../controlCenter/slot.tsx").includes('core-is-leaving'));

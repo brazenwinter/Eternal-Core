@@ -111,6 +111,9 @@ pub mod ha_control; // Core 2.0.0: turn the player's own Home Assistant entities
 pub mod capture;
 pub mod captures;
 pub mod pip;
+pub mod pip_youtube; // Core 3.4.0 (tour 6): a podcast's video in Core's signed-in YouTube page, inside the small window
+pub mod duck_pending; // Core 3.4.0 (code check 54): a level lowered for an app that closed comes back when it does
+pub mod web_cookies; // Core 3.4.0 (tour 5): cookie reads that never hold the main thread
 pub mod voice;
 // Core 2.0.0 (Mark II): Forge, the mod manager on every game's page (eternal/forge).
 pub mod forge;
@@ -190,6 +193,7 @@ pub mod emu_save_folders; // Core 3.3.0: where an emulator's own settings say it
 pub mod xemu_files; // Core 3.3.0: the files xemu can't start without: readiness, and the move from EmuDeck
 pub mod emu_move; // Core 3.2.0 (tour E3/E5, board Tour31Cores): Core sets up every emulator itself, EmuDeck's saves copied first
 pub mod xbox_friends; // Core 3.3.0: the Xbox page of Friends (read only) and its Game Bar row
+pub mod xbox_messages; // Core 3.5.0 (tour 14, T34Xbox): Xbox messages behind a switch that starts off, sent only on his press
 pub mod main_watch; // Core 3.3.0 (tour N1): where the main thread is stuck, a heartbeat, and holds over 1.5 s
 pub mod home_guard; // Core 3.3.0 (tour N3): a Steam Controller trackpad never walks the Home + stick dial; Home held keeps touch and gyro from the game
 pub mod two_screens; // Core 3.3.0 (S1-S3, R3): the second screen: which one is the TV, the lower screen, the watch
@@ -197,7 +201,27 @@ pub mod screen_controls; // Core 3.3.0 (R3, Tour32Screens): the TV and the monit
 pub mod two_screen_saves; // Core 3.3.0 (S1): a DS game's save across to melonDS and back
 pub mod two_screen_games; // Core 3.3.0 (S1): DS, 3DS and Wii U on the TV and the monitor
 pub mod dock; // Core 3.3.0 (S3, Tour32Dock): the dock on the monitor, and its frame-cost gate
+pub mod dock_pad; // Core 3.4.0 (tour 12, M34Dock): a controller on the monitor drives the dock
+pub mod parsec; // Core 3.4.0 (tour 37): Play together through Parsec
+pub mod dated_log; // Core 3.4.0 (build notes): Core's dated log, on this PC only
 pub mod second_open; // Core 3.3.0 (S2, Tour32Second): a game or a film opened on the monitor, Core on the TV
+pub mod safe_files; // Core 3.4.0 (code check 1, 5, 60): files written through a temporary file and a rename, never in place
+pub mod console_folder; // Core 3.4.0: a game folder made and linked for every console set up
+pub mod emu_updates; // Core 3.4.0: the emulators Core manages never ask to update themselves
+pub mod best_settings; // Core 3.4.0: the best emulator settings for each game, learnt on this PC and picked before Warp
+pub mod scores; // Core 3.4.0 (M34Score, M34Wait): his teams' scores from BALLDONTLIE and Highlightly, each with his own key
+pub mod simkl; // Core 3.4.0: Simkl, the bridge to Nuvio on the handhelds (connect by code, scrobble, saved places)
+pub mod skip_preview; // Core 3.4.0 (drawing 24): preview pictures while skipping in a Stremio film
+pub mod new_games; // Core 3.4.0 (drawings 1 to 9): Coming up, preloads, series, Workshop items, the Steam Frame, PC ports
+pub mod game_keyboard; // Core 3.4.0 (M34Keys): Core's keyboard over a game, hold Home + Y (never with anti-cheat)
+pub mod four_k; // Core 3.4.0 (M34FourK, M34FourKGames): 4K 120, the game's own settings file for the most played games
+pub mod anticheat; // Core 3.5.0: the shared anti-cheat check (clear / no / unsure, with the reason) every feature asks
+pub mod recycled; // Core 3.5.0 (drawing 51): what Core put in the Recycle Bin, named when emptying it
+pub mod shop_window; // Core 3.4.0 (M34Browser): shops and key sites inside Core
+pub mod sharper; // Core 3.4.0 (M34Sharper): Anime4K for Stremio, the YouTube HDR and Sharper trial
+pub mod launcher_tv; // Core 3.4.0 (tour 10): a launcher that opens on the monitor goes to the TV, under the launch screen
+pub mod disc_ids; // Core 3.5.0 (tour 29): GameCube and Wii disc IDs from .ciso and .gcz files
+pub mod adult; // Core 3.5.0 (tour 2, drawing 61): adult games found, kept from friends (Steam, Discord, Xbox)
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -244,6 +268,18 @@ async fn xbox_friends_read(app: AppHandle) -> xbox_friends::XboxFriends { xbox_f
 /// Core 3.3.0: Game Bar over what's in front, the way Win + G does. Only from his press on the Xbox page's last row.
 #[tauri::command]
 async fn xbox_game_bar_open() -> Result<(), String> { xbox_friends::open_game_bar().await }
+
+/// Core 3.5.0 (tour 14): who wrote lately (friends only). The page asks only while "Xbox messages in Core" is on.
+#[tauri::command]
+async fn xbox_messages_inbox(app: AppHandle) -> xbox_messages::Inbox { xbox_messages::inbox(&app).await }
+
+/// Core 3.5.0 (tour 14): one friend's conversation, by the page key.
+#[tauri::command]
+async fn xbox_messages_thread(app: AppHandle, key: String) -> xbox_messages::Thread { xbox_messages::thread(&app, &key).await }
+
+/// Core 3.5.0 (tour 14): one message, only ever from his press; Sent only once it shows on Xbox.
+#[tauri::command]
+async fn xbox_messages_send(app: AppHandle, key: String, text: String) -> xbox_messages::Sent { xbox_messages::send(&app, &key, &text).await }
 
 /// The player's Steam wishlist as store entries, in their order.
 #[tauri::command]
@@ -309,10 +345,11 @@ async fn store_owned_now(app: AppHandle, apps: Vec<u32>, packages: Option<Vec<u3
 }
 
 /// Core 2.5.0: closes Core's Steam store window (the purchase shows as owned).
+/// Core 3.4.0 (tour 3): async, the window closed off the main thread.
 #[tauri::command]
-fn store_window_close(app: AppHandle, why: Option<String>) {
+async fn store_window_close(app: AppHandle, why: Option<String>) {
     let why: String = why.unwrap_or_default().chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == ' ').take(40).collect();
-    store_window::close(&app, if why.is_empty() { "asked" } else { &why });
+    let _ = tauri::async_runtime::spawn_blocking(move || store_window::close(&app, if why.is_empty() { "asked" } else { &why })).await;
 }
 
 /// Core 2.5.0: one list of the one Store's Epic, GOG or Game Pass pages (store_lists.rs).
@@ -324,9 +361,9 @@ async fn store_rotation_list(store: String, list: String, country: Option<String
 /// Buy › the cheapest store ("store") or the key site ("keys"), in an Edge app window; `name` is the shop Buy showed,
 /// `title` the game's name (for the shop's search page when Core has no direct link; Core 2.0.0).
 #[tauri::command]
-async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>, title: Option<String>) -> Result<(), String> {
+async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>, title: Option<String>, price: Option<String>) -> Result<(), String> {
     let shop = buy::Shop::parse(&shop).ok_or("Unknown shop")?;
-    buy::open_shop(app, appid, shop, name, title).await
+    buy::open_shop(app, appid, shop, name, title, price).await // Core 3.4.0: the price for Core's top line
 }
 
 /// Steam's "Activate a product" in Core's own store window, with the key filled in when there is one. The key is
@@ -384,6 +421,7 @@ async fn secret_set(name: String, value: String) -> Result<(), String> {
     if !vault::valid(value) { return Err("That doesn't look right".into()); }
     vault::set(&name, value)?;
     if name.starts_with("livetv-") { livetv::forget(); } // Core 1.2.0: a new channel list or guide is read afresh
+    if name == scores::NBA_KEY || name == scores::NFL_KEY { scores::forget(&name); } // Core 3.4.0: a new key asks at once
     Ok(())
 }
 
@@ -478,7 +516,7 @@ fn romm_installs() -> Vec<romm::Install> { romm::installs() }
 fn romm_cancel(rom: u64) { romm::cancel(rom) }
 
 #[tauri::command]
-fn romm_clear_finished() { romm::clear_finished() }
+fn romm_clear_finished(ids: Option<Vec<u64>>) { romm::clear_finished(ids.as_deref()) }
 
 /// Core 3.1.0 (item 4): each console's state for Settings › Emulation's Consoles rows.
 #[tauri::command]
@@ -527,6 +565,24 @@ fn livetv_programmes(keys: Vec<String>, from: i64, to: i64) -> std::collections:
     livetv::programmes(&keys, from, to)
 }
 
+/// Core 3.4.0 (M34Groups): the channel groups he turned off ("<provider>|<group>") and the channels that always stay.
+#[tauri::command]
+fn livetv_keep(off: Vec<String>, keep: Vec<String>) { livetv::set_keep(off, keep); }
+
+/// Core 3.4.0 (M34Steady): the TV at 100 Hz (or 50) for a channel at 50 frames a second; the refresh it runs at, if changed.
+#[tauri::command]
+async fn livetv_hz(fps: f64) -> Option<u32> {
+    tauri::async_runtime::spawn_blocking(move || livetv::hz::match_channel(fps)).await.ok().flatten()
+}
+
+/// Core 3.4.0 (M34Steady): the TV back to its own refresh rate when the channel stops.
+#[tauri::command]
+async fn livetv_hz_restore() { let _ = tauri::async_runtime::spawn_blocking(livetv::hz::restore).await; }
+
+/// Core 3.4.0 (M34Score): a league's games around now ("nba" or "nfl"), with his own key; `offset` is US Eastern's from UTC.
+#[tauri::command]
+async fn scores_games(league: String, offset: i64) -> scores::Reply { scores::games(&league, offset).await }
+
 /// Core 1.2.0 Live TV › Sports: the guide's programmes the Sports view may want (src/eternal/livetv.rs `find`).
 #[tauri::command]
 async fn livetv_find(keys: Vec<String>, words: Vec<String>, from: i64, to: i64) -> std::collections::HashMap<String, Vec<livetv::Programme>> {
@@ -541,9 +597,12 @@ fn direct_download_add(request: direct_download::Request) -> Result<direct_downl
 #[tauri::command]
 fn direct_download_jobs() -> Vec<direct_download::Job> { direct_download::jobs() }
 
+/// Core 3.5.0 (N0683): async, since cancel and delete now move the download's folder to the Recycle Bin (and wait for the
+/// stopped download to let go of its file), which must never block the main thread.
 #[tauri::command]
-fn direct_download_action(id: String, action: String) -> Result<(), String> {
-    direct_download::act(&id, &action)
+async fn direct_download_action(id: String, action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || direct_download::act(&id, &action)).await
+        .map_err(|_| "The download couldn't be changed".to_owned())?
 }
 
 /// Video memory in use and on the card, for the Performance widget.
@@ -575,6 +634,38 @@ async fn mic_state() -> mixer::MicState {
 async fn mic_mute(muted: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || mixer::set_mic_muted(muted)).await
         .map_err(|_| "Could not change the microphone".to_owned())?
+}
+
+/// Core 3.4.0 (build notes): lines for Core's dated log, and the starting totals once.
+#[tauri::command]
+async fn dated_log_add(entries: Vec<dated_log::Entry>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || dated_log::add(&entries)).await.map_err(|_| "The dated log couldn't be written".to_owned())?
+}
+
+#[tauri::command]
+async fn dated_log_starts(totals: serde_json::Value) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || dated_log::starts(&totals)).await.map_err(|_| "The starting totals couldn't be saved".to_owned())?
+}
+
+/// Core 3.4.0 (tour 37): Parsec for friends joining his games: hosting, invite, accept.
+#[tauri::command]
+async fn parsec_state() -> parsec::ParsecState {
+    tauri::async_runtime::spawn_blocking(parsec::state).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn parsec_set_hosting(on: bool, game_running: bool) -> Result<parsec::ParsecState, String> {
+    tauri::async_runtime::spawn_blocking(move || parsec::set_hosting(on, game_running)).await.map_err(|_| "Parsec didn't answer".to_owned())?
+}
+
+#[tauri::command]
+async fn parsec_open() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(parsec::open).await.map_err(|_| "Parsec didn't open".to_owned())?
+}
+
+#[tauri::command]
+async fn parsec_accept() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(parsec::accept).await.map_err(|_| "Windows didn't take the keys".to_owned())?
 }
 
 /// Puts the PC to sleep: the power button's press (1.3.0). Settings are saved first by the caller.
@@ -684,6 +775,13 @@ async fn amd_driver_info() -> Option<amd_driver::Driver> {
 
 #[tauri::command]
 async fn amd_software_open() -> Result<(), String> { amd_driver::open_software() }
+
+/// Core 3.5.0 (his 3.4.0 tour, item 31): the newest driver for the graphics card, AMD's page first, Windows Update after.
+#[tauri::command]
+async fn amd_driver_newest() -> Option<amd_driver::Newest> {
+    let driver = tauri::async_runtime::spawn_blocking(amd_driver::installed).await.ok().flatten()?;
+    Some(amd_driver::newest(&driver).await)
+}
 
 /// The program whose window is in front when Core's animations should rest (a tracked game), or None.
 #[tauri::command]
@@ -1027,8 +1125,8 @@ async fn emulator_hotkeys(app: AppHandle, apply: Option<bool>) -> Vec<crate::emu
 
 /// A row of Core's in-game menu (save, load, next, previous, fastForward, rewind, screenshot) for the emulator in front.
 #[tauri::command]
-async fn emulator_action(app: AppHandle, action: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::emulators::core_hotkeys::action(&app, &action)).await
+async fn emulator_action(app: AppHandle, action: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::emulators::core_hotkeys::action(&app, &action).map(|notice| notice.map(str::to_owned))).await
         .map_err(|_| "The emulator didn't answer".to_owned())?
 }
 
@@ -1042,9 +1140,9 @@ async fn sources_test(address: String) -> Result<sources::Tested, String> {
 }
 
 #[tauri::command]
-fn sources_add(name: String, address: String) -> Result<sources::Source, String> {
+async fn sources_add(name: String, address: String) -> Result<sources::Source, String> {
     if address.len() > 2048 { return Err("That address is too long".into()); }
-    sources::add(&name, &address)
+    sources::add(&name, &address).await
 }
 
 #[tauri::command]
@@ -1073,7 +1171,7 @@ fn sources_jobs() -> Vec<sources::Job> { sources::jobs() }
 fn sources_cancel(id: String) { sources::cancel(&id); }
 
 #[tauri::command]
-fn sources_clear_finished() { sources::clear_finished(); }
+fn sources_clear_finished(id: Option<String>) { sources::clear_finished(id.as_deref()); }
 
 // Core 1.4.0, system (health.rs, backup.rs, rollback.rs, home_assistant.rs).
 
@@ -1209,7 +1307,7 @@ async fn ha_home_confirm(address: String, entity: String) -> Result<(), String> 
 
 /// Core 2.2.0: Core is about to restart or shut the PC down itself, after asking: its own shutdown isn't held back.
 #[tauri::command]
-fn power_guard_allow(app: AppHandle) { power_guard::allow(&app); }
+async fn power_guard_allow(app: AppHandle) { let _ = tauri::async_runtime::spawn_blocking(move || power_guard::allow(&app)).await; } // 3.4.0 (tour 3)
 
 /// Core 2.3.0: the shortcut table from Settings › Controllers › Shortcuts; Rust keeps the ones that work over games.
 #[tauri::command]
@@ -1282,25 +1380,65 @@ async fn pip_place(app: AppHandle, corner: pip::Corner, size: pip::Size, aspect:
     spot: Option<pip::Spot>) -> Result<(), String> {
     if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: whether Warp's middle holds the video
     // 3.3.0 (W2): `spot`, the place he chose with Home + the left stick (outside games), wins over the corner.
-    tauri::async_runtime::spawn_blocking(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0), spot)).await.map_err(|error| error.to_string())?
+    // 3.4.0 (tour 3, 7): on picture in picture's own worker, in the order asked (pip.rs `serial`).
+    pip::serial(move || pip::place(&app, corner, size, aspect, glide.unwrap_or(0), spot)).await?
 }
 
 /// 2.0.0: moves the picture-in-picture window onto the Player card or into Warp's middle (physical pixels).
+/// 3.4.0 (his 3.3.0 tour 1 and 3): async, on picture in picture's own worker; a plain command ran on the main thread and
+/// its resize came straight back into it.
 #[tauri::command]
-fn pip_glide(app: AppHandle, rect: pip::Rect, ms: u32) -> Result<(), String> { pip::glide(&app, rect, ms) }
+async fn pip_glide(app: AppHandle, rect: pip::Rect, ms: u32) -> Result<(), String> { pip::serial(move || pip::glide(&app, rect, ms)).await? }
 
 /// 2.0.0: lowers the game's sound while picture in picture plays (`dirs`: the running games' folders), or puts it back.
+/// 3.4.0: async (it reads Windows' audio sessions).
 #[tauri::command]
-fn pip_duck(on: bool, dirs: Vec<String>) { pip::duck(on, dirs); }
+async fn pip_duck(on: bool, dirs: Vec<String>) { let _ = pip::serial(move || pip::duck(on, dirs)).await; }
 
+/// 3.4.0 (the 12:22 AM freeze, his 27 Dec log): async, on picture in picture's own worker. The plain command destroyed the
+/// window and brought Core in front from the main thread inside the page's call, and the main thread then waited on a lock
+/// inside a window message for 30 s.
 #[tauri::command]
-fn pip_close(app: AppHandle, front: bool) { pip::close(&app, front); }
+async fn pip_close(app: AppHandle, front: bool) {
+    let started = std::time::Instant::now();
+    let _ = pip::serial(move || pip::close(&app, front)).await;
+    crate::log::info(&format!("[core:pip] closed off the main thread in {} ms", started.elapsed().as_millis()));
+}
+
+/// 3.4.0 (tour 6): a podcast's video Core's own player couldn't get plays in Core's signed-in YouTube page inside the
+/// small window (pip_youtube.rs).
+#[tauri::command]
+async fn pip_youtube(app: AppHandle, id: String, at: Option<u32>) -> Result<(), String> {
+    pip::serial(move || pip_youtube::open(&app, &id, at.unwrap_or(0))).await?
+}
+
+/// 3.4.0 (tour 6): play or pause, a skip or the volume, on that page's video.
+#[tauri::command]
+async fn pip_youtube_do(app: AppHandle, action: String, by: Option<f64>, level: Option<f64>) -> Result<(), String> {
+    pip::serial(move || pip_youtube::act(&app, &action, by, level)).await?
+}
+
+/// Core 3.5.0 (tour 20): the YouTube page's video in picture in picture: seconds in, length, playing (None: no page yet).
+#[tauri::command]
+async fn pip_youtube_time(app: AppHandle) -> Option<(f64, f64, bool)> { pip_youtube::time(&app).await }
+
+/// 3.4.0 (tour 6): in the big view the page leaves the foot of the window to its controls (`share` of its height).
+#[tauri::command]
+async fn pip_youtube_fit(app: AppHandle, share: Option<f64>) -> Result<(), String> {
+    pip::serial(move || {
+        use tauri::Manager;
+        let bottom = share.filter(|value| value.is_finite() && *value > 0.0)
+            .and_then(|value| app.get_window(pip::LABEL).and_then(|window| window.inner_size().ok().zip(window.scale_factor().ok()))
+                .map(|(size, scale)| f64::from(size.height) / scale * value.min(0.5)));
+        pip_youtube::fit(&app, bottom)
+    }).await?
+}
 
 /// 3.3.0 (W1): the picture-in-picture page has its first frame; the window that waited hidden at its place shows.
 #[tauri::command]
 async fn pip_reveal(app: AppHandle, why: Option<String>) {
     let why = why.unwrap_or_else(|| "first frame ready".to_owned());
-    let _ = tauri::async_runtime::spawn_blocking(move || pip::reveal(&app, &why)).await;
+    let _ = pip::serial(move || pip::reveal(&app, &why)).await;
 }
 
 /// 2.1.0: onto the Player card's slot, given in its page's CSS pixels (`label`: "main" or the Control Center's window).
@@ -1312,13 +1450,16 @@ async fn pip_dock(app: AppHandle, label: String, rect: pip::CssRect, view: pip::
     if label != "main" && label != "control-center" { return Err("Not a Core window".into()); }
     if let Some(warp) = warp { pip::set_warp_stage(warp); } // 2.2.0: a launch is on while Warp's middle holds the video
     // 3.0.0 (B7, Q1): `open` makes the window right there when it isn't open yet (on the Player card, or full screen).
-    tauri::async_runtime::spawn_blocking(move || pip::dock(&app, &label, rect, view, ms, open.unwrap_or(false)))
-        .await.map_err(|error| error.to_string())?
+    pip::serial(move || pip::dock(&app, &label, rect, view, ms, open.unwrap_or(false))).await?
 }
 
 /// 2.1.0: the big view (about 85% of the screen's height), or its end.
+/// 3.4.0 (his 3.3.0 tour 1: the big view froze Core, 2 of 2): async, on picture in picture's own worker. As a plain command
+/// it resized the window from the main thread inside the page's call (3.2.0 resized from another thread).
 #[tauri::command]
-fn pip_big(app: AppHandle, on: bool, aspect: Option<f64>, ms: Option<u32>) -> Result<(), String> { pip::set_big(&app, on, aspect, ms.unwrap_or(0)) }
+async fn pip_big(app: AppHandle, on: bool, aspect: Option<f64>, ms: Option<u32>) -> Result<(), String> {
+    pip::serial(move || pip::set_big(&app, on, aspect, ms.unwrap_or(0))).await?
+}
 
 /// Hold Y (Jarvis) or Y in Search: listens until `voice_stop` (Core 2.5.0: Core's own ears or Windows' service, voice.rs).
 /// `source`: "y", "view" or "search". Returns once the mic is really open, or with the reason it can't listen.
@@ -1417,7 +1558,7 @@ pub fn init() -> TauriPlugin<Wry> {
             livetv_load, livetv_programmes, livetv_find,
             animation_hold,
             steam_install_background, steam_vr_support, retro_extras,
-            mic_state, mic_mute, power_sleep,
+            mic_state, mic_mute, power_sleep, parsec_state, parsec_set_hosting, parsec_open, parsec_accept,
             store_prices, store_dlc, store_dlc_known, store_list, buy_on_steam, buy_at_shop, steam_activate_product, store_window_fallback,
             warp_settings, launchers_mark, launchers_after_game,
             lgtv_discover, lgtv_pair, lgtv_status, lgtv_forget, lgtv_wake, lgtv_sleep, lgtv_switch, lgtv_turn_on,
@@ -1437,7 +1578,7 @@ pub fn init() -> TauriPlugin<Wry> {
             ha_test, ha_publish, ha_fire, ha_listen, ha_stop, ha_status, ha_streaming, ha_service, ha_entity_state,
             capture_configure, capture_button, capture_now, capture_overlay_state, capture_status, capture_game_bar_set,
             captures_list, capture_share, capture_recycle, pip_place, pip_close, voice_start, voice_stop,
-            forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice,
+            forge::forge_overview, forge::forge_tile, forge::forge_game, forge::forge_set_enabled, forge::forge_order, forge::forge_plugins, forge::forge_swap, forge::forge_profile, forge::forge_next_profile, forge::forge_remove, forge::forge_browse, forge::forge_install, forge::forge_install_framework, forge::forge_jobs, forge::forge_job_cancel, forge::forge_jobs_clear, forge::forge_fomod_finish, forge::forge_nexus_open, forge::forge_nexus_status, forge::forge_requirements, forge::forge_check_updates, forge::forge_update, forge::forge_saves, forge::forge_save_now, forge::forge_save_restore, forge::forge_before_play, forge::forge_session, forge::forge_last_good, forge::forge_offline_launch, forge::forge_storage, forge::forge_free, forge::forge_phone_start, forge::forge_phone_status, forge::forge_phone_stop, forge::forge_legacy, forge::forge_legacy_import, forge::forge_legacy_skip, forge::forge_rom_choice, forge::forge_loader_launch,
             control::control_state, control::control_live, control::control_profiles, control::control_profile, control::control_profile_save,
             control::control_profile_new, control::control_game_profile, control::control_profile_choose, control::control_game, control::control_show_all,
             download_queue_state, download_queue_act, // Core 3.3.0 (T25Queue)
@@ -1454,6 +1595,7 @@ pub fn init() -> TauriPlugin<Wry> {
             store_exclusives, store_not_on_steam, store_open_exclusive,
             resume::resume_state, resume::resume_check, resume::resume_suspend, resume::resume_resume, resume::resume_release, resume::resume_force_close,
             pip_dock, pip_big, pip_reveal,
+            pip_youtube, pip_youtube_do, pip_youtube_fit, // Core 3.4.0 (tour 6)
             steam_install_open,
             steam_downloads_open,
             bluetooth::bluetooth_state, bluetooth::bluetooth_set,
@@ -1512,9 +1654,23 @@ pub fn init() -> TauriPlugin<Wry> {
             store_saves::store_saves, store_saves::store_saves_bring_back,
             emu_move::emu_core_copies, emu_move::emu_move_copy, emu_move::emu_xbox_to_xbased,
             emu_move::emu_xbox_state, emu_move::emu_xbox_back, emu_cemu_choices, emu_cemu_choose, emu_patches_now,
-            xbox_friends_read, xbox_game_bar_open,
-            two_screens::core_second_screen, screen_controls::core_tv_state, screen_controls::core_tv_do, screen_controls::core_monitor_state, screen_controls::core_monitor_do, two_screen_games::core_two_screens, two_screen_games::core_two_screens_swap, dock::core_dock_show, dock::core_dock_gate, dock::core_dock_measure, second_open::core_second_open_state, second_open::core_second_arm, second_open::core_second_move, control::screens::core_controller_move])
+            xbox_friends_read, xbox_game_bar_open, xbox_messages_inbox, xbox_messages_thread, xbox_messages_send,
+            two_screens::core_second_screen, screen_controls::core_tv_state, screen_controls::core_tv_do, screen_controls::core_monitor_state, screen_controls::core_monitor_do, two_screen_games::core_two_screens, two_screen_games::core_two_screens_swap, dock::core_dock_show, dock::core_dock_gate, dock::core_dock_measure, second_open::core_second_open_state, second_open::core_second_arm, second_open::core_second_move, control::screens::core_controller_move,
+            console_folder::emu_console_folder, console_folder::emu_dead_emulators,
+            livetv_keep, livetv_hz, livetv_hz_restore, scores_games,
+            simkl::simkl_status, simkl::simkl_connect_start, simkl::simkl_connect_poll, simkl::simkl_disconnect, simkl::simkl_scrobble, simkl::simkl_playback,
+            skip_preview::stremio_skip_frame,
+            new_games::core_coming_details, new_games::core_series_search, new_games::core_store_games, new_games::core_release_states, new_games::core_vr_state, new_games::core_workshop_items, new_games::core_port_shortcuts, new_games::core_port_open, new_games::core_port_link, new_games::core_vr_start, new_games::core_workshop_open,
+            four_k::four_k_check, four_k::four_k_fill, four_k::four_k_restore,
+            anticheat::anticheat_check,
+            recycled::recycled_list, recycled::recycled_clear, amd_driver_newest,
+            sharper::sharper_shaders, sharper::yt_picture_set,
+            dated_log_add, dated_log_starts,
+            ytm_page::ytm_history_days,
+            pip_youtube_time, skip_preview::stremio_skip_want,
+            adult::adult_found, adult::adult_ids_set, adult::adult_steam_private, adult::adult_friends_before, adult::adult_friends_after])
         .setup(|app, _api| {
+            adult::at_start(app); // Core 3.5.0: Discord and Xbox put back if a crash left them put away for an adult game
             core_folders::start(); // Core 3.2.0: copies what Core saved in Documents into its own folder, once (never OneDrive)
             boot_report::start(app); // Core 3.3.0: two looks per start (2 and 10 minutes in) for the tour report
             gaming_mode_keep::keep(app); // Core 1.4.0: Gaming Mode's sign-in line put back if it went missing
@@ -1533,6 +1689,7 @@ pub fn init() -> TauriPlugin<Wry> {
             direct_jobs::start(app); // Core 3.3.0: direct Steam downloads a restart of Core interrupted go on, or come back paused
             optiscaler::start(app); // Core 3.3.0: frame generation set before 3.3.0 moves to the keys OptiScaler reads now, once per game
             two_screens::start(app); // Core 3.3.0: the lower screen followed (on, off, renumbered); its pieces come back to the TV
+            duck_pending::start(); // Core 3.4.0 (code check 54): levels lowered for a game that closed while lowered come back
             Ok(())
         })
         .build()

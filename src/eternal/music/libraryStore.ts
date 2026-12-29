@@ -88,9 +88,26 @@ export async function loadLibrary(linked: boolean, force = false) {
   // 3.3.0 (M1): Home first. A stale re-read (47 pages of uploads on his PC) waits until Home has answered, or 10 s,
   // so both don't queue behind each other in YouTube Music's one page.
   if (!force) await afterHome(10_000);
+  // Core 3.4.0 (code check N0482): a forced refresh may have started while this one waited for Home; two at once share
+  // the pages read so far, and the one that ends first cuts the other's list short.
+  if (useLibraryStore.getState().refreshing) return;
   useLibraryStore.setState({ refreshing: true });
   try { await core("music_library_refresh", { lists: null }); }
-  catch (error) { console.warn("[core:music] library refresh", error); }
+  catch (error) {
+    console.warn("[core:music] library refresh", error);
+    // Core 3.4.0 (code check N0479): a list that was never read, or stopped partway, stops showing as loading, with the
+    // reason, so the screen can say so and "more" can ask again.
+    const reason = String(error);
+    useLibraryStore.setState((state) => {
+      const lists = { ...state.lists };
+      for (const id of YTM_LISTS) {
+        const list = lists[id];
+        if (!list) lists[id] = { items: [], complete: false, loading: false, error: reason, pages: 0, at: 0 };
+        else if (list.loading) lists[id] = { ...list, loading: false, error: reason };
+      }
+      return { lists };
+    });
+  }
   finally { useLibraryStore.setState({ refreshing: false }); }
 }
 

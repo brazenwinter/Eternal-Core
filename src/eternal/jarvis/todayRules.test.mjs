@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { addNotThis, closeToFinishing, dayPart, durationWords, episodeOf, finishKey, finishLine, leftWords, lowDrive, NOT_THIS_KEEP, pcCard, pcKey, pcNeeds,
+import { addNotThis, closeToFinishing, storyLeft, dayPart, durationWords, episodeOf, finishKey, finishLine, leftWords, lowDrive, NOT_THIS_KEEP, pcCard, pcKey, pcNeeds,
   watchKey, watchNext } from "./todayRules.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -27,29 +27,34 @@ test("Watch next: the newest half-watched title, unless he said Not this one", (
 
 const game = (id, played, more = {}) => ({ id, name: id, playtimeMinutes: played, lastPlayed: NOW - DAY, achievements: null, ...more });
 
-test("Close to finishing: nearly through the main story, played lately, closest first", () => {
-  const hours = { glasswing: 10, ember: 40, fresh: 2, old: 10, done: 10, past: 10, mp: null };
-  const games = [
-    game("glasswing", 550, { achievements: { unlocked: 17, total: 20, percent: 85 } }), // 50 min left
-    game("ember", 2200), // 200 min left of 40 h: within a quarter
-    game("fresh", 10), // a short game barely started is not "close"
-    game("old", 560, { lastPlayed: NOW - 200 * DAY }),
-    game("done", 590, { achievements: { unlocked: 20, total: 20, percent: 100 } }),
-    game("past", 800), // played far past the usual time
-    game("mp", 900),
+test("Close to finishing (3.4.0, tour 22): only from story achievements or his own answer, never hours", () => {
+  const story = (done, left, ending = false) => [
+    ...Array.from({ length: done }, (_, i) => ({ name: `Chapter ${i + 1}`, description: "Finish the chapter", unlocked: true })),
+    ...Array.from({ length: left }, (_, i) => ({ name: `Chapter ${done + i + 1}`, description: "Finish the chapter", unlocked: false })),
+    { name: "Credits", description: "Complete the story", unlocked: ending },
+    { name: "Collector", description: "Find every relic", unlocked: false },
   ];
-  const picks = closeToFinishing(games, (g) => hours[g.id], NOW, []);
-  assert.deepEqual(picks.map((pick) => pick.game.id), ["glasswing", "ember"]);
-  assert.equal(picks[0].leftMinutes, 50);
-  assert.equal(picks[0].trophiesLeft, 3);
-  assert.ok(picks[0].progress > .9 && picks[0].progress <= 1);
-  assert.equal(finishLine(picks[0]), "50 min left · 3 trophies to go");
-  // Not this one, and a game marked complete, drop out.
-  assert.deepEqual(closeToFinishing(games, (g) => hours[g.id], NOW, [finishKey(games[0])]).map((pick) => pick.game.id), ["ember"]);
-  assert.deepEqual(closeToFinishing(games, (g) => hours[g.id], NOW, [], (g) => g.id === "ember").map((pick) => pick.game.id), ["glasswing"]);
-  assert.equal(leftWords(3), "Past the usual finish");
-  assert.equal(leftWords(90), "About 1½ h left");
-  assert.equal(leftWords(200), "About 3½ h left");
+  assert.deepEqual(storyLeft(story(8, 1)), { left: 2, done: 8, total: 10 });
+  assert.equal(storyLeft(story(8, 1, true)), null, "an ending unlocked: done, not close");
+  assert.equal(storyLeft(story(2, 6)), null, "under 60 % of the story");
+  assert.equal(storyLeft([{ name: "Collector", unlocked: true }]), null);
+  const lists = { glasswing: story(8, 1), ember: story(9, 0), persona: null, said: null };
+  const games = [
+    game("glasswing", 550, { achievements: { unlocked: 17, total: 20, percent: 85 } }),
+    game("ember", 2200),
+    game("persona", 3000), // long play time, no story achievements, no answer: never "close"
+    game("said", 100),
+    game("old", 560, { lastPlayed: NOW - 200 * DAY }),
+  ];
+  const picks = closeToFinishing(games, (g) => storyLeft(lists[g.id]), NOW, [], () => false, [finishKey({ id: "said" })]);
+  assert.deepEqual(picks.map((pick) => pick.game.id), ["ember", "glasswing", "said"]);
+  assert.equal(finishLine(picks[0]), "The last story achievement to go");
+  assert.equal(finishLine(picks[1]), "2 story achievements to go · 3 trophies to go");
+  assert.equal(finishLine(picks[2]), "You said you're near the end");
+  assert.ok(!/\bh\b|hour|min/.test(picks.map(finishLine).join(" ")), "no hours or minutes");
+  assert.deepEqual(closeToFinishing(games, (g) => storyLeft(lists[g.id]), NOW, [finishKey(games[1])]).map((pick) => pick.game.id), ["glasswing"]);
+  assert.deepEqual(closeToFinishing(games, (g) => storyLeft(lists[g.id]), NOW, [], (g) => g.id === "ember").map((pick) => pick.game.id), ["glasswing"]);
+  assert.equal(leftWords({ storyLeft: null, saidSo: true }), "You said you're near the end");
 });
 
 const row = (id, state, more = {}) => ({ id, title: id, detail: `${id} detail`, state, fixLabel: null, ...more });

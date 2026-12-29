@@ -1,4 +1,5 @@
 import { useDiscordSession } from "./discord";
+import { useLosslessScaling } from "./losslessScaling";
 import { useStore } from "./store";
 import type { WidgetId } from "./types";
 import { useCoreRetiredWidget } from "./eternal/controlCenter/retired"; // Core 2.1.0
@@ -14,5 +15,7 @@ export function useWidgetAvailability() {
   const retired = useCoreRetiredWidget(); // Core 2.1.0: Performance lives in Now Playing
   const friends = useCoreFriendsWidget(); // Core 3.3.0: the Friends card shows for Steam or Xbox alone too
   const screens = useCoreScreensWidget(); // Core 3.3.0 (R3): Screens only with a TV set up or a second screen on
-  return (id: WidgetId) => retired(id) ? false : id === "discord" ? discord || friends : id === "steamFriends" ? steam : id === "apps" ? apps : id === "screens" ? screens : true;
+  const lossless = useLosslessScaling(true).installed; // Aster 1.3.0 (in Core, one Lossless Scaling tile: retired.ts)
+  return (id: WidgetId) => retired(id) ? false : id === "discord" ? discord || friends : id === "steamFriends" ? steam : id === "apps" ? apps
+    : id === "screens" ? screens : id === "lossless" ? lossless : true;
 }

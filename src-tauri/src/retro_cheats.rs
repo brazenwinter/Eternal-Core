@@ -143,9 +143,11 @@ async fn fetch(segments: &[&str], limit: usize) -> Option<Arc<str>> {
     {
         return Some(entry.text.clone());
     }
+    // Core 3.4.0: the limit covers the whole body, so the big No-Intro lists get a minute; the small .cht files keep 5 s.
+    let seconds = if limit > 1024 * 1024 { 60 } else { 5 };
     let mut response = crate::art::client()
         .get(url.clone())
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(seconds))
         .send()
         .await
         .ok()?;
@@ -255,8 +257,13 @@ pub(crate) async fn dump_names(
                 .get(&path)
                 .is_some_and(|read| read.0 == size && read.1 == date)
             {
-                let hashes = crate::retro_identify::cartridge_sha1(Path::new(&path), platform)
-                    .unwrap_or_default();
+                let hashes = match crate::retro_identify::cartridge_sha1(Path::new(&path), platform) {
+                    Some(hashes) => hashes,
+                    // Core 3.4.0: a file that can't be opened right now (locked, drive asleep) isn't remembered as
+                    // read, so the next scan tries it again.
+                    None if std::fs::File::open(&path).is_err() => continue,
+                    None => Vec::new(),
+                };
                 kept.insert(path.clone(), (size, date, hashes));
                 changed = true;
             }
@@ -420,18 +427,30 @@ impl Game {
     async fn catalogue(&self) -> Vec<Code> {
         let system = &self.target.system;
         let dat_name = format!("{}.dat", system.folder);
-        let Some(dat) = fetch(&["metadat", "no-intro", &dat_name], DAT_LIMIT).await else {
-            return vec![];
+        let dat = fetch(&["metadat", "no-intro", &dat_name], DAT_LIMIT).await;
+        // Core 3.4.0 (his 3.3.0 tour, 33): the code lists RetroArch itself keeps on this PC (its Online Updater's "cheats"
+        // folder) come first; the game's name is the No-Intro one, or, with no list to match against, its file's name.
+        let stem = self.target.rom.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned);
+        let name: String = match dat.as_deref().and_then(|dat| cartridge(dat, &self.hashes)) {
+            Some(name) => name.to_owned(),
+            None => match stem { Some(stem) => stem, None => return vec![] },
         };
-        let Some(name) = cartridge(&dat, &self.hashes) else {
-            return vec![];
-        };
-        let jobs = system.suffixes.iter().copied().map(|suffix| async move {
-            let file = format!("{name}{suffix}.cht");
-            fetch(&["cht", system.folder, &file], 1024 * 1024)
-                .await
-                .map(|text| parse(&text))
-                .unwrap_or_default()
+        let own = self.target.binary.parent().map(|home| home.join("cheats").join(system.folder));
+        let (name, online) = (name.as_str(), dat.is_some());
+        let jobs = system.suffixes.iter().copied().map(|suffix| {
+            let own = own.clone();
+            async move {
+                let file = format!("{name}{suffix}.cht");
+                let local = own.map(|folder| folder.join(&file)).filter(|path| ppsspp::safe_path(path)
+                    && std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= 1024 * 1024))
+                    .and_then(|path| std::fs::read_to_string(path).ok());
+                if let Some(text) = local { return parse(&text); }
+                if !online { return Vec::new(); }
+                fetch(&["cht", system.folder, &file], 1024 * 1024)
+                    .await
+                    .map(|text| parse(&text))
+                    .unwrap_or_default()
+            }
         });
         futures::future::join_all(jobs)
             .await

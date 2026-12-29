@@ -3,6 +3,8 @@
 //! at 51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e. Only curated DWORD settings are writable.
 use serde::Serialize;
 
+pub mod dlss;
+
 #[derive(Serialize)]
 pub struct Control {
     id: &'static str,
@@ -58,34 +60,36 @@ mod platform {
     use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
-    type Handle = *mut c_void;
-    type SessionFn = unsafe extern "C" fn(Handle) -> i32;
-    type SettingFn = unsafe extern "C" fn(Handle, Handle, *mut DrsSetting) -> i32;
-    type GetFn = unsafe extern "C" fn(Handle, Handle, u32, *mut DrsSetting) -> i32;
-    type ValuesFn = unsafe extern "C" fn(u32, *mut u32, *mut DrsValues) -> i32;
+    pub(super) type Handle = *mut c_void;
+    pub(super) type SessionFn = unsafe extern "C" fn(Handle) -> i32;
+    pub(super) type SettingFn = unsafe extern "C" fn(Handle, Handle, *mut DrsSetting) -> i32;
+    pub(super) type GetFn = unsafe extern "C" fn(Handle, Handle, u32, *mut DrsSetting) -> i32;
+    pub(super) type ValuesFn = unsafe extern "C" fn(u32, *mut u32, *mut DrsValues) -> i32;
+    /// One driver session at a time.
+    pub(super) static ACCESS: Mutex<()> = Mutex::new(());
 
     // The DRS structures use 4-byte packing. Each value union can hold a 4096-byte
     // binary value plus its length; its DWORD member occupies the first word.
     #[repr(C)]
-    struct Value([u32; 1025]);
+    pub(super) struct Value(pub(super) [u32; 1025]);
     #[repr(C)]
-    struct DrsSetting {
-        version: u32, name: [u16; 2048], id: u32, kind: u32, location: u32, current_predefined: u32,
-        predefined_valid: u32, predefined: Value, current: Value,
+    pub(super) struct DrsSetting {
+        version: u32, name: [u16; 2048], id: u32, pub(super) kind: u32, pub(super) location: u32, pub(super) current_predefined: u32,
+        predefined_valid: u32, predefined: Value, pub(super) current: Value,
     }
     #[repr(C)]
-    struct DrsValues { version: u32, count: u32, kind: u32, default: Value, values: [Value; 100] }
+    pub(super) struct DrsValues { version: u32, pub(super) count: u32, pub(super) kind: u32, default: Value, pub(super) values: [Value; 100] }
     const _: () = assert!(size_of::<DrsSetting>() == 12320 && size_of::<DrsValues>() == 414112);
 
-    struct Module(HMODULE);
+    pub(super) struct Module(pub(super) HMODULE);
     impl Drop for Module { fn drop(&mut self) { unsafe { FreeLibrary(self.0); } } }
-    struct Initialized(unsafe extern "C" fn() -> i32);
+    pub(super) struct Initialized(pub(super) unsafe extern "C" fn() -> i32);
     impl Drop for Initialized { fn drop(&mut self) { unsafe { (self.0)(); } } }
-    struct Session(Handle, SessionFn);
+    pub(super) struct Session(pub(super) Handle, pub(super) SessionFn);
     impl Drop for Session { fn drop(&mut self) { unsafe { (self.1)(self.0); } } }
 
     // Valid for the integer-only repr(C) definitions above. Allocate large DRS tables on the heap.
-    fn values_buffer() -> Box<DrsValues> {
+    pub(super) fn values_buffer() -> Box<DrsValues> {
         let mut result = Box::<DrsValues>::new_uninit();
         unsafe {
             result.as_mut_ptr().write_bytes(0, 1);
@@ -94,7 +98,7 @@ mod platform {
             result
         }
     }
-    fn blank_setting(id: u32) -> DrsSetting {
+    pub(super) fn blank_setting(id: u32) -> DrsSetting {
         let mut setting: DrsSetting = unsafe { std::mem::zeroed() };
         setting.version = size_of::<DrsSetting>() as u32 | (1 << 16);
         setting.id = id;
@@ -102,7 +106,6 @@ mod platform {
     }
 
     pub(super) fn run(write: Option<(&Setting, u32)>) -> Result<Vec<Control>, &'static str> {
-        static ACCESS: Mutex<()> = Mutex::new(());
         let _guard = ACCESS.lock().map_err(|_| UNAVAILABLE)?;
         let name: Vec<_> = "nvapi64.dll\0".encode_utf16().collect();
         let library = unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };

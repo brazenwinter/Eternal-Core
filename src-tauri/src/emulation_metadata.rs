@@ -302,7 +302,7 @@ fn refresh_due(running: bool, since_last: Option<Duration>) -> bool {
 
 /// Looks for a newer catalogue without making anybody wait. `catalog_archive` decides by itself
 /// whether the one on disk is old enough to ask, and swaps the new file in with a rename.
-fn refresh_catalog_later(dir: PathBuf) {
+pub(crate) fn refresh_catalog_later(dir: PathBuf) {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     {
@@ -949,6 +949,19 @@ pub(crate) fn exact_console(platform: &str) -> Option<&'static str> {
     Some(id)
 }
 
+/// N0725 (Core 3.4.0): a game's overview may be long (the record allows 32 KB); titles and the rest stay short.
+fn field_cap(name: &str) -> usize { if name == "Overview" { 16 * 1024 } else { 1024 } }
+
+/// N0725: adds what fits, cut at a character boundary, instead of dropping a whole piece (which left long overviews blank or
+/// with sentences missing from the middle).
+fn push_capped(value: &mut String, add: &str, cap: usize) {
+    let room = cap.saturating_sub(value.len());
+    if add.len() <= room { value.push_str(add); return; }
+    let mut end = room;
+    while end > 0 && !add.is_char_boundary(end) { end -= 1; }
+    value.push_str(&add[..end]);
+}
+
 fn fields(reader: &mut Reader<impl BufRead>, buffer: &mut Vec<u8>, wanted: &[&str]) -> Option<Vec<String>> {
     let mut values = vec![String::new(); wanted.len()];
     let mut level = 0;
@@ -968,13 +981,13 @@ fn fields(reader: &mut Reader<impl BufRead>, buffer: &mut Vec<u8>, wanted: &[&st
             Event::Text(text) if level == 1 => {
                 if let Some(index) = active {
                     let value = text.xml10_content();
-                    if values[index].len() + value.len() <= 1024 { values[index].push_str(&value); }
+                    push_capped(&mut values[index], &value, field_cap(wanted[index]));
                 }
             }
             Event::CData(text) if level == 1 => {
                 if let Some(index) = active {
                     let value = text.xml10_content();
-                    if values[index].len() + value.len() <= 1024 { values[index].push_str(&value); }
+                    push_capped(&mut values[index], &value, field_cap(wanted[index]));
                 }
             }
             Event::GeneralRef(reference) if level == 1 => {
@@ -985,7 +998,7 @@ fn fields(reader: &mut Reader<impl BufRead>, buffer: &mut Vec<u8>, wanted: &[&st
                             "lt" => Some('<'), "gt" => Some('>'), _ => None,
                         }
                     })?;
-                    if values[index].len() < 1020 { values[index].push(decoded); }
+                    if values[index].len() + decoded.len_utf8() <= field_cap(wanted[index]) { values[index].push(decoded); }
                 }
             }
             Event::Eof | Event::DocType(_) => return None,
@@ -1382,6 +1395,8 @@ pub(crate) struct PickerArchiveGame {
     pub(crate) video: String,
     pub(crate) community_rating: String,
     pub(crate) steam_app_id: Option<u32>,
+    /// Core 3.5.0 (adult games, drawing 61): LaunchBox's ESRB field as written ("AO - Adults Only" is the sure one).
+    pub(crate) esrb: String,
     pub(crate) media: std::collections::BTreeMap<&'static str, Vec<String>>,
 }
 
@@ -1403,6 +1418,8 @@ struct PickerFields {
     video: String,
     community_rating: String,
     steam_app_id: Option<u32>,
+    #[serde(default)] // Core 3.5.0: adult games read the ESRB field
+    esrb: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1431,7 +1448,7 @@ struct PickerArchiveIndex {
 }
 
 // Refresh the existing disk cache in place when bringing in arcade aliases and art.
-const PICKER_MAGIC: &[u8; 8] = b"ASTERLB4";
+const PICKER_MAGIC: &[u8; 8] = b"ASTERLB6"; // N0725 (Core 3.4.0): long overviews kept; Core 3.5.0: the ESRB field (adult games), so older indexes are rebuilt
 const PICKER_HEADER: u64 = 32;
 const PICKER_MAX_FILE: u64 = 768 * 1024 * 1024;
 const PICKER_MAX_TABLE: u64 = 100 * 1024 * 1024;
@@ -1496,7 +1513,7 @@ impl PickerArchiveIndex {
             id, title: item.title.clone(), platform: platform.as_str().into(), year: item.year,
             release: fields.release, developer: fields.developer, publisher: fields.publisher,
             overview: fields.overview, genres: fields.genres, video: fields.video,
-            community_rating: fields.community_rating, steam_app_id: fields.steam_app_id, media,
+            community_rating: fields.community_rating, steam_app_id: fields.steam_app_id, esrb: fields.esrb, media,
         })
     }
 }
@@ -1551,9 +1568,9 @@ fn build_picker_catalog(path: &Path, archive: &Path, stamp: &ArchiveStamp) -> Op
             Event::Start(tag) if !root && tag.name().as_ref() == "LaunchBox" => root = true,
             Event::Start(tag) if root => match tag.name().as_ref() {
                 "Game" => {
-                    let [id, title, platform, year, release, developer, publisher, overview, genres, video, community_rating, steam]: [String; 12] =
+                    let [id, title, platform, year, release, developer, publisher, overview, genres, video, community_rating, steam, esrb]: [String; 13] =
                         fields(&mut reader, &mut buffer, &["DatabaseID", "Name", "Platform", "ReleaseYear", "ReleaseDate",
-                            "Developer", "Publisher", "Overview", "Genres", "VideoURL", "CommunityRating", "SteamAppId"])?.try_into().ok()?;
+                            "Developer", "Publisher", "Overview", "Genres", "VideoURL", "CommunityRating", "SteamAppId", "ESRB"])?.try_into().ok()?;
                     let id = match id.parse::<u64>() { Ok(id) if id != 0 => id, _ => continue };
                     if title.is_empty() || title.chars().count() > 180 || title.chars().any(char::is_control) || platform.is_empty() { continue; }
                     let name = name_key(&title);
@@ -1570,7 +1587,7 @@ fn build_picker_catalog(path: &Path, archive: &Path, stamp: &ArchiveStamp) -> Op
                     let year = year.parse().ok().or_else(|| release.get(..4)?.parse().ok());
                     if titles.platforms[platform_id as usize] == "Arcade" { sets.record(&name, id, year); }
                     let data = serde_json::to_vec(&PickerFields { release, developer, publisher, overview, genres, video,
-                        community_rating, steam_app_id: steam.parse().ok().filter(|id| *id != 0) }).ok()?;
+                        community_rating, steam_app_id: steam.parse().ok().filter(|id| *id != 0), esrb }).ok()?;
                     let len = u32::try_from(data.len()).ok()?;
                     if len > 32 * 1024 || games.insert(id, titles.entries.len()).is_some() { return None; }
                     output.write_all(&len.to_le_bytes()).ok()?;
@@ -1824,6 +1841,17 @@ pub(crate) async fn emulation_metadata_search(platform: String, query: String) -
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn long_overviews_are_cut_at_their_limit_not_dropped() {
+        let mut text = String::new();
+        push_capped(&mut text, &"a".repeat(1500), field_cap("Overview"));
+        assert_eq!(text.len(), 1500);
+        let mut title = String::new();
+        push_capped(&mut title, &"é".repeat(600), field_cap("Name"));
+        assert!(title.len() <= 1024 && title.is_char_boundary(title.len()) && !title.is_empty());
+    }
+
     use super::*;
 
     fn read_catalog(input: impl BufRead, wanted: &HashSet<Key>, selected: &HashSet<CatalogId>,

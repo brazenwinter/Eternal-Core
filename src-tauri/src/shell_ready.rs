@@ -43,7 +43,10 @@ pub(crate) fn same_install(own: &str, parent: &str) -> bool {
     let (own, parent) = (own.to_ascii_lowercase(), parent.to_ascii_lowercase());
     let Some(rest) = parent.strip_prefix(&own).and_then(|rest| rest.strip_prefix('.')) else { return false };
     let Some(tag) = rest.strip_suffix(".aster-old") else { return false };
-    tag.len() == 8 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+    // Core 3.4.0 (his 3.3.0 tour 4: Core closed to the desktop 30 s after an update): Setup.cs names the file aside with
+    // Guid.NewGuid().ToString("N"), 32 hex digits; 2.5.1 accepted only 8, so the restarted Core still didn't know its own
+    // launcher. Both lengths count.
+    matches!(tag.len(), 8 | 32) && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
@@ -57,6 +60,8 @@ mod install_tests {
         assert!(same_install(own, r"c:\program files\core\core.exe"));
         assert!(same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.aster-old"));
         assert!(same_install(own, r"C:\PROGRAM FILES\CORE\CORE.EXE.ABCDEF12.ASTER-OLD"));
+        // Core 3.4.0: the tag Setup.cs really writes (a GUID in "N" form).
+        assert!(same_install(own, r"C:\Program Files\Core\Core.exe.0f8fad5bd9cb469fa16570867728950e.aster-old"));
     }
 
     #[test]
@@ -65,6 +70,8 @@ mod install_tests {
         assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.aster-old"));
         assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4.aster-old"));
         assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4g.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.0f8fad5bd9cb469fa16570867728950.aster-old"));
+        assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.0f8fad5b-d9cb-469f-a165-70867728950e.aster-old"));
         assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.old"));
         assert!(!same_install(own, r"C:\Program Files\Core\Core.exe.1a2b3c4d.aster-old.exe"));
         assert!(!same_install(own, r"C:\Other\Core.exe.1a2b3c4d.aster-old"));

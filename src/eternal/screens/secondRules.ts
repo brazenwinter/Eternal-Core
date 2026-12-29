@@ -107,17 +107,27 @@ export function lowerChoices(layout: LayoutLike, picked: string, names: Map<stri
 // ——— The controller lock (tour32/causes/F-screencontrols.md, board Tour32Second, his "Lock in both") ———
 
 /** What Rust says after Home twice moved a controller (src-tauri/src/eternal/control/screens.rs `Moved`). */
-export type ControllerMoved = { player: number; screen: "tv" | "monitor"; stays: boolean; all?: boolean; unplugged?: boolean; mayHear?: boolean };
+export type ControllerMoved = { player: number; screen: "tv" | "monitor"; stays: boolean; all?: boolean; unplugged?: boolean; mayHear?: boolean;
+  /** Core 3.5.0 (tour 3, T34Dock): why it stays on the TV: "kind" (a guitar or a Wii Remote), "off" (the monitor didn't wake),
+   *  "dockOff" (his dock is off), "twoScreens" (a game's lower screen is there). */
+  why?: string | null };
 
 /** Pure: the marker on the screen the controller lands on (the dock on the monitor, a 2 s notice on the TV). */
 export function markerText(moved: ControllerMoved): string {
   if (moved.all) return "Every controller is on the TV";
+  if (moved.stays && moved.why === "off") return "The monitor is off";
+  if (moved.stays && moved.why === "dockOff") return "The dock is off";
+  if (moved.stays && moved.why === "twoScreens") return "The monitor shows the game's second screen";
   if (moved.stays) return "This controller stays on the TV";
   return `Controller ${moved.player} is here`;
 }
 
 /** Pure: the marker's second line, when the game hears it differently while it's on the monitor. Empty: nothing to say. */
 export function markerDetail(moved: ControllerMoved): string {
+  // 3.5.0 (T34Dock "If the monitor can't take it, Core says why. And the controller never leaves the TV.")
+  if (moved.stays && moved.why === "dockOff") return "Your controller stays on the TV. The Screens card turns the dock on";
+  if (moved.stays && (moved.why === "off" || moved.why === "twoScreens")) return "Your controller stays on the TV";
+  if (moved.stays && moved.why === "kind") return "Guitars and Wii Remotes play on the TV";
   if (moved.all || moved.stays || moved.screen !== "monitor") return "";
   if (moved.unplugged) return "Games see it as unplugged until it's back on the TV";
   if (moved.mayHear) return "A game reading it directly may still hear it";

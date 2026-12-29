@@ -4,7 +4,7 @@ import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
 import { useSaves } from "./api";
 
 const ICONS: Record<string, keyof typeof SHEET_ICONS> = {
-  server: "download", local: "share", send: "share", later: "undo", resume: "play", "close-and-load": "download", forget: "key", keep: "check", unpair: "key",
+  server: "download", local: "share", send: "share", later: "undo", "not-now": "undo", again: "refresh", without: "play", resume: "play", "close-and-load": "download", forget: "key", keep: "check", unpair: "key",
 };
 
 export function SavesSheet() {

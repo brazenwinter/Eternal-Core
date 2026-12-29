@@ -21,7 +21,7 @@ import { useLivePads } from "./live";
 import { openControlPage, rememberWidgetPad } from "./open";
 import { RemapList, type ListItem } from "./RemapList";
 import { batteryOf, changesOf, connectionOf, makeFirstPlayer, nextPlayerPlace, padTitle, pickProfile, profileChoices,
-  useBatteries, useConnections, usePadProfile, usePadVariant } from "./widgetModel";
+  useBatteries, useConnections, usePadProfile, usePadVariant, profileForEdit } from "./widgetModel";
 import "./control.css";
 
 /** Buttons the menus never use: pressing one on the pad jumps the bar to it. */
@@ -91,9 +91,12 @@ export function ControlExtended({ back, priority, leave }: {
     setProfile(next);
     void saveProfile(next).catch((error) => toast(errorText(error), "warn"));
   };
-  const edit = (change: (draft: Profile) => void) => {
-    if (!profile) return;
-    const next: Profile = JSON.parse(JSON.stringify(profile));
+  const edit = async (change: (draft: Profile) => void) => {
+    if (!profile || !pad) return;
+    let into = profile;
+    try { into = await profileForEdit(profile, game, state?.gameName ?? "", pad.kind); } // Core 3.4.0 (N1175)
+    catch (error) { toast(errorText(error), "warn"); return; }
+    const next: Profile = JSON.parse(JSON.stringify(into));
     change(next);
     save(next);
   };
@@ -265,7 +268,7 @@ export function ControlExtended({ back, priority, leave }: {
     <div className="core-ctlx-body">
       <div className="core-ctlx-left">
         <div className="core-ctlx-art">
-          <ControllerDrawing pad={def} variant={variant} width={410} height={270} lit={new Set([...lit, current])} focused={current} labels={labels} />
+          <ControllerDrawing pad={def} variant={variant} width={410} height={270} lit={lit} focused={current} labels={labels} />
         </div>
         <div className={`core-ctlx-bar${focus.zone === "bar" ? " is-focused" : ""}`}>
           <span className="core-ctlx-key">{nameOf(def, current)}</span>

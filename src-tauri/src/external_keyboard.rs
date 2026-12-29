@@ -29,7 +29,7 @@ use windows_sys::Win32::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
             SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-            KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_LEFT, VK_RETURN, VK_RIGHT,
+            KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CONTROL, VK_LEFT, VK_RETURN, VK_RIGHT, VK_V,
         },
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::{
@@ -191,6 +191,9 @@ pub(crate) struct KeyboardSession {
     pad_haptics: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     accent: Option<String>,
+    /// Core 3.4.0 (M34Motion3): opened over a game with hold Home + Y; it rises and leaves the drawing's way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    game: bool,
 }
 
 #[derive(Clone)]
@@ -242,13 +245,15 @@ pub(crate) fn observe(origin: Option<Origin>, clicked: Option<Click>) {
 }
 
 pub(crate) fn present_for(app: &AppHandle, origin: Option<Origin>) -> Option<u32> {
+    // Core 3.4.0 (code check N0768): the window checks in is_current() can wait on the main thread, which may itself be waiting
+    // for SESSION in a command or in show/hide. The session is copied, the lock let go for the checks, then taken again briefly.
+    let active = SESSION.lock().unwrap().clone()?;
+    if if active.manual { active.is_current() } else { origin == Some(active.origin) } { return Some(active.info.token); }
     let mut session = SESSION.lock().unwrap();
-    if let Some(active) = session.as_ref() {
-        if if active.manual { active.is_current() } else { origin == Some(active.origin) } { return Some(active.info.token); }
-        *session = None;
-        drop(session);
-        hide(app);
-    }
+    if !session.as_ref().is_some_and(|now| now.info.token == active.info.token) { return session.as_ref().map(|now| now.info.token); }
+    *session = None;
+    drop(session);
+    hide(app);
     None
 }
 
@@ -257,6 +262,33 @@ pub(crate) fn toggle_by_hand(app: &AppHandle, window: HWND, scope: Scope) {
     if dismiss(app) { return; }
     let opened = Origin::by_hand(window, scope).is_some_and(|origin| show(app, origin, None, true).is_some());
     crate::log::info(&format!("keyboard: opened by hand={opened}"));
+}
+
+/// Core 3.4.0 (M34Keys, eternal/game_keyboard.rs): the keyboard over a game, opened by hand with hold Home + Y. Tied to the
+/// game's window in front (a manual session); the pad reaches it through guide.rs's gameplay path while it is up.
+static GAME_TOKEN: AtomicU32 = AtomicU32::new(0);
+static OPENING_OVER_GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn open_over_game(app: &AppHandle, window: HWND) -> bool {
+    let mut pid = 0;
+    if window.is_null() || unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0 || pid == 0 || pid == std::process::id() { return false; }
+    let origin = Origin { window: window as isize, pid, scope: Scope::Anywhere };
+    OPENING_OVER_GAME.store(true, Ordering::Release);
+    let shown = show(app, origin, None, true);
+    OPENING_OVER_GAME.store(false, Ordering::Release);
+    match shown {
+        Some(token) => { GAME_TOKEN.store(token, Ordering::Release); true }
+        None => false,
+    }
+}
+
+/// The keyboard over a game, while it is up: its token.
+pub(crate) fn game_session() -> Option<u32> {
+    let token = GAME_TOKEN.load(Ordering::Acquire);
+    if token == 0 { return None; }
+    let open = SESSION.lock().unwrap().as_ref().is_some_and(|active| active.info.token == token);
+    if !open { GAME_TOKEN.store(0, Ordering::Release); }
+    open.then_some(token)
 }
 
 pub(crate) fn dismiss(app: &AppHandle) -> bool {
@@ -406,8 +438,12 @@ fn work(app: AppHandle, automation: IUIAutomation, pending: mpsc::Receiver<Reque
                 let manual = SESSION.lock().unwrap().as_ref().is_some_and(|active| active.info.token == token && active.manual);
                 let matched = manual || bound.as_ref().is_some_and(|(current, origin, field)| *current == token
                     && focused_edit(&automation, *origin).is_some_and(|focused| same_element(&automation, field, &focused)));
+                // Core 3.4.0 (code check N0768): is_current() runs without SESSION held (it can wait on the main thread); the token
+                // is confirmed again under the lock right before the keys go out.
+                let active = SESSION.lock().unwrap().clone().filter(|active| active.info.token == token);
+                let still_current = active.as_ref().is_some_and(ActiveSession::is_current);
                 let session = SESSION.lock().unwrap();
-                let still_current = session.as_ref().is_some_and(|active| active.info.token == token && active.is_current());
+                let still_current = still_current && session.as_ref().is_some_and(|active| active.info.token == token);
                 if !matched || !still_current || response.is_closed() {
                     drop(session);
                     if still_current && !matched { dismiss(&app); }
@@ -438,10 +474,10 @@ fn show(app: &AppHandle, origin: Origin, field: Option<AutomationRect>, manual: 
         let appearance = user.settings.aster.as_ref();
         KeyboardSession {
             token,
-            language: match user.settings.language.as_str() {
-                id @ ("en" | "de" | "es" | "fr" | "it" | "ru") => id.to_owned(),
-                _ => String::new(),
-            },
+            // Any of Aster's languages: the page loads its strings and ignores what it doesn't know.
+            language: Some(user.settings.language.as_str())
+                .filter(|id| id.len() <= 16 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+                .unwrap_or_default().to_owned(),
             theme: if appearance.and_then(|settings| settings.get("theme")).and_then(|value| value.as_str()) == Some("light") { "light" } else { "dark" },
             top: placement.top,
             sounds: user.settings.sounds,
@@ -449,6 +485,7 @@ fn show(app: &AppHandle, origin: Origin, field: Option<AutomationRect>, manual: 
             pad_haptics: appearance.and_then(|s| s.get("padHaptics")).and_then(|v| v.as_bool()).unwrap_or(true),
             accent: appearance.and_then(|settings| settings.get("accent")).and_then(|value| value.as_str())
                 .filter(|value| accent(value)).map(str::to_owned),
+            game: OPENING_OVER_GAME.swap(false, Ordering::AcqRel),
         }
     };
     *SESSION.lock().unwrap() = Some(ActiveSession { origin, info: info.clone(), manual });
@@ -533,6 +570,11 @@ fn packets(action: &str, text: Option<&str>) -> Result<Vec<INPUT>, &'static str>
             Ok(text.encode_utf16().flat_map(|unit| key(0, unit, KEYEVENTF_UNICODE)).collect())
         }
         "backspace" => Ok(key(VK_BACK, 0, 0).to_vec()),
+        // The program pastes by itself: what is copied never passes through Aster.
+        "paste" => {
+            let ([hold, let_go], [down, up]) = (key(VK_CONTROL, 0, 0), key(VK_V, 0, 0));
+            Ok(vec![hold, down, up, let_go])
+        }
         "enter" => Ok(key(VK_RETURN, 0, 0).to_vec()),
         "left" => Ok(key(VK_LEFT, 0, KEYEVENTF_EXTENDEDKEY).to_vec()),
         "right" => Ok(key(VK_RIGHT, 0, KEYEVENTF_EXTENDEDKEY).to_vec()),
@@ -552,6 +594,16 @@ pub(crate) async fn external_keyboard_key(webview: WebviewWindow, token: u32, ac
     let (response, outcome) = oneshot::channel();
     WORKER.get().ok_or(UNAVAILABLE)?.try_send(Request::Key(token, packets(&action, text.as_deref())?, response)).map_err(|_| UNAVAILABLE)?;
     tokio::time::timeout(Duration::from_secs(2), outcome).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?
+}
+
+#[link(name = "user32")]
+unsafe extern "system" { fn IsClipboardFormatAvailable(format: u32) -> i32; }
+
+/// Whether some text is copied, for the Paste key. Nothing is read.
+#[tauri::command]
+pub(crate) fn clipboard_has_text() -> bool {
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 }
 }
 
 #[tauri::command]
@@ -579,12 +631,12 @@ const SDL_AXIS_RIGHT_TRIGGER: i32 = 5;
 const TRIGGER_PRESS: i16 = 18_000;
 const TRIGGER_RELEASE: i16 = 14_000;
 
-const CONTROLS: [(KeyboardControl, &str); 14] = [
+const CONTROLS: [(KeyboardControl, &str); 15] = [
     (Button(0), "a"), (Button(1), "b"), (Button(2), "x"), (Button(3), "y"), (Button(6), "menu"),
     (Button(9), "lb"), (Button(10), "rb"), (Button(11), "up"), (Button(12), "down"),
     (Button(13), "left"), (Button(14), "right"),
     (Trigger(SDL_AXIS_LEFT_TRIGGER), "lt"), (Trigger(SDL_AXIS_RIGHT_TRIGGER), "rt"),
-    (Button(7), "l3"),
+    (Button(7), "l3"), (Button(8), "r3"),
 ];
 
 #[derive(Default)]
@@ -753,6 +805,8 @@ mod tests {
             key[0].Anonymous.ki.wScan
         }).collect();
         assert_eq!(String::from_utf16(&encoded).unwrap(), "è🎮");
+        let keys: Vec<_> = packets("paste", None).unwrap().iter().map(|input| unsafe { (input.Anonymous.ki.wVk, input.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP != 0) }).collect();
+        assert_eq!(keys, [(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)]);
         assert!(packets("text", Some("line\n")).is_err());
         assert!(packets("close", None).is_err());
     }

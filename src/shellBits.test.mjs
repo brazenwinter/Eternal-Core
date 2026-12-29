@@ -48,9 +48,9 @@ test("the bar: one download's percent, several as all of it together, grey when 
   assert.equal(clockBar([row("A", "running", 2, 2, 0), row("B", "running", 1, 2, 1)]).installing, false);
 });
 
-test("Activities shows five rows, then the count of the rest, with no scroll bar", () => {
+test("Activities shows six rows (3.5.0, T34Activities; 3.4.0 had eight), then the count of the rest, with no scroll bar", () => {
   const drop = readFileSync(new URL("./eternal/shell/CoreActivities.tsx", import.meta.url), "utf8");
-  assert.match(drop, /const VISIBLE_ROWS = 5;/);
+  assert.match(drop, /const VISIBLE_ROWS = 6;/);
   assert.doesNotMatch(drop, /SetupScroll/);
   // 2.5.0 (T24Activities): the box is notice-narrow, 29.375 rem (470 px at 1080p), the clock as its header.
   const place = readFileSync(new URL("./eternal/shell/dropRules.ts", import.meta.url), "utf8");

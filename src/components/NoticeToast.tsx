@@ -62,7 +62,7 @@ export function NoticeToast({ entry, onOpen }: { entry: Notice & { theme: Notice
   const mark = <AsterIcon name={entry.media?.brand ?? NOTICE_ICONS[entry.category]} />;
   const fallback = entry.media?.icon ? <Img srcs={[entry.media.icon]} fallback={mark} /> : mark;
   const icon = covers.length
-    ? <Img className="notice-square" srcs={covers} requireShape="square" fallback={fallback} />
+    ? <Img className="notice-square" srcs={covers} requireShape="square" cacheLocalCover edge={256} fallback={fallback} />
     : fallback;
   return <NotificationBanner theme={entry.theme} tone={entry.tone} title={noticeText(entry)}
     detail={entry.tone === "warn" && entry.message?.key === TEXTURE_SERVER_UNREACHABLE ? undefined : entry.media?.detail || noticeCategoryText(entry)}

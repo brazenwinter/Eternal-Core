@@ -35,6 +35,22 @@ let deadline: number | undefined;
 let finishing: PanelWindow | undefined;
 const closingCurrent = () => finishing !== undefined && finishing === panel;
 let presenting: HTMLElement | undefined;
+// WebView2 converts physical bounds to integer DIPs and then to integer CSS pixels
+// under page zoom. Each rounding step can differ by up to 1 px in its own unit
+// (< dpiScale + scale physical px): <= 2 * scale when the page is magnified, and
+// up to 4 px at 300 % when it is reduced over a game that lowered the resolution.
+export function controlCenterViewportFits(
+  viewport: { innerWidth: number; innerHeight: number; devicePixelRatio?: number },
+  layout: { width: number; height: number },
+) {
+  const scale = viewport.devicePixelRatio || 1;
+  if (!(scale > 0 && viewport.innerWidth > 0 && viewport.innerHeight > 0 && layout.width > 0 && layout.height > 0)) {
+    return false;
+  }
+  const tolerance = Math.max(4, scale * 2);
+  return Math.abs(viewport.innerWidth * scale - layout.width) <= tolerance
+    && Math.abs(viewport.innerHeight * scale - layout.height) <= tolerance;
+}
 // An exclusive title can give the monitor back at a different resolution and DPI.
 // Keep the content unmounted until the *child* has laid out the final viewport.
 export async function controlCenterPresented(target: HTMLElement, layout: boolean | {
@@ -55,9 +71,7 @@ export async function controlCenterPresented(target: HTMLElement, layout: boolea
       const timeout = window.setTimeout(finish, 1250);
       const ready = () => {
         if (panel !== opening || child.closed || performance.now() >= until) return finish();
-        const scale = child.devicePixelRatio || 1;
-        if (Math.abs(child.innerWidth * scale - layout.width) <= scale &&
-            Math.abs(child.innerHeight * scale - layout.height) <= scale) return finish(true);
+        if (controlCenterViewportFits(child, layout)) return finish(true);
         frame = child.requestAnimationFrame(ready);
       };
       frame = child.requestAnimationFrame(ready);
@@ -129,7 +143,10 @@ export async function makeControlCenterWindow(ticket: number, onClosed: () => vo
   page.documentElement.lang = shell.lang;
   page.documentElement.setAttribute("style", shell.getAttribute("style") ?? "");
   const app = document.querySelector<HTMLElement>(".app");
-  target.className = app?.className ?? "app";
+  // Aster is idle and without focus behind the game, this window is not. The mark is the one surfaceMarks.ts writes
+  // in Aster's own window: the hints here are read over the Control Center, not over the Home's art.
+  target.className = (app?.className ?? "app").replace(/\bis-(?:idle|ambient)\b/g, "");
+  target.dataset.shows = "cc-fullscreen";
   target.setAttribute("style", app?.getAttribute("style") ?? "");
   const sheets = [...document.querySelectorAll("link[rel=stylesheet], style")].map(sheet => {
     const copy = page.importNode(sheet, true);
@@ -144,6 +161,15 @@ export async function makeControlCenterWindow(ticket: number, onClosed: () => vo
   await Promise.race([Promise.all(sheets), new Promise(resolve => setTimeout(resolve, 350))]);
   markControlCenterStep("popup-styles");
   if (child.closed) return;
+  // Core 3.4.0 (code check N1072): a new window over one still closing takes its place cleanly: the old one's input
+  // binding goes and its window closes, and the old close's timer can no longer close this new one.
+  const previous = panel;
+  if (previous && previous.child !== child) {
+    window.clearTimeout(deadline);
+    exit = undefined;
+    panel = undefined;
+    previous.dispose();
+  }
   const unbind = bindPanelInput(child, ticket);
   trackGuidePresentation(ticket);
   target.dataset.preparing = "";

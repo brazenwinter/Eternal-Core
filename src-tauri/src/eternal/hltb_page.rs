@@ -31,7 +31,15 @@ const CAPTURE: &str = r#"(() => {
   const box = window.__coreHltb = { rows: null };
   const keep = (json) => {
     try {
-      const rows = !json ? null : Array.isArray(json.data) ? json.data : Array.isArray(json.results) ? json.results : Array.isArray(json.games) ? json.games : null;
+      // 3.4.0 (tour 34): the rows wherever the answer keeps them, up to three levels down.
+      const isRow = (row) => row && typeof row === "object" && ("comp_main" in row || "game_name" in row);
+      const find = (value, depth) => {
+        if (Array.isArray(value)) { if (value.some(isRow)) return value; if (!depth) return null; for (const item of value.slice(0, 8)) { const got = find(item, depth - 1); if (got) return got; } return null; }
+        if (!value || typeof value !== "object" || !depth) return null;
+        for (const key of Object.keys(value)) { const got = find(value[key], depth - 1); if (got) return got; }
+        return null;
+      };
+      const rows = find(json, 3);
       if (rows && rows.some((row) => row && typeof row === "object" && "comp_main" in row)) box.rows = rows.slice(0, 40);
     } catch {}
   };
@@ -151,7 +159,7 @@ async fn read(window: &tauri::WebviewWindow) -> Option<Value> {
 }
 
 /// One search on the open page: its rows (the captured answer, else the cards), or `Ok(empty)` for "no results".
-async fn rows_for(window: &tauri::WebviewWindow) -> Result<Vec<Value>, String> {
+async fn rows_for(window: &tauri::WebviewWindow, previous: Option<&str>) -> Result<(Vec<Value>, Option<String>), String> {
     let started = tokio::time::Instant::now();
     let mut last_cards = 0usize;
     let mut steady = 0;
@@ -159,17 +167,20 @@ async fn rows_for(window: &tauri::WebviewWindow) -> Result<Vec<Value>, String> {
     while started.elapsed() < LIMIT {
         tokio::time::sleep(Duration::from_millis(400)).await;
         let Some(state) = read(window).await else { continue };
-        if let Some(rows) = state["rows"].as_array().filter(|rows| !rows.is_empty()) { return Ok(rows.clone()); }
+        // 3.4.0 (N0107): after a navigate the old page stays live until the new one commits; nothing it says counts.
+        let url = state["url"].as_str().map(str::to_owned);
+        if previous.is_some() && url.as_deref() == previous { continue; }
+        if let Some(rows) = state["rows"].as_array().filter(|rows| !rows.is_empty()) { return Ok((rows.clone(), url)); }
         if state["ready"].as_bool() != Some(true) { continue; }
         let at = *ready_since.get_or_insert_with(tokio::time::Instant::now);
         let cards = state["cards"].as_array().cloned().unwrap_or_default();
         // The cards are drawn a few at a time: two reads with the same count and they're all there.
         if !cards.is_empty() {
             if cards.len() == last_cards { steady += 1; } else { steady = 0; last_cards = cards.len(); }
-            if steady >= 1 { return Ok(cards); }
+            if steady >= 1 { return Ok((cards, url)); }
             continue;
         }
-        if state["empty"].as_bool() == Some(true) && at.elapsed() > Duration::from_millis(1200) { return Ok(Vec::new()); }
+        if state["empty"].as_bool() == Some(true) && at.elapsed() > Duration::from_millis(1200) { return Ok((Vec::new(), url)); }
         // Core 3.3.0 (3.2.0 tour N11, "the site changed"): a page that neither drew a result card nor said "no results" isn't
         // a miss: its cards may be drawn another way now. Say so, so nothing is remembered as "no times".
         if at.elapsed() > Duration::from_secs(8) { return Err("the page drew no result cards it could read".into()); }
@@ -184,12 +195,14 @@ pub async fn lookup(app: &AppHandle, name: &str, app_id: Option<u32>) -> Result<
     let _gate = GATE.lock().await;
     let closing = Closing(hidden_window(app, first)?);
     let window = &closing.0;
-    let rows = rows_for(window).await?;
+    let (rows, mut last_url) = rows_for(window, None).await?;
     if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) { return Ok(Some(times)); }
     for shorter in fallback_names(name) {
         let Some(url) = search_url(&shorter) else { continue };
-        if window.navigate(url).is_err() { break; }
-        let Ok(rows) = rows_for(window).await else { break };
+        // 3.4.0 (N0108): a shorter search that can't be read is an error, never "no times".
+        window.navigate(url).map_err(|error| format!("couldn't open the shorter search ({error})"))?;
+        let (rows, url) = rows_for(window, last_url.as_deref()).await?;
+        last_url = url;
         if let Some(times) = pick_row(&rows, &shorter, app_id).and_then(times_from_row) {
             crate::log::info(&format!("[core] hltb page: {name} found as {shorter}"));
             return Ok(Some(times));

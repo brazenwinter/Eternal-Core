@@ -698,7 +698,9 @@ pub fn read_entity(state: &Value) -> Option<HomeEntity> {
     let attributes = state.get("attributes").cloned().unwrap_or(Value::Null);
     let attribute = |name: &str| attributes.get(name);
     let device_class = short(attribute("device_class"), 40);
-    let kind = kind_of(&domain, device_class.as_deref());
+    // Core 3.4.0: a scene that would also change a lock, garage or alarm is shown but can't be run from a tile (the
+    // same rule as home_lights.rs: running it would do those too, with no phone confirmation).
+    let kind = if domain == "scene" && super::home_lights::scene_reaches_security(state) { "show" } else { kind_of(&domain, device_class.as_deref()) };
     let mut level = None;
     let mut adjustable = false;
     match domain.as_str() {
@@ -785,7 +787,7 @@ pub fn service_for(entity: &HomeEntity, action: &str, value: Option<f64>) -> Res
         ("switch", "toggle") => ("switch", "toggle", json!({})),
         ("fan", "toggle") => ("fan", "toggle", json!({})),
         ("input_boolean", "toggle") => ("input_boolean", "toggle", json!({})),
-        ("scene", "toggle") => ("scene", "turn_on", json!({})),
+        ("scene", "toggle") if entity.kind == "scene" => ("scene", "turn_on", json!({})),
         ("cover", "toggle") => ("cover", "toggle", json!({})),
         ("media_player", "toggle") => ("media_player", "toggle", json!({})),
         ("media_player", "level") => ("media_player", "volume_set",
@@ -924,7 +926,13 @@ mod socket {
         socket.send(Message::text(json!({ "type": "auth", "access_token": token }).to_string())).await.map_err(|_| "Home Assistant didn't answer".to_owned())?;
         drop(token);
         let answer = next(&mut socket).await.ok_or("Home Assistant didn't answer")?;
-        if answer.get("type").and_then(Value::as_str) != Some("auth_ok") { return Err(REFUSED.into()); }
+        // Core 3.4.0: only Home Assistant's own "auth_invalid" means the token was refused; a slow or missing answer
+        // is just no answer, so the listener tries again.
+        match answer.get("type").and_then(Value::as_str) {
+            Some("auth_ok") => {}
+            Some("auth_invalid") => return Err(REFUSED.into()),
+            _ => return Err("Home Assistant didn't answer".into()),
+        }
         Ok(socket)
     }
 
@@ -1009,7 +1017,13 @@ mod socket {
         socket.send(Message::text(json!({ "type": "auth", "access_token": token }).to_string())).await.map_err(|_| "Home Assistant didn't answer".to_owned())?;
         drop(token);
         let answer = next(&mut socket).await.ok_or("Home Assistant didn't answer")?;
-        if answer.get("type").and_then(Value::as_str) != Some("auth_ok") { return Err(REFUSED.into()); }
+        // Core 3.4.0: only Home Assistant's own "auth_invalid" means the token was refused; a slow or missing answer
+        // is just no answer, so the listener tries again.
+        match answer.get("type").and_then(Value::as_str) {
+            Some("auth_ok") => {}
+            Some("auth_invalid") => return Err(REFUSED.into()),
+            _ => return Err("Home Assistant didn't answer".into()),
+        }
         socket.send(Message::text(json!({ "id": 1, "type": "subscribe_events", "event_type": EVENT_IN }).to_string())).await
             .map_err(|_| "Home Assistant didn't answer".to_owned())?;
         set_status(true, None);

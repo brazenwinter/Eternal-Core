@@ -2,7 +2,7 @@
 // node --experimental-strip-types --test src/steamFriendNoticeModel.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STEAM_FRIEND_NOTIFY_DEFAULTS, steamFriendChanges, steamFriendNotifySettings } from "./steamFriendNoticeModel.ts";
+import { followSteamFriends, STEAM_FRIEND_NOTIFY_DEFAULTS, STEAM_SETTLES_MS, steamFriendChanges, steamFriendNotifySettings } from "./steamFriendNoticeModel.ts";
 
 const giulia = { key: "g", name: "Giulia", avatar: "https://avatars.steamstatic.com/a_medium.jpg", online: true };
 const marco = { key: "m", name: "Marco", avatar: null, online: false };
@@ -62,6 +62,62 @@ test("many friends online at once is Steam reconnecting", () => {
   assert.deepEqual(steamFriendChanges(before, after, all), []);
   const two = read({ people: offline.map((person, n) => ({ ...person, online: n < 2 })) });
   assert.deepEqual(kinds(steamFriendChanges(before, two, all)), ["online:f0", "online:f1"]);
+});
+
+test("Steam starting fills its list one friend at a time, and nobody already online is announced", () => {
+  const now = 1_798_140_804_000;
+  const friends = online => read({ people: Array.from({ length: 8 }, (_, n) => ({ key: "f" + n, name: "F" + n, online: n < online })) });
+  const known = Array.from({ length: 6 }, (_, n) => "f" + n);
+  // As in the log of 24 December: nobody, one after 60 seconds, six after 90; the servers already named the six.
+  let { watch, notices } = followSteamFriends(null, friends(0), all, now, { known });
+  assert.deepEqual(notices, []);
+  for (const [after, online] of [[60_000, 1], [75_000, 2], [90_000, 6]]) {
+    ({ watch, notices } = followSteamFriends(watch, friends(online), all, now + after));
+    assert.deepEqual(notices, []);
+  }
+  // Somebody who was not online when Steam started is news at once, without waiting.
+  ({ watch, notices } = followSteamFriends(watch, friends(7), all, now + 100_000));
+  assert.deepEqual(kinds(notices), ["online:f6"]);
+  // Steam loses its connection: the same friends coming back are not news.
+  ({ watch, notices } = followSteamFriends(watch, friends(0), all, now + 600_000));
+  ({ watch, notices } = followSteamFriends(watch, friends(1), all, now + 610_000));
+  assert.deepEqual(notices, []);
+  // Without the servers' answer nobody is announced until Steam has had time to settle.
+  ({ watch } = followSteamFriends(null, friends(0), all, now));
+  assert.deepEqual(followSteamFriends(watch, friends(1), all, now + 60_000).notices, []);
+  assert.deepEqual(kinds(followSteamFriends(watch, friends(1), all, now + STEAM_SETTLES_MS).notices), ["online:f0"]);
+  // After a game Steam's list is already whole.
+  ({ watch } = followSteamFriends(null, friends(3), all, now, { steady: true }));
+  assert.deepEqual(kinds(followSteamFriends(watch, friends(4), all, now + 10_000).notices), ["online:f3"]);
+});
+
+test("a reconnect is not news with a single friend online, when part of the list drops, or during a game", () => {
+  const now = 1_798_140_804_000;
+  const friends = online => read({ people: Array.from({ length: 8 }, (_, n) => ({ key: "f" + n, name: "F" + n, online: online.includes(n) })) });
+  let { watch, notices } = followSteamFriends(null, friends([0]), all, now, { known: ["f0"] });
+  ({ watch, notices } = followSteamFriends(watch, friends([]), all, now + 600_000, { known: ["f0"] }));
+  ({ watch, notices } = followSteamFriends(watch, friends([0]), all, now + 610_000));
+  assert.deepEqual(notices, []);
+  // Between two reads the list emptied and began to fill again.
+  ({ watch } = followSteamFriends(null, friends([0, 1, 2, 3, 4]), all, now, { known: [] }));
+  ({ watch, notices } = followSteamFriends(watch, friends([0]), all, now + 600_000, { known: ["f0", "f1", "f2", "f3", "f4"] }));
+  ({ watch, notices } = followSteamFriends(watch, friends([0, 1]), all, now + 610_000));
+  assert.deepEqual(notices, []);
+  // One friend really leaving starts nothing, and is news when back.
+  ({ watch } = followSteamFriends(null, friends([0, 1]), all, now, { steady: true }));
+  ({ watch } = followSteamFriends(watch, friends([1]), all, now + 10_000));
+  assert.deepEqual(kinds(followSteamFriends(watch, friends([0, 1]), all, now + 20_000).notices), ["online:f0"]);
+  // A game just closed and Steam is still filling its list: its servers say who was already there.
+  ({ watch } = followSteamFriends(null, friends([0]), all, now, { steady: true, known: ["f0", "f1"] }));
+  assert.deepEqual(kinds(followSteamFriends(watch, friends([0, 1, 2]), all, now + 10_000).notices), ["online:f2"]);
+});
+
+test("while Steam starts only what was sent after that is news", () => {
+  const now = 1_798_140_804_000;
+  const { watch } = followSteamFriends(null, read(), all, now, { known: ["g"] });
+  const at = seconds => read({ messages: [{ key: "g", count: 1, at: now / 1000 + seconds }], games: [{ key: "m", appid: 730, at: now / 1000 + seconds }] });
+  assert.deepEqual(followSteamFriends(watch, at(-3600), all, now + 10_000).notices, []);
+  assert.deepEqual(kinds(followSteamFriends(watch, at(5), all, now + 10_000).notices), ["game:m", "message:g"]);
 });
 
 test("a friend Steam no longer names raises nothing, and one read raises at most six", () => {

@@ -100,12 +100,35 @@ export async function forgeBeforePlay(game: Game): Promise<boolean> {
     if (answer.updated) toast(t("{name} updated, so Forge placed its mods again.", { name: game.name }), "info");
     else if (answer.repaired) toast(answer.repaired === 1 ? t("Forge put back one missing mod file.") : t("Forge put back {n} missing mod files.", { n: answer.repaired }), "info");
     if (answer.offline) {
-      await forge.offlineLaunch(ref);
+      // Core 3.4.0 (code check notes N0387, N1293): a failed offline launch never falls back to the normal launch, which
+      // would start the game online, with anti-cheat, and the offline profile's mods in place.
+      try {
+        await forge.offlineLaunch(ref);
+      } catch (error) {
+        toast(errorText(error), "warn");
+        return false;
+      }
       toast(t("Started through the game's own offline mode, without anti-cheat. Online modes stay off for this session."), "info");
       return false;
     }
+    if (answer.loader) {
+      // Core 3.4.0 (code check 15): a script extender loads only when the game starts through its loader.
+      try {
+        await forge.loaderLaunch(ref);
+        toast(t("Started through the script extender, so the mods that need it load."), "info");
+        return false;
+      } catch (error) {
+        console.warn("[core] forge loader launch", error);
+        toast(t("The script extender didn't start, so the game starts the usual way."), "warn");
+      }
+    }
   } catch (error) {
     console.warn("[core] forge before play", error);
+    // The offline profile on with a failed check: never the normal launch (notes N0387, N1293).
+    if (useForgeTiles.getState().byId[game.id]?.summary?.profile === "Offline modded") {
+      toast(errorText(error), "warn");
+      return false;
+    }
   } finally {
     checking.delete(game.id);
   }

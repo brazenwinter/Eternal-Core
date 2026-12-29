@@ -23,6 +23,13 @@
   animation: core-bloom-in var(--core-dur-4, 600ms) var(--core-ease-out) both; }
 @keyframes core-bloom-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
 
+/* 3.4.0: the name holds the focus when the top part has nothing else (A or X opens Console options): Core's short
+   white line under it. */
+.core-console-name.is-focused { position: relative; }
+.core-console-name.is-focused::after { content: ""; position: absolute; left: .04em; bottom: .02em; width: 1.2em; height: 4px;
+  border-radius: 2px; background: #fff; transform-origin: left center; animation: core-console-name-line var(--core-dur-2, 200ms) var(--core-ease-pop, cubic-bezier(.34, 1.4, .64, 1)) both; }
+@keyframes core-console-name-line { from { opacity: 0; transform: scaleX(.2); } }
+@media (prefers-reduced-motion: reduce) { .core-console-name.is-focused::after { animation: none; } }
 .core-console-name { margin: 0; font-size: 5.25rem; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; color: var(--core-ink, #f4f4f1); }
 .core-console-sub { display: flex; align-items: center; gap: 1.6rem; margin: .5rem 0 0 .25rem; font-size: 1.5rem; font-weight: 600; color: rgb(244 244 241 / .72); }
 .core-console-ready { display: inline-flex; align-items: center; gap: .55rem; font-size: 1.375rem; font-weight: 650; color: #4fd58b; }
@@ -214,3 +221,62 @@
 @media (prefers-reduced-motion: reduce) {
   .core-console-inner :is(.core-console-mini, .core-console-note, .core-console-caption) { animation: none !important; }
 }
+
+/* ——— Core 3.4.0 (tour 24, board M34Emulation): a console page, cleared. The name (64 px at 1080p), one mark beside it, and
+   the games straight under them (they start about 228 px down instead of four lines lower). Everything else is on X. ——— */
+.core-console-head.is-cleared { padding-bottom: .5rem; }
+.core-console-line { display: flex; align-items: center; gap: 1.5rem; min-width: 0; }
+.core-console-head.is-cleared .core-console-name { font-size: 4rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The mark: a green tick in a 36 px circle when everything is ready. */
+.core-console-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.core-console-mark.is-ready { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: rgb(79 213 139 / .18); color: #4fd58b; }
+.core-console-mark.is-ready svg { width: 1.375rem; height: 1.375rem; }
+/* When something isn't ready it speaks up: an amber pill (44 px) that says what, focusable, and A fixes it. */
+.core-console-mark.is-missing { all: unset; position: relative; display: inline-flex; align-items: center; gap: .6rem; height: 2.75rem; padding: 0 1.25rem 0 .875rem;
+  box-sizing: border-box; border-radius: 1.375rem; background: rgb(245 184 75 / .14); box-shadow: inset 0 0 0 1.5px rgb(245 184 75 / .5);
+  font-size: 1.3125rem; font-weight: 650; color: #F5B84B; white-space: nowrap; cursor: pointer;
+  transition: transform var(--core-dur-2) var(--core-ease-out), box-shadow var(--core-dur-2) var(--core-ease-out); }
+.core-console-mark.is-missing > svg { width: 1.5rem; height: 1.5rem; flex: none; }
+.core-console-mark.is-missing.is-focused { transform: translateY(-2px);
+  box-shadow: inset 0 0 0 1.5px rgb(245 184 75 / .5), var(--ui-focus-ring, 0 0 0 3px #E0314A), 0 0 1.25rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-console-mark.is-missing.is-focused::after { content: ""; position: absolute; left: 50%; bottom: -.6rem; width: 2.125rem; height: 3px; margin-left: -1.0625rem;
+  border-radius: 3px; background: var(--core-focus-line, #fff); }
+.core-console-mark.is-busy > svg { animation: core-setup-breathe 1.6s var(--core-ease-std, ease-in-out) infinite; }
+/* Board M34Motion4: the mark ticks in after the name (scale .3 to 1 with one bounce, 340 ms, 520 ms after the name starts),
+   also when readiness answers after the page opened. */
+.core-console-head.is-cleared .core-console-mark { animation: core-console-mark-in 340ms cubic-bezier(.3, 1.45, .5, 1) 520ms backwards; }
+.core-console-inner[data-motion="fade"] .core-console-mark { animation: core-console-fade var(--core-dur-2) ease backwards; }
+@keyframes core-console-mark-in { from { opacity: 0; transform: scale(.3); } }
+/* From console to console (board M34Motion4): the name slides 110 px from the side the bar moved to, over 400 ms with Core's
+   glide; the covers follow one after another (libraryBar.tsx useGridSlide, the console page's own step). */
+.core-console-head.is-cleared .core-console-inner[data-motion="next"] { --core-side: 6.875rem; }
+.core-console-head.is-cleared .core-console-inner[data-motion="prev"] { --core-side: -6.875rem; }
+.core-console-head.is-cleared .core-console-inner:is([data-motion="next"], [data-motion="prev"]) .core-console-name {
+  animation: core-console-side calc(var(--core-dur-3) + 80ms) var(--core-ease-out) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .core-console-mark, .core-console-mark.is-busy > svg { animation: none !important; }
+}
+
+/* The grid's tiles on a console page: "Continue" on the game played last (top left, a white pill), and a small screen on the
+   games on this PC (top right, 34 px). Sizes at 1080p on a 264 px tile. */
+.core-tile-continue { position: absolute; left: .875rem; top: .875rem; z-index: 4; height: 2rem; padding: 0 .75rem; display: inline-flex; align-items: center;
+  border-radius: .5625rem; background: #f4f4f1; color: #0b0b0c; font-size: 1.0625rem; font-weight: 700; line-height: 1; white-space: nowrap; pointer-events: none; }
+.core-tile-here { position: absolute; right: .75rem; top: .75rem; z-index: 4; width: 2.125rem; height: 2.125rem; display: grid; place-items: center;
+  border-radius: .625rem; background: rgb(0 0 0 / .62); color: #4fd58b; pointer-events: none; }
+.core-tile-here svg { width: 1.375rem; height: 1.375rem; }
+:root.core-aster-mode .core-tile-continue, :root.core-aster-mode .core-tile-here { display: none; }
+
+/* ——— Core 3.5.0 (his 3.4.0 tour item 10, board T34Emulation, redrawn 28 Dec): the games start right under the tabs. No
+   name, no console drawing, no count. The amber line has its own row (44 px pill, 24 px above the games, at 1080p) only
+   while something is missing; with nothing missing the top part has no height at all, so the first row sits where the
+   drawing puts it (about 28 px under the tab bar). ——— */
+.core-console-head.is-games-first { top: 1.35rem; padding-bottom: 1rem; }
+.core-console-head.is-games-first.is-empty-head { padding-bottom: 0; }
+.core-console-head.is-games-first .core-console-empty { margin-top: 0; }
+.core-console-head.is-games-first .core-console-line + .core-console-empty { margin-top: 1.5rem; }
+/* The line's pill reads as a sentence: "BIOS missing. A fixes it" (21 px, amber, the warning mark at 24 px). */
+.core-console-mark.is-missing.is-line { animation: core-console-line-in var(--core-dur-3, 320ms) var(--core-ease-out) backwards; }
+.core-console-mark.is-missing.is-line > svg { width: 1.5rem; height: 1.5rem; }
+@keyframes core-console-line-in { from { opacity: 0; transform: translateY(-.5rem); } }
+.core-console-inner[data-motion="fade"] .core-console-mark.is-line { animation: core-console-fade var(--core-dur-2) ease backwards; }
+@media (prefers-reduced-motion: reduce) { .core-console-mark.is-missing.is-line { animation: none !important; } }

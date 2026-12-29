@@ -1,0 +1,157 @@
+/* Core 3.4.0 (drawings 1 to 9, boards M33Coming to M33Motion, and the Workshop and port-achievement parts of M34Motion3),
+   drawn at 1920x1080 where 1rem = 16px. Black pages, Core's crimson #E0314A for focus with the short white line, the
+   accent where Core already reads it; VR in Aincrad purple (#B44CFF, #D46BFF, #5B1FA8). Motion copies the boards' timings
+   and curves; transform and opacity only; with Reduce Motion everything fades instead. */
+
+.core-coming, .core-ng-frame, .core-ng-first { --ng-spring: cubic-bezier(.3, 1.45, .5, 1); --ng-out: var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+
+/* ---- Coming up (M33Coming) ------------------------------------------------------------------------------------------ */
+.core-coming { position: absolute; inset: 0; color: #f4f4f1; overflow: hidden; }
+.core-coming-art { position: absolute; left: 0; top: 0; width: 100%; height: 40rem; pointer-events: none; animation: ng-art-in 700ms var(--ng-out) both; }
+.core-coming-art img { width: 100%; height: 100%; object-fit: cover; }
+.core-coming-shade {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgb(0 0 0 / .9), rgb(0 0 0 / .35) 46%, transparent 70%), linear-gradient(0deg, #000, transparent 53%),
+    linear-gradient(180deg, rgb(0 0 0 / .75), transparent 31%);
+}
+.core-coming-hero { position: absolute; left: 6.5rem; top: 11.625rem; right: 6.5rem; }
+.core-coming-kicker { font-size: 1.3125rem; font-weight: 650; color: #ffb9a0; animation: ng-slide-in 460ms var(--ng-out) 60ms both; }
+.core-coming-title { margin: .125rem 0 0; font-size: 5.25rem; line-height: 1.25; font-weight: 700; letter-spacing: -.02em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 70rem; animation: ng-slide-in 460ms var(--ng-out) 60ms both; }
+.core-coming-meta { margin-top: .25rem; font-size: 1.5625rem; font-weight: 600; color: rgb(244 244 241 / .72); animation: ng-rise 360ms var(--ng-out) 160ms both; }
+.core-coming-buttons { display: flex; gap: 1rem; margin-top: 1.75rem; animation: ng-rise 360ms var(--ng-out) 200ms both; }
+.core-coming-btn {
+  display: inline-flex; align-items: center; gap: .75rem; height: 3.875rem; padding: 0 1.75rem; border-radius: 1rem; box-sizing: border-box;
+  background: rgb(0 0 0 / .45); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); font-size: 1.3125rem; font-weight: 650;
+}
+.core-coming-btn svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.core-coming-btn.is-white { background: #f4f4f1; color: #0b0b0c; box-shadow: none; font-size: 1.4375rem; font-weight: 600; }
+.core-coming-btn.is-white svg { fill: #0b0b0c; stroke: none; }
+.core-coming-btn .is-tick { stroke: #4fd58b; stroke-width: 2.6; }
+.core-coming-count { position: absolute; right: 0; top: 1.25rem; display: flex; gap: 1.75rem; animation: ng-rise 360ms var(--ng-out) 220ms both; }
+.core-coming-count span { display: grid; justify-items: center; min-width: 5.5rem; }
+.core-coming-count b { font-size: 4.625rem; line-height: 1.25; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.core-coming-count i { font-style: normal; font-size: 1.2rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+
+.core-coming-line { position: absolute; left: 6.5rem; right: 0; top: 30.25rem; bottom: 5rem; }
+.core-coming-rule { position: absolute; left: 0; right: 0; top: 2.25rem; height: 2px; background: rgb(244 244 241 / .22); transform-origin: left center;
+  animation: ng-draw 660ms var(--ng-out) 240ms both; }
+.core-coming-track { position: absolute; left: 0; top: 0; display: flex; gap: 1.5rem;
+  transform: translateX(calc(var(--core-coming-shift, 0) * -22.125rem));
+  transition: transform var(--core-dur-3, 320ms) var(--core-ease-std, ease); }
+.core-coming-stop { width: 20.625rem; flex: none; }
+.core-coming-date { position: relative; display: flex; align-items: baseline; gap: .5rem; height: 2.25rem; padding-left: 1.75rem;
+  animation: ng-rise 360ms var(--ng-out) calc(340ms + var(--core-coming-i, 0) * 60ms) both; }
+.core-coming-date b { font-size: 1.375rem; font-weight: 650; }
+.core-coming-date i { margin-left: auto; font-style: normal; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-coming-dot { position: absolute; left: 0; top: 1.8rem; width: 1rem; height: 1rem; border-radius: 50%; background: rgb(244 244 241 / .5);
+  animation: ng-pop 260ms var(--ng-spring) calc(300ms + var(--core-coming-i, 0) * 60ms) both; }
+.core-coming-dot.is-next { background: #E0314A; }
+.core-coming-card { position: relative; margin-top: 1.75rem; height: 23.25rem; border-radius: 1.25rem; overflow: hidden; background: #0d0d10;
+  animation: ng-card-in 440ms var(--ng-spring) calc(340ms + var(--core-coming-i, 0) * 60ms) both;
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-out, ease), box-shadow var(--core-dur-1, 120ms) linear; }
+.core-coming-card img { width: 100%; height: 100%; object-fit: cover; }
+.core-coming-stop.is-focused .core-coming-card { transform: scale(1.03); box-shadow: 0 0 0 4px var(--core-focus, #E0314A), 0 18px 40px rgb(0 0 0 / .6); }
+.core-coming-card-name { position: absolute; left: 1rem; right: 1rem; bottom: 1rem; font-size: 1.25rem; font-weight: 700; text-shadow: 0 2px 8px rgb(0 0 0 / .8); }
+.core-coming-tag { position: absolute; left: .875rem; top: .875rem; padding: .25rem .625rem; border-radius: .5rem; background: rgb(0 0 0 / .6);
+  font-size: .9375rem; font-weight: 700; color: #ffb9a0; }
+.core-coming-later { position: absolute; left: 6.5rem; right: 6.5rem; bottom: 2.25rem; font-size: 1.25rem; font-weight: 600; color: rgb(244 244 241 / .62);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: ng-rise 360ms var(--ng-out) 600ms both; }
+.core-coming-later b { color: #f4f4f1; font-weight: 650; }
+.core-coming-empty { position: absolute; left: 6.5rem; top: 14rem; display: grid; gap: .75rem; max-width: 52rem; }
+.core-coming-empty b { font-size: 2.25rem; font-weight: 700; }
+.core-coming-empty span { font-size: 1.375rem; color: rgb(244 244 241 / .62); }
+
+/* The story so far (M33Series): the line runs from the game he finished to the one that's coming. */
+.core-coming-story { margin-top: 2rem; animation: ng-rise 360ms var(--ng-out) 260ms both; }
+.core-coming-story-title { font-size: 1.25rem; font-weight: 650; color: rgb(244 244 241 / .72); }
+.core-coming-story-line { position: relative; display: flex; gap: 2.5rem; margin-top: .75rem; padding-top: 1rem; }
+.core-coming-story-line::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgb(244 244 241 / .3);
+  transform-origin: left center; animation: ng-draw 660ms var(--ng-out) 300ms both; }
+.core-coming-story-stop { display: grid; gap: .25rem; min-width: 14rem; font-size: 1.0625rem; color: rgb(244 244 241 / .62); }
+.core-coming-story-stop b { font-size: 1.3125rem; color: #f4f4f1; }
+.core-coming-story-stop.is-next b { color: #ffb9a0; }
+.core-coming-story-year { font-size: .9375rem; font-weight: 700; color: rgb(244 244 241 / .5); }
+
+/* ---- Launch night (M33Launch) ---------------------------------------------------------------------------------------- */
+.core-ng-clockline { position: fixed; z-index: 60; height: 3px; border-radius: 2px; background: rgb(244 244 241 / .16); overflow: hidden; pointer-events: none; }
+.core-ng-clockline b { position: absolute; inset: 0; background: var(--core-ng-tint, #E0314A); transform-origin: left center; transform: scaleX(var(--core-ng-fill, 0));
+  transition: transform 1s linear; }
+.core-ng-clocktext { position: fixed; z-index: 60; font-size: 1.0625rem; font-weight: 650; color: rgb(244 244 241 / .82); white-space: nowrap; pointer-events: none;
+  animation: ng-rise 360ms var(--core-ease-out, ease) both; }
+.core-ng-dress { position: absolute; inset: 0; z-index: 0; pointer-events: none; animation: ng-bloom 1200ms var(--core-ease-out, ease) both; }
+.core-ng-dress img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+.core-ng-dress::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 70% 30%, transparent 0, rgb(0 0 0 / .45) 55%, #000 100%), linear-gradient(0deg, #000 8%, transparent 60%); }
+
+/* ---- The first launch (M33First) -------------------------------------------------------------------------------------- */
+.core-ng-first { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; pointer-events: none; }
+.core-ng-first-stars { position: absolute; inset: 0; background-image: radial-gradient(2px 2px at 20% 30%, var(--core-ng-tint, #ffb27a), transparent),
+  radial-gradient(1.5px 1.5px at 70% 25%, #fff, transparent), radial-gradient(2px 2px at 40% 70%, var(--core-ng-tint, #ffb27a), transparent),
+  radial-gradient(1px 1px at 85% 60%, #fff, transparent), radial-gradient(2px 2px at 12% 80%, #fff, transparent), radial-gradient(1.5px 1.5px at 58% 48%, var(--core-ng-tint, #ffb27a), transparent);
+  animation: ng-gather 1400ms var(--ng-out) both; }
+.core-ng-first-text { position: relative; display: grid; justify-items: center; gap: .5rem; text-align: center; }
+.core-ng-first-kicker { font-size: 1.375rem; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: rgb(244 244 241 / .7); animation: ng-rise 500ms var(--ng-out) 500ms both; }
+.core-ng-first-name { font-size: 5rem; font-weight: 700; letter-spacing: -.02em; animation: ng-name 700ms var(--ng-out) 650ms both; }
+.core-ng-first-facts { display: flex; gap: 3.5rem; margin-top: 1.5rem; animation: ng-rise 500ms var(--ng-out) 1000ms both; }
+.core-ng-first-facts span { display: grid; gap: .125rem; font-size: 1.125rem; color: rgb(244 244 241 / .6); }
+.core-ng-first-facts b { font-size: 1.75rem; color: #f4f4f1; }
+.core-ng-first[data-handoff] { animation: ng-fly 600ms var(--core-ease-in, ease-in) both; }
+
+/* ---- From the TV to your Steam Frame (M33Frame) ------------------------------------------------------------------------ */
+.core-ng-frame { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: #000; color: #f4f4f1;
+  --vr: #B44CFF; --vr-light: #D46BFF; --vr-deep: #5B1FA8; animation: ng-fade 320ms var(--core-ease-out, ease) both; }
+.core-ng-frame-rings { position: absolute; width: 18rem; height: 18rem; }
+.core-ng-frame-rings span { position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--vr); opacity: 0; animation: ng-ring 2400ms var(--ng-out) infinite; }
+.core-ng-frame-rings span:nth-child(2) { animation-delay: 800ms; }
+.core-ng-frame-rings span:nth-child(3) { animation-delay: 1600ms; }
+.core-ng-frame[data-stage="found"] .core-ng-frame-rings span, .core-ng-frame[data-stage="playing"] .core-ng-frame-rings span { animation: none; opacity: 0; }
+.core-ng-frame-text { position: relative; display: grid; justify-items: center; gap: .75rem; text-align: center; margin-top: 24rem; }
+.core-ng-frame-title { font-size: 3.5rem; font-weight: 700; }
+.core-ng-frame-sub { font-size: 1.5rem; color: rgb(244 244 241 / .72); }
+.core-ng-frame-steps { display: flex; gap: 2rem; margin-top: 1rem; font-size: 1.25rem; color: rgb(244 244 241 / .5); }
+.core-ng-frame-steps .is-done { color: var(--vr-light); }
+.core-ng-frame-mark { position: absolute; width: 9rem; height: 9rem; border-radius: 50%; background: radial-gradient(circle, var(--vr-light), var(--vr-deep)); box-shadow: 0 0 80px var(--vr); }
+.core-ng-frame[data-stage="playing"] { background: #000; }
+.core-ng-frame[data-stage="playing"] .core-ng-frame-mark { opacity: .18; animation: ng-rest 9s ease-in-out infinite alternate; }
+.core-ng-frame[data-stage="playing"] .core-ng-frame-text { opacity: .4; }
+
+/* ---- PC ports and achievements (M33Ports, M33PortAch) ----------------------------------------------------------------- */
+.core-ng-portline { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.125rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-ng-portline b { color: #f4f4f1; }
+.core-ng-portach { display: flex; align-items: center; gap: .625rem; margin: .5rem 0 1rem; font-size: 1.125rem; color: rgb(244 244 241 / .72); }
+.core-ng-portach b { padding: .1875rem .625rem; border-radius: .5rem; background: rgb(244 244 241 / .12); color: #f4f4f1; font-size: .9375rem; }
+
+/* ---- Steam Workshop items in Forge (M33Workshop, M34Motion3 "Workshop items") ----------------------------------------- */
+.core-ng-ws-sec { animation: ng-slide-in 320ms var(--core-ease-out, ease) both; }
+.core-ng-ws-row { animation: ng-slide-in 320ms var(--core-ease-out, ease) calc(var(--ng-i, 0) * 50ms) both; }
+.core-ng-ws-badge { color: rgb(244 244 241 / .6); }
+.core-ng-ws-card img { transition: opacity var(--core-dur-2, 200ms) linear; }
+
+/* ---- Keyframes ------------------------------------------------------------------------------------------------------ */
+@keyframes ng-art-in { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: none; } }
+@keyframes ng-slide-in { from { opacity: 0; transform: translateX(70px); } to { opacity: 1; transform: none; } }
+@keyframes ng-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes ng-draw { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes ng-pop { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: none; } }
+@keyframes ng-card-in { from { opacity: 0; transform: translateY(80px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes ng-bloom { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
+@keyframes ng-gather { from { opacity: 0; transform: scale(1.6); } to { opacity: 1; transform: none; } }
+@keyframes ng-name { from { opacity: 0; transform: translateY(24px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes ng-fly { to { opacity: 0; transform: scale(1.25); } }
+@keyframes ng-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ng-ring { 0% { opacity: .9; transform: scale(.35); } 100% { opacity: 0; transform: scale(1.4); } }
+@keyframes ng-rest { from { transform: translate(-6vw, -4vh); } to { transform: translate(6vw, 4vh); } }
+@keyframes ng-drop { from { opacity: 0; transform: translateY(-40px); } to { opacity: 1; transform: none; } }
+
+/* Reduce Motion (or Windows' animations off): everything fades instead. */
+[data-reduced] .core-coming-art, [data-reduced] .core-coming-kicker, [data-reduced] .core-coming-title, [data-reduced] .core-coming-meta,
+[data-reduced] .core-coming-buttons, [data-reduced] .core-coming-count, [data-reduced] .core-coming-rule, [data-reduced] .core-coming-date,
+[data-reduced] .core-coming-dot, [data-reduced] .core-coming-card, [data-reduced] .core-coming-later, [data-reduced] .core-coming-story,
+[data-reduced] .core-coming-story-line::before, .core-ng-first[data-reduced] *, .core-ng-frame[data-reduced] .core-ng-frame-rings span {
+  animation-name: ng-fade !important; animation-timing-function: linear !important;
+}
+[data-reduced] .core-coming-track { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .core-coming *, .core-ng-first *, .core-ng-frame *, .core-ng-dress, .core-ng-ws-row, .core-ng-ws-sec { animation-name: ng-fade !important; }
+}

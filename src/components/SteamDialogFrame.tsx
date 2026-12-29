@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { dismissNativeCurtain, isTauri } from "../api";
+import { api, dismissNativeCurtain, isTauri } from "../api";
 import { patchAster } from "../aster";
 import { errorText, t } from "../i18n";
 import { Layer, navigationScrollBehavior, useInput } from "../input";
@@ -248,25 +248,27 @@ export function SteamDialogFrame({ id, provider = "steam" }: { id: string; provi
     return () => resize.disconnect();
   }, [active, text]);
 
-  async function perform(command: string, args: Record<string, number>) {
-    if (busy || inFlight.current) return;
+  // Core 3.4.0 (code check N1051): says whether Steam took the answer, so a failed automatic one can fall back.
+  async function perform(command: string, args: Record<string, number>): Promise<boolean> {
+    if (busy || inFlight.current) return false;
     inFlight.current = true;
     setSending(true);
     setError(undefined);
-    try { await invoke(command, args); }
-    catch (reason) { setError(errorText(reason)); }
+    try { await invoke(command, args); return true; }
+    catch (reason) { setError(errorText(reason)); return false; }
     finally {
       inFlight.current = false;
       setSending(false);
     }
   }
 
-  const choose = (control: Control) => {
-    if (!prompt || !control.enabled) return;
+  const choose = (control: Control): Promise<boolean> => {
+    if (!prompt || !control.enabled) return Promise.resolve(false);
     const args = { launch: prompt.launch, version: prompt.version, controlId: control.id };
-    void perform(xenia ? "xenia_launch_respond" : "steam_launch_respond", args);
+    return perform(xenia ? "xenia_launch_respond" : "steam_launch_respond", args);
   };
   const back = () => {
+    keepAttempt.current += 1; // 3.4.0 (code check 31): a save choice still waiting won't answer Steam after a cancel
     if (xenia) {
       if (!prompt || sending || inFlight.current) return;
       inFlight.current = true;
@@ -322,32 +324,58 @@ export function SteamDialogFrame({ id, provider = "steam" }: { id: string; provi
   // Steam's cloud conflict is asked like Aster's own: which copy, then a confirmation. Steam's window gets the
   // matching answer only once the copy it overwrites is kept: this PC's files, or the Steam Cloud copy when
   // Aster's own Steam session can read it. When keeping fails, Steam isn't answered.
+  // Core 3.4.0 (code check 31): the chooser is locked from the first moment (a ref, before any wait), and each try has a
+  // number that Cancel or a newer try makes stale, so a choice still waiting on the cloud check never answers Steam
+  // later. "This PC" pressed while the check ran, and the check then fails: no copy of the cloud save exists, so it
+  // asks again instead of overwriting the cloud save without one.
+  const keepBusy = useRef(false);
+  const keepAttempt = useRef(0);
   const keepSave = async (keep: SaveSide) => {
-    if (!saveConflict || busy || keeping) return;
+    if (!saveConflict || busy || keeping || keepBusy.current) return;
+    keepBusy.current = true;
+    const attempt = ++keepAttempt.current;
+    const stale = () => attempt !== keepAttempt.current;
     setSaveError(undefined);
-    const command = noCopy.includes(keep) ? undefined : keep === "cloud" ? "keep_steam_local_saves"
-      : await (cloudCheck.current ?? Promise.resolve(false)) ? "keep_steam_cloud_saves" : undefined;
-    if (command) {
-      setKeeping(keep);
-      let kept: string;
-      try { kept = await invoke<string>(command, { id }); }
-      catch (reason) { setSaveError(errorText(reason)); return; }
-      finally { setKeeping(undefined); }
-      // No copy can be made, now or on another try: Steam isn't answered, and the confirmation asks again.
-      if (kept === "noCopy") {
+    setKeeping(keep);
+    try {
+      const confirmedWithoutCopy = keep === "local" && cloudKept === false;
+      const cloudCopied = keep === "local" && !noCopy.includes(keep) && await (cloudCheck.current ?? Promise.resolve(false));
+      if (stale()) return;
+      if (keep === "local" && !noCopy.includes(keep) && !cloudCopied && !confirmedWithoutCopy) {
         setNoCopy((sides) => [...sides, keep]);
-        setSaveError(t(keep === "cloud" ? "Aster couldn't copy this PC's saves" : "Aster couldn't copy the Steam Cloud save"));
+        setSaveError(t("Aster couldn't copy the Steam Cloud save"));
         return;
       }
+      const command = noCopy.includes(keep) ? undefined : keep === "cloud" ? "keep_steam_local_saves" : cloudCopied ? "keep_steam_cloud_saves" : undefined;
+      if (command) {
+        let kept: string;
+        try { kept = await invoke<string>(command, { id }); }
+        catch (reason) { if (!stale()) setSaveError(errorText(reason)); return; }
+        if (stale()) return;
+        // No copy can be made, now or on another try: Steam isn't answered, and the confirmation asks again.
+        if (kept === "noCopy") {
+          setNoCopy((sides) => [...sides, keep]);
+          setSaveError(t(keep === "cloud" ? "Aster couldn't copy this PC's saves" : "Aster couldn't copy the Steam Cloud save"));
+          return;
+        }
+      }
+      void invoke("steam_save_choice", { id, choice: keep }).catch(() => {});
+      choose(keep === "local" ? saveConflict.local : saveConflict.cloud);
+    } finally {
+      setKeeping(undefined);
+      keepBusy.current = false;
     }
-    void invoke("steam_save_choice", { id, choice: keep }).catch(() => {});
-    choose(keep === "local" ? saveConflict.local : saveConflict.cloud);
   };
+  useEffect(() => () => { keepAttempt.current += 1; }, []);
   // Once, with the choice made before the launch. When Steam doesn't take it, its window comes in front.
   useEffect(() => {
     if (!chosen || !saveConflict || busy || pressedChosen.current) return;
     pressedChosen.current = true;
-    choose(chosen === "local" ? saveConflict.local : saveConflict.cloud);
+    // When Steam doesn't take the choice made before the launch, the normal chooser is offered instead of
+    // leaving "Applying your choice…" up for good.
+    void choose(chosen === "local" ? saveConflict.local : saveConflict.cloud).then((taken) => {
+      if (!taken) { api.log("warn", `[core:saves] steam ${id}: the save chosen before the launch wasn't taken; asking again`); setChosen(null); }
+    });
   });
   const bothDated = !!saveConflict?.localDate && !!saveConflict.cloudDate;
   const localCopy: SaveCopy = { ...steamLocal?.copy, ...(bothDated || !steamLocal?.copy.modified ? { modified: null, modifiedText: saveConflict?.localDate } : {}) };

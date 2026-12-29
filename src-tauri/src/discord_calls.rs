@@ -179,8 +179,10 @@ pub(super) fn watch(app: &AppHandle) {
             if let Some(child) = child.as_ref().filter(|w| !requires_login(w) && w.url().is_ok_and(|url| discord_workspace(&url))) {
                 let script = format!("window.__asterDiscordCalls?.status({}) ?? null", json!(message_ack));
                 match execute_script_capped(child, script, 16_000).await {
-                    Ok(value) => { failed_polls = 0; snapshot = serde_json::from_value(value).unwrap_or_default() }
-                    Err(_) => {
+                    // Core 3.4.0 (N0708): a page without Core's script (the browser's error page after a network loss)
+                    // answers null: that counts as a failed poll, so the page is loaded again after about a minute.
+                    Ok(value) if !value.is_null() => { failed_polls = 0; snapshot = serde_json::from_value(value).unwrap_or_default() }
+                    _ => {
                         if reception_state != "poll unavailable" {
                             reception_state = "poll unavailable";
                             crate::log::info("discord reception: poll unavailable");

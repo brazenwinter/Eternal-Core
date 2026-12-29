@@ -517,8 +517,13 @@ static PLACES: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec:
 async fn other_place(appid: u32) -> Option<String> {
     let place = PLACES.lock().ok()?.iter().find(|(game, _)| *game == appid).map(|(_, place)| place.clone())?;
     let plain = |text: &str| text.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    let libraries = crate::steam_install::libraries().await.ok()?;
-    let default = libraries.iter().find(|library| library.is_default)?;
+    // Core 3.4.0 (code check N0231): a drive he picked that can't be checked against Steam's list is kept, never dropped
+    // for Steam's default.
+    let Ok(libraries) = crate::steam_install::libraries().await else {
+        crate::log::warn(&format!("{LOG} steam:{appid}: Steam's library list couldn't be read; keeping the drive he picked"));
+        return Some(place);
+    };
+    let Some(default) = libraries.iter().find(|library| library.is_default) else { return Some(place) };
     (libraries.len() > 1 && plain(&default.location) != plain(&place)).then_some(place)
 }
 
@@ -742,6 +747,7 @@ async fn install_with(app: &tauri::AppHandle, id: &str, name: &str, steps: bool)
                 set_needs(appid, Some(needs));
                 if steps { say(app, id, "needs_you", None, None); }
                 if needs == Needs::Wizard { follow_when_listed(app.clone(), id.to_owned(), appid, std::time::Duration::from_secs(10 * 60), steps); }
+                if needs == Needs::SignIn && steps { follow_sign_in(app.clone(), id.to_owned(), name.to_owned(), appid); }
                 crate::log::info(&format!("{LOG} {id}: Steam itself asks for him ({needs:?}); Steam stays hidden until A"));
                 return Outcome::of("needs_you");
             }
@@ -920,6 +926,9 @@ pub(super) async fn last_resort(app: &tauri::AppHandle, id: &str, appid: u32, na
     let start = Instant::now();
     let mut said: Option<String> = None;
     let mut aside = false; // Core 3.3.0: another download goes on while a game keeps this one waiting
+    // Core 3.4.0: the checks run again after the wait in line, which can be long: a game started meanwhile still holds the
+    // restart back.
+    'clear: loop {
     loop {
         if super::aster_guards::steam_must_stay().is_some() { aside |= super::download_queue::leave(id); }
         let Some((game_id, game)) = remote::game_blocking_restart(app) else {
@@ -943,6 +952,12 @@ pub(super) async fn last_resort(app: &tauri::AppHandle, id: &str, appid: u32, na
     }
     if aside && !wait_in_line(app, id, appid, true).await { return cancelled_here(id); }
     if remote::cancelled(appid) { return cancelled_here(id); }
+    if aside && (remote::game_blocking_restart(app).is_some() || super::aster_guards::steam_must_stay().is_some()) {
+        aside = false;
+        continue 'clear;
+    }
+    break 'clear;
+    }
     if steps { say(app, id, "restarting", None, None); }
     let had_record = crate::library::steam::manifest_path(appid).is_some();
     let stub = if had_record { None } else {
@@ -1107,6 +1122,32 @@ pub(super) async fn hand_over(app: &tauri::AppHandle, id: &str, appid: u32, step
     Outcome::of("started")
 }
 
+/// Core 3.4.0 (code check N0229): "Steam needs you" because Steam was signed out: once he has signed in (up to
+/// 15 minutes), the windows kept out of sight for it are let go and the download starts again by itself. Cancel stops
+/// it; so does the time running out, which lets the windows go too.
+#[cfg(windows)]
+fn follow_sign_in(app: tauri::AppHandle, id: String, name: String, appid: u32) {
+    tauri::async_runtime::spawn(async move {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(15 * 60);
+        while std::time::Instant::now() < end {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            if remote::cancelled(appid) || needs_of(appid) != Some(Needs::SignIn) {
+                super::steam_silent::release(appid);
+                return;
+            }
+            if ready(appid).await == Some(true) {
+                super::steam_silent::release(appid);
+                set_needs(appid, None);
+                crate::log::info(&format!("{LOG} {id}: Steam is signed in now; starting the download again"));
+                begin_kept(&app, &id, &name);
+                return;
+            }
+        }
+        super::steam_silent::release(appid);
+        crate::log::info(&format!("{LOG} {id}: Steam still wasn't signed in after 15 minutes; the row stays on Steam needs you"));
+    });
+}
+
 /// Follows a download once Steam lists it (after the player's own step, or a slow write). 2.0.0: with `steps`, says
 /// "disk" and "started" as they happen. 2.1.0: "gave_up" only when Steam never took it, and Steam's queue is read for
 /// the row's place in line meanwhile. 2.3.0: "running" only while Steam really runs it; otherwise why it holds it.
@@ -1142,7 +1183,7 @@ fn follow_when_listed(app: tauri::AppHandle, id: String, appid: u32, limit: std:
             // Every 6 s, where Steam's queue has it ("queued" only when Steam itself lists others ahead). The remote
             // watcher speaks for a remote download.
             checks += 1;
-            if steps && checks % 3 == 0 && !remote::watching(appid) {
+            if steps && checks % 3 == 0 && !remote::followed(appid) {
                 if let Some(place) = ask(&queue_expression(appid), std::time::Duration::from_secs(4)).await.filter(|place| place["listed"].as_bool() == Some(true)) {
                     speak_place(&app, &id, appid, &place, &mut said);
                 }
@@ -1180,7 +1221,7 @@ fn speak_place(app: &tauri::AppHandle, id: &str, appid: u32, place: &serde_json:
 /// it waits. The remote watcher speaks for a remote download.
 #[cfg(windows)]
 fn watch_queue(app: tauri::AppHandle, id: String, appid: u32, steps: bool) {
-    if !steps || remote::watching(appid) || !super::steam_tools::state().remote_control { return; }
+    if !steps || remote::followed(appid) || !super::steam_tools::state().remote_control { return; }
     let Some(claim) = Claim::take(appid, &WATCHED) else { return };
     tauri::async_runtime::spawn(async move {
         let _claim = claim;

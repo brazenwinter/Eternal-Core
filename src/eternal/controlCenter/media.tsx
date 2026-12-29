@@ -31,7 +31,8 @@ export function useCaptures(active: boolean) {
   useEffect(() => {
     listeners.add(setList);
     if (!cache || Date.now() - cache.at > 20_000) void refresh();
-    const timer = active ? window.setInterval(() => { if (!document.hidden) void refresh(); }, 30_000) : undefined;
+    // Core 3.4.0 (code check N1249): read while the widget is active, also over a game (Core's own page is hidden then).
+    const timer = active ? window.setInterval(() => void refresh(), 30_000) : undefined;
     return () => { listeners.delete(setList); window.clearInterval(timer); };
   }, [active]);
   return list;

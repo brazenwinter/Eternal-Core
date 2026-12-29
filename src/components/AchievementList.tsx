@@ -14,6 +14,7 @@ import { openSignIn } from "../store";
 import { openAsterSettings } from "../settingsRoute";
 import type { Achievement, Game } from "../types";
 import { useHints, type Hint } from "./Hints";
+import { PortAchievementsLine } from "../eternal/newgames/PortAch"; // Core 3.4.0
 import { MasteredMark, TierMeta, masteredMeter, tierRowProps, useGameTiers } from "../eternal/achievements/gameTiers"; // Core: rarity tiers
 
 const PAGE = 6;
@@ -173,6 +174,7 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
           </div>
           <div className="ach-meter"><span style={{ width: `${percent}%`, ...masteredMeter(tiers) }} /></div>
         </>}
+        <PortAchievementsLine game={game} hasList={count > 0} />{/* Core 3.4.0: where a PC port's achievements are earned */}
       </div>
       <div className="ach-list" ref={box}
         onScroll={(event) => event.currentTarget.toggleAttribute("data-before", event.currentTarget.scrollTop > 1)}>
@@ -188,8 +190,8 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
               style={tierRowProps(tiers, a).style} onClick={() => setIndex(n)}>{/* Core: tier class and bar */}
               <AchievementBadge a={a} />
               <div className="ach-text">
-                <div className="ach-name">{a.secret ? t("Secret achievement") : a.name}</div>
-                <div className="ach-desc">{a.secret && !catalogOnly ? t("Unlock it to see what it is.") : a.description}</div>
+                <div className="ach-name">{a.secret && !a.unlocked ? t("Secret achievement") : a.name /* Core 3.5.0 (code check N0973): earned ones show */}</div>
+                <div className="ach-desc">{a.secret && !a.unlocked && !catalogOnly ? t("Unlock it to see what it is.") : a.description}</div>
                 {!a.unlocked && a.progress && a.progress.target > 0 && (
                   <div className="ach-progress" role="progressbar" aria-label={t("Achievement progress")}
                     aria-valuemin={0} aria-valuemax={a.progress.target} aria-valuenow={a.progress.current}>
@@ -212,7 +214,7 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
         )}
       </div>
       {prompt !== null && <TextPrompt title={t("RetroAchievements game ID")} hint="retroachievements.org/game/…" initial={prompt}
-        inputPriority={Math.max(Layer.modal + 5, priority + 1)} onDone={(value) => void submit(value)} />}
+        inputPriority={Math.max(Layer.modal + 5, priority + 1)} page={box.current?.ownerDocument} onDone={(value) => void submit(value)} />}
     </motion.div>
   );
 }

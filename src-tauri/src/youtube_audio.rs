@@ -438,8 +438,8 @@ async fn resolve(app: &AppHandle, id: &str) -> Result<YouTubeAudio, Failure> {
             Ok(None) => proof_skipped |= route == Route::Proof && !proof::ready(app),
             Err(error) if error.is(Code::YoutubeRateLimited) => return Err(error),
             Err(error) if error.is(Code::YoutubeVerification) => verification = true,
-            // The video itself is missing or private: no other client will find it.
-            Err(error) if route == Route::Plain => return Err(error),
+            // Core 3.4.0: a Plain failure no longer ends the search: the last route that worked is asked first, so Plain
+            // can come before the embedded and proof routes, and its error (a missing format, a timeout) says nothing of them.
             Err(error) => last = error,
         }
     }

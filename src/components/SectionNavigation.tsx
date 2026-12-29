@@ -64,7 +64,9 @@ export function SectionIcon({ kind }: { kind: string }) {
       const svg = node.querySelector("svg");
       if (!svg) return false;
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-      for (const path of svg.querySelectorAll("path")) {
+      // Core 3.4.0 (his 3.3.0 tour 17, "friends icon is huge"): every shape counts, not only paths. Friends draws its heads
+      // as circles, so the box was measured from the shoulder lines alone and the icon scaled up to fill it.
+      for (const path of svg.querySelectorAll<SVGGraphicsElement>("path, circle, ellipse, rect, line, polyline, polygon")) {
         const { x, y, width, height } = path.getBBox();
         if (!width && !height) continue;
         const style = getComputedStyle(path);

@@ -283,7 +283,10 @@
     if (!renderer?.videoId) return true;
     return renderer.videoId === playingId || twins(items, renderer.videoId, playingId);
   }
-  function stepPlan({ items, playingId, direction, repeat, time, before }) {
+  /** 3.4.0 (tour 8): Next at the end of YouTube Music's queue, or when the song playing isn't in it, follows Core's own
+   *  Up next ("tail", the rest of Core's list) and, when that is empty too, the radio for the song playing ("radio"),
+   *  never the player's own next button (which started the same song again). */
+  function stepPlan({ items, playingId, direction, repeat, time, before, tail }) {
     const selected = selectedIndex(items, playingId);
     const follows = queueFollows(items, playingId);
     const pick = (at) => {
@@ -298,7 +301,8 @@
     }
     if (selected >= 0 && selected + 1 < items.length) return pick(selected + 1) ?? { kind: "api" };
     if (selected >= 0 && repeat === "all" && items.length > 1) return pick(0) ?? { kind: "api" };
-    return { kind: "api" };
+    if (Number(tail) > 0) return { kind: "tail" };
+    return ID.test(playingId ?? "") ? { kind: "radio", target: null } : { kind: "api" };
   }
   /** 3.3.0 (N5): whether a Next or Previous press goes ahead. "pending": one is still on its way (no result yet, under
    *  6 s): presses made meanwhile merge into it, so four quick presses never skip four songs. "late": the press reached
@@ -690,7 +694,7 @@
     const all = items();
     const from = playingId();
     const what = direction > 0 ? "next" : "previous";
-    const plan = stepPlan({ items: all, playingId: from, direction, repeat: repeatNow(), time: player?.getCurrentTime?.() ?? 0, before: S.before.length });
+    const plan = stepPlan({ items: all, playingId: from, direction, repeat: repeatNow(), time: player?.getCurrentTime?.() ?? 0, before: S.before.length, tail: S.tail.length });
     const mine = ++S.stepToken;
     S.step = { what, way: plan.kind, from, to: plan.target ?? null, at: now(), result: null };
     const moved = (target) => { const id = playingId(); return !!id && id !== from && (!target || id === target || twins(items(), target, id)); };
@@ -702,6 +706,33 @@
       const list = [...S.before.map((id) => ({ id })), ...songsFrom(all, selected < 0 ? 0 : selected)];
       playList({ list, index: S.before.length - 1, token: S.token });
       done("asked", `the song before this one in Core's list (${S.want ?? "?"}), through YouTube Music's own navigation`);
+      return;
+    }
+    if (plan.kind === "tail") {
+      // 3.4.0 (tour 8): the rest of Core's own Up next, from its first song.
+      const list = S.tail.map((id) => ({ id }));
+      playList({ list, index: 0, token: S.token });
+      done("asked", `the next song in Core's Up next (${S.want ?? "?"}), as YouTube Music's queue had ended`);
+      return;
+    }
+    if (plan.kind === "radio") {
+      // 3.4.0 (tour 8): nothing left in Core's Up next: the radio for the song playing, its first song started.
+      (async () => {
+        try {
+          const net = app()?.networkManager;
+          if (typeof net?.fetch !== "function") { done("stuck", "the radio couldn't be asked for (YouTube Music's client isn't ready)"); publish(true); return; }
+          const answer = await net.fetch("/next", { videoId: from, playlistId: `RDAMVM${from}`, isAudioOnly: true,
+            enablePersistentPlaylistPanel: true, tunerSettingValue: "AUTOMIX_SETTING_NORMAL" });
+          if (mine !== S.stepToken) return;
+          const ids = radioIds(answer, [from]).slice(0, 25);
+          if (!ids.length) { done("stuck", `the radio after ${from} came back empty`); publish(true); return; }
+          playList({ list: ids.map((id) => ({ id })), index: 0, token: S.token });
+          remember(`up next: Next started the radio after ${from} (${ids.length} songs)`);
+          done("asked", `the radio after ${from} (${ids[0]}), as Core's Up next was empty`);
+        } catch (error) {
+          if (mine === S.stepToken) { done("stuck", `the radio after ${from} couldn't be asked for (${clip(error?.message ?? error, 120)})`); publish(true); }
+        }
+      })();
       return;
     }
     if (plan.kind === "api") {

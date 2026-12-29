@@ -83,7 +83,8 @@ export const steamDirectEnded = (id: string) => forget(id);
 export const isSteamDirect = (id: string) => direct.has(id) || useDirectStores.getState().jobs.includes(id);
 
 /** Errors Steam's app would only meet again: no room, or a game that isn't the account's any more. */
-const SAME_FOR_STEAM = new Set(["steam.disk_full", "steam.license_revoked", "steam.game_unavailable", "steam.account_changed"]);
+// Core 3.4.0: a cancel is his choice, never a reason to hand the game to Steam's app.
+const SAME_FOR_STEAM = new Set(["steam.disk_full", "steam.license_revoked", "steam.game_unavailable", "steam.account_changed", "store.canceled"]);
 
 /** A direct Steam install couldn't even begin: Steam's app takes it from here, on the drive he picked, and Core says so.
  *  Null when Steam would only meet the same, or it wasn't a direct one. Once per install (the id is forgotten). */

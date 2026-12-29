@@ -47,6 +47,12 @@ export function scrubDetail(detail: unknown): string {
   })();
   text = text.replace(/\s+/g, " ").trim();
   text = text.replace(/\b(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi, "$1");
+  // 3.4.0 (N0476): a whole Authorization or Cookie header is withheld to the end, a bearer value too, and a JSON name in
+  // quotes ("token":"abc") is caught like a bare one.
+  text = text.replace(/(["']?)\b(authorization|cookie|set-cookie)\1(\s*[=:]\s*).*$/i, (_match, quote: string, name: string, gap: string) => `${quote}${name}${quote}${gap}(withheld)`);
+  text = text.replace(/\bbearer\s+[^\s"',;]+/gi, "bearer (withheld)");
+  text = text.replace(/"(token|access_token|refresh_token|api[_-]?key|apikey|key|password|passwd|secret|session(?:id)?|steamLoginSecure)"(\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,}]+)/gi,
+    (_match, name: string, gap: string) => `"${name}"${gap}"(withheld)"`);
   text = text.replace(/\b(token|access_token|refresh_token|api[_-]?key|apikey|key|password|passwd|secret|cookie|authorization|bearer|session(?:id)?|steamLoginSecure)\b(\s*[=:]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
     (_match, name: string, gap: string) => `${name}${gap.includes("=") || gap.includes(":") ? gap : " "}(withheld)`);
   return text.length > MAX_LOGGED ? `${text.slice(0, MAX_LOGGED - 1)}…` : text;

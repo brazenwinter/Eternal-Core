@@ -405,6 +405,14 @@ fn with_mods(text: &str, known: &[Mod], wanted: &[&str]) -> String {
     out
 }
 
+/// A game without its file has no settings yet. One that can't be read now has them: it is never written over.
+fn read_settings(path: &Path) -> Result<String, String> {
+    match fs::read_to_string(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(READ.to_owned()),
+        read => Ok(read.unwrap_or_default()),
+    }
+}
+
 fn write_settings(path: &Path, text: &str) -> Result<(), String> {
     if let Some(folder) = path.parent() { fs::create_dir_all(folder).map_err(|_| WRITE.to_owned())?; }
     let temporary = path.with_extension("ini.aster-new");
@@ -430,15 +438,20 @@ impl Target {
         let known = mods(&self.root, &title);
         let item = known.iter().find(|item| item.id == id).ok_or(UNAVAILABLE)?;
         let path = settings_path(&self.root, &title);
-        let text = fs::read_to_string(&path).unwrap_or_default();
+        let text = read_settings(&path)?;
         let current = enabled_mods(&text);
         let mut wanted: Vec<&str> = known.iter().filter(|other| other.id != item.id && is_on(&current, &other.id))
             .map(|other| other.id.as_str()).collect();
         if enabled { wanted.push(&item.id); }
+        // Core 3.5.0 (code check N0941): `mod=*` turns every patch on, so it goes too; the ones it kept on are in `wanted` by name.
+        let text: String = text.lines().filter(|line| !line.trim().split_once('=').is_some_and(|(key, value)|
+            key.trim().eq_ignore_ascii_case("mod") && value.trim() == "*")).map(|line| format!("{line}\n")).collect();
         write_settings(&path, &with_mods(&text, &known, &wanted))?;
         fs::write(note_path(&self.root, &title), "chosen\n").map_err(|_| WRITE.to_owned())
     }
 }
+
+// Core 3.4.0 (N0936)'s own read_settings is Aster 1.3's above: only a missing file reads as empty.
 
 // ---------------------------------------------------------------- chosen for the screen
 
@@ -521,7 +534,7 @@ pub(crate) fn apply_for_screen(app: &AppHandle, root: &Path, game_id: &str, rom:
     if !crate::eternal::aster_guards::xbox_patches_by_themselves(app) { return Ok(None); }
     let Some(title) = title(rom) else { return Ok(None) };
     let note = note_path(root, &title);
-    let previous = fs::read_to_string(&note).unwrap_or_default();
+    let previous = read_settings(&note)?;
     if previous.trim() == "chosen" { return Ok(None); }
     let known = mods(root, &title);
     if known.is_empty() { return Ok(None); }
@@ -529,7 +542,7 @@ pub(crate) fn apply_for_screen(app: &AppHandle, root: &Path, game_id: &str, rom:
     if previous.trim() == screen.signature() { return Ok(None); }
     let wanted = pick(&known, &title, screen);
     let path = settings_path(root, &title);
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    let text = read_settings(&path)?;
     let next = with_mods(&text, &known, &wanted.iter().map(String::as_str).collect::<Vec<_>>());
     if next != text { write_settings(&path, &next)?; }
     fs::write(&note, format!("{}\n", screen.signature())).map_err(|_| WRITE.to_owned())?;

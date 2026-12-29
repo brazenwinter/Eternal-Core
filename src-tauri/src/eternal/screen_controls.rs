@@ -162,8 +162,9 @@ pub fn tv_do(app: &AppHandle, action: &str, value: Option<Value>) -> Result<TvSt
     if let Some((uri, payload, said)) = request {
         let answers = lgtv::ask(&tv, &[(uri, payload.clone())]).map_err(|stop| stop.outcome)?;
         let mut done = answers.first().and_then(|answer| answer.as_ref()).is_some_and(|answer| answer.get("returnValue").and_then(Value::as_bool) != Some(false));
-        // webOS 4.5 and later want the screen-off request as active standby.
-        if !done && action == "screenOff" {
+        // webOS 4.5 and later want the screen-off request as active standby. Core 3.4.0: the screen-on request too,
+        // so a screen turned off through the retry can always be turned back on.
+        if !done && matches!(action, "screenOff" | "screenOn") {
             done = lgtv::ask(&tv, &[(uri, Some(json!({ "standbyMode": "active" })))]).ok()
                 .and_then(|answers| answers.into_iter().next().flatten()).is_some();
         }
@@ -429,6 +430,13 @@ pub fn monitor_gone() {
 pub fn wake_if_asleep(app: &AppHandle) {
     let asleep = KNOWN.lock().ok().and_then(|known| known.as_ref().map(|k| k.asleep)).unwrap_or(false);
     if asleep { let _ = monitor_do(app, "wake", None); }
+}
+
+/// Core 3.5.0 (tour 3, T34Dock "The monitor is off"): wakes the monitor if Core put it to sleep; false only when it was asleep
+/// and didn't wake (a controller then stays on the TV and Core says why).
+pub fn woke_if_asleep(app: &AppHandle) -> bool {
+    let asleep = KNOWN.lock().ok().and_then(|known| known.as_ref().map(|k| k.asleep)).unwrap_or(false);
+    !asleep || monitor_do(app, "wake", None).is_ok()
 }
 
 /// What the tour report says about the screens: the monitor's answer over the cable (no names of anything private).

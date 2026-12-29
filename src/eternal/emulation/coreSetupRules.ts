@@ -110,7 +110,9 @@ export function moveRows(profiles: readonly ProfileLike[], coreExecutables: Read
   return profiles.filter((profile) => profile.executable && profile.preset !== "custom" && !isCoresOwn(profile, coreExecutables)).flatMap((profile) => {
     const consoles = consolesOf(profile).filter((id) => !shown || shown.has(id));
     if (!consoles.length) return [];
-    return [{ profileId: profile.id, preset: profile.preset, consoles, checked: CHECKED.has(profile.preset) }];
+    // N1334: a RetroArch console Core's pack has no core for can't move; it shows why instead of failing at the last step.
+    return [{ profileId: profile.id, preset: profile.preset, consoles,
+      checked: CHECKED.has(profile.preset) && (profile.preset !== "retroarch" || !!RETROARCH_CORES[consoles[0] ?? ""]) }];
   });
 }
 

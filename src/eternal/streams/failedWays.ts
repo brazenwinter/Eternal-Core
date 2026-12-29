@@ -2,7 +2,7 @@
 // last time" for a day, and tried after the others. Kept by a hash of the way's identity (wayRules.ts identityOf: the
 // torrent and file, the file name and size, or the link), in this page's own storage. A stream's link can hold a debrid
 // key, so it is never kept, only a one-way hash of it, and never logged.
-import { identityHash, stillFailed } from "./wayRules";
+import { FAILED_FOR_MS, identityHash, stillFailed } from "./wayRules";
 
 const KEY = "core-failed-ways";
 
@@ -18,13 +18,31 @@ const listeners = new Set<() => void>();
 
 export function failedWays(): Record<string, number> { return cache ??= load(); }
 
-export function wayFailed(identity: string | undefined): boolean { return !!identity && identityHash(identity) in failedWays(); }
+// Core 3.4.0 (code check N1308): the day is checked on every read, so a mark never outlasts it while Core stays open.
+export function wayFailed(identity: string | undefined): boolean {
+  if (!identity) return false;
+  const at = failedWays()[identityHash(identity)];
+  return at !== undefined && Date.now() - at < FAILED_FOR_MS;
+}
+
+function save(next: Record<string, number>) {
+  cache = next;
+  try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* storage unavailable: it lasts this run */ }
+  listeners.forEach((listener) => listener());
+}
+
+/** Core 3.4.0 (code check N1308): a way that then played for real (two minutes in, long enough) loses its mark at once. */
+export function clearWayFailed(identity: string | undefined) {
+  if (!identity) return;
+  const hash = identityHash(identity);
+  if (!(hash in failedWays())) return;
+  const { [hash]: _gone, ...rest } = failedWays();
+  save(stillFailed(rest, Date.now()));
+}
 
 export function markWayFailed(identity: string | undefined) {
   if (!identity) return;
-  cache = { ...stillFailed(failedWays(), Date.now()), [identityHash(identity)]: Date.now() };
-  try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* storage unavailable: it lasts this run */ }
-  listeners.forEach((listener) => listener());
+  save({ ...stillFailed(failedWays(), Date.now()), [identityHash(identity)]: Date.now() });
 }
 
 export function onFailedWays(listener: () => void): () => void {

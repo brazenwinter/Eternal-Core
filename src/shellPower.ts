@@ -22,9 +22,18 @@ function endDesktopHandoffWhenVisible() {
   if (!document.hidden) endDesktopHandoff();
 }
 
+/** Core 3.4.0 (N1085): a settings save that fails says so, but never stops a shutdown, sleep, restart, quit or mode switch
+ *  (the shutdown's animation may already have turned the TV off). */
+function flushSettingsSaying() {
+  return flushSettings().catch((error) => {
+    api.log("warn", `[core:settings] not saved before the power action: ${errorText(error)}`);
+    toast(errorText(error), "warn");
+  });
+}
+
 export async function shellPowerAction(action: "sleep" | "shutdown" | "restart" | "desktop" | "fullscreen" | "quit") {
   if (action !== "desktop" && action !== "fullscreen") {
-    await flushSettings();
+    await flushSettingsSaying();
     if (action === "quit") {
       if (!canQuitAster(useRuntimeMode.getState().mode)) return;
       stopTrack();
@@ -37,7 +46,7 @@ export async function shellPowerAction(action: "sleep" | "shutdown" | "restart" 
   useModeTransition.setState({ target: action });
   const visible = new Promise<void>((resolve) => window.setTimeout(resolve, 1050));
   try {
-    await flushSettings();
+    await flushSettingsSaying();
     if (action === "desktop") {
       await visible;
       if (!document.hidden) {
@@ -68,7 +77,9 @@ export function requestShellPowerAction(action: Parameters<typeof shellPowerActi
     // Core: before shutdown, the sleep animation (when on for shutdown) and the LG TV off (src/eternal/motion/power.ts).
     void import("./eternal/resume/powerGuard").then(({ coreConfirmPower }) => coreConfirmPower(action, coreWarned)).then((go) => {
       if (!go) return;
-      return (action === "shutdown" ? coreBeforeShutdown() : Promise.resolve()).then(() => shellPowerAction(action));
+      // Core 3.4.0 (N1085): the save comes first, and a failed animation or TV step never cancels the shutdown.
+      return (action === "shutdown" ? flushSettingsSaying().then(() => coreBeforeShutdown()).catch((error) => api.log("warn", `[core] before shutdown: ${errorText(error)}`))
+        : Promise.resolve()).then(() => shellPowerAction(action));
     }).catch((error) => toast(errorText(error), "warn"));
     return;
   }

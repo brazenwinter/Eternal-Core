@@ -29,15 +29,18 @@ export function FriendFace({ name, src, status, playing, badge }: { name: string
 
 export type RowPerson = { key: string; name: string; avatar?: string | null; status: SteamPresence; playing: boolean; line: string };
 /** A friend in a list. `unread` puts a count at its end. */
-export function FriendRow({ person, id, hint, unread, current, options = true, onPress }: {
+export function FriendRow({ person, id, hint, unread, current, options = true, onPress, when }: {
   person: RowPerson; id: string; hint?: string; unread?: number; current?: boolean; options?: boolean; onPress: () => void;
+  /** Core 3.5.0 (board T34Xbox): the time at the row's end (the last message, or when they were last on). */
+  when?: string | null;
 }) {
   return <button type="button" className={"core-fr-row" + (person.status === "offline" ? " is-off" : "")} data-fr-item="" data-fr-key={id} data-fr-hint={hint}
     data-fr-options={options ? "" : undefined} aria-current={current || undefined} onClick={onPress}>
     <FriendFace name={person.name} src={person.avatar} status={person.status} playing={person.playing} />
     <span className="core-fr-copy"><strong dir="auto">{person.name}</strong>
       {person.line && <small dir="auto" className={person.playing ? "is-playing" : undefined}>{person.line}</small>}</span>
-    {!!unread && <b className="core-fr-count" aria-label={t("{count} unread", { count: unread })}>{unread > 99 ? "99+" : unread}</b>}
+    {(when || !!unread) && <span className="core-fr-end">{when && <time className="core-fr-when">{when}</time>}
+      {!!unread && <b className="core-fr-count" aria-label={t("{count} unread", { count: unread })}>{unread > 99 ? "99+" : unread}</b>}</span>}
   </button>;
 }
 

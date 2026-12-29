@@ -97,7 +97,10 @@ test("each friend's volume: 5 at a time, 0 to 100, and put back once per call", 
 });
 
 test("spoken replies: who it's for and the words", () => {
-  assert.deepEqual(parseReplyWords("Tell Rhea on my way, give me ten minutes"), { to: "named", tail: "Rhea on my way, give me ten minutes" });
+  assert.deepEqual(parseReplyWords("Tell Rhea on my way, give me ten minutes"), { to: "named", tail: "Rhea on my way, give me ten minutes", loose: true });
+  assert.deepEqual(parseReplyWords("message Rhea on my way"), { to: "named", tail: "Rhea on my way" });
+  assert.equal(parseReplyWords("Tell me what to play"), null, "code check 56: a question for Jarvis");
+  assert.equal(parseReplyWords("ask us something"), null);
   assert.deepEqual(parseReplyWords("reply on my way"), { to: "last", text: "On my way" });
   assert.deepEqual(parseReplyWords("reply to Kai be right there"), { to: "named", tail: "Kai be right there" });
   assert.deepEqual(parseReplyWords("tell them I'll be there"), { to: "last", text: "I'll be there" });
@@ -188,4 +191,26 @@ test("sources: mute is a set, the give-back is guarded, the reply hooks are in p
     for (const line of source.match(/log\(`[^`]*`/g) ?? []) assert.doesNotMatch(line, /\$\{(?:text|words|to\.name|name|state\.text|payload|friend|found\.name)/, `${name}: ${line}`);
     for (const line of source.match(/log\("[^"]*"/g) ?? []) assert.ok(line.length < 200, name);
   }
+});
+
+// Core 3.4.0 (N0497, N1448): a typed or re-said reply keeps its first word; only a joining word followed by a space goes.
+import { cleanText as cleanText34, wholeText } from "./partyRules.ts";
+test("Core 3.4.0: replies keep their own first words", () => {
+  assert.equal(cleanText34("That's fine"), "That's fine");
+  assert.equal(cleanText34("that i'm on my way"), "I'm on my way");
+  assert.equal(wholeText("  With you in ten "), "With you in ten");
+  assert.equal(wholeText("That"), "That");
+});
+
+import { carryOwed, quietPlan as quietPlan34 } from "./partyRules.ts";
+test("Core 3.4.0 (N0494): a give-back still owed carries into the next talk", () => {
+  const read = { channelId: "1234567890123456", muted: true, deafened: false, outputVolume: 30 };
+  const plan = quietPlan34(read, { turnDown: true });
+  const owed = { channel: "1234567890123456", muted: true, volume: { from: 100, to: 30 }, at: Date.now() };
+  const carried = carryOwed(plan, owed, read);
+  assert.equal(carried.weMuted, true);
+  assert.equal(carried.plan.alreadyMuted, false);
+  assert.deepEqual(carried.volume, { from: 100, to: 30 });
+  assert.equal(carried.plan.turnDown, null);
+  assert.deepEqual(carryOwed(plan, null, read), { plan, weMuted: false, volume: null });
 });

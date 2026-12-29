@@ -77,6 +77,19 @@ export function shouldRestoreVolume(applied: { from: number; to: number } | null
 /** What Core changed, kept on this PC until it's put back (a crash mid-talk is put right at the next start). */
 export type PartyMarker = { channel: string; muted: boolean; volume: { from: number; to: number } | null; at: number };
 
+/** Core 3.4.0 (N0494): what an earlier talk still owes (a marker whose give-back failed) carries into a new talk, so Core's
+ *  own leftover mute isn't taken for his choice and the friends' volume goes back to where he had it, not to Core's 30%. */
+export function carryOwed(plan: QuietPlan | null, owed: PartyMarker | null, now: { muted?: boolean; deafened?: boolean; outputVolume?: number | null } | null | undefined):
+  { plan: QuietPlan | null; weMuted: boolean; volume: { from: number; to: number } | null } {
+  if (!plan || !owed) return { plan, weMuted: false, volume: null };
+  const weMuted = owed.muted && now?.muted === true && now.deafened !== true;
+  const volume = owed.volume && shouldRestoreVolume(owed.volume, now?.outputVolume) ? owed.volume : null;
+  return {
+    plan: { ...plan, alreadyMuted: weMuted ? false : plan.alreadyMuted, mute: weMuted ? false : plan.mute, turnDown: volume ? null : plan.turnDown },
+    weMuted, volume,
+  };
+}
+
 export function readMarker(raw: string | null, now: number): PartyMarker | null {
   if (!raw) return null;
   try {
@@ -156,17 +169,20 @@ export function volumesToPutBack(users: readonly { id: string; volume?: number }
 export type Contact = { channel: string; name: string; detail?: string; avatar?: string; dm: boolean };
 
 /** What he said: a reply to someone by name, or to the message that just came in. Null: not a reply. */
-export type ReplyWords = { to: "named"; tail: string } | { to: "last"; text: string };
+export type ReplyWords = { to: "named"; tail: string; loose?: boolean } | { to: "last"; text: string };
 
 const LAST = /^(?:them|him|her|back)\b[\s,:]*/i;
 
 export function parseReplyWords(words: string): ReplyWords | null {
   const said = words.trim().replace(/\s+/g, " ").replace(/^(?:jarvis|hey jarvis|ok jarvis)[\s,]+/i, "").replace(/^please[\s,]+/i, "");
-  let match = /^(?:tell|message|text|write to|send a message to|ask)\s+(.+)$/i.exec(said);
+  let match = /^(tell|message|text|write to|send a message to|ask)\s+(.+)$/i.exec(said);
   if (match) {
-    const tail = match[1];
+    const tail = match[2];
+    // Core 3.4.0 (code check 56): "Tell me what to play", "ask us…" are questions for Jarvis, never a Discord message.
+    if (/^(?:me|us)\b/i.test(tail)) return null;
     if (LAST.test(tail)) return { to: "last", text: cleanText(tail.replace(LAST, "")) };
-    return { to: "named", tail };
+    // "tell" and "ask" are everyday words: with nobody of that name they go to Jarvis (reply.ts).
+    return /^(?:tell|ask)$/i.test(match[1]) ? { to: "named", tail, loose: true } : { to: "named", tail };
   }
   match = /^(?:reply|answer|respond)(?:\s+(.*))?$/i.exec(said);
   if (match) {
@@ -180,9 +196,15 @@ export function parseReplyWords(words: string): ReplyWords | null {
 
 /** The message itself: the joining words gone, the first letter up. */
 export function cleanText(text: string): string {
-  const body = text.trim().replace(/^(?:that|saying|to say|with|and say|and tell (?:them|him|her))\b[\s,:]*/i, "").replace(/^[,:;-]\s*/, "").trim();
+  // 3.4.0 (N0497): a joining word counts only when a space, comma, colon or the end follows it ("That's fine" keeps "That").
+  const body = text.trim().replace(/^(?:that|saying|to say|with|and say|and tell (?:them|him|her))(?=[\s,:]|$)[\s,:]*/i, "").replace(/^[,:;-]\s*/, "").trim();
   if (!body) return "";
   return (body[0].toUpperCase() + body.slice(1)).slice(0, 2000);
+}
+
+/** 3.4.0 (N0497, N1448): the whole message, typed over the draft or said again: nothing taken off the front. */
+export function wholeText(text: string): string {
+  return text.trim().slice(0, 2000);
 }
 
 function nameKey(name: string): string {

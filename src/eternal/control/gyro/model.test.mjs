@@ -59,6 +59,20 @@ test("a button set keeps only what differs from Gameplay (M3Sets)", () => {
   assert.equal(draft.bindings.x, "key:88");
 });
 
+test("clearing in a set what Gameplay has is kept as nothing, rumble stays the profile's, a half-made with stays (3.4.0)", () => {
+  const draft = profile();
+  draft.presses = { rb: { ...PRESSES_DEFAULT, long: "key:71" } };
+  draft.bindings.touchpad = "mouse:left";
+  draft.sets.push(newSet("menus", (control) => ["l5"].includes(control), []));
+  applyInSet(draft, 1, (view) => { view.presses = tidyPresses({ ...view.presses, rb: { ...PRESSES_DEFAULT } }); delete view.bindings.touchpad; });
+  assert.deepEqual(draft.sets[0].presses.rb, PRESSES_DEFAULT);
+  assert.equal(draft.sets[0].bindings.touchpad, "none");
+  assert.equal(effective(draft, 1).bindings.touchpad, "none");
+  applyInSet(draft, 1, (view) => { view.rumble = { ...view.rumble, feel: "crisp" }; });
+  assert.equal(draft.rumble.feel, "crisp");
+  assert.deepEqual(Object.keys(tidyPresses({ a: { ...PRESSES_DEFAULT, with: "lb" } })), ["a"]);
+});
+
 test("a second set takes the next free switch button, and the chips offer room for up to three", () => {
   const draft = profile();
   draft.sets.push(newSet("menus", (control) => ["l5", "r5"].includes(control), []));

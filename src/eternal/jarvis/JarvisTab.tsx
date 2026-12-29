@@ -13,6 +13,7 @@
 //   Talk: what he asked lately, kept on this PC only and never logged (talk.ts). X › Forget conversations.
 // Today and Talk always show, even on a new PC with no games and no Home Assistant.
 // App.tsx mounts this as the For You tab (one Core hook, docs/eternal/UPSTREAM.md).
+import { isAdult } from "../adult/adult"; // Core 3.5.0
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Glyph } from "../../components/Glyph";
@@ -35,7 +36,7 @@ import { useHaConfigured } from "../system/homeAssistant";
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { isTool } from "../utilities";
 import { useJarvisLine } from "./api";
-import { askJarvis, rememberExchange, useJarvisLast } from "./home";
+import { askJarvis, forgetJarvis, rememberExchange, useJarvisLast } from "./home";
 import { pressTile, refreshHub, setTileLevel, useHomeHub } from "./homeHub";
 import { carOf, homeGrid, HUB_LABELS, HUB_SECTIONS, nextSection, sliderOf, statusPill, stepLevel, talkFrom, todayCardsLayout,
   type HubEntity, type HubSection, type TalkEntry } from "./hubRules";
@@ -46,7 +47,7 @@ import { squarePickArt, todayPicks } from "./picks";
 import { JarvisPlay } from "./Play";
 import { jarvisSpeak } from "./speak";
 import { publishJarvisLine, setJarvisExpression, useJarvisState } from "./state";
-import { forgetTalk, useTalkList } from "./talk";
+import { useTalkList } from "./talk";
 import { speakHome } from "./voice";
 import "./jarvis.css";
 import "./hub.css";
@@ -171,6 +172,9 @@ function useStoreBits(active: boolean) {
   const [free, setFree] = useState<Free[]>(freeKept?.free ?? []);
   useEffect(() => {
     if (!active) return;
+    // Reads that finished while he was away filled the cache only: copy them in first.
+    if (wishKept) setSale(wishKept.sale);
+    if (freeKept) setFree(freeKept.free);
     let live = true;
     if (!wishKept || Date.now() - wishKept.at > KEEP_MS) {
       void steamWishlist().then((games) => {
@@ -201,7 +205,7 @@ function useTodayCards(active: boolean, go: (section: HubSection) => void, openP
   const hub = useHomeHub((state) => state.hub);
   const installs = useStore((state) => state.installs);
   const games = useStore((state) => state.games);
-  const suspended = useSuspendedGames();
+  const suspended = useSuspendedGames().filter((game) => !isAdult(game.id)); // Core 3.5.0: what waits for him never names an adult game
   const { sale, free } = useStoreBits(active);
   return useMemo(() => {
     // 3.2.0: the three new cards come first; the weather, the car, downloads and the rest fill in after them.
@@ -441,7 +445,7 @@ function TalkSection({ active, rows, typing, setTyping }: {
     if (entry) type(entry);
   });
   rows([{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
-    disabled: !list.length, run: () => { forgetTalk(); say(t("Forgotten, sir.")); } }]);
+    disabled: !list.length, run: () => { forgetJarvis(); say(t("Forgotten, sir.")); } }]);
   const send = (words: string) => {
     setTyping(false);
     const said = words.trim();
@@ -518,7 +522,7 @@ export function JarvisTab({ active }: { active: boolean }) {
     ...sectionRows.current,
     { id: "settings", label: t("Jarvis settings"), sub: t("Who answers, his voice, the house"), icon: SHEET_ICONS.sliders, chevron: true, run: openJarvisSettings },
     ...(section !== "talk" ? [{ id: "forget", label: t("Forget conversations"), sub: t("Clears what's kept on this PC"), icon: SHEET_ICONS.trash, danger: true,
-      run: () => { forgetTalk(); say(t("Forgotten, sir.")); } }] : []),
+      run: () => { forgetJarvis(); say(t("Forgotten, sir.")); } }] : []),
   ];
   // 3.1.0 (J1, board Tour30Home): stars behind Today, Home and Talk, as on Apps, instead of Home's art showing through the
   // outline-only cards; Play keeps its pick's art, under a dark scrim (hub.css). The root class hides the art layers of

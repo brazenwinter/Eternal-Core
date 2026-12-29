@@ -4,9 +4,8 @@
 // identifier. Aster polls the results through `take`; nothing here talks to Aster directly.
 (() => {
   if (window.__asterProof) return;
-  // The request key and API key are the public ones the YouTube web player sends.
+  // The request key the YouTube web player sends.
   const REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
-  const API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
   const INTEGRITY = "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT";
   const results = {};
   let mintBytes = null;
@@ -24,6 +23,23 @@
     if (!response.ok) throw new Error("HTTP " + response.status);
     return response.json();
   };
+
+  // The address book of YouTube's player names its current script, and the script carries the key its own
+  // requests use. Read there each time: it is YouTube's, and it can change it.
+  async function playerKey() {
+    const text = async address => {
+      const response = await fetch(address);
+      if (!response.ok) throw new Error("player HTTP " + response.status);
+      return response.text();
+    };
+    const player = /player\\?\/([0-9a-f]{8})\\?\//.exec(await text("/iframe_api"));
+    if (!player) throw new Error("no player version");
+    const script = await text("/s/player/" + player[1] + "/player_ias.vflset/en_US/base.js");
+    // YouTube serves several builds of the same player, each written in its own way.
+    const key = /X-Goog-Api-Key[^A-Za-z0-9]{1,12}([\w-]{30,60})["']/i.exec(script) || /["'](AIza[\w-]{35})["']/.exec(script);
+    if (!key) throw new Error("no player key");
+    return key[1];
+  }
 
   function loadInterpreter(challenge) {
     if (window[challenge.globalName]) return Promise.resolve();
@@ -59,6 +75,9 @@
 
   async function start() {
     mintBytes = null;
+    const key = playerKey();
+    // Its failure is reported where it is awaited.
+    key.catch(() => {});
     const att = await json(await fetch("/youtubei/v1/att/get?prettyPrint=false", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -78,7 +97,7 @@
     if (typeof answer !== "string" || !answer) throw new Error("no BotGuard answer");
     const integrity = await json(await fetch(INTEGRITY, {
       method: "POST",
-      headers: { "content-type": "application/json+protobuf", "x-goog-api-key": API_KEY, "x-user-agent": "grpc-web-javascript/0.1" },
+      headers: { "content-type": "application/json+protobuf", "x-goog-api-key": await key, "x-user-agent": "grpc-web-javascript/0.1" },
       body: JSON.stringify([REQUEST_KEY, answer]),
     }));
     if (!Array.isArray(integrity) || typeof integrity[0] !== "string") throw new Error("no integrity token");

@@ -689,7 +689,8 @@ pub fn parse_member(html: &str, slug_hint: &str) -> Member {
         let lower = text.to_ascii_lowercase();
         let at = lower.find(label)?;
         let before = text[..at].trim_end();
-        let start = before.rfind(|c: char| !(c.is_ascii_digit() || c == ',')).map(|i| i + 1).unwrap_or(0);
+        // 3.4.0 (N0025): a character of more than one byte before the number (· — é) can't be cut through.
+        let start = before.trim_end_matches(|c: char| c.is_ascii_digit() || c == ',').len();
         count(&before[start..])
     };
     let mut member = Member { name: capped(&name, 64), slug: slug_hint.to_string(), ..Default::default() };

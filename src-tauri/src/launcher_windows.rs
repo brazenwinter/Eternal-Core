@@ -408,9 +408,7 @@ impl Snapshot {
     }
 
     pub(crate) fn partner_client(&self, image: &str) -> bool {
-        (matches!(self.client, Client::EaApp { .. } | Client::BattleNet(_))
-            || matches!(&self.client, Client::Folder(_, names) if *names == UBISOFT))
-            && self.client.matches(image)
+        !matches!(self.client, Client::Steam | Client::GamingServices) && self.client.matches(image)
     }
 
     pub(crate) fn steam_status(&self, front: HWND) -> Option<SteamStatus> {
@@ -850,27 +848,67 @@ pub(super) fn stay_above_connect_sync(app: &tauri::AppHandle) {
     let Some(window) = app.get_window("main") else { return; };
     let Ok(main) = window.hwnd().map(|handle| handle.0 as isize) else { return; };
     if WATCHING.swap(true, Ordering::AcqRel) { return; }
+    let app = app.clone();
     std::thread::spawn(move || {
         let until = Instant::now() + ABOVE_CONNECT_FOR;
         let mut held = false;
+        // Andrea, 27 Dec (The Lost Crown): each time one of Connect's pages went away Windows put the next window
+        // under it in front, a program left open behind Aster, and the player was there instead of in Aster.
+        let open = crate::launch_curtain::windows_on_screen();
+        // When Connect was last in front, and the keyboard and mouse then: moved since, the window is the player's.
+        let mut connect: Option<(Instant, Option<u32>)> = None;
+        // The window Windows put in front after it, how often Aster asked for the front back, and when.
+        let mut returning: Option<(isize, u32, Instant)> = None;
         while Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(40));
+            std::thread::sleep(Duration::from_millis(20));
             if crate::launch_curtain::covering_main() || super::PENDING.try_lock().is_ok_and(|pending| pending.is_some()) { break; }
             let front = unsafe { GetForegroundWindow() };
             if front.is_null() { continue; }
-            let sync_page = front as isize != main && Window::read(front, true).is_some_and(|page|
-                page.owner == 0 && page.class != "#32770" && ubisoft_sync_title(&page.title)
-                    && exe_of(page.process).and_then(|exe| partner_launcher(&exe)) == Some("ubisoft"));
+            let mut process = 0;
+            unsafe { GetWindowThreadProcessId(front, &mut process) };
+            let program = if front as isize == main { None } else { exe_of(process) };
+            let ours = program.as_deref().and_then(partner_launcher) == Some("ubisoft");
+            let page = if ours { Window::read(front, true) } else { None };
+            let sync_page = page.as_ref().is_some_and(|page|
+                page.owner == 0 && page.class != "#32770" && ubisoft_sync_title(&page.title));
+            // Connect's page on its way in or out: already hidden, or without its caption yet. Nothing to answer there.
+            let passing = ours && page.is_none()
+                && unsafe { IsWindowVisible(front) == 0 || GetWindow(front, GW_OWNER).is_null() };
+            if sync_page || passing { connect = Some((Instant::now(), crate::guide::input_without_pad())); }
             if front as isize == main || sync_page {
+                returning = None;
                 if !held && crate::app_controller::input_desktop_matches() && window.set_always_on_top(true).is_ok() {
                     held = true;
                     crate::log::info("ubisoft: Aster stays above while Connect syncs after the game");
                 }
-            } else if held { break; }
+            } else if held && !passing {
+                let untouched = connect.is_some_and(|(_, input)| input.is_some() && crate::guide::input_without_pad() == input);
+                let again = returning.filter(|(window, _, _)| *window == front as isize);
+                let left_by_connect = again.is_some() || (open.contains(&(front as isize))
+                    && connect.is_some_and(|(at, _)| at.elapsed() < Duration::from_millis(300)));
+                let tries = again.map_or(0, |(_, tries, _)| tries);
+                let waiting = again.is_some_and(|(_, _, at)| at.elapsed() < Duration::from_millis(500));
+                if !ours && untouched && left_by_connect && (waiting || tries < 3) && !crate::guide::presented() {
+                    if !waiting {
+                        returning = Some((front as isize, tries + 1, Instant::now()));
+                        super::back_from_partner_window(&app);
+                    }
+                    continue;
+                }
+                crate::log::info(&format!("ubisoft: {} took the front after the game",
+                    program.as_deref().map_or("another window", file_name)));
+                break;
+            }
         }
-        if held && !crate::launch_curtain::covering_main() {
-            let _ = window.set_always_on_top(false);
-            crate::log::info("ubisoft: Aster no longer stays above");
+        // Core 3.4.0 (N0797): a launch's curtain over Aster keeps the flag while it covers; once it's gone the flag is dropped
+        // (it was skipped for good before, and Aster could stay above the next game).
+        if held {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while crate::launch_curtain::covering_main() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(100)); }
+            if !crate::launch_curtain::covering_main() {
+                let _ = window.set_always_on_top(false);
+                crate::log::info("ubisoft: Aster no longer stays above");
+            }
         }
         WATCHING.store(false, Ordering::Release);
     });

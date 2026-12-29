@@ -188,8 +188,15 @@ pub async fn refresh(http: &Client, s: &mut Session) -> Result<(), Failure> {
 }
 
 pub async fn deregister(http: &Client, s: &Session) {
-    let _ = http.post(format!("{API}/auth/deregister")).header("Authorization", format!("bearer {}", s.access_token))
+    let sent = http.post(format!("{API}/auth/deregister")).header("Authorization", format!("bearer {}", s.access_token))
         .json(&json!({"request_metadata": {"app_name": APP_NAME, "app_version": APP_VERSION}})).send().await;
+    // Core 3.5.0 (code check N0640): the status only, never the token.
+    match sent {
+        Ok(response) if !response.status().is_success() =>
+            crate::log::warn(&format!("[core:amazon] removing this PC from the account answered {}", response.status().as_u16())),
+        Err(_) => crate::log::warn("[core:amazon] removing this PC from the account didn't reach Amazon"),
+        Ok(_) => {}
+    }
 }
 
 fn distribution(http: &Client, url: &str, target: &str, token: &str, body: &Value) -> reqwest::RequestBuilder {
@@ -380,6 +387,17 @@ async fn fetch_file(http: &Client, base: &Url, dir: &Path, f: &amazon_manifest::
     }
     let _ = tokio::fs::remove_file(&partial).await;
     Err(last_error)
+}
+
+/// Core 3.5.0 (code check N0639): removes the `.aster-part` files a dropped download left in `dir`; nothing else.
+pub fn remove_partials(dir: &Path, depth: usize) {
+    if depth > 32 { return; }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() { remove_partials(&entry.path(), depth + 1); }
+        else if kind.is_file() && entry.file_name().to_string_lossy().ends_with("aster-part") { let _ = std::fs::remove_file(entry.path()); }
+    }
 }
 
 /// Downloads every file of the build into `dir`, verifying each against the manifest.

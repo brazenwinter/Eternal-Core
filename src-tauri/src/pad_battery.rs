@@ -84,6 +84,9 @@ mod probe {
     const SAMPLE_INTERVAL: Duration = Duration::from_secs(60);
     // One missed poll can be transient. Never carry its value past this age or into a new topology.
     const MISSED_SAMPLE_MAX_AGE: Duration = Duration::from_secs(90);
+    // Core 3.5.0 (tour 33): while an Xbox pad's own number hasn't arrived yet, look again sooner than the minute.
+    const WAITING_RETRY: Duration = Duration::from_secs(10);
+    const MICROSOFT: u16 = 0x045e;
     type Hardware = (u16, u16);
     type Container = [u8; 16];
     type PowerSample = Vec<(u32, PadBattery)>;
@@ -111,7 +114,7 @@ mod probe {
     }
 
     struct PendingSample {
-        response: Receiver<Option<(Instant, PowerSample)>>,
+        response: Receiver<Option<(Instant, PowerSample, bool)>>,
         generation: u64,
         discard: bool,
     }
@@ -206,10 +209,13 @@ mod probe {
                             self.last_read = Some(now);
                         }
                     }
-                    Ok(Some((read_at, mut sample)))
+                    Ok(Some((read_at, mut sample, waiting)))
                         if pending.generation == self.generation && !pending.discard =>
                     {
-                        self.last_read = Some(read_at);
+                        // A pad still waiting for its own number is read again after WAITING_RETRY, not the full minute.
+                        self.last_read = Some(if waiting {
+                            read_at.checked_sub(SAMPLE_INTERVAL - WAITING_RETRY).unwrap_or(read_at)
+                        } else { read_at });
                         self.recent_charge.observe(read_at, &mut sample);
                         values.extend(sample);
                     }
@@ -229,7 +235,7 @@ mod probe {
             let (sender, response) = mpsc::sync_channel(1);
             let worker = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let sample = read_pads(&worker, &targets).map(|sample| (Instant::now(), sample));
+                let sample = read_pads(&worker, &targets).map(|(sample, waiting)| (Instant::now(), sample, waiting));
                 let _ = sender.send(sample);
             });
             self.pending = Some(PendingSample {
@@ -322,10 +328,17 @@ mod probe {
     }
 
     fn preferred_power(winrt: Option<PadBattery>, bluetooth: Option<u8>, sdl: Option<PadBattery>) -> Option<PadBattery> {
+        preferred_power_on(winrt, bluetooth, sdl, false)
+    }
+
+    fn preferred_power_on(winrt: Option<PadBattery>, bluetooth: Option<u8>, sdl: Option<PadBattery>,
+        xbox_bluetooth: bool) -> Option<PadBattery> {
         // Core 3.0.0 (his 23 Dec log): an Xbox Series pad over Bluetooth read 73% from Windows' Bluetooth battery and a false
-        // 10% from Windows Gaming Input, back and forth. The false one is always exactly 10% (as on the One S above); with
-        // Windows' own Bluetooth reading well above it, the Bluetooth one is the true number.
-        let winrt = winrt.filter(|reading| !false_ten(*reading, bluetooth));
+        // 10% from Windows Gaming Input, back and forth. The false one is always exactly 10% (as on the One S above).
+        // Core 3.5.0 (tour 33, his log: 10% then 43%): the pad's own number (the Bluetooth battery it sends) always wins
+        // over that 10%, at any level, and an Xbox pad on Bluetooth whose own number hasn't come yet shows nothing
+        // rather than Windows' 10%.
+        let winrt = winrt.filter(|reading| !false_ten(*reading, bluetooth, xbox_bluetooth));
         if let Some(PadBattery::Percent { percent, charging, source }) = winrt {
             let charging = match sdl {
                 Some(PadBattery::Percent { charging, .. }) => charging,
@@ -344,10 +357,37 @@ mod probe {
         sdl.or(winrt)
     }
 
-    /// A WGI reading of exactly 10% while Windows' Bluetooth battery says more than 20%.
-    fn false_ten(reading: PadBattery, bluetooth: Option<u8>) -> bool {
+    /// A WGI reading of exactly 10% while the pad sends its own Bluetooth number, or from an Xbox pad on Bluetooth
+    /// whose own number hasn't arrived yet (right after connecting).
+    fn false_ten(reading: PadBattery, bluetooth: Option<u8>, xbox_bluetooth: bool) -> bool {
+        windows_ten(reading) && (bluetooth.is_some() || xbox_bluetooth)
+    }
+
+    /// Logs once per change for each pad, not on every reading.
+    fn log_set_aside(id: u32, state: Option<bool>) {
+        static LAST: std::sync::Mutex<Option<HashMap<u32, Option<bool>>>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+        let last = last.get_or_insert_with(HashMap::new);
+        if last.insert(id, state) == Some(state) {
+            return;
+        }
+        match state {
+            // Core 3.5.0 review: through Core's own log (the `log` crate's info level never reaches aster.log).
+            Some(true) => crate::log::info(&format!("[core:pads] pad {id}: set aside Windows' 10%, showing the pad's own number")),
+            Some(false) => crate::log::info(&format!("[core:pads] pad {id}: set aside Windows' 10%, waiting for the pad's own number")),
+            None => {}
+        }
+    }
+
+    fn windows_ten(reading: PadBattery) -> bool {
         matches!(reading, PadBattery::Percent { percent, source: BatterySource::WindowsGamingInput, .. } if (percent - 10.0).abs() < 0.5)
-            && bluetooth.is_some_and(|bluetooth| bluetooth > 20)
+    }
+
+    /// True when Windows' 10% was set aside and nothing of the pad's own has replaced it yet.
+    fn waiting_for_own_number(winrt: Option<PadBattery>, bluetooth: Option<u8>, xbox_bluetooth: bool,
+        shown: PadBattery) -> bool {
+        bluetooth.is_none() && winrt.is_some_and(|reading| false_ten(reading, bluetooth, xbox_bluetooth))
+            && !matches!(shown, PadBattery::Percent { .. } | PadBattery::Charging { .. })
     }
 
     fn with_connection_power(power: Option<PadBattery>, wired: bool, xinput: impl FnOnce() -> Option<PadBattery>) -> PadBattery {
@@ -356,9 +396,15 @@ mod probe {
         if wired { PadBattery::Wired } else { power.unwrap_or_default() }
     }
 
+    #[cfg(test)]
     fn sampled_power(target: &Target, winrt: Option<PadBattery>, bluetooth: Option<u8>,
         xinput: impl FnOnce() -> Option<PadBattery>) -> PadBattery {
-        let reported = preferred_power(winrt, bluetooth, reliable_sdl(target.hardware, target.reported_power));
+        sampled_power_on(target, winrt, bluetooth, false, xinput)
+    }
+
+    fn sampled_power_on(target: &Target, winrt: Option<PadBattery>, bluetooth: Option<u8>, xbox_bluetooth: bool,
+        xinput: impl FnOnce() -> Option<PadBattery>) -> PadBattery {
+        let reported = preferred_power_on(winrt, bluetooth, reliable_sdl(target.hardware, target.reported_power), xbox_bluetooth);
         match with_connection_power(reported, target.wired, xinput) {
             // The cable belongs to the USB endpoint. It says nothing about the handheld.
             PadBattery::Wired | PadBattery::NoBattery if target.hardware == Some(ULTIMATE_2C_XINPUT) =>
@@ -367,7 +413,7 @@ mod probe {
         }
     }
 
-    fn read_pads(app: &AppHandle, targets: &[Target]) -> Option<PowerSample> {
+    fn read_pads(app: &AppHandle, targets: &[Target]) -> Option<(PowerSample, bool)> {
         if paused(app) {
             return None;
         }
@@ -380,6 +426,7 @@ mod probe {
         };
         let winrt = read_winrt(app, targets, &devices);
         let mut samples = Vec::with_capacity(targets.len());
+        let mut waiting = false;
         for target in targets {
             if paused(app) {
                 return None;
@@ -390,10 +437,15 @@ mod probe {
             }
             let bluetooth = target.hardware.filter(|_| !target.wired)
                 .and_then(|hardware| devices.bluetooth_percent(hardware));
-            let power = sampled_power(target, winrt.get(&target.id).copied(), bluetooth, || target.xinput_slot.map(read_xinput));
+            let xbox_bluetooth = !target.wired && target.hardware.is_some_and(|hardware| devices.xbox_on_bluetooth(hardware));
+            let windows = winrt.get(&target.id).copied();
+            let power = sampled_power_on(target, windows, bluetooth, xbox_bluetooth, || target.xinput_slot.map(read_xinput));
+            let set_aside = windows.is_some_and(|reading| false_ten(reading, bluetooth, xbox_bluetooth));
+            log_set_aside(target.id, set_aside.then_some(bluetooth.is_some()));
+            waiting |= waiting_for_own_number(windows, bluetooth, xbox_bluetooth, power);
             samples.push((target.id, power));
         }
-        (!paused(app)).then_some(samples)
+        (!paused(app)).then_some((samples, waiting))
     }
 
     fn read_xinput(slot: u32) -> PadBattery {
@@ -523,6 +575,8 @@ mod probe {
     struct PresentDevices {
         containers: HashMap<Hardware, HashSet<Container>>,
         bluetooth: HashMap<Container, Option<u8>>,
+        // Containers whose hardware id came in Bluetooth's form (VID&02...), so the pad is linked over Bluetooth.
+        bluetooth_links: HashSet<Container>,
         xbox_containers: HashMap<Container, bool>,
         xbox_unresolved: bool,
     }
@@ -550,6 +604,12 @@ mod probe {
 
         fn bluetooth_percent(&self, hardware: Hardware) -> Option<u8> {
             self.bluetooth.get(self.unique_container(hardware)?).copied().flatten()
+        }
+
+        /// One Microsoft pad of this kind, linked over Bluetooth (its number may not have arrived yet).
+        fn xbox_on_bluetooth(&self, hardware: Hardware) -> bool {
+            hardware.0 == MICROSOFT
+                && self.unique_container(hardware).is_some_and(|container| self.bluetooth_links.contains(container))
         }
 
         fn record_bluetooth(&mut self, container: Container, percent: u8) {
@@ -595,11 +655,13 @@ mod probe {
             };
             let mut matches = HashSet::new();
             let mut xbox = false;
-            for hardware in ids.split(|&unit| unit == 0)
-                .filter_map(|id| hardware_id(&String::from_utf16_lossy(id))) {
+            let mut over_bluetooth = false;
+            for (hardware, linked) in ids.split(|&unit| unit == 0)
+                .filter_map(|id| hardware_link(&String::from_utf16_lossy(id))) {
                 xbox |= check_vhf_xbox && hardware == VHF_XBOX_ONE_S;
                 if candidates.contains(&hardware) {
                     matches.insert(hardware);
+                    over_bluetooth |= linked;
                 }
             }
             if matches.is_empty() && bluetooth.is_none() && !xbox {
@@ -632,6 +694,7 @@ mod probe {
             for hardware in matches {
                 present.containers.entry(hardware).or_default().insert(container);
             }
+            if over_bluetooth { present.bluetooth_links.insert(container); }
             if let Some(percent) = bluetooth { present.record_bluetooth(container, percent); }
         }
         present.containers.retain(|hardware, _| !unresolved.contains(hardware));
@@ -705,7 +768,13 @@ mod probe {
         Ok((kind == DEVPROP_TYPE_STRING_LIST && bytes % 2 == 0).then_some(bytes as usize))
     }
 
+    #[cfg(test)]
     fn hardware_id(id: &str) -> Option<Hardware> {
+        hardware_link(id).map(|(hardware, _)| hardware)
+    }
+
+    /// The pad's vendor and product, and whether the id is in Bluetooth's form.
+    fn hardware_link(id: &str) -> Option<(Hardware, bool)> {
         // Bluetooth HID prefixes the VID with its namespace, in short (02) or long (0002) form.
         fn hex_after(id: &str, prefix: &str, length: usize) -> Option<u32> {
             let rest = id.split_once(prefix)?.1;
@@ -734,7 +803,7 @@ mod probe {
             }
             Some((vendor as u16, hex_after(&id, "PID&", 4)? as u16))
         };
-        usb().or_else(bluetooth)
+        usb().map(|hardware| (hardware, false)).or_else(|| bluetooth().map(|hardware| (hardware, true)))
     }
 
     #[cfg(test)]
@@ -937,6 +1006,49 @@ mod probe {
         }
 
         #[test]
+        fn xbox_pad_on_bluetooth_waits_for_its_own_number_and_never_shows_windows_ten() {
+            // Core 3.5.0 (tour 33): his log read 10% right after connecting, then 43%.
+            assert_eq!(hardware_link(r"HID\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b13_REV&0509"),
+                Some(((0x045e, 0x0b13), true)));
+            assert_eq!(hardware_link(r"USB\VID_045E&PID_0B12&REV_0509"), Some(((0x045e, 0x0b12), false)));
+            let series = (0x045e, 0x0b13);
+            let container = [4; 16];
+            let mut devices = PresentDevices::default();
+            devices.containers.insert(series, HashSet::from([container]));
+            assert!(!devices.xbox_on_bluetooth(series));
+            devices.bluetooth_links.insert(container);
+            assert!(devices.xbox_on_bluetooth(series));
+            devices.containers.insert((0x054c, 0x0ce6), HashSet::from([container]));
+            assert!(!devices.xbox_on_bluetooth((0x054c, 0x0ce6)), "only Microsoft pads");
+            devices.containers.get_mut(&series).unwrap().insert([5; 16]);
+            assert!(!devices.xbox_on_bluetooth(series), "two pads of one kind can't be told apart");
+
+            let ten = winrt_report(BatteryStatus::Discharging, Some(10), Some(100));
+            let target = Target { id: 7, hardware: Some(series), xinput_slot: None, wired: false, reported_power: None };
+            // Right after connecting: no number of its own yet, so nothing is shown and Core looks again soon.
+            let first = sampled_power_on(&target, ten, None, true, || None);
+            assert_eq!(first, PadBattery::Unknown);
+            assert!(waiting_for_own_number(ten, None, true, first));
+            // Its own number arrives: it wins, even at a low level.
+            let own = sampled_power_on(&target, ten, Some(43), true, || None);
+            assert_eq!(own, PadBattery::Percent { percent: 43.0, charging: false, source: BatterySource::WindowsBluetooth });
+            assert!(!waiting_for_own_number(ten, Some(43), true, own));
+            assert_eq!(sampled_power_on(&target, ten, Some(8), true, || None),
+                PadBattery::Percent { percent: 8.0, charging: false, source: BatterySource::WindowsBluetooth });
+            // XInput's coarse level may stand in, never Windows' 10%.
+            let low = PadBattery::Level { level: BatteryLevel::Medium, source: XInput::XInput };
+            let coarse = sampled_power_on(&target, ten, None, true, || Some(low));
+            assert_eq!(coarse, low);
+            assert!(waiting_for_own_number(ten, None, true, coarse));
+            // Any other Windows reading is the pad's real one and stays.
+            let forty = winrt_report(BatteryStatus::Discharging, Some(40), Some(100));
+            assert_eq!(Some(sampled_power_on(&target, forty, None, true, || None)), forty);
+            assert!(!waiting_for_own_number(forty, None, true, PadBattery::Unknown));
+            // Not on Bluetooth (wireless adapter or cable): a real 10% still shows.
+            assert_eq!(Some(sampled_power_on(&target, ten, None, false, || None)), ten);
+        }
+
+        #[test]
         fn passive_source_preserves_known_charge_and_ignores_unknown_sdl_levels() {
             assert_eq!(sdl_power(-1, 0), None);
             assert_eq!(sdl_power(0, 0), None);
@@ -957,7 +1069,9 @@ mod probe {
             assert_eq!(preferred_power(false_ten, Some(73), None),
                 Some(PadBattery::Percent { percent: 73.0, charging: false, source: BatterySource::WindowsBluetooth }));
             assert_eq!(preferred_power(false_ten, None, None), false_ten);
-            assert_eq!(preferred_power(false_ten, Some(12), None), false_ten);
+            // Core 3.5.0 (tour 33): the pad's own number wins at any level, not only above 20%.
+            assert_eq!(preferred_power(false_ten, Some(12), None),
+                Some(PadBattery::Percent { percent: 12.0, charging: false, source: BatterySource::WindowsBluetooth }));
         assert_eq!(preferred_power(winrt, None, sdl_power(3, 15)),
             winrt.map(|power| match power { PadBattery::Percent { percent, source, .. } => PadBattery::Percent { percent, charging: true, source }, other => other }));
             let charging = Some(PadBattery::Charging { source: BatterySource::WindowsGamingInput });

@@ -1,20 +1,23 @@
-// Called only in the existing desktop SharedJSContext. Never show a chat dialog,
+// Called in the existing desktop SharedJSContext or, with Steam closed, in Steam's own web chat
+// page (steam_chat_web.rs): the friends code is the same in both. Never show a chat dialog,
 // activate a tab (which marks messages read), or fall back to a Steam URI.
 async ({ self, peer, action, text }) => {
     try {
         const app = window.g_FriendsUIApp;
-        const session = () => location.origin + location.pathname === "https://steamloopback.host/index.html"
-            && document.title === "SharedJSContext"
-            && window.g_FriendsUIApp === app && app?.IsLoadedInClientSharedJSContext() === true
+        const web = location.origin === "https://steamcommunity.com";
+        const place = () => web ? /^\/chat\/?$/.test(location.pathname) && window.__asterUnannounced === true
+            : location.origin + location.pathname === "https://steamloopback.host/index.html" && document.title === "SharedJSContext";
+        const session = () => place()
+            && window.g_FriendsUIApp === app && app?.IsLoadedInClientSharedJSContext() === !web
             && app.CMInterface.steamid.GetAccountID() === self && app.FriendStore.self.accountid === self;
         // Why Steam said no, as a short code for Aster's log: never a name, a number of an account or a text.
         const fail = code => ({ error: String(code).replace(/\d{6,}/g, "#").slice(0, 96) });
         const first = checks => { for (const [code, test] of checks) { try { if (!test()) return code; } catch { return code + "!"; } } };
         if (peer === self) return fail("contact-is-self");
         if (!session()) return fail("session:" + first([
-            ["not-steams-shared-context", () => location.origin + location.pathname === "https://steamloopback.host/index.html" && document.title === "SharedJSContext"],
+            [web ? "not-steams-web-chat" : "not-steams-shared-context", place],
             ["friends-interface-missing", () => !!app],
-            ["friends-interface-not-loaded", () => app.IsLoadedInClientSharedJSContext() === true],
+            ["friends-interface-not-loaded", () => app.IsLoadedInClientSharedJSContext() === !web],
             ["steam-signed-in-with-another-account", () => app.CMInterface.steamid.GetAccountID() === self && app.FriendStore.self.accountid === self]]));
 
         const voice = app.VoiceStore;
@@ -66,7 +69,7 @@ async ({ self, peer, action, text }) => {
             return verified() ? true : fail("send:chat-changed-after-sending");
         }
 
-        const available = () => app.VoiceStore === voice && voice && !inCall()
+        const available = () => !web && app.VoiceStore === voice && voice && !inCall()
             && typeof voice.InitiateFriendChat === "function" && typeof voice.OnUserEndVoiceChat === "function"
             && typeof voice.GetActiveOneOnOneVoiceChatAccountID === "function"
             && typeof voice.IsVoiceActiveForFriend === "function"

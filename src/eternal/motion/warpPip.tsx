@@ -14,6 +14,7 @@
 // move itself works again (Rust found no main window once Discord's page was in it: window_lookup.rs).
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { usePipState } from "../media/pip";
+import { useSecondOpen } from "../screens/openSecond";
 import { setPipStage } from "../media/pipPlayer";
 import { reducedMotion } from "./common";
 import "./warpPip.css";
@@ -49,7 +50,9 @@ export function leaveWarpPip() {
 
 export function useWarpPip(root: RefObject<HTMLElement | null>, on: boolean, handoff: boolean) {
   const pip = usePipState();
-  const active = on && pip.active;
+  // Core 3.4.0 (second screen 2): a film playing on the monitor (useSecondOpen) stays there; a launch never pulls it in.
+  const filmOnMonitor = useSecondOpen((state) => !!state.film);
+  const active = on && pip.active && !filmOnMonitor;
   const aspect = pip.aspect && pip.aspect > .3 ? pip.aspect : 16 / 9;
 
   // The logo and the line make room for the video before the first paint.

@@ -16,7 +16,7 @@ test("the Library bar centres the tab you're on, inside the row's range", () => 
 
 test("Options sits 2 rem right of the text, to the trailers' right edge, 16 px above them (1080p)", () => {
   const box = sheetBox(1096, { left: 104, right: 1816, top: 800 }, { width: 1920, height: 1080 }, 16);
-  assert.deepEqual(box, { left: 1128, right: 104, bottom: 296 });
+  assert.deepEqual(box, { left: 1128, right: 104, bottom: 296, narrow: false });
   const wide = sheetBox(1600, { left: 104, right: 1816, top: 800 }, { width: 1920, height: 1080 }, 16);
   assert.equal(1920 - wide.right - wide.left, 36 * 16, "kept at least 36 rem wide when the text runs far right");
   const none = sheetBox(1096, null, { width: 1920, height: 1080 }, 16);

@@ -1,10 +1,11 @@
 import { XBOX_PAD_ICON } from "./XboxPadIcon";
+import { artEdge } from "../artLoader";
 import { readDisplayModes } from "../displayModes";
 import { AppRemovalConfirmation } from "./ActionConfirmation";
 import { SteamWayChooser } from "./SteamWayChooser";
 import { backdropDismiss } from "./backdropDismiss";
 import { PinOutline } from "./ShortcutGlyph";
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, type MoveDestination } from "../api";
@@ -12,15 +13,17 @@ import { useGameMove } from "../gameMove";
 import { MoveInstallDialog } from "./MoveInstallDialog";
 import { shelf } from "../homeGames";
 import { HOME_PIN_LIMIT, patchAster } from "../aster";
-import { cloudSavesAvailable, gameDualSenseDefault, gameDualSenseLive, gameFolderAvailable, gameLaunchOptionsAvailable, gameShortcutArguments, syncCloudSaves } from "../asterApi";
+import { cloudSavesAvailable, gameDualSenseDefault, gameDualSenseLive, gameFolderAvailable, gameLauncherSkip, gameLaunchOptionsAvailable, gameShortcutArguments, syncCloudSaves } from "../asterApi";
 import { emulatedGameSettings, emulationTexturePack, gameHasImprovements, gameHasTexturePack, gameImprovements, type GameImprovements, type TexturePack } from "../emulator";
 import { useGridColumns, useScrollFocus } from "../hooks";
 import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
+import { useInGame } from "../inGame";
 import { commitSettings, removeAppFromAster, removeFromHome, setHidden, sourceLabel, toast, toggleFavorite, useStore } from "../store";
 import type { Details, Game } from "../types";
 import { lastPlayed, playedTime, size } from "../util";
 import { ArtPicker } from "./ArtPicker";
+import { AsterVisionMark } from "./AsterVisionIcon";
 import { EmulationEnhancements } from "./EmulationEnhancements";
 import { EmulatorNativeSettings } from "./EmulatorNativeSettings";
 import { FolderPicker } from "./FolderPicker";
@@ -32,9 +35,15 @@ import { useHints } from "./Hints";
 import { useGameLanguages } from "../gameLanguages";
 import { GameLanguageField } from "./GameLanguageField";
 import { ControllerDriverNeeded, GamePadTypeField, type XboxPadType } from "./GamePadTypeField";
+import { GameChoiceField } from "./GameChoiceField";
+import { GamePowerField } from "./GamePowerField";
+import { hasPowerModes } from "../usePowerControls";
 import { controllerDriverReady, type ControllerDriverId } from "../controllerDrivers";
+import { nvidiaRejected } from "./nvidiaControls";
 import { Img } from "./Img";
 import { InlineKeyboard } from "./InlineKeyboard";
+import { LosslessGameSettings } from "./LosslessGameSettings";
+import { useLosslessScaling } from "../losslessScaling";
 import { TagPreview } from "./CoverTag";
 import { SetupScroll } from "./SetupScroll";
 import "./game-quick-menu.css";
@@ -43,9 +52,10 @@ import { takeCoreMenuPage } from "../eternal/game/customize"; // Core 2.1.0
 import { openForge } from "../eternal/forge/tile"; // Core 3.3.0: cheats and patches are on Forge's page
 import { useCoreControlled } from "../eternal/control/gameMode"; // Core 3.3.0
 import { useCoreMarks } from "../eternal/shell/marks";
+import { ASTER_OPTISCALER_ROWS, ASTER_VISION_ROWS } from "../eternal/asterGuards"; // Core 3.5.0
 import { coreArtworkDraft, coreLookRows, coreOptionOrder, CoreOptionChevron, CoreOptionsHead, CoreOptionSub, coreSheetMotion, useCoreOptionItems } from "../eternal/game/options"; // Core: Game settings, DLC, Mark as complete, Uninstall; 2.0.0 the sheet
 
-type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator" | "core-look"; // Core 2.0.0: core-look
+type Page = "menu" | "properties" | "metadata" | "artwork" | "association" | "curtain" | "theme" | "enhancements" | "emulator" | "lossless" | "core-look"; // Core 2.0.0: core-look
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void };
 const launchOptionsMaxLength = 2048;
 
@@ -155,6 +165,20 @@ const MOVE_PERMISSION_LOST = "Aster no longer has the administrator permission t
 const lastMovable = new Map<string, { id: string; destinations: MoveDestination[]; unavailable?: string }>();
 // Whether each display had HDR on at the last reading, for the same reason: the HDR row is there when Properties opens.
 const lastDesktopHdr = new Map<string, boolean>();
+// The same for a game's DLSS: only games whose NVIDIA profile has the setting are here.
+const lastDlss = new Map<string, boolean>();
+const lastOpti = new Map<string, string>();
+/** The choice being put in place for each game, download included. The page may be closed and opened again meanwhile:
+ *  every open page reads the same state, so none goes on waiting for work that has ended. */
+const settingOpti = new Map<string, string>();
+const optiPages = new Set<() => void>();
+const followOpti = (page: () => void) => { optiPages.add(page); return () => { optiPages.delete(page); }; };
+function keepOpti(states: Map<string, string>, id: string, upscaler?: string | null) {
+  if (upscaler == null) states.delete(id);
+  else states.set(id, upscaler);
+  optiPages.forEach((page) => page());
+}
+let powerModes = false;
 
 const glyph = {
   properties: <path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-6 1v4" />,
@@ -172,8 +196,15 @@ const glyph = {
   favorite: <path d="m12 3 2.75 5.8 6.25.9-4.5 4.5 1.05 6.3L12 17.5l-5.55 3 1.05-6.3L3 9.7l6.25-.9z" />,
   folder: <path d="M3 7h7l2 2h9v2M3 7v13h16l3-9H7l-2 6" />,
   executable: <path d="M8 9l3 3-3 3m5 0h3M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
-  // Tabler «shield» (MIT): anti-cheat and compatibility.
-  compositor: <path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3" />,
+  vision: <AsterVisionMark />,
+  // Tabler «cpu».
+  dlss: <path d="M5 6a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -12M9 9h6v6h-6l0 -6M3 10h2M3 14h2M10 3v2M14 3v2M21 10h-2M21 14h-2M14 21v-2M10 21v-2" />,
+  // Tabler «arrows-maximize».
+  optiscaler: <path d="M16 4l4 0l0 4M14 10l6 -6M8 20l-4 0l0 -4M4 20l6 -6M16 20l4 0l0 -4M14 14l6 6M8 4l-4 0l0 4M4 4l6 6" />,
+  // Tabler «maximize».
+  lossless: <path d="M4 8v-2a2 2 0 0 1 2 -2h2M4 16v2a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v2M16 20h2a2 2 0 0 0 2 -2v-2" />,
+  // Tabler «player-skip-forward».
+  skipLauncher: <path d="M4 5v14l12 -7zM20 5l0 14" />,
   // Tabler «hdr» and «device-desktop-cog».
   hdr: <path d="M3 16v-8M7 8v8M3 12h4M10 8v8h2a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-2M17 12h2a2 2 0 1 0 0 -4h-2v8m4 0l-3 -4" />,
   systemHdr: <path d="M12 16h-8a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v7M7 20h5M9 16v4M17.001 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M19.001 15.5v1.5M19.001 21v1.5M22.032 17.25l-1.299 .75M17.27 20l-1.3 .75M15.97 17.25l1.3 .75M20.733 20l1.3 .75" />,
@@ -284,6 +315,21 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const override = prefs?.gameDualSenseAsXbox?.[current.id];
   const padType: XboxPadType = prefs?.gameXboxPadType?.[current.id] === "xbox360" ? "xbox360" : "xboxone";
   const [padTypeOpen, setPadTypeOpen] = useState(false);
+  const [powerOpen, setPowerOpen] = useState(false);
+  const [powerKnown, setPowerKnown] = useState(powerModes);
+  const powerMode = prefs?.gamePowerMode?.[current.id] ?? "";
+  useEffect(() => {
+    if (appMenu || !libraryGame || current.site) return;
+    let active = true;
+    void hasPowerModes().then((known) => {
+      powerModes = known;
+      if (!active) return;
+      setPowerKnown(known);
+      // Its row goes away with the list that may be open in it, and an open list keeps every press from the page.
+      if (!known) setPowerOpen(false);
+    });
+    return () => { active = false; };
+  }, [appMenu, !!libraryGame, current.site]);
   const [driverNeeded, setDriverNeeded] = useState<ControllerDriverId | null>(null);
   const [padDefault, setPadDefault] = useState<{ id: string; enabled: boolean }>();
   // Core: a game Core Control runs has its virtual Xbox pad already, so Aster's own pad isn't offered there.
@@ -299,6 +345,59 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     void gameDualSenseDefault(current.id).then(apply, () => apply(false));
     return () => { active = false; };
   }, [eligible, current.id, override]);
+  const [dlss, setDlss] = useState<{ id: string; on: boolean } | undefined>(() => {
+    const on = lastDlss.get(current.id);
+    return on === undefined ? undefined : { id: current.id, on };
+  });
+  // Asked as the menu opens, like HDR. Nothing is answered without an RTX card, a driver that knows it and DLSS in the game.
+  useEffect(() => {
+    if (!eligible || !current.installed) return;
+    let active = true;
+    const id = current.id;
+    void invoke<boolean | null>("nvidia_dlss_status", { id }).then((on) => {
+      if (on == null) lastDlss.delete(id);
+      else lastDlss.set(id, on);
+      if (active) setDlss(on == null ? undefined : { id, on });
+    }, () => {});
+    return () => { active = false; };
+  }, [eligible, current.id, current.installed, current.installDir]);
+  const opti = useSyncExternalStore(followOpti, () => lastOpti.get(current.id));
+  const optiSetting = useSyncExternalStore(followOpti, () => settingOpti.get(current.id));
+  const [optiOpen, setOptiOpen] = useState(false);
+  useEffect(() => {
+    if (!ASTER_OPTISCALER_ROWS || !eligible || !current.installed || optiSetting !== undefined) return;
+    let active = true;
+    const id = current.id;
+    // An answer asked for before a choice says nothing about it: it is dropped with the effect that asked.
+    const ask = () => void invoke<string | null>("optiscaler_status", { id })
+      .then((upscaler) => { if (active) keepOpti(lastOpti, id, upscaler); }, () => {});
+    ask();
+    const removed = api.on("aster-optiscaler", ask), chosen = api.on("aster-optiscaler-list", (about) => { if (typeof about !== "string" || about === id) ask(); });
+    return () => { active = false; removed(); chosen(); };
+  }, [eligible, current.id, current.installed, current.installDir, optiSetting]);
+  const optiShown = ASTER_OPTISCALER_ROWS && eligible && current.installed && opti !== undefined; // Core 3.5.0: Core's Game settings page has it
+  useEffect(() => { if (!optiShown) setOptiOpen(false); }, [optiShown]);
+  const chooseOpti = async (upscaler: string) => {
+    const id = current.id;
+    if (settingOpti.has(id)) return;
+    keepOpti(settingOpti, id, upscaler);
+    try {
+      keepOpti(lastOpti, id, await invoke<string>("optiscaler_set", { id, upscaler }));
+    } catch (error) {
+      toast(errorText(error), "warn", "system", id);
+    } finally {
+      keepOpti(settingOpti, id);
+    }
+  };
+  const lossless = useLosslessScaling(!!libraryGame && !appMenu && !current.site).installed;
+  const [launcherSkip, setLauncherSkip] = useState<{ id: string; launcher: "red" | "larian" }>();
+  useEffect(() => {
+    if (!eligible || !current.installed) return;
+    let active = true;
+    const id = current.id;
+    void gameLauncherSkip(id).then((launcher) => { if (active) setLauncherSkip(launcher ? { id, launcher } : undefined); }, () => {});
+    return () => { active = false; };
+  }, [eligible, current.id, current.installed, current.installDir]);
   const dualSenseAsXbox = override ?? (padDefault?.id === current.id ? padDefault.enabled : undefined);
   const localPath = Boolean(libraryGame) && current.source === "custom" && current.kind !== "app"
     && !current.sourceId.startsWith("emu-");
@@ -315,7 +414,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
   const ownSurface = present && (page === "menu" || page === "properties" || page === "core-look"); // Core 2.0.0: Artwork and theme
-  const interactive = ownSurface && !removalOpen && !choosingExecutable && !editing && !saving && !moveOpen && !languageOpen && !padTypeOpen && !driverNeeded;
+  const interactive = ownSurface && !removalOpen && !choosingExecutable && !editing && !saving && !moveOpen && !languageOpen && !padTypeOpen && !powerOpen && !optiOpen && !driverNeeded;
   const detailsPage = page === "metadata";
   const focused = page === "properties" ? propertyFocus : menuFocus;
   const setFocused = page === "properties" ? setPropertyFocus : setMenuFocus;
@@ -401,7 +500,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     if (page === "core-look") { setMenuFocus("core-look"); return setPage("menu"); } // Core 2.0.0
     if (page === "metadata") setMetadata(undefined);
     // Emulation opens from the menu and from Properties: it goes back where it was opened.
-    setPage(page === "metadata" || page === "association" ? "properties" : "menu");
+    setPage(page === "metadata" || page === "association" || page === "lossless" ? "properties" : "menu");
   };
 
   const syncCloud = async () => {
@@ -480,6 +579,20 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       toast(errorText(error), "warn");
     } finally { setSaving(false); }
   };
+  const choosePowerMode = async (mode: string) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await commitSettings((settings) => {
+        const next = { ...settings.aster?.gamePowerMode };
+        if (mode) next[current.id] = mode;
+        else delete next[current.id];
+        return { ...settings, aster: { ...settings.aster, gamePowerMode: next } };
+      });
+    } catch (error) {
+      toast(errorText(error), "warn");
+    } finally { setSaving(false); }
+  };
   const toggleDualSense = async () => {
     setSaving(true);
     try {
@@ -526,15 +639,15 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       setSaving(false);
     }
   };
-  // Andrea, 19 Dec: an app can do without Aster's pad mouse and keyboard; on by default.
-  const padControlOff = !!prefs?.appPadControlOff?.[current.id];
+  // Andrea, 19 Dec: an app can do without Aster's pad mouse and keyboard; on by default. The maker's program of a
+  // handheld drives itself with the pad and starts without (guide.rs).
+  const padControlOff = prefs?.appPadControlOff?.[current.id] ?? !!current.tags?.includes("handheld");
   const togglePadControl = async () => {
     setSaving(true);
     try {
       await commitSettings((settings) => {
         const next = { ...settings.aster?.appPadControlOff };
-        if (padControlOff) delete next[current.id];
-        else next[current.id] = true;
+        next[current.id] = !padControlOff;
         return { ...settings, aster: { ...settings.aster, appPadControlOff: next } };
       });
     } catch (error) {
@@ -543,16 +656,52 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       setSaving(false);
     }
   };
-  const compositorOff = !!prefs?.gameCompositorOff?.[current.id];
-  const toggleCompositor = async () => {
+  const toggleDlss = async (on: boolean) => {
+    const id = current.id;
+    setSaving(true);
+    try {
+      const kept = await invoke<boolean>("nvidia_dlss_set", { id, on });
+      lastDlss.set(id, kept);
+      setDlss({ id, on: kept });
+    } catch {
+      toast(nvidiaRejected(), "warn", "system", id);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const skipsLauncher = !!prefs?.gameSkipLauncher?.[current.id];
+  const toggleLauncher = async () => {
     setSaving(true);
     try {
       await commitSettings((settings) => {
+        const next = { ...settings.aster?.gameSkipLauncher };
+        if (skipsLauncher) delete next[current.id];
+        else next[current.id] = true;
+        return { ...settings, aster: { ...settings.aster, gameSkipLauncher: next } };
+      });
+    } catch (error) {
+      toast(errorText(error), "warn");
+    } finally {
+      setSaving(false);
+    }
+  };
+  // On for every game while the switch in Settings is on. Only a «no» is written down, under the name it had when the
+  // same choice was about Aster's compositor.
+  const inGame = useInGame(page === "properties" && !appMenu);
+  const turnedOff = !!prefs?.gameCompositorOff?.[current.id];
+  // After a crash Aster leaves the game alone by itself: the switch says so, and one press tries again.
+  const notInside = turnedOff || inGame.out.includes(current.id);
+  const toggleInside = async () => {
+    setSaving(true);
+    try {
+      if (notInside && !turnedOff) return await inGame.again(current.id);
+      await commitSettings((settings) => {
         const next = { ...settings.aster?.gameCompositorOff };
-        if (compositorOff) delete next[current.id];
+        if (notInside) delete next[current.id];
         else next[current.id] = true;
         return { ...settings, aster: { ...settings.aster, gameCompositorOff: next } };
       });
+      await inGame.refresh();
     } catch (error) {
       toast(errorText(error), "warn");
     } finally {
@@ -699,20 +848,42 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       id: "property-hdr-reset", label: t("Use system HDR setting"), icon: glyph.systemHdr,
       run: () => { setPropertyFocus("property-hdr"); void changeHdr(); },
     }] : []),
+    ...(libraryGame && !appMenu && !current.site && powerKnown ? [{ id: "property-power", run: () => setPowerOpen(true),
+      note: t("Windows uses this mode while the game is running, then goes back to the one it had.") }] : []),
+    ...(eligible && current.installed && dlss?.id === current.id ? [{ id: "property-dlss", label: t("Use the latest DLSS"), icon: glyph.dlss,
+      checked: dlss.on, note: t("The NVIDIA driver gives this game its newest DLSS from the next launch. The game's files don't change."),
+      run: () => { if (!saving) void toggleDlss(!dlss.on); } }] : []),
+    ...(optiShown ? [{ id: "property-optiscaler",
+      run: () => { if (optiSetting === undefined) setOptiOpen(true); },
+      // Turning it off downloads nothing.
+      note: optiSetting ? t("Setting up OptiScaler. The first time it is downloaded (70 MB).") : optiSetting === "" ? t("Working…")
+        : t("Uses FSR or XeSS in place of this game's upscaler. Turn on DLSS, FSR or XeSS in the game's settings too.") }] : []),
+    // Andrea, 27 Dec: only with Lossless Scaling on this PC. Emulated games too.
+    ...(libraryGame && !appMenu && !current.site && current.installed && lossless ? [{ id: "property-lossless", label: "Lossless Scaling", icon: glyph.lossless,
+      note: t("Smoother movement and a sharper picture, with settings for this game alone."), run: () => setPage("lossless") }] : []),
     ...(eligible && dualSenseAsXbox != null ? [{ id: "property-dualsense-xbox", label: t("Use controller as Xbox One controller"), icon: XBOX_PAD_ICON,
       checked: dualSenseAsXbox, run: () => { if (!saving) void toggleDualSense(); } }] : []),
     ...(eligible && dualSenseAsXbox ? [{ id: "property-pad-type", run: () => setPadTypeOpen(true),
       note: t("Some games recognize only the Xbox 360 controller. If the controller does nothing in this game, choose Xbox 360.") }] : []),
-    // Andrea, 16 Dec: an anti-cheat warned about Gears of War: E-Day. Off by default, one game at a time.
-    ...(libraryGame && !appMenu && !current.site && !isEmulatedGame ? [{ id: "property-compositor-off",
-      label: t("Turn off Aster's compositor"), icon: glyph.compositor, checked: compositorOff,
-      note: t("If the game has an anti-cheat system or compatibility problems, turn this option on."),
-      run: () => { if (!saving) void toggleCompositor(); } }] : []),
+    // Andrea, 27 Dec: only with the switch in Settings on, and on by itself. Turned off, it is remembered, and Aster
+    // leaves the game's window as the game made it too: so a «no» can always be taken back here.
+    // Core 3.5.0: hidden (asterGuards.ts ASTER_VISION_ROWS); Core's own row per game comes with drawing 50.
+    ...(ASTER_VISION_ROWS && libraryGame && !appMenu && !current.site && (inGame.on || notInside) ? [{ id: "property-in-game",
+      label: "Aster Vision", icon: glyph.vision, checked: !notInside,
+      note: t("Shows notifications, the Control Center and the performance overlay even over games in exclusive fullscreen. If a game has an anti-cheat or causes problems, turn it off in its Properties."),
+      run: () => { if (!saving) void toggleInside(); } }] : []),
     ...(libraryGame && appMenu && !current.site ? [{ id: "property-pad-control",
       label: t("Mouse and keyboard with the controller"), icon: glyph.padControl, checked: !padControlOff,
       note: t("Aster moves the pointer and types for you in this app. Turn it off if the app already works with a controller."),
       run: () => { if (!saving) void togglePadControl(); } }] : []),
     ...coreLossless, // Core: src/eternal/lossless
+    // Kept apart from what is typed under Launch options, which is never changed (launch_arguments.rs).
+    ...(eligible && current.installed && launcherSkip?.id === current.id ? [{ id: "property-skip-launcher",
+      label: t("Skip the launcher"), icon: glyph.skipLauncher, checked: skipsLauncher,
+      note: t(launcherSkip.launcher === "red"
+        ? "The game starts without REDlauncher. While this is on, cross-platform saves and My Rewards don't work."
+        : "The game starts without Larian's launcher. While this is on, you can't choose there between Vulkan and DirectX 11."),
+      run: () => { if (!saving) void toggleLauncher(); } }] : []),
     ...(launchAvailable?.id === current.id && launchAvailable.available
       ? [{ id: "property-launch-options", run: () => setLaunchKeyboard(true) }] : []),
     // Tabler «external-link»: the game's page opens in the browser.
@@ -804,6 +975,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   useHints([["a", "Select"], ["b", page === "menu" ? "Close" : "Back"]], priority, interactive);
 
   if (page === "emulator") return <EmulatorNativeSettings key="game-emulator" game={{ id: current.id, name: current.name }} onClose={back} />;
+  if (page === "lossless") return <LosslessGameSettings key="game-lossless" game={current} onClose={back} />;
   if (page === "enhancements") return <EmulationEnhancements key="game-enhancements" game={current} onClose={back}
     initialTexture={gameEnhancements?.texture} initialImprovements={gameEnhancements?.choices} />;
   if (page === "artwork") return <ArtPicker game={current} onClose={back} draft={coreArtworkDraft(current)} />; // Core: a RomM tile keeps its pick
@@ -843,7 +1015,15 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
           <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
         ))}</dl>}
         {page === "menu" && coreItems.sheet && <CoreOptionsHead game={current} />}{/* Core 2.0.0: the full time to beat */}
-        <div className="game-menu-items" ref={items}>
+        {/* The page scrolls to a row before its explanation has opened under it: under the last one it stayed cut off. */}
+        <div className="game-menu-items" ref={items} onTransitionEnd={({ target, propertyName }) => {
+          const box = list.current;
+          const note = target as HTMLElement;
+          if (!box || propertyName !== "grid-template-rows" || !note.classList.contains("is-shown")
+            || document.documentElement.hasAttribute("data-pointer-navigation")) return;
+          const hidden = note.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+          if (hidden > 0) box.scrollBy({ top: hidden + 16, behavior: "smooth" });
+        }}>
           {rows.map((item, i) => {
             if (item.id === "property-language" && languages && libraryGame) return <GameLanguageField key={item.id} game={libraryGame}
               languages={languages} selected={selectedField === item.id} open={languageOpen && ownSurface}
@@ -852,6 +1032,22 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
               selected={selectedField === item.id} open={padTypeOpen && ownSurface}
               onOpen={() => setPadTypeOpen(true)} onClose={() => setPadTypeOpen(false)} onSelect={() => setPropertyFocus(item.id)}
               onChoose={(type) => { if (!saving) void choosePadType(type); }} />
+              <div className={`game-property-note${noteRow === item.id ? " is-shown" : ""}`}>
+                <p role="note" className="setting-sub">{item.note}</p>
+              </div></Fragment>;
+            if (item.id === "property-power") return <Fragment key={item.id}><GamePowerField mode={powerMode}
+              selected={selectedField === item.id} open={powerOpen && ownSurface}
+              onOpen={() => setPowerOpen(true)} onClose={() => setPowerOpen(false)} onSelect={() => setPropertyFocus(item.id)}
+              onChoose={(mode) => void choosePowerMode(mode)} />
+              <div className={`game-property-note${noteRow === item.id ? " is-shown" : ""}`}>
+                <p role="note" className="setting-sub">{item.note}</p>
+              </div></Fragment>;
+            if (item.id === "property-optiscaler") return <Fragment key={item.id}><GameChoiceField id={item.id} label="OptiScaler"
+              icon={<MenuIcon>{glyph.optiscaler}</MenuIcon>} value={optiSetting ?? opti ?? ""}
+              options={[{ id: "", label: t("Off") }, { id: "fsr", label: "FSR" }, { id: "xess", label: "XeSS" }]}
+              selected={selectedField === item.id} open={optiOpen && ownSurface}
+              onOpen={item.run} onClose={() => setOptiOpen(false)} onSelect={() => setPropertyFocus(item.id)}
+              onChoose={(upscaler) => void chooseOpti(upscaler)} />
               <div className={`game-property-note${noteRow === item.id ? " is-shown" : ""}`}>
                 <p role="note" className="setting-sub">{item.note}</p>
               </div></Fragment>;
@@ -880,7 +1076,8 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       {wayOpen && steamWays && <SteamWayChooser name={current.name} ways={steamWays.options} always={steamWays.always}
         close={() => setWayOpen(false)} choose={(way) => {
           setWayOpen(false);
-          void patchAster({ steamLaunchWays: { ...prefs?.steamLaunchWays, [current.id]: { options: steamWays.options, ...(way ? { always: way } : {}) } } }).catch(() => {});
+          void patchAster({ steamLaunchWays: { ...prefs?.steamLaunchWays, [current.id]: { options: steamWays.options, ...(way ? { always: way } : {}) } } })
+            .catch((error) => toast(errorText(error), "warn")); // Core 3.5.0 (code check N1012)
         }} />}
       <AnimatePresence onExitComplete={() => { if (removed.current) onClose(); }}>
         {removalOpen && <AppRemovalConfirmation name={current.name}
@@ -903,8 +1100,8 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       {...(coreItems.sheet ? coreSheetMotion(!!reduced) : { initial: false, animate: { y: 0, opacity: 1 },
         exit: { y: reduced ? 0 : 13, opacity: 0, transition: { duration: reduced ? 0 : .25, ease: "easeIn" } } })}>{/* Core 2.3.0: Options slides in from the right */}
       <header className="game-menu-cover-strip">
-        <Img srcs={current.art.hero} className="game-menu-popover-art" hero
-          fallback={<Img srcs={current.art.cover} className="game-menu-popover-art" />} />
+        <Img srcs={current.art.hero} className="game-menu-popover-art" hero cacheLocalCover edge={artEdge.card()}
+          fallback={<Img srcs={current.art.cover} className="game-menu-popover-art" cacheLocalCover edge={artEdge.card()} />} />
         <div className="game-menu-popover-heading">
           <h1>{current.name}</h1>
           <p>{title}</p>

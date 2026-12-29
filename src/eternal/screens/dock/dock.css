@@ -92,3 +92,121 @@ html.core-dock-window, html.core-dock-window body { margin: 0; background: #000;
   animation: core-dock-glow 800ms var(--core-ease-out, ease) both; }
 @keyframes core-dock-glow { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .core-dock-glow { animation-duration: 500ms; } }
+
+/* Core 3.4.0 (his 3.3.0 tour 10 to 12, board M34Dock): the game page beside a game and in his hands. Sizes are the board's,
+   drawn at 1920 by 1080, so one unit is a board pixel on any monitor. Beside a game nothing moves but the clock; the
+   ring and its white line show only with a controller here (Home twice). */
+.core-dock { --u: min(calc(100vh / 1080), calc(100vw / 1920)); }
+.core-dock.page-game .core-dock-page, .core-dock.page-launch .core-dock-page { padding: 0; display: block; }
+.core-dock-g34 { position: absolute; inset: 0; }
+.core-dock-g34 h3 { position: absolute; left: calc(30 * var(--u)); top: calc(28 * var(--u)); margin: 0; font-size: calc(26 * var(--u)); font-weight: 650;
+  letter-spacing: 0; text-transform: none; color: rgb(244 244 241 / .58); }
+.core-dock-g34-clock { position: absolute; left: calc(96 * var(--u)); top: calc(66 * var(--u)); display: flex; align-items: baseline; gap: calc(16 * var(--u));
+  font-variant-numeric: tabular-nums; }
+.core-dock-g34-clock b { font-size: calc(190 * var(--u)); font-weight: 700; letter-spacing: -.04em; line-height: 1.25; }
+.core-dock-g34-clock i { font-style: normal; font-size: calc(52 * var(--u)); font-weight: 700; color: rgb(244 244 241 / .72); }
+.core-dock-g34-mark { position: absolute; left: calc(4 * var(--u)); top: calc(250 * var(--u)); width: calc(64 * var(--u)); height: calc(5 * var(--u));
+  border-radius: calc(3 * var(--u)); background: var(--dock-accent); }
+.core-dock-g34-game { position: absolute; right: calc(96 * var(--u)); top: calc(84 * var(--u)); width: calc(760 * var(--u)); text-align: right; }
+.core-dock-g34-game h1 { margin: 0; font-size: calc(50 * var(--u)); font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-game p { margin: calc(4 * var(--u)) 0 0; font-size: calc(29 * var(--u)); font-weight: 600; line-height: 1.25; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-game p.is-count { margin-top: calc(28 * var(--u)); font-weight: 650; color: #f4f4f1; }
+.core-dock-g34-game p.is-last { margin-top: calc(12 * var(--u)); font-size: calc(24 * var(--u)); color: rgb(244 244 241 / .58); }
+.core-dock-g34-bar { position: relative; height: calc(7 * var(--u)); border-radius: calc(4 * var(--u)); background: rgb(244 244 241 / .18); overflow: hidden;
+  width: calc(400 * var(--u)); margin: calc(14 * var(--u)) 0 0 auto; }
+.core-dock-g34-bar i { position: absolute; inset: 0; background: #f4f4f1; border-radius: inherit; transform-origin: 0 50%; }
+.core-dock-g34-bar.is-song { width: calc(440 * var(--u)); margin: calc(28 * var(--u)) 0 0; }
+.core-dock-g34-card, .core-dock-g34-windows { position: absolute; top: calc(392 * var(--u)); height: calc(280 * var(--u)); border-radius: calc(28 * var(--u));
+  background: #000; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); overflow: hidden; }
+.core-dock-g34-card.is-music { left: calc(96 * var(--u)); width: calc(780 * var(--u)); background: rgb(244 244 241 / .05); }
+.core-dock-g34-card.is-friends { left: calc(908 * var(--u)); width: calc(440 * var(--u)); }
+.core-dock-g34-card.is-notices { left: calc(1380 * var(--u)); width: calc(444 * var(--u)); }
+.core-dock-g34-card.is-music > img, .core-dock-g34-cover { position: absolute; left: calc(30 * var(--u)); top: calc(30 * var(--u)); width: calc(220 * var(--u));
+  height: calc(220 * var(--u)); border-radius: calc(18 * var(--u)); object-fit: cover; background: #23282E; }
+.core-dock-g34-song { position: absolute; left: calc(284 * var(--u)); top: calc(44 * var(--u)); right: calc(40 * var(--u)); }
+.core-dock-g34-song strong { display: block; font-size: calc(44 * var(--u)); font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-song > span { display: block; margin-top: calc(2 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-keys { display: flex; align-items: center; gap: calc(50 * var(--u)); margin: calc(20 * var(--u)) 0 0 calc(14 * var(--u)); color: rgb(244 244 241 / .72); }
+.core-dock-g34-keys svg { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
+.core-dock-g34-keys .is-play { display: grid; place-items: center; width: calc(64 * var(--u)); height: calc(64 * var(--u)); border-radius: 50%; background: #f4f4f1; color: #0b0b0c; }
+.core-dock-g34-friend { position: relative; height: calc(92 * var(--u)); padding-left: calc(120 * var(--u)); }
+.core-dock-g34-card.is-friends .core-dock-g34-friend:nth-of-type(1) { position: absolute; left: 0; right: 0; top: calc(78 * var(--u)); }
+.core-dock-g34-card.is-friends .core-dock-g34-friend:nth-of-type(2) { position: absolute; left: 0; right: 0; top: calc(170 * var(--u)); }
+.core-dock-g34-friend .is-face { position: absolute; left: calc(30 * var(--u)); top: 0; width: calc(68 * var(--u)); height: calc(68 * var(--u)); border-radius: 50%;
+  background: #23282E; display: grid; place-items: center; font-size: calc(28 * var(--u)); font-weight: 700; }
+.core-dock-g34-friend .is-face img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.core-dock-g34-friend .is-face i { position: absolute; left: calc(50.66 * var(--u)); top: calc(50.66 * var(--u)); width: calc(20.4 * var(--u)); height: calc(20.4 * var(--u));
+  border-radius: 50%; background: #4fd58b; box-shadow: 0 0 0 calc(3 * var(--u)) #000; }
+.core-dock-g34-friend strong { display: block; padding-top: calc(2 * var(--u)); font-size: calc(30 * var(--u)); font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(24 * var(--u)); }
+.core-dock-g34-friend > span { display: block; font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(24 * var(--u)); }
+.core-dock-g34-card.is-notices > strong { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); top: calc(80 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-card.is-notices > span { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); top: calc(120 * var(--u)); font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-card.is-notices > em { position: absolute; left: calc(30 * var(--u)); top: calc(180 * var(--u)); font-style: normal; font-size: calc(25 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-dock-g34 .is-quiet { position: absolute; left: calc(30 * var(--u)); top: calc(80 * var(--u)); margin: 0; font-size: calc(25 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-dock-g34-windows { left: calc(96 * var(--u)); width: calc(1728 * var(--u)); top: calc(704 * var(--u)); height: calc(256 * var(--u)); overflow: visible; }
+.core-dock-g34-windows h3 { top: calc(26 * var(--u)); }
+.core-dock-g34-windows > div { position: absolute; left: calc(30 * var(--u)); top: calc(76 * var(--u)); display: flex; gap: calc(30 * var(--u)); }
+.core-dock-g34-window { position: relative; width: calc(536 * var(--u)); height: calc(150 * var(--u)); border-radius: calc(20 * var(--u)); background: #23282E; overflow: visible; }
+.core-dock-g34-window img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.core-dock-g34-window::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, rgb(0 0 0 / .55), rgb(0 0 0 / .1)); }
+.core-dock-g34-window strong, .core-dock-g34-window span { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-dock-g34-window strong { top: calc(32 * var(--u)); font-size: calc(32 * var(--u)); font-weight: 700; line-height: 1.25; }
+.core-dock-g34-window span { top: calc(76 * var(--u)); font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); }
+/* The ring: crimson with a soft glow and the short white line under its left edge, only with a controller here. */
+.core-dock-g34 .is-focus { overflow: visible; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14), 0 0 0 calc(4 * var(--u)) #000, 0 0 0 calc(7 * var(--u)) var(--core-accent, #E0314A),
+  0 0 calc(24 * var(--u)) rgb(224 49 74 / .35); }
+.core-dock-g34 .is-focus::before { content: ""; position: absolute; left: calc(20 * var(--u)); bottom: calc(-13 * var(--u)); width: calc(34 * var(--u)); height: calc(3 * var(--u));
+  border-radius: calc(3 * var(--u)); background: #fff; z-index: 2; }
+.core-dock.has-hands .core-dock-g34-card, .core-dock.has-hands .core-dock-g34-window { transition: box-shadow var(--core-dur-2, 180ms) var(--core-ease-out, ease); }
+/* An opened card (A on Friends or Notices): the full list over the page, B closes it. */
+.core-dock-g34-sheet { position: absolute; right: calc(96 * var(--u)); top: calc(96 * var(--u)); bottom: calc(96 * var(--u)); width: calc(720 * var(--u)); border-radius: calc(28 * var(--u));
+  background: #0e0f11; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); padding: calc(88 * var(--u)) 0 calc(30 * var(--u)); overflow: hidden;
+  animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
+.core-dock-g34-sheet .core-dock-g34-friend { margin-bottom: calc(24 * var(--u)); }
+.core-dock-g34-sheet > p { margin: 0 calc(30 * var(--u)) calc(24 * var(--u)); display: flex; flex-direction: column; }
+.core-dock-g34-sheet > p strong { font-size: calc(29 * var(--u)); font-weight: 650; }
+.core-dock-g34-sheet > p span { font-size: calc(23 * var(--u)); color: rgb(244 244 241 / .72); }
+/* While a game starts (tour 10): its name and art, "Starting on the TV" and a slow line. */
+.core-dock-launch { position: absolute; inset: 0; }
+.core-dock-launch h1 { position: absolute; left: calc(110 * var(--u)); top: calc(560 * var(--u)); font-size: calc(140 * var(--u)); font-weight: 700; letter-spacing: -.02em; line-height: 1.25;
+  white-space: nowrap; max-width: calc(1700 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
+.core-dock-launch p { position: absolute; left: calc(116 * var(--u)); top: calc(740 * var(--u)); margin: 0; font-size: calc(44 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-dock-launch-bar { position: absolute; left: calc(116 * var(--u)); top: calc(830 * var(--u)); width: calc(700 * var(--u)); height: calc(8 * var(--u)); border-radius: calc(4 * var(--u));
+  background: rgb(244 244 241 / .16); overflow: hidden; }
+.core-dock-launch-bar i { position: absolute; inset: 0; background: #f4f4f1; border-radius: inherit; transform-origin: 0 50%;
+  animation: core-dock-launch 20s var(--core-ease-out, cubic-bezier(.16,1,.3,1)) both; }
+@keyframes core-dock-launch { from { transform: scaleX(.04); } to { transform: scaleX(.92); } }
+.core-dock-launch .core-dock-art { opacity: .3; }
+@media (prefers-reduced-motion: reduce) { .core-dock-launch-bar i { animation: none; transform: scaleX(.55); } }
+/* M34Motion4: the ring leaves the TV and lands on the monitor, ready to press (Home twice). M34Motion5: as a game starts, the
+   monitor takes the game's colours with the TV, then settles. Reduce Motion: both only fade. */
+.core-dock.has-hands .core-dock-g34 .is-focus { animation: core-dock-land var(--core-dur-3, 320ms) var(--core-ease-out, ease) both; }
+@keyframes core-dock-land { from { opacity: 0; transform: translateY(calc(-1.5vh * var(--core-travel, 1))) scale(1.03); } }
+.core-dock-launch .core-dock-art { animation: core-dock-settle 2.4s var(--core-ease-out, ease) both; }
+@keyframes core-dock-settle { 0% { opacity: 0; } 25% { opacity: .62; } 100% { opacity: .3; } }
+
+/* Core 3.5.0 (his 3.4.0 tour 3, board T34Dock): the monitor answers with or without a game. Home takes drawing 32's frame:
+   the big clock, the date with the weather and tonight's game top right, the three cards, then three games to start on the
+   TV. The ring is there the moment a controller lands, and the monitor's own edge turns crimson while it stays. */
+.core-dock.page-home:not(.look-plain) .core-dock-page, .core-dock.page-home.has-hands .core-dock-page { padding: 0; display: block; }
+.core-dock-g34-game.is-day h1 { font-size: calc(48 * var(--u)); }
+.core-dock-g34-game.is-day p.is-tonight { margin-top: calc(30 * var(--u)); font-weight: 650; color: #f4f4f1; }
+.core-dock-g34-game.is-day p.is-last { margin-top: calc(4 * var(--u)); }
+.core-dock-hints { position: absolute; right: calc(96 * var(--u)); bottom: calc(36 * var(--u)); display: flex; gap: calc(30 * var(--u));
+  font-size: calc(24 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
+.core-dock-hints span { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); }
+.core-dock-hints i { font-style: normal; display: inline-grid; place-items: center; min-width: calc(30 * var(--u)); height: calc(30 * var(--u)); border-radius: 50%;
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) rgb(244 244 241 / .72); font-size: calc(17 * var(--u)); font-weight: 700; }
+.core-dock-hints i.is-word { border-radius: calc(7 * var(--u)); padding: 0 calc(8 * var(--u)); font-size: calc(15 * var(--u)); }
+.core-dock-edge { position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 calc(6 * var(--u)) var(--core-accent, #E0314A);
+  animation: core-dock-edge var(--core-dur-3, 320ms) var(--core-ease-out, ease) both; }
+@keyframes core-dock-edge { from { opacity: 0; } to { opacity: 1; } }
+/* X on Home: the focused card's choices, only as tall as they are. */
+.core-dock-menu { position: absolute; right: calc(96 * var(--u)); bottom: calc(96 * var(--u)); z-index: 4; min-width: calc(520 * var(--u)); padding: calc(14 * var(--u));
+  border-radius: calc(24 * var(--u)); background: #0e0f11; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14);
+  animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
+.core-dock-menu p { position: relative; margin: 0; padding: calc(18 * var(--u)) calc(24 * var(--u)); border-radius: calc(14 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 650; }
+.core-dock-menu p.is-focus { box-shadow: 0 0 0 calc(3 * var(--u)) var(--core-accent, #E0314A); }
+/* A film beside the TV: its time block takes the ring (A pauses, left and right move 10 s). */
+.core-dock-times { position: relative; width: fit-content; border-radius: 1.4vh; padding: 1vh 1.4vh; margin-left: -1.4vh; transition: box-shadow var(--core-dur-2, 180ms) var(--core-ease-out, ease); }
+.core-dock-times.is-focus { box-shadow: 0 0 0 .5vh var(--core-accent, #E0314A); }

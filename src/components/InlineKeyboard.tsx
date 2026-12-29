@@ -1,10 +1,10 @@
 import { pagePopupHost, useSurfaceSuspended } from "../surface";
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { panelEntry, usePanelEntry } from "../panelMotion";
 import { motion } from "motion/react";
 import { Layer, useInput, useTextEntry } from "../input";
-import { useHints } from "./Hints";
+import { HintBar, useHints } from "./Hints";
 import { focusKeyboardField, repeatKeyboardButton, useKeyboard, useKeyboardHints } from "./Keyboard";
 import "./inline-keyboard.css";
 import { useCoreKeyboardDock } from "../eternal/keyboard/dock"; // Core 3.2.0 (S2): one small keyboard, docked under its field
@@ -25,6 +25,8 @@ type Props = {
   allowPointer?: RefObject<HTMLElement | null>;
   /** A search: B and Esc keep what was typed and run it, as Enter does. An empty field just closes. */
   search?: boolean;
+  /** The document it opens in, for a field that comes with the keyboard; otherwise the one of the field. */
+  page?: Document;
   children?: ReactNode;
   /** Core 3.1.0 (S1): a class on the keyboard's panel, so a screen can dock it (Core's search: left half, under the field). */
   className?: string;
@@ -33,7 +35,7 @@ type Props = {
 const canScroll = (element: HTMLElement) => /auto|scroll/.test(getComputedStyle(element).overflowY);
 
 function scrollContainer(field: HTMLElement) {
-  for (let ancestor = field.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+  for (let ancestor = field.parentElement; ancestor && ancestor !== field.ownerDocument.body; ancestor = ancestor.parentElement) {
     if (canScroll(ancestor)) return ancestor;
   }
   return null;
@@ -42,9 +44,10 @@ function scrollContainer(field: HTMLElement) {
 /** A controller keyboard that edits the field already mounted on the screen. */
 export function InlineKeyboard({
   field, value, onChange, onConfirm, onCancel, multiline, maxLength,
-  inputPriority = Layer.modal + 5, restoreOnCancel = true, passHome = false, onExitUp, allowPointer, search = false, children, className,
+  inputPriority = Layer.modal + 5, restoreOnCancel = true, passHome = false, onExitUp, allowPointer, search = false, page, children, className,
 }: Props) {
   const suspended = useSurfaceSuspended();
+  const [home] = useState(() => page ?? field.current?.ownerDocument ?? document);
   const opening = useRef(value);
   const panel = useRef<HTMLDivElement>(null);
   const animateEntry = usePanelEntry();
@@ -57,7 +60,7 @@ export function InlineKeyboard({
     if (callbacksAtClose.restoreOnCancel) callbacksAtClose.onChange(opening.current);
     callbacksAtClose.onCancel();
   };
-  const kb = useKeyboard({ field, value, onChange, onDone: confirm, onExitUp, multiline, maxLength });
+  const kb = useKeyboard({ field, value, onChange, onDone: confirm, onExitUp, multiline, maxLength, page: home });
   useTextEntry(passHome);
   useCoreKeyboardDock(panel, field, search, suspended); // Core 3.2.0 (S2): before the dock is measured below
   const initialized = useRef(false);
@@ -71,7 +74,7 @@ export function InlineKeyboard({
     const result = kb.handle(action, repeat, phase);
     return result === false ? "silent" : result;
   }, inputPriority, true, repeatKeyboardButton);
-  const hints = useKeyboardHints(multiline);
+  const hints = useKeyboardHints(multiline, kb.canPaste);
   useHints([...hints, ["b", search ? "Done" : "Cancel"]], inputPriority);
 
   useLayoutEffect(() => {
@@ -79,7 +82,9 @@ export function InlineKeyboard({
     const dock = panel.current;
     if (!input || !dock || suspended) return;
     const doc = input.ownerDocument;
-    const priorFocus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
+    // Another window has an `Element` and a `KeyboardEvent` of its own.
+    const view = (doc.defaultView ?? window) as typeof window;
+    const priorFocus = doc.activeElement instanceof view.HTMLElement ? doc.activeElement : null;
     const insideDock = dock.contains(input);
     const scrolling = insideDock ? null : scrollContainer(input);
     const owner = insideDock ? null : input.closest<HTMLElement>(".game-workspace-frame, .aster-modal, .aster-tab-page, .setup-weather-screen")
@@ -124,14 +129,14 @@ export function InlineKeyboard({
     observer.observe(dock);
     const preventOtherPointerActions = (event: Event) => {
       const target = event.target;
-      if (!(target instanceof Node) || dock.contains(target) || input.contains(target) || allowPointer?.current?.contains(target) ||
-          (target instanceof Element && input.form?.contains(target.closest("[data-aster-search-submit]"))) ||
-          (target instanceof Element && target.closest(".app > .hintbar"))) return;
+      if (!(target instanceof view.Node) || dock.contains(target) || input.contains(target) || allowPointer?.current?.contains(target) ||
+          (target instanceof view.Element && input.form?.contains(target.closest("[data-aster-search-submit]"))) ||
+          (target instanceof view.Element && target.closest(".app > .hintbar, .aster-inline-keyboard > .hintbar"))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     const key = (event: Event) => {
-      if (!(event instanceof KeyboardEvent)) return;
+      if (!(event instanceof view.KeyboardEvent)) return;
       if (event.isComposing || event.keyCode === 229) return;
       const canConfirm = event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey);
       if (event.key === "Enter" || multiline && (event.key === "ArrowUp" || event.key === "ArrowDown")) event.stopPropagation();
@@ -146,10 +151,10 @@ export function InlineKeyboard({
     input.addEventListener("keydown", key, true);
     doc.addEventListener("pointerdown", preventOtherPointerActions, true);
     doc.addEventListener("click", preventOtherPointerActions, true);
-    window.addEventListener("resize", keepVisible);
+    view.addEventListener("resize", keepVisible);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", keepVisible);
+      view.removeEventListener("resize", keepVisible);
       input.removeEventListener("keydown", key, true);
       doc.removeEventListener("pointerdown", preventOtherPointerActions, true);
       doc.removeEventListener("click", preventOtherPointerActions, true);
@@ -166,6 +171,7 @@ export function InlineKeyboard({
     {...panelEntry(animateEntry)}>
     {children}
     {kb.view(true)}
+    {home !== document && <HintBar />}
   </motion.div>;
-  return createPortal(overlay, pagePopupHost());
+  return createPortal(overlay, pagePopupHost(home));
 }

@@ -30,8 +30,12 @@ type Page = { header: MusicItem; subtitle?: string | null; description?: string 
 function useFilePage(item: MusicItem): Page {
   const files = useFileLists().files;
   return useMemo(() => {
-    const paths = new Set(fileTracksOf(item).map((track) => track.path.toLowerCase()));
-    const tracks = files.filter((song) => paths.has((song.path ?? song.id).toLowerCase()));
+    // Core 3.4.0: in the collection's own order (track order, his playlist's order), not the library's.
+    const byPath = new Map(files.map((song) => [(song.path ?? song.id).toLowerCase(), song] as const));
+    const seen = new Set<string>();
+    const tracks = fileTracksOf(item).map((track) => track.path.toLowerCase())
+      .filter((path) => !seen.has(path) && (seen.add(path), true))
+      .map((path) => byPath.get(path)).filter((song): song is NonNullable<typeof song> => !!song);
     return { header: { ...item, art: item.art ?? tracks.find((song) => song.art)?.art ?? null }, tracks, shelves: [], loading: false, error: null };
   }, [files, item]);
 }

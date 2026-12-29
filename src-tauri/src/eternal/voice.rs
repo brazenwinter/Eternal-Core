@@ -169,6 +169,16 @@ fn take_early_stop(now: Instant) -> Option<bool> {
     }
 }
 
+/// Core 3.4.0 (code check N0265): a request that ended by itself while the button was still held (it failed, or Windows
+/// gave up). Its release comes later and belongs to it, not to the next press, so that one release is let go.
+static ENDED_HELD: Mutex<Option<Instant>> = Mutex::new(None);
+const ENDED_HELD_FOR: Duration = Duration::from_secs(30);
+
+/// True when this stop is the late release of a request that already ended (and it is used up).
+fn late_release() -> bool {
+    ENDED_HELD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|at| at.elapsed() <= ENDED_HELD_FOR)
+}
+
 fn note_early_stop(cancel: bool) {
     let mut early = EARLY_STOP.lock().unwrap_or_else(|e| e.into_inner());
     // A cancel outranks a stop asked in the same moment.
@@ -338,6 +348,9 @@ fn finish(app: &AppHandle, turn: &Arc<Turn>, engine: Engine, reason: Option<Reas
         if was { *current = None; }
         was
     };
+    if was_current && !turn.stop.load(Ordering::SeqCst) && !turn.cancel.load(Ordering::SeqCst) {
+        *ENDED_HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
     // 3.2.0: the mic is closed for Jarvis (unless a newer request already opened it again).
     if turn.told.swap(false, Ordering::SeqCst) && (was_current || current().is_none()) { notify(false); }
 }
@@ -361,6 +374,8 @@ pub(crate) fn start(app: &AppHandle, source: &str, auto: Option<Auto>) -> Result
         crate::log::info(&format!("[core:voice] the button was let go before listening began: {}", if cancel { "cancelled" } else { "stopping once the mic is open" }));
         turn.request_stop(cancel);
     }
+    // A new press: whatever an older request was owed is settled (a hands-free request has no release to wait for).
+    *ENDED_HELD.lock().unwrap_or_else(|e| e.into_inner()) = None;
     stats(|s| { s.tries += 1; s.peak = None; s.ready_ms = None; });
     let source: String = source.chars().filter(|c| c.is_ascii_alphabetic()).take(8).collect();
     let engine = if model::usable() { Engine::Core } else { Engine::Windows };
@@ -397,12 +412,12 @@ pub(crate) fn start(app: &AppHandle, source: &str, auto: Option<Auto>) -> Result
 
 /// Stops listening; what was heard is recognised and arrives, then "done". Works in every state, before "ready" too.
 pub(crate) fn stop() {
-    match current() { Some(turn) => turn.request_stop(false), None => note_early_stop(false) }
+    match current() { Some(turn) => turn.request_stop(false), None => if !late_release() { note_early_stop(false) } }
 }
 
 /// Stops listening and throws the words away.
 pub(crate) fn cancel() {
-    match current() { Some(turn) => turn.request_stop(true), None => note_early_stop(true) }
+    match current() { Some(turn) => turn.request_stop(true), None => if !late_release() { note_early_stop(true) } }
 }
 
 fn open_detail(failure: OpenFailure, mic: Option<&str>) -> (Reason, String) {
@@ -485,7 +500,9 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
         if mic.read(&mut chunk).is_err() { lost = true; }
         let levels = meter.push(&chunk);
         take.push(&chunk);
+        let mut heard = false;
         for level in levels {
+            heard = true;
             tell(app, Heard::Level { level, turn: turn.id });
             if let Some(ears) = ears.as_mut() {
                 let step = ears.hear(opened.elapsed().as_millis() as u64, level);
@@ -495,8 +512,19 @@ fn run_core(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started: m
                 act(app, turn, step);
             }
         }
+        // Core 3.4.0 (code check N0261): a mic that opened but sends nothing still lets the request end: the hands-free
+        // waits run on the clock, and the 30 s cap is a cap on time, not only on samples.
+        if !heard {
+            if let Some(ears) = ears.as_mut() {
+                let words = ears.began();
+                let step = ears.by_clock(opened.elapsed().as_millis() as u64, words);
+                act(app, turn, step);
+            }
+        }
+        if opened.elapsed() >= Duration::from_secs_f32(CAP_SECS + 2.0) { capped = true; }
         for sample in chunk.iter_mut() { *sample = 0.0; }
         chunk.clear();
+        if capped { break; }
         if lost || turn.cancelled() { break; }
         if stop_seen.is_none() && turn.stopped() { stop_seen = Some(Instant::now()); }
         if stop_seen.is_some_and(|at| at.elapsed() >= Duration::from_millis(TAIL_MS)) { break; }
@@ -613,6 +641,12 @@ fn run_windows(app: &AppHandle, turn: &Arc<Turn>, guess: Option<String>, started
             let _ = started.send(Started::Ended(Some(detail.clone())));
             finish(app, turn, Engine::Windows, Some(Reason::Engine), Some(detail));
             return;
+        }
+        // Core 3.4.0 (code check N0266): Windows' StopAsync has no time limit of its own; a request it never finishes
+        // ends 10 s after the stop, so Jarvis isn't left listening.
+        if turn.since_stop_ms().is_some_and(|ms| ms > 10_000) {
+            crate::log::warn("[core:voice] Windows didn't finish within 10 s of the stop");
+            break Some(Reason::Engine);
         }
         if let Some(mic) = meter_mic.as_mut() {
             if mic.read(&mut chunk).is_err() { meter_mic = None; }

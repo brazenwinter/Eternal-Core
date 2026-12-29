@@ -109,7 +109,7 @@ export function InstalledGamesDialog({ onClose }: { onClose: () => void }) {
     rows.push({
       id: game.id, label: game.name,
       leading: <span className="installed-games-art" aria-hidden="true">
-        <Img srcs={[...(game.art.squareCover ?? []), ...game.art.cover]} cacheLocalCover lazy fallback={<AsterIcon name="gamepad" />} />
+        <Img srcs={[...(game.art.squareCover ?? []), ...game.art.cover]} cacheLocalCover edge={192} lazy fallback={<AsterIcon name="gamepad" />} />
       </span>,
       value: <>
         <span className="installed-games-size">{size(game.sizeBytes)}</span>

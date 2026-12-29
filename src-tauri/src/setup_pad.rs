@@ -490,7 +490,11 @@ pub fn run_setup_pad_task() {
     let Some(line) = task_request() else { std::process::exit(INVALID_REQUEST as i32) };
     let hold = line.strip_prefix("hold ");
     let words: Vec<String> = hold.unwrap_or(&line).split_whitespace().map(str::to_owned).collect();
+    // Windows runs this task once at a time: a power limit or the frames asked of it while it works here are answered
+    // beside it.
+    let beside = (crate::handheld_lenovo::beside(), crate::frame_meter::beside());
     let ended = if hold.is_some() { hold_still(words.into_iter()) } else { assist(words.into_iter(), Mode::Setup) };
+    drop(beside);
     if let Err(code) = ended { std::process::exit(code as i32); }
 }
 
@@ -550,13 +554,28 @@ pub(crate) fn anti_cheat(exe: &std::path::Path) -> Option<String> {
         "cs2.exe", "dota2.exe", "tf_win64.exe", "destiny2.exe", "robloxplayerbeta.exe"];
     let own = exe.file_name()?.to_string_lossy().to_ascii_lowercase();
     if ELSEWHERE.contains(&own.as_str()) { return Some(own); }
-    exe.ancestors().skip(1).take(3).filter(|folder| folder.parent().is_some())
-        .filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten()
+    // An Unreal game keeps its program in «Project\Binaries\Win64»: its own folder is one further up.
+    let unreal = exe.ancestors().nth(2).and_then(|folder| folder.file_name()).is_some_and(|name| name.eq_ignore_ascii_case("Binaries"));
+    exe.ancestors().skip(1).take(if unreal { 4 } else { 3 }).enumerate()
+        .take_while(|(level, folder)| folder.parent().is_some() && (*level == 0 || !shared_folder(folder)))
+        .filter_map(|(_, folder)| std::fs::read_dir(folder).ok()).flatten().flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .find(|name| anti_cheat_name(name))
 }
 
-fn anti_cheat_name(name: &str) -> bool {
+/// A folder that holds many games or programs: what is in it says nothing about one of them.
+fn shared_folder(folder: &std::path::Path) -> bool {
+    let name = |folder: &std::path::Path| folder.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    match name(folder).as_str() {
+        "steamapps" | "program files" | "program files (x86)" | "xboxgames" | "gog games" | "epic games" | "ea games" | "origin games" => true,
+        "common" => folder.parent().is_some_and(|parent| name(parent) == "steamapps"),
+        // Only right under the drive: a game may well have a folder of its own with this name.
+        "games" => folder.parent().is_some_and(|parent| parent.parent().is_none()),
+        _ => false,
+    }
+}
+
+pub(crate) fn anti_cheat_name(name: &str) -> bool {
     let name: String = name.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
     ["easyanticheat", "battleye", "eaanticheat", "startprotectedgame", "anticheat", "gameguard", "xigncode", "equ8", "randgrid", "faceit", "punkbuster", "vanguard"].iter().any(|known| name.starts_with(known))
 }
@@ -588,8 +607,14 @@ fn hold_still(args: impl Iterator<Item=String>) -> Result<(), u32> {
     Ok(())
 }
 
+/// A setup or a game to hold still is waiting for this task.
+pub(crate) fn request_waiting() -> bool {
+    exchange_dir().and_then(|dir| std::fs::metadata(dir.join("request")).ok()?.modified().ok()?.elapsed().ok())
+        .is_some_and(|age| age <= REQUEST_AGE)
+}
+
 fn task_request() -> Option<String> {
-    let dir = exchange_dir()?;
+    let dir = crate::gog_move::task_folder(exchange_dir())?;
     let request = dir.join("request");
     let fresh = std::fs::metadata(&request).ok()?.modified().ok()?
         .elapsed().is_ok_and(|age| age <= REQUEST_AGE);
@@ -597,7 +622,7 @@ fn task_request() -> Option<String> {
     let _ = std::fs::remove_file(&request);
     let (nonce, line) = text?.trim().split_once(' ').map(|(n, l)| (n.to_owned(), l.to_owned()))?;
     if !fresh || nonce.len() != 16 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
-    std::fs::write(dir.join("reply"), format!("{nonce} {}", std::process::id())).ok()?;
+    crate::gog_move::task_answer(&dir, format!("{nonce} {}", std::process::id()).as_bytes()).ok()?;
     Some(line)
 }
 // Somebody who had Aster before the setup registered this task (an update, or an older installer)

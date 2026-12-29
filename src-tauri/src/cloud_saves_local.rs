@@ -80,7 +80,16 @@ pub(crate) struct State(pub BTreeMap<String, Synced>);
 impl State {
     pub fn try_read(path: &Path) -> io::Result<Self> {
         match fs::read(path) {
-            Ok(data) => Ok(Self(serde_json::from_slice(&data)?)),
+            Ok(data) => match serde_json::from_slice(&data) {
+                Ok(map) => Ok(Self(map)),
+                // A damaged record would otherwise stop every sync for good; set it aside and start again. With no record,
+                // saves on both sides are a conflict the player decides, so nothing is overwritten by this.
+                Err(_) => {
+                    let _ = fs::rename(path, path.with_extension("json.bad"));
+                    crate::log::warn("[core:saves] cloud save record was damaged; set aside, starting a fresh one");
+                    Ok(Self::default())
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
         }
@@ -91,9 +100,7 @@ impl State {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, serde_json::to_vec_pretty(&self.0)?)?;
-        fs::rename(temp, path)
+        crate::eternal::safe_files::write_replace(path, &serde_json::to_vec_pretty(&self.0)?)
     }
 }
 
@@ -112,6 +119,9 @@ pub(crate) enum Direction {
 /// `last` is None before the first sync of a game: then the cloud wins only when this PC has no
 /// saves at all, and this PC's saves go up only when the cloud has none.
 pub(crate) fn direction(last: Option<&Synced>, local: &str, local_empty: bool, cloud: &str, cloud_empty: bool) -> Direction {
+    // Core 3.4.0 (code check 4): no saves on this PC (a reinstall, a deleted folder) while the cloud has some: the
+    // cloud's come down, whatever was synced before. An empty folder is never sent up over the cloud's copy.
+    if local_empty && !cloud_empty { return Direction::Download; }
     match last {
         None => match (local_empty, cloud_empty) {
             (true, true) => Direction::Nothing,
@@ -127,6 +137,24 @@ pub(crate) fn direction(last: Option<&Synced>, local: &str, local_empty: bool, c
         },
     }
 }
+
+/// Core 3.4.0 (code check 4): the cloud couldn't be checked before this session started (offline, or it timed out), so
+/// what the game wrote may be a fresh start over progress the cloud has: an upload over a cloud that has saves asks
+/// first, as a conflict, instead of going up by itself.
+pub(crate) fn guard_missed(direction: Direction, missed_before_launch: bool, cloud_empty: bool) -> Direction {
+    if missed_before_launch && !cloud_empty && direction == Direction::Upload { Direction::Conflict } else { direction }
+}
+
+static MISSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Core 3.4.0 (code check 4): marks (or clears) a game whose cloud check before launch didn't finish.
+pub(crate) fn mark_missed(id: &str, missed: bool) {
+    let mut list = MISSED.lock().unwrap_or_else(|error| error.into_inner());
+    list.retain(|known| known != id);
+    if missed { list.push(id.to_owned()); }
+}
+
+pub(crate) fn missed(id: &str) -> bool { MISSED.lock().unwrap_or_else(|error| error.into_inner()).iter().any(|known| known == id) }
 
 /// Copies `root` to `<backups>\<game>\<unix time>` before the cloud's files are written over it,
 /// and keeps only the newest copies. Returns where the copy is.
@@ -211,6 +239,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_damaged_record_is_set_aside_instead_of_stopping_sync() {
+        let dir = std::env::temp_dir().join(format!("core-cloud-state-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("state.json");
+        fs::write(&path, b"{ not json").unwrap();
+        assert!(State::try_read(&path).unwrap().0.is_empty());
+        assert!(dir.join("state.json.bad").exists());
+        let mut state = State::default();
+        state.0.insert("g".into(), Synced { local: "a".into(), cloud: "b".into(), at: 1 });
+        state.save(&path).unwrap();
+        assert_eq!(State::try_read(&path).unwrap().0.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn direction_follows_what_changed_and_never_overwrites_both() {
         let last = Synced { local: "a".into(), cloud: "x".into(), at: 1 };
         assert_eq!(direction(Some(&last), "a", false, "x", false), Direction::Nothing);
@@ -221,6 +264,18 @@ mod tests {
         assert_eq!(direction(None, "b", false, "", true), Direction::Upload);
         assert_eq!(direction(None, "b", false, "y", false), Direction::Conflict);
         assert_eq!(direction(None, "", true, "", true), Direction::Nothing);
+        // Core 3.4.0 (code check 4): saves gone from this PC after a sync come down from the cloud, never "upload nothing".
+        assert_eq!(direction(Some(&last), "", true, "x", false), Direction::Download);
+        assert_eq!(direction(Some(&last), "", true, "y", false), Direction::Download);
+        assert_eq!(direction(Some(&last), "", true, "", true), Direction::Conflict);
+    }
+
+    #[test]
+    fn a_session_the_cloud_missed_before_launch_asks_before_sending_up() {
+        assert_eq!(guard_missed(Direction::Upload, true, false), Direction::Conflict);
+        assert_eq!(guard_missed(Direction::Upload, true, true), Direction::Upload);
+        assert_eq!(guard_missed(Direction::Upload, false, false), Direction::Upload);
+        assert_eq!(guard_missed(Direction::Download, true, false), Direction::Download);
     }
 
     #[test]

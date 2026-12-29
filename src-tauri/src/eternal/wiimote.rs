@@ -34,7 +34,7 @@
 //! go of a slot (Dolphin starting, the remote turned off) lets go of the Nunchuk's too.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -53,7 +53,8 @@ pub enum Status {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static POINTER: AtomicBool = AtomicBool::new(true);
 /// The pointer switch changed while a remote is held: its report mode is set again.
-static POINTER_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Core 3.4.0 (code check N0276): a count, so every remote's reader sees a change of the pointer setting, not only the first.
+static POINTER_CHANGED: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<Status> = Mutex::new(Status::Off);
 /// Core 2.4.0: the remotes Core holds now, one per answering slot of the bar.
@@ -174,6 +175,27 @@ const BUTTONS: [(usize, u8, &str); 11] = [
     (2, 0x08, "a"), (2, 0x04, "b"), (2, 0x10, "view"), (2, 0x80, "home"), (2, 0x02, "x"), (2, 0x01, "y"),
 ];
 
+/// Core 3.4.0: minus and plus held together, timed (2 s, then once until both are let go).
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Combo { since: Option<std::time::Instant>, fired: bool }
+
+/// Plus is bit 0x10 of the first button byte, minus 0x10 of the second.
+const PLUS_MINUS: u16 = 0x10 | (0x10 << 8);
+const COMBO_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Combo {
+    /// True once, when both have been held for 2 s.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn step(&mut self, state: u16, now: std::time::Instant) -> bool {
+        if state & PLUS_MINUS != PLUS_MINUS { self.since = None; self.fired = false; return false; }
+        let since = *self.since.get_or_insert(now);
+        if self.fired || now.duration_since(since) < COMBO_HOLD { return false; }
+        self.fired = true;
+        true
+    }
+}
+
 /// The core buttons of an input report, for every report that carries them.
 fn buttons(report: &[u8]) -> Option<u16> {
     let id = *report.first()?;
@@ -211,7 +233,7 @@ fn is_remote_path(path: &str) -> bool {
 
 /// Turns the IR pointer on or off (Settings › Controllers › Wii Remote).
 pub fn set_pointer(enabled: bool) {
-    if POINTER.swap(enabled, Ordering::SeqCst) != enabled { POINTER_CHANGED.store(true, Ordering::SeqCst); }
+    if POINTER.swap(enabled, Ordering::SeqCst) != enabled { POINTER_CHANGED.fetch_add(1, Ordering::SeqCst); }
 }
 
 /// The IR camera's dots in an extended report (0x33, bytes 6..18): up to four (x 0..1023, y 0..767). Core 3.0.0: with a
@@ -312,10 +334,14 @@ mod platform {
     }
 
     impl Remote {
-        fn open(path: &str) -> Option<Self> {
+        fn open(path: &str) -> Option<Self> { Self::open_with(path, true) }
+
+        /// Core 3.4.0: `write` false opens the slot to read only (listening while Dolphin owns the remote).
+        fn open_with(path: &str, write: bool) -> Option<Self> {
             let path: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+            let access = if write { GENERIC_READ | GENERIC_WRITE } else { GENERIC_READ };
             unsafe {
-                let handle = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                let handle = CreateFileW(path.as_ptr(), access, FILE_SHARE_READ | FILE_SHARE_WRITE,
                     std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut());
                 if handle == INVALID_HANDLE_VALUE || handle.is_null() { return None; }
                 let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
@@ -525,15 +551,26 @@ mod platform {
     /// Core 2.4.0: the bar's watcher. Every few seconds (while Core may read remotes and Dolphin is closed) it asks each slot
     /// nobody holds whether a remote answers, and gives each one that does its own reader (`hold`).
     pub(super) fn run(app: tauri::AppHandle) {
+        let mut last_probe = Instant::now() - Duration::from_secs(60);
         loop {
             if !ENABLED.load(Ordering::SeqCst) { set_status(Status::Off); std::thread::sleep(Duration::from_secs(1)); continue; }
             if dolphin() {
                 if held_slots().is_empty() { set_status(Status::Dolphin); }
+                // Core 3.4.0 (his "Can I close the game just with the wii more?", signed off 26 Dec): while Dolphin has the
+                // remotes, Core only listens (no writes) for minus and plus held together.
+                if crate::eternal::procs::running("Dolphin.exe") { listen_while_dolphin(&app); }
                 std::thread::sleep(Duration::from_millis(1500));
                 continue;
             }
             if held_slots().is_empty() { set_status(Status::Searching); }
             let held = held_slots();
+            // Core 3.4.0 (the stutter in Core's menus): asking an empty slot waits up to 300 ms on the same bar, so while a
+            // remote is in his hand the empty slots are asked only every 20 s, not every 2 s.
+            if !held.is_empty() && ext_in_hand_recently() && last_probe.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            last_probe = Instant::now();
             for (slot, path) in slots_in_order(remote_paths()) {
                 if held.contains(&slot) { continue; }
                 let Some((remote, info)) = ask(&path) else { continue };
@@ -556,6 +593,60 @@ mod platform {
         }
     }
 
+    fn ext_in_hand_recently() -> bool { super::super::wiimote_ext::in_hand() }
+
+    /// Slots Core listens to while Dolphin runs (Core 3.4.0).
+    static LISTENING: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    /// Core 3.4.0: one quiet listener per bar slot while Dolphin runs. Each opens the slot to read only, never writes (Dolphin
+    /// owns the report mode, lights and rumble), and Windows gives every open handle the same reports.
+    fn listen_while_dolphin(app: &tauri::AppHandle) {
+        for (slot, path) in slots_in_order(remote_paths()) {
+            {
+                let mut listening = LISTENING.lock().unwrap_or_else(|e| e.into_inner());
+                if listening.contains(&slot) { continue; }
+                listening.push(slot);
+            }
+            let app = app.clone();
+            let started = std::thread::Builder::new().name(format!("core-wiimote-listen-{slot}")).spawn(move || {
+                if let Some(remote) = Remote::open_with(&path, false) { listen(&app, slot, &remote); }
+                LISTENING.lock().unwrap_or_else(|e| e.into_inner()).retain(|held| *held != slot);
+            });
+            if started.is_err() { LISTENING.lock().unwrap_or_else(|e| e.into_inner()).retain(|held| *held != slot); }
+        }
+    }
+
+    /// Core 3.4.0: minus and plus held together for 2 s open the Control Center over the Wii game, where the remote can close
+    /// it; while Core's window is in front the remote's presses drive Core (Dolphin doesn't take them in the background).
+    fn listen(app: &tauri::AppHandle, slot: u8, remote: &Remote) {
+        let mut combo = super::Combo::default();
+        let mut state = 0u16;
+        let mut driving = false;
+        let mut checked = Instant::now();
+        loop {
+            if !ENABLED.load(Ordering::SeqCst) { break; }
+            if checked.elapsed() >= Duration::from_secs(1) {
+                checked = Instant::now();
+                if !crate::eternal::procs::running("Dolphin.exe") { break; }
+            }
+            match remote.read(Duration::from_millis(100)) {
+                Ok(Some(report)) => {
+                    if let Some(next) = buttons(&report) { state = next; }
+                }
+                Ok(None) => {}
+                Err(()) => break,
+            }
+            if combo.step(state, Instant::now()) {
+                crate::log::info(&format!("[core:wii] minus and plus held 2 s on slot {slot}: Control Center over the Wii game"));
+                crate::guide::open_panel(app, false);
+            }
+            let front = crate::eternal::procs::core_in_front();
+            if front { publish(app, slot, u32::from(state)); driving = true; }
+            else if driving { publish(app, slot, 0); driving = false; }
+        }
+        if driving { publish(app, slot, 0); }
+    }
+
     /// One remote's reader, until it goes quiet for good, Core stops reading remotes, or Dolphin starts.
     fn hold(app: &tauri::AppHandle, slot: u8, remote: Remote) {
         use super::super::wiimote_ext as ext;
@@ -576,6 +667,11 @@ mod platform {
         // A pressed while the remote pointed at the screen is a click, released as one too.
         let mut clicking = false;
         const A: u16 = 0x08 << 8;
+        let mut pointer_seen = POINTER_CHANGED.load(Ordering::SeqCst);
+        let mut last_button = Instant::now() - Duration::from_secs(1);
+        // Core 3.4.0 (his 26 Dec "the pointer has heavy stutter and the buttons barely come through", only in Core): reports
+        // read and the longest gap between two, logged every 30 s while the remote is used, to prove where the stutter is.
+        let mut stats = (0u32, Duration::ZERO, Instant::now(), Instant::now());
         loop {
             if !ENABLED.load(Ordering::SeqCst) { break; }
             // Core 3.0.0: a Wii game is starting with the real remote: let go now, before Dolphin looks for it.
@@ -584,12 +680,15 @@ mod platform {
                 crate::log::info(&format!("[core] wii remote: a Wii game is starting, handing slot {slot} over"));
                 break;
             }
-            if POINTER_CHANGED.swap(false, Ordering::SeqCst) { remote.setup(slot_light(slot)); pointer = Pointer::default(); }
+            let pointer_now = POINTER_CHANGED.load(Ordering::SeqCst);
+            if pointer_now != pointer_seen { pointer_seen = pointer_now; remote.setup(slot_light(slot)); pointer = Pointer::default(); }
             let now = Instant::now();
             // Core 3.0.0: a menu's haptic tick buzzes the remote in his hand; the Check page's buzz always does.
             let wanted = (ext::buzz_count(), ext::check_buzz_count());
             if wanted != buzzes {
-                let menu = wanted.0 != buzzes.0 && ext::in_hand();
+                // Core 3.4.0: no buzz for a tile the pointer passes over (a rumble write waits on the same thread that reads,
+                // so a sweep across the tiles stalled its own pointer); D-pad and buttons still buzz.
+                let menu = wanted.0 != buzzes.0 && ext::in_hand() && !(pointer.live() && last_button.elapsed() > Duration::from_millis(300));
                 let check = wanted.1 != buzzes.1;
                 buzzes = wanted;
                 if menu || check {
@@ -613,8 +712,18 @@ mod platform {
                 Check::Fine => {}
             }
             match remote.read(Duration::from_millis(100)) {
-                Ok(Some(report)) => {
-                    alive.heard(Instant::now());
+                Ok(Some(first)) => {
+                  // Core 3.4.0: whatever queued up behind a stall is read at once (up to eight reports): every button edge is
+                  // kept, and the pointer aims only at the newest dots, so a stall never leaves a backlog to crawl through.
+                  let mut batch = vec![first];
+                  while batch.len() < 8 { match remote.read(Duration::from_millis(1)) { Ok(Some(next)) => batch.push(next), _ => break } }
+                  let newest = batch.len() - 1;
+                  for (index, report) in batch.into_iter().enumerate() {
+                    let heard = Instant::now();
+                    stats.0 += 1;
+                    stats.1 = stats.1.max(heard.duration_since(stats.3));
+                    stats.3 = heard;
+                    alive.heard(heard);
                     if let Some((battery, nunchuk)) = status_info(&report) {
                         // Core 3.0.0: something went into the port or came out: switch it on and ask its name, or let go
                         // of what the Nunchuk held.
@@ -651,17 +760,24 @@ mod platform {
                             publish(app, slot, u32::from(if clicking { state & !A } else { state }) | nunchuk_bits);
                         }
                     }
-                    if POINTER.load(Ordering::SeqCst) { pointer.aim(aim(&ir_dots(&report))); }
+                    if index == newest && POINTER.load(Ordering::SeqCst) { pointer.aim(aim(&ir_dots(&report))); }
                     if let Some(next) = buttons(&report) {
                         let (was, now_down) = (state & A != 0, next & A != 0);
                         if was != now_down && (clicking || (now_down && POINTER.load(Ordering::SeqCst) && pointer.live())) {
                             clicking = now_down;
                             Pointer::click(now_down);
                         }
-                        if next & !state != 0 { ext::pressed_now(); }
+                        if next & !state != 0 { ext::pressed_now(); last_button = Instant::now(); }
                         state = next;
                         publish(app, slot, u32::from(if clicking { next & !A } else { next }) | nunchuk_bits);
                     }
+                  }
+                  if stats.2.elapsed() >= Duration::from_secs(30) {
+                      if ext::in_hand() {
+                          crate::log::info(&format!("[core:wii] slot {slot}: {} reports in {} s, longest gap {} ms", stats.0, stats.2.elapsed().as_secs(), stats.1.as_millis()));
+                      }
+                      stats = (0, Duration::ZERO, Instant::now(), stats.3);
+                  }
                 }
                 Ok(None) => {}
                 Err(()) => { crate::log::info(&format!("[core] wii remote: slot {slot} disconnected")); break; }
@@ -683,6 +799,19 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minus_and_plus_held_two_seconds_fire_once() {
+        let start = std::time::Instant::now();
+        let mut combo = super::Combo::default();
+        assert!(!combo.step(super::PLUS_MINUS, start));
+        assert!(!combo.step(super::PLUS_MINUS, start + std::time::Duration::from_millis(1900)));
+        assert!(combo.step(super::PLUS_MINUS, start + std::time::Duration::from_millis(2000)));
+        assert!(!combo.step(super::PLUS_MINUS, start + std::time::Duration::from_millis(3000)), "once per hold");
+        assert!(!combo.step(0x10, start + std::time::Duration::from_millis(3100)), "plus alone lets go");
+        assert!(!combo.step(super::PLUS_MINUS, start + std::time::Duration::from_millis(3200)));
+        assert!(combo.step(super::PLUS_MINUS, start + std::time::Duration::from_millis(5200)));
+    }
 
     #[test]
     fn reads_the_core_buttons() {

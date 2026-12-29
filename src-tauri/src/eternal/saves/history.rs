@@ -269,7 +269,9 @@ pub fn holders(server_saves: &[ServerSave], devices: &[Device]) -> Vec<Holder> {
     out
 }
 
-pub struct Place { pub title: String, pub rom_id: u64, pub file: Option<PathBuf>, pub kept: PathBuf }
+pub struct Place { pub title: String, pub rom_id: u64, pub file: Option<PathBuf>, pub kept: PathBuf,
+    /// Core 3.4.0 (code check 59): the title-only folder from before, read when no other game shares the title.
+    pub also: Option<PathBuf> }
 
 /// The page's history for one game (blocking: run with spawn_blocking).
 pub fn history(app: &tauri::AppHandle, id: &str) -> History {
@@ -300,7 +302,8 @@ pub fn history(app: &tauri::AppHandle, id: &str) -> History {
         }),
         Err(error) => (Vec::new(), Vec::new(), Some(error)),
     };
-    let kept = kept_copies(&place.kept);
+    let mut kept = kept_copies(&place.kept);
+    if let Some(also) = &place.also { kept.extend(kept_copies(also)); }
     out.entries = entries(&server_saves, &kept, &record, &devices, own.as_deref(), local.as_ref().map(|(hash, ..)| hash.as_str()));
     out.holders = holders(&server_saves, &devices);
     out.on_server = out.entries.iter().any(|entry| entry.in_use && entry.place == "server");
@@ -358,7 +361,9 @@ pub fn go_back(app: &tauri::AppHandle, id: &str, key: &str, from: &str, at: i64)
     let Some(path) = place.file.clone() else { return WentBack { state: "failed", line: "Core doesn't know this game's save file yet; play it once here first".into(), answer: None } };
     let own = memory::get().device_id;
     let session = server::Session::new(&prefs.address, own.unwrap_or_default()).ok();
-    let bytes = match bytes_of(session.as_ref(), &place.kept, key) { Ok(bytes) => bytes, Err(error) => return WentBack { state: "failed", line: error, answer: None } };
+    let read = bytes_of(session.as_ref(), &place.kept, key)
+        .or_else(|error| place.also.as_deref().filter(|_| key.starts_with("k:")).map_or(Err(error), |also| bytes_of(None, also, key)));
+    let bytes = match read { Ok(bytes) => bytes, Err(error) => return WentBack { state: "failed", line: error, answer: None } };
     let written = super::with_save_file(id, &path, &place.kept, |disk| {
         if let Some((current, view)) = rules::Local::read(disk) {
             if view.hash == super::md5::hex(&bytes) { return Ok(false); }
@@ -384,8 +389,13 @@ pub fn go_back(app: &tauri::AppHandle, id: &str, key: &str, from: &str, at: i64)
     drop(_one);
     // His hold was the choice: this save goes up as the newest, RomM's current one stays there (and as a kept copy here).
     let answer = super::run(app, id, rules::Phase::AfterPlay, Some(rules::Pick::UseLocal), None);
-    let state = if answer.state == "failed" { "local" } else { "done" };
-    let line = if answer.state == "failed" { "In use on this TV. It goes to your server at the next sync".to_owned() } else { "In use, and on its way to your handhelds".to_owned() };
+    // Core 3.4.0 (code check note): only a sync that really ran is "on its way"; a skipped one or a question is not.
+    let state = if answer.state == "done" { "done" } else { "local" };
+    let line = match answer.state {
+        "done" => "In use, and on its way to your handhelds".to_owned(),
+        "ask" => "In use on this TV. Your server changed too, so it waits for your choice".to_owned(),
+        _ => "In use on this TV. It goes to your server at the next sync".to_owned(),
+    };
     WentBack { state, line, answer: Some(answer) }
 }
 

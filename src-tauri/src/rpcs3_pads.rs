@@ -342,7 +342,7 @@ pub(crate) fn prepare(root: &Path) -> Result<String, String> {
     let file = folder.join("Default.yml");
     const ERROR: &str = "Could not update the RPCS3 controller profile";
     let current = crate::emulator_bios::read_firmware_config(&file, ERROR)?;
-    let names: Vec<_> = crate::guide::connected_pads().into_iter().filter_map(|pad| pad.sdl_name).collect();
+    let names: Vec<_> = crate::eternal::steam_controller::pads_for_emulators().into_iter().filter_map(|pad| pad.sdl_name).collect();
     // RPCS3 finds a pad by its name: the one RPCS3 itself reads, learnt from its own log (pad_names).
     let names = crate::pad_names::as_seen(&configs, "rpcs3",
         crate::pad_names::Log::Whole(&root.join("portable/log/RPCS3.log")), &names, crate::pad_names::rpcs3_seen);

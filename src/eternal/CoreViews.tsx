@@ -11,7 +11,7 @@ import { CoreMotionLayer } from "./motion";
 import { CoreGamePages } from "./game/pages";
 import { useMediaPage, openMediaPage } from "./media/open";
 import { CaptureToast } from "./media/CaptureToast";
-import { ForgeLayer } from "./forge/ForgePage"; // Core 2.0.0
+import { ForgeLayer } from "./forge/ForgeLayer"; // Core 2.0.0; 3.4.0: the page itself loads when opened
 import { useControlPage } from "./control/open"; // Core 2.0.0
 import { useActivitiesPage } from "./activities/open";
 import { PipBigInput } from "./media/PipBigInput"; // Core 2.1.0: picture in picture's big view over Core
@@ -26,6 +26,7 @@ import { useFrozenGamePage } from "./control/overGame"; // Core 2.5.0: Core Cont
 import { useStoreRoute } from "./storefront/storeRoute"; // Core 2.5.0: the one Store, Core's own route
 import { LegacyLeftovers } from "./forge/LegacyLeftovers"; // Core 3.0.0 (R3): pick the game for Forge Legacy's leftovers
 import { UninstallAsk } from "./game/uninstallAsk"; // Core 3.1.0 (L2): hold A to uninstall a Steam game, no Steam pop-up
+import { AdultVeil } from "./adult/Covered"; // Core 3.5.0
 import { SavesSheet } from "./saves/SavesSheet"; // Core 3.1.0: save questions and the RomM pairing offer
 import { SaveScreens } from "./saves/SaveScreens"; // Core 3.1.0: the signed-off save screens (M31Saves, M31Travel, M31TwoSaves, M31Handhelds, M31Pair)
 import { ReplyPanel } from "./party/ReplyViews"; // Core 3.2.0 (M32Reply)
@@ -86,6 +87,7 @@ export function CoreViews({ view, active, covered = !active, Host }: { view: str
     {/* 3.2.0 (P1): the music player moved to the top bar (music/chip/PlayerChip.tsx, mounted in TopBar.tsx). */}
     <LegacyLeftovers />{/* 3.0.0: Forge Legacy's games Core couldn't match, one sheet to pick each (forge/) */}
     <UninstallAsk />{/* 3.1.0: Core's own confirm before Steam uninstalls a game in the background (game/) */}
+    <AdultVeil />{/* 3.5.0 (drawing 61): a covered game's page stays veiled until he says to show it (adult/) */}
     <SavesSheet />{/* 3.1.0: which save to keep, the first sync of a game, forgetting RomM's password (saves/) */}
     <PlayBlockedSheet />{/* 3.1.0: why a file won't start, and Try anyway (emulation/readiness.tsx, board M31Ready) */}
     <DiscPicker />{/* 3.1.0: the discs of the game you're playing, from Activities or Now Playing (emulation/) */}

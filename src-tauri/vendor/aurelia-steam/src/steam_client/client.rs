@@ -362,7 +362,8 @@ impl SteamClient {
         }
 
         tracing::debug!("Discovering Steam CM servers ...");
-        match ServerList::discover().await {
+        let discovered = tokio::time::timeout(std::time::Duration::from_secs(8), ServerList::discover()).await;
+        match discovered.map_err(|_| ()).and_then(|found| found.map_err(|_| ())) {
             Ok(list) => {
                 tracing::debug!("Discovered Steam CM server list");
                 self.server_list = Some(list.clone());
@@ -370,17 +371,16 @@ impl SteamClient {
             }
             Err(_) => {
                 tracing::debug!("CM discovery failed; falling back to bootstrap endpoints");
-                let tcp_servers = get_cm_endpoints().await;
+                // The same address just failed: only the fixed servers are left.
+                let tcp_servers = fallback_cm_endpoints();
                 if tcp_servers.is_empty() {
                     bail!(
                         "failed to discover Steam CM servers and no fallback endpoints were available"
                     )
                 }
 
-                let ws_servers = tcp_servers
-                    .iter()
-                    .map(|entry| format!("{}:{}", entry.ip(), entry.port()))
-                    .collect();
+                // Steam's own bootstrap name: a bare address on port 27017 has no certificate and never answers here.
+                let ws_servers = vec!["cmp1-sea1.steamserver.net:443".to_string()];
 
                 let list = ServerList::new(tcp_servers, ws_servers)
                     .context("failed constructing fallback server list")?;

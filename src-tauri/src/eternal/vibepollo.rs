@@ -70,7 +70,10 @@ pub async fn configure(port: Option<u16>, changes: Map<String, Value>) -> Result
     if changes.is_empty() { return Ok(()); }
     if changes.keys().any(|key| !CONFIG_KEYS.contains(&key.as_str())) { return Err("Core can't change that setting".into()); }
     let current = call(port, reqwest::Method::GET, "/api/config", None).await?;
-    let mut config: Map<String, Value> = current.as_object().cloned().unwrap_or_default();
+    // Core 3.4.0: a reply that isn't the whole config (cut short, not JSON, a page reached by redirect) changes
+    // nothing: writing one key over an empty map would put every other setting back to its default.
+    let Some(mut config) = current.as_object().cloned() else { return Err("The streaming host didn't send its settings".into()) };
+    if current.get("status").and_then(Value::as_bool) == Some(false) { return Err("The streaming host didn't send its settings".into()); }
     // Fields the page adds about the PC itself aren't part of the saved config.
     for key in ["status", "platform", "version", "restart_supported", "vdisplayStatus"] { config.remove(key); }
     for (key, value) in changes {
@@ -95,6 +98,7 @@ pub struct NewApp {
 /// Adds apps the host doesn't list yet (by name). Never removes or changes an app that's there.
 pub async fn add_apps(port: Option<u16>, apps: Vec<NewApp>) -> Result<u32, String> {
     let listed = call(port, reqwest::Method::GET, "/api/apps", None).await?;
+    if !listed.get("apps").is_some_and(Value::is_array) { return Err("The streaming host didn't send its app list".into()); }
     let mut names: Vec<String> = listed.get("apps").and_then(Value::as_array).into_iter().flatten()
         .filter_map(|app| app.get("name").and_then(Value::as_str)).map(|name| name.to_lowercase()).collect();
     let core_path = std::env::current_exe().ok().map(|path| path.to_string_lossy().into_owned());
@@ -229,6 +233,9 @@ pub fn mute_outputs(ids: &[String], mute: bool) -> Vec<String> {
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
     let joined = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let mut changed = Vec::new();
+    // Core 3.4.0 (N0535): unmuting also reports an output that is already unmuted, so the caller can forget it; an output
+    // that's missing (the TV off) or refused isn't reported and is tried again later. Muting reports only what it changed.
+    let mut done = Vec::new();
     unsafe {
         let list: Result<IMMDeviceEnumerator, _> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL);
         if let Ok(list) = list {
@@ -237,14 +244,16 @@ pub fn mute_outputs(ids: &[String], mute: bool) -> Vec<String> {
                 let Ok(device) = list.GetDevice(PCWSTR(wide.as_ptr())) else { continue };
                 let volume: Result<IAudioEndpointVolume, _> = device.Activate(CLSCTX_ALL, None);
                 let Ok(volume) = volume else { continue };
-                let was = volume.GetMute().map(|value| value.as_bool()).unwrap_or(mute);
-                if was != mute && volume.SetMute(mute, std::ptr::null()).is_ok() { changed.push(id.clone()); }
+                let Ok(was) = volume.GetMute().map(|value| value.as_bool()) else { continue };
+                if was != mute && volume.SetMute(mute, std::ptr::null()).is_ok() { changed.push(id.clone()); done.push(id.clone()); }
+                else if was == mute && !mute { done.push(id.clone()); }
             }
         }
     }
     if joined { unsafe { CoUninitialize() }; }
     if !changed.is_empty() { crate::log::info(&format!("[core] stream mode {} {} output(s)", if mute { "muted" } else { "unmuted" }, changed.len())); }
-    changed
+    if !mute && done.len() < ids.len().min(16) { crate::log::warn(&format!("[core] stream mode: {} output(s) not unmuted yet, tried again later", ids.len().min(16) - done.len())); }
+    if mute { changed } else { done }
 }
 
 #[cfg(not(windows))]

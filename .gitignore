@@ -6,3 +6,6 @@ src-tauri/gen
 src-tauri/target
 *.log
 
+
+# Core 3.5.0: uBlock Origin Lite, unpacked by the Windows build (scripts/eternal/fetch_ublock_lite.py)
+src-tauri/resources/ShopAddons/uBOLite/

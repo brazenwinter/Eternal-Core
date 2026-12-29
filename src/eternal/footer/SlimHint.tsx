@@ -3,16 +3,15 @@
 // capture, Guide the Control Center), so the main footer shows only a screen's unusual actions, in one slim
 // pill at the bottom right, for about four seconds after you arrive; it comes back each time you return to
 // that screen. Home, Library and the Store show none. Aster mode keeps Aster's footer. Dialogs keep their own.
-import { useEffect, useState, type ReactNode } from "react";
+// Core 3.4.0 (his 3.3.0 tour 15, signed off "No button hints at the foot"): the pill goes too. Every button means the same
+// everywhere (the controls map), and X opens a screen's options on every screen, so the foot stays clear for content.
+import type { ReactNode } from "react";
 import type { Hint } from "../../components/Hints";
 import { Layer } from "../../input";
-import { useMusic } from "../../music";
-import { useStore } from "../../store";
-import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
+import { useCoreMarks } from "../shell/marks";
 import { usualHint } from "../controls/map"; // 2.3.0: the controls map says what each button usually means
 import "./slim-hint.css";
 
-const SHOW_MS = 4000;
 /** Screens whose every button means the usual: no hint at all. */
 const QUIET_VIEWS = new Set(["home", "library", "steam", "xboxstore", "gamepass", "store"]); // 2.5.0: the one Store
 const OPTIONS = /^(options|game options|more|menu)$/i;
@@ -34,27 +33,8 @@ export function unusualHints(items: readonly Hint[], view: string, priority: num
   });
 }
 
-/** Core 2.0.0 (the 1.4.0 tour's "footer twice"): full pages that draw their own hints. Aster hid its footer under them with
- *  `.app:has(.cc-fullscreen) > .hintbar`, which stopped matching once the slim pill wrapped the footer. */
-const OWN_HINTS = ".cc-fullscreen.is-open, .np-stage, [data-core-own-hints]";
-
-export function CoreSlimHint({ items, view, priority, children }: { items: readonly Hint[]; view: string; priority: number;
-  children: (items: Hint[]) => ReactNode }) {
-  const controlCenter = useStore((state) => state.overlay === "menu");
-  const stage = useMusic((state) => state.fullscreen);
-  const covered = controlCenter || stage || (typeof document !== "undefined" && !!document.querySelector(OWN_HINTS));
-  const list = covered ? [] : unusualHints(items, view, priority);
-  const key = `${view}|${JSON.stringify(list)}`;
-  const [shownFor, setShownFor] = useState<string | null>(null);
-  const reduced = useReducedMotionSetting();
-  useEffect(() => {
-    if (!list.length) return;
-    setShownFor(key);
-    const timer = window.setTimeout(() => setShownFor((current) => current === key ? null : current), SHOW_MS);
-    return () => window.clearTimeout(timer);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!list.length) return null;
-  return <div className={`core-slim-hint${shownFor === key ? " is-shown" : ""}${reduced ? " is-still" : ""}`} aria-hidden={shownFor !== key || undefined}>
-    {children(list)}
-  </div>;
+export function CoreSlimHint(_props: { items: readonly Hint[]; view: string; priority: number;
+  children: (items: Hint[]) => ReactNode }): ReactNode {
+  // 3.4.0 (tour 15): no button hints at the foot of any page.
+  return null;
 }

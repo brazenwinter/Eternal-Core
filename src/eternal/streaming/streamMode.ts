@@ -3,7 +3,8 @@
 // to sleep. Each is a switch; with Vibepollo absent nothing here ever starts.
 import { api, isTauri } from "../../api";
 import { t } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { gamesRunning, toast, useStore } from "../../store";
+import { isSuspended } from "../resume/api";
 import { core } from "../coreApi";
 import { eternalSettings } from "../settings";
 import type { HostState } from "./vibepollo";
@@ -53,8 +54,10 @@ async function soundOffTv() {
 async function soundBack() {
   const ids = mutedBefore();
   if (!ids.length) return;
-  await core<string[]>("stream_mute_outputs", { ids, mute: false }).catch(() => []);
-  rememberMuted([]);
+  // 3.4.0 (N0535): only the outputs Rust reports back (unmuted, or already were) are forgotten; one that's missing (the TV off)
+  // or refused stays remembered and is tried again at the next start or the next stream's end.
+  const done = await core<string[]>("stream_mute_outputs", { ids, mute: false }).catch(() => [] as string[]);
+  rememberMuted(ids.filter((id) => !done.includes(id)));
 }
 
 function cancelSleep() {
@@ -73,11 +76,16 @@ function sleepSoon() {
   window.addEventListener("keydown", cancelSleep, true);
   window.addEventListener("pointerdown", cancelSleep, true);
   sleepWatch = window.setInterval(() => {
-    if (Array.from(navigator.getGamepads?.() ?? []).some((pad) => pad?.buttons.some((button) => button.pressed))) cancelSleep();
+    if (Array.from(navigator.getGamepads?.() ?? []).some((pad) => pad?.buttons.some((button) => button.pressed) || pad?.axes.some((axis) => Math.abs(axis) > 0.5))) cancelSleep();
   }, 400);
   sleepTimer = window.setTimeout(() => {
     cancelSleep();
-    if (!streaming) void core("power_sleep").catch(() => toast(t("Couldn't put the PC to sleep."), "warn"));
+    if (streaming) return;
+    // 3.4.0 (N0536): Core's page doesn't hear a controller while a game is in front, so a game still running (not suspended)
+    // means someone may be playing on: no sleep.
+    const playing = gamesRunning(useStore.getState()).filter((game) => !isSuspended(game.id));
+    if (playing.length) { api.log("info", `[core] stream mode: no sleep, ${playing.length} game(s) still running`); return; }
+    void core("power_sleep").catch(() => toast(t("Couldn't put the PC to sleep."), "warn"));
   }, SLEEP_AFTER_MS);
 }
 

@@ -7,6 +7,7 @@ import { useFilmOnScreen } from "./streams/pipHome";
 import { useEternal } from "./settings";
 import { useAnimationsHeld, useReportVideo } from "./shell/hold";
 import { CanonSky } from "./motion/canon";
+import { LaunchDress } from "./newgames/LaunchNight";
 
 export type StarfieldDensity = "sparse" | "medium" | "rich";
 
@@ -264,6 +265,7 @@ export function CoreStarfield() {
   const covered = useStarStack((state) => state.ids.length > 0 && state.ids[state.ids.length - 1] !== id);
   return <>
     <Starfield enabled={enabled} density={density} paused={held || covered} backdrop={oled ? "#000000" : "#0b0b0c"} />
+    <LaunchDress />{/* 3.4.0 (board M33Launch): launch day's art behind the stars, Home only */}
     <CanonSky />{/* 1.4.0: Canon Events' snow over the stars (motion/canon.tsx) */}
   </>;
 }

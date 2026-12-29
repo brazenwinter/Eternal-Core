@@ -176,6 +176,8 @@ function SteamDlcPage({ game, onClose }: { game: Game; onClose: () => void }) {
 
   const flip = async (dlc: Dlc) => {
     if (busy !== null) return;
+    // Core 3.4.0 (code check N0399): a DLC Core is already fetching isn't also switched on through Steam.
+    if (installs.progress(String(dlc.appid))) return;
     if (!dlc.enabled && direct && missing(dlc) && !installs.why) {
       // It can't be fetched directly (not signed in, say): Steam's own switch, as before.
       return installs.start([String(dlc.appid)], mine, dlc.direct ? undefined : () => void bySteam(dlc));

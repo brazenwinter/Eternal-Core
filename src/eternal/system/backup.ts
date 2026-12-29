@@ -8,6 +8,7 @@ import { notify } from "../../notifications";
 import { gamesRunning, toast, useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
+import { suspendedGames } from "../resume/api"; // Core 3.4.0 (code check N0565, N1381)
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export type RestorePoint = {
@@ -96,13 +97,26 @@ export async function restoreSettings(point: RestorePoint) {
   }
 }
 
+/** Core 3.4.0 (code check N0565, N1381): saves are never put back under a running or suspended game, which would
+ *  write its own save over them when it carries on. A backup and a restore never run at the same time either. */
+export function restoreBlocked(running: number, suspended: number, busy: string | null): string | null {
+  if (running || suspended) return t("Close the game first. It would write its own save over the old one.");
+  if (busy) return t("A backup is running. Try again once it's done.");
+  return null;
+}
+
 export async function restoreSaves(point: RestorePoint, item: string) {
+  const blocked = restoreBlocked(gamesRunning(useStore.getState()).length, suspendedGames().length, useBackups.getState().busy);
+  if (blocked) { toast(blocked, "warn"); return; }
+  useBackups.setState({ busy: "restore" });
   try {
     await core("backup_restore_saves", { folder: eternalSettings().backupFolder, id: point.id, item, emulators: emulatorPlaces() });
     toast(t("Saves put back. What was there is in a restore point of its own."), "good");
     await refreshBackups();
   } catch (error) {
     toast(errorText(error), "warn");
+  } finally {
+    useBackups.setState({ busy: null });
   }
 }
 

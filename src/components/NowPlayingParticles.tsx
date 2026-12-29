@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import * as THREE from "three";
+import { outOfSight } from "../store";
 import { readVisualLevels, manualRotation, visualResponse, type VisualInput } from "./nowPlayingVisualInput";
 
 function particlePixelRatio(width: number, height: number) {
@@ -325,7 +326,7 @@ function ThreeParticlesCanvas({ mode, shared, onFailure }: { mode: ParticleMode;
 
     const render = (now: number) => {
       if (failed) return;
-      if (document.hidden) { frame = window.requestAnimationFrame(render); return; }
+      if (outOfSight()) { frame = window.requestAnimationFrame(render); return; }
       try {
         const mode = requestedMode.current;
         if (mode !== currentMode) {
@@ -520,7 +521,7 @@ function FallbackParticlesCanvas({ mode, shared }: { mode: ParticleMode; shared:
     };
 
     const render = (now: number) => {
-      if (document.hidden) { frame = window.requestAnimationFrame(render); return; }
+      if (outOfSight()) { frame = window.requestAnimationFrame(render); return; }
       const mode = requestedMode.current;
       if (mode !== currentMode) {
         points = buildFallbackPoints(mode);

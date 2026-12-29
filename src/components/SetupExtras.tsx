@@ -108,7 +108,8 @@ function SetupMusic({ onBack, onNext }: SetupActions) {
     const scan = musicScan.current;
     if (!scan || scan.cancelled) return;
     scan.cancelled = true;
-    void cancelMusicScan(scan.id).catch(() => {});
+    // 3.4.0 (N1041): a cancel that didn't reach the scan can be pressed again.
+    void cancelMusicScan(scan.id).catch(() => { scan.cancelled = false; });
   };
   const verification = useRef<Record<MusicConnection, number>>({ spotify: 0, youtubeMusic: 0 });
   const folder = preferences?.musicFolder;
@@ -187,7 +188,10 @@ function SetupMusic({ onBack, onNext }: SetupActions) {
         }).catch(() => undefined);
         if (musicScan.current === scan) scan.close = dispose;
         else dispose?.();
+        // 3.4.0 (N1041): a cancel pressed before the scan began, or one the scan finished through, adds nothing.
+        if (scan.cancelled) { if (musicScan.current === scan) { scan.close?.(); setMusicProgress(undefined); } return; }
         const tracks = await musicLibrary(path, true, scan.id, false, true);
+        if (scan.cancelled) { if (musicScan.current === scan) { scan.close?.(); setMusicProgress(undefined); } return; }
         const prefs = useStore.getState().settings?.aster;
         const folders = musicFolders(prefs);
         const samePath = (value: string) => value.replaceAll("/", "\\").replace(/\\+$/, "").toLocaleLowerCase();

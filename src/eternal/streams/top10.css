@@ -1,0 +1,32 @@
+/* Core 3.4.0 (drawing 27, board M34Top10, measured at 1080p): the rank is a hairline outline (black fill, 62 % white
+   stroke), as tall as the poster, a third of it showing before the poster and the rest behind it. */
+.core-top10 .cinema-rail { align-items: flex-end; }
+.core-top10-cell { position: relative; display: flex; flex: 0 0 auto; align-items: flex-end; padding-left: 6.9rem; }
+.core-top10-cell .cinema-card { position: relative; z-index: 1; flex: 0 0 clamp(105px, 13.9rem, 228px); width: clamp(105px, 13.9rem, 228px); }
+.core-top10-num {
+  position: absolute; left: 0; bottom: -.04em; z-index: 0;
+  font-size: 24.6rem; font-weight: 800; line-height: .74; letter-spacing: -.075em; font-variant-numeric: tabular-nums;
+  color: #000; -webkit-text-stroke: 2px rgb(244 244 241 / .62); pointer-events: none; user-select: none;
+}
+.core-top10-mark {
+  position: absolute; z-index: 3; top: .6rem; right: .6rem;
+  display: inline-flex; align-items: center; gap: .2rem; height: 1.56rem; padding: 0 .5rem;
+  border-radius: .78rem; background: rgb(0 0 0 / .78); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16);
+  font-size: .92rem; font-weight: 700; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.core-top10-mark svg { width: .92rem; height: .92rem; }
+.core-top10-mark.is-up { color: #4fd58b; }
+.core-top10-mark.is-down { color: rgb(244 244 241 / .58); }
+.core-top10-mark.is-new { color: #f4f4f1; }
+
+/* Core 3.4.0 (motion board M34Motion2, "The Top 10 comes in"; plays once, when the row first arrives): the numbers rise
+   60 px (1080p) in 420 ms, each poster glides in 80 px from the right in 440 ms a beat after its number, 90 ms apart, and
+   the up, down and New marks pop last with a small overshoot (340 ms). Individual translate/scale and opacity only, so
+   they compose with the poster-open slide; fill "backwards", so nothing keeps a transform afterwards. Reduce Motion:
+   --core-travel is 0, so only the fades play. */
+.core-top10-cell .core-top10-num { animation: core-top10-rise 420ms calc(var(--i, 0) * 90ms) var(--core-ease-out) backwards; }
+.core-top10-cell > .cinema-card { animation: core-top10-glide 440ms calc(60ms + var(--i, 0) * 90ms) var(--core-ease-out) backwards; }
+.core-top10-cell .core-top10-mark { animation: core-top10-pop 340ms calc(900ms + min(var(--i, 0), 5) * 120ms) cubic-bezier(.3, 1.45, .5, 1) backwards; }
+@keyframes core-top10-rise { from { opacity: 0; translate: 0 calc(2.5rem * var(--core-travel)); } }
+@keyframes core-top10-glide { from { opacity: 0; translate: calc(3.33rem * var(--core-travel)) 0; } }
+@keyframes core-top10-pop { from { opacity: 0; translate: 0 calc(1rem * var(--core-travel)); scale: calc(1 - .4 * var(--core-travel)); } }

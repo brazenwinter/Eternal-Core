@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Core</title>
+    <!-- Core 3.4.0 (boards Tour31Shop, M34Browser): Core's top line over a shop opened inside Core: the game, its price at
+         this shop and the three steps (Sign in, Pay, Your key). Rust fills it in (eternal/shop_window.rs); no IPC. -->
+    <link rel="stylesheet" href="./shop-bar.css">
+  </head>
+  <body>
+    <header class="bar" aria-live="polite">
+      <div class="what"><strong id="game"></strong><span id="offer"></span></div>
+      <ol class="steps" id="steps">
+        <li data-step="1"><span class="n">1</span>Sign in</li>
+        <li data-step="2"><span class="n">2</span>Pay</li>
+        <li data-step="3"><span class="n">3</span>Your key</li>
+      </ol>
+      <time id="clock"></time>
+    </header>
+    <script src="./shop-bar.js"></script>
+  </body>
+</html>

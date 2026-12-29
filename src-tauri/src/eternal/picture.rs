@@ -254,6 +254,22 @@ pub fn tuned(console: Option<&str>, screen: (u32, u32), tier: Tier, wide: bool) 
     Some(Tuned { scale, width: native.0 * scale, height: native.1 * scale, target: (base.0 * scale, base.1 * scale) })
 }
 
+/// Core 3.4.0 (best_settings.rs): the console's scale moved `step` steps, never below 1 and never past what fills the TV
+/// (the screen without the PC's cap); the render target follows the scale.
+pub fn stepped(base: Tuned, console: Option<&str>, screen: (u32, u32), wide: bool, step: i32) -> Tuned {
+    if step == 0 { return base; }
+    let Some((native, aspect, module, max)) = console.and_then(|console| native_of(console, wide)) else { return base };
+    let top = fill_scale(screen, native, aspect, u32::MAX).clamp(1, max).max(base.scale);
+    let scale = (i64::from(base.scale) + i64::from(step)).clamp(1, i64::from(top)) as u32;
+    Tuned { scale, width: native.0 * scale, height: native.1 * scale, target: (module.0 * scale, module.1 * scale) }
+}
+
+/// Core 3.4.0: how many steps above the console's scale still fit the TV.
+pub fn steps_to_tv(base: Tuned, console: Option<&str>, screen: (u32, u32), wide: bool) -> i32 {
+    let Some((native, aspect, _, max)) = console.and_then(|console| native_of(console, wide)) else { return 0 };
+    fill_scale(screen, native, aspect, u32::MAX).clamp(1, max).saturating_sub(base.scale) as i32
+}
+
 // ——— Item 21: black frames ———
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,12 +444,37 @@ mod native {
         let apply = |flags| unsafe { ChangeDisplaySettingsExW(name(&device), &mode, null_mut(), flags, null()) == DISP_CHANGE_SUCCESSFUL };
         if !apply(CDS_TEST) || !apply(CDS_FULLSCREEN) { return None; }
         *CHANGED.lock().unwrap_or_else(|error| error.into_inner()) = device;
+        OWNERS.store(1, Ordering::SeqCst);
         SWITCHED.store(true, Ordering::SeqCst);
         Some(mode.dmDisplayFrequency)
     }
 
-    /// Back to Windows' own mode for the TV.
-    pub fn restore() -> bool {
+    /// Core 3.4.0 (code check N0163): how many black-frames games rely on the switch. A second game started while the TV is at
+    /// 120 Hz for the first one joins it, and the TV goes back only when the last of them closes.
+    static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Another black-frames game while Core's switch to 120 Hz is on: it holds the switch too. False when Core didn't switch.
+    pub fn join() -> bool {
+        if !SWITCHED.load(Ordering::SeqCst) { return false; }
+        OWNERS.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    /// Back to Windows' own mode for the TV, once no black-frames game still needs 120 Hz: (Windows took it, another game
+    /// still holds it and nothing changed).
+    pub fn restore_unless_held() -> (bool, bool) {
+        if !SWITCHED.load(Ordering::SeqCst) { return (true, false); }
+        // Join of 3.4.0: a plain compare-and-swap step down (fetch_update is deprecated on the build's toolchain).
+        let mut seen = OWNERS.load(Ordering::SeqCst);
+        let left = loop {
+            let next = seen.saturating_sub(1);
+            match OWNERS.compare_exchange_weak(seen, next, Ordering::SeqCst, Ordering::SeqCst) { Ok(_) => break next, Err(now) => seen = now }
+        };
+        if left > 0 { return (true, true); }
+        (restore_now(), false)
+    }
+
+    fn restore_now() -> bool {
         if !SWITCHED.swap(false, Ordering::SeqCst) { return true; }
         let device = CHANGED.lock().unwrap_or_else(|error| error.into_inner()).take();
         unsafe { ChangeDisplaySettingsExW(name(&device), null(), null_mut(), 0, null()) == DISP_CHANGE_SUCCESSFUL }
@@ -522,7 +563,8 @@ impl Drop for ScreenGuard {
     fn drop(&mut self) {
         #[cfg(windows)]
         {
-            let back = native::restore();
+            let (back, held) = native::restore_unless_held();
+            if held { crate::log::info(&format!("[core:picture] {}: closed; the TV stays at 120 Hz for another black-frames game", self.game)); return; }
             crate::log::info(&format!("[core:picture] {}: the TV is back to its own refresh rate{}", self.game,
                 if back { "" } else { " (Windows didn't take it; it returns at the next mode change)" }));
         }
@@ -573,6 +615,25 @@ pub fn for_launch(settings: &crate::store::Settings, game: &str, profile: &str, 
     let (tier, card) = this_pc();
     let screen_size = screen_now.map_or((3840, 2160), |screen| (screen.width, screen.height));
     let tuned = if choices.tuned { tuned(console, screen_size, tier, widescreen) } else { None };
+    // Core 3.4.0 ("Best emulator settings for each game, picked during Warp", best_settings.rs): his own choice for the game
+    // first, then what was learnt on this PC, then the console's scale. A lookup, so Warp isn't longer; it rides on this
+    // plan, so it is for this launch only and put back like the rest.
+    let own_choice = p.games.get(game).and_then(|own| own.tuned).is_some();
+    let off = super::best_settings::turned_off(settings, game);
+    let learned = super::best_settings::learned(game);
+    let step = super::best_settings::step_for(learned.as_ref(), off, own_choice);
+    let tuned = tuned.map(|base| {
+        let chosen = stepped(base, console, screen_size, widescreen, step);
+        if step != 0 {
+            crate::log::info(&format!("[core:best] {game}: render scale {}x (the console's {}x, {step:+} learnt on this PC)", chosen.scale, base.scale));
+        }
+        if !off && !own_choice {
+            if let Some(exe) = binary.file_name().and_then(|name| name.to_str()) {
+                super::best_settings::watch(game.to_owned(), exe.to_owned(), steps_to_tv(base, console, screen_size, widescreen));
+            }
+        }
+        chosen
+    });
     let file = Path::new(rom).file_name().and_then(|name| name.to_str()).unwrap_or(rom);
     let trial = matches!(emulator, Emulator::Pcsx2 | Emulator::Rpcs3);
     let facts = Facts {
@@ -603,6 +664,13 @@ pub fn for_launch(settings: &crate::store::Settings, game: &str, profile: &str, 
                 crate::log::warn(&format!("[core:picture] {game}: Windows didn't take 120 Hz, so black frames stay off"));
                 black_frames = Bfi::Off(Why::No120);
             }
+        }
+    } else if let Bfi::On { switch_to_120: false, .. } = black_frames {
+        // Core 3.4.0 (N0163): already at 120 Hz because Core switched it for another game still open: hold the switch too.
+        #[cfg(windows)]
+        if native::join() {
+            crate::log::info(&format!("[core:picture] {game}: the TV is at 120 Hz for another black-frames game; this one holds it too"));
+            guard = Some(ScreenGuard { game: game.to_owned() });
         }
     }
     let shown_console = console.unwrap_or("unknown console");
@@ -987,6 +1055,8 @@ pub struct GameStatus {
     /// The game's core can run ahead (null: no core named).
     pub run_ahead_core: Option<bool>,
     pub tuned: Option<Tuned>,
+    /// Core 3.4.0 (best_settings.rs): what Core picks for this game at its next start, for the game's page.
+    pub best: Option<super::best_settings::Pick>,
 }
 
 #[derive(Serialize, Default)]
@@ -1043,6 +1113,15 @@ fn game_status(settings: &crate::store::Settings, user: &crate::store::UserData,
         run_ahead_offered: offered && emulator == Emulator::RetroArch,
         run_ahead_core: core.as_deref().map(|core| RUN_AHEAD_CORES.contains(&core)),
         tuned: tuned(console.as_deref(), screen.map_or((3840, 2160), |screen| (screen.width, screen.height)), tier, false),
+        best: Some({
+            let off = super::best_settings::turned_off(settings, id);
+            let own = p.games.get(id).and_then(|choice| choice.tuned).is_some();
+            let learned = super::best_settings::learned(id);
+            let step = super::best_settings::step_for(learned.as_ref(), off, own);
+            let size = screen.map_or((3840, 2160), |screen| (screen.width, screen.height));
+            let scale = tuned(console.as_deref(), size, tier, false).map(|base| stepped(base, console.as_deref(), size, false, step).scale);
+            super::best_settings::Pick { off, own, step, scale, line: super::best_settings::pick_words(off, own, learned.as_ref()) }
+        }),
         console,
         preset,
     })
@@ -1059,9 +1138,18 @@ pub async fn picture_status(app: tauri::AppHandle, game: Option<String>) -> Resu
         let streaming = streaming();
         let (tier, _) = this_pc();
         let state = app.state::<crate::store::AppState>();
-        let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
-        let game = game.as_deref().and_then(|id| game_status(&user.settings, &user, id, screen, presenter, streaming, tier));
-        drop(user);
+        // Core 3.4.0 (code check N0162): only the settings and this one game are copied under the lock. game_status reads the
+        // emulator's path and config files, which on a sleeping or unplugged drive held every other user of the data waiting.
+        let copied = {
+            let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+            let source = game.as_deref().and_then(|id| id.strip_prefix("custom:"));
+            crate::store::UserData {
+                settings: user.settings.clone(),
+                custom: user.custom.iter().filter(|entry| Some(entry.id.as_str()) == source).cloned().collect(),
+                ..Default::default()
+            }
+        };
+        let game = game.as_deref().and_then(|id| game_status(&copied.settings, &copied, id, screen, presenter, streaming, tier));
         Ok(Status { screen, hdr: hdr_on(), tier: Some(tier), presenter, streaming, game })
     }).await.map_err(|error| error.to_string())?
 }
@@ -1091,6 +1179,22 @@ mod tests {
         assert_eq!(fill_scale(uhd, (640, 448), (4, 3), 1440), 4);
         // Never below 1.
         assert_eq!(fill_scale((640, 480), (1280, 720), (16, 9), u32::MAX), 1);
+    }
+
+    #[test]
+    fn best_settings_step_the_scale_but_never_past_what_fills_the_tv() {
+        let uhd = (3840, 2160);
+        let mid = tuned(Some("ps2"), uhd, Tier::Mid, false).unwrap();
+        assert_eq!(mid.scale, 4);
+        assert_eq!(steps_to_tv(mid, Some("ps2"), uhd, false), 1, "the PC's cap leaves one step to the TV");
+        let up = stepped(mid, Some("ps2"), uhd, false, 3);
+        assert_eq!((up.scale, up.target), (5, (3200, 2560)), "clamped at what fills the TV");
+        let down = stepped(mid, Some("ps2"), uhd, false, -2);
+        assert_eq!((down.scale, down.width, down.height), (2, 1280, 896));
+        assert_eq!(stepped(mid, Some("ps2"), uhd, false, -9).scale, 1);
+        let high = tuned(Some("ps2"), uhd, Tier::High, false).unwrap();
+        assert_eq!(steps_to_tv(high, Some("ps2"), uhd, false), 0);
+        assert_eq!(stepped(high, Some("ps3"), uhd, false, -1), high, "a console Core doesn't scale stays as it is");
     }
 
     #[test]

@@ -318,6 +318,9 @@ unsafe fn run(source: HWND, stop: Arc<AtomicBool>, ready: &mpsc::SyncSender<bool
             }
         }
         if first_frame.is_none() && started.elapsed() > FIRST_FRAME { break "no picture from Windows"; }
+        // Core 3.4.0: a graphics driver reset leaves this surface showing its last picture over the game; leaving
+        // the loop takes the surface away and shows the game's own window.
+        if unsafe { device.GetDeviceRemovedReason() }.is_err() { break "graphics device lost"; }
         let now = Instant::now();
         let under = shown && under_home(source);
         if under { hold_until = Some(now + RETURN_HOLD); }

@@ -22,6 +22,11 @@
 // long title scrolls through once as the song starts, then rests at its start and fades at the edge. It never folds: a
 // long tab row slides under the row's own soft edge. While picture in picture plays an episode Core opened, it shows and
 // follows that episode (M3, music/pipFollow.ts through usePlayer).
+//
+// Core 3.4.0 (his 3.3.0 tour 9, board M34Bar, signed off 27 Dec): half as wide, 190 px at 1080p: a 36 px cover, the song's
+// name in 142 px over a 3 px line, same size on every page. The artist moves to the Player card and the monitor. While the
+// monitor shows the song (the dock is up on a page with the music), only the cover and its line. Paused: the cover dims under
+// the pause mark, the name and the line at 72%.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../../../api";
 import { t } from "../../../i18n";
@@ -30,12 +35,13 @@ import { useStore } from "../../../store";
 import { usePipState } from "../../media/pip";
 import { useCoreHold } from "../../shell/hold";
 import { useCoreMarks, useReducedMotionSetting } from "../../shell/marks";
-import { useDropState } from "../../shell/NoticeDrop";
 import { useTrailerView } from "../../game/trailerViewState";
 import { usePlayer } from "../player";
 import { usePlayerPulse } from "../playerEngine";
 import { usePlayerChipAway } from "./chipAway";
-import { CHIP_SCROLL_REST_MS, chipLit, chipScroll, chipShown, chipSubject, type ChipCover } from "./chipRules";
+import { useDock } from "../../screens/dock/DockFeed";
+import { useDockPage } from "../../screens/dock/dockPage";
+import { CHIP_SCROLL_REST_MS, chipCoverOnly, chipLit, chipScroll, chipShown, type ChipCover } from "./chipRules";
 import "./chip.css";
 
 /** Screens drawn over everything that the chip stays out from under (read from the page: they belong to many owners). */
@@ -56,7 +62,9 @@ function useCover(watch: boolean): ChipCover {
   const youtube = useStore((state) => state.youtubeSiteOpen && !state.youtubeSiteBackground);
   const stage = useMusic((state) => state.fullscreen);
   const pip = usePipState();
-  const drop = useDropState((state) => state.activitiesOpen);
+  // Core 3.5.0 (his 3.4.0 tour 7, board T34Activities, "The clock, date and music stay exactly where they are, before,
+  // during and after"): the chip no longer hides under Activities; the box is wide enough to hold it and it sits on top.
+  const drop = false;
   const trailer = useTrailerView((state) => state.on);
   const away = usePlayerChipAway((state) => state.holders.length > 0);
   const [dom, setDom] = useState(readDom);
@@ -119,27 +127,24 @@ export function PlayerChip() {
   const box = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   const paused = !playing;
-  const subject = current ? chipSubject({ notice: current.notice, loading: current.state === "loading", paused, artist: current.artist, episode },
-    { ready: t("Getting it ready…"), paused: t("Paused"), podcast: t("Podcast") }) : null;
+  // 3.4.0 (M34Bar): the monitor shows the song, so the bar keeps only the cover.
+  const dockShown = useDock((state) => state.shown);
+  const dockPage = useDockPage((state) => state.page);
+  const coverOnly = chipCoverOnly({ shown: dockShown, page: dockPage });
+  // 3.4.0 (M34Motion4): the bar folds down to its cover when the monitor takes the song, and opens again after; the opening
+  // runs only after a fold (never when the bar first shows).
+  const folded = useRef(coverOnly);
+  const [turning, setTurning] = useState<"" | "is-folding" | "is-unfolding">("");
+  useEffect(() => {
+    if (folded.current === coverOnly) return;
+    folded.current = coverOnly;
+    setTurning(coverOnly ? "is-folding" : "is-unfolding");
+    const timer = window.setTimeout(() => setTurning(""), 500);
+    return () => window.clearTimeout(timer);
+  }, [coverOnly]);
 
-  // The line sits exactly at the clock's download line: its top read from the clock (the clock's box can be 1.1em tall
-  // with the weather mark), again whenever the bar changes size.
-  useLayoutEffect(() => {
-    if (!present) return;
-    const place = () => {
-      const chip = self.current;
-      const clock = document.querySelector<HTMLElement>(".topbar .topbar-clock");
-      if (!chip || !clock) return;
-      const below = clock.getBoundingClientRect().bottom - chip.getBoundingClientRect().top;
-      if (Number.isFinite(below) && below > 0) chip.style.setProperty("--core-chip-line-top", `${below}px`);
-    };
-    place();
-    const bar = document.querySelector<HTMLElement>(".topbar");
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
-    if (bar) resize?.observe(bar);
-    window.addEventListener("resize", place);
-    return () => { resize?.disconnect(); window.removeEventListener("resize", place); };
-  }, [present]);
+  // 3.4.0 (M34Bar): the 3 px line sits under the name at the foot of the cover (chip.css), the same on every page; the
+  // 3.3.0 placement read from the clock's download line is gone with the bigger bar.
 
   // A long title: the edge fades; when the song starts it scrolls through once (the compositor moves it), then rests.
   const [long, setLong] = useState(false);
@@ -165,7 +170,7 @@ export function PlayerChip() {
     ], { duration: plan.ms, fill: "none" });
     run.onfinish = () => setScrolling(false);
     return () => { run.cancel(); setScrolling(false); };
-  }, [entered, key, subject, reduced]);
+  }, [entered, key, coverOnly, reduced]);
 
   // One log line each time it shows: where it sat and its width, so his log says it's the same everywhere.
   const logged = useRef(false);
@@ -175,21 +180,21 @@ export function PlayerChip() {
     logged.current = true;
     const rect = self.current?.getBoundingClientRect();
     if (rect) api.log("info", `[core:music] chip: in the top bar at x=${Math.round(rect.left)}..${Math.round(rect.right)}, y=${Math.round(rect.top)}..${Math.round(rect.bottom)}, `
-      + `${Math.round(rect.width)} px wide${episode ? ", an episode" : ""} (${view})`);
+      + `${Math.round(rect.width)} px wide${coverOnly ? ", the cover only (the monitor shows the song)" : ""}${episode ? ", an episode" : ""} (${view})`);
   }, [entered]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!current || !present) return null;
   const at = current.duration > 0 ? Math.min(1, Math.max(0, current.position / current.duration)) : 0;
   const classes = ["core-chip", entered && shown ? "is-shown" : "", lit ? "is-lit" : "", paused ? "is-paused" : "", long ? "is-long" : "",
-    scrolling ? "is-scrolling" : "", reduced ? "is-still" : ""].filter(Boolean).join(" ");
-  return <div ref={self} className={classes} role="status" aria-label={t("Now playing")} aria-hidden={!shown || undefined}
+    scrolling ? "is-scrolling" : "", reduced ? "is-still" : "", coverOnly ? "is-cover-only" : "", turning].filter(Boolean).join(" ");
+  return <div ref={self} className={classes} role="status" aria-label={`${t("Now playing")}: ${current.title}${current.artist ? `, ${current.artist}` : ""}`} aria-hidden={!shown || undefined}
     style={{ "--core-chip-at": at } as CSSProperties}>
     <span className="core-chip-art" aria-hidden="true">
       {current.art ? <img src={current.art} alt="" draggable={false} /> : <b>{current.title.slice(0, 1)}</b>}
       <span className="core-chip-pause"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg></span>
     </span>
-    <span ref={box} className="core-chip-words">
-      <span ref={text} className="core-chip-text"><span className="core-chip-title">{current.title}</span>{subject && <span className="core-chip-artist"> · {subject}</span>}</span>
+    <span ref={box} className="core-chip-words" aria-hidden={coverOnly || undefined}>
+      <span ref={text} className="core-chip-text"><span className="core-chip-title">{current.notice || current.title}</span></span>
     </span>
     <span className="core-chip-line" aria-hidden="true"><i /></span>
   </div>;

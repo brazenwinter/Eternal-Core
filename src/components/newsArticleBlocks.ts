@@ -5,6 +5,9 @@ import { youtubeVideoId } from "../gameMedia";
 import { cachedNews, saveNewsSnapshot } from "./newsCache";
 import { newsSiteRule } from "./newsSiteRules";
 
+/** Core 3.4.0 (code check N1068): one badly encoded image path (a stray %, Latin-1) no longer makes the article fail. */
+const decodedPath = (url: URL) => { try { return decodeURIComponent(url.pathname); } catch { return url.pathname; } };
+
 /** «video» is a publisher's own player (IGN, Sky, Rai, Corriere, JW Player, Brightcove, Dailymotion…) or a plain <video> file. */
 export type NewsEmbedProvider = "youtube" | "x" | "instagram" | "tiktok" | "threads" | "vimeo" | "facebook" | "bluesky" | "video";
 export type NewsEmbed = {
@@ -797,7 +800,7 @@ const decorativeFile = /^(?:logo|icon|avatar|badge|sprite|emoji|smiley|pixel|spa
 
 /** Site furniture by address: logo and icon folders, avatars, tracking pixels, share and ad artwork. */
 function decorativeImage(url: URL) {
-  const segments = decodeURIComponent(url.pathname).split("/").filter(Boolean);
+  const segments = decodedPath(url).split("/").filter(Boolean);
   const file = segments.pop() ?? "";
   return !file || segments.some((segment) => decorativeFolder.test(segment)) || decorativeFile.test(file);
 }
@@ -814,7 +817,7 @@ function imageSize(image: Element, url: URL) {
   const query = (names: string[]) => names.map((name) => parseInt(url.searchParams.get(name) ?? "", 10)).find((value) => value > 0) ?? 0;
   width ||= query(["w", "width", "imwidth", "resize-width"]);
   height ||= query(["h", "height"]);
-  const path = decodeURIComponent(url.pathname);
+  const path = decodedPath(url);
   const box = path.match(/[_/-](\d{2,4})x(\d{2,4})(?:_crop|_q\d+|[_.-]|\/|$)(?!.*[_/-]\d{2,4}x\d{2,4}(?:_crop|_q\d+|[_.-]|\/|$))/);
   if (!width && box) { width = parseInt(box[1], 10); height ||= parseInt(box[2], 10); }
   const imgproxy = path.match(/\/w:(\d{2,4})\//);
@@ -822,7 +825,7 @@ function imageSize(image: Element, url: URL) {
   return { width, height };
 }
 
-const imageKey = (url: URL) => url.hostname.replace(/^www\./, "") + decodeURIComponent(url.pathname)
+const imageKey = (url: URL) => url.hostname.replace(/^www\./, "") + decodedPath(url)
   .replace(/\/\d{2,5}x\d{2,5}(?=\/)/g, "").replace(/[-_]\d{2,5}x\d{2,5}(?:_crop[\w]*)?(?=\.\w{2,5}$)/, "").replace(/-scaled(?=\.\w{2,5}$)/, "");
 
 // ——— Text ——————————————————————————————————————————————————————————————————————————————————————————————————

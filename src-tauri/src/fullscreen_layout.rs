@@ -4,7 +4,8 @@ use std::sync::{atomic::{AtomicBool, AtomicU64, Ordering}, OnceLock};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::{EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW, ENUM_CURRENT_SETTINGS,
+        ENUM_REGISTRY_SETTINGS, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
@@ -137,6 +138,54 @@ fn zoom_sample(app: &AppHandle) -> Option<(u32, u32, f64)> {
     Some((rect.right as u32, rect.bottom as u32, dpi as f64 / 96.0))
 }
 
+/// The desktop's own height in unscaled page pixels, by monitor: 864 for a 4K TV at 250 %.
+static DESKTOP: std::sync::Mutex<Option<([u16; 32], f64)>> = std::sync::Mutex::new(None);
+
+/// The monitor under a window, the height it shows now and the one saved for the desktop.
+fn monitor_heights(hwnd: HWND) -> Option<([u16; 32], u32, u32)> {
+    unsafe {
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info.monitorInfo) == 0 { return None; }
+        let height = |which| {
+            let mut mode: DEVMODEW = std::mem::zeroed();
+            mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+            (EnumDisplaySettingsW(info.szDevice.as_ptr(), which, &mut mode) != 0 && mode.dmPelsHeight > 0).then_some(mode.dmPelsHeight)
+        };
+        Some((info.szDevice, height(ENUM_CURRENT_SETTINGS)?, height(ENUM_REGISTRY_SETTINGS)?))
+    }
+}
+
+fn remember_desktop(hwnd: HWND, scale: f64) {
+    if let Some((device, now, saved)) = monitor_heights(hwnd) {
+        if now == saved { *DESKTOP.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, saved as f64 / scale)); }
+    }
+}
+
+/// How much a page is reduced while a game keeps the monitor at a lower resolution than the desktop, so that
+/// what it draws takes the same share of the screen as always. Never larger than usual, and never so small
+/// that the few lines of an old game's screen could not form its letters.
+fn lowered_zoom(height: f64, scale: f64, desktop: f64) -> f64 {
+    if height <= 0.0 || scale <= 0.0 || desktop <= 0.0 { return 1.0; }
+    let legible = 0.7 / scale;
+    ((height / scale / desktop).max(legible) * 100.0).round().clamp(25.0, 100.0) / 100.0
+}
+
+/// The reduction for a full-screen window, none on a monitor at its own resolution or never seen at it.
+/// `viewport`: the tallest viewport the page is drawn for on the desktop, when it is magnified there.
+pub(crate) fn zoom_over_game(hwnd: HWND, viewport: Option<f64>) -> Option<f64> {
+    let (device, now, saved) = monitor_heights(hwnd)?;
+    if now >= saved { return None; }
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) };
+    let (known, desktop) = (*DESKTOP.lock().unwrap_or_else(|e| e.into_inner()))?;
+    (known == device).then(|| lowered_zoom(now as f64, dpi as f64 / 96.0, viewport.map_or(desktop, |most| desktop.min(most))))
+}
+
+/// The panel's zoom: the usual one, or the reduction while a game keeps the monitor at fewer lines.
+pub(crate) fn panel_zoom(hwnd: HWND, width: f64, height: f64, scale: f64) -> f64 {
+    zoom_over_game(hwnd, Some(DESIGN.1)).unwrap_or_else(|| zoom_for(width, height, scale))
+}
+
 fn apply_zoom(app: &AppHandle, (width, height, scale): (u32, u32, f64)) {
     let Some(view) = app.get_webview("main") else { return };
     let zoom = zoom_for(width as f64, height as f64, scale);
@@ -152,6 +201,7 @@ pub fn fit_zoom(app: &AppHandle) {
     // the value already shown, or if the game has minimized the shell.
     let request = ZOOM_REQUEST.fetch_add(1, Ordering::Relaxed) + 1;
     let Some(sample @ (w, h, scale)) = zoom_sample(app) else { return };
+    if let Some(hwnd) = app.get_window("main").and_then(|window| window.hwnd().ok()) { remember_desktop(hwnd.0, scale); }
     let current = ZOOM.load(Ordering::Relaxed);
     if current == 0 { apply_zoom(app, sample); return; }
     if current == zoom_for(w as f64, h as f64, scale).to_bits() { return; }
@@ -247,6 +297,19 @@ mod tests {
         assert_eq!(zoom_for(3840.0, 2160.0, 1.5), 1.33);
         assert_eq!(zoom_for(3440.0, 1440.0, 1.0), 1.33); // ultrawide: the height decides
         assert_eq!(zoom_for(0.0, 0.0, 1.0), 1.0);
+    }
+
+    #[test]
+    fn a_notice_takes_the_same_share_of_a_lowered_screen() {
+        let tv = 864.0; // 4K at 250 %
+        assert_eq!(lowered_zoom(2160.0, 2.5, tv), 1.0);
+        assert_eq!(lowered_zoom(720.0, 2.5, tv), 0.33); // the scale stayed at 250 %
+        assert_eq!(lowered_zoom(720.0, 1.0, tv), 0.83); // Windows brought it back to 100 %
+        assert_eq!(lowered_zoom(900.0, 1.0, tv), 1.0); // already as small as usual: never enlarged
+        assert_eq!(lowered_zoom(480.0, 1.0, tv), 0.7); // 0.56 would leave 7 pixels to a letter
+        assert_eq!(lowered_zoom(1080.0, 2.5, tv), 0.5);
+        assert_eq!(lowered_zoom(0.0, 1.0, tv), 1.0);
+        assert_eq!(lowered_zoom(480.0, 1.0, 0.0), 1.0);
     }
 
     #[test]

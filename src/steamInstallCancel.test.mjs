@@ -41,6 +41,7 @@ test("the cancel action recovers on a fresh eligibility signal without a phase o
   const values = [], checks = [];
   let slot, deps, cleanup;
   const run = runInNewContext(cancel + hook + "\nuseSteamInstallCancel", {
+    Layer: { modal: 40 },
     useState() {
       const index = slot++;
       return [values[index], value => { values[index] = value; }];

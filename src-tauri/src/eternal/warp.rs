@@ -69,6 +69,9 @@ const LAUNCHERS: [(&str, &str); 6] = [
 
 /// Launchers already open when a session began (pid and start time): the player's, never closed.
 static BEFORE: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
+/// Core 3.4.0 (code check 35): counts game launches, so the clean-up after one session stops the moment another
+/// begins (it could end a launcher, or a launcher's child, that the next game needed).
+static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn launcher_name(process: &sysinfo::Process) -> Option<&'static str> {
     let exe = process.name().to_string_lossy().into_owned();
@@ -101,6 +104,8 @@ fn snapshot() -> sysinfo::System {
 /// new session (a launch that never got going leaves no stale list behind); otherwise a second game started
 /// meanwhile keeps the first one's list.
 pub fn mark(fresh: bool) {
+    SESSION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if fresh { super::warp_launchers::reset(); } // 3.4.0 (N0277)
     let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
     if before.is_some() && !fresh { return; }
     let system = snapshot();
@@ -112,11 +117,16 @@ pub fn mark(fresh: bool) {
 pub fn after_game(others_running: bool) {
     if others_running { return; }
     let Some(before) = BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let session = SESSION.load(std::sync::atomic::Ordering::SeqCst);
     std::thread::spawn(move || {
         // The launcher often writes its playtime and cloud saves as the game exits: give it a moment.
         std::thread::sleep(Duration::from_secs(6));
         for round in 0..13 {
-            let busy = close_idle(&before);
+            if SESSION.load(std::sync::atomic::Ordering::SeqCst) != session {
+                crate::log::info("[core] launchers: another game started; the clean-up after the last one stops");
+                return;
+            }
+            let busy = close_idle(&before, session);
             if busy == 0 { return; }
             if round == 12 { crate::log::info("[core] launchers: still downloading after an hour; left open"); return; }
             std::thread::sleep(Duration::from_secs(300));
@@ -125,12 +135,13 @@ pub fn after_game(others_running: bool) {
 }
 
 /// Ends each launcher that started during the session and isn't downloading. Answers how many were left busy.
-fn close_idle(before: &HashSet<(u32, u64)>) -> usize {
+fn close_idle(before: &HashSet<(u32, u64)>, session: u64) -> usize {
     let mut system = snapshot();
     let candidates: Vec<_> = launchers(&system).into_iter().filter(|(pid, start, _)| !before.contains(&(*pid, *start))).collect();
     if candidates.is_empty() { return 0; }
     // Downloading: a few MB written or read in four seconds.
     std::thread::sleep(Duration::from_secs(4));
+    if SESSION.load(std::sync::atomic::Ordering::SeqCst) != session { return 0; }
     refresh(&mut system);
     let mut busy = 0;
     let mut closed: Vec<&str> = Vec::new();

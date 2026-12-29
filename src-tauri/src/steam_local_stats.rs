@@ -207,6 +207,11 @@ fn listed(schema: &Node, stats: &Node, appid: u32) -> Vec<crate::model::Achievem
 pub fn steam_language(language: &str) -> &'static str {
     match language {
         "it" => "italian", "fr" => "french", "de" => "german", "es" => "spanish", "ru" => "russian",
+        // The same names as src/locales/translations/languages.ts.
+        "bg" => "bulgarian", "cs" => "czech", "da" => "danish", "el" => "greek", "es-419" => "latam", "fi" => "finnish",
+        "hu" => "hungarian", "id" => "indonesian", "ja" => "japanese", "ko" => "koreana", "nb" => "norwegian", "nl" => "dutch",
+        "pl" => "polish", "pt-BR" => "brazilian", "pt-PT" => "portuguese", "ro" => "romanian", "sv" => "swedish", "th" => "thai",
+        "tr" => "turkish", "uk" => "ukrainian", "vi" => "vietnamese", "zh-CN" => "schinese",
         _ => "english",
     }
 }
@@ -290,6 +295,8 @@ pub struct Watch {
     announced: HashMap<u64, HashSet<Slot>>,
     // A changed timestamp alone is not a new unlock while the slot remains present.
     history: HashMap<u64, HashSet<Slot>>,
+    /// How many versions of Steam's file were read, for the log.
+    reads: u32,
 }
 
 impl Watch {
@@ -299,7 +306,7 @@ impl Watch {
         Some(Self {
             dir, appid, account: account.map(Self::account_number), stamp: Vec::new(),
             pending: HashMap::new(), announced: HashMap::new(), schema_ready: false,
-            history: HashMap::new(),
+            history: HashMap::new(), reads: 0,
         })
     }
 
@@ -361,6 +368,14 @@ impl Watch {
         Some(all)
     }
 
+    /// What this watch saw, for the log: no account number and no achievement names.
+    pub fn report(&self) -> String {
+        let count = |slots: &HashMap<u64, HashSet<Slot>>| self.account.and_then(|account| slots.get(&account)).map_or(0, HashSet::len);
+        format!("account={} file={} schema={} reads={} announced={} earlier={} waiting={}",
+            self.account.is_some(), !self.files().is_empty(), self.schema_ready, self.reads,
+            count(&self.announced), count(&self.history), self.pending.len())
+    }
+
     /// Achievements confirmed during the current game session.
     pub fn changed(&mut self, language: &str, started_at: i64) -> Vec<(Described, i64)> {
         self.changed_at(language, started_at, crate::model::now())
@@ -373,6 +388,7 @@ impl Watch {
             // Steam replaces this file while running. A sharing violation or a partial
             // write is not a new baseline, even if size and mtime do not change again.
             let Some(snapshot) = self.snapshot(&stamp) else { return Vec::new(); };
+            if !stamp.is_empty() { self.reads = self.reads.saturating_add(1); }
             // A complete replacement revokes pending entries absent from the new snapshot.
             self.pending.clear();
             // A temporarily missing file is not evidence that an achievement was reset.

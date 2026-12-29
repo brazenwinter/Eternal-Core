@@ -3,6 +3,7 @@
 // keeps only what differs from Gameplay), kinds of press (M3Press) and the status words for Steam layouts (M3Layouts).
 // The maths that moves the game (gyro, flick stick, trackpads, radial menu, presses) runs in Rust and is tested there.
 import type { ButtonSet, GyroTune, PadTune, Presses, ProfileM3 } from "./api";
+import { defaultBinding } from "../bindingData.ts";
 
 export const GYRO_DEFAULT: GyroTune = { mode: "off", when: "lt_half", sensitivity: 3, vertical: 80, smoothing: "light", invertY: false, turn: 1840, stickTo: "rs" };
 export const PAD_DEFAULT: PadTune = { mode: "none", speed: 1, roll: "medium", ticks: "light", touch: "none", gyroTouch: false, stickTo: "ls", ways: 4,
@@ -145,7 +146,13 @@ export function applyInSet(draft: ProfileM3, at: number, change: (view: ProfileM
   set.triggers = diff(draft.triggers as Record<string, unknown>, view.triggers as Record<string, unknown>);
   set.pads = diff(draft.pads, view.pads);
   set.presses = diff(draft.presses, view.presses);
+  // Core 3.4.0 (N0320, N1194): a binding or press cleared in the set (its key removed) while Gameplay has one is kept as an
+  // explicit "nothing", or Gameplay's would show through again (Rust's sets::effective takes the set's value over Gameplay's).
+  for (const key of Object.keys(draft.bindings ?? {})) if (!(key in (view.bindings ?? {}))) set.bindings[key] = defaultBinding(key);
+  for (const key of Object.keys(draft.presses ?? {})) if (!(key in (view.presses ?? {}))) set.presses[key] = { ...PRESSES_DEFAULT };
   set.gyro = json(view.gyro) === json(draft.gyro) ? null : view.gyro ?? null;
+  // Core 3.4.0 (N0321, N1196): rumble belongs to the whole profile (a set has none of its own), so it isn't lost on a set.
+  draft.rumble = view.rumble;
 }
 
 /** "4 controls": how many a set changes. */
@@ -177,7 +184,9 @@ export const heldWords = (seconds: number) => `Held ${seconds.toFixed(1)} s`;
 /** A press binding cleared back to the default, and an emptied entry dropped, so a profile carries nothing it doesn't use. */
 export function tidyPresses(presses: Record<string, Presses> | undefined): Record<string, Presses> {
   const out: Record<string, Presses> = {};
-  for (const [control, entry] of Object.entries(presses ?? {})) if (pressUsed(entry)) out[control] = entry;
+  // Core 3.4.0 (N0319, N1193): a half-made "with another held first" (the other button picked, its binding not yet) is kept,
+  // or the row that sets its binding could never appear.
+  for (const [control, entry] of Object.entries(presses ?? {})) if (pressUsed(entry) || entry.with) out[control] = entry;
   return out;
 }
 

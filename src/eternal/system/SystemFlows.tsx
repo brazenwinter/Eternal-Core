@@ -10,7 +10,7 @@ import { eternalSettings, setEternal } from "../settings";
 import { refreshBackups } from "./backup";
 import { HealthPage } from "./HealthPage";
 import { RestorePointsPage } from "./RestorePoints";
-import { testHomeAssistant } from "./homeAssistant";
+import { restartHomeAssistant, testHomeAssistant } from "./homeAssistant";
 import { addHaEntity, validHaEntity } from "./haControl";
 import { inOneDrive, ONEDRIVE_REFUSED } from "./folders"; // Core 3.2.0: never OneDrive
 
@@ -61,7 +61,7 @@ export function SystemFlow({ flow, onClose }: { flow: string; onClose: () => voi
       hint={t("Make a long-lived access token on your Home Assistant profile page (Security). It's kept in Windows' Credential Manager and never shown again. Leave it empty to remove it.")}
       initial="" masked onDone={(value) => {
         if (value === null) return onClose();
-        void saveCoreSecret("ha-token", value.trim()).then(() => testHomeAssistant()).catch((error) => toast(errorText(error), "warn"));
+        void saveCoreSecret("ha-token", value.trim()).then(() => { restartHomeAssistant(); return testHomeAssistant(); }).catch((error) => toast(errorText(error), "warn"));
         onClose();
       }} />;
   }

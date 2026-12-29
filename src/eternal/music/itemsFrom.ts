@@ -63,8 +63,14 @@ export function fromEntry(entry: MusicEntry | MusicRef): MusicItem {
 /** A Speed dial pin (yours or YouTube Music's). Files are a collection of their tracks. */
 export function fromPin(pin: SpeedDialPin): MusicItem {
   const kind: MusicItemKind = pin.kind === "track" ? "song" : pin.kind;
-  if (pin.source === "local") return { key: itemKey("file", kind, pin.id), kind, source: "file", id: pin.tracks?.[0]?.path ?? pin.id, title: pin.title,
-    artist: pin.subtitle ?? null, art: pin.art ?? null, path: pin.tracks?.[0]?.path };
+  if (pin.source === "local") {
+    // Core 3.4.0 (code check N0481): the pin keeps the library key ("pc:album:X"); the item key is the library's own
+    // ("file:album:X"), so the collection's songs are found again.
+    const bare = pin.id.replace(/^(pc:[a-z]+:|local:)/, "");
+    const id = kind === "song" ? (pin.tracks?.[0]?.path ?? bare) : bare;
+    return { key: itemKey("file", kind, id), kind, source: "file", id, title: pin.title,
+      artist: pin.subtitle ?? null, art: pin.art ?? null, path: pin.tracks?.[0]?.path };
+  }
   const song = kind === "song" || kind === "episode";
   const id = song ? (pin.videoId ?? videoOf(pin.path) ?? pin.id) : (pin.playlistId ?? pin.id);
   return { key: itemKey("ytm", kind, id), kind, source: "ytm", id, title: pin.title, artist: pin.subtitle ?? null, art: pin.art ?? null,

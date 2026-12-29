@@ -282,6 +282,12 @@ pub(crate) async fn before_steam_launch(app: &AppHandle, game: &Game, current: i
             }
         }
         close(app, question.ask);
+        // Core 3.4.0: copying can take a while; a launch he backed out of, or replaced with another, stops here
+        // and leaves no choice behind for a newer launch or Steam's window.
+        if !current() {
+            failure::log("INFO", Code::SaveConflictCanceled, &format!("saves {}: the launch was left while the saves were copied; nothing chosen", game.id));
+            return Start::Cancel;
+        }
         if after_keeping(&kept) == Step::AskAgain {
             no_copy.push(keep);
             continue;

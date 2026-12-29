@@ -79,7 +79,8 @@ pub(crate) fn launch_spec(yaml: &str) -> LaunchSpec {
         }
 
         if let Some(e_indent) = execs_indent {
-            if indent <= e_indent {
+            // Core 3.4.0: YAML lets a list's items sit at the same indent as `executables:`; those stay in it.
+            if indent < e_indent || (indent == e_indent && !(trimmed == "-" || trimmed.starts_with("- "))) {
                 execs_indent = None;
                 item_indent = None;
                 sub_block = None;

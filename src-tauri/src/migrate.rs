@@ -26,6 +26,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use serde::{Deserialize, Serialize};
 
@@ -133,9 +134,12 @@ struct Moved { src: PathBuf, dst: PathBuf, keep: bool, ops: Vec<Op> }
 pub fn run(root: &Path, roaming: &Path, local: &Path, note: &mut dyn FnMut(String)) -> Outcome {
     let record_path = root.join(RECORD);
     if let Some(record) = read_record(&record_path) {
+        // A later start tries each pending entry once, without waiting: the next start tries again anyway.
+        PATIENCE_MS.store(0, AtomicOrdering::Relaxed);
         resume(root, roaming, local, record, note);
         return Outcome::AlreadyDone;
     }
+    PATIENCE_MS.store(PATIENCE_PER_RUN_MS, AtomicOrdering::Relaxed);
 
     // Old folders that are links keep what they point to: copied out, never emptied.
     let mut links = Vec::new();
@@ -147,7 +151,13 @@ pub fn run(root: &Path, roaming: &Path, local: &Path, note: &mut dyn FnMut(Strin
             note(format!("data folder: {} is a link to {target}: its contents are copied and stay there too", dir.display()));
             links.push(dir.display().to_string());
         }
-        for path in entries(dir) {
+        // Core 3.4.0: a folder that can't be read (a link to a drive not there yet) is not an empty one: the move
+        // waits for a start that can read it, and nothing is recorded as done.
+        let listed = match entries_checked(dir) {
+            Ok(listed) => listed,
+            Err(error) => return Outcome::Postponed(format!("can't read {}: {error}", dir.display())),
+        };
+        for path in listed {
             if let Some(dst) = name_of(&path).and_then(|name| destination(root, origin, &name)) {
                 items.push((origin, path, dst, keep));
             }
@@ -289,7 +299,13 @@ fn tidy_old_folders(root: &Path, roaming: &Path, local: &Path, record: &mut Reco
         };
         let is_still_link = fs::symlink_metadata(dir).is_ok_and(|meta| is_link(&meta));
         if is_still_link {
-            let staying: Vec<String> = entries(dir).iter().filter_map(|path| name_of(path))
+            // Core 3.4.0: a link whose target can't be read now (a drive not connected) is not one with nothing
+            // behind it: it stays, so the games reached through it keep their paths.
+            let Ok(listed) = entries_checked(dir) else {
+                note(format!("data folder: link {} kept, what it points to can't be read now", dir.display()));
+                continue;
+            };
+            let staying: Vec<String> = listed.iter().filter_map(|path| name_of(path))
                 .filter(|name| destination(root, origin, name).is_none()).collect();
             if !staying.is_empty() {
                 if first {
@@ -342,11 +358,19 @@ fn read_attempts(root: &Path) -> u32 {
     fs::read_to_string(root.join(ATTEMPTS)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
 }
 
-fn entries(dir: &Path) -> Vec<PathBuf> {
-    let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
+fn entries(dir: &Path) -> Vec<PathBuf> { entries_checked(dir).unwrap_or_default() }
+
+/// The entries of `dir`, sorted. A folder that isn't there is empty; one that can't be read is an error.
+fn entries_checked(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+            && fs::symlink_metadata(dir).is_err_and(|missing| missing.kind() == io::ErrorKind::NotFound) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
     let mut list: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
     list.sort();
-    list
+    Ok(list)
 }
 
 fn name_of(path: &Path) -> Option<String> {
@@ -440,6 +464,11 @@ fn move_entry(src: &Path, dst: &Path, keep: bool, ops: &mut Vec<Op>) -> io::Resu
     Ok(())
 }
 
+/// Core 3.4.0: how long this start may still wait on held files, shared by every entry, so a few stuck
+/// entries can't add 9 seconds each to the start (and access denied can be lasting).
+const PATIENCE_PER_RUN_MS: u64 = 3_000;
+static PATIENCE_MS: AtomicU64 = AtomicU64::new(PATIENCE_PER_RUN_MS);
+
 /// A file still held for a moment (WebView2 closing, an antivirus scan) gets a few seconds.
 fn rename_patiently(src: &Path, dst: &Path) -> io::Result<()> {
     let mut attempt = 0;
@@ -448,7 +477,11 @@ fn rename_patiently(src: &Path, dst: &Path) -> io::Result<()> {
             Ok(()) => return Ok(()),
             Err(error) if attempt < 8 && held(&error) => {
                 attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(250 * attempt));
+                let wait = 250 * attempt;
+                let left = PATIENCE_MS.load(AtomicOrdering::Relaxed);
+                if left < wait { return Err(error); }
+                PATIENCE_MS.store(left - wait, AtomicOrdering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(wait));
             }
             Err(error) => return Err(error),
         }

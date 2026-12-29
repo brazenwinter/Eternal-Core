@@ -48,3 +48,6 @@ html[data-fast-navigation] .library-windowed-grid .cover-img { transition-durati
 /* Consoles with square boxes, or boxes on their side (emulationCovers.ts): rows of 6 instead of 7, so they
    show larger; the grid keeps its width. Doubled classes outweigh the square-cover rule in styles.css. */
 .grid.grid.library-windowed-grid.library-windowed-grid[data-wide-boxes] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* Boxes on their side at their own shape (Nintendo 64…): five in a row, or they are too short to read. With
+   square covers they are squares like the others and keep their six. */
+.grid.grid.library-windowed-grid.library-windowed-grid[data-wide-boxes="landscape"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }

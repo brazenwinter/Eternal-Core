@@ -708,9 +708,10 @@ fn save_rotated_refresh(
     let mut user = state.user.lock().unwrap();
     if !user_has_refresh(&user, provider, &sealed) { return Err("Store status unavailable".into()); }
     user.accounts.external_store_sessions.insert(provider.into(), next.clone());
-    if let Err(error) = state.save_user_checked(&user) {
-        user.accounts.external_store_sessions.insert(provider.into(), sealed);
-        return Err(error);
+    if state.save_user_checked(&user).is_err() {
+        // Core 3.4.0: the store has already spent the old token, so the new one stays in memory (the next good save keeps
+        // it); putting the spent one back would sign the store out for good.
+        crate::log::warn(&format!("[core:stores] {provider}: the renewed sign-in couldn't be saved yet; kept in memory until the next save"));
     }
     Ok(next)
 }

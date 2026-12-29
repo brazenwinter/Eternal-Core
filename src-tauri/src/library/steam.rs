@@ -14,12 +14,11 @@ const STEAMID64_BASE: u64 = 76561197960265728;
 
 pub fn scan(linked: Option<u64>) -> Scan {
     let Some(root) = steam_root() else { return Scan::default() };
-    let usage = user_playtime(&root, linked, crate::steam_local_stats::active_user());
+    let (usage, unread) = user_playtime(&root, linked, crate::steam_local_stats::active_user());
     let mut out = Scan { asset_dirs: vec![root.join("appcache").join("librarycache")], ..Default::default() };
-    // Without the list of libraries only the main one is read: the others' games keep their last entry.
-    if let Err(error) = fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
-        if super::read_failed(&error) { out.skip_record("steam", &format!("libraryfolders.vdf: {error}")); }
-    }
+    if let Some(problem) = unread { out.playtime_unread("steam", &problem); }
+    // Without a whole list of libraries some of them may not be read: their games keep their last entry.
+    if let Some(problem) = library_lists(&root).1 { out.skip_record("steam", &problem); }
     for (id, path) in manifest_locations(&root, None) {
         let Some(apps) = path.parent() else { continue };
         let text = match fs::read_to_string(&path) {
@@ -46,6 +45,8 @@ fn manifest_game(root: &Path, apps: &Path, id: u32, path: &Path, text: &str, usa
         return None;
     };
     if state.str("appid").and_then(|v| v.parse::<u32>().ok()) != Some(id) { return None; }
+    // Steam keeps a soundtrack in `music`, with a record like a game's: it is not one.
+    if state.str("installdir").is_some_and(|dir| !dir.is_empty() && !apps.join("common").join(dir).is_dir() && apps.join("music").join(dir).is_dir()) { return None; }
     if state.str("SizeOnDisk") == Some("0") && copy_state(id, path) == Some(CopyState::Empty) { return None; }
     game_from_manifest(root, apps, state, usage)
 }
@@ -719,7 +720,10 @@ async fn silent_updates(claims: Vec<UpToDateClaim>) -> Vec<SteamAvailableUpdate>
                 installed_build: Some(claim.installed_build),
             })
         }
-    }).buffer_unordered(4).filter_map(std::future::ready).collect().await
+    }).buffer_unordered(4).filter_map(std::future::ready)
+        // Core 3.5.0 (code check N0804): a slow build service holds the list at most 20 s (it used to wait 15 s per game, four
+        // at a time); what came back by then is shown, and the rest is asked again next time.
+        .take_until(tokio::time::sleep(std::time::Duration::from_secs(20))).collect().await
 }
 
 /// A title the silent check found outdated, for an update request made while Steam's record still
@@ -943,14 +947,51 @@ fn cancellation_requires_a_readable_unambiguous_library_index() {
     fs::remove_dir(root).unwrap();
 }
 
+/// Steam keeps its list of libraries twice, in `steamapps` and in `config`. The first copy that is
+/// whole is used. With none, whatever the damaged ones still name comes back, with what is wrong.
+fn library_lists(root: &Path) -> (Vec<Vdf>, Option<String>) {
+    let mut readable = Vec::new();
+    let mut problem = None;
+    for folder in ["steamapps", "config"] {
+        let text = match fs::read_to_string(root.join(folder).join("libraryfolders.vdf")) {
+            Ok(text) => text,
+            Err(error) => {
+                if super::read_failed(&error) {
+                    problem.get_or_insert_with(|| format!("{folder}/libraryfolders.vdf: {error}"));
+                }
+                continue;
+            }
+        };
+        if let Some(list) = vdf::parse_whole(&text).filter(names_a_library) { return (vec![list], None); }
+        problem.get_or_insert_with(|| format!("{folder}/libraryfolders.vdf is damaged"));
+        readable.push(vdf::parse(text.trim_start_matches('\u{feff}')));
+    }
+    // A Steam somebody has signed in to always has the list: without it, libraries on other drives are unknown.
+    if problem.is_none() && root.join("userdata").is_dir() { problem = Some("libraryfolders.vdf is missing".into()); }
+    (readable, problem)
+}
+
+fn names_a_library(list: &Vdf) -> bool {
+    list.get("libraryfolders").is_some_and(|folders| folders.entries().iter()
+        .any(|(_, entry)| entry.str("path").or_else(|| entry.as_str()).is_some_and(|path| Path::new(path).is_absolute())))
+}
+
+/// Every library a whole list names, for choosing where to install. None without such a list.
+#[cfg(windows)]
+pub(crate) fn listed_libraries(root: &Path) -> Option<Vec<PathBuf>> {
+    let (lists, problem) = library_lists(root);
+    if problem.is_some() || lists.is_empty() { return None; }
+    Some(library_paths(root, None).into_iter().map(|(path, _)| path).collect())
+}
+
 fn library_paths(
-    root: &Path, mut vacant: Option<&mut std::collections::BTreeSet<u32>>,
+    root: &Path, vacant: Option<&mut std::collections::BTreeSet<u32>>,
 ) -> Vec<(PathBuf, std::collections::HashSet<u32>)> {
     let mut out = vec![(root.to_path_buf(), std::collections::HashSet::new())];
-    let Ok(text) = fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) else { return out };
-    let parsed = vdf::parse(&text);
-    let Some(folders) = parsed.get("libraryfolders") else { return out };
-    for (_, entry) in folders.entries() {
+    let (lists, problem) = library_lists(root);
+    // A path cut short must never say that a game is gone.
+    let mut vacant = vacant.filter(|_| problem.is_none());
+    for (_, entry) in lists.iter().filter_map(|list| list.get("libraryfolders")).flat_map(|folders| folders.entries()) {
         // Newer files nest `{ "path" … }`; older ones map index → path directly.
         let path = entry.str("path").or_else(|| entry.as_str());
         if let Some(p) = path {
@@ -979,19 +1020,30 @@ fn library_paths(
     out
 }
 
-/// Steam's own playtime (minutes) and last-played time per app for the active account.
 /// Steam can write LastPlayed during library initialization even for untouched games.
 pub(crate) fn played_date(minutes: u64, last: i64) -> Option<i64> {
     const STEAM_BEGAN: i64 = 1_063_000_000;
     (minutes > 0 && last > STEAM_BEGAN && last <= crate::model::now()).then_some(last)
 }
 
-fn user_playtime(root: &Path, linked: Option<u64>, active: Option<u32>) -> HashMap<u32, (u64, i64)> {
+/// Steam's own playtime (minutes) and last-played time per app for the active account, and what
+/// went wrong when the files that say so are there but could not be read whole.
+fn user_playtime(root: &Path, linked: Option<u64>, active: Option<u32>) -> (HashMap<u32, (u64, i64)>, Option<String>) {
     let mut out = HashMap::new();
-    let Some(config) = local_config_path(root, linked, active) else { return out };
-    let Ok(text) = fs::read_to_string(config) else { return out };
-    let parsed = vdf::parse(&text);
-    let Some(apps) = parsed.path(&["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]) else { return out };
+    let config = match local_config_path(root, linked, active) {
+        Ok(Some(config)) => config,
+        Ok(None) => return (out, None),
+        Err(problem) => return (out, Some(problem)),
+    };
+    let text = match fs::read_to_string(config) {
+        Ok(text) => text,
+        Err(error) => return (out, super::read_failed(&error).then(|| format!("localconfig.vdf: {error}"))),
+    };
+    // Steam rewrites this file while it runs. What a half-written one still says is right: time only grows.
+    let whole = vdf::parse_whole(&text);
+    let problem = whole.is_none().then(|| "localconfig.vdf is not whole".to_owned());
+    let parsed = whole.unwrap_or_else(|| vdf::parse(&text));
+    let Some(apps) = parsed.path(&["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]) else { return (out, problem) };
     for (key, app) in apps.entries() {
         let Ok(appid) = key.parse::<u32>() else { continue };
         let minutes = app.str("Playtime").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -1000,51 +1052,61 @@ fn user_playtime(root: &Path, linked: Option<u64>, active: Option<u32>) -> HashM
             out.insert(appid, (minutes, last));
         }
     }
-    out
+    (out, problem)
 }
 
 /// The account Steam last signed in with: SteamID64 and persona name.
 pub fn current_user() -> Option<(u64, String)> {
     let root = steam_root()?;
-    recent_user(&root)
+    recent_user(&root).ok().flatten()
 }
 
-fn recent_user(root: &Path) -> Option<(u64, String)> {
-    let text = fs::read_to_string(root.join("config").join("loginusers.vdf")).ok()?;
-    let parsed = vdf::parse(&text);
-    let (id, user) = parsed.get("users")?.entries().iter().max_by_key(|(_, u)| {
+/// Ok(None) when Steam remembers nobody. Err when its file is there but can't be read whole: half of
+/// it could name another player of this PC.
+fn recent_user(root: &Path) -> Result<Option<(u64, String)>, String> {
+    let text = match fs::read_to_string(root.join("config").join("loginusers.vdf")) {
+        Ok(text) => text,
+        Err(error) if super::read_failed(&error) => return Err(format!("loginusers.vdf: {error}")),
+        Err(_) => return Ok(None),
+    };
+    let parsed = vdf::parse_whole(&text).ok_or("loginusers.vdf is not whole")?;
+    let latest = parsed.get("users").and_then(|users| users.entries().iter().max_by_key(|(_, u)| {
         let most_recent = u.str("MostRecent") == Some("1");
         let ts: u64 = u.str("Timestamp").and_then(|s| s.parse().ok()).unwrap_or(0);
         (most_recent, ts)
-    })?;
-    Some((id.parse().ok()?, user.str("PersonaName").unwrap_or_default().to_string()))
+    }));
+    Ok(latest.and_then(|(id, user)| Some((id.parse().ok()?, user.str("PersonaName").unwrap_or_default().to_string()))))
 }
 
-fn local_config_path(root: &Path, linked: Option<u64>, active: Option<u32>) -> Option<PathBuf> {
+/// The only profile in `userdata`. Directories count even when the second profile has no history yet.
+fn only_profile(userdata: &Path) -> Option<u32> {
+    let mut only = None;
+    for entry in fs::read_dir(userdata).ok()? {
+        let entry = entry.ok()?;
+        let Some(number) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if number == 0 || !entry.file_type().ok()?.is_dir() { continue; }
+        if only.replace(number).is_some() { return None; }
+    }
+    only
+}
+
+fn local_config_path(root: &Path, linked: Option<u64>, active: Option<u32>) -> Result<Option<PathBuf>, String> {
     let userdata = root.join("userdata");
     let number = |id: u64| u32::try_from(id.checked_sub(STEAMID64_BASE)?).ok().filter(|n| *n != 0);
     // The local time is merged into the linked player's web catalog. A newer
     // file on a shared PC is not evidence that the file belongs to that player.
     let account = if let Some(linked) = linked {
-        number(linked)?
+        number(linked)
     } else if let Some(active) = active.filter(|id| *id != 0) {
-        active
-    } else if root.join("config").join("loginusers.vdf").try_exists().ok()? {
-        number(recent_user(root)?.0)?
+        Some(active)
+    } else if root.join("config").join("loginusers.vdf").try_exists().unwrap_or(true) {
+        recent_user(root)?.and_then(|(id, _)| number(id))
     } else {
         // A single offline profile remains useful without loginusers.vdf.
-        // Count directories even when the second profile has no history yet.
-        let mut only = None;
-        for entry in fs::read_dir(&userdata).ok()? {
-            let entry = entry.ok()?;
-            let Some(number) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-            if number == 0 || !entry.file_type().ok()?.is_dir() { continue; }
-            if only.replace(number).is_some() { return None; }
-        }
-        only?
+        only_profile(&userdata)
     };
-    let path = userdata.join(account.to_string()).join("config").join("localconfig.vdf");
-    path.is_file().then_some(path)
+    Ok(account.map(|account| userdata.join(account.to_string()).join("config").join("localconfig.vdf"))
+        .filter(|path| path.is_file()))
 }
 
 #[cfg(test)]
@@ -1066,7 +1128,7 @@ mod profile_tests {
             fs::create_dir_all(&config).unwrap();
             fs::write(config.join("localconfig.vdf"), format!(r#""UserLocalConfigStore" {{ "Software" {{ "Valve" {{ "Steam" {{ "apps" {{ "42" {{ "Playtime" "{minutes}" "LastPlayed" "1600000000" }} }} }} }} }} }}"#)).unwrap();
         };
-        let played = |linked, active| user_playtime(&root, linked, active).get(&42).copied();
+        let played = |linked, active| user_playtime(&root, linked, active).0.get(&42).copied();
         let expected = Some((99, 1_600_000_000));
         write(7, 99);
         assert_eq!(played(None, None), expected);
@@ -1084,9 +1146,53 @@ mod profile_tests {
         assert_eq!(played(Some(STEAMID64_BASE+7), Some(8)), expected);
         assert_eq!(played(Some(STEAMID64_BASE+8), Some(7)), Some((10, 1_600_000_000)));
         assert_eq!(played(None, Some(8)), Some((10, 1_600_000_000)));
+        // Half of either file is reported. What localconfig still says counts; a name from half a login file never does.
+        let local = root.join("userdata/7/config/localconfig.vdf");
+        let text = fs::read_to_string(&local).unwrap();
+        fs::write(&local, text.trim_end_matches('}')).unwrap();
+        let (usage, problem) = user_playtime(&root, Some(STEAMID64_BASE+7), None);
+        assert_eq!((usage.get(&42).copied(), problem.is_some()), (expected, true));
+        fs::write(&local, text).unwrap();
+        let login = fs::read_to_string(config.join("loginusers.vdf")).unwrap();
+        fs::write(config.join("loginusers.vdf"), login.trim_end_matches([' ', '}'])).unwrap();
+        assert!(recent_user(&root).is_err());
+        let (usage, problem) = user_playtime(&root, None, None);
+        assert!(usage.is_empty() && problem.is_some());
+        fs::write(config.join("loginusers.vdf"), login).unwrap();
+        assert!(user_playtime(&root, None, None).1.is_none());
         fs::remove_file(root.join("userdata/7/config/localconfig.vdf")).unwrap();
         assert_eq!(played(None, None), None);
         assert_eq!(played(Some(STEAMID64_BASE+7), Some(8)), None);
+    }
+
+    #[test]
+    fn a_missing_or_damaged_library_list_falls_back_to_steams_other_copy() {
+        let root = std::env::temp_dir().join(format!("aster-library-lists-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for folder in ["steamapps", "config", "userdata"] { fs::create_dir_all(root.join(folder)).unwrap(); }
+        let other = root.join("other");
+        let list = format!(r#""libraryfolders" {{ "0" {{ "path" "{}" }} "1" {{ "path" "{}" "apps" {{ "42" "0" }} }} }}"#,
+            root.to_string_lossy().replace('\\', "\\\\"), other.to_string_lossy().replace('\\', "\\\\"));
+        let (main, copy) = (root.join("steamapps/libraryfolders.vdf"), root.join("config/libraryfolders.vdf"));
+        let named = || library_paths(&root, None).iter().any(|(path, _)| *path == other);
+        // No copy at all, on a Steam somebody uses: said, not taken for «one library».
+        assert!(library_lists(&root).1.is_some() && !named());
+        fs::write(&copy, &list).unwrap();
+        for damaged in [None, Some(""), Some("\0\0\0\0"), Some(r#""libraryfolders" { "0" {"#), Some(r#""libraryfolders" { }"#)] {
+            if let Some(text) = damaged { fs::write(&main, text).unwrap(); }
+            assert!(library_lists(&root).1.is_none() && named(), "{damaged:?}");
+        }
+        // Both damaged: what they still name is read, the problem is said, and no game counts as gone.
+        let cut = list.trim_end_matches([' ', '}']);
+        fs::write(&main, cut).unwrap();
+        fs::write(&copy, cut).unwrap();
+        assert!(library_lists(&root).1.is_some() && named());
+        let mut vacant = std::collections::BTreeSet::new();
+        library_paths(&root, Some(&mut vacant));
+        assert!(vacant.is_empty());
+        fs::write(&main, &list).unwrap();
+        assert!(library_lists(&root).1.is_none() && named());
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 

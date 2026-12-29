@@ -28,6 +28,10 @@ mod guard;
 #[cfg(windows)]
 mod supervisor;
 
+/// A display is attached and the session is not locked.
+#[cfg(windows)]
+pub(crate) fn someone_could_look() -> bool { supervisor::watchable(None) }
+
 #[cfg(windows)]
 mod native {
     use super::*;
@@ -72,6 +76,17 @@ mod native {
     }
 
     fn explorer_still_opening(request: &mut Option<ExplorerStart<std::process::Child>>) -> bool {
+        // Core 3.4.0: an Explorer Core started that is still running a minute later without a desktop is stuck; that
+        // exact process is ended so the next request can start a fresh one instead of waiting on it for good.
+        let mut stuck = false;
+        if let Some(ExplorerStart::Running { child, started }) = request.as_mut() {
+            if started.elapsed() >= Duration::from_secs(60) && child.try_wait().is_ok_and(|status| status.is_none()) && !desktop_open() {
+                crate::log::warn("[core:shell] the Explorer Core started a minute ago never showed a desktop; ending it so a new one can start");
+                let _ = child.kill();
+                stuck = true;
+            }
+        }
+        if stuck { *request = None; return false; }
         ExplorerStart::still_opening(request, Instant::now(), |child| {
             child.try_wait().is_ok_and(|status| status.is_some())
         })
@@ -111,6 +126,24 @@ mod native {
             let _ = finish_open_desktop(&mut request, &should_stop, false);
         }
         desktop_open()
+    }
+
+    /// An Explorer Aster started that stays alive without ever opening its desktop. At the first desktop of a
+    /// session Explorer waits for Windows to finish registering app updates, which can take minutes (Andrea,
+    /// 27 Dec: 180 s, and every new request joined the same Explorer). Only the first one of a session waits,
+    /// so it is ended and another takes its place. Never one that shows a window of the user's.
+    fn end_stuck_explorer(request: &mut Option<ExplorerStart<std::process::Child>>) -> bool {
+        let Some(ExplorerStart::Running { child, started }) = request.as_mut() else { return false };
+        let pid = child.id();
+        if desktop_open() || super::live::shows_windows(pid) || child.kill().is_err() { return false; }
+        let limit = Instant::now() + Duration::from_secs(2);
+        while !matches!(child.try_wait(), Ok(Some(_))) {
+            if Instant::now() >= limit { return false; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        crate::log::warn(&format!("mode: Explorer (pid {pid}) opened no desktop in {} s, replaced", started.elapsed().as_secs()));
+        *request = None;
+        true
     }
 
     fn persist_desktop_marker(path: PathBuf) -> Option<PathBuf> {
@@ -172,6 +205,31 @@ mod native {
     }
 
     pub fn desktop_open() -> bool { !unsafe { GetShellWindow() }.is_null() }
+
+    fn lock_marker() -> Option<PathBuf> { Some(local_data()?.join("Data").join("shell-lock-on-exit")) }
+
+    /// Kept on disk: the sign-in launcher and the recovery helper run without Aster's settings.
+    pub fn remember_lock_on_exit(enabled: bool) {
+        let Some(path) = lock_marker() else { return };
+        if path.is_file() == enabled { return; }
+        let saved = if enabled {
+            path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&path, b"1"))
+        } else { fs::remove_file(&path) };
+        if let Err(error) = saved { crate::log::warn(&format!("mode: lock on exit not saved: {error}")); }
+    }
+
+    /// Windows' own lock screen after Gaming Mode, for those who asked for it: whether Windows took the
+    /// request, or nothing when it was not asked for.
+    pub fn lock_after_gaming_mode() -> Option<bool> {
+        if shutting_down() || !lock_marker().is_some_and(|path| path.is_file()) { return None; }
+        let locked = unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } != 0;
+        if locked {
+            crate::log::info("mode: Windows lock requested on leaving Gaming Mode");
+        } else {
+            crate::log::warn(&format!("mode: Windows did not lock: {}", std::io::Error::last_os_error()));
+        }
+        Some(locked)
+    }
 
     /// Opens the Windows desktop for this session; the next sign-in still starts Aster.
     pub fn open_desktop() -> Result<(), String> {
@@ -263,8 +321,11 @@ mod native {
             let deadline = Instant::now() + Duration::from_secs(25);
             let opened = wait_for_desktop(&mut request, &should_stop, deadline);
             if matches!(opened, Ok(true)) { return finish_open_desktop(&mut request, &should_stop, package.is_some()); }
-            if opened.is_ok() || request.is_some() || Instant::now() >= deadline { return opened; }
-            joined_until = Some(deadline);
+            if opened.is_ok() { return opened; }
+            if package.is_some() || !end_stuck_explorer(&mut request) {
+                if request.is_some() || Instant::now() >= deadline { return opened; }
+                joined_until = Some(deadline);
+            }
         }
         let explorer = super::live::explorer_path()?;
         super::live::settle_lingering_explorer(|| should_stop() || superseded());
@@ -297,13 +358,12 @@ mod native {
             // Still restore the shell registration below if another launch replaced this one.
             Ok(false)
         } else {
-            std::process::Command::new(explorer).spawn().map_err(|error| error.to_string()).and_then(|child| {
+            let start = |request: &mut Option<ExplorerStart<std::process::Child>>, deadline: Instant| std::process::Command::new(&explorer).spawn().map_err(|error| error.to_string()).and_then(|child| {
                 use std::os::windows::io::AsRawHandle;
                 discard_candidate();
                 let origin = package.and_then(|_| process_creation_time(child.as_raw_handle()).map(|born| (child.id(), born)));
                 *request = Some(ExplorerStart::Running { child, started: Instant::now() });
-                let deadline = joined_until.unwrap_or_else(|| Instant::now() + Duration::from_secs(25));
-                let result = wait_for_desktop(&mut request, &should_stop, deadline);
+                let result = wait_for_desktop(request, &should_stop, deadline);
                 if matches!(result, Ok(true)) {
                     if let Some(expected) = origin {
                         if super::live::desktop_identity() == Some(expected) {
@@ -313,12 +373,16 @@ mod native {
                     }
                 } else if result.is_err() && !should_stop() {
                     let current = package.is_some_and(crate::launcher::PackageRequest::current);
-                    if let Some(candidate) = late_candidate(&request, origin, current, Instant::now(), deadline) {
+                    if let Some(candidate) = late_candidate(request, origin, current, Instant::now(), deadline) {
                         *GAME_DESKTOP.lock().unwrap_or_else(|e| e.into_inner()) = Some(candidate);
                     }
                 }
                 result
-            })
+            });
+            let first = start(&mut request, joined_until.unwrap_or_else(|| Instant::now() + Duration::from_secs(25)));
+            if first.is_err() && package.is_none() && !should_stop() && end_stuck_explorer(&mut request) {
+                start(&mut request, Instant::now() + Duration::from_secs(15))
+            } else { first }
         };
         // Explorer has read who the shell is by now (or never started): register Aster again.
         // A change from another process takes precedence over the registration we lifted.
@@ -449,6 +513,26 @@ mod native {
         }
     }
 
+    fn lock_traced(trace: &LauncherTrace) {
+        match lock_after_gaming_mode() {
+            Some(true) => trace.mark("windows-lock-requested"),
+            Some(false) => trace.mark("windows-lock-failed"),
+            None => {}
+        }
+    }
+
+    /// Without the launcher's own watch: the desktop, and the lock as soon as it is there. The first
+    /// desktop of a session can take Explorer minutes.
+    fn recover_and_lock(trace: &LauncherTrace) {
+        recover_desktop(trace);
+        let limit = Instant::now() + Duration::from_secs(180);
+        while !desktop_open() {
+            if shutting_down() || Instant::now() >= limit { return; }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        lock_traced(trace);
+    }
+
     fn finish_interrupted_handoff(marker: Option<&Path>, exe: &str, trace: &LauncherTrace) {
         let Some(marker) = marker.filter(|path| path.is_file()) else { return };
         let _registration = REGISTRATION.lock().unwrap_or_else(|error| error.into_inner());
@@ -471,6 +555,9 @@ mod native {
         let mut handoff = None;
         let mut handoff_since: Option<Instant> = None;
         let mut await_existing_explorer = None;
+        // The desktop this launcher opens is locked when it appears, even after a start that failed:
+        // Windows may have signed in by itself, and whoever is at the PC is not known.
+        let mut lock_due = false;
         loop {
             let mut state = match child.as_ref() {
                 Some(child) => child.state(),
@@ -495,6 +582,7 @@ mod native {
                         // Finish the handoff instead of restarting Aster over the pending desktop.
                         state = Child::Exited { clean: true };
                         await_existing_explorer = Some(Instant::now() + Duration::from_secs(30));
+                        lock_due = true;
                     }
                     last_exit = Some(state);
                 }
@@ -505,6 +593,7 @@ mod native {
                 finish_interrupted_handoff(handoff.as_deref(), exe, trace);
                 desktop = confirm_late_desktop(shutting_down);
             }
+            if desktop && !ending && std::mem::take(&mut lock_due) { lock_traced(trace); }
             if keyboard_desktop != Some(desktop) {
                 keyboard_desktop = Some(desktop);
                 hotkey = if desktop { None } else { RecoveryChord::register() };
@@ -590,6 +679,7 @@ mod native {
                             Why::Black => "desktop-after-ui-timeout",
                             Why::Chord => "desktop-after-recovery-key",
                         });
+                        lock_due = true;
                         recover_desktop(trace);
                         if child.is_none() { finish_interrupted_handoff(handoff.as_deref(), exe, trace); }
                     }
@@ -608,23 +698,23 @@ mod native {
         let _claim = match OnlyLauncher::claim() {
             Ok(Some(claim)) => claim,
             Ok(None) => { trace.mark("launcher-already-running"); std::process::exit(0); }
-            Err(_) => { trace.mark("launcher-claim-failed"); recover_desktop(&trace); rest(); }
+            Err(_) => { trace.mark("launcher-claim-failed"); recover_and_lock(&trace); rest(); }
         };
         let Some(exe) = exe() else {
             trace.mark("aster-path-unavailable");
-            recover_desktop(&trace);
+            recover_and_lock(&trace);
             rest();
         };
         if std::panic::catch_unwind(|| supervise(&exe, &trace)).is_err() {
             trace.mark("launcher-panicked");
-            recover_desktop(&trace);
+            recover_and_lock(&trace);
         }
         rest()
     }
 }
 
 #[cfg(windows)]
-pub use native::{desktop_open, launcher, open_desktop};
+pub use native::{desktop_open, launcher, lock_after_gaming_mode, open_desktop, remember_lock_on_exit};
 #[cfg(windows)]
 pub(crate) use native::{game_desktop, forget_game_desktop, open_game_desktop};
 #[cfg(windows)]
@@ -655,8 +745,13 @@ pub fn shell_mode_status() -> Result<bool, String> {
     #[cfg(not(windows))] { Ok(false) }
 }
 
+/// Core 3.4.0 (code check 45): async, the registry work off the main thread.
 #[tauri::command]
-pub fn shell_mode_set(enabled: bool) -> Result<bool, String> {
+pub async fn shell_mode_set(enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || shell_mode_set_now(enabled)).await.map_err(|error| error.to_string())?
+}
+
+pub(crate) fn shell_mode_set_now(enabled: bool) -> Result<bool, String> {
     #[cfg(windows)]
     {
         native::register(enabled)?;

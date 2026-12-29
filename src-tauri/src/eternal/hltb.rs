@@ -296,7 +296,13 @@ async fn search(state: &mut State, path: &str, terms: &[String]) -> Result<Vec<V
     // Core 3.3.0 (3.2.0 tour N11, "every API path returns not JSON"): read the text, so a guard prefix or a plain-text
     // type doesn't lose a real answer, and say what came instead (an HTML page, the site's bot check, nothing).
     let text = response.text().await.map_err(|_| format!("{path}: the answer broke off"))?;
-    let json = parse_answer(&text).ok_or_else(|| format!("{path}: not JSON ({})", answer_kind(&text)))?;
+    // Core 3.4.0 (his 3.3.0 tour 34, "a web page where Core expects data"): a page instead of data means this path has
+    // moved, so the remembered path and its token are dropped and the next lookup reads the site's scripts again.
+    let Some(json) = parse_answer(&text) else {
+        if state.path.as_deref() == Some(path) { state.path = None; }
+        state.token = None;
+        return Err(format!("{path}: not JSON ({})", answer_kind(&text)));
+    };
     rows_of(&json).map(|rows| rows.iter().take(40).cloned().collect())
         .ok_or_else(|| format!("{path}: no data in the answer"))
 }
@@ -312,8 +318,28 @@ fn parse_answer(text: &str) -> Option<Value> {
 }
 
 /// Core 3.3.0: the rows of a search answer: `data`, or the same list under `results` or `games`, or the answer itself.
+/// Core 3.4.0 (his 3.3.0 tour 34): or, when the site wraps it one or two levels deeper (`{ data: { games: [...] } }`,
+/// `{ pageProps: { ... } }`), the first list of game rows found within three levels.
 fn rows_of(json: &Value) -> Option<&Vec<Value>> {
     ["data", "results", "games"].iter().find_map(|key| json.get(*key).and_then(Value::as_array)).or_else(|| json.as_array())
+        .filter(|rows| rows.is_empty() || rows.iter().any(is_game_row))
+        .or_else(|| nested_rows(json, 3))
+}
+
+/// Core 3.4.0: an object that reads as one of the site's game rows.
+fn is_game_row(row: &Value) -> bool {
+    row.get("game_name").is_some() || row.get("comp_main").is_some() || row.get("game_id").is_some()
+}
+
+/// Core 3.4.0: the first non-empty list of game rows inside `json`, at most `depth` levels down.
+fn nested_rows(json: &Value, depth: u8) -> Option<&Vec<Value>> {
+    if let Some(rows) = json.as_array().filter(|rows| rows.iter().any(is_game_row)) { return Some(rows); }
+    if depth == 0 { return None; }
+    match json {
+        Value::Object(map) => map.values().find_map(|value| nested_rows(value, depth - 1)),
+        Value::Array(list) => list.iter().take(8).find_map(|value| nested_rows(value, depth - 1)),
+        _ => None,
+    }
 }
 
 /// Core 3.3.0: what came back where JSON was expected, in a few words for the log (never the text itself).
@@ -375,7 +401,15 @@ pub async fn lookup(name: &str, app_id: Option<u32>) -> Result<Option<HltbTimes>
                 state.path = Some(path.clone());
                 if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) { return Ok(Some(times)); }
                 for shorter in fallback_names(name) {
-                    let Ok(rows) = search(&mut state, &path, &terms(&shorter)).await else { break };
+                    // 3.4.0 (N0108): a shorter-name search that fails is an error, never "no times", so nothing is
+                    // remembered as a miss while the site is down.
+                    let rows = match search(&mut state, &path, &terms(&shorter)).await {
+                        Ok(rows) => rows,
+                        Err(reason) => {
+                            crate::log::warn(&format!("[core] hltb: {name}: the shorter search ({shorter}) failed ({reason})"));
+                            return Err(reason);
+                        }
+                    };
                     if let Some(times) = pick_row(&rows, &shorter, app_id).and_then(times_from_row) {
                         crate::log::info(&format!("[core] hltb: {name} found as {shorter}"));
                         return Ok(Some(times));
@@ -401,6 +435,17 @@ pub async fn lookup(name: &str, app_id: Option<u32>) -> Result<Option<HltbTimes>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_found_one_or_two_levels_deeper() {
+        let flat = json!({ "data": [{ "game_id": 1, "game_name": "Hades", "comp_main": 79200 }] });
+        assert_eq!(rows_of(&flat).map(Vec::len), Some(1));
+        let deep = json!({ "pageProps": { "search": { "games": [{ "game_id": 2, "game_name": "Celeste" }] } } });
+        assert_eq!(rows_of(&deep).and_then(|rows| rows[0]["game_name"].as_str()), Some("Celeste"));
+        let empty = json!({ "data": [] });
+        assert_eq!(rows_of(&empty).map(Vec::len), Some(0));
+        assert!(rows_of(&json!({ "count": 3 })).is_none());
+    }
 
     #[test]
     fn names_are_normalised_like_core_legacy() {

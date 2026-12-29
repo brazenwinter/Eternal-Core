@@ -18,7 +18,7 @@ const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "empti
 
 export function InterfaceMusic({ blocked, idle, callHold = false }: { blocked: boolean; idle: boolean; callHold?: boolean }) {
   // After setup's last A nothing plays until the Home has composed itself; then the soundtrack fades in slowly.
-  const intro = useHomeIntro((state) => state.playing);
+  const intro = useHomeIntro((state) => state.playing || state.waking);
   const fadeIn = useHomeIntro((state) => state.musicFade);
   const online = useStore((state) => !!youtubeVideoId(state.settings?.aster?.interfaceMusic?.track?.path ?? ""));
   // Web Audio cannot read a cross-origin media stream. Give online playback its own audio element.
@@ -83,13 +83,17 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
     setDesktopSource(current.desktopHandoff && player && !player.paused && !player.ended ? player.getAttribute("src") : null);
   }), []);
 
+  // Core 3.5.0 (code check N1019): a stream error (the network dropped, an address expired) plays the built-in track for now,
+  // and his chosen one is asked for again later, a few times, instead of never.
+  const [streamRetry, setStreamRetry] = useState(0);
+  useEffect(() => setStreamRetry(0), [currentTrack]);
   useEffect(() => {
     if (!currentTrack || !enabled) return;
     let live = true;
     const storeUrl = (url: string | null) => { if (live) setResolved({ path: currentTrack, url }); };
     void resolveGameAudioSrc(currentTrack, undefined, !online).then(storeUrl, () => storeUrl(null));
     return () => { live = false; };
-  }, [currentTrack, enabled, online]);
+  }, [currentTrack, enabled, online, streamRetry]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -128,9 +132,12 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
       if (!player.paused) player.pause();
       return;
     }
-    const alreadyQuiet = beforeCall.current === false;
+    // Core 3.5.0 (code check N1016, his yes 27 Dec "Add all four"): when a call ends the music comes back by itself whenever
+    // nothing else holds it now. Before, music that was already quiet when the call began (a game was running) stayed
+    // silent for good after the call, even once that game had closed. Whatever still holds it (`play` false) keeps it quiet.
+    const afterCall = beforeCall.current !== undefined;
     beforeCall.current = undefined;
-    if (alreadyQuiet && play) return;
+    if (afterCall) api.log("info", `[core:music] interface music: the call ended; ${play ? "the music comes back" : `still held (${holds})`}`);
     if (!source) { player.pause(); return; }
     let active = true;
     let frame = 0;
@@ -260,7 +267,10 @@ function SoundtrackPlayer({ blocked, idle, online, fadeIn, callHold }: { blocked
     onPause={() => setDesktopSource(null)}
     onError={() => {
       setDesktopSource(null);
-      if (currentTrack && source && source !== ambientUrl) setResolved({ path: currentTrack, url: null });
+      if (currentTrack && source && source !== ambientUrl) {
+        setResolved({ path: currentTrack, url: null });
+        if (online && streamRetry < 5) window.setTimeout(() => setStreamRetry((n) => n + 1), 30_000 * (streamRetry + 1));
+      }
     }}
     onLoadedMetadata={({ currentTarget }) => {
       if (startAt > 0 && startAt < currentTarget.duration) currentTarget.currentTime = startAt;

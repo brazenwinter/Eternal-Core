@@ -55,6 +55,15 @@ export function movedOrder(entries: string[], index: number, up: boolean): strin
   return out;
 }
 
+/** Core 3.4.0 (code check N0566): the saved order after a move on screen. Mics not plugged in now keep their place;
+ *  the ones on screen take the new order in the places the shown ones had; one never saved before goes at the end. */
+export function mergedMicOrder(saved: string[], shown: string[]): string[] {
+  const onScreen = new Set(shown);
+  const next = [...shown];
+  const out = saved.map((entry) => onScreen.has(entry) ? next.shift()! : entry).filter((entry) => entry !== undefined);
+  return [...out, ...next.filter((entry) => !out.includes(entry))];
+}
+
 /** "Always use this one" on a row: his pick becomes that mic, or nobody's when it already was. */
 export function pickAfter(current: string | null, id: string): string | null {
   return current && current.toLowerCase() === id.toLowerCase() ? null : id;

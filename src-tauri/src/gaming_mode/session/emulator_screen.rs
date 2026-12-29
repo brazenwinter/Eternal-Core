@@ -56,6 +56,8 @@ struct View {
     original: (i32, i32),
     mode: Scale,
     matte: isize,
+    /// Shown at the size of its own picture since then, and how it was shown before (nothing: only for this).
+    own: Option<(Instant, Option<(Scale, (i32, i32))>)>,
 }
 static VIEWS: LazyLock<Mutex<HashMap<isize, View>>> = LazyLock::new(Default::default);
 const REFRESH: u32 = WM_APP + 37;
@@ -95,6 +97,52 @@ pub(crate) fn refresh() {
 pub(super) fn release(source: HWND) {
     let ended = VIEWS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(source as isize));
     if let Some(active) = ended { unsafe { PostMessageW(active.matte as HWND, REFRESH, 0, 0); } }
+}
+
+/// From now on the window has the size of its own picture, in the middle of a black screen. Returns that place.
+pub(super) fn own(source: HWND, id: WindowId, picture: (i32, i32)) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let monitor = unsafe { MonitorFromWindow(source, MONITOR_DEFAULTTONULL) };
+    if monitor.is_null() || unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 { return None; }
+    let place = extent(info.rcMonitor, picture, Scale::Own)?;
+    {
+        let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = views.get_mut(&(source as isize)).filter(|active| active.id == id) {
+            let before = active.own.map_or(Some((active.mode, active.original)), |(_, before)| before);
+            active.own = Some((Instant::now(), before));
+            (active.mode, active.original) = (Scale::Own, picture);
+            return Some(place);
+        }
+    }
+    open(source, id, picture, Scale::Own, Instant::now(), Some((Instant::now(), None))).then_some(place)
+}
+
+pub(super) fn is_own(source: HWND, id: WindowId) -> bool {
+    view(source).is_some_and(|active| active.id == id && active.own.is_some())
+}
+
+/// The same, for the launch window, which knows the window alone.
+pub(crate) fn at_own_size(source: HWND) -> bool {
+    LazyLock::get(&VIEWS).is_some() && view(source).is_some_and(|active| active.own.is_some())
+}
+
+/// The window is on its way to that size: its old one says nothing.
+pub(super) fn resting(source: HWND) -> bool {
+    LazyLock::get(&VIEWS).is_some() && view(source).and_then(|active| active.own).is_some_and(|(since, _)| since.elapsed() < Duration::from_secs(1))
+}
+
+/// Shown again as it was before `own`.
+pub(super) fn end_own(source: HWND) {
+    let shown = {
+        let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = views.get_mut(&(source as isize)) else { return };
+        match active.own.take() {
+            Some((_, Some((mode, original)))) => { (active.mode, active.original) = (mode, original); true }
+            Some((_, None)) => false,
+            None => true,
+        }
+    };
+    if !shown { release(source); }
 }
 
 pub(super) fn clear() {
@@ -141,15 +189,19 @@ pub(crate) fn prepare(source: HWND, pid: u32, created: u64, mode: Scale, launch:
         GetForegroundWindow() != source || GetClientRect(source, &mut client) == 0
             || !GetMenu(source).is_null() || GetWindowLongPtrW(source, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0
     } { return false; }
-    let handle = source as isize;
     let original = (client.right, client.bottom);
     if original.0 < 320 || original.1 < 180 { return false; }
+    open(source, id, original, mode, launch, None)
+}
+
+fn open(source: HWND, id: WindowId, original: (i32, i32), mode: Scale, launch: Instant, own: Option<(Instant, Option<(Scale, (i32, i32))>)>) -> bool {
+    let handle = source as isize;
     let (tx, rx) = mpsc::sync_channel(0);
     if std::thread::Builder::new().name("game-screen".into()).spawn(move || {
         let _dpi = FrameDpi::physical();
         let source = handle as HWND;
         let Some(matte) = create_matte() else { return; };
-        let active = View { id, original, mode, launch, matte: matte as isize };
+        let active = View { id, original, mode, launch, matte: matte as isize, own };
         if position(source, matte, &active) {
             VIEWS.lock().unwrap_or_else(|e| e.into_inner()).insert(handle, active);
             if tx.send(()).is_ok() {
@@ -221,7 +273,11 @@ fn place(source: HWND, matte: HWND, m: RECT) -> bool {
 fn position(source: HWND, matte: HWND, active: &View) -> bool {
     unsafe {
         if WindowId::read(source) != Some(active.id) || IsWindow(matte) == 0 { return false; }
-        if GetForegroundWindow() != source || IsIconic(source) != 0 || IsWindowVisible(source) == 0 {
+        let front = GetForegroundWindow();
+        let mut in_front = 0;
+        if front != source && !front.is_null() { GetWindowThreadProcessId(front, &mut in_front); }
+        // A window the game opens over its own (its settings): the black screen stays behind both.
+        if (front != source && in_front != active.id.process.pid) || IsIconic(source) != 0 || IsWindowVisible(source) == 0 {
             if IsWindowVisible(matte) != 0 { ShowWindow(matte, SW_HIDE); }
             return true;
         }
@@ -261,7 +317,7 @@ mod tests {
             let id = WindowId::read(source).unwrap();
             let launch = Instant::now();
             let mut pending = Pending {launch, source: Some(source as isize)};
-            let active = View { id, original: (640, 480), mode: Scale::Integer, launch, matte: matte as isize };
+            let active = View { id, original: (640, 480), mode: Scale::Integer, launch, matte: matte as isize, own: None };
             VIEWS.lock().unwrap().insert(source as isize, active);
             for (w, h) in [(1280,720), (3840,2160), (1920,1080)] {
                 let m = RECT {left:0, top:0, right:w, bottom:h};

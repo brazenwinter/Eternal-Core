@@ -5,6 +5,7 @@ import { core } from "../coreApi";
 import { stopTrack } from "../../music";
 import { onUserMusicStarted } from "../../userMusicPlayback";
 import { youtubeMusicPlayer } from "../../youtubeMusic";
+import { t } from "../../i18n";
 import { setPodcastAudible } from "./queueHold";
 import { markPlayed, saveProgress, useMusicMemory, type PodcastShow } from "./state";
 
@@ -67,7 +68,12 @@ function element() {
     usePodcastPlayer.setState({ playing: false });
     setPodcastAudible(false);
   });
-  audio.addEventListener("error", () => { usePodcastPlayer.setState({ playing: false }); setPodcastAudible(false); });
+  // 3.4.0 (code check N0475): a failed episode says so, and the next press loads it again.
+  audio.addEventListener("error", () => {
+    usePodcastPlayer.setState({ playing: false });
+    setPodcastAudible(false);
+    void import("../../store").then(({ toast }) => toast(t("That episode didn't load. Press play to try again."), "warn")).catch(() => undefined);
+  });
   useMusicMemory.subscribe((state, previous) => { if (audio && state.speed !== previous.speed) audio.playbackRate = state.speed; });
   // The user started songs: the episode steps aside, keeping its place.
   onUserMusicStarted(() => { if (audio && !audio.paused) audio.pause(); });
@@ -81,7 +87,7 @@ export function playEpisode(episode: NowEpisode) {
   const memory = useMusicMemory.getState();
   const saved = memory.progress[episode.id];
   const resume = saved && !memory.played[episode.id] && (!saved.duration || saved.position < saved.duration - 20) ? saved.position : 0;
-  if (usePodcastPlayer.getState().episode?.id !== episode.id || player.getAttribute("src") !== episode.audio) {
+  if (usePodcastPlayer.getState().episode?.id !== episode.id || player.getAttribute("src") !== episode.audio || player.error) {
     player.src = episode.audio;
     player.currentTime = resume;
     if (resume) player.addEventListener("loadedmetadata", () => { player.currentTime = resume; }, { once: true });
@@ -95,6 +101,12 @@ export function playEpisode(episode: NowEpisode) {
 export function togglePodcast() {
   if (!audio?.getAttribute("src")) return;
   if (audio.paused) {
+    // N0475: after a load error, the same address again, from where it was.
+    if (audio.error) {
+      const at = usePodcastPlayer.getState().position;
+      audio.src = audio.getAttribute("src") ?? "";
+      if (at > 0) audio.addEventListener("loadedmetadata", () => { if (audio) audio.currentTime = at; }, { once: true });
+    }
     stopTrack();
     void youtubeMusicPlayer({ action: "pause" }).catch(() => undefined);
     void audio.play().catch(() => undefined);

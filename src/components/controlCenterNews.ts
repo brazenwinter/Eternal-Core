@@ -416,7 +416,15 @@ export function preloadHeadlines(configured: readonly NewsFeed[]) {
 export function useNewsHeadlines(configured: readonly NewsFeed[]) {
   const feeds = useMemo(() => migrateNewsFeeds(configured), [configured]);
   const version = useSyncExternalStore(subscribeHeadlines, () => headlinesVersion);
-  useEffect(() => { requestHeadlines(feeds); }, [feeds]);
+  // Core 3.4.0 (code check N1069): a news view that stays open asks again each minute and when the network comes back;
+  // each feed's own next check keeps that from downloading more than it should.
+  useEffect(() => {
+    requestHeadlines(feeds);
+    const again = () => requestHeadlines(feeds);
+    const timer = window.setInterval(again, 60_000);
+    window.addEventListener("online", again);
+    return () => { window.clearInterval(timer); window.removeEventListener("online", again); };
+  }, [feeds]);
   const headlines = useMemo(() => {
     const items = feeds.flatMap((feed) => {
       const { url, tags } = feed;

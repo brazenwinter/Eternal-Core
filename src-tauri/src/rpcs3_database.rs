@@ -158,11 +158,16 @@ pub(crate) fn apply(root: &Path, rom: &Path, user_set: impl Fn(&str, &str) -> bo
     let wanted = Some(with_choices(&base, &game)).filter(|config| !config.trim().is_empty());
     if !crate::emulators::rom_discovery::plain_path(&root.join("portable/config")) { return Err(ERROR); }
     let existing = match fs::symlink_metadata(&file) {
-        Ok(meta) if meta.is_file() => Some(read_limited(&file, 1 << 20).and_then(|data| String::from_utf8(data).ok()).unwrap_or_default()),
+        Ok(meta) if meta.is_file() => match read_limited(&file, 1 << 20).and_then(|data| String::from_utf8(data).ok()) {
+            Some(text) => Some(text),
+            // Core 3.4.0 (N0862): a file that can't be read is never taken for Core's own.
+            None => return Ok(format!("{serial}: the custom configuration couldn't be read, so it was kept")),
+        },
         Ok(_) => return Err(ERROR),
         Err(_) => None,
     };
-    if existing.as_deref().is_some_and(|text| !text.starts_with(MARK)) {
+    // N0862: an empty file, or one cut inside the first line, is what an interrupted write of Core's own left.
+    if existing.as_deref().is_some_and(|text| !text.starts_with(MARK) && !MARK.starts_with(text)) {
         return Ok(format!("{serial}: the player's own custom configuration kept"));
     }
     let Some(wanted) = wanted else {
@@ -173,7 +178,8 @@ pub(crate) fn apply(root: &Path, rom: &Path, user_set: impl Fn(&str, &str) -> bo
     if existing.as_deref() != Some(content.as_str()) {
         if !directory.exists() { fs::create_dir_all(&directory).map_err(|_| ERROR)?; }
         if !directory.is_dir() || !crate::emulators::rom_discovery::plain_path(&directory) { return Err(ERROR); }
-        fs::write(&file, content).map_err(|_| ERROR)?;
+        // N0862: written beside it and renamed over it, so an interrupted write never leaves half a file.
+        crate::emulator_bios::write_emulator_config(&file, existing.as_deref(), &content, ERROR)?;
     }
     let count = wanted.lines().filter(|line| line.trim_end().split_once(':').is_some_and(|(_, value)| !value.trim().is_empty())).count();
     Ok(format!("{serial}: {count} database settings applied"))

@@ -84,7 +84,9 @@ fn wide(text: &OsStr) -> Vec<u16> {
 
 pub struct BrowserPipe {
     process: OwnedHandle,
-    input: File,
+    /// Core 3.4.0 (N0960): requests go to a writer thread, so a browser that stops reading its pipe (suspended, or busy) can
+    /// never block the caller in a write: the 3-second limit then covers the write and the reply alike.
+    input: mpsc::Sender<Vec<u8>>,
     replies: Receiver<Value>,
     sequence: u32,
 }
@@ -141,7 +143,12 @@ impl BrowserPipe {
                 }
             }
         });
-        Ok(Self { process: process_handle, input: File::from(aster_write), replies, sequence: 0 })
+        let (input, writes) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut pipe = File::from(aster_write);
+            for bytes in writes { if pipe.write_all(&bytes).is_err() { break; } }
+        });
+        Ok(Self { process: process_handle, input, replies, sequence: 0 })
     }
 
     pub fn running(&self) -> bool {
@@ -158,7 +165,7 @@ impl BrowserPipe {
         }
         let mut bytes = serde_json::to_vec(&request).ok()?;
         bytes.push(0);
-        self.input.write_all(&bytes).ok()?;
+        self.input.send(bytes).ok()?;
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         loop {
             let response = self.replies.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;

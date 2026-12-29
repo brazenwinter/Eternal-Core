@@ -61,7 +61,7 @@
 .cc-dx-clock { color: var(--ui-ink-2); font-size: var(--ui-text-label); font-weight: 600; font-variant-numeric: tabular-nums; }
 .cc-dx-call-title { display: grid; gap: .15rem; min-width: 0; }
 .cc-dx-call-title > strong { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font-size: var(--ui-text-title-3); font-weight: var(--ui-w-title-3); letter-spacing: var(--ui-track-title-3, -.01em); line-height: 1.15; }
+  font-size: var(--ui-text-title-3); font-weight: var(--ui-w-title-3); letter-spacing: var(--ui-track-title-3, -.01em); padding-inline-end: .06em; line-height: 1.15; }
 .cc-dx-call-title > strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cc-dx-call-title > strong > .dc-icon { flex: none; width: .9em; height: .9em; color: var(--ui-ink-2); }
 .cc-dx-call-title > small { color: var(--ui-ink-3); font-size: var(--ui-text-caption); font-weight: 520; }

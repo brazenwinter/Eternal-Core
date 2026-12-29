@@ -3,6 +3,7 @@
 //! sockets and sound go on, so nothing the page does is lost; touching it again pages back in.
 //!   · Aster's own page: low once another window has been in front for a while (a game, usually),
 //!     normal again the moment Aster is back in front.
+//!   · The hidden YouTube Music page: together with Aster's own. It is never closed, the player asks it for the tracks.
 //!   · The hidden Discord page: low while no Discord screen is open and no call is on (discord.ts decides).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +15,7 @@ use tauri::{AppHandle, Manager, Webview};
 const AWAY_BEFORE_LOW: Duration = Duration::from_secs(20);
 static FOCUS_TURN: AtomicU64 = AtomicU64::new(0);
 static MAIN_LOW: AtomicBool = AtomicBool::new(false);
+static MUSIC_LOW: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 fn other_app_in_front() -> bool {
@@ -69,6 +71,10 @@ fn main_activity(app: &AppHandle, arm_timer: bool) {
     if MAIN_LOW.load(Ordering::Acquire) {
         if let Some(main) = app.get_webview("main") { apply(&main, false, Some(turn)); }
     }
+    #[cfg(windows)]
+    if MUSIC_LOW.swap(false, Ordering::AcqRel) {
+        if let Some(music) = app.get_webview(crate::youtube_music::CATALOG_WINDOW) { set_low(&music, false); }
+    }
     if !arm_timer { return; }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -76,6 +82,13 @@ fn main_activity(app: &AppHandle, arm_timer: bool) {
         if FOCUS_TURN.load(Ordering::Acquire) != turn { return; }
         let Some(main) = app.get_webview("main") else { return };
         apply(&main, true, Some(turn));
+        #[cfg(windows)]
+        if let Some(music) = app.get_webview(crate::youtube_music::CATALOG_WINDOW).filter(|_| other_app_in_front()) {
+            MUSIC_LOW.store(true, Ordering::Release);
+            set_low(&music, true);
+            // Aster has come back in this very moment.
+            if FOCUS_TURN.load(Ordering::Acquire) != turn && MUSIC_LOW.swap(false, Ordering::AcqRel) { set_low(&music, false); }
+        }
     });
 }
 

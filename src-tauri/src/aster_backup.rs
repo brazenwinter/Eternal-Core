@@ -45,7 +45,7 @@ const SIMPLE_PREFS: &[&str] = &[
     "dimUninstalled", "emulationCoverShape", "outputMainInGaming", "setupPad", "homeShortcut", "interfaceSoundsVolume",
     "ambientKids", "cinemaEngine", "cinemaSeekSeconds", "cinemaShoulderSeekSeconds", "cinemaVideoFullscreen", "compactTabs",
     "gameThemeInHome", "gameThemeVolume", "launchSoundbiteVolume", "padHaptics", "youtubeDefaultArt",
-    "keyboardLayout", "readNoticesAloud", "musicAutoStage",
+    "keyboardLayout", "readNoticesAloud", "musicAutoStage", "performanceOverlay", "performanceOverlayStyle", "performanceOverlayBackground", "performanceOverlayColor",
 ];
 /// Choices with a shape of their own (the person's tabs, the equalizer, the news feeds, what each artwork
 /// source is filtered by, launch options, chosen trailers): carried as they are, entry by entry, and an entry
@@ -54,8 +54,10 @@ const PLAIN_PREFS: &[&str] = &["tabs", "homeMedia", "musicEqualizer", "artworkFi
     "newsCustomFeeds", "preferredGameTrailers", "gameLaunchOptions", "compactByTab", "cinemaSectionOrder", "steamLaunchWays"];
 /// What the person did with each game, kept among the preferences so that an older Aster still opens the file.
 const LIBRARY_STATE: &str = "libraryState";
+/// The choices of each game for Lossless Scaling, which are in a file of their own (lossless_scaling.rs).
+const LOSSLESS: &str = "losslessScaling";
 const ARRAY_PREFS: &[&str] = &["hiddenTabs", "widgets", "widgetOrder", "tabOrder", "newsTopics", "completedGuides", "quickPins", "homePinnedGames"];
-const MAP_PREFS: &[&str] = &["tabIcons", "heroByGame", "artworkSources", "gameDualSenseAsXbox", "gameXboxPadType", "gameHdr", "gameCompositorOff", "appPadControlOff", "homePinAddedAt", "homeRemovedAt"];
+const MAP_PREFS: &[&str] = &["tabIcons", "heroByGame", "artworkSources", "gameDualSenseAsXbox", "gameXboxPadType", "gameHdr", "gamePowerMode", "gameCompositorOff", "gameSkipLauncher", "appPadControlOff", "homePinAddedAt", "homeRemovedAt"];
 const CURTAIN_PREFS: &[&str] = &[
     "hidden", "showLogo", "brightness", "zoom", "position", "size", "backgroundX", "backgroundY",
     "logoX", "logoY", "logoShadowOpacity", "logoShadowBlur", "finishDelay",
@@ -140,7 +142,7 @@ fn simple(value: &Value) -> bool {
     value.is_boolean() || value.is_number() || value.as_str().is_some_and(safe_text)
 }
 
-fn plain_text(text: &str) -> bool {
+pub(crate) fn plain_text(text: &str) -> bool {
     let bytes = text.as_bytes();
     text.len() <= 4096 && !text.chars().any(char::is_control) && !text.contains('\\')
         && (!text.contains("://") || text.starts_with("https://"))
@@ -334,6 +336,12 @@ impl Media {
             return None;
         }
         if bytes == 0 { return None; }
+        // Core 3.4.0 (code check X7): only a file a restore will accept goes in, so every saved backup can be restored.
+        let mut prefix = Vec::new();
+        if File::open(&path).and_then(|file| file.take(256 * 1024).read_to_end(&mut prefix)).is_err() || !checked_media(&ext.to_ascii_lowercase(), &prefix) {
+            crate::log::warn(&format!("backup: left out a picture or sound a restore wouldn't accept ({})", path.display()));
+            return None;
+        }
         let name = format!("{}.{}", self.files.len(), ext);
         let reference = format!("{REFERENCE}{name}");
         self.bytes += bytes;
@@ -376,6 +384,7 @@ fn snapshot(state: &AppState, timestamp: u64) -> Result<(Manifest, Media), Strin
     }).collect();
     let mut settings = settings;
     if !library.is_empty() { settings.preferences.insert(LIBRARY_STATE.into(), Value::Object(library)); }
+    if let Some(choices) = crate::lossless_scaling::for_backup(&state.dir()) { settings.preferences.insert(LOSSLESS.into(), choices); }
     let manifest = Manifest { format: FORMAT.into(), version: VERSION, timestamp, settings, artwork,
         assets: assets.files.iter().map(|(asset, _)| asset.clone()).collect() };
     Ok((manifest, assets))
@@ -470,6 +479,8 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
 struct StagedAssets {
     directory: PathBuf,
     files: HashMap<String, PathBuf>,
+    /// Core 3.4.0 (code check X7): pictures or sounds in the backup that failed the check: left out, with what uses them.
+    skipped: std::collections::HashSet<String>,
     committed: bool,
 }
 
@@ -503,13 +514,18 @@ fn unpack(state: &AppState, zip: &mut Archive, manifest: &Manifest) -> Result<St
     ensure_directory(&parent)?;
     let directory = parent.join(format!("{nanos}-{sequence}"));
     fs::create_dir(&directory).map_err(|_| RESTORE_ERROR)?;
-    let mut staged = StagedAssets { directory, files: HashMap::new(), committed: false };
+    let mut staged = StagedAssets { directory, files: HashMap::new(), skipped: Default::default(), committed: false };
     for asset in &manifest.assets {
         let ext = asset.name.split_once('.').unwrap().1;
         let mut file = zip.by_name(&format!("assets/{}", asset.name)).map_err(|_| OPEN_ERROR)?;
         let mut prefix = Vec::new();
         (&mut file).take(asset.bytes.min(256 * 1024)).read_to_end(&mut prefix).map_err(|_| OPEN_ERROR)?;
-        if !checked_media(ext, &prefix) { return Err(OPEN_ERROR.into()); }
+        // Core 3.4.0 (code check X7): one bad picture leaves that picture out, not the whole restore.
+        if !checked_media(ext, &prefix) {
+            crate::log::warn(&format!("backup: restore left out {} (not a picture or sound Aster accepts)", asset.name));
+            staged.skipped.insert(asset.name.clone());
+            continue;
+        }
         let path = staged.directory.join(&asset.name);
         let mut output = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| RESTORE_ERROR)?;
         staged.files.insert(asset.name.clone(), path);
@@ -539,6 +555,7 @@ fn restore(state: &AppState, path: &Path) -> Result<BackupInfo, String> {
     let mut invalid_reference = false;
     let mut map_path = |src: &str, image| {
         let name = src.strip_prefix(REFERENCE)?;
+        if staged.skipped.contains(name) { return None; }
         let path = staged.files.get(name).filter(|path| path.extension().and_then(|ext| ext.to_str())
             .is_some_and(if image { image_ext } else { audio_ext }));
         if path.is_none() { invalid_reference = true; }
@@ -595,6 +612,7 @@ fn restore(state: &AppState, path: &Path) -> Result<BackupInfo, String> {
     }
     staged.committed = true;
     drop(user);
+    if let Some(choices) = portable.preferences.get(LOSSLESS) { crate::lossless_scaling::from_backup(&state.dir(), choices); }
     crate::log::info(&format!("backup: restored, {} choices, {} games with their own pictures, {} games with favourites, time or names, {} files",
         portable.preferences.len(), manifest.artwork.len(),
         portable.preferences.get(LIBRARY_STATE).and_then(Value::as_object).map_or(0, Map::len), manifest.assets.len()));
@@ -650,7 +668,7 @@ pub async fn restore_aster_backup(app: AppHandle, path: PathBuf) -> Result<Backu
         let info = restore(app.state::<AppState>().inner(), &path)?;
         crate::eternal::store_switch::after_save(&app); // Core 3.3.0
         #[cfg(windows)]
-        crate::steam_awake::sync(&app);
+        { crate::steam_awake::sync(&app); crate::performance_overlay::follow(&app); }
         Ok(info)
     })
         .await.map_err(|_| RESTORE_ERROR)?

@@ -29,10 +29,12 @@ export interface CurtainSettings {
  *  at its size: on the left, half way down. */
 const FOUND_LOGO = { x: 10, y: 50, size: 100 };
 
-export function curtainLogoPlacement(settings?: CurtainSettings, automatic = false) {
+/** Core 3.4.0 (his 26 Dec "Warp is off to the left on emulated games?"): `centered` (an emulated game) keeps a found launch
+ *  screen's logo in the middle, where Warp's line and words sit under it; his own placing still wins. */
+export function curtainLogoPlacement(settings?: CurtainSettings, automatic = false, centered = false) {
   const legacyAnchor = settings?.position === "left" ? 0 : settings?.position === "right" ? 100 : 50;
   return {
-    x: settings?.logoX ?? (automatic && !settings?.position ? FOUND_LOGO.x : legacyAnchor),
+    x: settings?.logoX ?? (automatic && !settings?.position && !centered ? FOUND_LOGO.x : legacyAnchor),
     y: settings?.logoY ?? FOUND_LOGO.y,
     size: settings?.size ?? FOUND_LOGO.size,
     shadow: settings?.logoShadowOpacity ?? (automatic ? 50 : 0),

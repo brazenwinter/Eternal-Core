@@ -21,8 +21,8 @@ use windows_sys::Win32::{
             DWM_TNP_RECTSOURCE, DWM_TNP_VISIBLE,
         },
         Gdi::{
-            ClientToScreen, GetMonitorInfoW, GetStockObject, MonitorFromWindow, BLACK_BRUSH, MONITORINFO,
-            MONITOR_DEFAULTTONULL,
+            ClientToScreen, CreateRectRgn, GetMonitorInfoW, GetStockObject, GetWindowRgnBox, MonitorFromPoint, MonitorFromWindow, SetWindowRgn,
+            BLACK_BRUSH, MONITORINFO, MONITOR_DEFAULTTONULL,
         },
     },
     System::LibraryLoader::GetModuleHandleW,
@@ -45,7 +45,7 @@ fn size(r: RECT) -> Option<(i32, i32)> {
 }
 
 #[derive(Clone, Copy)]
-struct Layout {
+pub(crate) struct Layout {
     bounds: RECT,
     screen: RECT,
     scale: f64,
@@ -54,7 +54,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn fit(screen: RECT, base: RECT, popup: Option<RECT>) -> Option<Self> {
+    pub(crate) fn fit(screen: RECT, base: RECT, popup: Option<RECT>) -> Option<Self> {
         let (sw, sh) = size(screen)?;
         size(base)?;
         let mut bounds = base;
@@ -78,7 +78,7 @@ impl Layout {
         })
     }
 
-    fn destination(self, r: RECT) -> RECT {
+    pub(crate) fn destination(self, r: RECT) -> RECT {
         let x = |v: i32| (self.x + (v - self.bounds.left) as f64 * self.scale).round() as i32;
         let y = |v: i32| (self.y + (v - self.bounds.top) as f64 * self.scale).round() as i32;
         RECT {
@@ -89,7 +89,7 @@ impl Layout {
         }
     }
 
-    fn point(self, p: POINT) -> Option<(i32, i32)> {
+    pub(crate) fn point(self, p: POINT) -> Option<(i32, i32)> {
         let b = self.bounds;
         if !(b.left..b.right).contains(&p.x) || !(b.top..b.bottom).contains(&p.y) {
             return None;
@@ -100,18 +100,26 @@ impl Layout {
     }
 }
 
-fn monitor(source: HWND) -> Option<RECT> {
+pub(crate) fn monitor(source: HWND) -> Option<RECT> { screen_of(unsafe { MonitorFromWindow(source, MONITOR_DEFAULTTONULL) }) }
+
+/// The screen its corner is on: a window made larger for its picture (make_room) may cover more of the one beside it.
+fn corner_screen(host: HWND) -> Option<RECT> {
+    let mut place = RECT::default();
+    if unsafe { GetWindowRect(host, &mut place) } == 0 { return None; }
+    screen_of(unsafe { MonitorFromPoint(POINT { x: place.left, y: place.top }, MONITOR_DEFAULTTONULL) })
+}
+
+fn screen_of(id: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<RECT> {
     let mut m = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
-        let id = MonitorFromWindow(source, MONITOR_DEFAULTTONULL);
         (!id.is_null() && GetMonitorInfoW(id, &mut m) != 0).then_some(m.rcMonitor)
     }
 }
 
-fn client(source: HWND) -> Option<RECT> {
+pub(crate) fn client(source: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     let mut pt = POINT::default();
     if unsafe { GetClientRect(source, &mut r) == 0 || ClientToScreen(source, &mut pt) == 0 } {
@@ -169,9 +177,11 @@ impl PanelBlack {
     }
 }
 
-struct Host(HWND);
+pub(crate) struct Host(HWND);
 impl Host {
-    fn new(screen: RECT) -> Option<Self> {
+    pub(crate) fn window(&self) -> HWND { self.0 }
+
+    pub(crate) fn new(screen: RECT) -> Option<Self> {
         const CLASS: *const u16 = windows_sys::core::w!("Aster.Configuration.Screen");
         static REGISTERED: OnceLock<bool> = OnceLock::new();
         let (w, h) = size(screen)?;
@@ -209,7 +219,7 @@ impl Host {
         }
     }
 
-    fn show(&self, alpha: u8) -> bool {
+    pub(crate) fn show(&self, alpha: u8) -> bool {
         unsafe {
             SetLayeredWindowAttributes(self.0, 0, alpha, LWA_ALPHA) != 0
                 && (IsWindowVisible(self.0) != 0
@@ -233,16 +243,66 @@ impl Drop for Host {
     }
 }
 
-struct Thumbnail(isize, HWND);
+/// A place in a window as a place in its picture. A program that does not know the screen's scale (`own` below
+/// `screen`, in dots per inch) is drawn at its own and enlarged by Windows: Mafia III measures 9600x5400 and draws
+/// 3840x2160. Any other difference is a picture that has not grown yet: left alone, it does not fit and is asked again.
+fn in_source(value: i32, frame: i32, source: i32, own: u32, screen: u32) -> i32 {
+    if frame <= 0 || own == 0 || own >= screen { return value; }
+    let drawn = (i64::from(frame) * i64::from(own) / i64::from(screen)) as i32;
+    if (drawn - source).abs() > 2 + drawn / 100 { return value; }
+    (f64::from(value) * f64::from(source) / f64::from(frame)).round() as i32
+}
+
+#[test]
+fn a_window_drawn_smaller_than_it_measures_is_cropped_at_its_own_scale() {
+    assert_eq!((in_source(9600, 9600, 3840, 96, 240), in_source(5400, 5400, 2160, 96, 240)), (3840, 2160));
+    assert_eq!(in_source(1920, 1920, 1920, 96, 96), 1920);
+    // The shadow around a window is not a scale, nor is a picture that has not grown yet.
+    assert_eq!(in_source(1911, 1936, 1920, 96, 96), 1911);
+    assert_eq!((in_source(1200, 1200, 800, 240, 240), in_source(1200, 1200, 800, 96, 240)), (1200, 1200));
+}
+
+/// How far a picture needs its window to reach. Measured on a 4K TV, 28 Dec: a window as large as the screen loses the
+/// right part of a picture enlarged more than twice (640x480 lost 42% of it), as if the margin on the left had been
+/// enlarged with it. With that much more window, there or beyond the screen, nothing is lost.
+fn reach(near: i32, far: i32, source: i32) -> i32 {
+    let scale = f64::from(far - near) / f64::from(source.max(1));
+    if scale <= 2.0 || near <= 0 { return far; }
+    (f64::from(far) + f64::from(near) * (scale - 1.0)).ceil().min(32000.0) as i32
+}
+
+#[test]
+fn a_picture_enlarged_more_than_twice_gets_a_larger_window() {
+    // 640x480, 1280x1024 and 1920x1080 on 3840x2160.
+    assert_eq!((reach(480, 3360, 640), reach(0, 2160, 480)), (5040, 2160));
+    assert_eq!(reach(570, 3270, 1280), 3903);
+    assert_eq!((reach(0, 3840, 1920), reach(960, 2880, 1920)), (3840, 2880));
+}
+
+/// Grown and never shrunk: a list open over the window has a picture of its own in it.
+fn make_room(host: HWND, dest: RECT, source: RECT) {
+    let mut now = RECT::default();
+    if unsafe { GetWindowRect(host, &mut now) } == 0 { return; }
+    let (w, h) = (now.right - now.left, now.bottom - now.top);
+    let (wide, high) = (w.max(reach(dest.left, dest.right, source.right - source.left)), h.max(reach(dest.top, dest.bottom, source.bottom - source.top)));
+    if (wide, high) == (w, h) { return; }
+    unsafe {
+        // What is beyond the screen is never seen on the one beside it. The first time it is as large as its screen.
+        if GetSystemMetrics(SM_CMONITORS) > 1 && GetWindowRgnBox(host, &mut RECT::default()) == 0 { SetWindowRgn(host, CreateRectRgn(0, 0, w, h), 0); }
+        SetWindowPos(host, null_mut(), 0, 0, wide, high, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+    }
+}
+
+pub(crate) struct Thumbnail(isize, HWND, HWND);
 impl Thumbnail {
-    fn new(host: HWND, source: HWND) -> Option<Self> {
+    pub(crate) fn new(host: HWND, source: HWND) -> Option<Self> {
         let mut id = 0;
         if unsafe { DwmRegisterThumbnail(host, source, &mut id) } < 0 || id == 0 {
             return None;
         }
-        Some(Self(id, source))
+        Some(Self(id, source, host))
     }
-    fn show(&self, dest: RECT) -> bool {
+    pub(crate) fn show(&self, dest: RECT) -> bool {
         let mut source = SIZE::default();
         if size(dest).is_none()
             || unsafe { DwmQueryThumbnailSourceSize(self.0, &mut source) } < 0
@@ -260,15 +320,19 @@ impl Thumbnail {
         let Some(area) = client(self.1) else {
             return false;
         };
+        let (own, screen) = unsafe { (GetDpiForWindow(self.1), GetDpiForWindow(self.2)) };
+        let (across, down) = (|v: i32| in_source(v, frame.right - frame.left, source.cx, own, screen),
+            |v: i32| in_source(v, frame.bottom - frame.top, source.cy, own, screen));
         let crop = RECT {
-            left: area.left - frame.left,
-            top: area.top - frame.top,
-            right: area.right - frame.left,
-            bottom: area.bottom - frame.top,
+            left: across(area.left - frame.left),
+            top: down(area.top - frame.top),
+            right: across(area.right - frame.left),
+            bottom: down(area.bottom - frame.top),
         };
         if crop.left < 0 || crop.top < 0 || crop.right > source.cx || crop.bottom > source.cy {
             return false;
         }
+        make_room(self.2, dest, crop);
         let props = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_RECTSOURCE,
             rcDestination: dest,
@@ -774,6 +838,7 @@ fn run(serial: u64, target: ConfigurationWindow, over_curtain: bool, state: &Ato
     let mut last_screen = edges(screen);
     let mut previous_front = null_mut();
     let mut waiting_input = super::launch_input_tick();
+    let mut second_window: Option<Instant> = None;
     BLACK.fetch_max(generation, Ordering::AcqRel);
     crate::log::info(&format!("configuration black pid={} generation={generation}", target.pid));
     while state.load(Ordering::Acquire) != STOP && active(serial).is_some()
@@ -802,6 +867,14 @@ fn run(serial: u64, target: ConfigurationWindow, over_curtain: bool, state: &Ato
             let _ = state.compare_exchange(SHOWN, REBUILD, Ordering::AcqRel, Ordering::Acquire);
         }
         let verified = renderer.load(Ordering::Acquire) == front as isize && !front.is_null();
+        // Core 3.4.0 (N0794): the same launcher put another window of its own in front, and it wasn't projected: after
+        // a short grace the black goes, so it never sits over a window the player can use.
+        if same && !front.is_null() && front != source && !verified {
+            if second_window.get_or_insert_with(Instant::now).elapsed() >= BLACK_GONE {
+                crate::log::info(&format!("configuration black ends pid={} generation={generation} reason=second-window", target.pid));
+                break;
+            }
+        } else { second_window = None; }
         // The last mouse-up or stick movement often lands on Aster while
         // the launcher exits. Only an unrelated foreground application
         // may claim this input. Explicit switches are handled above.
@@ -813,7 +886,7 @@ fn run(serial: u64, target: ConfigurationWindow, over_curtain: bool, state: &Ato
             }
             if super::launch_input_tick() != waiting_input && started.elapsed() > Duration::from_millis(250) { break; }
         }
-        if let Some(area) = monitor(host.0).filter(|r| edges(*r) != last_screen) {
+        if let Some(area) = corner_screen(host.0).filter(|r| edges(*r) != last_screen) {
             last_screen = edges(area);
             unsafe { SetWindowPos(host.0, HWND_TOPMOST, area.left, area.top, area.right-area.left,
                 area.bottom-area.top, SWP_NOACTIVATE | SWP_NOOWNERZORDER); }

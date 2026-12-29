@@ -92,11 +92,13 @@ export const forge = {
   update: (game: GameRef, modId: string) => core<string>("forge_update", { game, modId }),
   saveNow: (game: GameRef) => core<SaveCopy | null>("forge_save_now", { game }),
   saveRestore: (game: GameRef, id: string) => core<number>("forge_save_restore", { game, id }),
-  beforePlay: (game: GameRef) => core<{ repaired: number; updated: boolean; offline: boolean; notes: string[] }>("forge_before_play", { game }),
+  beforePlay: (game: GameRef) => core<{ repaired: number; updated: boolean; offline: boolean; loader?: boolean; notes: string[] }>("forge_before_play", { game }),
   session: (gameId: string, event: "start" | "end", seconds?: number, normal?: boolean) =>
     core<{ offerLastGood: boolean; savedLastGood: boolean; placedWaiting: boolean }>("forge_session", { gameId, event, seconds: seconds ?? null, normal: normal ?? null }),
   lastGood: (game: GameRef) => core<string[]>("forge_last_good", { game }),
   offlineLaunch: (game: GameRef) => core<void>("forge_offline_launch", { game }),
+  /** Core 3.4.0 (code check 15): the game through its script extender's loader (skse64_loader.exe and the like). */
+  loaderLaunch: (game: GameRef) => core<void>("forge_loader_launch", { game }),
   storage: () => core<Space>("forge_storage"),
   free: (items: Spare[]) => core<number>("forge_free", { items }),
   phoneStart: (kind: "mod" | "key", game?: GameRef) => core<string>("forge_phone_start", { kind, game: game ?? null }),

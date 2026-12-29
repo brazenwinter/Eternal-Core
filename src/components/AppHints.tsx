@@ -37,14 +37,13 @@ export function AppHints() {
     const update = (next: State) => {
       if (!live) return;
       latest = next;
-      setLanguage(next.language ?? "");
-      setState(next);
-      // A language loaded on demand: show the same state again once its strings arrive.
-      if (!languageReady(next.language ?? "")) void loadLanguage(next.language).then(() => {
+      // The strings come first: these windows show for a moment, and drawn before them they would open in English.
+      const show = () => {
         if (!live || latest !== next) return;
         setLanguage(next.language ?? "");
-        setState({ ...next });
-      });
+        setState(next);
+      };
+      if (languageReady(next.language ?? "")) show(); else void loadLanguage(next.language).then(show);
     };
     let received = false;
     const event = listen<State>("aster-app-hints", ({ payload }) => {

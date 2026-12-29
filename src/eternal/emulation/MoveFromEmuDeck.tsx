@@ -55,7 +55,7 @@ function MovePage() {
     if (!row.checked) return;
     useCoreMove.setState((state) => ({ picked: { ...state.picked, [row.profileId]: !(state.picked[row.profileId] !== false) } }));
   };
-  const start = () => { if (chosen.length) { startMoving(chosen); closeCoreMove(); } };
+  const start = () => { if (chosen.length && startMoving(chosen)) closeCoreMove(); };
   const coreOf = (row: MoveRow) => row.preset === "retroarch" ? RETROARCH_CORES[row.consoles[0]]?.core ?? null : null;
   const profileCore = (row: MoveRow) => {
     const profile = saved?.find((entry) => entry.id === row.profileId);

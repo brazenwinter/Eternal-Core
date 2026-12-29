@@ -8,7 +8,7 @@
 /// Core 1.4.0 adds Vibepollo's login (Settings › Streaming), for the host's own page on this PC.
 /// Core 1.4.0 also adds the Home Assistant long-lived access token ("ha-token"), typed in Settings › Home Assistant.
 /// Core 2.0.0 adds the Nexus Mods key ("nexus-key"), pasted on the phone page Forge shows (forge/phone.rs).
-pub const NAMES: [&str; 21] = ["itad-key", "romm-username", "romm-password", "livetv-playlist", "livetv-guide", "ggdeals-key",
+pub const NAMES: [&str; 24] = ["itad-key", "romm-username", "romm-password", "livetv-playlist", "livetv-guide", "ggdeals-key",
     "vibepollo-username", "vibepollo-password", "ha-token",
     // Core 2.0.0: Live TV providers 2 to 6 (livetv.rs)
     "livetv-playlist-2", "livetv-guide-2", "livetv-playlist-3", "livetv-guide-3", "livetv-playlist-4", "livetv-guide-4",
@@ -16,14 +16,20 @@ pub const NAMES: [&str; 21] = ["itad-key", "romm-username", "romm-password", "li
     // Core 2.0.0: Forge
     "nexus-key",
     // Core 2.5.0: clean box art (his own free SteamGridDB key; boxart.rs)
-    "steamgriddb-key"];
+    "steamgriddb-key",
+    // Core 3.4.0: scores, each with his own free key (scores.rs): BALLDONTLIE for the NBA, Highlightly for the NFL
+    "balldontlie-key", "highlightly-key",
+    // Core 3.4.0: Core's own public Simkl client_id, when the build doesn't carry it (simkl.rs). No secret is ever kept.
+    "simkl-client-id"];
 
 /// Core 1.4.0: secrets Core itself makes and keeps (the LG TV's pairing key). The frontend can't set or read them;
 /// only their own module does, through `get_held` and `set_held`.
 /// Core 3.1.0: RomM's client token from pairing by code (romm_pair.rs); never logged, never in a file.
 /// Core 3.3.0: the Ubisoft sign-in for direct downloads (ubisoft_session.rs), in numbered parts ("ubisoft-session-a1"): it's
 /// longer than one entry holds.
-pub const HELD: [&str; 3] = ["lgtv-key", "romm-token", "ubisoft-session"];
+pub const HELD: [&str; 4] = ["lgtv-key", "romm-token", "ubisoft-session",
+    // Core 3.4.0: the Simkl sign-in (simkl.rs)
+    "simkl-token"];
 
 fn is_part(name: &str) -> bool {
     name.strip_prefix("ubisoft-session-").is_some_and(|part| (2..=3).contains(&part.len()) && part.starts_with(['a', 'b'])

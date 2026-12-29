@@ -281,7 +281,7 @@ fn seen_windows() -> Vec<Seen> {
     unsafe extern "system" fn visit(hwnd: HWND, arg: LPARAM) -> i32 {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == 0 || pid == std::process::id() || hwnd == GetShellWindow() { return 1; }
+        if pid == 0 || pid == std::process::id() || crate::lossless_scaling::owns(pid) || hwnd == GetShellWindow() { return 1; }
         let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if exstyle & WS_EX_TOOLWINDOW as isize != 0 { return 1; }
         let visible = IsWindowVisible(hwnd) != 0;
@@ -462,6 +462,8 @@ fn same_window(handle: isize, pid: u32, created: u64) -> bool {
 
 #[cfg(windows)]
 fn focus_target(handle: isize, pid: u32, created: u64) -> bool {
+    // Core 3.4.0: a suspended game is woken before its window is brought forward (it would show "Not responding").
+    if let Some(resumed) = crate::eternal::resume::wake_pid(pid) { return resumed; }
     if !same_window(handle, pid, created) { return false; }
     if window_pid(handle) != pid { crate::launcher::focus_window(handle as _) }
     else { crate::launcher::focus_window_firmly(handle as _) }
@@ -695,8 +697,15 @@ pub async fn dashboard_action(app: tauri::AppHandle, handle: isize, pid: u32, cr
     // Foreign windows can stall while a launcher or game switches display modes.
     let done = tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
-        if action_name == "focus" { crate::launcher::launch_windows::end_after_game(); }
+        if action_name == "focus" {
+            // Before it takes the front: a launch under way must not put the window manager back over it.
+            crate::guide::picking_window(handle);
+            crate::launcher::launch_windows::end_after_game();
+        }
         let (done, linked) = act(handle, pid, created, action_name);
+        // Refused: the window manager stays, and is protected again.
+        #[cfg(windows)]
+        if !done && action_name == "focus" { crate::guide::picking_window(0); }
         #[cfg(windows)]
         if done && action_name == "focus" && window_pid(handle) == pid && same_window(handle, pid, created)
             && !crate::launcher::foreground_is_tracked_game(handle as _) {
@@ -711,6 +720,10 @@ pub async fn dashboard_action(app: tauri::AppHandle, handle: isize, pid: u32, cr
             crate::launch_curtain::player_chose(handle as _);
             // A game left behind may still hold the cursor inside its old rectangle.
             crate::launcher::free_cursor_after_game(handle as _);
+        }
+        #[cfg(windows)]
+        if done && action_name == "focus" && same_window(handle, pid, created) && crate::launcher::foreground_is_tracked_game(handle as _) {
+            crate::launch_curtain::game_picked(handle as _);
         }
         #[cfg(not(windows))]
         let _ = linked;

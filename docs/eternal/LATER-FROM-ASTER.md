@@ -37,6 +37,20 @@ Vonn's sign-off), then move its entry to "Brought in later" below.
 | Automatic BIOS download from a public page (code only) | Core's rule: BIOS files come only from his own RomM. | Only if Vonn asks. |
 | Steam Controller support turned off (code only) | Core reads the 2026 Steam Controller itself. | Never needed while Core's own support works. |
 
+## From Aster 1.3.0 (sorted 28 Dec 2026, signed off by Vonn 28 Dec 2026 6:08 PM ET)
+
+| Change | Why it was left out | Look again when |
+|---|---|---|
+| Aster Vision on by default for every game | It goes into games with anti-cheat too. In Core it is off, with a switch per game (settings `eternal.asterVision`) and only where the shared anti-cheat check says clear. | Never, unless Vonn asks. |
+| Aster Vision's Vulkan layer in emulators | Core already runs emulators borderless (aster_guards.rs `ASTER_VISION_EMULATORS`). | An emulator needs Core's windows over exclusive fullscreen. |
+| Start animation plays on wake | Core plays its own on wake. | Core's wake animation goes. |
+| Hold Back to go Home | Vonn's rule: B never means Home. | Vonn changes the rule. |
+| Rows of five for wide covers | Core's console pages have their own layout. | Core's console pages are redrawn. |
+| OptiScaler's switch for every game | Aster's checks nothing for anti-cheat. Core puts OptiScaler in one game at a time (aster_guards.rs `OPTISCALER_EVERY_GAME`). | Only if Vonn asks. |
+| Aster's own performance overlay button | Two overlays would run; Core's wins (aster_guards.rs `ASTER_OVERLAY`, asterGuards.ts `ASTER_OVERLAY_BUTTON`). | Core's overlay goes. |
+
 ## Brought in later
 
-None yet.
+| Change | From | Brought in | How |
+|---|---|---|---|
+| Game launchers drawn twice, and a game's window asked to draw itself before full screen (gaming_mode/session/fixed_picture.rs) | Aster 1.3.0 | Core 3.5.0 | Only where the shared anti-cheat check (eternal/anticheat.rs) already says clear for the window's program; elsewhere, and before the answer is known, Core fills the window as 3.4.0 did (aster_guards.rs `window_picture_allowed`). |

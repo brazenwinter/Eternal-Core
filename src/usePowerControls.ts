@@ -31,6 +31,9 @@ const knownErrors = new Set(["Power settings unavailable", "The active power pla
 const errorLabel = (error: unknown) => knownErrors.has(String(error)) ? String(error) : "Windows could not apply that power setting";
 
 type PowerOption = { id: string; label: string };
+export const powerModeOptions = (): PowerOption[] => powerModes.map((mode) => ({ id: mode, label: t(modeLabels[mode]) }));
+/** Whether this Windows has power modes at all (Windows 11 has). */
+export const hasPowerModes = () => invoke<Status>("power_settings_status").then((status) => !!status.profile, () => false);
 type PowerControl = { id: string; label: string; description: string; icon: string } & (
   | { kind: "choice"; value: string; detail?: string; options: PowerOption[]; onOpen: () => void; select: (id: string) => void }
   | { kind: "toggle"; checked: boolean; run: () => void }

@@ -388,13 +388,14 @@ fn load_owed() -> Owed {
     owed_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 /// settings_guard's rules: loaded first by the caller, a temp file and a rename, the last copy kept.
-fn save_owed(owed: &Owed) {
-    let Some(path) = owed_path() else { return };
+/// True once the record is on disk.
+fn save_owed(owed: &Owed) -> bool {
+    let Some(path) = owed_path() else { return false };
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-    let Ok(text) = serde_json::to_string_pretty(owed) else { return };
+    let Ok(text) = serde_json::to_string_pretty(owed) else { return false };
     if path.exists() { let _ = std::fs::copy(&path, path.with_extension("json.bak")); }
     let temporary = path.with_extension("json.tmp");
-    if std::fs::write(&temporary, text).is_ok() { let _ = std::fs::rename(&temporary, &path); }
+    std::fs::write(&temporary, text).is_ok() && std::fs::rename(&temporary, &path).is_ok()
 }
 
 fn backup_of(path: &Path) -> PathBuf {
@@ -458,9 +459,18 @@ fn quiet(owed: &mut Owed, root: &Path) -> Vec<String> {
                 continue;
             }
         }
-        if !write(&path, &next) { said.push(format!("{}: couldn't be written, so his layout stays as it is", shown(&path))); continue; }
+        // Core 3.4.0 (code check N0222): what Core owes back is on disk before his layout changes; if that record can't
+        // be kept, his layout isn't touched (otherwise it could stay switched off for good).
+        let previous = known.map(|at| owed.files[at].clone());
         let record = Quieted { file, written: hash(&next) };
-        match known { Some(at) => owed.files[at] = record, None => owed.files.push(record) }
+        let at = match known { Some(at) => { owed.files[at] = record; at } None => { owed.files.push(record); owed.files.len() - 1 } };
+        let undo = |owed: &mut Owed| match previous.clone() { Some(old) => owed.files[at] = old, None => { owed.files.remove(at); } };
+        if !save_owed(owed) {
+            undo(&mut *owed);
+            said.push(format!("{}: Core's record couldn't be saved, so his layout stays as it is", shown(&path)));
+            continue;
+        }
+        if !write(&path, &next) { undo(&mut *owed); said.push(format!("{}: couldn't be written, so his layout stays as it is", shown(&path))); continue; }
         let words: Vec<String> = taken.iter().map(|b| format!("{} ({})", b.button, b.action)).collect();
         said.push(format!("{}: Core's quiet layout in place ({}), {} unbound; backup kept as {}", shown(&path),
             if source == "his" { "your layout" } else { "Steam's default" }, words.join(", "),
@@ -531,7 +541,7 @@ pub fn check(active: bool) {
     let mut owed = load_owed();
     let before = owed.clone();
     let said = if active { quiet(&mut owed, &root) } else { put_back_files(&mut owed) };
-    if owed != before { save_owed(&owed); }
+    if owed != before && !save_owed(&owed) { crate::log::warn("[core:steam-desktop] Core's record couldn't be saved"); }
     for line in said { crate::log::info(&format!("[core:steam-desktop] {line}")); }
 }
 
@@ -545,7 +555,7 @@ pub fn put_back() -> Vec<String> {
     let mut owed = load_owed();
     let before = owed.clone();
     let said = put_back_files(&mut owed);
-    if owed != before { save_owed(&owed); }
+    if owed != before && !save_owed(&owed) { crate::log::warn("[core:steam-desktop] Core's record couldn't be saved"); }
     said.into_iter().map(|line| format!("[core:steam-desktop] {line}")).collect()
 }
 

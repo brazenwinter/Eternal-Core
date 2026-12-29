@@ -14,6 +14,7 @@ import { Layer } from "../../input";
 import { useStore } from "../../store";
 import { storeShowing } from "./afterBuy";
 import { OtherStore } from "./OtherStore";
+import { ComingUp } from "../newgames/ComingUp"; // Core 3.4.0 (board M33Coming)
 import { Storefront } from "./Storefront";
 import { StoreHeader } from "./StoreChrome";
 import { STORE_SHOW_EVENT, takeWantedStore } from "./storeRoute";
@@ -70,7 +71,8 @@ export function StoreTab({ active }: { active: boolean }) {
     {STORES.filter((entry) => shown.has(entry)).map((entry) => {
       const here = entry === store;
       return <div key={entry} className={`core-shop-page${here ? " is-here" : ""}`} data-store={entry} aria-hidden={!here} inert={!here}>
-        {entry === "steam"
+        {entry === "coming" ? <ComingUp active={active && here} />
+          : entry === "steam"
           ? <Storefront active={active && here} initialMode={sections.steam} onMode={keep("steam")} />
           : <OtherStore store={entry} active={active && here} initialSection={sections[entry]} onSection={keep(entry)} />}
       </div>;

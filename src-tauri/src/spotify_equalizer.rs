@@ -4,7 +4,10 @@ use std::sync::Mutex;
 const FREQUENCIES: [f64; 9] = [63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0];
 const BANDS: usize = FREQUENCIES.len();
 const Q: f64 = 1.4;
+#[cfg(feature = "spotify")]
 const SAMPLE_RATE: u32 = librespot::playback::SAMPLE_RATE;
+#[cfg(not(feature = "spotify"))]
+const SAMPLE_RATE: u32 = 44_100; // Core 3.4.0: librespot's own rate, without librespot built in
 const FADE_FRAMES: usize = (SAMPLE_RATE * 30 / 1000) as usize;
 const FLAT: [i8; BANDS] = [0; BANDS];
 static GAINS: Mutex<[i8; BANDS]> = Mutex::new(FLAT);

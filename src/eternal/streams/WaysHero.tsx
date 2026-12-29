@@ -29,7 +29,8 @@ import { marksLine, QUALITY_GROUPS, uniqueWays, waysBelow, type QualityGroup } f
 import "./ways-hero.css";
 
 /** `failed` (3.3.0, V3): it played an error clip or showed no picture within the day: dimmed, "Didn't work last time". */
-export type HeroWay = { index: number; focusId: string; info: StreamInfo; playable: boolean; play: () => void; failed?: boolean };
+export type HeroWay = { index: number; focusId: string; info: StreamInfo; playable: boolean; play: () => void; failed?: boolean;
+  /** 3.4.0 (drawing 25): its server said "too many requests": when Core will look again ("9:52"). */ busy?: string };
 
 const PLAY = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>;
 const CHECK = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -45,7 +46,8 @@ export function qualityWord(info: StreamInfo) {
 
 /** The one label that matters on a row: ready now, not checked (3.3.0, board Tour32Ways), or has to download first; and
  *  (3.3.0, V3) "Didn't work last time" for a way that failed within the day. */
-export function ReadyLabel({ info, failed = false }: { info: StreamInfo; failed?: boolean }) {
+export function ReadyLabel({ info, failed = false, busy }: { info: StreamInfo; failed?: boolean; busy?: string }) {
+  if (busy) return <span className="core-ways-ready" data-state="busy">{UNCHECKED}{t("Its server is busy. Tried again after {time}", { time: busy })}</span>;
   const state = failed ? "failed" : info.readiness;
   const ready = state === "ready";
   const icon = ready ? CHECK : state === "unchecked" || state === "failed" ? UNCHECKED : CLOCK;
@@ -182,7 +184,7 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown
           <p className="core-ways-best is-waiting">{t("Asking your add-ons")}</p>
           <p className="core-ways-sub">{t("The best match starts as soon as one is ready.")}</p>
         </> : <>
-          <p className="core-ways-best"><strong>{qualityWord(lead.info)}</strong><HdrTag info={lead.info} /><ReadyLabel info={lead.info} failed={lead.failed} />{lead.info.size && <span className="core-ways-size">· {lead.info.size}</span>}</p>
+          <p className="core-ways-best"><strong>{qualityWord(lead.info)}</strong><HdrTag info={lead.info} /><ReadyLabel info={lead.info} failed={lead.failed} busy={lead.busy} />{lead.info.size && <span className="core-ways-size">· {lead.info.size}</span>}</p>
           <p className="core-ways-sub">{leadLine(lead.info, isBest, countdown)}</p>
         </>}
       </div>
@@ -204,9 +206,10 @@ export function WaysHero({ picture, ways, bestIndex, focused, onFocus, countdown
           {loading ? [0, 1, 2, 3].map((n) => <span key={n} className="core-ways-row is-skeleton" aria-hidden="true"><i /><i /></span>)
             : rows.map((way) => <button key={way.focusId} type="button" className={`core-ways-row${focused === rowId(way) ? " is-focused" : ""}${way.failed ? " is-failed" : ""}`}
               data-cinema-focus={rowId(way)} disabled={!way.playable} onFocus={() => onFocus(rowId(way))} onClick={() => press(way, rowId(way))}>
-              <ReadyLabel info={way.info} failed={way.failed} />
+              <ReadyLabel info={way.info} failed={way.failed} busy={way.busy} />
               {way.index === bestIndex && <span className="core-ways-tag">{t("Best match")}</span>}
               <HdrTag info={way.info} />
+              {way.busy && <span className="core-ways-tag is-busy">{t("Busy")}</span>}
               <span className="core-ways-row-size">{way.info.size ?? ""}</span>
             </button>)}
         </div>

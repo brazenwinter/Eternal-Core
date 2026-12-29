@@ -613,8 +613,12 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     document.addEventListener("visibilitychange", watch);
     return () => document.removeEventListener("visibilitychange", watch);
   }, []);
+  // 3.4.0 (N1093): whether the picture is up, kept across renders so a title left and come back to within the fade
+  // shows its trailer again at the player's next report (the [mounted] effect doesn't rerun then).
+  const pictureUp = useRef(false);
   useEffect(() => {
     setPlaying(undefined);
+    pictureUp.current = false;
     // The one leaving stays while it fades; the next waits for the title to hold the focus.
     const leave = window.setTimeout(() => setMounted((current) => current === wanted ? current : undefined), TRAILER_FADE);
     const arrive = wanted ? window.setTimeout(() => setMounted(wanted), dwell) : undefined;
@@ -625,7 +629,7 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     const player = frame.current?.contentWindow;
     if (!player) return;
     let heardPlayback = false;
-    let displayed = false;
+    pictureUp.current = false;
     let state = -1;
     let tries = 0;
     let length = 0;
@@ -646,7 +650,7 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     };
     const watchdog = window.setInterval(() => {
       if (held.current) return; // Core 3.3.0: paused on purpose under the Control Center
-      if (displayed && !over && performance.now() - movedAt > STILL_LIMIT) leaveNow("its time stopped");
+      if (pictureUp.current && !over && performance.now() - movedAt > STILL_LIMIT) leaveNow("its time stopped");
     }, 120);
     setCut(false);
     const listen = (event: MessageEvent) => {
@@ -675,15 +679,15 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
       if (typeof info?.playerState === "number") state = info.playerState;
       if (state !== before) {
         playingSince = state === 1 ? performance.now() : 0;
-        if (isTauri) void api.log("info", `cinema trailer: player state ${before} -> ${state}${displayed ? " (on screen)" : ""}`);
+        if (isTauri) void api.log("info", `cinema trailer: player state ${before} -> ${state}${pictureUp.current ? " (on screen)" : ""}`);
       }
       if (typeof info?.duration === "number" && info.duration > 0) length = info.duration;
       // Core 3.3.0: held still under the Control Center. Its pause is ours, not the player's; once it resumes, the picture
       // waits for YouTube's marks to go again (the same PLAYER_CHROME rule as a first start).
-      if (held.current) { displayed = false; movedAt = performance.now(); return; }
+      if (held.current) { pictureUp.current = false; movedAt = performance.now(); return; }
       // The player can report "cued" or "paused" before autoplay starts. After it has appeared,
       // take its picture away immediately if it could draw a pause, buffering or replay mark.
-      if (displayed && [0, 2, 3, 5].includes(state)) { leaveNow(`player state ${state}`); return; }
+      if (pictureUp.current && [0, 2, 3, 5].includes(state)) { leaveNow(`player state ${state}`); return; }
       if (over || state !== 1 || !info || typeof info !== "object") return;
       soundReport.current?.(info);
       if (typeof info.currentTime !== "number") return;
@@ -692,8 +696,8 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
       // It leaves in its fade before the end, so the player's end screen is never seen.
       if (length > 0 && info.currentTime > length - TRAILER_FADE / 1000 - 1) { over = true; setPlaying(undefined); return; }
       // Only once the player's own title and pause button have gone (PLAYER_CHROME).
-      if (!displayed && info.currentTime > 1.6 && playingSince && performance.now() - playingSince > PLAYER_CHROME) {
-        displayed = true;
+      if (!pictureUp.current && info.currentTime > 1.6 && playingSince && performance.now() - playingSince > PLAYER_CHROME) {
+        pictureUp.current = true;
         setPlaying(mounted);
       }
     };

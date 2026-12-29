@@ -7,6 +7,7 @@ import { SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { itemKey, type MusicItem } from "./item";
 import { collectionPage } from "./ytmCollections";
 import { hasPage } from "./itemsFrom";
+import { fileTracksOf } from "./libraryStore";
 import { openMusicPage } from "./nav";
 import { player } from "./player";
 import { isPinned, togglePin, type MusicRef } from "./state";
@@ -14,8 +15,12 @@ import { isPinned, togglePin, type MusicRef } from "./state";
 /** What Speed dial keeps of an item (the 2.3.0 pin shape, so pins made before still match). */
 export function refOfItem(item: MusicItem): MusicRef {
   const kind = item.kind === "episode" ? "song" : item.kind === "podcast" ? "playlist" : item.kind;
-  if (item.source === "file") return { key: `pc:${kind}:${item.id}`, kind, source: "pc", title: item.title, subtitle: item.artist ?? undefined, art: item.art ?? null,
-    paths: item.path ? [item.path] : undefined };
+  // Core 3.4.0 (code check N1229, N0481): a file album, artist or playlist pins all its songs, not none or the first.
+  if (item.source === "file") {
+    const songs = kind === "song" ? [] : fileTracksOf(item).map((track) => track.path);
+    return { key: `pc:${kind}:${item.id}`, kind, source: "pc", title: item.title, subtitle: item.artist ?? undefined, art: item.art ?? null,
+      paths: songs.length ? songs : item.path ? [item.path] : undefined };
+  }
   return { key: item.key, kind, source: item.isUpload ? "up" : "yt", title: item.title, subtitle: item.artist ?? undefined, art: item.art ?? null,
     path: item.path ?? (item.browseId ? `/browse/${item.browseId}` : undefined) };
 }

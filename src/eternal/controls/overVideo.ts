@@ -47,6 +47,14 @@ let pageOpen = false;
  *  page, such as Home). Fires once per stay. */
 export function openOverVideo(what: string, options: { page?: boolean } = {}): boolean {
   if (!fullScreenVideoPlaying() && !open) return false;
+  // Core 3.4.0 (code check N0353, N1204): a video playing full screen while an earlier one is still marked as left is a
+  // new one (the earlier ended or was stopped elsewhere): the old stay ends quietly and this video moves like any other.
+  if (open && fullScreenVideoPlaying()) {
+    window.clearInterval(watch);
+    open = false;
+    pageOpen = false;
+    log(`${what}: a new full-screen video while the last one was still marked as left; starting over`);
+  }
   if (!open) {
     open = true;
     leftAt = placeNow();
@@ -57,10 +65,21 @@ export function openOverVideo(what: string, options: { page?: boolean } = {}): b
   if (options.page && !pageOpen) { pageOpen = true; log(`${what}: a Core page is up over the video, it stays out of full screen`); }
   const started = performance.now();
   let seen = false;
+  let videoOut = false;
   window.clearInterval(watch);
   watch = window.setInterval(() => {
     const here = placeNow();
     const away = movedAway(leftAt, here);
+    // The video left behind ended and another plays full screen somewhere else: this stay is over, with no event that
+    // would send a video back to a page he isn't on.
+    if (!fullScreenVideoPlaying()) videoOut = true;
+    else if (videoOut && away) {
+      window.clearInterval(watch);
+      open = false;
+      pageOpen = false;
+      log("another video plays full screen elsewhere: the one left behind is no longer waited for");
+      return;
+    }
     // Once he has left for another page, being away holds the video out; coming back where it played lets it grow back.
     if (pageOpen && away) pageOpen = false;
     const up = coreScreensUp({ ...screensNow(), away, page: pageOpen });

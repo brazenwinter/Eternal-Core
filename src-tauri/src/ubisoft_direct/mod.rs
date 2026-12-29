@@ -131,6 +131,18 @@ pub(crate) fn save(state: &AppState, session: &Session) -> Result<(), String> {
     Ok(())
 }
 
+/// Core 3.4.0: a renewed session is stored only while the stored one is still the session the renewal started
+/// from. A sign-out or a sign-in with another account meanwhile wins (false).
+fn save_renewed(state: &AppState, started_from: &Session, next: &Session) -> Result<bool, String> {
+    let text = serde_json::to_string(next).map_err(|_| "Could not save the Ubisoft account")?;
+    let mut user = state.user.lock().unwrap();
+    let current = serde_json::from_str::<Session>(&user.accounts.ubisoft_session).ok();
+    if !current.is_some_and(|current| current.ticket == started_from.ticket) { return Ok(false); }
+    crate::eternal::ubisoft_session::keep(&text)?;
+    user.accounts.ubisoft_session = text;
+    Ok(true)
+}
+
 pub(crate) fn sign_out(state: &AppState) -> Result<(), String> {
     let mut user = state.user.lock().unwrap();
     if user.accounts.ubisoft_session.is_empty() { return Ok(()); }
@@ -381,7 +393,14 @@ async fn connect_as(player: bool) -> Result<(Demux, Session), String> {
             return Err(SESSION_EXPIRED.into());
         }
     };
-    let _ = save(&state, &next);
+    match save_renewed(&state, &session, &next) {
+        Ok(true) => {}
+        Ok(false) => {
+            crate::log::info("[core:ubisoft] the account changed while its session was renewed; the renewal is dropped");
+            return Err(SIGNED_OUT.into());
+        }
+        Err(error) => crate::log::warn(&format!("[core:ubisoft] the renewed session couldn't be stored ({error}); it lasts until Core closes")),
+    }
     if beside_client { crate::log::info("ubisoft: session renewed for what the player asked, with Ubisoft Connect installed"); }
     if let Ok(demux) = Demux::connect(&next.ticket, &next.session_id).await {
         return Ok((demux, next));

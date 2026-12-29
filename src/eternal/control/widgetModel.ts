@@ -7,7 +7,7 @@ import { useControllerBatteries, type ControllerBatteryItem } from "../../contro
 import { t } from "../../i18n";
 import { eternalSettings, setEternal } from "../settings";
 import { asStringRecord, readChoice, useChoice, writeChoice } from "../system/pageChoices"; // Core 2.4.0
-import { chooseProfile, controlProfile, controlProfiles, type LivePad, type Profile } from "./api";
+import { chooseProfile, controlProfile, controlProfiles, gameProfile, type LivePad, type Profile } from "./api";
 import { bindingLabel, isRemap } from "./bindings";
 import { isCoreOwned, nameOf, type Pad } from "./controls";
 
@@ -67,6 +67,15 @@ export function usePadProfile(pad: LivePad | undefined, game: string | null) {
     return () => { live = false; };
   }, [pad?.key, pad?.kind, game]); // eslint-disable-line react-hooks/exhaustive-deps
   return [profile, setProfile] as const;
+}
+
+/** Core 3.4.0 (N1175): the profile an edit from the Control Center lands in: with a game running on the default profile, the
+ *  game's own (made and chosen first), as the Core Control page does, so a quick remap never changes every game. */
+export async function profileForEdit(profile: Profile, game: string | null, gameName: string, kind: LivePad["kind"]): Promise<Profile> {
+  if (!game || !profile.id.startsWith("default.")) return profile;
+  const own = await gameProfile(game, gameName, kind);
+  await chooseProfile(game, kind, own.id);
+  return own;
 }
 
 /** The profiles a pad can switch to here: its default, your own, and this game's. */

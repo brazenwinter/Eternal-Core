@@ -85,7 +85,13 @@ pub(crate) fn applies(game: &Game) -> bool {
 /// launch replaced this one.
 pub(crate) async fn before_launch(app: &AppHandle, game: &Game, current: impl Fn() -> bool) -> Start {
     if !applies(game) { return Start::Go; }
-    let Ok(Some(found)) = tokio::time::timeout(BEFORE_LAUNCH, sync(app, game, Phase::BeforeLaunch)).await else { return Start::Go; };
+    // Core 3.4.0 (code check 4): a check that couldn't finish (offline, timed out) is remembered for this session, so
+    // what the game writes is never sent up over the cloud's saves without asking (cloud_saves_local::guard_missed).
+    let checked = tokio::time::timeout(BEFORE_LAUNCH, run_checked(app, game)).await;
+    let (found, reached) = match checked { Ok(result) => result, Err(_) => (None, false) };
+    local::mark_missed(&game.id, !reached);
+    if !reached { crate::log::info(&format!("cloud saves {}: the cloud couldn't be checked before launch; this session's saves ask before going up", game.id)); }
+    let Some(found) = found else { return Start::Go; };
     match settle(app, game, found, Reason::Launch, current).await {
         Some(_) => Start::Go,
         None => Start::Cancel,
@@ -111,6 +117,11 @@ async fn settle(app: &AppHandle, game: &Game, found: Found, reason: Reason, curr
             failure::log("INFO", Code::SaveConflictChanged, &format!("saves {}: the game is busy again, nothing written", game.id));
             return Some(SyncOutcome::Busy);
         };
+        // Core 3.4.0 (code check note): started again with the question still open: nothing is written under a running game.
+        if app.state::<AppState>().running.lock().unwrap_or_else(|error| error.into_inner()).iter().any(|running| running.id == game.id) {
+            failure::log("INFO", Code::SaveConflictChanged, &format!("saves {}: the game is running again, nothing written", game.id));
+            return Some(SyncOutcome::Busy);
+        }
         Some(operation)
     } else { None };
     let resolution = Resolution { keep, seen: found.seen };
@@ -208,6 +219,7 @@ pub(crate) fn after_session(app: &AppHandle, id: &str) {
         if let Some(found) = sync(&app, &game, Phase::AfterSession).await {
             settle(&app, &game, found, Reason::Session, || true).await;
         }
+        local::mark_missed(&game.id, false);
     });
 }
 
@@ -227,6 +239,14 @@ fn tell(app: &AppHandle, game: &Game, outcome: &str) {
 /// Core 3.3.0: this game's saves don't sync because OneDrive holds their folder: said once for each game.
 fn tell_onedrive(app: &AppHandle, game: &Game) {
     if crate::eternal::store_saves::first_time_in_onedrive(&game.id) { tell(app, game, "onedrive"); }
+}
+
+/// The check before launch, and whether the cloud answered at all (Unavailable means it didn't).
+async fn run_checked(app: &AppHandle, game: &Game) -> (Option<Found>, bool) {
+    let _one_at_a_time = RUNNING.lock().await;
+    let (outcome, found) = run(app, game, Phase::BeforeLaunch, None).await;
+    let reached = !matches!(outcome, SyncOutcome::Unavailable);
+    (found, reached)
 }
 
 async fn sync(app: &AppHandle, game: &Game, phase: Phase) -> Option<Found> {
@@ -281,12 +301,15 @@ async fn run(app: &AppHandle, game: &Game, phase: Phase, resolution: Option<&Res
             }
         };
         let local_marker = local::fingerprint(&files);
-        let direction = local::direction(remembered.0.get(&key), &local_marker, files.is_empty(), &cloud_marker, cloud.is_empty());
+        let mut direction = local::direction(remembered.0.get(&key), &local_marker, files.is_empty(), &cloud_marker, cloud.is_empty());
+        if phase == Phase::AfterSession { direction = local::guard_missed(direction, local::missed(&game.id), cloud.is_empty()); }
         plans.push((location, key, cloud, cloud_marker, files, local_marker, direction));
     }
     let seen: String = plans.iter().map(|plan| format!("{}|{}|{}\n", plan.1, plan.5, plan.3)).collect();
     if let Some(resolution) = resolution {
-        if failed || seen != resolution.seen {
+        // Core 3.4.0 (code check note): a folder refused at listing (OneDrive, say) no longer blocks the choice for the
+        // others for good; `seen` already differs when a folder turns unusable after the question.
+        if seen != resolution.seen {
             failure::log("INFO", Code::SaveConflictChanged, &format!("saves {}: the saves changed after the choice was shown, nothing written", game.id));
             return (SyncOutcome::Unavailable, None);
         }

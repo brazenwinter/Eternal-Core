@@ -261,7 +261,8 @@ fn with_association(game: &Game, identity: String) -> String {
 impl SavedCovers {
     pub(crate) fn apply(&self, game: &mut Game, dir: &Path, manual_square: bool, manual_portrait: bool,
         manual_logo: bool, manual_hero: bool) {
-        if let Some(path) = self.curtain.path(&curtain_identity(game), dir).filter(|path| path.is_file()) {
+        if let Some(path) = self.curtain.path(&curtain_identity(game), dir)
+            .filter(|path| crate::emulation_review_artwork::listed(path) || path.is_file()) {
             game.art.launch_background = Some(path.to_string_lossy().into_owned());
         }
         if let Some(path) = self.square.path(&square_identity(game), dir) {
@@ -555,8 +556,11 @@ pub(crate) fn schedule(app: AppHandle) {
                 if MANUAL_REQUESTED.load(Ordering::Acquire) { return None; }
                 let get_square = async {
                     if !square { return None; }
-                    let key = if grid_paused.load(Ordering::Relaxed) { "" } else { key };
-                    let result = fetched_square(http, state, key, &game).await.map_err(|_| ());
+                    let paused = grid_paused.load(Ordering::Relaxed) && !key.is_empty();
+                    let key = if paused { "" } else { key };
+                    let mut result = fetched_square(http, state, key, &game).await.map_err(|_| ());
+                    // Core 3.4.0: a miss while SteamGridDB is paused isn't a real miss; tried again in 30 minutes.
+                    if paused && matches!(result, Ok(None)) { result = Err(()); }
                     Some(record(dir, &game.id, "square", square_identity(&game), result).await)
                 };
                 let get_portrait = async {
@@ -1521,6 +1525,9 @@ pub(crate) async fn refresh_cover_batch(app: AppHandle, variant: String, request
                     }
                 }
             };
+            // Core 3.5.0 (code check N0693): a search cut short by Cancel found nothing because it stopped, not because there
+            // is nothing; the game isn't recorded as missing (which held emulated games back for seven days).
+            if lease.cancelled() && matches!(found, Ok(None)) { return None; }
             let mut found = found;
             if variant != Variant::Curtain && !is_emulated(&game) && !matches!(found, Ok(Some(_))) {
                 if found.is_err() && reason.is_none() { reason=Some("Could not retrieve the artwork".to_owned()); }

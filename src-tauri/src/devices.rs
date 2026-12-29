@@ -179,7 +179,7 @@ pub fn controllers() -> Result<Vec<Controller>, String> {
     Ok(Vec::new())
 }
 #[cfg(not(windows))]
-pub fn bluetooth_scan(_app: tauri::AppHandle) -> Result<(), String> {
+pub fn bluetooth_scan(_app: tauri::AppHandle, _ticket: u64) -> Result<(), String> {
     Err("Bluetooth is only available on Windows.".into())
 }
 #[cfg(not(windows))]
@@ -461,6 +461,8 @@ mod native {
                 });
             }
         }
+        // Core 3.4.0: Windows' own names behind Microsoft's shared ids (his 8BitDo Arcade for Xbox), for eternal::pads.
+        crate::eternal::pads::note_windows_names(found.iter().map(|c| (c.vendor_id, c.product_id, c.name.clone())).collect());
         Ok(found)
     }
     static SCAN: Mutex<Option<DeviceWatcher>> = Mutex::new(None);
@@ -498,7 +500,14 @@ mod native {
         /// Whether this endpoint is the one shown for its device.
         fn show(&mut self, id: &str, info: &DeviceInformation) -> bool {
             match container_of(info) {
-                Some(container) => self.shown.entry(container).or_insert_with(|| id.to_string()) == id,
+                Some(container) => {
+                    if let Some(owner) = self.shown.get(&container) { return owner == id; }
+                    // Core 3.4.0: only an endpoint that can be shown (it has a name) takes the device's place, so a
+                    // nameless twin found first no longer hides the named one.
+                    if nearby(info).is_none() { return false; }
+                    self.shown.insert(container, id.to_string());
+                    true
+                }
                 None => true,
             }
         }
@@ -520,9 +529,11 @@ mod native {
 
     /// Keeps discovering while the panel is open. EnumerationCompleted is only the end of the
     /// first batch, so the watcher continues delivering additions, changes and removals.
-    pub fn bluetooth_scan(app: AppHandle) -> Result<(), String> {
+    pub fn bluetooth_scan(app: AppHandle, ticket: u64) -> Result<(), String> {
         let _apartment = Apartment::enter();
         let mut scan = SCAN.lock().unwrap_or_else(|e| e.into_inner());
+        // Core 3.4.0: a stop (or a newer start) asked after this start wins, whichever thread gets here first.
+        if !super::scan_still_wanted(ticket) { return Ok(()); }
         let generation = stop_scan(&mut scan);
         let watcher = DeviceInformation::CreateWatcherWithKindAqsFilterAndAdditionalProperties(
             &HSTRING::from(format!("(System.Devices.Aep.ProtocolId:=\"{CLASSIC}\" OR System.Devices.Aep.ProtocolId:=\"{LOW_ENERGY}\") AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#False")),
@@ -578,7 +589,7 @@ mod native {
                         state.shown.remove(&container);
                         let _ = removed_app.emit("aster-bluetooth-lost", id);
                         // The device's other endpoint, if it still answers, takes its place.
-                        let twin = state.seen.iter().find(|(_, info)| container_of(info) == Some(container)).map(|(id, info)| (id.clone(), info.clone()));
+                        let twin = state.seen.iter().find(|(_, info)| container_of(info) == Some(container) && nearby(info).is_some()).map(|(id, info)| (id.clone(), info.clone()));
                         if let Some((twin, info)) = twin {
                             state.shown.insert(container, twin);
                             if let Some(device) = nearby(&info) {
@@ -759,14 +770,24 @@ pub async fn devices_controllers() -> Result<Vec<Controller>, String> {
     joined(tauri::async_runtime::spawn_blocking(controllers).await)
 }
 
-#[tauri::command]
-pub async fn devices_bluetooth_scan(app: tauri::AppHandle) -> Result<(), String> {
-    joined(tauri::async_runtime::spawn_blocking(move || bluetooth_scan(app)).await)
+/// Core 3.4.0: each start or stop of the scan takes a number; only the newest one acts (see `bluetooth_scan`).
+static SCAN_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn scan_still_wanted(ticket: u64) -> bool {
+    SCAN_REQUEST.load(std::sync::atomic::Ordering::SeqCst) == ticket
 }
 
 #[tauri::command]
-pub fn devices_bluetooth_scan_stop() {
-    bluetooth_scan_stop();
+pub async fn devices_bluetooth_scan(app: tauri::AppHandle) -> Result<(), String> {
+    let ticket = SCAN_REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    joined(tauri::async_runtime::spawn_blocking(move || bluetooth_scan(app, ticket)).await)
+}
+
+/// Core 3.4.0: off the main thread, which used to wait here on the scan's lock (and on Windows) while a scan started.
+#[tauri::command]
+pub async fn devices_bluetooth_scan_stop() {
+    SCAN_REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _ = tauri::async_runtime::spawn_blocking(bluetooth_scan_stop).await;
 }
 
 #[tauri::command]

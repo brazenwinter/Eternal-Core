@@ -27,7 +27,8 @@ test("B7: subtitles are carried from both of Streaming's players and every hand-
   assert.ok(player.includes("[core:pip] next episode subtitles:"));
   const window = read("./PipWindow.tsx");
   assert.match(window, /src=\{vttUrls\[index\] \?\? sub\.url\}/);
-  assert.match(window, /const keep = !sameCrop\(wanted, NO_CROP, 0\) && await subsShowing\(\);/, "bars stay while subtitles show");
+  // 3.4.0 (his 26 Dec words): the bars are always cut now, and subtitles go over the picture instead.
+  assert.match(window, /setProperty\("sub-use-margins", "no"\)/, "subtitles over the picture, not in the bars");
   assert.match(window, /if \(payload\.cmd === "sub-next"\) await reapplyBars\.current\?\.\(\)/);
 });
 

@@ -114,28 +114,23 @@ async function lrclibLyrics(track: LyricsTrack): Promise<Stored> {
   return found?.synced ? found : exact ?? found;
 }
 
-async function resolve(track: LyricsTrack): Promise<Stored> {
-  if (track.path) {
-    const text = (await sidecarLyrics(track.path))?.trim();
-    if (text) {
-      const parsed = parseLrc(text);
-      if (parsed.lines.length) return { text: text.slice(0, MAX_TEXT), synced: parsed.synced, source: "file" };
-    }
-  }
-  if (!track.title.trim() || !track.artist.trim()) return null;
-  return lrclibLyrics(track);
+async function fromSidecar(path: string): Promise<Stored | undefined> {
+  const text = (await sidecarLyrics(path))?.trim();
+  if (!text) return undefined;
+  const parsed = parseLrc(text);
+  return parsed.lines.length ? { text: text.slice(0, MAX_TEXT), synced: parsed.synced, source: "file" } : undefined;
 }
 
-/** Lyrics text for a track, from cache when possible. Rejects only on transient failures. */
-export function loadLyrics(track: LyricsTrack): Promise<Stored> {
-  const key = lyricsKey(track);
+/** LRCLIB's answer for a track, from cache when possible. Only online answers are cached. */
+function onlineLyrics(track: LyricsTrack, key: string): Promise<Stored> {
   const known = cachedLyrics(key);
-  if (known !== undefined) return Promise.resolve(known);
+  if (known !== undefined && known?.source !== "file") return Promise.resolve(known);
   const running = pending.get(key);
   if (running) return running;
   const failed = failures.get(key);
   if (failed && Date.now() - failed < RETRY_AFTER) return Promise.reject(new Error("Lyrics recently failed"));
-  const request = resolve(track).then((value) => {
+  const ask: Promise<Stored> = !track.title.trim() || !track.artist.trim() ? Promise.resolve(null) : lrclibLyrics(track);
+  const request = ask.then((value) => {
     failures.delete(key);
     remember(key, value);
     return value;
@@ -145,6 +140,15 @@ export function loadLyrics(track: LyricsTrack): Promise<Stored> {
   }).finally(() => pending.delete(key));
   pending.set(key, request);
   return request;
+}
+
+/** Lyrics text for a track, from cache when possible. Rejects only on transient failures.
+ *  Core 3.4.0 (code check N1083): a song's own .lrc is read every time, before the cache, and never cached, so an
+ *  added, fixed or replaced file shows at once; the cache holds LRCLIB's answers only. */
+export function loadLyrics(track: LyricsTrack): Promise<Stored> {
+  const key = lyricsKey(track);
+  if (!track.path) return onlineLyrics(track, key);
+  return fromSidecar(track.path).then((own) => own ?? onlineLyrics(track, key));
 }
 
 function toLyrics(value: Stored): Lyrics {
@@ -161,9 +165,9 @@ export function useLyrics(track: LyricsTrack | undefined, enabled = true): Lyric
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled || !track || !key) return;
-    const known = cachedLyrics(key);
+    const known = track.path ? undefined : cachedLyrics(key);
     if (known !== undefined) {
-      setResult((previous) => previous?.key === key && previous.lyrics.state !== "loading" ? previous : { key, lyrics: toLyrics(known) });
+      setResult((previous) => previous?.key === key && previous.lyrics.state === "ready" ? previous : { key, lyrics: toLyrics(known) }); // Core 3.5.0 (code check N1084): a failure placeholder gives way to lyrics found since
       return;
     }
     let current = true;

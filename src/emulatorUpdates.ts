@@ -4,7 +4,7 @@ import { activityProgress, downloadRate, trackActivityTransfer, type DownloadSam
 import { activityEmulator, emulatorPresets } from "./emulator";
 import { t } from "./i18n";
 import { openAsterSettings } from "./settingsRoute";
-import { rescan, useStore } from "./store";
+import { readMovedGames, rescan, useStore } from "./store";
 import type { Settings } from "./types";
 
 /** One emulator's update (or an install Aster started by itself), from emulator_portable.rs. */
@@ -69,6 +69,9 @@ export function followEmulatorUpdates() {
         confirmation: { title: t("Stop the {name} update?", { name }), description: t("It starts again at the next start of Aster.") } } : undefined,
     });
   }).catch(() => { started = false; });
+
+  // Emulated games whose files changed folder kept their card: it only learned where they are now.
+  void listen("aster:emulated-games-moved", () => { void readMovedGames(); }).catch(() => {});
 
   // The original Xbox games moved from xemu to xbased in the background: the emulator list and the
   // library are read again, so Settings and the games show xbased at once.

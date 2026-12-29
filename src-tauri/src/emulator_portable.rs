@@ -65,14 +65,14 @@ const RETROARCH_PLATFORMS: &[(&str, &str, &[&str])] = &[
     ("fbneo", "fbneo_libretro.dll", &["zip", "7z"]),
     ("dos", "dosbox_pure_libretro.dll", &["dosz", "zip"]),
     ("scummvm", "scummvm_libretro.dll", &["scummvm"]),
-    ("nes", "fceumm_libretro.dll", &["nes", "unif", "unf"]),
+    ("nes", "fceumm_libretro.dll", &["nes", "unif", "unf", "zip", "7z"]),
     ("fds", "fceumm_libretro.dll", &["fds"]),
     ("snes", "snes9x_libretro.dll", &["sfc", "smc", "swc", "fig"]),
-    ("gb", "mgba_libretro.dll", &["gb"]),
-    ("gbc", "mgba_libretro.dll", &["gbc"]),
+    ("gb", "mgba_libretro.dll", &["gb", "zip", "7z"]),
+    ("gbc", "mgba_libretro.dll", &["gbc", "zip", "7z"]),
     ("gba", "mgba_libretro.dll", &["gba", "zip", "7z"]),
-    ("n64", "mupen64plus_next_libretro.dll", &["n64", "v64", "z64"]),
-    ("nds", "melondsds_libretro.dll", &["nds"]),
+    ("n64", "mupen64plus_next_libretro.dll", &["n64", "v64", "z64", "zip", "7z"]),
+    ("nds", "melondsds_libretro.dll", &["nds", "zip", "7z"]),
     ("master-system", "genesis_plus_gx_libretro.dll", &["sms"]),
     ("mega-drive", "genesis_plus_gx_libretro.dll", &["gen", "mdx", "md", "smd", "bin"]),
 ];
@@ -344,7 +344,10 @@ impl Extraction<'_> {
             // Preserve the usual Windows trust prompt when the archive was acquired by Aster.
             let mut zone = path.into_os_string();
             zone.push(":Zone.Identifier");
-            fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n").map_err(|_| FAILED)?;
+            // Core 3.5.0 (code check N0752): exFAT and FAT32 keep no such mark; the install goes on without it.
+            if fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n").is_err() {
+                crate::log::warn("[core:emulators] the download mark couldn't be written (the drive keeps none); installing without it");
+            }
         }
         Ok(())
     }
@@ -480,7 +483,16 @@ fn add_retroarch_cores(target: &Path, package: &Package, stage: &Path, selected:
         let destination = target.join("cores").join(member.file_name().ok_or(INVALID)?);
         // The staging directory is on the same volume. Linking publishes a complete file
         // without replacing a DLL created by someone else during extraction.
-        fs::hard_link(stage.join(member), destination).map_err(|_| FAILED)?;
+        if fs::hard_link(stage.join(&member), &destination).is_err() {
+            // Core 3.5.0 (N0752): exFAT and FAT32 have no links: a copy under a temp name, then renamed, still never over a
+            // DLL someone else made meanwhile.
+            if destination.exists() { return Err(FAILED.into()); }
+            let mut temp = destination.clone().into_os_string();
+            temp.push(".aster-new");
+            let temp = PathBuf::from(temp);
+            let copied = fs::copy(stage.join(member), &temp).is_ok() && !destination.exists() && fs::rename(&temp, &destination).is_ok();
+            if !copied { let _ = fs::remove_file(&temp); return Err(FAILED.into()); }
+        }
     }
     Ok(())
 }
@@ -703,9 +715,18 @@ async fn install_reporting(package: Package, report: impl Fn(&str, u64, u64)) ->
     let _installing = INSTALL.lock().await;
     let root = directory();
     prepare_root(&root)?;
-    recover_interrupted(&root);
     let target = root.join(package.id);
-    let repair = if target.exists() {
+    let missing_before = !target.exists();
+    recover_interrupted(&root);
+    // N0746 (Core 3.4.0): an update cut short just got its emulator back: it is installed, nothing more to do now.
+    if missing_before && target.exists() {
+        crate::log::info(&format!("emulator {}: the version from an interrupted update is back in place", package.id));
+        return Ok(());
+    }
+    // The folder is there without its program (an antivirus took it, a disk error): it is installed again
+    // around the player's data.
+    let broken = target.is_dir() && plain_path(&target) && !target.join(package.executable).exists();
+    let repair = if target.exists() && !broken {
         let missing = missing_retroarch_cores(&target, &package)?;
         if missing.is_empty() { return Ok(()); }
         Some(missing)
@@ -728,10 +749,15 @@ async fn install_reporting(package: Package, report: impl Fn(&str, u64, u64)) ->
     }
     let DownloadedPackage { archive, archive_path, cores } = download_package(&root, &package, None, &progress).await?.ok_or(FAILED)?;
     progress("extract", total);
+    let folder = root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (cores, extra_path) = cores.map_or((None, None), |(file, path)| (Some(file), Some(path)));
-        let contents = build_contents(&stage.0, &package, archive, cores)?;
-        fs::rename(&contents, &target).map_err(|_| FAILED)?;
+        let contents = checked_contents(&stage.0, &package, archive, cores, &archive_path, extra_path.as_deref())?;
+        if broken { replace_installed(&folder, &target, &contents)?; }
+        else {
+            flush_tree(&contents).map_err(|_| FAILED)?;
+            fs::rename(&contents, &target).map_err(|_| FAILED)?;
+        }
         remove_downloads(package.id, std::iter::once(archive_path).chain(extra_path));
         crate::log::info(&format!("emulator {}: portable archive verified ({})", package.id, package.source.sha256));
         Ok::<(), Failure>(())
@@ -757,6 +783,14 @@ fn remove_downloads(id: &str, paths: impl Iterator<Item = PathBuf>) {
             crate::failure::warn(Code::EmulatorCleanupFailed, &format!("emulator {id}: could not remove download ({error})"));
         }
     }
+}
+
+/// `build_contents`, and an archive that turns out damaged is not kept: with no published checksum (Eden's
+/// nightlies) the same broken file would otherwise be tried again at every start.
+fn checked_contents(stage: &Path, package: &Package, archive: File, cores: Option<File>, archive_path: &Path, cores_path: Option<&Path>) -> Result<PathBuf, String> {
+    build_contents(stage, package, archive, cores).inspect_err(|error| if error == INVALID {
+        remove_downloads(package.id, std::iter::once(archive_path).chain(cores_path).map(Path::to_owned));
+    })
 }
 
 /// The verified archives unpacked into `stage`, with the folders and settings files that keep the
@@ -814,6 +848,9 @@ fn build_contents(stage: &Path, package: &Package, archive: File, cores: Option<
         config.write_all(content.as_bytes()).map_err(|_| FAILED)?;
         config.sync_all().map_err(|_| FAILED)?;
     }
+    // Core 3.5.0 (code check N0750): a new RetroArch already starts on XAudio, so the one-time move off WASAPI is marked done
+    // here; WASAPI chosen before the next start then stays chosen.
+    if package.id == "retroarch" { fs::write(contents.join(".aster-audio-xaudio"), "").map_err(|_| FAILED)?; }
     if package.id == "xbased" {
         crate::emulators::xbased_setup::initialize_portable(&contents).map_err(|_| FAILED)?;
     } else if package.id == "pcsx2" {
@@ -853,7 +890,7 @@ pub(crate) fn migrate_retroarch_audio() {
     if changed {
         let mut out = lines.join("\n");
         out.push('\n');
-        if fs::write(&config, out).is_err() { crate::log::warn("RetroArch audio: could not switch to XAudio"); return; }
+        if crate::store::write_whole(&config, out.as_bytes()).is_err() { crate::log::warn("RetroArch audio: could not switch to XAudio"); return; }
         crate::log::info("RetroArch audio: WASAPI (which can take the output for itself) switched to XAudio");
     }
     let _ = fs::write(&done, "");
@@ -899,6 +936,11 @@ fn program_file(path: &Path) -> bool {
 fn shipped_folders(id: &str) -> &'static [&'static str] {
     match id {
         "xbased" => &["mods", "cheats", "shaders", "fonts", "licenses"],
+        // N0745 (Core 3.4.0): the game databases and compatibility files each package ships (PCSX2's GameIndex, DuckStation's
+        // gamedb, Dolphin's Sys/GameSettings, PPSSPP's compat.ini) come from the new version, never from the old one.
+        "pcsx2" | "duckstation" => &["resources"],
+        "dolphin" => &["Sys"],
+        "ppsspp" => &["assets"],
         _ => &[],
     }
 }
@@ -949,6 +991,9 @@ fn carry_user_data_except(old: &Path, new: &Path, merge: bool, profile_root: &Pa
         } else if merge && program_file(&from) {
             continue;
         }
+        // The same file under a second name: nothing is copied, so gigabytes of saves and installed games take
+        // no time and no space, and the old version keeps its own entry until the new one is in place.
+        if fs::hard_link(&from, &to).is_ok() { continue; }
         let mut output = OpenOptions::new().write(true).create_new(true).open(&to)?;
         let copied = io::copy(&mut File::open(&from)?, &mut output)?;
         if copied != metadata.len() {
@@ -972,44 +1017,154 @@ fn linked_entry(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-/// Puts `fresh` in place of `target`, carrying the player's data over. The old version is deleted. Renaming the old folder fails while the emulator (or a game in it) runs, and then nothing changes.
+/// Every file of a tree with its size and time. Read from the files themselves: a folder's own list can be
+/// late for a file that has two names.
+fn tree(folder: &Path) -> io::Result<BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)>> {
+    let mut files = BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(current) = folders.pop() {
+        for entry in fs::read_dir(&current)? {
+            let path = entry?.path();
+            let metadata = fs::symlink_metadata(&path)?;
+            if metadata.is_dir() && !linked_entry(&metadata) { folders.push(path); continue; }
+            let relative = path.strip_prefix(folder).map_err(io::Error::other)?.to_owned();
+            files.insert(relative, (metadata.len(), metadata.modified().ok()));
+        }
+    }
+    Ok(files)
+}
+
+/// Writes what was just extracted through to the disk: after a power cut a renamed folder must not hold files
+/// that are still empty.
+fn flush_tree(folder: &Path) -> io::Result<()> {
+    let files: Vec<PathBuf> = tree(folder)?.into_keys().map(|path| folder.join(path)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8.min(files.len())).map(|_| scope.spawn(|| -> io::Result<()> {
+            while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                match OpenOptions::new().write(true).open(path).and_then(|file| file.sync_all()) {
+                    // A read-only file, or one an antivirus is looking at: Windows writes it on its own.
+                    Err(error) if !matches!(error.kind(), io::ErrorKind::PermissionDenied) && error.raw_os_error() != Some(32) => return Err(error),
+                    _ => {}
+                }
+            }
+            Ok(())
+        })).collect();
+        workers.into_iter().try_for_each(|worker| worker.join().unwrap_or_else(|_| Err(io::Error::other("flush stopped"))))
+    })
+}
+
+/// Puts `fresh` in place of `target`, carrying the player's data over.
 pub(crate) fn replace_installed(root: &Path, target: &Path, fresh: &Path) -> Result<(), Failure> {
+    replace_when(root, target, fresh, || Ok(()))
+}
+
+/// Andrea, 27 Dec: «Gli aggiornamenti degli emulatori vanno fatti in sicurezza» against shutdowns and crashes.
+/// Everything slow happens beside the installed version, which stays whole and usable: at any moment the PC can go
+/// off and what is in its place is either the old version or the new one. Only two renames are left for the end;
+/// between them the old version waits under a name `restore_interrupted` puts back at the next start, before the
+/// library is read. `ready` is asked right before them and holds the launches meanwhile. Renaming the old folder
+/// fails while the emulator (or a game in it) runs, and then nothing changes.
+fn replace_when<G>(root: &Path, target: &Path, fresh: &Path, ready: impl FnOnce() -> Result<G, Failure>) -> Result<(), Failure> {
     let name = target.file_name().and_then(|name| name.to_str()).ok_or(FAILED)?;
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let backup_name = format!(".previous-intact-{name}-{nonce}");
     let previous = root.join(&backup_name);
-    fs::rename(target, &previous).map_err(|_| BUSY)?;
-    let result = (|| {
-        carry_user_data_except(&previous, fresh, true, &previous, name)?;
+    // N0747 (Core 3.4.0): the update copies the player's data into the new version before the old one goes, so the drive
+    // must hold the old tree once more (with room to spare); otherwise nothing is touched and the log says why.
+    if let Some(free) = crate::store_game_operations::free_bytes(root) {
+        let needed = tree_size(target, 32).saturating_add(512 << 20);
+        if free < needed {
+            crate::failure::warn(Code::EmulatorUpdateFailed, &format!("emulator {name}: not updated, the drive has {} MB free and the update needs about {} MB",
+                free >> 20, needed >> 20));
+            return Err("Not enough free space on the drive to update the emulator".into());
+        }
+    }
+    let before = (|| {
+        flush_tree(fresh)?;
+        let before = tree(target)?;
+        carry_user_data_except(target, fresh, true, target, name)?;
         let mut receipt = OpenOptions::new().write(true).create_new(true).open(fresh.join(UPDATE_RECEIPT))?;
         receipt.write_all(backup_name.as_bytes())?;
         receipt.sync_all()?;
-        drop(receipt);
-        fs::rename(fresh, target)
-    })();
+        Ok::<_, io::Error>(before)
+    })().map_err(|error| {
+        crate::failure::warn(Code::EmulatorUpdateFailed, &format!("emulator {name}: the new version could not be prepared, the installed one was not touched ({error})"));
+        Failure::from(FAILED)
+    })?;
+    let launches = ready()?;
+    fs::rename(target, &previous).map_err(|_| BUSY)?;
+    // Played while the new version was being prepared: what was saved since is only in the old one.
+    if tree(&previous).ok().as_ref() != Some(&before) {
+        put_back(&previous, target, name);
+        return Err(BUSY);
+    }
+    let result = fs::rename(fresh, target);
     if let Err(error) = result {
         crate::failure::warn(Code::EmulatorUpdateFailed, &format!("emulator {name}: rolling back an interrupted replacement ({error})"));
-        if fs::rename(&previous, target).is_err() {
-            crate::failure::warn(Code::EmulatorUpdateFailed, &format!("emulator {name}: the previous version stays in {}", previous.display()));
-        }
+        put_back(&previous, target, name);
         return Err(FAILED.into());
     }
+    drop(launches);
+    // Core 3.1.0 (item 11): the old version is kept to go back to, not deleted (eternal/emu_keep.rs).
     crate::eternal::emu_keep::keep_previous(root, name, &previous); // Core 3.1.0 (item 11): kept to go back to, not deleted
     Ok(())
 }
 
+/// N0747: the bytes of the files under `path` (links are not followed).
+fn tree_size(path: &Path, depth: u8) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() { return meta.len(); }
+    if !meta.is_dir() || depth == 0 { return 0; }
+    fs::read_dir(path).map_or(0, |entries| entries.flatten().map(|entry| tree_size(&entry.path(), depth - 1)).fold(0u64, u64::saturating_add))
+}
+
+/// An antivirus or the indexer can hold a folder for a moment.
+fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..8 {
+        if fs::rename(from, to).is_ok() { return Ok(()); }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    fs::rename(from, to)
+}
+
+fn put_back(previous: &Path, target: &Path, name: &str) {
+    if rename_patiently(previous, target).is_err() {
+        crate::failure::warn(Code::EmulatorUpdateFailed, &format!("emulator {name}: the previous version stays in {}, it returns at the next start", previous.display()));
+    }
+}
+
 /// Andrea, 9 Dec: an update replaces the old version, it does not keep it («è un aggiornamento!»). What is
 /// left here is the old tree after the player's data have been committed to the new version.
-fn recycle(path: &Path, id: &str) {
+fn recycle(path: &Path, id: &str) { delete_previous(&set_aside(path), id); }
+
+/// Under this name a half-deleted tree is never taken for a version to put back.
+fn set_aside(path: &Path) -> PathBuf {
+    path.file_name().and_then(|name| name.to_str()).map(|name| path.with_file_name(format!(".discard-{}", name.trim_start_matches('.'))))
+        .filter(|leaving| fs::rename(path, leaving).is_ok()).unwrap_or_else(|| path.to_owned())
+}
+
+fn delete_previous(path: &Path, id: &str) {
     match fs::remove_dir_all(path) {
         Ok(()) => crate::log::info(&format!("emulator {id}: previous version deleted")),
         Err(error) => crate::failure::warn(Code::EmulatorCleanupFailed, &format!("emulator {id}: could not delete the previous version ({error})")),
     }
 }
 
+/// At every start, before the library is read: an emulator whose update was cut off between its two renames is
+/// back in its place, so its games never look uninstalled.
+pub(crate) fn restore_interrupted() {
+    let root = directory();
+    if !root.is_dir() || !plain_path(&root) { return; }
+    let Ok(_installing) = INSTALL.try_lock() else { return };
+    recover(&root, false);
+}
+
 /// Restore a previous tree if the target is missing. Remove complete backups
 /// from the new updater only when the replacement was installed.
-fn recover_interrupted(root: &Path) {
+fn recover_interrupted(root: &Path) { recover(root, true); }
+
+fn recover(root: &Path, clean: bool) {
     let Ok(entries) = fs::read_dir(root) else { return };
     let mut backups = Vec::new();
     // What an Aster that was closed or crashed during an extraction left behind (another process id: this
@@ -1017,9 +1172,9 @@ fn recover_interrupted(root: &Path) {
     let own = format!(".incoming-{}-", std::process::id());
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".incoming-") && !name.starts_with(&own) {
+        if name.starts_with(".incoming-") && !name.starts_with(&own) || name.starts_with(".discard-") {
             let path = entry.path();
-            if path.is_dir() && plain_path(&path) { let _ = fs::remove_dir_all(&path); }
+            if clean && path.is_dir() && plain_path(&path) { let _ = fs::remove_dir_all(&path); }
             continue;
         }
         let intact = name.starts_with(".previous-intact-");
@@ -1035,7 +1190,7 @@ fn recover_interrupted(root: &Path) {
     for (intact, _, target, previous, name) in backups {
         let Some(id) = target.file_name().and_then(|name| name.to_str()) else { continue; };
         match fs::symlink_metadata(&target) {
-            Ok(meta) if intact && meta.is_dir() && !linked_entry(&meta) => {
+            Ok(meta) if clean && intact && meta.is_dir() && !linked_entry(&meta) => {
                 let receipt = target.join(UPDATE_RECEIPT);
                 if receipt.is_file() && plain_path(&receipt)
                     && fs::read_to_string(receipt).is_ok_and(|committed| committed == name)
@@ -1044,8 +1199,10 @@ fn recover_interrupted(root: &Path) {
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if fs::rename(&previous, &target).is_ok() {
-                    crate::log::info(&format!("emulator {id}: interrupted update undone"));
+                match rename_patiently(&previous, &target) {
+                    Ok(()) => crate::log::info(&format!("emulator {id}: interrupted update undone")),
+                    Err(error) => crate::failure::warn(Code::EmulatorUpdateFailed,
+                        &format!("emulator {id}: its version from before an interrupted update could not be put back yet ({error})")),
                 }
             }
             // A legacy backup next to a target may hold the only copy of some data.
@@ -1053,6 +1210,10 @@ fn recover_interrupted(root: &Path) {
         }
     }
 }
+
+/// The package whose program was already put back once on its own: something on this PC takes it away again, and
+/// downloading it at every start would not help. The player can still install it.
+fn repaired(root: &Path, id: &str) -> PathBuf { root.join(format!(".repaired-{id}")) }
 
 fn installed_package(target: &Path) -> Option<String> {
     fs::read_to_string(target.join(PACKAGE_MARK)).ok().map(|value| value.trim().to_owned())
@@ -1109,7 +1270,7 @@ async fn newest(id: &'static str) -> Result<(Package, String), String> {
     };
     let request = crate::art::client().get(format!("https://api.github.com/repos/{repo}/releases/latest"))
         .header("Accept", "application/vnd.github+json");
-    let release = crate::art::get_json(request).await.ok_or("GitHub did not answer")?;
+    let release = crate::art::fetch_json(request).await.map_err(|reason| format!("GitHub did not answer: {reason}"))?;
     let tag = release.get("tag_name").and_then(serde_json::Value::as_str).filter(|tag| tag.len() <= 80).unwrap_or_default().to_owned();
     // The newest release is the one this Aster already knows, with its own checksum: nothing to look up.
     // Older releases (Cemu's) carry no checksum on GitHub, and every check used to end as a failure.
@@ -1135,7 +1296,7 @@ fn eden_windows_build(tag: &str, notes: &str) -> Option<String> {
 /// Eden publishes its builds as nightlies on its own Forgejo (Andrea's choice for Switch).
 async fn newest_eden(pinned: Package) -> Result<(Package, String), String> {
     let request = crate::art::client().get("https://git.eden-emu.dev/api/v1/repos/eden-ci/nightly/releases/latest");
-    let release = crate::art::get_json(request).await.ok_or("Eden's server did not answer")?;
+    let release = crate::art::fetch_json(request).await.map_err(|reason| format!("Eden's server did not answer: {reason}"))?;
     let tag = release.get("tag_name").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
     let notes = release.get("body").and_then(serde_json::Value::as_str).unwrap_or_default();
     let url = eden_windows_build(&tag, notes).ok_or("the nightly has no Windows build")?;
@@ -1154,6 +1315,9 @@ pub(crate) fn update_in_background(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         {
             let _installing = INSTALL.lock().await;
+            // N0746 (Core 3.4.0): an emulator left missing by an update that was cut short comes back first, not 45 s later.
+            let root = directory();
+            if root.is_dir() && plain_path(&root) { recover_interrupted(&root); }
             // Core 3.3.0: only with his switch (Settings › Emulation › Game patches).
             if crate::eternal::emu_launch::patches_by_themselves(&app) { xenia_patches::provision(&directory()).await; }
         }
@@ -1172,12 +1336,21 @@ pub(crate) fn update_in_background(app: AppHandle) {
                 Ok(found) => found,
                 Err(error) => { crate::log::info(&format!("emulator {id}: no update check this time ({error})")); continue; }
             };
-            if installed_package(&target) == Some(package.source.key()) { continue; }
-            if !crate::eternal::emu_keep::may_update(&app, id, &target, &version) { continue; } // Core 3.1.0 (item 11)
+            let whole = target.join(package.executable).exists();
+            let key = package.source.key();
+            if whole {
+                if installed_package(&target) == Some(package.source.key()) { continue; }
+                if !crate::eternal::emu_keep::may_update(&app, id, &target, &version) { continue; } // Core 3.1.0 (item 11)
+            } else {
+                if fs::read_to_string(repaired(&root, id)).is_ok_and(|done| done == key) { continue; }
+                crate::log::warn(&format!("emulator {id}: its program is missing, it is installed again around the player's data"));
+            }
             let cancel = std::sync::Arc::new(AtomicBool::new(false));
             if let Ok(mut running) = UPDATE_CANCEL.lock() { running.push((id, cancel.clone())); }
             let result = update(&app, &root, &target, package, &version, &cancel).await;
             if let Ok(mut running) = UPDATE_CANCEL.lock() { running.retain(|(running, _)| running != id); }
+            // Only a repair that worked counts: without a connection it is tried again at the next start.
+            if !whole && matches!(result, Ok(true)) { let _ = fs::write(repaired(&root, id), &key); }
             let phase = match result {
                 Ok(true) => { crate::eternal::emu_keep::updated(&target, &version); crate::log::info(&format!("emulator {id}: updated to {version}")); "done" }
                 Ok(false) => {
@@ -1252,13 +1425,18 @@ async fn update(app: &AppHandle, root: &Path, target: &Path, package: Package, v
     tauri::async_runtime::spawn_blocking(move || {
         let stage = Staging::create(&root).map_err(|_| FAILED)?;
         let (cores, extra_path) = cores.map_or((None, None), |(file, path)| (Some(file), Some(path)));
-        let fresh = build_contents(&stage.0, &package, archive, cores)?;
-        #[cfg(windows)]
-        let _cemu_launch = (id == "cemu").then(crate::emulators::cemu_ready::lock_for_update).transpose().map_err(|_| BUSY)?;
-        if crate::emulators::managed_binary_running(&target.join(package.executable)).unwrap_or(true) {
-            return Err(BUSY);
-        }
-        replace_installed(&root, &target, &fresh)?;
+        let program = target.join(package.executable);
+        let open = || program.exists() && crate::emulators::managed_binary_running(&program).unwrap_or(true);
+        if open() { return Err(BUSY); }
+        let fresh = checked_contents(&stage.0, &package, archive, cores, &archive_path, extra_path.as_deref())?;
+        replace_when(&root, &target, &fresh, || {
+            // No game starts between this look and the new version being in place.
+            #[cfg(windows)]
+            let launches = crate::emulators::cemu_ready::lock_for_update().map_err(|_| BUSY)?;
+            #[cfg(not(windows))]
+            let launches = ();
+            if open() { Err(BUSY) } else { Ok(launches) }
+        })?;
         // The archive stays while the emulator is open, so the next start does not download it again.
         remove_downloads(package.id, std::iter::once(archive_path).chain(extra_path));
         Ok::<(), Failure>(())
@@ -1470,6 +1648,48 @@ mod tests {
         assert_eq!(fs::read_to_string(stage.0.join("pcsx2/memcards/Mcd001.ps2")).unwrap(), "save");
         assert!(!previous.exists());
         assert!(legacy.exists());
+    }
+
+    #[test]
+    fn a_game_played_while_the_update_is_prepared_keeps_its_save_and_the_old_version() {
+        let stage = Staging::create(&std::env::temp_dir()).unwrap();
+        let target = stage.0.join("pcsx2");
+        let fresh = stage.0.join("fresh");
+        fs::create_dir_all(target.join("memcards")).unwrap();
+        fs::write(target.join("memcards/Mcd001.ps2"), "save").unwrap();
+        fs::write(target.join(PACKAGE_MARK), "old").unwrap();
+        fs::create_dir(&fresh).unwrap();
+        fs::write(fresh.join(PACKAGE_MARK), "new").unwrap();
+        let result = replace_when(&stage.0, &target, &fresh, || {
+            // Until this moment the installed version is whole and in its place.
+            assert_eq!(installed_package(&target).as_deref(), Some("old"));
+            fs::write(target.join("memcards/Mcd002.ps2"), "later save").unwrap();
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(installed_package(&target).as_deref(), Some("old"));
+        assert_eq!(fs::read_to_string(target.join("memcards/Mcd001.ps2")).unwrap(), "save");
+        assert_eq!(fs::read_to_string(target.join("memcards/Mcd002.ps2")).unwrap(), "later save");
+        let refused = stage.0.join("refused");
+        fs::create_dir(&refused).unwrap();
+        assert!(replace_when(&stage.0, &target, &refused, || Err::<(), _>(BUSY)).is_err());
+        assert_eq!(installed_package(&target).as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn the_start_puts_back_the_old_version_and_leaves_the_cleaning_for_later() {
+        let stage = Staging::create(&std::env::temp_dir()).unwrap();
+        let previous = stage.0.join(".previous-intact-duckstation-7");
+        let half = stage.0.join(".discard-previous-intact-duckstation-6");
+        let other = stage.0.join(".incoming-1-1");
+        for folder in [&previous, &half, &other] { fs::create_dir(folder).unwrap(); }
+        fs::write(previous.join("duckstation-qt-x64-ReleaseLTCG.exe"), "program").unwrap();
+        recover(&stage.0, false);
+        assert!(stage.0.join("duckstation/duckstation-qt-x64-ReleaseLTCG.exe").is_file());
+        assert!(half.exists() && other.exists());
+        recover(&stage.0, true);
+        assert!(!half.exists() && !other.exists());
+        assert!(stage.0.join("duckstation").is_dir());
     }
 
     #[test]

@@ -97,7 +97,25 @@ export function playCinemaConversion(video: HTMLVideoElement, input: ConversionI
           if (Number.isFinite(source.duration) && source.duration > 0) onFinish(source.duration);
           break;
         }
-        buffer.appendBuffer(bytes);
+        // Core 3.4.0 (code check N0970): WebView2 also caps a video buffer by size (about 150 MB), so a
+        // high-bitrate film fills it before 30 s. A full buffer drops what was played, waits and tries the same bytes again.
+        for (;;) {
+          try {
+            buffer.appendBuffer(bytes);
+            break;
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === "QuotaExceededError") || signal.aborted) throw error;
+            const played = buffer.buffered;
+            const now = video.currentTime;
+            if (played.length && now - 2 > played.start(0)) {
+              buffer.remove(played.start(0), now - 2);
+              await waitFor(buffer, "updateend", signal);
+            }
+            await waitForBufferProgress(signal);
+            if (signal.aborted) break;
+          }
+        }
+        if (signal.aborted) break;
         await waitFor(buffer, "updateend", signal);
       }
     } catch (error) {

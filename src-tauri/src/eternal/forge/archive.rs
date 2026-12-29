@@ -26,6 +26,33 @@ fn safe_member(path: &Path) -> bool {
     path.components().all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
+/// Core 3.4.0 (code check notes N0080, N1283): what the archive's files add up to once unpacked, from its index, so the
+/// room for them is checked before unpacking. None when it can't be read (unpacking then says why).
+pub fn unpacked_size(archive: &Path) -> Option<u64> {
+    match kind(archive) {
+        Kind::Zip => {
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).ok()?).ok()?;
+            let mut total = 0u64;
+            for index in 0..zip.len().min(200_000) { total = total.saturating_add(zip.by_index(index).ok()?.size()); }
+            Some(total)
+        }
+        Kind::SevenZip => {
+            let file = std::fs::File::open(archive).ok()?;
+            let reader = sevenz_rust2::ArchiveReader::new_with_memory_limit(file, sevenz_rust2::Password::empty(), 2 * 1024 * 1024).ok()?;
+            Some(reader.archive().files.iter().map(|entry| entry.size()).fold(0u64, u64::saturating_add))
+        }
+        _ => std::fs::metadata(archive).ok().map(|meta| meta.len()),
+    }
+}
+
+/// A write that failed because the drive is full, told apart from a damaged archive (notes N0080).
+fn write_error(error: &std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(112) | Some(39) => "The game's drive filled up while unpacking. Free some space and try again.".into(),
+        _ => BROKEN.into(),
+    }
+}
+
 /// Unpacks into `into` (created). A single file that isn't an archive is copied in as it is.
 pub fn unpack(archive: &Path, into: &Path, name_hint: &str) -> Result<(), String> {
     std::fs::create_dir_all(into).map_err(|error| error.to_string())?;
@@ -42,7 +69,7 @@ pub fn unpack(archive: &Path, into: &Path, name_hint: &str) -> Result<(), String
                 let target = into.join(&path);
                 if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
                 let mut file = std::fs::File::create(&target).map_err(|error| error.to_string())?;
-                std::io::copy(&mut entry, &mut file).map_err(|_| BROKEN)?;
+                std::io::copy(&mut entry, &mut file).map_err(|error| write_error(&error))?;
             }
             Ok(())
         }

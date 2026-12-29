@@ -46,7 +46,14 @@ fn resource_folders(app: &AppHandle, by_itself: bool) -> Vec<PathBuf> {
         .filter_map(|target| Some(Path::new(&target.executable).parent()?.join("resources")))); }
     let mut seen = HashSet::new();
     folders.into_iter()
-        .filter(|folder| folder.join("patches.zip").is_file())
+        .filter(|folder| {
+            // Core 3.4.0: an earlier swap that stopped halfway left only `patches.zip.previous`; put it back.
+            let (current, previous) = (folder.join("patches.zip"), folder.join("patches.zip.previous"));
+            if !current.is_file() && previous.is_file() && fs::copy(&previous, &current).is_ok() {
+                crate::log::warn(&format!("[core:patches] put back patches.zip from the copy beside it in {}", folder.display()));
+            }
+            current.is_file()
+        })
         .filter(|folder| seen.insert(folder.to_string_lossy().to_lowercase()))
         .collect()
 }
@@ -112,8 +119,10 @@ async fn refresh(app: &AppHandle, by_itself: bool) -> Result<WidescreenPatchesRe
     for folder in &stale {
         let target = folder.join("patches.zip");
         let incoming = folder.join("patches.zip.download");
+        // Core 3.4.0: the old file is copied aside and the new one renamed over it, so patches.zip is never missing,
+        // even when the last step fails or the PC goes off in between.
         let written = fs::copy(&downloaded, &incoming).is_ok()
-            && fs::rename(&target, folder.join("patches.zip.previous")).is_ok()
+            && fs::copy(&target, folder.join("patches.zip.previous")).is_ok()
             && fs::rename(&incoming, &target).is_ok();
         if written { updated += 1; } else {
             let _ = fs::remove_file(&incoming);

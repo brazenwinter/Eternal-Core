@@ -165,7 +165,8 @@ test("M3: the Library's and Emulation's grid slides in from the shoulder's side,
   assert.match(libraryBar, /\{ opacity: 0, translate: `\$\{shift\}px 0` \}/);
   assert.match(libraryBar, /delay: staggerMs\(rows\[i\]\), fill: "backwards"/);
   const library = read("../../views/Library.tsx");
-  assert.match(library, /useGridSlide\(grid, filterPage, f, filters\.length, coreBar && !reduced\)/);
+  // 3.4.0: console pages pass their own step (covers one after another, M34Motion4).
+  assert.match(library, /useGridSlide\(grid, filterPage, f, filters\.length, coreBar && !reduced(\)|, emulation && !custom && filter\.console \? CONSOLE_PAGE_SLIDE : undefined\))/);
 });
 
 // ---- M5: the source guard ---------------------------------------------------------------------------------------------

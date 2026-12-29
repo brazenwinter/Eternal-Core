@@ -84,3 +84,6 @@
 .core-options-beat-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: #f4f4f1; }
 .core-beat-mark { position: absolute; top: -.25rem; width: 2px; height: .875rem; margin-left: -1px; background: rgb(244 244 241 / .45); }
 .core-options-beat p { margin: .5625rem .875rem 0; font-size: .875rem; font-weight: 600; color: rgb(244 244 241 / .62); }
+
+/* 3.5.0 (3.4.0 tour note 34): a sheet narrower than 36 rem (sheetBox.ts) lays its rows in one column, so tiles never overlap. */
+.game-menu-overlay[data-core-sheet][data-core-sheet-narrow] .game-menu-items { grid-template-columns: minmax(0, 1fr); }

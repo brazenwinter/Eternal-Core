@@ -28,6 +28,8 @@ pub(crate) fn verified_player(state: &AppState) -> Result<Option<u32>, String> {
         }
         // Cold start: consult the remembered local profile only when no client is running.
         active = crate::library::steam::current_user().and_then(|(id, _)| id.checked_sub(BASE)?.try_into().ok());
+        // Nobody remembered is not somebody else: Steam asks for the sign-in when it opens.
+        if signed_in && linked.is_some() && active.is_none() { return Err(NOT_SIGNED_IN.into()); }
     }
     if signed_in && (linked.is_none() || !same_account(linked, active)) { return Err(MISMATCH.into()); }
     Ok(active.filter(|id| *id != 0))

@@ -386,9 +386,24 @@
     }
     return rows;
   }
+  // Andrea, 27 Dec: a friend with Discord's default picture was on the card twice. That picture carries no user ID,
+  // so the friend's row on the page could not be told from a stranger's. Every row of the friends page is a friend:
+  // the username printed on it, or a name only one friend has, says which.
+  function friendFinder(account) {
+    const key = name => String(name ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const byHandle = new Map(), byName = new Map();
+    for (const friend of friendDirectory(account) ?? []) {
+      const handle = friendHandle(friend.id);
+      if (handle) byHandle.set(handle, friend.id);
+      const name = key(friend.name);
+      byName.set(name, byName.has(name) ? null : friend.id);
+    }
+    return (handle, name) => byHandle.get(handle) ?? byName.get(key(name)) ?? undefined;
+  }
   // Conversation → friend, for every loaded one-to-one DM. A pinned conversation
   // that Discord has not drawn still names its friend, so it is never listed twice.
-  function dmOwners(account) {
+  // `others` receives the conversations with somebody who is not a friend, without saying who.
+  function dmOwners(account, others) {
     const self = ownUser()?.id;
     if (!snowflake(self) || (account && account !== self)) return;
     const channels = clientStore("ChannelStore");
@@ -402,7 +417,11 @@
       const list = room?.recipients ?? room?.rawRecipients;
       if (room?.type !== 1 || !snowflake(room.id) || !Array.isArray(list) || list.length !== 1) continue;
       const user = list[0]?.id ?? list[0];
-      if (!snowflake(user) || user === self || relationships.isFriend(user) !== true || relationships.isBlocked?.(user)) continue;
+      if (!snowflake(user) || user === self) continue;
+      if (relationships.isFriend(user) !== true || relationships.isBlocked?.(user)) {
+        if (others && others.length < 300) others.push(room.id);
+        continue;
+      }
       owners[room.id] = user;
       if (++count >= 300) break;
     }
@@ -1068,6 +1087,7 @@
     currentAccountId() { const id = ownUser()?.id; return snowflake(id) ? id : undefined; },
     friendHandle,
     friendDirectory,
+    friendFinder,
     // Read only already-loaded DM excerpts while the inbox is open. No channel change or read receipt.
     inbox(account, ids) {
       if (!snowflake(account) || ownUser()?.id !== account || !Array.isArray(ids)) return;

@@ -37,7 +37,7 @@ pub fn achievement_link_status(state: State<'_, AppState>, id: Option<String>) -
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_rpcs3_trophy_folder(state: State<'_, AppState>, folder: String) -> Result<(), String> {
     let value = if folder.is_empty() {
         String::new()
@@ -46,9 +46,13 @@ pub fn set_rpcs3_trophy_folder(state: State<'_, AppState>, folder: String) -> Re
         folder
     };
     let mut user = state.user.lock().unwrap();
+    // Core 3.5.0 (code check N0632): a folder removed by hand stays removed; choosing one again turns linking back on.
+    let off = value.is_empty();
     let original = std::mem::replace(&mut user.rpcs3_trophy_folder, value);
+    let original_off = std::mem::replace(&mut user.rpcs3_auto_link_off, off);
     if let Err(error) = state.save_user_checked(&user) {
         user.rpcs3_trophy_folder = original;
+        user.rpcs3_auto_link_off = original_off;
         return Err(error);
     }
     Ok(())
@@ -64,7 +68,7 @@ pub(crate) fn auto_link_rpcs3(app: tauri::AppHandle) {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     // Never a reason for Aster not to start: without its data yet, it simply waits for the next chance.
     let Some(state) = app.try_state::<AppState>() else { return };
-    if !state.user.lock().unwrap().rpcs3_trophy_folder.is_empty() { return; }
+    { let user = state.user.lock().unwrap(); if !user.rpcs3_trophy_folder.is_empty() || user.rpcs3_auto_link_off { return; } }
     if RUNNING.swap(true, Ordering::AcqRel) { return; }
     tauri::async_runtime::spawn(async move {
         let found = crate::emulators::emulator_discover(app.clone(), None).await;
@@ -76,7 +80,7 @@ pub(crate) fn auto_link_rpcs3(app: tauri::AppHandle) {
         if crate::rpcs3_trophies::profile(Path::new(&folder)).is_none() { return; }
         let Some(state) = app.try_state::<AppState>() else { return };
         let mut user = state.user.lock().unwrap();
-        if !user.rpcs3_trophy_folder.is_empty() { return; }
+        if !user.rpcs3_trophy_folder.is_empty() || user.rpcs3_auto_link_off { return; }
         user.rpcs3_trophy_folder = folder.clone();
         match state.save_user_checked(&user) {
             Ok(()) => crate::log::info(&format!("RPCS3 trophies linked by themselves ({} folder(s) found)", folders.len())),
@@ -352,7 +356,34 @@ async fn retro_context(state: &AppState, game: &Game) -> Result<(String, String,
 }
 
 /// Andrea, 11 Dec (E60): an emulated game without an ID finds its RetroAchievements game by itself, and keeps it.
+/// Core 3.4.0 (N0630): a ROM the site doesn't list (or whose version it doesn't support) is remembered as such, by game,
+/// path and file time, so the 3-second unlock poll doesn't hash a large disc image again and again while it runs.
+static UNKNOWN_ROMS: std::sync::Mutex<Vec<(String, String, u64, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn rom_stamp(path: &str) -> u64 {
+    std::fs::metadata(path).and_then(|meta| meta.modified()).ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|since| since.as_secs()).unwrap_or(0)
+}
+
 async fn identify(state: &AppState, game: &Game, account: &str, key: &str, rom: Option<(String, &'static str)>) -> Result<u32, String> {
+    let stamp = rom.as_ref().map(|(path, _)| rom_stamp(path)).unwrap_or(0);
+    let known_miss = rom.as_ref().and_then(|(path, _)| UNKNOWN_ROMS.lock().ok().and_then(|misses| misses.iter()
+        .find(|(id, at, time, _)| id == &game.id && at == path && *time == stamp).map(|(_, _, _, reason)| reason.clone())));
+    if let Some(reason) = known_miss { return Err(reason); }
+    let result = identify_once(state, game, account, key, rom.clone()).await;
+    if let (Err(reason), Some((path, _))) = (&result, &rom) {
+        if reason == crate::retro_identify::NOT_FOUND || reason == crate::retro_identify::VERSION_UNSUPPORTED {
+            if let Ok(mut misses) = UNKNOWN_ROMS.lock() {
+                misses.retain(|(id, _, _, _)| id != &game.id);
+                misses.push((game.id.clone(), path.clone(), stamp, reason.clone()));
+                if misses.len() > 64 { misses.remove(0); }
+            }
+        }
+    }
+    result
+}
+
+async fn identify_once(state: &AppState, game: &Game, account: &str, key: &str, rom: Option<(String, &'static str)>) -> Result<u32, String> {
     use crate::retro_identify::{self as identify, Found};
     let Some((path, platform)) = rom else { return Err("Set this game’s RetroAchievements ID in its achievement list".into()) };
     let console = identify::console(platform).ok_or(identify::CONSOLE_UNSUPPORTED)?;

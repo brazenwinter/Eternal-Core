@@ -25,7 +25,7 @@ import { useScreenEntry, useSettled } from "../motion";
 import { spotifyService, type MusicService } from "../musicService";
 import { spotifyFullImage, spotifyLargeImage, type SpotifyCatalog, type SpotifyCollection, type SpotifyLibraryKind, type SpotifyRecentTrack } from "../spotifyConnect";
 import { playlistCover, cardArtRevision, firstArtistHeader, heroArtists, pageArtists, rememberPageArtists, spotifyCardPictures, spotifyHeroPictures, subscribeCardArt, PROFILE_HOME_TITLES, spotifyPageKey, withRememberedRest, type SpotifyPage } from "../spotifyCatalog";
-import { toast } from "../store";
+import { toast, useStore } from "../store";
 import { moveMusicFocus } from "./musicProviderFocus";
 import "./music-big-picture.css";
 import "./music-provider.css";
@@ -35,7 +35,8 @@ type Filter = SpotifyLibraryKind;
 type GroupKind = "album" | "artist" | "playlist";
 type Group = { id: string; kind: GroupKind; title: string; artist?: string; cover?: string | null; remote: SpotifyCollection; tracks: SpotifyRecentTrack[] };
 type Route = { tab: Tab; group?: Group; backdrop?: SpotifyHomePicture };
-type Frame = { route: Route; focus: string; scroll: number; limit: number };
+// Core 3.5.0 (code check N1119): `extraPage` ("Show more") belongs to the page it was asked on: saved here, put back on Back.
+type Frame = { route: Route; focus: string; scroll: number; limit: number; extraPage?: number };
 /** Track rows drawn at a time, as in the Music widget's library (ControlCenterMusicLibrary.tsx):
     more follow as the selection or the scroll comes near the end of the drawn ones. */
 const TRACK_STEP = 100;
@@ -173,6 +174,13 @@ const SpotifyTrackRow = memo(function SpotifyTrackRow({ item, id, focused, numbe
 
 /** A list of tracks: its first `shown` rows. While more are left (`hasMore`), the last drawn
     row coming near the screen asks for the next ones, so scrolling by hand grows the list too. */
+/** Core 3.4.0 (code check N1115): the place of a row's song in its list, from its id (a later copy carries "#place"). */
+function trackRowIndex(items: SpotifyRecentTrack[], prefix: string, id: string) {
+  const copy = /#(\d+)$/.exec(id);
+  if (copy) return Number(copy[1]);
+  return items.findIndex((item) => prefix + ":" + item.uri === id);
+}
+
 function SpotifyTrackList({ label, items, prefix, queue, context, shown, hasMore, focused, viewport, onSelect, onPlay, onMore }: {
   label: string; items: SpotifyRecentTrack[]; prefix: string; queue: SpotifyRecentTrack[]; context?: TrackContext;
   shown: number; hasMore: boolean; focused: string; viewport: RefObject<HTMLDivElement | null>;
@@ -192,10 +200,16 @@ function SpotifyTrackList({ label, items, prefix, queue, context, shown, hasMore
     return () => observer.disconnect();
   }, [hasMore, shown, onMore, viewport]);
   const album = !!context?.album;
+  // Core 3.4.0 (code check N1115): a song listed twice gets its own id for each later copy, so the selection can move past it.
+  const first = useMemo(() => {
+    const at = new Map<string, number>();
+    items.forEach((item, index) => { if (!at.has(item.uri)) at.set(item.uri, index); });
+    return at;
+  }, [items]);
   return <section className="music-provider-result-group spotify-section" aria-label={label}>
     <h2>{label}</h2>
-    <div ref={list} className="music-provider-track-results spotify-track-list">{items.slice(0, shown).map((item) => {
-      const id = prefix + ":" + item.uri;
+    <div ref={list} className="music-provider-track-results spotify-track-list">{items.slice(0, shown).map((item, index) => {
+      const id = prefix + ":" + item.uri + (first.get(item.uri) === index ? "" : "#" + index);
       return <SpotifyTrackRow key={id} item={item} id={id} focused={focused === id} number={album ? item.trackNumber ?? queue.indexOf(item) + 1 : undefined}
         cover={context?.cover} album={album} owner={context?.owner} onSelect={onSelect} onPlay={play} />;
     })}</div>
@@ -214,6 +228,9 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
   const presence = service.usePresence(active);
   const { hasTrack, connected, checked: checkedConnection } = presence;
   const [editingArtist, setEditingArtist] = useState<string>();
+  // The tab stays mounted while another one is on screen: the dialog would keep the pad there.
+  const shownView = useStore((state) => state.view);
+  useEffect(() => setEditingArtist(undefined), [shownView]);
   const images = useArtistImages();
   const [extraPage, setExtraPage] = useState(0);
   const [catalog, setCatalog] = useState<SpotifyPage & { key: string }>({ key: "", value: emptyCatalog, more: false, partial: false });
@@ -224,6 +241,8 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [keyboard, setKeyboard] = useState(false);
+  // Core 3.4.0 (code check N1118): the tab stays mounted while hidden; its search keyboard closes with it.
+  useEffect(() => { if (!active) setKeyboard(false); }, [active]);
   const [history, setHistory] = useState<Frame[]>([]);
   const pendingHomeFocus = useRef<Pick<Frame, "focus" | "scroll"> | undefined>(undefined);
   /** The place a page is taken back to, once its rows are there. */
@@ -316,7 +335,7 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
     focusAt(kind === "tracks" ? "library-tracks-play" : "", 0);
   };
   const openRoute = (next: Route, nextFocus: string) => {
-    setHistory([...history, { route, focus: focused, scroll: viewport.current?.scrollTop ?? 0, limit }]);
+    setHistory([...history, { route, focus: focused, scroll: viewport.current?.scrollTop ?? 0, limit, extraPage }]);
     setExtraPage(0);
     setRoute(next);
     focusAt(nextFocus, 0);
@@ -331,6 +350,7 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
     const previous = history.at(-1);
     if (!group || !previous) return false;
     setHistory(history.slice(0, -1));
+    setExtraPage(previous.extraPage ?? 0);
     setRoute(previous.route);
     // As it was left: the rows drawn then are drawn again, so the scroll finds its place.
     setDrawn({ page: pageIdOf(previous.route), limit: previous.limit });
@@ -396,10 +416,11 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
     if ((action === "left" || action === "right") && itemId(current).startsWith("library-tracks:")) {
       // Counted on the whole list: a jump past the rows drawn so far draws them first.
       const rows = currentCatalog?.value.tracks ?? [];
-      const index = rows.findIndex((item) => "library-tracks:" + item.uri === itemId(current));
-      const next = rows[Math.max(0, Math.min(rows.length - 1, index + (action === "right" ? 10 : -10)))];
-      if (index < 0 || !next || next === rows[index]) return "edge";
-      focusAt("library-tracks:" + next.uri);
+      const index = trackRowIndex(rows, "library-tracks", itemId(current));
+      const to = Math.max(0, Math.min(rows.length - 1, index + (action === "right" ? 10 : -10)));
+      const next = rows[to];
+      if (index < 0 || !next || to === index) return "edge";
+      focusAt("library-tracks:" + next.uri + (rows.findIndex((item) => item.uri === next.uri) === to ? "" : "#" + to));
       return;
     }
     // Inside a list of tracks (one column) the row above or below is the next one: no need to
@@ -445,7 +466,8 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
         // The content key is independent of which Home shelf contains the card.
         const picture = homePicture.current;
         const backdrop = tab === "home" && !group && picture?.key === item.id ? picture : undefined;
-        setHistory([...history, { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit }]);
+        setHistory([...history, { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit, extraPage }]);
+        setExtraPage(0);
         setRoute({ tab, group: item, backdrop });
         focusAt("collection-play", 0);
       })}
@@ -786,9 +808,10 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
       }
       const picture = homePicture.current;
       const backdrop = picture?.key === item.id ? picture : undefined;
-      const previousPage = { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit };
+      const previousPage = { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit, extraPage };
       setFocused(id);
       setHistory((previous) => [...previous, previousPage]);
+      setExtraPage(0);
       setRoute({ tab, group: item, backdrop });
       focusAt("collection-play", 0);
     };
@@ -853,7 +876,7 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
       </SetupScroll>
     </main>
     {editingArtist && <ArtistImagesDialog artist={editingArtist} onClose={() => setEditingArtist(undefined)} />}
-    {canBrowse && keyboard && <InlineKeyboard search field={searchField} value={searchDraft} onChange={setSearchDraft}
+    {active && canBrowse && keyboard && <InlineKeyboard search field={searchField} value={searchDraft} onChange={setSearchDraft}
       onConfirm={submitSearch} onCancel={() => { setKeyboard(false); focusAt("search"); }} />}
   </>;
 }

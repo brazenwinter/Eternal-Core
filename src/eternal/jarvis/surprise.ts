@@ -1,6 +1,7 @@
 // Surprise me (signed off 19 Dec 2026): an installed game, favouring the ones you haven't played in longest, and the
 // other quick picks the Control Center's Jarvis widget offers (Something short, Finish one). 2.2.0: never the same game
 // twice in a row, the last five sit out where there are enough games, and Jarvis says when nothing is left.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61)
 import { isGame } from "../../store";
 import { tonightPicks, type TonightPick, type TonightReason } from "../../tonight";
 import type { Game } from "../../types";
@@ -15,7 +16,7 @@ const PICKED_KEY = "core.jarvis.surprise.v2";
 const SHORT_HOURS = 10;
 
 const now = () => Math.floor(Date.now() / 1000);
-const installedGames = (games: Game[]) => games.filter((game) => !game.hidden && isGame(game) && !isTool(game) && game.installed);
+const installedGames = (games: Game[]) => games.filter((game) => !game.hidden && isGame(game) && !isTool(game) && game.installed && !isAdult(game)); // 3.5.0: never an adult game
 
 function picked(): string[] {
   try {

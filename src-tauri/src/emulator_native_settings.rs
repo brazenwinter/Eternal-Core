@@ -757,7 +757,13 @@ pub(crate) async fn reset_emulator_native_settings(state: tauri::State<'_, AppSt
             && core_available(&root, row) && !core_folder_missing(&root, row)) {
             let path = root.join(&row.file);
             let Ok(loaded) = load_config(&path) else { continue; };
-            if loaded.edits.contains_key(&row.id()) { change(&path, row, None)?; }
+            // N0740 (Core 3.4.0): one setting the emulator no longer has doesn't stop the whole reset; it is logged and the
+            // other rows, the marks and Aster's defaults still go back.
+            if loaded.edits.contains_key(&row.id()) {
+                if let Err(error) = change(&path, row, None) {
+                    crate::log::warn(&format!("emulator settings: {} couldn't be put back for {} ({error}); the rest are", row.id(), profile.preset));
+                }
+            }
             files.insert(path);
         }
         for path in files {

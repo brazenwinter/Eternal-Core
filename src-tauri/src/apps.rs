@@ -207,6 +207,8 @@ pub fn game_of(entry: &AppEntry, edge: Option<&str>) -> Game {
     let mut game = Game::new("custom", entry.id(), entry.name.clone(), launch);
     game.id = format!("app:{}", entry.id());
     game.kind = Some("app".into());
+    // The maker's program of a handheld: Quick Settings has a row for it, and Aster's pad control starts off.
+    if crate::handheld::maker_app(&entry.name) { game.tags.push("handheld".into()); }
     game.color = entry.color.clone();
     game.art.icon.extend(entry.icon.clone());
     if is_youtube(entry) {
@@ -302,6 +304,8 @@ fn best_logo(location: &Path, rel: &str) -> Option<(PathBuf, u32)> {
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().to_lowercase();
         let Some(qualifiers) = name.strip_prefix(&format!("{stem}.")).and_then(|q| q.strip_suffix(&format!(".{ext}"))) else { continue };
+        // Core 3.5.0 (code check N0648): the high-contrast pictures are for Windows' contrast themes, never the app's look.
+        if qualifiers.contains("contrast-") { continue; }
         let score = logo_score(qualifiers, base);
         if best.as_ref().is_none_or(|(_, s)| score > *s) {
             best = Some((entry.path(), score));
@@ -369,7 +373,8 @@ fn size_of(sizes: Option<&str>) -> u32 {
 }
 
 fn attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    // Core 3.5.0 (code check N0644): ASCII lowercase keeps every byte where it was, so the offsets fit `tag`.
+    let lower = tag.to_ascii_lowercase();
     let mut from = 0;
     while let Some(at) = lower[from..].find(&format!("{name}=")) {
         let start = from + at;
@@ -381,7 +386,9 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
         let rest = &tag[from..];
         let value = match rest.chars().next()? {
             q @ ('"' | '\'') => rest[1..].split(q).next()?,
-            _ => rest.split(|c: char| c.is_whitespace() || c == '/').next()?,
+            // N0644: an unquoted value ends at a space (`>` is gone already), not at the first slash of `/icon.png`; only the
+            // slash of a self-closing `.../>` is dropped.
+            _ => { let value = rest.split(char::is_whitespace).next()?; if value.len() > 1 { value.strip_suffix('/').unwrap_or(value) } else { value } }
         };
         return Some(value.replace("&amp;", "&"));
     }
@@ -445,7 +452,8 @@ pub async fn fetch_site_icon(url: &str, dir: &Path, id: &str) -> Option<String> 
             continue;
         }
         let path = dir.join(format!("{id}.{ext}"));
-        if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+        // Core 3.5.0 (code check N0645): whole or not at all, so a cut-short icon is never taken as a good one.
+        if std::fs::create_dir_all(dir).is_ok() && crate::store::write_whole(&path, &bytes).is_ok() {
             return Some(path.to_string_lossy().to_string());
         }
     }
@@ -586,16 +594,23 @@ pub fn from_file(path: &str, name: String, exe: Option<String>) -> AppEntry {
     AppEntry { name, kind: "file".into(), target: path.to_string(), exe, ..Default::default() }
 }
 
+/// `place` is the folder `dir` or something in it (both lowercase, `dir` without a trailing separator).
+fn inside_folder(place: &str, dir: &str) -> bool {
+    place.strip_prefix(dir).is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
+}
+
 /// [`discover`] over a Start menu list already read.
 pub fn discover_from(list: &[StartApp], icons: &Path, exclude: &Exclude, keep: impl Fn(&AppEntry) -> bool) -> Vec<AppEntry> {
-    let dirs: Vec<String> = exclude.game_dirs.iter().map(|d| d.to_lowercase()).collect();
+    // Core 3.5.0 (code check N0649): a game's folder hides what's inside it, not a neighbour with a longer name
+    // (D:\Games\Moon isn't D:\Games\Moonlight); an empty entry hides nothing.
+    let dirs: Vec<String> = exclude.game_dirs.iter().map(|d| d.trim_end_matches(['\\', '/']).to_lowercase()).filter(|d| !d.is_empty()).collect();
     let names: Vec<String> = exclude.game_names.iter().map(|n| n.to_lowercase()).collect();
     let taken = &exclude.taken;
     let mut found: Vec<AppEntry> = Vec::new();
     for s in list {
         let Some(mut entry) = classify(s) else { continue };
         let place = entry.location.clone().or_else(|| entry.exe.clone()).unwrap_or_default().to_lowercase();
-        let is_game = names.contains(&entry.name.to_lowercase()) || (!place.is_empty() && dirs.iter().any(|d| place.starts_with(d.as_str())));
+        let is_game = names.contains(&entry.name.to_lowercase()) || (!place.is_empty() && dirs.iter().any(|d| inside_folder(&place, d)));
         if is_game || entry.name.eq_ignore_ascii_case("aster") || taken.contains(&entry.target) || found.iter().any(|f| f.target == entry.target) || !keep(&entry) {
             continue;
         }
@@ -618,6 +633,19 @@ pub fn discover_from(list: &[StartApp], icons: &Path, exclude: &Exclude, keep: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_lows_unquoted_icon_links_and_game_folders() {
+        // Core 3.5.0 (N0644): minified pages keep their whole address.
+        assert_eq!(attribute("link rel=icon href=/icon.png", "href").as_deref(), Some("/icon.png"));
+        assert_eq!(attribute("link rel=icon href=https://a.b/i.png", "href").as_deref(), Some("https://a.b/i.png"));
+        assert_eq!(attribute("link rel=icon href=/i.png/", "href").as_deref(), Some("/i.png"));
+        assert_eq!(attribute("link title=\u{130}x rel=icon href=\"/q.png\"", "href").as_deref(), Some("/q.png"));
+        // N0649: a neighbour with a longer name isn't inside the game's folder.
+        assert!(inside_folder(r"d:\games\moon\moon.exe", r"d:\games\moon"));
+        assert!(inside_folder(r"d:\games\moon", r"d:\games\moon"));
+        assert!(!inside_folder(r"d:\games\moonlight\moonlight.exe", r"d:\games\moon"));
+    }
 
     fn start(name: &str, app_id: &str, location: Option<&str>, target: Option<&str>, args: Option<&str>) -> StartApp {
         StartApp { name: name.into(), app_id: app_id.into(), location: location.map(Into::into), target: target.map(Into::into), args: args.map(Into::into), ..Default::default() }

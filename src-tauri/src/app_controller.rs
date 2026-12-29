@@ -209,6 +209,10 @@ impl Control {
         }
     }
 
+    /// Core 3.4.0: in mouse mode B is Esc, held while the pad's button is held (with its scan code), like every
+    /// other key there: a press and release in the same instant is nothing to a game.
+    fn held_as(self) -> Self { if matches!(self, Self::Close) { Self::Key(VK_ESCAPE) } else { self } }
+
     fn push(self, inputs: &mut Vec<INPUT>) {
         match self {
             Self::LeftClick => inputs.extend([mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0), mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)]),
@@ -640,7 +644,7 @@ impl AppController {
     fn release_latched(&mut self) {
         for (index, control) in CONTROLS.into_iter().enumerate() {
             if !std::mem::take(&mut self.latched[index]) { continue; }
-            if let Some((_, release)) = control.hold() { send_now(&[release]); }
+            if let Some((_, release)) = control.held_as().hold() { send_now(&[release]); }
         }
     }
 
@@ -800,7 +804,7 @@ impl AppController {
             // button or key goes down when the pad's does and comes up when it is let go (so it can also be
             // held and dragged), and keys carry their scan code, which games read instead of the key's name.
             if scope == Scope::Anywhere {
-                if let Some((press, release)) = control.hold() {
+                if let Some((press, release)) = control.held_as().hold() {
                     let began = down && !self.held[index];
                     let again = down && control.repeats() && self.repeat[index].is_some_and(|at| now >= at);
                     self.held[index] = down;

@@ -83,6 +83,27 @@ pub(crate) fn cdn_error_kind(err: &steam_cdn::Error) -> Option<ErrorKind> {
     }
 }
 
+/// Waits before every server is tried again: a router that restarts, Wi-Fi that drops.
+const OUTAGE_WAITS: [u64; 5] = [0, 5, 10, 20, 40];
+
+/// Steam's code for a manifest lasts about five minutes. A try that starts later asks for a new one.
+const MANIFEST_CODE_LIFE: Duration = Duration::from_secs(4 * 60);
+
+/// The connection failed, not the content: the same request can succeed in a moment.
+fn passing_failure(err: &steam_cdn::Error) -> bool {
+    use std::io::ErrorKind as Io;
+    match err {
+        steam_cdn::Error::Request(_) => true,
+        steam_cdn::Error::HttpStatus(status) => status.is_server_error() || status.as_u16() == 429,
+        steam_cdn::Error::Io(io) => matches!(
+            io.kind(),
+            Io::TimedOut | Io::ConnectionReset | Io::ConnectionAborted | Io::ConnectionRefused
+                | Io::NetworkUnreachable | Io::HostUnreachable | Io::NetworkDown | Io::NotConnected
+        ),
+        _ => false,
+    }
+}
+
 /// Optional knobs for `SteamClient::install_game`.
 #[derive(Default)]
 pub struct InstallOptions {
@@ -997,16 +1018,8 @@ impl SteamClient {
             .try_into()
             .map_err(|_| anyhow!("depot {depot_id} key has {} bytes, expected 32", key.len()))?;
 
-        let manifest_code = if manifest.is_some() {
-            None
-        } else {
-            self.get_manifest_request_code(app_id, depot_id, manifest_id)
-                .await
-                .inspect_err(|e| {
-                    tracing::warn!("Failed to get manifest request code for depot {depot_id}: {e}");
-                })
-                .ok()
-        };
+        let mut manifest_code = None;
+        let mut code_since: Option<std::time::Instant> = None;
 
         let depot_size = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut depot_success = false;
@@ -1020,7 +1033,26 @@ impl SteamClient {
 
         let _limit = LimitWatcher::start().await;
 
-        for pool in hosts.chunks(HOST_POOL_SIZE) {
+        // Every pool in turn, then all of them again after each wait.
+        let mut attempts = Vec::new();
+        for wait in OUTAGE_WAITS {
+            for (index, pool) in hosts.chunks(HOST_POOL_SIZE).enumerate() {
+                attempts.push((if index == 0 { wait } else { 0 }, pool));
+            }
+        }
+        for (wait, pool) in attempts {
+            if wait > 0 {
+                if !last_error.as_ref().is_some_and(passing_failure) {
+                    break;
+                }
+                tracing::warn!("Depot {depot_id}: no server answered, trying again in {wait} s");
+                for _ in 0..wait * 4 {
+                    if download_aborted(&shared_state) {
+                        return Err(aborted_error());
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             let servers = self
                 .cdn_servers(app_id, depot_id, pool, connection.cell_id())
                 .await?;
@@ -1029,6 +1061,25 @@ impl SteamClient {
                 .map(|h| h.host.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
+
+            let fresh = code_since.is_some_and(|since| since.elapsed() < MANIFEST_CODE_LIFE);
+            if manifest.is_none() && !fresh {
+                match self
+                    .get_manifest_request_code(app_id, depot_id, manifest_id)
+                    .await
+                {
+                    Ok(code) => {
+                        manifest_code = Some(code);
+                        code_since = Some(std::time::Instant::now());
+                    }
+                    // The last code is still worth a try.
+                    Err(e) => {
+                        tracing::warn!(
+                            "Failed to get manifest request code for depot {depot_id}: {e}"
+                        );
+                    }
+                }
+            }
 
             // A retry re-verifies from disk.
             if let Ok(mut state) = shared_state.write() {

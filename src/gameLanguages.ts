@@ -52,11 +52,16 @@ export function offersLanguages(game: Game) {
 export const offersDlc = (game: Game) => game.installed && game.kind !== "app" &&
   ((game.managedInstall === true && (game.source === "gog" || game.source === "epic")) || game.source === "steam" || game.source === "xbox");
 
+/** Core 3.4.0 (code check N1077): bumped by a choice made here, so an answer read before it never puts it back. */
+const choices = new Map<string, number>();
+
 function ask<T>(key: string, kept: Map<string, Kept<T>>, store: string, game: Game, request: () => Promise<T>) {
   const id = `${store}:${game.id}`;
   if (asking.has(id)) return;
   const now = stamp(game);
+  const choice = choices.get(id) ?? 0;
   const job = request().then((value) => {
+    if ((choices.get(id) ?? 0) !== choice) return;
     const previous = kept.get(game.id);
     if (previous?.stamp === now && JSON.stringify(previous.value) === JSON.stringify(value)) return;
     kept.set(game.id, { stamp: now, value });
@@ -133,6 +138,7 @@ export async function setGameLanguage(game: Game, language: string) {
   const entry = languages.get(game.id);
   const previous = entry?.value;
   if (!previous || previous.current === language) return;
+  choices.set(`languages:${game.id}`, (choices.get(`languages:${game.id}`) ?? 0) + 1);
   languages.set(game.id, { ...entry, value: { ...previous, current: language } });
   changed();
   try {

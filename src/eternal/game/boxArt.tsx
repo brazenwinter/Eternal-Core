@@ -37,6 +37,7 @@ import { alternateTitle, artTitles } from "./plainTitle";
 import { shapeOf } from "./tileShape";
 import { tileName } from "../emulation/consoleShort"; // Core 3.3.0
 import { SystemTileBadge } from "../emulation/systemMarks";
+import { ConsoleTileMarks } from "../emulation/consoleTileMarks"; // Core 3.4.0
 import "./boxArt.css";
 
 const KEY = "core.boxart.clean.v2"; // 2.1.0: v2 asks again for every miss (libretro boxes need no key)
@@ -148,18 +149,42 @@ export function coreNoteArtRatio(gameId: string, ratio: number) {
 }
 
 /** 2.4.0: the shape of the tile for this game: portrait (2:3) where clean art is shown, otherwise the given box shape (the
- *  console's own). Read without a hook so the grid can lay out; `useCleanArtVersion` redraws it when art arrives. */
+ *  console's own). Read without a hook so the grid can lay out; `useCleanArtVersion` redraws it when art arrives.
+ *  3.4.0 ("Cover sizes stay still", his 26 Dec ask): read from the shapes as they were settled, never from the ones noted
+ *  while he scrolls, so a tile never changes size under him (see coreSettleArtShapes). */
 export function coreTileAspect(game: Pick<Game, "id" | "name" | "emulationPlatform">, boxAspect: number): number {
   const settings = useStore.getState().settings;
   if (settings?.aster?.eternal?.asterMode || !game.emulationPlatform) return boxAspect;
-  const url = gamePref("boxArtStyle") === "clean" ? useClean.getState().found[`${game.emulationPlatform}|${artKey(game.name)}`] : undefined;
-  return shapeOf(url && !isBox(url) ? 2 / 3 : boxAspect, useArtRatio.getState().ratios[game.id]);
+  const { clean, ratios } = useSettled.getState();
+  const url = gamePref("boxArtStyle") === "clean" ? clean[`${game.emulationPlatform}|${artKey(game.name)}`] : undefined;
+  return shapeOf(url && !isBox(url) ? 2 / 3 : boxAspect, ratios[game.id]);
 }
-/** Changes whenever clean art is found or a picture's shape is noted, so a grid that uses coreTileAspect draws again. */
+
+// 3.4.0 ("Cover sizes stay still"): the shapes the grid lays out with. A picture's real shape (noted as it loads, or by
+// coverShapes.ts in the background after a scan) and clean art found later go into the live lists at once, but the grid
+// only takes them when its page opens or changes (Library calls coreSettleArtShapes), never while it scrolls.
+const useSettled = create<{ ratios: Record<string, number>; clean: Record<string, string>; version: number }>(() => ({
+  ratios: useArtRatio.getState().ratios, clean: useClean.getState().found, version: 0,
+}));
+/** The shapes noted since the grid last laid out, taken now. Returns whether anything changed. */
+export function coreSettleArtShapes(): boolean {
+  const { ratios, clean } = useSettled.getState();
+  const liveRatios = useArtRatio.getState().ratios;
+  const liveClean = useClean.getState().found;
+  if (ratios === liveRatios && clean === liveClean) return false;
+  useSettled.setState((state) => ({ ratios: liveRatios, clean: liveClean, version: state.version + 1 }));
+  return true;
+}
+/** coverShapes.ts: whether a tile's picture shape is already known. */
+export const coreArtRatioKnown = (gameId: string): boolean => gameId in useArtRatio.getState().ratios;
+/** coverShapes.ts: the clean art a tile will show first, when Core found some. */
+export function coreCleanArtFor(game: Pick<Game, "name" | "emulationPlatform">): string | undefined {
+  if (!game.emulationPlatform || gamePref("boxArtStyle") !== "clean") return undefined;
+  return useClean.getState().found[`${game.emulationPlatform}|${artKey(game.name)}`] || undefined;
+}
+/** Changes whenever the settled shapes change (coreSettleArtShapes), so a grid that uses coreTileAspect draws again. */
 export function useCleanArtVersion(): string {
-  const found = useClean((state) => Object.keys(state.found).length);
-  const seen = useArtRatio((state) => Object.keys(state.ratios).length);
-  return `${found}:${seen}`;
+  return String(useSettled((state) => state.version));
 }
 
 /** A libretro front box (a whole scan) rather than clean art. */
@@ -205,11 +230,13 @@ export function useCoreBoxArt(game: Game, enabled: boolean): CoreBoxArt {
   useEffect(() => { if (on && isTauri) { request(key, artTitles(game.name, alternateTitle(game.id)), platform); askBanners(); } }, [on, key, keyed]); // eslint-disable-line react-hooks/exhaustive-deps
   // Core 3.3.0 (board T25Systems): the four new systems' tiles carry their mark and short name.
   const badge = enabled && core && tileName(platform) ? <SystemTileBadge console={platform} /> : null;
-  if (!on) return badge ? { ...OFF, banner: badge } : OFF;
+  // Core 3.4.0 (tour 24, board M34Emulation): "Continue" and the on-this-PC mark, on a console page's tiles only.
+  const marks = enabled && core && platform ? <ConsoleTileMarks game={game} /> : null;
+  if (!on) return badge || marks ? { ...OFF, banner: <>{badge}{marks}</> } : OFF;
   const cleanArt = !!found && !isBox(found);
   return {
     mode: cleanArt ? "clean" : "scan",
     sources: (art) => found ? [found, ...art.filter((src) => src !== found)] : art,
-    banner: badge ?? (cleanArt && real ? <ConsoleBanner src={real} /> : null),
+    banner: <>{badge ?? (cleanArt && real ? <ConsoleBanner src={real} /> : null)}{marks}</>,
   };
 }

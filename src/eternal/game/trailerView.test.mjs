@@ -32,7 +32,9 @@ test("its own file, one line in the game page, the first press does nothing else
   assert.match(view, /useInput\(/);
   assert.match(view, /Layer\.modal, live && \(on \|\| catching\)\)/, "takes every button while the trailer shows, and the release after");
   assert.match(view, /return "silent";/);
-  assert.match(view, /claimTrailerAudio\(/, "the same no-music-only lease as the page's own trailer player");
+  // 3.5.0 (tour 8): the sound is followed by trailerSoundFollow.ts, on the same no-music-only lease as the page's own player.
+  assert.match(view, /followTrailerSound\(video, \{ others: \(\) => otherSoundNow\(/);
+  assert.match(read("./trailerSoundFollow.ts"), /claimTrailerAudio\(/, "the same no-music-only lease as the page's own trailer player");
   assert.match(view, /\[core:game\] trailer view on/);
   assert.match(view, /\[core:game\] trailer view off/);
   const details = read("../../views/Details.tsx");

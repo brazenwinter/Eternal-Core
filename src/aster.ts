@@ -158,7 +158,16 @@ export async function saveStartupMode(enabled: boolean, options: Partial<AsterSe
     const { invoke } = await import("@tauri-apps/api/core");
     previousShell = await invoke<boolean>("shell_mode_status").catch(() => undefined);
     await invoke<boolean>("shell_mode_set", { enabled });
-    if (registered) await api.setAutostart(false);
+    // Core 3.5.0 (code check N0965): a startup entry that can't be removed puts the shell mode back too, so Windows and the
+    // saved setting agree.
+    if (registered) {
+      try {
+        await api.setAutostart(false);
+      } catch (error) {
+        if (previousShell !== undefined && previousShell !== enabled) await invoke("shell_mode_set", { enabled: previousShell }).catch(() => {});
+        throw error;
+      }
+    }
   } else if (registered !== enabled) await api.setAutostart(enabled);
   const previous = useStore.getState().settings;
   if (!!previous?.aster?.gamingModeDefault === enabled && !Object.keys(options).length) return;

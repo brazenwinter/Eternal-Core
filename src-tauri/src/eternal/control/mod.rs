@@ -133,6 +133,12 @@ struct Session {
     name: String,
     /// When the game's process was first seen gone (the 20-second check in `init`).
     gone_since: Option<Instant>,
+    /// Core 3.4.0 (his 26 Dec log: dead controls in emulators with the Steam Controller): an emulated game he hasn't set
+    /// to Core Control himself. Only the Steam Controller goes through Core Control there (a virtual Xbox pad the
+    /// emulator's older SDL can read); every other pad reaches the emulator as it is, as before.
+    steam_only: bool,
+    /// Core 3.4.0: the game is an emulated one (whatever he chose for it).
+    emulated: bool,
 }
 
 #[derive(Default)]
@@ -156,10 +162,16 @@ struct Player {
 
 #[derive(Default)]
 struct Runtime {
+    /// Core 3.4.0 (code check 41): a game without Core Control started while a Core Control game is suspended: its pads
+    /// are shown again for it, and hidden again once a Core Control game is back in front.
+    paused: bool,
     sessions: HashMap<String, Session>,
     players: Vec<Player>,
     /// USB ids hidden by HidHide this session (2.5.0: only those HidHide really hid).
     hidden: HashSet<(u16, u16)>,
+    /// Core 3.4.0 (N0043, N1170): the pads (SDL ids) a hide covered. HidHide hides each device, not a model, so a second pad of a
+    /// hidden model (or the same one back over another connection) is hidden too when it joins.
+    covered: HashSet<u32>,
     /// USB ids HidHide doesn't list this session: the game sees them as they are, and Core stops asking.
     unlisted: HashSet<(u16, u16)>,
     hiding: bool,
@@ -173,6 +185,9 @@ struct Runtime {
     retry_after: Option<Instant>,
     ours: HashSet<u32>,
     plugged_at: Option<Instant>,
+    /// Core 3.4.0 (N0041, N1166): virtual pads plugged in that haven't shown up yet: no more new Xbox pads than this are taken
+    /// for Core's own, so a real one switched on just after a game starts is still a controller.
+    unclaimed: u32,
     seen: HashSet<u32>,
     injector: inject::Injector,
     owner: Option<GameProcess>,
@@ -187,6 +202,8 @@ struct Runtime {
     hud: hud::PadHud,
     /// Core 3.1.0: the session's game reads the guitar itself (Guitar Hero II, Clone Hero, YARG), so the guitar isn't hidden.
     guitar_game: bool,
+    /// Core 3.4.0: every running session is an emulated game's Steam Controller-only one (`Session::steam_only`).
+    steam_only: bool,
 }
 
 fn hex(guid: &[u8; 16]) -> String { guid.iter().map(|byte| format!("{byte:02x}")).collect() }
@@ -255,10 +272,12 @@ pub fn init(app: &AppHandle) {
 
 #[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
-    use windows_sys::Win32::{Foundation::{CloseHandle, WAIT_TIMEOUT}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+    use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, WAIT_TIMEOUT}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
     unsafe {
         let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if process.is_null() { return true; } // can't tell (access): count it as running
+        // Core 3.4.0 (code check 17): only "access denied" means it may still run; any other failure (no such
+        // process) means it has gone, so the pads come back for Steam and other programs.
+        if process.is_null() { return GetLastError() == ERROR_ACCESS_DENIED; }
         let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
         CloseHandle(process);
         running
@@ -314,8 +333,12 @@ pub fn roster(now: Instant, samples: &[PadSample]) {
 fn pad_list(runtime: &mut Runtime, now: Instant, samples: &[PadSample]) -> Vec<LivePad> {
     let present: HashSet<u32> = samples.iter().map(|pad| pad.id).collect();
     let recent = runtime.plugged_at.is_some_and(|at| now.duration_since(at) < CLAIM);
+    if !recent { runtime.unclaimed = 0; }
     for pad in samples {
-        if !runtime.seen.contains(&pad.id) && recent && pad.vendor == 0x045e { runtime.ours.insert(pad.id); }
+        if !runtime.seen.contains(&pad.id) && recent && pad.vendor == 0x045e {
+            if runtime.unclaimed > 0 { runtime.ours.insert(pad.id); runtime.unclaimed -= 1; }
+            else { crate::log::info("[core] control: a new Xbox pad beside Core's own ones: taken as a real controller"); }
+        }
     }
     runtime.seen = present.clone();
     runtime.ours.retain(|id| present.contains(id));
@@ -425,13 +448,31 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
     let mode = effective_mode(&reference(game));
     crate::log::info(&format!("[core] control: {} runs with {}{}", game.id, mode.mode,
         mode.reason.as_ref().map(|why| format!(" ({why})")).unwrap_or_default()));
-    if mode.mode != "core" { return false; }
+    if mode.mode != "core" {
+        // Core 3.4.0 (code check 41): a Core Control game is suspended (its session lives on): this game needs the real pads.
+        let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
+        if !runtime.sessions.is_empty() && !runtime.paused {
+            runtime.paused = true;
+            release_hiding(&mut runtime);
+            crate::log::info(&format!("[core] control: {} runs without Core Control while a Core Control game waits; controllers shown for it", game.id));
+        }
+        return false;
+    }
+    // Core 3.4.0: an emulated game on automatic with no Steam Controller connected changes nothing (its pads reach it as before).
+    if steam_only_session(game.emulation_platform.is_some(), mode.chosen.as_deref()) && !crate::guide::steam_controller_connected() {
+        crate::log::info(&format!("[core] control: {} is emulated and no Steam Controller is connected: its controllers reach it as they are", game.id));
+        return false;
+    }
     {
         let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
         if runtime.sessions.get(&game.id).is_some_and(|old| old.requested_at >= requested_at) { return true; }
         let fresh = runtime.sessions.is_empty();
-        runtime.sessions.insert(game.id.clone(), Session { requested_at, renderer: None, kept: false, launch, name: game.name.clone(), gone_since: None });
+        let steam_only = steam_only_session(game.emulation_platform.is_some(), mode.chosen.as_deref());
+        runtime.sessions.insert(game.id.clone(), Session { requested_at, renderer: None, kept: false, launch, name: game.name.clone(), gone_since: None, steam_only, emulated: game.emulation_platform.is_some() });
+        runtime.steam_only = runtime.sessions.values().all(|session| session.steam_only);
+        if steam_only { crate::log::info(&format!("[core] control: {} is emulated: only a Steam Controller goes through Core Control", game.id)); }
         ACTIVE.store(true, Ordering::Release);
+        runtime.paused = false;
         runtime.notice = None;
         runtime.hide_failed = None;
         // Core 3.1.0: in a guitar game the guitar is never hidden, even with Core Control chosen for it.
@@ -440,8 +481,10 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
             // A new session: players are given out again from the first press (2.5.0), and HidHide is asked afresh.
             runtime.players.clear();
             runtime.unlisted.clear();
+            runtime.covered.clear();
             runtime.hide_tries = 0;
             runtime.hide_retry_at = None;
+            runtime.retry_after = None; // 3.4.0 (N0039)
             runtime.core_held.clear();
         }
         // 2.5.0 (2.4.0 tour log): the controller loop's late hide waits for this one, so two HidHide clients never meet.
@@ -458,19 +501,28 @@ pub fn prepare(game: &crate::model::Game, requested_at: Instant, launch: Option<
         std::thread::sleep(Duration::from_millis(20));
     }
     let sources: Vec<LivePad> = LIVE.lock().map(|live| live.pads.clone()).unwrap_or_default();
-    let (hidden, guitar_game) = RUNTIME.lock().map(|runtime| (runtime.hidden.clone(), runtime.guitar_game)).unwrap_or_default();
+    let (hidden, guitar_game, steam_only) = RUNTIME.lock().map(|runtime| (runtime.hidden.clone(), runtime.guitar_game, runtime.steam_only)).unwrap_or_default();
     // Hide what is connected now (outside the lock: HidHide's client takes a moment), then plug in a virtual pad
     // for each player before the game starts.
-    let ids: Vec<(u16, u16)> = sources.iter().filter(|pad| hides(pad, guitar_game)).map(|pad| (pad.vendor, pad.product))
+    let ids: Vec<(u16, u16)> = sources.iter().filter(|pad| hides(pad, guitar_game) && in_scope(pad, steam_only)).map(|pad| (pad.vendor, pad.product))
         .filter(|ids| !hidden.contains(ids)).collect::<HashSet<_>>().into_iter().collect();
     let result = if ids.is_empty() { Ok(hidhide::Hidden::default()) } else { hidhide::hide(&ids) };
     let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
     runtime.hiding = false;
     let now = Instant::now();
     took_hide(&mut runtime, &ids, result, now);
+    let present: Vec<(u32, (u16, u16))> = sources.iter().map(|pad| (pad.id, (pad.vendor, pad.product))).collect();
+    cover(&mut runtime, &present);
+    // Core 3.4.0 (code check 40): the launch was cancelled (or every session ended) while HidHide worked: show the
+    // pads again rather than leave them hidden from Steam and every other program.
+    if runtime.sessions.is_empty() {
+        crate::log::info("[core] control: the session ended while the pads were being hidden; shown again");
+        release_hiding(&mut runtime);
+        return false;
+    }
     // 2.5.0 (2.4.0 tour: "virtual Xbox pad for P1" and "for P2" with one player): one virtual pad now, for whichever pad is
     // picked up first, so a game that looks for pads only as it starts finds one. Another pad becomes P2 at its first press.
-    let any = sources.iter().any(|pad| plays(pad) && runtime.hidden.contains(&(pad.vendor, pad.product)));
+    let any = sources.iter().any(|pad| plays(pad) && stands_in(&runtime, pad));
     if any {
         ensure_driver(&mut runtime, now);
         if runtime.players.is_empty() { runtime.players.push(Player::default()); }
@@ -513,16 +565,42 @@ fn took_hide(runtime: &mut Runtime, asked: &[(u16, u16)], result: Result<hidhide
 fn take_players<'a>(players: &mut Vec<Player>, eligible: &[&'a LivePad]) -> Vec<(usize, &'a LivePad)> {
     let mut given = Vec::new();
     for pad in eligible.iter().copied() {
-        if players.iter().any(|player| player.key == pad.key) || !in_use(pad) { continue; }
-        let slot = match players.iter().position(|player| player.key.is_empty()) {
+        // Core 3.4.0 (N0038, N1168, N1165): a pad a player has (by SDL id) stays that player's, whatever its key reads now (two
+        // of one model: the second's key becomes the first's when the first goes). A pad whose key a player without its pad
+        // holds comes back to it (tick).
+        if players.iter().any(|player| player.sdl_id == Some(pad.id)) { continue; }
+        if players.iter().any(|player| !player.key.is_empty() && !has_pad(player, eligible) && player.key == pad.key) { continue; }
+        if !in_use(pad) { continue; }
+        // Picked up: the slot of a player of the same kind whose pad is gone (the same controller back over USB instead of
+        // Bluetooth, or the other one of a pair), else a free slot, else a new one.
+        let gone_same = players.iter().position(|player| !player.key.is_empty() && !has_pad(player, eligible) && player.kind == pad.kind);
+        let slot = match gone_same.or_else(|| players.iter().position(|player| player.key.is_empty())) {
             Some(slot) => slot,
             None if players.len() < PLAYERS => { players.push(Player::default()); players.len() - 1 }
             None => continue,
         };
-        players[slot].key = pad.key.clone();
+        let player = &mut players[slot];
+        player.key = pad.key.clone();
+        player.sdl_id = Some(pad.id);
+        player.kind = pad.kind;
+        player.state = engine::State::default();
+        player.profile = None;
         given.push((slot, pad));
     }
     given
+}
+
+/// The player's pad is connected now (SDL never gives a returning pad its old id).
+fn has_pad(player: &Player, eligible: &[&LivePad]) -> bool { player.sdl_id.is_some_and(|id| eligible.iter().any(|pad| pad.id == id)) }
+
+/// Pure: the pad a player reads this loop: the one it has by SDL id, else the one with its key that no other player has.
+fn source_of<'a>(players: &[Player], index: usize, eligible: &[&'a LivePad]) -> Option<&'a LivePad> {
+    let me = &players[index];
+    me.sdl_id.and_then(|id| eligible.iter().copied().find(|pad| pad.id == id)).or_else(|| {
+        if me.key.is_empty() { return None; }
+        eligible.iter().copied().find(|pad| pad.key == me.key
+            && !players.iter().enumerate().any(|(other, player)| other != index && player.sdl_id == Some(pad.id)))
+    })
 }
 
 /// A pad counts as picked up at a press, or a stick or trigger well past its rest (never a resting stick's noise).
@@ -546,6 +624,28 @@ fn hides(pad: &LivePad, guitar_game: bool) -> bool { usable(pad.kind, pad.vendor
 /// read it themselves.
 fn plays(pad: &LivePad) -> bool { usable(pad.kind, pad.vendor) && pad.kind != "guitar" }
 
+/// Core 3.4.0: Steam Controllers (the 2015 one and the 2026 one) by their kind.
+fn steam_kind(kind: &str) -> bool { matches!(kind, "steam" | "steam2026") }
+
+/// Pure (Core 3.4.0): whether an emulated game's session takes only the Steam Controller. Only an emulated game left on
+/// automatic; his own "Core Control" choice for the game takes every pad, as for any other game.
+fn steam_only_session(emulated: bool, chosen: Option<&str>) -> bool { emulated && chosen.is_none() }
+
+/// Core 3.4.0: a pad this session touches at all (hides, plays): in a Steam Controller-only session, the Steam Controller.
+fn in_scope(pad: &LivePad, steam_only: bool) -> bool { !steam_only || steam_kind(pad.kind) }
+
+/// Core 3.4.0 (his 26 Dec log): whether a pad gets a virtual Xbox pad. A pad HidHide hid, as before; and in an emulated game a
+/// Steam Controller HidHide doesn't list (it never lists 28de:1304), because the emulators' older SDL can't read it at all and
+/// the game had no controls. The real controller stays visible there, which those emulators can't read anyway.
+fn stands_in(runtime: &Runtime, pad: &LivePad) -> bool {
+    let ids = (pad.vendor, pad.product);
+    in_scope(pad, runtime.steam_only)
+        && (runtime.hidden.contains(&ids) || steam_kind(pad.kind) && runtime.unlisted.contains(&ids) && emulated_session(runtime))
+}
+
+/// Core 3.4.0: at least one running session is an emulated game's.
+fn emulated_session(runtime: &Runtime) -> bool { runtime.sessions.values().any(|session| session.emulated) }
+
 fn ensure_driver(runtime: &mut Runtime, now: Instant) {
     if runtime.driver.is_none() && runtime.retry_after.is_none_or(|at| now >= at) {
         runtime.driver = vpad::driver();
@@ -556,10 +656,14 @@ fn ensure_driver(runtime: &mut Runtime, now: Instant) {
 fn plug(runtime: &mut Runtime, index: usize, now: Instant) {
     let Some(driver) = runtime.driver else { return };
     if runtime.players[index].pad.is_some() { return; }
+    // Core 3.4.0 (N0039): after a refused open, the next try waits its turn (it ran on every controller loop).
+    if runtime.retry_after.is_some_and(|at| now < at) { return; }
     match vpad::Pad::open(driver) {
         Ok(pad) => {
+            runtime.retry_after = None;
             runtime.players[index].pad = Some(pad);
             runtime.plugged_at = Some(now);
+            runtime.unclaimed += 1;
             crate::log::info(&format!("[core] control: virtual Xbox pad for P{} ({driver:?})", index + 1));
         }
         Err(error) => {
@@ -585,6 +689,7 @@ pub fn finish(id: &str, requested_at: Instant, waiting_only: bool) {
     let Some(session) = runtime.sessions.get(id) else { return };
     if session.requested_at != requested_at || waiting_only && (session.renderer.is_some() || session.kept) { return; }
     runtime.sessions.remove(id);
+    runtime.steam_only = runtime.sessions.values().all(|session| session.steam_only);
     if runtime.sessions.is_empty() { teardown(&mut runtime); }
 }
 
@@ -594,6 +699,7 @@ fn teardown(runtime: &mut Runtime) {
     runtime.injector.release();
     for player in &mut runtime.players { player.pad = None; }
     runtime.owner = None;
+    runtime.paused = false;
     runtime.gate.clear();
     // Core 3.0.0: nothing of Core Control's stays over the desktop once the game has gone.
     if let Some(app) = APP.get() { runtime.hud.show(app, hud::Frame::default(), Instant::now()); }
@@ -604,7 +710,14 @@ fn teardown(runtime: &mut Runtime) {
     crate::log::info("[core] control: session over, controllers shown again");
 }
 
+/// The pads present at a hide whose model is hidden now.
+fn cover(runtime: &mut Runtime, pads: &[(u32, (u16, u16))]) {
+    let hidden: Vec<u32> = pads.iter().filter(|(_, ids)| runtime.hidden.contains(ids)).map(|(id, _)| *id).collect();
+    runtime.covered.extend(hidden);
+}
+
 fn release_hiding(runtime: &mut Runtime) {
+    runtime.covered.clear();
     if runtime.hidden.is_empty() && runtime.hide_failed.is_none() { return; }
     runtime.hidden.clear();
     runtime.hide_failed = None;
@@ -624,6 +737,14 @@ pub fn session_active() -> bool { ACTIVE.load(Ordering::Acquire) }
 pub fn session_hides(vendor: u16, product: u16) -> bool {
     ACTIVE.load(Ordering::Acquire) && RUNTIME.lock().map(|runtime| runtime.hidden.contains(&(vendor, product))).unwrap_or(false)
 }
+/// Core 3.4.0: the virtual Xbox pad Core Control would give a Steam Controller in an emulated game now, by its USB product
+/// id (045e:028e ViGEm's Xbox 360, 045e:02ea Vibeshine's Xbox One S), so emulator controller setups written before the
+/// game starts name that pad and not the Steam Controller their SDL can't read. None when Core Control won't run.
+pub fn steam_controller_stand_in() -> Option<u16> {
+    if shows_all() || !hidhide::installed() { return None; }
+    vpad::driver().map(|driver| match driver { vpad::Driver::Vigem => 0x028e, vpad::Driver::Vibeshine => 0x02ea })
+}
+
 /// Core 3.3.0: "Show my controllers to every program" is on: nothing is hidden, for the monitor either.
 pub fn shows_all() -> bool {
     RUNTIME.lock().map(|runtime| runtime.show_all).unwrap_or(false)
@@ -667,19 +788,30 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
 
     // Pads that joined mid-game: hide them too (off the loop), then give them a virtual pad. One hide at a time, never while
     // the game's start is hiding, and after a failure only every ten seconds, three times a session.
-    let unhidden: Vec<(u16, u16)> = live.iter().filter(|pad| pad.player > 0 && hides(pad, runtime.guitar_game))
-        .map(|pad| (pad.vendor, pad.product)).filter(|ids| !runtime.hidden.contains(ids) && !runtime.unlisted.contains(ids))
-        .collect::<HashSet<_>>().into_iter().collect();
+    // Core 3.4.0 (N0043, N1170): by pad, not by model: a new pad of a hidden model is hidden too. (emu slice) In an emulated
+    // game's Steam Controller-only session only a Steam Controller is in scope.
+    let joined: Vec<(u32, (u16, u16))> = live.iter()
+        .filter(|pad| pad.player > 0 && hides(pad, runtime.guitar_game) && in_scope(pad, runtime.steam_only) && !runtime.covered.contains(&pad.id))
+        .map(|pad| (pad.id, (pad.vendor, pad.product))).filter(|(_, ids)| !runtime.unlisted.contains(ids)).collect();
+    let unhidden: Vec<(u16, u16)> = joined.iter().map(|(_, ids)| *ids).collect::<HashSet<_>>().into_iter().collect();
     // A late Xbox 360 pad would look like ViGEm's own: leave it to the game rather than hide Core's pad.
     let unhidden: Vec<(u16, u16)> = unhidden.into_iter().filter(|ids| *ids != (0x045e, 0x028e) || runtime.driver != Some(vpad::Driver::Vigem)).collect();
     let may_try = runtime.hide_tries < HIDE_TRIES && runtime.hide_retry_at.is_none_or(|at| now >= at);
-    if !unhidden.is_empty() && !runtime.hiding && may_try {
+    // Core 3.4.0 (code check 41): shown for another game; hidden again once a Core Control game is in front.
+    if runtime.paused && foreground.is_some_and(|front| runtime.sessions.values().any(|session| session.renderer == Some(front))) {
+        runtime.paused = false;
+        crate::log::info("[core] control: a Core Control game is in front again; its controllers are hidden again");
+    }
+    if !unhidden.is_empty() && !runtime.hiding && may_try && !runtime.paused {
         runtime.hiding = true;
         std::thread::Builder::new().name("Core Control hide".into()).spawn(move || {
             let result = hidhide::hide(&unhidden);
             let mut runtime = RUNTIME.lock().unwrap_or_else(|error| error.into_inner());
             runtime.hiding = false;
             took_hide(&mut runtime, &unhidden, result, Instant::now());
+            cover(&mut runtime, &joined);
+            // Core 3.4.0 (code check 40): every session ended meanwhile: the late hide is undone at once.
+            if runtime.sessions.is_empty() { release_hiding(&mut runtime); }
         }).ok();
     }
 
@@ -700,7 +832,7 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     }
     ensure_driver(&mut runtime, now);
     let version = PROFILES.load(Ordering::Acquire);
-    let eligible: Vec<&LivePad> = live.iter().filter(|pad| pad.player > 0 && plays(pad) && runtime.hidden.contains(&(pad.vendor, pad.product))).collect();
+    let eligible: Vec<&LivePad> = live.iter().filter(|pad| pad.player > 0 && plays(pad) && stands_in(&runtime, pad)).collect();
     // 2.5.0: a pad becomes a player at its first press, in the order they're picked up, so a pad left on the desk (or a second
     // one charging) never becomes a second virtual pad the game sees. Whichever pad is picked up first takes P1's slot.
     // Core 3.3.0 (review): never one that is on the monitor, or a press there would take P1 from the controller on the TV.
@@ -717,8 +849,7 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     let owner = runtime.owner;
     let mut hud_frame = hud::Frame::default();
     for index in 0..runtime.players.len() {
-        let key = runtime.players[index].key.clone();
-        let source = if key.is_empty() { None } else { eligible.iter().copied().find(|pad| pad.key == key) };
+        let source = source_of(&runtime.players, index, &eligible);
         if source.is_some() { plug(&mut runtime, index, now); }
         let gate = source.and_then(|pad| runtime.gate.get(&pad.id).copied());
         let runtime = &mut *runtime;
@@ -755,10 +886,12 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
         // Core 3.3.0 (S1): during a two-screen game, player 1 points at the lower screen (touchpad, or right stick and R3).
         let report = if owner.is_some() && index == 0 { crate::eternal::two_screen_games::pointer(focus.as_deref(), source.kind, &input, report, &mut extra) } else { report };
         // Core 3.3.0: a controller moved to the monitor rests the game's virtual pad (still plugged in: no disconnect).
-        let report = if screens::on_monitor(source.id) { screens::rest(&mut extra); engine::Report::default() } else { report };
+        let resting = screens::on_monitor(source.id);
+        let report = if resting { screens::rest(&mut extra); engine::Report::default() } else { report };
         // Core 3.0.0: flick stick's "Match your game" turn, once the game is in front again.
         extra.mouse.0 += gyro::test_turn(now, owner.is_some() && index == 0);
-        hud_frame.take(&extra);
+        // Core 3.4.0 (second screen 5): a pad on the monitor never draws the radial menu over the TV game.
+        if !resting { hud_frame.take(&extra); }
         if let Some(pad) = player.pad.as_mut() {
             if let Err(error) = pad.update(report) {
                 crate::log::warn(&format!("[core] control: P{} pad interrupted: {error}", index + 1));
@@ -775,7 +908,8 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
         let fresh = player.pad.as_mut().and_then(|pad| pad.feedback()).map(|(low, high)| if owner.is_some() { engine::rumble(profile, low, high) } else { (0, 0) });
         // Core 3.0.0 (M3Press): how the game's rumble feels, and the trackpads' small ticks when nothing else is playing.
         if let Some(value) = fresh { player.game_rumble = value; }
-        let rumble = if owner.is_none() {
+        // Core 3.4.0 (second screen 5): a pad on the monitor doesn't feel the TV game's rumble either.
+        let rumble = if owner.is_none() || resting {
             player.game_rumble = (0, 0);
             player.tick_until = None;
             (player.rumble != (0, 0)).then_some((0, 0))
@@ -802,6 +936,8 @@ pub fn tick(now: Instant, foreground: Option<GameProcess>, panel_open: bool, sam
     if owner.is_none() { core_down.clear(); }
     let pressed: Vec<String> = core_down.difference(&runtime.core_held).cloned().collect();
     runtime.core_held = core_down;
+    // Core 3.4.0 (N0044, N1171): Core's own actions run with the controller lock let go, so nothing they call can wait on it.
+    drop(runtime);
     for action in pressed { core_action(&action); }
     outputs
 }
@@ -940,6 +1076,7 @@ pub async fn control_show_all(on: bool) {
         for player in &mut runtime.players { player.pad = None; }
         runtime.injector.release();
         runtime.hidden.clear();
+        runtime.covered.clear();
         std::thread::Builder::new().name("Core Control restore".into()).spawn(hidhide::restore).ok();
     } else {
         // Core 3.3.0: off again: a controller still on the monitor goes back to being hidden from games. The page saves its
@@ -974,6 +1111,30 @@ mod tests {
     }
 
     #[test]
+    fn an_emulated_game_takes_only_the_steam_controller_unless_he_chose_core_control() {
+        assert!(steam_only_session(true, None));
+        assert!(!steam_only_session(true, Some("core")));
+        assert!(!steam_only_session(false, None));
+        let mut steam = pad("steam", 1, [0; 6]);
+        steam.kind = "steam2026"; steam.vendor = 0x28de; steam.product = 0x1304;
+        let xbox = pad("xbox", 1, [0; 6]);
+        assert!(in_scope(&steam, true) && !in_scope(&xbox, true));
+        assert!(in_scope(&xbox, false) && in_scope(&steam, false));
+        // An unlisted Steam Controller gets a virtual pad in an emulated game only.
+        let mut runtime = Runtime::default();
+        runtime.unlisted.insert((0x28de, 0x1304));
+        runtime.steam_only = true;
+        assert!(!stands_in(&runtime, &steam), "no emulated session yet");
+        runtime.sessions.insert("rom".into(), Session { requested_at: Instant::now(), renderer: None, kept: false, launch: None,
+            name: "Zelda".into(), gone_since: None, steam_only: true, emulated: true });
+        assert!(stands_in(&runtime, &steam));
+        runtime.hidden.insert((0x045e, 0x0b13));
+        assert!(!stands_in(&runtime, &xbox), "the Xbox pad reaches the emulator as it is");
+        runtime.steam_only = false;
+        assert!(stands_in(&runtime, &xbox), "his own Core Control choice takes every hidden pad");
+    }
+
+    #[test]
     fn asters_own_pad_stands_in_only_where_the_drivers_are_missing() {
         let mode = |mode: &str, chosen: Option<&str>, reason: Option<&str>| GameMode { mode: mode.into(), chosen: chosen.map(Into::into), reason: reason.map(Into::into) };
         assert!(stands_in_alone(&mode("direct", None, Some(NO_DRIVERS))));
@@ -1000,16 +1161,40 @@ mod tests {
     fn only_a_pad_in_use_becomes_a_player() {
         // The 2.4.0 tour: an Xbox pad on the desk and the Steam Controller in hand gave the game P1 and P2.
         let idle = pad("xbox", 0, [900, -700, 0, 0, 0, 0]);
-        let hand = pad("steam", 1, [0; 6]);
+        let mut hand = pad("steam", 1, [0; 6]);
+        hand.id = 1;
         let mut players = vec![Player::default()]; // P1's pad, plugged as the game started
         let given = take_players(&mut players, &[&idle, &hand]);
         assert_eq!(given.iter().map(|(slot, pad)| (*slot, pad.key.as_str())).collect::<Vec<_>>(), vec![(0, "steam")]);
         assert_eq!(players.len(), 1);
         // Picked up later, the other pad becomes P2; already a player, a pad gets nothing new.
-        let lifted = pad("xbox", 0, [0, 20_000, 0, 0, 0, 0]);
+        let mut lifted = pad("xbox", 0, [0, 20_000, 0, 0, 0, 0]);
+        lifted.id = 2;
         let given = take_players(&mut players, &[&lifted, &hand]);
         assert_eq!(given.iter().map(|(slot, pad)| (*slot, pad.key.as_str())).collect::<Vec<_>>(), vec![(1, "xbox")]);
         assert_eq!(players.iter().map(|player| player.key.as_str()).collect::<Vec<_>>(), vec!["steam", "xbox"]);
+    }
+
+    #[test]
+    fn two_of_one_model_keep_their_players_when_one_goes() {
+        let mut first = pad("guid", 1, [0; 6]);
+        first.id = 10;
+        let mut second = pad("guid#2", 1, [0; 6]);
+        second.id = 11;
+        let mut players = Vec::new();
+        assert_eq!(take_players(&mut players, &[&first, &second]).len(), 2);
+        // The first goes: the second's key now reads "guid", P1's key, but it stays P2's.
+        let mut alone = second.clone();
+        alone.key = "guid".into();
+        assert!(take_players(&mut players, &[&alone]).is_empty());
+        assert!(source_of(&players, 0, &[&alone]).is_none());
+        assert_eq!(source_of(&players, 1, &[&alone]).map(|pad| pad.id), Some(11));
+        // The first comes back (a new SDL id, key "guid#2"): picked up, it takes P1's slot again.
+        let mut back = pad("guid#2", 1, [0; 6]);
+        back.id = 12;
+        let given = take_players(&mut players, &[&alone, &back]);
+        assert_eq!(given.iter().map(|(slot, pad)| (*slot, pad.id)).collect::<Vec<_>>(), vec![(0, 12)]);
+        assert_eq!(source_of(&players, 0, &[&alone, &back]).map(|pad| pad.id), Some(12));
     }
 
     #[test]

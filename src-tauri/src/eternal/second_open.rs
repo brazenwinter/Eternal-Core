@@ -29,6 +29,12 @@ pub fn armed_for(armed: Option<&(String, Instant)>, game_id: &str, now: Instant)
     armed.is_some_and(|(id, at)| id == game_id && now.duration_since(*at) < ARM_FOR)
 }
 
+/// Core 3.4.0 (tour 10, launcher_tv.rs): whether this game is going to the monitor (armed for its launch, or its window
+/// is there now), so its launcher windows stay where they opened. Reads only; never takes the arm.
+pub fn headed_for_monitor(game_id: &str) -> bool {
+    armed_for(lock(&ARMED).as_ref(), game_id, Instant::now()) || lock(&GAME).as_ref().is_some_and(|(id, _)| id == game_id)
+}
+
 /// Pure: whether this launch of the game is the one that is on the monitor.
 fn on_monitor_for(game: Option<&(String, Instant)>, game_id: &str, launch: Instant) -> bool {
     game.is_some_and(|(id, at)| id == game_id && *at == launch)

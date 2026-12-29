@@ -111,15 +111,18 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
   }, [gameId]);
   const discs = discGame?.discs ?? [];
   const disc = discs.length > 1 ? discs.find((item) => item.path === discGame?.romPath) : undefined;
+  const savingDisc = useRef(false);
   async function chooseDisc(path: string) {
     setDiscOpen(false);
-    if (!gameId || !discGame || path === discGame.romPath) return;
+    if (savingDisc.current || !gameId || !discGame || path === discGame.romPath) return;
+    savingDisc.current = true;
     try {
       const games = await saveEmulatedGameSettings(gameId, { ...discGame, romPath: path });
       useStore.setState({ games });
       setDiscGame({ ...discGame, romPath: path });
       toast(t("Settings saved"), "good");
     } catch (error) { toast(errorText(error), "warn"); }
+    finally { savingDisc.current = false; }
   }
   const interactive = present && !customizing && !replacement && !texturesOpen && !discOpen && (embedded?.active ?? true);
   const scopeId = gameId ?? profileId;
@@ -334,7 +337,7 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
     ...(audioAvailable ? [{ id: "audio-layout", run: () => setAudioOpen(true) }] : []),
     ...(disc ? [{ id: "starting-disc", run: () => setDiscOpen(true) }] : []),
     // Andrea, 9 Dec (request 132): no Save. Leaving with B saves what changed (leave()).
-  ] : [];
+  ] : disc ? [{ id: "starting-disc", run: () => setDiscOpen(true) }] : []; // the disc list comes from its own request
   const index = Math.max(0, actions.findIndex(({ id }) => id === selected));
   const current = actions[index];
   const currentId = current?.id;
@@ -509,13 +512,14 @@ export function EmulationGraphicsSettings({ profileId, game, onClose, configure,
     </>}
     {audioOnly && <div className="emulation-graphics-audio-page">
       <SetupScroll viewportRef={viewport} frameClassName="emulation-graphics-scroll" label={t("Emulation audio")}>
-        <ul className="emulation-graphics-choices">{audioControl}</ul>
+        <ul className="emulation-graphics-choices">{audioControl}{discControl}</ul>
       </SetupScroll>
       <aside className="emulation-graphics-audio-context" aria-labelledby={helpId}>
         <AsterIcon name="audioOutput" />
         <p id={helpId}>{t("Choose how this emulator outputs sound.")}</p>
       </aside>
     </div>}
+    {!loading && !videoAvailable && !audioOnly && discControl && <ul className="emulation-graphics-choices">{discControl}</ul>}
     {help && !audioOnly && <p ref={tooltip} id={helpId} role="tooltip" className="emulation-option-help">{t(help)}</p>}
     {issue && <p role="alert" className="emulation-graphics-error">{issue}</p>}
     {saving && <div className="setup-actions setup-emulation-actions emulation-graphics-settings-actions"><AsterLoader decorative /></div>}

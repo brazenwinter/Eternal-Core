@@ -28,6 +28,12 @@ fn progress(phase: &'static str, percent: u8, version: &str) {
         version: version.to_owned(),
     });
 }
+/// Whether dotted version `a` is newer than `b`, part by part as numbers (2025.10.22.232815 > 2025.10.22).
+fn newer_version(a: &str, b: &str) -> bool {
+    let parts = |text: &str| text.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
 fn valid_version(tag: &str) -> bool {
     (10..=32).contains(&tag.len())
         && tag
@@ -231,7 +237,18 @@ async fn update(dir: &Path, active: Option<PathBuf>) -> Result<(), &'static str>
     // The newest nightly; the pinned release only if GitHub can't be asked for it.
     let pin = match latest_nightly(&client).await {
         Ok(pin) => pin,
-        Err(_) => youtube_pin("yt-dlp").ok_or(FAIL)?.clone(),
+        Err(_) => {
+            // Core 3.4.0 (code check N0958): a lookup that failed (a rate limit, a timeout) never puts the older pinned
+            // release over a newer nightly that is already installed and checked.
+            let pinned = youtube_pin("yt-dlp").ok_or(FAIL)?.clone();
+            if let Some(have) = installed_candidate(dir).filter(|have| verifies(&have.path, &have.pin)) {
+                if !newer_version(&pinned.version, &have.pin.version) {
+                    crate::log::info(&format!("yt-dlp: nightly lookup failed; keeping installed {}", have.pin.version));
+                    return Err(FAIL);
+                }
+            }
+            pinned
+        }
     };
     let tag = pin.version.as_str();
     if let Some(active) = active.as_deref() {
@@ -299,6 +316,14 @@ async fn update(dir: &Path, active: Option<PathBuf>) -> Result<(), &'static str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(super::newer_version("2025.10.22.232815", "2025.10.22"));
+        assert!(super::newer_version("2025.10.3", "2025.9.30"));
+        assert!(!super::newer_version("2025.09.26", "2025.10.22.232815"));
+        assert!(!super::newer_version("2025.10.22", "2025.10.22"));
+    }
 
     fn installed(dir: &Path) -> Option<PathBuf> {
         let candidate = installed_candidate(dir)?;

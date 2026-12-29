@@ -75,8 +75,14 @@ export function MusicPodcasts({ active, openShow, setOpenShow }: { active: boole
   useEffect(() => { if (active && linked) void loadYouTubePodcasts(); }, [active, linked]);
   const ytmShows: PodcastShow[] = linked ? ytm.shows.map((show) => ({ id: show.id, title: show.title, author: show.author, art: show.art, feed: `ytm:${show.id}` })) : [];
   const allShows = [...ytmShows, ...shows.filter((show) => !ytmShows.some((own) => own.title === show.title))];
-  const later = linked ? ytm.later : [];
   const fresh = linked ? ytm.fresh : [];
+  // Core 3.4.0: an episode already under New episodes isn't drawn again under Episodes for later (one focus key, two rows
+  // trapped the D-pad).
+  const later = useMemo(() => {
+    const all = linked ? ytm.later : [];
+    const shown = new Set(fresh.slice(0, 24).map((episode) => episode.id));
+    return all.filter((episode) => !shown.has(episode.id));
+  }, [linked, ytm.later, fresh]);
 
   // Continue listening (2.1.0, T20Music): episodes started here and YouTube Music episodes part-way through, newest first.
   const continuing = useMemo(() => {

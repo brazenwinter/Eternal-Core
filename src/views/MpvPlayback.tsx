@@ -8,6 +8,12 @@ import { audioDelayStep, mpvOptions, saveCinemaEngine, useCinemaEngine, type Cin
 import { cinemaMpvTarget } from "../cinemaState";
 import { createResumeWriter } from "../stremio";
 import { command, destroy, getText, init, listenEvents, observeProperties, setProperty, type MpvObservableProperty } from "../cinemaMpv";
+import { clearServerBusy, markServerBusy } from "../eternal/streams/busyServers";
+import { newSkipPictures, SkipStrip, useRoughPictures, type SkipState } from "../eternal/streams/skipStrip"; // Core 3.4.0 (drawing 24); 3.5.0 rough set
+import { SKIP_STEP } from "../eternal/streams/skipRules";
+import { eternalSettings } from "../eternal/settings";
+import { coreMarksOn } from "../eternal/shell/marks";
+import { saysTooMany } from "../eternal/streams/busyRules";
 import { useHints, type Hint } from "../components/Hints";
 import { t, locale } from "../i18n";
 import { useInput, useRightStick } from "../input";
@@ -20,6 +26,7 @@ import { NextEpisodeCard, type UpNext } from "../eternal/streams/NextEpisodeCard
 import { creditsStart } from "../eternal/streams/nextUpRules"; // Core 2.4.0: early only at marked credits
 import { streamSeeThrough, usePipHoldsStream } from "../eternal/streams/pipHome"; // Core 2.3.0
 import { settleSmoothMotion } from "../eternal/streams/mpvSmooth"; // Core 3.3.0 (N14)
+import { usePicturePick } from "../eternal/streams/sharper"; // Core 3.4.0 (M34Sharper): Core picks the picture
 
 /**
  * Stremio playback through libmpv, drawn by mpv under a transparent WebView: every container and codec,
@@ -37,8 +44,12 @@ type Props = {
   onUnavailable: (reason: string) => void;
   /** Core 2.0.0: the Next episode card and word of a failed stream (src/eternal/streams). */
   upNext?: UpNext;
-  onFailed?: (reason: string) => void;
+  onFailed?: (reason: string) => void | boolean; // Core 3.4.0: true, the caller takes over
   onStarted?: () => void;
+  onPaused?: (paused: boolean) => void; // Core 3.4.0 (Simkl)
+  /** Core 3.5.0 (note 24): the item's length the moment mpv knows it, before a picture shows; true, it's an add-on's error clip
+   *  and the caller already moved on to the next way. */
+  onLength?: (duration: number) => boolean | void;
 };
 
 const OBSERVED = [
@@ -122,14 +133,23 @@ async function logMpvState(reason: string, engine: CinemaEngineSettings) {
   return state;
 }
 
-export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onUnavailable, upNext, onFailed, onStarted }: Props) {
+export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onUnavailable, upNext, onFailed, onStarted, onPaused, onLength }: Props) {
   const engine = useCinemaEngine();
   const saved = useStore((state) => state.settings?.aster?.cinemaCaptions);
   const captions = cinemaCaptions(saved);
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // Subtitles on by themselves ("always", or "foreign" when no audio track speaks the preferred language), decided once
+  // the file's tracks are known and the add-ons' subtitles have been offered (Core 3.4.0, N1122).
+  const subtitlesDecided = useRef(false);
+  const [addedSubtitles, setAddedSubtitles] = useState(false);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
+  // Core 3.4.0 (drawing 24, board M34Skip): hold left or right for preview pictures; the film waits until A or B.
+  const [skip, setSkip] = useState<SkipState | null>(null);
+  const skipPictures = useRef(newSkipPictures());
+  const tapFrom = useRef<number | null>(null);
+  const skipResume = useRef(false);
   const [buffering, setBuffering] = useState(true);
   const [elapsed, setElapsed] = useState(data.at);
   const [duration, setDuration] = useState(data.durationHint ?? 0);
@@ -159,7 +179,10 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   unavailable.current = onUnavailable;
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
-  useEffect(() => { if (started) onStarted?.(); }, [started]); // eslint-disable-line react-hooks/exhaustive-deps -- Core 2.0.0
+  const lengthRef = useRef(onLength); // Core 3.5.0 (note 24)
+  lengthRef.current = onLength;
+  useEffect(() => { if (started) { onStarted?.(); clearServerBusy(data.url); } }, [started]); // eslint-disable-line react-hooks/exhaustive-deps -- Core 2.0.0; 3.4.0: a good answer clears a busy server
+  useEffect(() => { if (started) onPaused?.(paused); }, [started, paused]); // eslint-disable-line react-hooks/exhaustive-deps -- Core 3.4.0: Simkl's pause
   const startedRef = useRef(false);
   const [videoOut, setVideoOut] = useState(false);
 
@@ -167,6 +190,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   // Keep the opaque loading screen until mpv has presented a frame below the WebView.
   const pipHeld = usePipHoldsStream((state) => state.held); // Core 2.3.0: picture in picture holds it behind Home
   const seeThrough = streamSeeThrough(started, videoOut, pipHeld);
+  const picture = usePicturePick(data.artwork, data.id, started && !failure, engine.quality === "high", { getText, command }); // Core 3.4.0
   useLayoutEffect(() => {
     if (!seeThrough) return;
     document.documentElement.classList.add("aster-mpv-active");
@@ -189,6 +213,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
     audioRecovery.current = audio;
     let initialized = false;
     let fileLoaded = false;
+    let busySaid = false; // Core 3.4.0: this link's server said "too many requests"
     let restarted = false;
     let lastPosition: number | undefined;
     let clockAdvanced = false;
@@ -326,7 +351,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           }
           progress.current.time = value;
           progress.current.presentedTime = startedRef.current && Number.isFinite(value) && value >= 0;
-        } else if (name === "duration" && typeof value === "number" && value > 0) { setDuration(value); progress.current.duration = value; }
+        } else if (name === "duration" && typeof value === "number" && value > 0) { setDuration(value); progress.current.duration = value; lengthRef.current?.(value); }
         else if (name === "chapter-list") setChapters(value); // Core 2.4.0
         else if (name === "seeking") {
           seeking = !!value;
@@ -347,6 +372,12 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
       if (!alive) return;
       stops.push(await listenEvents((event) => {
         if (!alive) return;
+        // Core 3.4.0 (drawing 25): a server that says "too many requests" is left alone for a while, every link on it.
+        // The words are only matched, never logged (they could name the server).
+        if (event.event === "log-message" && saysTooMany((event as { text?: string }).text)) {
+          if (!busySaid) { busySaid = true; markServerBusy(data.url); api.log("info", "[core:streams] a server said too many requests; its links wait"); }
+          return;
+        }
         if (event.event === "file-loaded") {
           if (!fileLoaded && local && data.at >= 1) resumeWatch = window.setTimeout(() => void retryResume(), 1_500);
           fileLoaded = true;
@@ -354,14 +385,14 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           setBuffering(false);
           setLoaded(true);
           void reveal();
-          for (const subtitle of data.subtitles) {
+          // Core 3.4.0 (code check N1122): automatic subtitles wait until every add-on subtitle has been offered to mpv.
+          void Promise.allSettled(data.subtitles.map((subtitle) =>
             // An add-on subtitle that can't be read is noted in the log; playback goes on without it.
-            void command("sub-add", [subtitle.url, "auto", subtitle.lang, subtitle.lang]).catch((error) => {
+            command("sub-add", [subtitle.url, "auto", subtitle.lang, subtitle.lang]).catch((error) => {
               let host = "";
               try { host = new URL(subtitle.url).host; } catch { /* Not a URL. */ }
               api.log("info", `Cinema mpv subtitle unavailable (${subtitle.lang}; ${host}): ${String(error).slice(0, 160)}`);
-            });
-          }
+            }))).then(() => { if (alive) setAddedSubtitles(true); });
         } else if (event.event === "playback-restart") { restarted = true; advancedAt = performance.now(); void reveal(); }
         else if (event.event === "video-reconfig") void reveal();
         else if (event.event === "end-file" && event.reason === "error") {
@@ -369,11 +400,12 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
             api.log("info", "Cinema mpv could not open the source: web engine");
             giveUp("mpv-open-error");
           }
-          else {
+          // Core 3.4.0 (M34Steady): a caller that answers true takes over (Live TV opens the channel again, to live).
+          // (stremio slice) a link whose server said "too many requests" says so, so the film carries on (StreamingTab).
+          else if (failedRef.current?.(busySaid ? "mpv-read-error:busy" : "mpv-read-error") !== true) { // Core 2.0.0: word of the failure
             setOptions(false);
             setVideoOut(false);
             setFailure(c("The stream could not be read"));
-            failedRef.current?.("mpv-read-error"); // Core 2.0.0
           }
         }
       }));
@@ -564,6 +596,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   }, [ready, subtitleSpeed]);
 
   const chooseSubtitle = (id: string) => {
+    subtitlesDecided.current = true; // his own pick: a late add-on track never overrides it
     if (id === String(currentSubtitle?.id ?? "no")) return;
     queueSubtitleWrite(async () => {
       // Selecting the hidden reference for display requires releasing it first.
@@ -574,17 +607,16 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
 
   // Subtitles on by themselves ("always", or "foreign" when no audio track speaks the preferred language),
   // decided once the file's tracks are known. The preferred language's own tracks first, not forced ones.
-  const subtitlesDecided = useRef(false);
   useEffect(() => {
     if (subtitlesDecided.current || !loaded || !tracks.length) return;
-    subtitlesDecided.current = true;
-    if (!automaticCaptions(saved, audioTracks.map((track) => track.lang))) return;
+    if (!automaticCaptions(saved, audioTracks.map((track) => track.lang))) { subtitlesDecided.current = true; return; }
     const wanted = audioOrCaptionLanguage(captions.language);
     const mine = subtitleTracks.filter((track) => wanted && audioOrCaptionLanguage(track.lang) === wanted);
     const pick = mine.find((track) => !track.forced) ?? mine[0];
     // Track selectors accept text IDs. The libmpv wrapper sends JavaScript numbers as doubles.
-    if (pick) void setProperty("sid", String(pick.id)).catch(() => {});
-  }, [loaded, tracks]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (pick) { subtitlesDecided.current = true; void setProperty("sid", String(pick.id)).catch(() => {}); }
+    else if (addedSubtitles || !data.subtitles.length) subtitlesDecided.current = true;
+  }, [loaded, tracks, addedSubtitles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Downloads resume locally. Other playback uses the caller's history and account progress.
   // Progress: every few seconds and when leaving.
@@ -693,15 +725,34 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
         choices: captionSizes.map((value) => ({ id: String(value), label: percent.format(value / 100) })),
         choose: (id) => { const size = captionSizes.find((value) => String(value) === id); if (size) saveCaptions({ size }); } },
     ] },
-  ], [tracks, captions.language, captions.position, captions.size, subtitleDelay, engine, volume]); // eslint-disable-line react-hooks/exhaustive-deps
+    { id: "picture", title: picture.option.label, options: [picture.option] }, // Core 3.4.0 (M34Sharper)
+  ], [tracks, captions.language, captions.position, captions.size, subtitleDelay, engine, volume, picture.option]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useRightStick(direction => {
     lastInput.current = Date.now();
     seek(direction === "left" ? -seekSeconds : seekSeconds);
-  }, playerPriority, active && started && !hidden && !options && !failure && duration > 0, "seek");
-  useInput((action) => {
+  }, playerPriority, active && started && !hidden && !options && !failure && duration > 0 && !skip, "seek");
+  const skipOn = () => coreMarksOn() && eternalSettings().skipPreviews !== false;
+  // Core 3.5.0 (tour 27): a rough set of preview pictures, made quietly after the start (eternal/streams/skipStrip.tsx).
+  useRoughPictures({ link: data.url, duration, on: started && !failure && !skip, allowed: skipOn(), store: skipPictures.current,
+    width4k: () => getText("video-out-params/w").then((width) => Number(width) >= 3000) });
+  const endSkip = (at: number) => {
+    setSkip(null);
+    tapFrom.current = null;
+    setElapsed(at);
+    void command("seek", [at, "absolute+exact"]).catch(() => {});
+    if (skipResume.current) { setPaused(false); void setProperty("pause", false).catch(() => {}); }
+  };
+  useInput((action, repeat) => {
     lastInput.current = Date.now();
     if (options) return "silent";
+    if (skip) { // Core 3.4.0: the strip is up; the film waits
+      if (action === "left" || action === "right") {
+        const step = (action === "left" ? -1 : 1) * SKIP_STEP;
+        setSkip({ ...skip, target: Math.max(0, duration > 0 ? Math.min(duration - 1, skip.target + step) : skip.target + step) });
+      } else if (action === "a" || action === "b") endSkip(action === "a" ? skip.target : skip.from);
+      return "silent";
+    }
     // Andrea, 14 Dec: B closes the progress bar when it is on screen over a playing film; only with the bar
     // already gone does it close the video.
     if (action === "b" && started && !hidden && !paused && !ended) { lastInput.current = 0; setHidden(true); return; }
@@ -710,7 +761,16 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
     if (!started) return "silent";
     if (action === "a") return toggle();
     if (action === "menu") { setOptions(true); return; }
-    if (action === "left" || action === "right") { seek((action === "left" ? -1 : 1) * seekSeconds); return "silent"; }
+    if ((action === "left" || action === "right") && repeat && skipOn() && duration > 0) {
+      const from = tapFrom.current ?? elapsed;
+      const step = (action === "left" ? -1 : 1) * SKIP_STEP;
+      skipResume.current = !paused;
+      if (!paused) { setPaused(true); void setProperty("pause", true).catch(() => {}); }
+      setSkip({ from, target: Math.max(0, Math.min(duration - 1, elapsed + step)), fourK: false });
+      void getText("video-out-params/w").then((width) => { if (Number(width) >= 3000) setSkip((value) => value && { ...value, fourK: true }); }).catch(() => {});
+      return "silent";
+    }
+    if (action === "left" || action === "right") { tapFrom.current = elapsed; seek((action === "left" ? -1 : 1) * seekSeconds); return "silent"; }
     if (action === "lb" || action === "rb") { seek((action === "lb" ? -1 : 1) * (shoulderSeekSeconds || seekSeconds)); return "silent"; }
     return "silent";
   }, playerPriority, active && !failure);
@@ -720,7 +780,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
   const hints: Hint[] = failure ? [["b", "Back"]] : !started ? []
     : [["a", ended && nextEpisode ? c("Next episode") : paused ? "Resume" : "Pause"], ...seekHints(seekSeconds, shoulderSeekSeconds),
       ["menu", "Options"], ["b", "Back"]];
-  useHints(hints, playerPriority, active && !options);
+  useHints(skip ? [["a", "Play from here"], ["b", "Back to where you were"]] : hints, playerPriority, active && !options);
 
   // A finished download plays as a file: only Aster with the popcorn, never the stream screen (logo, phase, loader).
   const stream = !!data.torrentJobId && data.source !== "file";
@@ -734,6 +794,7 @@ export function MpvPlayback({ data, active, onClose, onProgress, nextEpisode, se
           leaving={started} phase={data.source === "file" ? undefined : c(!loaded ? "Opening stream" : buffering ? "Buffering" : "Waiting for the first video frame")} />
       </OpeningUntilStarted>}
     {started && buffering && !failure && <span className="cinema-player-buffering" role="status">{c("Buffering")}</span>}
+    {started && !failure && skip && <SkipStrip skip={skip} duration={duration} link={data.url} store={skipPictures.current} />}
     {started && !failure && <NextEpisodeCard upNext={upNext} elapsed={elapsed} duration={duration} ended={ended} playing={!paused} blocked={options} credits={creditsStart(chapters, duration)} />}
     {options && <CinemaOptions sections={sections} priority={optionsPriority} active={active} onClose={() => setOptions(false)} />}
   </PlaybackShell>;

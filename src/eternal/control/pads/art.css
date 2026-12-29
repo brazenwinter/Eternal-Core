@@ -7,11 +7,7 @@
 .core-pad-art .pad .in .in-shape { transition: fill var(--core-dur-1) var(--core-ease-out), stroke var(--core-dur-1) var(--core-ease-out); }
 /* 2.5.0 (2.4.0 tour, "only the focused input is crimson"): the input you're on is the accent; one you're pressing shows a
    white outline and sinks a little, on light and dark pads alike. */
-.core-pad-art .pad .in.lit:not(.is-focus) .in-shape { stroke: #fff; stroke-width: 2.4px; filter: drop-shadow(0 0 5px rgb(255 255 255 / .9)) brightness(.82); }
-.core-pad-art .pad .in.is-focus .in-shape { fill: var(--ui-accent, #E0314A); stroke: #FF9AAA; stroke-width: 1.6px;
-  filter: drop-shadow(0 0 6px rgb(224 49 74 / .95)); }
-.core-pad-art .pad .in.is-focus text { fill: #fff; stroke: none; }
-.core-pad-art .pad .in.is-focus circle, .core-pad-art .pad .in.is-focus rect { stroke: #fff; }
+/* 3.5.0: those fills are gone; the lights are drawn over the pad as outlines (.core-light, below). */
 .core-pad-art-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .core-pad-art-lines polyline { fill: none; stroke: rgb(244 244 241 / .38); stroke-width: 1.5; }
 .core-pad-art-lines polyline.is-on { stroke: var(--ui-accent, #E0314A); stroke-width: 2; }
@@ -33,3 +29,23 @@
    shows only the front (the Wii Remote's B) is hidden until it's pressed or chosen, then shown where it sits. */
 .core-pad-art .pad .in.in-back:not(.lit):not(.is-focus) .in-shape { opacity: 0; }
 .core-pad-art .pad .in.in-back.lit .in-shape, .core-pad-art .pad .in.in-back.is-focus .in-shape { stroke-dasharray: none; opacity: 1; }
+/* 3.5.0 (tour note 30, board T34Highlight): the light follows each button's real edge, on the drawings and on his pictures
+   alike (pads/outlines.ts). Crimson is where you are; white is a button you changed; pressed now fills crimson with a white
+   edge. Each edge sits on a thin dark line so it reads on light and dark pads, and never covers the button beside it.
+   Strokes keep their size whatever the drawing's scale (px at 1080p ÷ 16 = rem). Lights fade in; only opacity moves. */
+.core-pad-light, .core-photo-light { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.core-light { animation: core-fade-in var(--core-dur-1, 120ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)) backwards; }
+.core-light path { stroke-linejoin: round; stroke-linecap: round; }
+.core-light-under { fill: none; stroke: #0b0b0c; }
+.core-light-edge { fill: none; }
+.core-light.is-focus .core-light-under, .core-light.is-now .core-light-under { fill: rgb(224 49 74 / .16); stroke-width: .625rem; stroke-opacity: .55; }
+.core-light.is-focus .core-light-edge, .core-light.is-now .core-light-edge { stroke: #E0314A; stroke-width: .375rem;
+  filter: drop-shadow(0 0 .5rem rgb(224 49 74 / .8)); }
+.core-light.is-changed .core-light-under { stroke-width: .5625rem; }
+.core-light.is-changed .core-light-edge { stroke: #fff; stroke-width: .28rem; }
+.core-light.is-pressed .core-light-under { fill: rgb(224 49 74 / .72); stroke: none; }
+.core-light.is-pressed .core-light-edge { stroke: #fff; stroke-width: .22rem; }
+.core-light.is-ok .core-light-under { fill: rgb(63 191 127 / .2); stroke-width: .625rem; stroke-opacity: .55; }
+.core-light.is-ok .core-light-edge { stroke: rgb(63 191 127); stroke-width: .375rem; filter: drop-shadow(0 0 .45rem rgb(63 191 127 / .8)); }
+/* A fade that shows something keeps its speed under Reduce Motion (look/motion.css); a game holding the animations stops it. */
+:root.core-anim-hold .core-light { animation: none; }

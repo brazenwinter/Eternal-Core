@@ -328,10 +328,11 @@ pub async fn discord_workspace_panel(app: AppHandle, caller: Webview, bounds: Op
     #[cfg(windows)]
     if child.url().is_ok_and(|url| discord_workspace(&url)) && !requires_login(&child) {
         let action = format!("route:{scope}{tail}");
-        match widget_script(&child, &action).await? {
-            serde_json::Value::Bool(true) => return Ok(()),
-            serde_json::Value::String(reason) if reason == "busy" => return Err("Discord controls unavailable".into()),
-            state if state.get("inCall").and_then(serde_json::Value::as_bool) == Some(true) => return Ok(()),
+        // Core 3.4.0 (N0709): a hung or crashed page fails the script; it's reloaded below instead of failing every try.
+        match widget_script(&child, &action).await {
+            Ok(serde_json::Value::Bool(true)) => return Ok(()),
+            Ok(serde_json::Value::String(reason)) if reason == "busy" => return Err("Discord controls unavailable".into()),
+            Ok(state) if state.get("inCall").and_then(serde_json::Value::as_bool) == Some(true) => return Ok(()),
             _ => {}
         }
     }

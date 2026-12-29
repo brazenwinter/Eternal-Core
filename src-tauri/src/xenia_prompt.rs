@@ -155,9 +155,14 @@ impl Drop for Frame {
     fn drop(&mut self) { self.release(); }
 }
 
+/// Core 3.4.0 (code check 44): async, so the lock below is never waited on from the main thread.
 #[tauri::command]
-pub(crate) fn xenia_launch_prompt(webview: Webview, id: String) -> Option<serde_json::Value> {
+pub(crate) async fn xenia_launch_prompt(webview: Webview, id: String) -> Option<serde_json::Value> {
     if webview.label() != "main" { return None; }
+    tauri::async_runtime::spawn_blocking(move || xenia_launch_prompt_now(&id)).await.ok().flatten()
+}
+
+fn xenia_launch_prompt_now(id: &str) -> Option<serde_json::Value> {
     CURRENT.lock().unwrap_or_else(|err| err.into_inner()).as_ref()
         .filter(|prompt| prompt.id == id && crate::launch_curtain::accepts_steam_prompt(prompt.serial))
         .map(Prompt::notice)
@@ -167,6 +172,9 @@ pub(crate) fn xenia_launch_prompt(webview: Webview, id: String) -> Option<serde_
 pub(crate) async fn xenia_launch_respond(webview: Webview, launch: u64, version: u64, control_id: i32) -> Result<(), &'static str> {
     if webview.label() != "main" || !matches!(control_id, YES | NO) { return Err(STALE); }
     tauri::async_runtime::spawn_blocking(move || {
+        // Core 3.4.0 (code check 44): Core's window handle first, before CURRENT is held (hwnd() asks the main thread,
+        // which may itself be waiting on CURRENT).
+        let main_hwnd = if control_id == NO { webview.window().hwnd().ok().map(|main| main.0 as HWND) } else { None };
         let mut current = CURRENT.lock().unwrap_or_else(|err| err.into_inner());
         let state = current.as_mut().filter(|state| state.serial == launch && state.version == version && !state.answered).ok_or(STALE)?;
         let target = state.dialog;
@@ -178,8 +186,8 @@ pub(crate) async fn xenia_launch_respond(webview: Webview, launch: u64, version:
         let button = target.button(control_id).ok_or(STALE)?;
         // Arm before the post: Xenia can close its question and change focus immediately.
         if control_id == NO {
-            if let Ok(main) = webview.window().hwnd() {
-                crate::launch_curtain::arm_xenia_handoff(launch, main.0 as HWND, hwnd, target.pid, target.birth);
+            if let Some(main) = main_hwnd {
+                crate::launch_curtain::arm_xenia_handoff(launch, main, hwnd, target.pid, target.birth);
             }
         }
         if unsafe { PostMessageW(hwnd, WM_COMMAND, control_id as usize, button as LPARAM) } == 0 {
@@ -196,19 +204,19 @@ pub(crate) async fn xenia_launch_respond(webview: Webview, launch: u64, version:
 pub(crate) async fn xenia_launch_cancel(webview: Webview, launch: u64, version: u64) -> Result<(), &'static str> {
     if webview.label() != "main" { return Err(STALE); }
     tauri::async_runtime::spawn_blocking(move || {
+        // N0942: the prompt is copied out and CURRENT let go before cancel_before_game.
         let (id, dialog) = {
             let current = CURRENT.lock().unwrap_or_else(|err| err.into_inner());
             let state = current.as_ref().filter(|state| state.serial == launch && state.version == version).ok_or(STALE)?;
-            let dialog = state.dialog;
-            if Dialog::checked(dialog.hwnd as HWND, dialog.pid, dialog.birth) != Some(dialog)
-                || !crate::launch_curtain::accepts_steam_prompt(launch)
-                || !crate::launch_curtain::cancel_before_game(launch, crate::audio_devices::GameProcess {
-                    pid: dialog.pid, created: dialog.birth,
-                }).map_err(|_| STALE)? {
-                return Err(STALE);
-            }
-            (state.id.clone(), dialog)
+            (state.id.clone(), state.dialog)
         };
+        if Dialog::checked(dialog.hwnd as HWND, dialog.pid, dialog.birth) != Some(dialog)
+            || !crate::launch_curtain::accepts_steam_prompt(launch)
+            || !crate::launch_curtain::cancel_before_game(launch, crate::audio_devices::GameProcess {
+                pid: dialog.pid, created: dialog.birth,
+            }).map_err(|_| STALE)? {
+            return Err(STALE);
+        }
         // WM_CLOSE on the message box would count as an answer to Xenia.
         let deadline = Instant::now() + Duration::from_secs(2);
         while crate::launch_curtain::live_process_creation(dialog.pid) == Some(dialog.birth) {

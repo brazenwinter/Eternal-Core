@@ -536,14 +536,22 @@ fn retroarch_options(parent: &Path, context: &BiosContext) -> Option<(Values, Pa
     Some((values, config_file))
 }
 
+/// N0736 (Core 3.4.0): only an override that can move the system folder (or one that can't be read) stops Core from
+/// placing BIOS files; a plain override (a video filter for one game) no longer turns BIOS detection off for every core.
 fn retroarch_has_content_overrides(root: &Path) -> bool {
     let Ok(directories) = fs::read_dir(root) else { return root.exists(); };
     directories.flatten().any(|entry| {
         if !entry.path().is_dir() { return false; }
         fs::read_dir(entry.path()).map_or(true, |files| files.flatten().any(|file| {
             file.path().extension().is_some_and(|suffix| suffix.eq_ignore_ascii_case("cfg"))
+                && fs::read_to_string(file.path()).map_or(true, |text| override_moves_system(&text))
         }))
     })
+}
+
+fn override_moves_system(text: &str) -> bool {
+    text.lines().map(str::trim_start).any(|line| line.starts_with("#include")
+        || line.split('=').next().is_some_and(|key| matches!(key.trim(), "system_directory" | "systemfiles_in_content_dir")))
 }
 
 fn retroarch_firmware_folder(
@@ -2270,6 +2278,9 @@ fn import_candidates(
     let source_is_folder = source.is_dir();
     let enumerated;
     let regional = matches!(supplied, ImportFiles::Regional(_));
+    // N0737 (Core 3.4.0): the BIOS folder's sweep (Inbox) skips a conflicting file and imports the others beside it, as the
+    // regional sweep does; a manual import keeps the strict error.
+    let lenient = regional || matches!(supplied, ImportFiles::Inbox);
     let files = match supplied {
         ImportFiles::Regional(files) => files,
         ImportFiles::Inbox | ImportFiles::Manual => {
@@ -2320,7 +2331,7 @@ fn import_candidates(
             if ambiguous.contains(&target) { continue; }
             if let Some(previous) = plan.get(&target) {
                 if !identical(previous, file, MAX_COPY).map_err(|_| READ_ERROR)? {
-                    if !regional { return Err(COLLISION.into()); }
+                    if !lenient { return Err(COLLISION.into()); }
                     plan.remove(&target);
                     ambiguous.insert(target);
                 }
@@ -2329,7 +2340,7 @@ fn import_candidates(
             }
         }
     }
-    if regional {
+    if lenient {
         // A conflicting filename must not prevent distinct, compatible BIOSes from being copied.
         plan.retain(|target, file| !matches!(copied_file_matches(file, target, MAX_COPY), Ok(Some(false))));
     }
@@ -2350,7 +2361,9 @@ fn import_candidates(
         None
     };
 
-    let selection = if pcsx2_guard.is_some() && (plan.len() == 1 || regional) {
+    // N0735 (Core 3.4.0): a folder with several PS2 BIOS dumps selects one too (the first), as the regional sweep does;
+    // selection_change keeps a valid choice PCSX2 already has. Before, no BIOS was selected and PS2 games stayed blocked.
+    let selection = if pcsx2_guard.is_some() && !plan.is_empty() {
         let (target, supplied) = plan.iter().next().ok_or(PCSX2_FIRMWARE_CONFIG)?;
         let parent = executable_parent(executable).ok_or(PCSX2_FIRMWARE_CONFIG)?;
         let root = pcsx2_data_directory(&parent);
@@ -2583,6 +2596,15 @@ pub(crate) fn retroarch_launch_config(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_overrides_that_move_the_system_folder_stop_bios_placement() {
+        assert!(!override_moves_system("video_filter = \"sharp.filt\"\n"));
+        assert!(override_moves_system("system_directory = \"D:\\bios\"\n"));
+        assert!(override_moves_system("systemfiles_in_content_dir = \"true\"\n"));
+        assert!(override_moves_system("#include \"other.cfg\"\n"));
+    }
+
     use super::*;
 
     struct Fixture(PathBuf);

@@ -107,6 +107,9 @@ fn open_pack(path: &Path) -> Result<(Option<String>, Vec<(String, f64, f64, BTre
 
 /// Unpacks a checked pack into `pictures\` (a fresh folder swapped in, so a half-written set never shows).
 fn unpack(root: &Path, pictures: &[(String, f64, f64, BTreeMap<String, [f64; 2]>, Vec<u8>)]) -> Result<(), String> {
+    // Core 3.4.0: one at a time, since every unpack shares the same .new and .old folders.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = root.join(format!("{FOLDER}.new"));
     let _ = std::fs::remove_dir_all(&fresh); // only ever Core's own half-made copy
     std::fs::create_dir_all(&fresh).map_err(|error| error.to_string())?;
@@ -142,8 +145,12 @@ pub fn state(app: &AppHandle) -> State {
     let Some(root) = root() else { return State::default() };
     let pack = root.join(PACK);
     if !pack.is_file() { return State::default(); }
+    // Core 3.4.0: with the names the pack really holds, so a listed picture the pack lacks doesn't unpack it all
+    // again on every read.
+    let mut in_pack = std::collections::HashSet::new();
     let manifest = (|| -> Option<String> {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&pack).ok()?).ok()?;
+        in_pack = zip.file_names().filter_map(|name| name.ok().map(|name| name.to_string())).collect();
         let mut entry = zip.by_name("pack.json").ok()?;
         let mut text = String::new();
         entry.by_ref().take(1024 * 1024).read_to_string(&mut text).ok()?;
@@ -156,7 +163,7 @@ pub fn state(app: &AppHandle) -> State {
     };
     let folder = root.join(FOLDER);
     // Unpacked copy missing (a restore that brought only the pack): unpack again.
-    if info.keys().any(|name| !folder.join(format!("{name}.png")).is_file()) {
+    if info.keys().any(|name| in_pack.contains(&format!("{name}.png")) && !folder.join(format!("{name}.png")).is_file()) {
         if let Err(problem) = open_pack(&pack).and_then(|(_, pictures)| unpack(&root, &pictures)) {
             crate::log::warn(&format!("[core:pads] controller pictures couldn't be unpacked: {problem}"));
             return State { installed: true, made, problem: Some(problem), ..State::default() };

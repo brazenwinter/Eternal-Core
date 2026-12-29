@@ -116,8 +116,10 @@ const chosenExe = (row: Row) => row.exes.find((exe) => exe.path === row.exe) ?? 
 /** A folder still being scanned when Continue was pressed: linked once its scan ends, with the games the
  *  review would have checked, and the library brought up to date. */
 async function linkWhenScanned(job: Promise<GameFolderPreview>, members?: readonly string[]) {
-  const preview = await job.catch(() => null);
-  if (!preview) return;
+  // Core 3.4.0 (code check N1003): the import screen has closed by now, so a failed scan says so here.
+  let preview: GameFolderPreview;
+  try { preview = await job; }
+  catch (cause) { toast(errorText(cause), "warn"); return; }
   const rows = folderRows(preview, members ? new Set(members) : undefined);
   const chosen = new Set(rows.filter((row) => row.checked).map((row) => pathKey(chosenExe(row).path)));
   if (!chosen.size) return;
@@ -233,7 +235,8 @@ export function GameFolderImport({ onClose, onContinue, onImported }: {
   useScrollFocus(viewport, focus, { enabled: present && !overlay });
   // Once applied, the links are the truth: coming back reads them again.
   const finished = useRef(false);
-  useEffect(() => { if (onboarding && drafts && !finished.current) saved = { drafts, removed }; }, [onboarding, drafts, removed]);
+  // Core 3.5.0 (code check N1006): a list that failed to load isn't kept as "no folders", so coming back loads it again.
+  useEffect(() => { if (onboarding && drafts && !finished.current && !loadError) saved = { drafts, removed }; }, [onboarding, drafts, removed, loadError]);
 
   const update = (key: string, change: (draft: Draft) => Draft) =>
     setDrafts((items) => items?.map((draft) => draft.key === key ? change(draft) : draft));
@@ -378,7 +381,12 @@ export function GameFolderImport({ onClose, onContinue, onImported }: {
     setApplyError("");
     try {
       let linked: LinkedGameFolder[] | undefined;
-      for (const id of removed) linked = await unlinkGameFolder(id);
+      // Core 3.5.0 (code check N1007): an unlink that went through is taken off the list, so a later failure and a second
+      // Continue don't ask for it again.
+      for (const id of removed) {
+        linked = await unlinkGameFolder(id);
+        setRemoved((ids) => ids.filter((item) => item !== id));
+      }
       const chosen = new Set<string>();
       const corrections: [string, GameAssociation | null][] = [];
       const artwork = new Map<string, string[]>();
@@ -520,7 +528,7 @@ export function GameFolderImport({ onClose, onContinue, onImported }: {
               : draft.status === "failed" ? <motion.div key="failed" className="setup-folder-import-state"
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .18 }}>
                 <p className="setup-folder-status is-error" role="alert">{draft.error}</p>
-                <SetupAction compact {...retry} focused={focus === "retry:" + draft.key} onClick={() => scan(draft.key, draft.path)}>{t("Retry")}</SetupAction>
+                <SetupAction compact {...retry} focused={focus === "retry:" + draft.key} onClick={() => scan(draft.key, draft.path, draft.members ? new Set(draft.members) : undefined)}>{t("Retry")}</SetupAction>
               </motion.div>
               : <motion.div key="rows" className="setup-folder-list setup-folder-import-rows"
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .2 }}>
@@ -535,7 +543,7 @@ export function GameFolderImport({ onClose, onContinue, onImported }: {
                       className={"setup-folder-entry setup-folder-import-game " + toggleProps.className} onClick={() => toggle(draft.key, row.key)}>
                       <SetupCheck checked={row.checked} />
                       <span className="setup-folder-import-cover" aria-hidden="true">
-                        <Img srcs={[...new Set([...(row.squareCovers ?? []), ...rowCovers(row)])]} lazy requireShape="square"
+                        <Img srcs={[...new Set([...(row.squareCovers ?? []), ...rowCovers(row)])]} lazy preview={128} requireShape="square"
                           fallback={row.support ? EXE_ICON : <CoverPlaceholder game={previewGame(row)} />} />
                       </span>
                       <span className="setup-folder-import-text">

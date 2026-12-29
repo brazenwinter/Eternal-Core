@@ -161,7 +161,11 @@ async fn download(release: &Release, current: &str, progress: impl Fn(f64)) -> R
     }
     let target = folder.join(format!("Aster-Setup-{}.exe", release.version));
     let partial = target.with_extension("part");
-    let response = client(current).get(&release.url).send().await
+    // Core 3.4.0: a connection that goes quiet (sleep, Wi-Fi gone) ends the download after 30 s without data
+    // instead of leaving the bar stopped for good; a slow but moving download is never cut off.
+    const IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+    let response = tokio::time::timeout(IDLE, client(current).get(&release.url).send()).await
+        .map_err(|_| { crate::log::warn("aster update: download didn't start: no answer in 30 s"); DOWNLOAD_ERROR.to_owned() })?
         .and_then(reqwest::Response::error_for_status)
         .map_err(|error| { crate::log::warn(&format!("aster update: download failed: {error}")); DOWNLOAD_ERROR.to_owned() })?;
     let total = response.content_length().unwrap_or(release.size).max(1);
@@ -169,7 +173,17 @@ async fn download(release: &Release, current: &str, progress: impl Fn(f64)) -> R
     let mut hash = Sha256::new();
     let mut received = 0u64;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let next = match tokio::time::timeout(IDLE, stream.next()).await {
+            Ok(next) => next,
+            Err(_) => {
+                crate::log::warn("aster update: download stalled for 30 s; stopped");
+                drop(file);
+                let _ = tokio::fs::remove_file(&partial).await;
+                return Err(DOWNLOAD_ERROR.into());
+            }
+        };
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|error| { crate::log::warn(&format!("aster update: download broke off: {error}")); DOWNLOAD_ERROR.to_owned() })?;
         hash.update(&chunk);
         file.write_all(&chunk).await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
@@ -270,7 +284,16 @@ pub fn relaunch_from_command_line() {
                 }
             }
         };
-        if failed && gaming && !crate::shell_mode::desktop_open() { let _ = crate::shell_mode::open_desktop(); }
+        if failed && gaming && !crate::shell_mode::desktop_open() {
+            let _ = crate::shell_mode::open_desktop();
+            // Explorer can take minutes to open: its desktop is still locked when it appears.
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(180);
+            while !crate::shell_mode::desktop_open() {
+                if std::time::Instant::now() >= limit { return; }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            crate::shell_mode::lock_after_gaming_mode();
+        }
     }
 }
 

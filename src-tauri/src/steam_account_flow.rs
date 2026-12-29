@@ -345,11 +345,27 @@ fn rows(bytes: &[u8], row_tag: u32) -> Result<Vec<Vec<u8>>, String> {
 async fn steam_achievements(app: &AppHandle, account: u64, owned: &mut [OwnedSteam]) -> Result<(), String> {
     let ids: Vec<_> = owned.iter().filter(|game| game.minutes > 0 && game.family_copies == 0).map(|game| game.appid).collect();
     let mut unanswered = 0;
-    for group in ids.chunks(400) {
+    let mut groups: Vec<&[u32]> = ids.chunks(400).collect();
+    // The owned list has no borrowed games, so the player's time in them is asked for in the first read.
+    let mut borrowed = owned.iter().any(|game| game.family_copies > 0 && !game.license_revoked);
+    if borrowed && groups.is_empty() { groups.push(&[]); }
+    for group in groups {
         let batches: Vec<_> = group.chunks(100).collect();
-        let calls = batches.iter().map(|ids| Call::progress(ids)).collect::<Result<_, _>>()?;
-        let (id, replies) = read_linked(app, Site::Store, false, calls).await?;
+        let mut calls = batches.iter().map(|ids| Call::progress(ids)).collect::<Result<Vec<_>, _>>()?;
+        let played = std::mem::take(&mut borrowed);
+        if played {
+            // Never on its own: a refusal of this request alone would read as an expired sign-in.
+            if calls.is_empty() { calls.push(Call::family()?); }
+            calls.push(Call::played()?);
+        }
+        let (id, mut replies) = read_linked(app, Site::Store, false, calls).await?;
         if id != account { return Err(STEAM_NOT_SIGNED_IN.into()); }
+        if played {
+            match replies.pop().map(|reply| reply.and_then(|bytes| decode_played(&bytes))) {
+                Some(Ok(times)) => apply_played(owned, &times),
+                _ => crate::log::info("steam account: no time played for borrowed games; the last known one stays"),
+            }
+        }
         let answered = replies.len();
         for (requested, reply) in batches.iter().zip(replies) {
             if !apply_progress(owned, requested, reply) { unanswered += requested.len(); }
@@ -360,6 +376,38 @@ async fn steam_achievements(app: &AppHandle, account: u64, owned: &mut [OwnedSte
         return Err(format!("Steam did not return achievements for {unanswered} games; their last counts stay"));
     }
     Ok(())
+}
+
+/// Minutes and last session per game, from CPlayer_GetLastPlayedTimes_Response: games = 1
+/// { appid 1, last_playtime 2, playtime_forever 4 }.
+fn decode_played(bytes: &[u8]) -> Result<HashMap<u32, (u64, i64)>, String> {
+    let mut times = HashMap::new();
+    for row in rows(bytes, 10)? {
+        let (mut appid, mut last, mut minutes) = (0, 0, 0);
+        fields(&row, |tag, wire| {
+            match tag {
+                8 => appid = wire.read_int32()?,
+                16 => last = wire.read_uint32()?,
+                32 => minutes = wire.read_int32()?,
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        if let (Ok(appid @ 1..), Ok(minutes @ 1..)) = (u32::try_from(appid), u64::try_from(minutes)) {
+            times.insert(appid, (minutes, i64::from(last)));
+        }
+    }
+    Ok(times)
+}
+
+/// Only borrowed games: the owned list already carries the time of the player's own.
+fn apply_played(owned: &mut [OwnedSteam], times: &HashMap<u32, (u64, i64)>) {
+    for game in owned.iter_mut().filter(|game| game.family_copies > 0 && !game.license_revoked) {
+        if let Some(&(minutes, last)) = times.get(&game.appid) {
+            game.minutes = game.minutes.max(minutes);
+            game.last_played = game.last_played.max(last);
+        }
+    }
 }
 
 /// Applies one batch reply. False when the reply can't be trusted, and nothing was changed.
@@ -395,7 +443,11 @@ fn decode_progress(bytes: &[u8]) -> Result<HashMap<u32, Option<Achievements>>, S
 /// A fresh owned list has no achievement counts yet. The player's own games keep the ones the cache
 /// confirmed until Steam answers again. A loan never takes counts, and neither does a game that
 /// was a loan before: the lender's progress is not the player's.
+/// A loan does keep the player's own time in it, which Steam gives apart from the list.
 pub(crate) fn carry_steam_achievements(owned: &mut [OwnedSteam], previous: &[OwnedSteam]) {
+    let times = previous.iter().filter(|game| game.minutes > 0 && !game.license_revoked)
+        .map(|game| (game.appid, (game.minutes, game.last_played))).collect();
+    apply_played(owned, &times);
     let known: HashMap<u32, &Achievements> = previous.iter()
         .filter(|game| game.family_copies == 0 && !game.license_revoked)
         .filter_map(|game| Some((game.appid, game.achievements.as_ref()?))).collect();
@@ -407,6 +459,8 @@ pub(crate) fn carry_steam_achievements(owned: &mut [OwnedSteam], previous: &[Own
 /// Writes what the achievement read found into the cached owned list and the library.
 /// True when anything changed.
 fn apply_steam_achievements(owned: &mut [OwnedSteam], library: &mut [crate::model::Game], fresh: &[OwnedSteam]) -> bool {
+    let times = fresh.iter().filter(|game| game.family_copies > 0 && game.minutes > 0)
+        .map(|game| (game.appid, (game.minutes, game.last_played))).collect();
     let fresh: HashMap<u32, &Option<Achievements>> = fresh.iter().filter(|game| game.family_copies == 0)
         .map(|game| (game.appid, &game.achievements)).collect();
     let mut changed = false;
@@ -416,10 +470,28 @@ fn apply_steam_achievements(owned: &mut [OwnedSteam], library: &mut [crate::mode
             changed = true;
         }
     }
+    changed |= apply_borrowed_time(owned, library, times);
     for game in library.iter_mut().filter(|game| game.source == "steam" && game.steam_family_copies == 0 && !game.steam_license_revoked) {
         let Some(Some(found)) = game.source_id.parse::<u32>().ok().and_then(|id| fresh.get(&id)) else { continue };
         if game.achievements.as_ref() != Some(found) {
             game.achievements = Some(found.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The player's time in borrowed games, in the cached list and in the library. True when anything changed.
+fn apply_borrowed_time(owned: &mut [OwnedSteam], library: &mut [crate::model::Game], times: HashMap<u32, (u64, i64)>) -> bool {
+    let before: Vec<_> = owned.iter().map(|game| (game.minutes, game.last_played)).collect();
+    apply_played(owned, &times);
+    let mut changed = owned.iter().zip(before).any(|(game, before)| (game.minutes, game.last_played) != before);
+    for game in library.iter_mut().filter(|game| game.source == "steam" && game.steam_family_copies > 0) {
+        let Some(&(minutes, last)) = game.source_id.parse::<u32>().ok().and_then(|id| times.get(&id)) else { continue };
+        let last = game.last_played.max(crate::library::steam::played_date(minutes, last));
+        if game.playtime_minutes < minutes || game.last_played != last {
+            game.playtime_minutes = game.playtime_minutes.max(minutes);
+            game.last_played = last;
             changed = true;
         }
     }
@@ -766,6 +838,9 @@ pub async fn steam_sign_out(app: &AppHandle) -> Result<(), String> {
     // The second sign-in, for installs without the Steam window, ends with this one.
     #[cfg(windows)]
     crate::aurelia_steam::forget();
+    // Aster 1.3.0: the Steam chat's own web window closes with the sign-out.
+    #[cfg(windows)]
+    crate::steam_update_client::chat::web::close_window(app);
     // Core 2.4.0: Steam's sign-in has a profile of its own (eternal::web_profiles), and only that is cleared.
     // Clearing the main window's profile here took Core's own page storage with it (the 2.3.0 "reset").
     let mut open = vec![steam_account_web::LOGIN, steam_account_web::STORE_READ, steam_account_web::COMMUNITY_READ, "core-steam-read"];
@@ -1074,6 +1149,35 @@ mod tests {
         ];
         carry_steam_achievements(&mut owned, &previous);
         assert!(owned.iter().all(|game| game.achievements.is_none()));
+    }
+
+    #[test]
+    fn a_loan_shows_the_players_own_time_and_keeps_it_when_steam_is_silent() {
+        use crate::model::{Game, Launch};
+        // 43: 30 minutes, last session at 1_700_000_000. 42: nothing played.
+        let reply = [10, 10, 8, 43, 16, 0x80, 0xe2, 0xcf, 0xaa, 6, 32, 30, 10, 4, 8, 42, 32, 0];
+        let times = decode_played(&reply).unwrap();
+        assert_eq!(times, HashMap::from([(43, (30, 1_700_000_000))]));
+        assert!(decode_played(&reply[..5]).is_err());
+        assert!(decode_played(&[]).unwrap().is_empty());
+
+        let loan = |appid| OwnedSteam { appid, family_copies: 1, family_scope: Some("family".into()), ..Default::default() };
+        let mut fresh = vec![loan(43), OwnedSteam { appid: 44, minutes: 5, ..Default::default() }];
+        apply_played(&mut fresh, &HashMap::from([(43, (30, 1_700_000_000)), (44, (900, 1_700_000_000))]));
+        assert_eq!((fresh[0].minutes, fresh[1].minutes), (30, 5));
+
+        let mut game = Game::new("steam", "43", "Shared", Launch::Uri { uri: "steam://install/43".into() });
+        game.steam_family_copies = 1;
+        let mut library = vec![game];
+        let mut owned = vec![loan(43)];
+        assert!(apply_steam_achievements(&mut owned, &mut library, &fresh));
+        assert_eq!((owned[0].minutes, library[0].playtime_minutes, library[0].last_played), (30, 30, Some(1_700_000_000)));
+        assert!(!apply_steam_achievements(&mut owned, &mut library, &fresh));
+
+        // The next catalog lists the loan without a time again.
+        let mut next = vec![loan(43)];
+        carry_steam_achievements(&mut next, &owned);
+        assert_eq!((next[0].minutes, next[0].last_played), (30, 1_700_000_000));
     }
 
     #[test]

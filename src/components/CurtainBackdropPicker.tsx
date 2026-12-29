@@ -18,7 +18,8 @@ import { artworkAuthor, ArtworkPreview, type ArtworkPreviewImage } from "./Artwo
 import { ArtworkSourcesSettings } from "./ArtworkSourcesSettings";
 import { FolderPicker } from "./FolderPicker";
 import { useHints, type Hint } from "./Hints";
-import { Img } from "./Img";
+import { artEdge } from "../artLoader";
+import { GalleryPicture } from "./GalleryPicture";
 import { InlineKeyboard } from "./InlineKeyboard";
 import { SetupAction } from "./SetupAction";
 import { SetupScroll } from "./SetupScroll";
@@ -222,7 +223,7 @@ export function CurtainBackdropPicker({ game, current, apply, onClose }: Props) 
                 style={naturalShape ? artworkProportions(16 / 9, size ?? item.size) : undefined}
                 ref={(node) => { if (node) tileButtons.current.set(item.id, node); else tileButtons.current.delete(item.id); }}
                 aria-label={item.label} disabled={pending} onFocus={() => { setFocus("gallery"); setTile(n); }} onClick={() => void activate(item.source)}>
-                <Img srcs={item.images} lazy className={naturalShape ? "artwork-proportional-img" : undefined}
+                <GalleryPicture choice={item.choice} srcs={item.images} lazy preview={artEdge.cover()} className={naturalShape ? "artwork-proportional-img" : undefined}
                   hero={item.choice?.url ?? true} onLoad={(source, dimensions, cropped) => recordSize(item, source, dimensions, cropped)}
                   fallback={<AsterIcon name={item.id === "local" ? "collection" : item.id === "image-link" ? "link" : "layoutWide"} />} />
                 {!item.choice && <span>{item.label}</span>}

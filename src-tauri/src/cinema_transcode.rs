@@ -31,6 +31,12 @@ const START_FAILED: &str = "cinema-transcode-start";
 const START_TIMEOUT: &str = "cinema-transcode-timeout";
 #[cfg(windows)]
 const TORRENT_START: Duration = Duration::from_secs(170);
+
+/// How long an embedded subtitle may take to read out of a finished file: 20 s, plus 1 s per 50 MB, at most 10 min.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn subtitle_deadline(size: u64) -> std::time::Duration {
+    std::time::Duration::from_secs((20 + size / (50 * 1024 * 1024)).min(600))
+}
 #[cfg(windows)]
 const READ_FAILED: &str = "cinema-transcode-read";
 #[cfg(windows)]
@@ -688,12 +694,15 @@ pub async fn cinema_extract_subtitle(app: AppHandle, downloads: State<'_, Cinema
         const MAX_TRACK: u64 = 8 * 1024 * 1024;
         let path = completed_source(&app, &downloads, job_id.as_deref(), url.as_deref()).ok_or(UNAVAILABLE)?;
         let mut command = ffmpeg_command(ffmpeg(&app).ok_or(UNAVAILABLE)?, 0.0);
-        command.args(["-protocol_whitelist", "file", "-i"]).arg(path)
+        command.args(["-protocol_whitelist", "file", "-i"]).arg(&path)
             .args(["-map", &format!("0:s:{ordinal}"), "-c:s", "webvtt", "-f", "webvtt", "pipe:1"]);
         let mut child = command.spawn().map_err(|_| START_FAILED)?;
         let mut output = child.stdout.take().ok_or(START_FAILED)?.take(MAX_TRACK + 1);
         let mut bytes = Vec::new();
-        tokio::time::timeout(Duration::from_secs(20), async {
+        // Core 3.4.0 (code check N0682): subtitle packets run through the whole file, so the wait grows
+        // with its size (20 s plus 1 s per 50 MB, at most 10 minutes).
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        tokio::time::timeout(subtitle_deadline(size), async {
             output.read_to_end(&mut bytes).await.map_err(|_| READ_FAILED)?;
             if bytes.len() as u64 > MAX_TRACK { return Err(READ_FAILED); }
             let status = child.wait().await.map_err(|_| READ_FAILED)?;
@@ -922,13 +931,15 @@ async fn copy_video(
     offset: u64, mut remaining: u64,
 ) -> std::io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-    use std::{io::SeekFrom, time::Duration};
+    use std::io::SeekFrom;
     input.seek(SeekFrom::Start(offset)).await?;
     let mut buffer = vec![0; 128 * 1024];
     while remaining > 0 {
         let count = remaining.min(buffer.len() as u64) as usize;
         tokio::time::timeout(TORRENT_START, input.read_exact(&mut buffer[..count])).await??;
-        tokio::time::timeout(Duration::from_secs(12), output.write_all(&buffer[..count])).await??;
+        // Core 3.4.0 (code check 51): no write limit. ffmpeg stops reading while the film is paused, so a 12 s limit broke
+        // the conversion after a pause; stopping the conversion already ends this request.
+        output.write_all(&buffer[..count]).await?;
         remaining -= count as u64;
     }
     Ok(())
@@ -1114,5 +1125,17 @@ mod reservation_tests {
         assert_ne!(latest, next);
         sessions.stop(next).await;
         assert_eq!(sessions.slot.lock().await.requested, Some(latest));
+    }
+}
+#[cfg(test)]
+mod core_tests {
+    use super::subtitle_deadline;
+    use std::time::Duration;
+
+    #[test]
+    fn subtitle_deadline_grows_with_the_file_and_stops_at_ten_minutes() {
+        assert_eq!(subtitle_deadline(0), Duration::from_secs(20));
+        assert_eq!(subtitle_deadline(3 * 1024 * 1024 * 1024), Duration::from_secs(20 + 61));
+        assert_eq!(subtitle_deadline(u64::MAX), Duration::from_secs(600));
     }
 }

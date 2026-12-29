@@ -427,6 +427,9 @@ pub fn copy_into_core(version: &str, backup_folder: &str, preset: &str, from: &s
             Err(file) => tally.moved.failed.push(file),
         }
     }
+    // Core 3.4.0 (his 26 Dec "Yes", Wii on Core's own Dolphin): where the Wii's saves go, checked after copying.
+    let wii_titles: Option<(PathBuf, PathBuf)> = (preset == "dolphin").then(|| pairs.iter()
+        .find(|(_, target, _)| target.ends_with(Path::new("Wii").join("title"))).map(|(source, target, _)| (source.clone(), target.clone()))).flatten();
     for (source, target, kind) in pairs {
         if source.is_dir() { copy_newer(&source, &target, preset, Path::new(""), &mut tally, kind); continue; }
         // A single card (Dolphin, DuckStation).
@@ -457,6 +460,14 @@ pub fn copy_into_core(version: &str, backup_folder: &str, preset: &str, from: &s
         if same_file(source, target) { tally.moved.checked += 1; }
         else { tally.moved.failed.push(target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()); }
     }
+    // Each Wii save that came over has to open in Core's copy (its banner reads as a Wii save) before the console is switched.
+    if let Some((source, target)) = &wii_titles {
+        let (opened, failed) = wii_saves_open(source, target);
+        if opened + failed.len() > 0 {
+            crate::log::info(&format!("[core:move] dolphin: {opened} Wii saves open in Core's copy, {} don't", failed.len()));
+        }
+        tally.moved.failed.extend(failed.into_iter().map(|title| format!("Wii save {title}")));
+    }
     let point_failed = tally.point_failed.take();
     drop(tally);
     if let Some(why) = point_failed {
@@ -468,6 +479,25 @@ pub fn copy_into_core(version: &str, backup_folder: &str, preset: &str, from: &s
         from_path.parent().map(|dir| dir.display().to_string()).unwrap_or_default(),
         into_path.parent().map(|dir| dir.display().to_string()).unwrap_or_default()));
     Ok(moved)
+}
+
+/// Pure on the disk: each Wii save in `source` (NAND `title\<kind>\<id>\data\banner.bin`) checked in `target`: there, the same
+/// bytes, and starting as a Wii save's banner does ("WIBN"). Answers how many open and the ids of those that don't.
+fn wii_saves_open(source: &Path, target: &Path) -> (usize, Vec<String>) {
+    let mut opened = 0;
+    let mut failed = Vec::new();
+    for kind in std::fs::read_dir(source).into_iter().flatten().flatten().filter(|entry| entry.path().is_dir()) {
+        for title in std::fs::read_dir(kind.path()).into_iter().flatten().flatten() {
+            let banner = title.path().join("data").join("banner.bin");
+            if !banner.is_file() { continue; }
+            let relative = Path::new(&kind.file_name()).join(title.file_name()).join("data").join("banner.bin");
+            let copy = target.join(&relative);
+            let reads = std::fs::read(&copy).is_ok_and(|bytes| bytes.starts_with(b"WIBN"));
+            if reads && same_file(&banner, &copy) { opened += 1; }
+            else { failed.push(format!("{}/{}", kind.file_name().to_string_lossy(), title.file_name().to_string_lossy())); }
+        }
+    }
+    (opened, failed)
 }
 
 /// What a few emulators need beyond folders: which cards are in use, RetroArch's sort choices, the original Xbox's files, and
@@ -559,9 +589,12 @@ fn extras(preset: &str, from: &Path, from_root: &Path, to_root: &Path, tally: &m
         "xenia" => {
             if to_root.join("portable.txt").is_file() || !tally.ready() { return; }
             // Not portable yet: what Core's copy kept in Documents comes beside it first (copied), then it's made portable.
+            let failed_before = tally.moved.failed.len();
             if let Some(documents) = super::core_folders::in_emulator_documents("xenia", r"Xenia\content") {
                 if documents.is_dir() { copy_newer(&documents, &to_root.join("content"), "xenia", Path::new(""), tally, Kind::Saves); }
             }
+            // Core 3.4.0 (code check note): portable only once every save came across, or Xenia stops seeing the rest.
+            if tally.moved.failed.len() > failed_before { return; }
             if std::fs::write(to_root.join("portable.txt"), "").is_err() { tally.moved.failed.push("portable.txt".into()); }
         }
         _ => {}
@@ -918,6 +951,18 @@ mod tests {
         assert_eq!(std::fs::read(folder.join("Zelda.sav")).unwrap(), b"Zelda.sav");
         assert!(!folder.join("notes.txt").exists() && saves.join("Zelda.sav").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_wii_save_counts_only_when_it_opens_in_cores_copy() {
+        let (theirs, mine) = (scratch("wii-theirs"), scratch("wii-mine"));
+        let save = Path::new("00010000").join("524d4345").join("data");
+        let other = Path::new("00010000").join("53424545").join("data");
+        for folder in [theirs.join(&save), mine.join(&save), theirs.join(&other)] { std::fs::create_dir_all(folder).unwrap(); }
+        std::fs::write(theirs.join(&save).join("banner.bin"), b"WIBN....").unwrap();
+        std::fs::write(mine.join(&save).join("banner.bin"), b"WIBN....").unwrap();
+        std::fs::write(theirs.join(&other).join("banner.bin"), b"WIBN....").unwrap();
+        assert_eq!(wii_saves_open(&theirs, &mine), (1, vec!["00010000/53424545".to_owned()]));
     }
 
     #[test]

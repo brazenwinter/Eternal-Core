@@ -90,7 +90,10 @@ export function CoreApps({ active }: { active: boolean }) {
   const [sheet, setSheet] = useState<"app" | "page" | "move" | null>(null);
   /** 3.0.0: after X › Move to section, the page follows the app to its new section once that section shows. */
   const [follow, setFollow] = useState<AppSection | null>(null);
-  const [sectionIndex, setSectionIndex] = useState(0);
+  // 3.4.0 (N0299): the section is kept by its id. An index meant another section once Pinned came or went.
+  const [sectionId, setSectionId] = useState<AppSection | null>(null);
+  /** 3.4.0 (N0299): the app whose Options are open, so pinning (which can move the focus) never retargets the sheet. */
+  const [sheetAppId, setSheetAppId] = useState<string | null>(null);
   const [places, setPlaces] = useState<Partial<Record<AppSection, string | null>>>({});
   const [found, reloadFound] = useFound(active);
 
@@ -105,7 +108,7 @@ export function CoreApps({ active }: { active: boolean }) {
   }, [games, query]);
   const lists = useMemo(() => Object.fromEntries(APP_SECTIONS.map((section) => [section, appsIn(section, all, pins, moved)])) as Record<AppSection, AppFacts[]>, [all, pins, moved]);
   const sections = shownSections(Object.fromEntries(APP_SECTIONS.map((section) => [section, lists[section].length])));
-  const section = sections[Math.min(sectionIndex, sections.length - 1)];
+  const section = sectionId && sections.includes(sectionId) ? sectionId : sections[0];
   // 2.5.0: the section's apps, then, in Recent, one "N apps found" chip (Start › Add an app); "add" only when it's empty.
   const showFound = section === "recent" && query === null && found.length > 0;
   const tiles: Tile[] = useMemo(() => {
@@ -117,25 +120,39 @@ export function CoreApps({ active }: { active: boolean }) {
   const placeId = places[section];
   const at = Math.max(0, placeId === null ? tiles.length - 1 : tiles.findIndex((tile) => tile.kind === "app" && tile.app.id === placeId));
   const tile: Tile | undefined = tiles[at];
-  const app = tile?.kind === "app" ? tile.app : undefined;
+  const focusedApp = tile?.kind === "app" ? tile.app : undefined;
+  const focusRunning = !!focusedApp && running.some((entry) => entry.id === focusedApp.id);
+  const focusClosing = !!focusedApp && closingIds.includes(focusedApp.id);
+  const sheetApp = sheetAppId && (sheet === "app" || sheet === "move") ? all.find((entry) => entry.id === sheetAppId) : undefined;
+  const app = sheetApp ?? (sheet === "app" || sheet === "move" ? undefined : focusedApp);
   const isRunning = !!app && running.some((entry) => entry.id === app.id);
   const closing = !!app && closingIds.includes(app.id);
+  // The app went away while its Options were open (removed, hidden): close the sheet so the page takes the controller back.
+  useEffect(() => {
+    if ((sheet === "app" || sheet === "move") && !sheetApp) setSheet(null);
+  }, [sheet, sheetApp]);
+  // 3.4.0 (N0301): a search lands on the first section with results (a tool searched from Recent is under Tools).
+  useEffect(() => {
+    if (query === null || lists[section].length) return;
+    const withResults = sections.find((entry) => lists[entry].length);
+    if (withResults) setSectionId(withResults);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   useEffect(() => {
     if (!active) return;
-    setSelected(app?.id ?? null);
-    if (app) setFocus(app);
-  }, [active, app]);
+    setSelected(focusedApp?.id ?? null);
+    if (focusedApp) setFocus(focusedApp);
+  }, [active, focusedApp]);
   useEffect(() => api.on("app-focus-returned", (id) => {
     if (typeof id !== "string") return;
     const index = sections.indexOf("recent");
-    if (index >= 0 && lists.recent.some((entry) => entry.id === id)) { setSectionIndex(index); setPlaces((p) => ({ ...p, recent: id })); }
+    if (index >= 0 && lists.recent.some((entry) => entry.id === id)) { setSectionId("recent"); setPlaces((p) => ({ ...p, recent: id })); }
   }), [sections, lists]);
 
   useEffect(() => {
     if (!follow) return;
-    const index = sections.indexOf(follow);
-    if (index >= 0) setSectionIndex(index);
+    if (sections.includes(follow)) setSectionId(follow);
     setFollow(null);
   }, [follow, sections]);
 
@@ -150,7 +167,7 @@ export function CoreApps({ active }: { active: boolean }) {
   const switchSection = (side: number) => {
     const next = sections.indexOf(section) + side;
     if (next < 0 || next >= sections.length) return "edge" as const;
-    setSectionIndex(next);
+    setSectionId(sections[next]);
   };
 
   const open = () => {
@@ -166,7 +183,7 @@ export function CoreApps({ active }: { active: boolean }) {
   const busy = adding || searching || !!removing || !!sheet;
   useMeanings("screen", {
     select: () => open(),
-    options: () => (app ? setSheet("app") : tile ? setSheet("page") : "edge"),
+    options: () => (focusedApp ? (setSheetAppId(focusedApp.id), setSheet("app")) : tile ? setSheet("page") : "edge"),
     search: () => setSearching(true),
     tabs: (side) => switchSection(side),
     more: () => setSheet("page"),
@@ -182,7 +199,7 @@ export function CoreApps({ active }: { active: boolean }) {
   // 3.0.0 (Tour25Apps): L1 R1 Sections, A Resume or Open, X Options, Y Search (back after 2.5.0 dropped it), Start Add an app.
   const hints: Hint[] = [];
   if (sections.length > 1) hints.push([["lb", "rb"], "Sections"]);
-  if (tile) hints.push(["a", tile.kind === "add" || tile.kind === "found" ? "Add an app" : isRunning ? "Resume" : "Open"]);
+  if (tile) hints.push(["a", tile.kind === "add" || tile.kind === "found" ? "Add an app" : focusRunning ? "Resume" : "Open"]);
   hints.push(
     ["x", "Options"],
     hint("search", "Search"),
@@ -228,12 +245,12 @@ export function CoreApps({ active }: { active: boolean }) {
   // 3.0.0: the stage. The hero names what's focused; the shelf slides under the focused tile, which always leads.
   const rem = useRem();
   const reduceMotion = useReducedMotion();
-  const heroArt = !!app?.art.hero.length;
+  const heroArt = !!focusedApp?.art.hero.length;
   // A search that found nothing says so (2.5.0 showed "Add an app" with nothing focused); Y searches again, B shows all.
   const noMatch = !tile && query !== null;
   const title = tile?.kind === "app" ? tile.app.name : tile?.kind === "found" ? t("{n} apps found", { n: found.length })
     : noMatch ? t("No apps match «{query}»", { query }) : t("Add an app");
-  const lineSub = tile?.kind === "app" ? (isRunning ? null : lastOpened(tile.app))
+  const lineSub = tile?.kind === "app" ? (focusRunning ? null : lastOpened(tile.app))
     : tile?.kind === "found" ? t("On this PC, not in Apps yet") : noMatch ? t("Search again, or show all apps")
     : t("Programs, Microsoft Store apps and websites");
   const viewRem = (typeof window === "undefined" ? 1920 : window.innerWidth) / rem;
@@ -245,14 +262,14 @@ export function CoreApps({ active }: { active: boolean }) {
         (libraryBar.tsx): icons, the one you're on with its name on the gliding glass pill. */}
     {sections.length > 1 && <SectionRibbon active={active && !busy} preserveSpace={false} showAll coreBar label={t("Sections")} value={section}
       items={sections.map((entry) => ({ id: entry, label: t(SECTION_NAMES[entry]), icon: SECTION_ICONS[entry] }))}
-      onSelect={(id) => setSectionIndex(sections.indexOf(id))} />}
+      onSelect={(id) => setSectionId(id)} />}
     <section className="core-apps-hero" key={`hero:${section}:${tile?.kind === "app" ? tile.app.id : tile?.kind ?? "none"}`} aria-live="polite">
       {query !== null && !noMatch && <p className="core-apps-search" role="status">{t(lists[section].length ? "Results for «{query}»" : "No apps match «{query}»", { query })}</p>}
       <h1 className="core-apps-name" aria-label={title}>
-        {app?.art.logo.length ? <Img srcs={app.art.logo} trim className="core-apps-logo" fallback={title} /> : title}
+        {focusedApp?.art.logo.length ? <Img srcs={focusedApp.art.logo} trim className="core-apps-logo" fallback={title} /> : title}
       </h1>
       <div className="core-apps-meta">
-        {tile?.kind === "app" && isRunning ? <span className="core-apps-running"><i aria-hidden="true" />{closing ? t("Closing") : t("Running")}</span>
+        {tile?.kind === "app" && focusRunning ? <span className="core-apps-running"><i aria-hidden="true" />{focusClosing ? t("Closing") : t("Running")}</span>
           : lineSub && <span className="core-apps-quiet">{lineSub}</span>}
       </div>
     </section>

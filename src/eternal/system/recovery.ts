@@ -18,7 +18,13 @@ export async function settingsHeld(): Promise<boolean> {
   if (!isTauri) return false;
   try {
     const recovery = await core<Recovery>("core_settings_recovery");
-    if (!recovery.held || !recovery.copies.length) return false;
+    if (!recovery.held) return false;
+    if (!recovery.copies.length) {
+      // Core 3.4.0 (code check N1399): held with nothing to offer: let saves go on, or Setup's choices would be lost.
+      await core("core_settings_start_fresh").catch((error) => api.log("warn", `[core:settings] couldn't release held saves: ${error}`));
+      api.log("info", `[core:settings] saves were held with no copy to offer (${recovery.reason}); released`);
+      return false;
+    }
     useRecovery.setState({ recovery, error: null });
     api.log("info", `[core:settings] asking to restore (${recovery.reason}; ${recovery.copies.length} cop${recovery.copies.length === 1 ? "y" : "ies"})`);
     return true;
@@ -43,7 +49,16 @@ export async function restoreCopy(id: string) {
 
 export async function startFresh() {
   if (useRecovery.getState().busy) return;
-  await core("core_settings_start_fresh").catch(() => undefined);
+  // Core 3.4.0 (code check N0561, N1399): when Rust refuses, the question stays up with the reason, so Setup never
+  // opens while every settings save is still held.
+  useRecovery.setState({ busy: true, error: null });
+  try { await core("core_settings_start_fresh"); }
+  catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    api.log("warn", `[core:settings] start fresh refused: ${text}`);
+    useRecovery.setState({ busy: false, error: text || "Starting fresh didn't work" });
+    return;
+  }
   api.log("info", "[core:settings] start fresh chosen; opening Setup");
   useRecovery.setState({ recovery: null, busy: false, error: null });
   openSetup();

@@ -129,7 +129,8 @@ fn assignments(line: &str) -> Cow<'_, str> {
     let mut last = 0;
     for (at, _) in line.match_indices('=') {
         if at < last { continue; }
-        let name_start = line[..at].rfind(|c: char| !ident_char(c)).map_or(0, |n| n + 1);
+        // Step past the matched character by its real length: a non-ASCII one ("Pokémon=1") is 2 to 4 bytes.
+        let name_start = line[..at].char_indices().rev().find(|(_, c)| !ident_char(*c)).map_or(0, |(n, c)| n + c.len_utf8());
         if !secret_name(&line[name_start..at]) { continue; }
         let value_start = at + 1;
         let value_end = line[value_start..].find(value_end).map_or(line.len(), |n| value_start + n);
@@ -823,6 +824,14 @@ mod tests {
     use super::*;
 
     fn s(line: &str) -> String { scrub_line(line).into_owned() }
+
+    #[test]
+    fn non_ascii_before_an_equals_sign_is_safe() {
+        // 3.4.0 (code check N0249): a 2 to 4 byte character just before `name=` used to panic the report.
+        assert_eq!(s("Pokémon=1"), "Pokémon=1");
+        assert_eq!(s("é=2 ·fps=120"), "é=2 ·fps=120");
+        assert_eq!(assignments("café·token=abc def"), format!("café·token={REMOVED} def"));
+    }
 
     #[test]
     fn steam_ids_go() {

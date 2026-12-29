@@ -17,7 +17,7 @@ import { discordApi, discordVoiceVolume, type DiscordVoiceState } from "../../di
 import { useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
-import { BACK_LINE, BACK_MS, BACK_SUBS, CAP_MS, freshPick, jarvisBusy, QUIET_LINE, quietPlan, readMarker, SETTLE_MS, shouldRestoreVolume,
+import { BACK_LINE, BACK_MS, BACK_SUBS, CAP_MS, carryOwed, freshPick, jarvisBusy, QUIET_LINE, quietPlan, readMarker, SETTLE_MS, shouldRestoreVolume,
   shouldUnmute, STILL_MUTED_LINE, STILL_MUTED_SUB, STUCK_LINE, STUCK_SUB, TWO_MICS_LINE, volumesToPutBack, xboxPartyApp, XBOX_LINE,
   type PartyMarker } from "./partyRules";
 
@@ -49,6 +49,9 @@ const log = (line: string, level: "info" | "warn" = "info") => { try { api.log(l
 type Session = { run: number; channel: string | null; weMuted: boolean; volume: { from: number; to: number } | null; stillMuted: boolean; twoMics: boolean };
 let session: Session | null = null;
 let starting: Promise<void> | null = null;
+/** 3.4.0 (N0493, N1434): the give-back still running. A new talk, and the marker's put-back, wait for it before reading the
+ *  call, so Core's own mute and 30% are never read as his settings and an old give-back never unmutes him mid-talk. */
+let finishing: Promise<void> | null = null;
 let run = 0;
 let settleTimer = 0;
 let capTimer = 0;
@@ -100,18 +103,24 @@ async function lookForXbox(): Promise<string | null> {
 async function begin() {
   const mine = ++run;
   window.clearTimeout(backTimer);
+  if (finishing) await finishing;
+  if (mine !== run) return;
+  let owed: PartyMarker | null = null;
+  try { owed = readMarker(localStorage.getItem(MARKER_KEY), Date.now()); } catch { owed = null; }
   const [read, xbox] = await Promise.all([readCall(), lookForXbox()]);
   if (mine !== run) return;
   if (xbox) log(`an Xbox party may be live (${xbox} is using the mic): left alone, it can still hear you (untested)`);
   const { useVoice } = await import("../search/voice");
   const { useMic } = await import("../system/mic");
-  const plan = quietPlan(read, { turnDown: eternalSettings().partyTurnDown !== false, jarvisMic: useVoice.getState().mic ?? useMic.getState().device });
-  const current: Session = { run: mine, channel: plan?.channel ?? null, weMuted: false, volume: null, stillMuted: !!plan?.alreadyMuted, twoMics: !!plan?.twoMics };
+  const carried = carryOwed(quietPlan(read, { turnDown: eternalSettings().partyTurnDown !== false, jarvisMic: useVoice.getState().mic ?? useMic.getState().device }), owed, read);
+  const plan = carried.plan;
+  if (carried.weMuted || carried.volume) log(`an earlier give-back hadn't finished: carried on (mic ${carried.weMuted ? "Core's" : "his"}, friends ${carried.volume ? "still down" : "his"})`);
+  const current: Session = { run: mine, channel: plan?.channel ?? null, weMuted: carried.weMuted, volume: carried.volume, stillMuted: !!plan?.alreadyMuted, twoMics: !!plan?.twoMics };
   session = current;
   if (!plan && !xbox) return; // not in a call: nothing to say
   if (plan) {
     // The marker goes first: if Core stops between here and the end, the next start puts things back.
-    saveMarker({ channel: plan.channel, muted: plan.mute, volume: plan.turnDown, at: Date.now() });
+    saveMarker({ channel: plan.channel, muted: plan.mute || carried.weMuted, volume: plan.turnDown ?? carried.volume, at: Date.now() });
     if (plan.mute) {
       current.weMuted = await setMute(true);
       if (!current.weMuted) {
@@ -124,7 +133,7 @@ async function begin() {
     }
     if (plan.turnDown) {
       const ok = await discordVoiceVolume(plan.channel, "output", plan.turnDown.to).catch(() => false);
-      current.volume = ok ? plan.turnDown : null;
+      current.volume = ok ? plan.turnDown : carried.volume;
       if (!ok) log("friends weren't turned down for Jarvis", "warn");
     }
     saveMarker({ channel: plan.channel, muted: current.weMuted, volume: current.volume, at: Date.now() });
@@ -140,7 +149,14 @@ async function begin() {
 }
 
 /** Gives back what Core took. Tries again a few times; never leaves him muted on purpose. */
-async function finish(reason: "done" | "cap" | "closing") {
+function finish(reason: "done" | "cap" | "closing"): Promise<void> {
+  const job = giveBack(reason).finally(() => { if (finishing === job) finishing = null; });
+  finishing = job;
+  return job;
+}
+
+async function giveBack(reason: "done" | "cap" | "closing") {
+  if (finishing) await finishing.catch(() => {});
   window.clearTimeout(settleTimer);
   window.clearTimeout(capTimer);
   const current = session;
@@ -204,6 +220,7 @@ function scheduleFinish() {
 
 /** A marker left by a crash (or a failed give-back): put back what's still as Core left it. */
 async function putBackFromMarker(why: "start" | "retry" | "call") {
+  if (finishing) await finishing.catch(() => {});
   if (session || starting) return;
   let marker: PartyMarker | null = null;
   try { marker = readMarker(localStorage.getItem(MARKER_KEY), Date.now()); } catch { marker = null; }

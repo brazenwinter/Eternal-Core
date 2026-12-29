@@ -217,17 +217,19 @@ pub(crate) fn write_local_cache(
     manifest_id: &str,
 ) -> Result<(), String> {
     if !manifest.raw_bytes.is_empty() {
-        let _ = std::fs::write(
-            install_dir.join("uplay_install.manifest"),
-            &manifest.raw_bytes,
-        );
+        // Core 3.4.0 (code check 60): through a temporary file, so a full disk never leaves Connect an empty record.
+        if let Err(error) = crate::eternal::safe_files::write_replace(&install_dir.join("uplay_install.manifest"), &manifest.raw_bytes) {
+            crate::log::warn(&format!("ubisoft: uplay_install.manifest wasn't written ({error})"));
+        }
     }
     if !manifest_id.trim().is_empty()
         && (!manifest.raw_bytes.is_empty() || !install_dir.join("uplay_install.state").exists())
     {
         let mut state = Vec::new();
         push_bytes(&mut state, 1, manifest_id.trim().as_bytes());
-        let _ = std::fs::write(install_dir.join("uplay_install.state"), state);
+        if let Err(error) = crate::eternal::safe_files::write_replace(&install_dir.join("uplay_install.state"), &state) {
+            crate::log::warn(&format!("ubisoft: uplay_install.state wasn't written ({error})"));
+        }
     }
     let cache = LocalCache {
         manifest_id: manifest_id.to_string(),
@@ -236,7 +238,7 @@ pub(crate) fn write_local_cache(
     let text = serde_json::to_string(&cache)
         .map_err(|error| format!("serializing the local manifest: {error}"))?;
     let path = install_dir.join(LOCAL_CACHE);
-    std::fs::write(&path, text)
+    crate::eternal::safe_files::write_replace(&path, text.as_bytes())
         .map_err(|error| format!("writing {}: {error}", path.display()))?;
     Ok(())
 }
@@ -250,7 +252,9 @@ pub(crate) fn keep_connect_record(install_dir: &std::path::Path, previous: Optio
     let path = install_dir.join("uplay_install.state");
     if id.is_empty() || std::fs::read(&path).ok().as_deref() == Some(previous) { return; }
     let record = if first_string_field(previous, 1).as_deref() == Some(id) { Some(previous.to_vec()) } else { carried_state(previous, id) };
-    if let Some(record) = record { let _ = std::fs::write(path, record); }
+    if let Some(record) = record {
+        if let Err(error) = crate::eternal::safe_files::write_replace(&path, &record) { crate::log::warn(&format!("ubisoft: Connect's install record wasn't kept ({error})")); }
+    }
 }
 
 fn carried_state(previous: &[u8], manifest_id: &str) -> Option<Vec<u8>> {

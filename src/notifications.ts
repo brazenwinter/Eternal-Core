@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { NoticeClocks } from "./noticeQueue";
 import { t } from "./i18n";
 import type { ControllerBattery, PadProfile } from "./padProfiles";
-import { coreKeptNotice } from "./eternal/shell/notices"; // Core: Core's driver and Steam client notices reach Activities
+import { coreKeepsNotice, coreSkipsNotice, coreKeptNotice } from "./eternal/shell/notices"; // Core: Core's driver and Steam client notices reach Activities
 import { logShownNotice } from "./eternal/notices/log"; // Core 3.0.0: warning notices reach aster.log
 
 export type NotificationCategory = "system" | "installs" | "achievements" | "discord" | "steamFriends" | "stremio";
@@ -34,7 +34,7 @@ export type NoticeMedia = {
   /** The pad's mouse and keyboard shortcut was used: whether the pad is now a mouse and keyboard. */
   padControl?: { mouse: boolean; /** Core 3.3.0: drawn as Core's pill, with the time over it (src/eternal/mouse/MousePill.tsx). */ core?: { at: string; line?: string } };
   /** Where selecting the notice leads, besides a game: «aster-update» opens Settings → Aster updates. */
-  open?: "aster-update" | "core-health"; // Core 1.4.0: «core-health» opens Settings › System › Health
+  open?: "aster-update" | "core-health" | `core-${string}`; // Core 1.4.0: «core-health» opens Settings › System › Health; 3.5.0: any other «core-…» opener (eternal/activities/noticeOpen.ts)
   icon?: string | null; /** An app the notice comes from (an AsterIcon brand, e.g. "stremio"): shown instead of the category's icon. */ brand?: string; detail?: string; eventId?: string; /** The game the notice is about: opening it in the history goes to that game. */ gameId?: string; kind?: "achievement" | "message" | "friend" | "invite" | "controller"; provider?: AchievementProvider };
 const noticeSounds = import.meta.glob<string>(["./assets/notifications/*/*.wav", "!./assets/notifications/nintendo/*.wav"],
   { eager: true, query: "?url", import: "default" });
@@ -212,6 +212,17 @@ export const useNotifications = create(() => ({
   global: readGlobal(),
 }));
 
+// Core 3.4.0 (code check N1086): another window of Aster (the Control Center over a game) shares this storage; what it
+// writes is read back here, so neither window writes an older copy over the other's history or preferences.
+if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
+  if (event.key === HISTORY_KEY) {
+    noticeArchive = readNoticeArchive();
+    useNotifications.setState({ history: readHistory() });
+  } else if (event.key === SETTINGS_KEY) {
+    useNotifications.setState({ preferences: readPreferences(), global: readGlobal() });
+  }
+});
+
 export function setNotificationPreference(category: NotificationCategory, patch: Partial<NotificationPreference>) {
   const current = useNotifications.getState();
   const preferences = { ...current.preferences, [category]: { ...current.preferences[category], ...patch } };
@@ -240,6 +251,7 @@ export function clearNotificationHistory() {
 }
 
 let sequence = 0;
+let lastShownNotice: Notice | undefined;
 let audio: AudioContext | undefined;
 const decodedSounds = new Map<string, Promise<AudioBuffer>>();
 
@@ -307,7 +319,9 @@ export function notify(content: string | NoticeMessage, tone: NotificationTone =
   if (guidance) media = { ...media, duration: Math.max(8_000, media?.duration ?? current.preferences[category].duration) };
   const at = Date.now();
   if (!preview && category === "achievements" && media?.eventId && !rememberAchievementNotice(media.eventId, at)) return;
-  const latest = current.history[0];
+  // Core 3.5.0 (code check N1089): the last notice shown, kept or not, so System and Stremio (not kept by default) are
+  // guarded against a double too.
+  const latest = lastShownNotice;
   if (!preview && latest?.text === cleaned && latest.category === category && at - latest.at < 800
     && latest.media?.gameId === media?.gameId && latest.media?.provider === media?.provider && latest.media?.detail === media?.detail
     && latest.media?.eventId === media?.eventId) return;
@@ -315,12 +329,14 @@ export function notify(content: string | NoticeMessage, tone: NotificationTone =
   // One banner for the pad's shortcut as well: pressed again, it changes in place.
   const id = media?.padControl ? "pad-control" : padId === undefined ? `${at.toString(36)}-${++sequence}` : `controller-${padId}`;
   const entry: Notice = { id, text: cleaned, message, tone, category, at, media };
+  if (!preview) lastShownNotice = entry;
   if (category === "discord") entry.discordAccount = discordNoticeAccount;
   if (!preview) logShownNotice(entry); // Core 3.0.0 (M6): what he saw is in the log
   // A controller coming on, or changing what it works as, is a passing sign, not something to find later in the history.
   const preference = current.preferences[category];
   const required = !preview && requiredNotice(entry);
-  if (!preview && !media?.controller && !media?.padControl && (preference.keepHistory || required || coreKeptNotice(entry)) && visibleNotice(entry)) { // Core: kept notices
+  if (!preview && !media?.controller && !media?.padControl && (preference.keepHistory || required || coreKeptNotice(entry) || coreKeepsNotice(entry)) && visibleNotice(entry)
+    && (required || !coreSkipsNotice(entry))) { // Core: kept notices; 3.5.0: battery, controller and save notices only show
     // The update notice comes back at every start: the history keeps only the latest one.
     const kept = required ? noticeArchive.filter((item) => !requiredNotice(item)) : noticeArchive;
     noticeArchive = [entry, ...kept].slice(0, LIMIT);
@@ -335,18 +351,24 @@ export function notify(content: string | NoticeMessage, tone: NotificationTone =
   showNotice(entry, preview, position);
 }
 
-/** An achievement that waited while a game held the screen in exclusive fullscreen (notice_overlay.rs),
- *  shown in Aster's own window now that the player is back. It is already in the history. */
-export function showWaitingAchievement(payload: unknown) {
+/** A notice that waited while a game held the screen in exclusive fullscreen (notice_overlay.rs),
+ *  shown in Aster's own window now that the player is back. What belongs in the history is already there. */
+export function showWaitingNotice(payload: unknown) {
   const value = payload as Partial<Notice> | null;
-  if (!value || value.category !== "achievements" || typeof value.text !== "string" || !value.text.trim()) return;
+  if (!value || !NOTIFICATION_CATEGORIES.includes(value.category as NotificationCategory)
+    || typeof value.text !== "string" || !value.text.trim()) return;
+  const category = value.category as NotificationCategory, unlock = category === "achievements";
   const entry: Notice = {
-    id: `${Date.now().toString(36)}-${++sequence}`, text: value.text.trim().slice(0, 450), tone: "good",
-    category: "achievements", at: typeof value.at === "number" ? value.at : Date.now(), media: value.media,
+    // The sign of a controller or of its shortcut keeps its name: the next one takes its place.
+    id: !unlock && typeof value.id === "string" ? value.id : `${Date.now().toString(36)}-${++sequence}`, text: value.text.trim().slice(0, 450),
+    tone: unlock ? "good" : TONES.includes(value.tone as NotificationTone) ? value.tone as NotificationTone : "info",
+    category, at: typeof value.at === "number" ? value.at : Date.now(), media: value.media,
   };
   const position = NOTIFICATION_POSITIONS.find(item => item === (value as { position?: unknown }).position);
-  // Its sound already played at the unlock, from the first banner: shown now without it.
-  unlockQueue.push({ entry: { ...entry, media: { ...entry.media, overGame: false, silent: true } }, position });
+  // Its sound already played when it came, from the first banner: shown now without it.
+  const shown = { ...entry, media: { ...entry.media, overGame: false, silent: true } };
+  if (!unlock) return showNotice(shown, false, position);
+  unlockQueue.push({ entry: shown, position });
   nextUnlock();
 }
 

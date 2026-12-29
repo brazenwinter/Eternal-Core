@@ -6,11 +6,12 @@ import { createPortal } from "react-dom";
 import { beginGuideExit } from "../asterApi";
 import { closePanelOverlay, completeControlCenterWindowClose, requestControlCenterWindowClose, trackControlCenterSurface } from "../controlCenterWindow";
 import { traceControlCenterFrames } from "../controlCenterTrace";
-import { api } from "../api";
+import { api, dismissNativeCurtain } from "../api";
 import { requestShellPowerAction } from "../shellPower";
 import { canQuitAster, useRuntimeMode } from "../runtimeMode";
 import { closeMusicStage } from "../music";
 import { patchAster, visibleWidgets } from "../aster";
+import { Activities } from "./Activities";
 import { chooseActiveSession } from "./ControlCenterSession";
 import { isToolId, useCloseReasonLog } from "../eternal/utilities"; // Core: one rule for tools
 import { DiscordScenePrimer, CENTER_PRIORITY, WidgetPageContent, WidgetPreview, WIDGET_TITLES } from "./ControlCenterWidgets";
@@ -26,6 +27,9 @@ import { DOWNLOAD, GEAR } from "./Glyph";
 import type { Power, Quick, WidgetId } from "../types";
 import { pollDeviceStatus, useDeviceControls } from "../useDeviceControls";
 import { HintBar, useHints, type Hint } from "./Hints";
+import { PerformanceOverlayMenu, saveOverlay } from "./PerformanceOverlayMenu";
+import { overlayLook, overlaySwitched } from "../performanceOverlay";
+import { sound } from "../sound";
 import { SetupScroll } from "./SetupScroll";
 import { ModeIcon } from "./AsterIcon";
 import { ShellHeaderStatus, useClock } from "./TopBar";
@@ -34,6 +38,7 @@ import { useShellWeather } from "./TopBarWeather";
 import type { Headline } from "./controlCenterNews";
 import { QuickSettingsPrimer, type QuickPage } from "./QuickSettingsControls";
 import { CORE_WIDGETS, widgetSpan } from "../eternal/controlCenter/ids"; // Core: Core's own widgets
+import { ASTER_OVERLAY_BUTTON } from "../eternal/asterGuards"; // Core 3.5.0
 import { PinnedPerformance, usePerformanceHints } from "../eternal/controlCenter/performance"; // Core
 import { meaningOf } from "../eternal/controls/map"; // Core 2.3.0: the controls map
 
@@ -67,14 +72,24 @@ interface Item {
   mode?: "desktop" | "gaming";
   danger?: boolean;
   confirm?: boolean;
+  /** Changes something here and leaves the panel open. */
+  stays?: boolean;
+  /** What it turns on is on. */
+  on?: boolean;
   run: () => void;
 }
+
+/** Andrea, 28 Dec: a press turns it on and off, and nothing else. Its style is in the options, with Menu. */
+const OVERLAY_LABELS = { off: "Performance overlay: Off", full: "Performance overlay: Full details", usage: "Performance overlay: FPS, CPU and GPU",
+  graph: "Performance overlay: FPS and graph", fps: "Performance overlay: FPS only" };
 
 const ICONS: Record<string, React.ReactNode> = {
   resume: <path d="m8 5 11 7-11 7z" fill="currentColor" stroke="none" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   install: DOWNLOAD,
   settings: GEAR,
+  // Tabler «gauge».
+  overlay: <><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" /><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M13.41 10.59l2.59 -2.59" /><path d="M7 12a5 5 0 0 1 5 -5" /></>,
   // Tabler's moon, the icon Sleep has in Settings and on the Home tile.
   sleep: <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008" />,
   restart: <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />,
@@ -166,7 +181,7 @@ function nextWidget(cards: HTMLElement[], current: number, direction: Direction,
 }
 
 function widgetControls(card: HTMLElement | undefined) {
-  return Array.from(card?.querySelectorAll<HTMLElement>(":is(button, .cc-music-volume input, .cc-call-level input)[data-cc-widget-control]:not(:disabled)") ?? [])
+  return Array.from(card?.querySelectorAll<HTMLElement>(":is(button, .cc-music-volume input, .cc-call-level input, .cc-frames-volume input)[data-cc-widget-control]:not(:disabled)") ?? [])
     .filter((control) => control.getClientRects().length > 0);
 }
 
@@ -311,7 +326,9 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       if (previous?.isConnected && "focus" in previous) (previous as HTMLElement).focus({ preventScroll: true });
     };
   }, []);
-  const [index, setIndex] = useState(0);
+  // By name: the row changes while the panel is open, when a game ends or is found, and the next press must not
+  // land on what has taken its place.
+  const [itemId, setItemId] = useState<string | null>(null);
   const [widgetIndex, setWidgetIndex] = useState(0);
   const [widget, setWidget] = useState<WidgetId | null>(null);
   // Core 2.0.0: Start's extended view (a larger card over the Control Center, grown out of the card it came from).
@@ -366,7 +383,16 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     // Power off) leaves both, through the usual path below.
     if (!action && !showMain && useStore.getState().centerOverDashboard) { useStore.setState({ centerOverDashboard: false }); return; }
     // Now playing stays under the Control Center (Andrea, 22 Dec) and gives way only to another page of Aster.
-    if (showMain) closeMusicStage();
+    if (showMain) {
+      closeMusicStage();
+      // The launch window lies over every page: the page asked for would open unseen. It goes as when Back is held,
+      // and the launch goes on.
+      const launching = useStore.getState().launching;
+      if (launching?.phase === "starting" && !launching.revealed) {
+        useStore.setState({ launching: null });
+        void dismissNativeCurtain(launching.id);
+      }
+    }
     if (requestControlCenterWindowClose(restore, action, showMain)) return;
     const exit = beginGuideExit();
     if (!exit) return;
@@ -418,6 +444,16 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const closeYoutube = youtubeOpen && (!youtubeBackground || !closeTarget);
   const coreEmulator = useCoreEmulatorMenuItems(closeYoutube ? null : resumeGame); // Core 1.4.0: the emulator's own actions
   const coreDesktop = useDesktopQuickItem(); // Core 2.0.0: Show desktop / Minimize (src/eternal/desktop.tsx)
+  const overlayStyle = useStore((state) => overlayLook(state.settings?.aster).style);
+  const overlayOn = useStore((state) => overlayLook(state.settings?.aster).on);
+  const [overlayOptions, setOverlayOptions] = useState(false);
+  const overlayButton = useRef<HTMLButtonElement>(null);
+  const overlayCovered = useStore((state) => state.overlayCovered);
+  useEffect(() => {
+    if (!centerPresent || !overlayCovered) return;
+    useStore.setState({ overlayCovered: null });
+    if (overlayCovered === closeTarget?.id) toast(t("This game uses exclusive fullscreen and covers the performance overlay. Choose a borderless window in its video settings."));
+  }, [centerPresent, overlayCovered]);
   const items: (Item & { restore?: boolean; showMain?: boolean })[] = [
     ...(resumeGame && !closeYoutube ? [{ id: "resume", label: t("Resume running game"), restore: false, run: () => void resumeGameWindow(resumeGame.id) }] : []),
     ...coreEmulator, // Core 1.4.0: src/eternal/emulation/emulators.tsx
@@ -426,6 +462,12 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       // (2.8 s of refused attempts, then «Could not return to the game») only to close it right after.
       closeTarget ? [{ id: "close", label: coreClose?.label ?? (isGame(closeTarget) ? t("Close game") : t("Close app")), danger: true, confirm: true, restore: false,
         run: coreClose?.run ?? (() => closeRunning(closeTarget.id)) }] : []), // Core 2.1.0: suspends when it can (closeGame.ts)
+    // Core 3.5.0: Aster 1.3's overlay button stays off (asterGuards.ts ASTER_OVERLAY_BUTTON): Core's overlay wins.
+    ...(ASTER_OVERLAY_BUTTON && closeTarget && isGame(closeTarget) && !closeYoutube ? [{ id: "overlay", label: t(OVERLAY_LABELS[overlayOn ? overlayStyle : "off"]), stays: true, on: overlayOn, run: () => {
+      if (overlayOn) sound.toggleOff();
+      else sound.toggleOn();
+      saveOverlay(overlaySwitched(useStore.getState().settings?.aster));
+    } }] : []),
     { id: "settings", label: t("Settings"), restore: false, showMain: true, run: () => useStore.setState({ view: "settings", detailsId: null }) },
     ...(install ? [{ id: "install", label: installLabel(install), restore: false, showMain: true, run: () => useStore.setState({ detailsId: install.id }) }] : []),
     ...(mode?.canSwitch ? [{
@@ -442,7 +484,13 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     { id: "shutdown", label: t("Power off"), confirm: true, danger: true, run: () => requestShellPowerAction("shutdown") },
     ...(canQuit ? [{ id: "quit", label: t("Quit Aster"), confirm: true, run: () => requestShellPowerAction("quit") }] : []),
   ];
-  const i = Math.min(index, items.length - 1);
+  const kept = items.findIndex((item) => item.id === itemId);
+  // Gone: the first that asks nothing, never one that closes a game or turns the PC off.
+  const i = kept >= 0 ? kept : itemId === null ? 0 : Math.max(0, items.findIndex((item) => !item.confirm));
+  // Its button goes away with the game: the options must not stay open over nothing.
+  const overlayOpen = overlayOptions && centerPresent && !widget && items.some((item) => item.id === "overlay");
+  useEffect(() => { if (overlayOptions && !overlayOpen) setOverlayOptions(false); }, [overlayOptions, overlayOpen]);
+  const openOverlayOptions = () => { sound.activitiesOpen(); setArmed(null); setOverlayOptions(true); };
   const wi = Math.max(0, Math.min(widgetIndex, widgets.length - 1));
   const focusedWidget = widgets[wi];
   const at = draftOrder ? "widgets" : zone === "widgets" && widgets.length
@@ -483,6 +531,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const step = Math.min(guide.index, steps.length - 1);
   const activePage = () => dashboard.current?.querySelector<HTMLElement>('[data-cc-dashboard-page="active"]');
   const focusWidget = () => {
+    if (container.current?.querySelector(".activity-panel:not([data-collapsing])")) return;
     const card = activePage()?.querySelectorAll<HTMLElement>("[data-widget]")[wi];
     const viewport = dashboard.current?.parentElement;
     if (card && viewport) {
@@ -575,6 +624,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
     if (item.id === "shutdown" && corePower.on) { corePower.click(); return; } // Core: a press sleeps, holding A powers off
     if (item.id === "restart" && coreRestart.on) { coreRestart.click(); return; } // Core 2.4.0: Restart is a 1 s hold
     if (item.confirm && armed !== item.id) { setArmed(item.id); return; }
+    if (item.stays) { setArmed(null); item.run(); return "silent" as const; }
     if (closeYoutube && item.id === "close") {
       item.run();
       leave(undefined, false);
@@ -604,6 +654,11 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       const moved = draftOrder.slice();
       [moved[from], moved[to]] = [moved[to], moved[from]];
       setDraftOrder(moved);
+      // Core 3.5.0 (code check N1037): a swap with a double-width widget can move where pages break; the one held is
+      // found again in the new layout.
+      restoreWidget(moved, focusedWidget);
+      setZone("widgets");
+      return;
     }
     setPageDirection(direction);
     setPage(next);
@@ -612,7 +667,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   };
   const changePage = (direction: -1 | 1) => choosePage(currentPage + direction);
   const scrollPage = (event: WheelEvent<HTMLDivElement>) => {
-    if (guiding || !centerPresent || widget || browsing || draftOrder || pages.length < 2 || event.ctrlKey) return;
+    if (guiding || !centerPresent || widget || overlayOpen || browsing || draftOrder || pages.length < 2 || event.ctrlKey) return;
     const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
     const delta = horizontal ? event.deltaX : event.deltaY;
     if (!delta) return;
@@ -774,6 +829,8 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
           const moved = draftOrder.slice();
           [moved[from], moved[to]] = [moved[to], moved[from]];
           setDraftOrder(moved);
+          restoreWidget(moved, widgets[wi]); // Core 3.5.0 (code check N1037)
+          return;
         } else if (card) {
           cards[next].focus({ preventScroll: true }); // Core: the next card, not its first button
         }
@@ -796,7 +853,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       const next = i + (a === "left" ? -1 : 1);
       if (next < 0 || next >= items.length) return "edge";
       setArmed(null);
-      return setIndex(next);
+      return setItemId(items[next].id);
     }
     if (a === "up") {
       if (!widgets.length) return "edge";
@@ -804,6 +861,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
       return setZone("widgets");
     }
     if (a === "a") return activate(items[i]);
+    if (a === "menu" && items[i]?.id === "overlay") openOverlayOptions();
     return "silent";
   }, CENTER_PRIORITY, centerPresent);
   useLayoutEffect(() => { if (widget || !centerPresent) setExtended(null); }, [widget, centerPresent]); // Core 2.0.0
@@ -830,10 +888,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   ] : items[i]?.id === "shutdown" && corePower.on ? [...pageHints, ["a", "Sleep"], ["a", "Hold to power off"], ["b", "Close"]] // Core
     : items[i]?.id === "restart" && coreRestart.on ? [...pageHints, ["a", "Hold to restart"], ["b", "Close"]] // Core 2.4.0
     : coreCloseOn ? [...pageHints, ...closeHints(armed ? "Confirm" : "Close game"), ["b", "Close"]] // Core 2.3.0
-    : [...pageHints, ["a", armed ? "Confirm" : "Select"], ["b", "Close"]];
+    : [...pageHints, ...(items[i]?.id === "overlay" ? [["menu", "Options"]] as Hint[] : []), ["a", armed ? "Confirm" : "Select"], ["b", "Close"]];
   const hintReserve: Hint[][] = [
     [...pageHints, ...(enabledWidgets.includes("audio") ? [pinnedHint] : []), ...widgetsHint, ...widgetControlHints],
-    editorHints, browseHints,
+    editorHints, browseHints, [...pageHints, ["menu", "Options"], ["a", "Confirm"], ["b", "Close"]],
     [...pageHints, ...widgetsHint, ["view", "Pin to header"], ...cardHints], [...pageHints, pinnedHint, ...enteredHints], // Core
   ];
   useHints(hintItems, CENTER_PRIORITY, !widget && centerPresent);
@@ -842,7 +900,6 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
   const lift = reducedMotion ? 0 : 6;
   const preference = { reduced: !!reducedMotion };
   const movement = { reduced: !!reducedMotion, direction: pageDirection };
-  const played = run ? Math.max(0, Math.floor((now.getTime() / 1000 - run.startedAt) / 60)) : 0;
   return (
     <>
     <motion.div ref={container} tabIndex={-1} className="cc-wrap cc-fullscreen is-open" role="dialog" aria-modal="true" aria-label={t(news ? "News" : "Control Center")}
@@ -882,10 +939,10 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
               <BatteryChips where="cc" />{/* Core 3.1.0 (A3): Core's chip per pad; Aster mode keeps ControllerBatteries */}
               <PinnedPerformance />{/* Core: the Performance readout, when pinned */}
             </div>}
-            {game && run?.detected && !enabledWidgets.includes("activity") && <span className="cc-current-session"><span className="live-dot" />{game.name}
-              {isGame(game) && Number.isFinite(played) && <span className="cc-dim">{t("{n} min this session", { n: played })}</span>}</span>}
           </div>
           <div className="cc-status">
+            <Activities active={centerPresent && !guiding && !draftOrder}
+              center={{ priority: CENTER_PRIORITY, leave: (action) => leave(action, false, true) }} />
             {quick?.wifi && <WifiStatus wifi={quick.wifi} />}
             <ShellHeaderStatus now={now} weather={shellWeather} power={power} />
           </div>
@@ -934,7 +991,7 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
                     <CoreCardHeading id={id} showAll={() => openQuickPage(null)} />{/* Core: Show all ›, the notices' count */}</header>}
                   <div className="cc-widget-controls" inert={!!draftOrder}>
                     <WidgetPreview recentId={recentId} selectRecent={setRecentId}
-                      openRecent={(id) => { setRecentId(id); setWidgetIndex(n); setZone("widgets"); setWidget("activity"); }} id={id} active={!draftOrder && !extended && at === "widgets" && n === wi && ((id !== "discord" && id !== "steamFriends") || (!widget && centerPresent))} leave={leave}
+                      openRecent={(id) => { setRecentId(id); setWidgetIndex(n); setZone("widgets"); setWidget("activity"); }} id={id} active={!draftOrder && !extended && at === "widgets" && n === wi && ((id !== "discord" && id !== "steamFriends" && id !== "lossless") || (!widget && centerPresent))} leave={leave}
                       inside={paging && inside.id === id} shownHeadline={shownHeadline}
                       onPaged={(value) => setPaged((known) => !!known[id] === value ? known : { ...known, [id]: value })}
                       expand={() => setWidget(id)} openArticle={openStory} device={device} openQuickPage={openQuickPage} />
@@ -945,21 +1002,31 @@ function ActiveControlCenter({ hostDocument }: { hostDocument: Document }) {
             </AnimatePresence>
             </div></SetupScroll>}
         </div>
-        <footer className="cc-footer">
+        <footer className="cc-footer" data-overlay-options={overlayOpen || undefined}>
+          <AnimatePresence>{overlayOpen && <motion.div className="section-navigation-scrim activity-scrim" aria-hidden="true"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? .16 : .23, ease }} />}</AnimatePresence>
           <div className="cc-control-band">
             {!widget && <div className="cc-row">
-              {items.map((item, n) => <button type="button" key={item.id} data-guide-target={"cc-" + item.id}
-                className={`cc-item ${!widget && at === "actions" && n === i ? "is-focused" : ""} ${item.danger ? "danger" : ""} ${armed === item.id ? "is-armed" : ""}${item.id === "shutdown" && corePower.holding || item.id === "restart" && coreRestart.on && coreRestart.holding ? " core-power-holding" : ""}`}
-                aria-label={item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : item.label}
-                {...(item.id === "shutdown" && corePower.on ? corePower.pointer : item.id === "restart" && coreRestart.on ? coreRestart.pointer : {})}
-                onFocus={() => { setIndex(n); setZone("actions"); }}
-                onClick={() => { setWidget(null); setZone("actions"); setIndex(n); activate(item); }}>
-                <span className="cc-icon">{item.mode ? <ModeIcon mode={item.mode} /> : <Icon id={item.icon ?? item.id} />}</span>
-                <span className="cc-action-tooltip" aria-hidden="true">{item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : armed === item.id ? t("Press A again") : item.label}</span>
-                {item.id === "shutdown" && corePower.on && corePower.ring}
-                {item.id === "restart" && coreRestart.on && coreRestart.ring}
-                {item.id === "close" && coreCloseOn && coreCloseHold.ring()}
-              </button>)}
+              {items.map((item, n) => {
+                const button = <button type="button" key={item.id} data-guide-target={"cc-" + item.id} ref={item.id === "overlay" ? overlayButton : undefined}
+                  className={`cc-item ${!widget && at === "actions" && n === i ? "is-focused" : ""} ${item.danger ? "danger" : ""} ${armed === item.id ? "is-armed" : ""} ${item.on ? "is-on" : ""}${item.id === "shutdown" && corePower.holding || item.id === "restart" && coreRestart.on && coreRestart.holding ? " core-power-holding" : ""}`}
+                  aria-label={item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : item.label} aria-pressed={item.on}
+                  {...(item.id === "shutdown" && corePower.on ? corePower.pointer : item.id === "restart" && coreRestart.on ? coreRestart.pointer : {})}
+                  onFocus={() => { setItemId(item.id); setZone("actions"); }}
+                  onContextMenu={item.id === "overlay" ? (event) => { event.preventDefault(); if (!overlayOpen) openOverlayOptions(); } : undefined}
+                  onClick={() => { setWidget(null); setZone("actions"); setItemId(item.id); activate(item); }}>
+                  <span className="cc-icon">{item.mode ? <ModeIcon mode={item.mode} /> : <Icon id={item.icon ?? item.id} />}</span>
+                  <span className="cc-action-tooltip" aria-hidden="true">{item.id === "shutdown" && corePower.on ? corePower.tooltip : item.id === "restart" && coreRestart.on ? coreRestart.tooltip : armed === item.id ? t("Press A again") : item.label}</span>
+                  {item.id === "shutdown" && corePower.on && corePower.ring}
+                  {item.id === "restart" && coreRestart.on && coreRestart.ring}
+                  {item.id === "close" && coreCloseOn && coreCloseHold.ring()}
+                </button>;
+                return item.id !== "overlay" ? button : <div key={item.id} className="cc-item-anchor">{button}
+                  <AnimatePresence>{overlayOpen && <PerformanceOverlayMenu key="options" id="cc-overlay-options" anchor={overlayButton} priority={CENTER_PRIORITY + 1.5}
+                    close={(giveBack) => { setOverlayOptions(false); if (giveBack) overlayButton.current?.focus({ preventScroll: true }); }} />}</AnimatePresence>
+                </div>;
+              })}
             </div>}
             {(widget || !coreGrid) && <HintBar singleLine reserve={widget ? undefined : hintReserve} />}{/* Core 2.4.0: no hint line on the grid */}
           </div>

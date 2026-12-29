@@ -23,6 +23,10 @@ import {
 } from "./data";
 import { filterPast, isPlainView, movePast, PAST_DEFAULT, PAST_SORTS, pastRows, SORT_LABEL, sortPast, systemsLabel, systemsOf, type PastView } from "./pastModel";
 import { useClubRequest } from "./open";
+import { keepFocus, movePastYears, newestFocus, pastYears, type PastFocus } from "./pastYears"; // 3.4.0 (tour 25, M34Club)
+import { askWide, catalogWide, useWideArt } from "./wideArt"; // 3.5.0 (tour note 12)
+import { loadRanking, raiseRank, rankingText, rankKey, saveRanking, toggleRank } from "./voteRank"; // 3.4.0 (tour 35)
+import { toSrc } from "../../api";
 import { CLUB_TABS, type ClubTabId } from "./tabs";
 import "./club.css";
 
@@ -579,9 +583,29 @@ function PastPicks({ active, feed, site, open }: PanelProps) {
   const mine = (game: PastGame) => !!beatenBy(member, game);
   const shown = useMemo(() => sortPast(filterPast(all, view, mine), view.sort, startOf), [all, view, member]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => pastRows(shown, view, startOf), [shown, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 3.4.0 (his 3.3.0 tour 25, board M34Club): newest first is laid out by year, the months over the covers, the focused pick's
+  // own wide art behind it; the other orders keep their rows.
+  const byYear = view.sort === "newest";
+  const years = useMemo(() => pastYears(shown, startOf), [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [yearFocus, setYearFocus] = useState<PastFocus>(() => newestFocus(years));
+  // 3.5.0 (tour note 12): a refresh of the club's list keeps the focus on the same pick; a new filter or order starts at the newest.
+  const focusedTitle = useRef<string | null>(null);
+  const lastView = useRef(view);
+  useEffect(() => {
+    const sameView = lastView.current === view;
+    lastView.current = view;
+    setYearFocus((now) => keepFocus(years, sameView ? focusedTitle.current : null, (game) => game.title, now.months));
+  }, [years]); // eslint-disable-line react-hooks/exhaustive-deps
+  focusedTitle.current = byYear ? years[yearFocus.year]?.games[yearFocus.pick]?.title ?? null : null;
+  // 3.5.0 (tour note 12): every pick gets wide art; the catalog is asked for the focused one and the two after it.
+  useEffect(() => {
+    if (!byYear || !active) return;
+    const year = years[yearFocus.year];
+    if (year) askWide(year.games.slice(yearFocus.pick, yearFocus.pick + 3).filter((game) => !wideArtFor(games, game)));
+  }, [byYear, active, years, yearFocus.year, yearFocus.pick, games]);
   const row = Math.min(focus.row, Math.max(0, rows.length - 1));
   const col = Math.min(focus.col, Math.max(0, (rows[row]?.games.length ?? 1) - 1));
-  const focusedGame = rows[row]?.games[col];
+  const focusedGame = byYear ? years[yearFocus.year]?.games[yearFocus.pick] : rows[row]?.games[col];
   const box = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement | null>(null);
   useScrollFocus(box, `${row}:${col}`);
@@ -601,6 +625,10 @@ function PastPicks({ active, feed, site, open }: PanelProps) {
   useMeanings("screen", { options: openSheet, more: openSheet, subTabs: (direction) => nextEvent(direction) }, PANEL, active && !sheet);
 
   useInput((action) => {
+    if (byYear && years.length && (action === "up" || action === "down" || action === "left" || action === "right")) {
+      const next = movePastYears(years, yearFocus, action);
+      return next ? setYearFocus(next) : "edge";
+    }
     if (!rows.length) return false;
     if (action === "up" || action === "down" || action === "left" || action === "right") {
       const next = movePast(rows, { row, col }, action);
@@ -632,7 +660,7 @@ function PastPicks({ active, feed, site, open }: PanelProps) {
     sections={[{ rows: pane === "systems" ? systemRows : mainRows }]} initialId={pane === "systems" ? "system:all" : "system"} onClose={() => { setSheet(false); setPane("main"); }} />;
 
   if (!all.length) return <>{pastSheet}<NoClub feed={feed} site={null} /></>;
-  return <div className="core-club-past is-33">
+  return <div className={`core-club-past is-33${byYear ? " is-by-year" : ""}`}>
     {pastSheet}
     <div className="core-club-past-head">
       <div className="core-club-chips core-club-filters">
@@ -645,7 +673,10 @@ function PastPicks({ active, feed, site, open }: PanelProps) {
         : t("{n} picks", { n: all.length })}</span>
       {member && <span className="core-club-pp-legend"><span className="core-club-pp-beat">{BEAT}</span>{t("You beat it")}</span>}
     </div>
-    <div className="core-club-past-grid" ref={box}>
+    {byYear && <PastByYear years={years} focus={yearFocus} active={active} mine={mine} member={!!member} startOf={startOf}
+      wideArt={(game) => wideArtFor(games, game)} inLibrary={(game) => !!libraryGame(games, game)}
+      onOpen={(game, at) => { setYearFocus(at); open(pastPick(game)); }} />}
+    {!byYear && <div className="core-club-past-grid" ref={box}>
       {!rows.length && <Calm>{t("No past picks fit this filter. X › Show every pick brings them all back.")}</Calm>}
       {rows.map((entry, r) => {
         if (entry.hero) {
@@ -684,6 +715,77 @@ function PastPicks({ active, feed, site, open }: PanelProps) {
           </div>
         </section>;
       })}
+    </div>}
+  </div>;
+}
+
+const MONTHS = Array.from({ length: 12 }, (_, month) => new Intl.DateTimeFormat(undefined, { month: "short" }).format(new Date(2026, month, 1)));
+const KICKER = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+
+/** The wide picture behind a pick: the game's own wide art in his library first (its page's hero), else nothing, so the
+ *  cover stands on plain black, never on a blur. */
+function wideArtFor(games: ReturnType<typeof useLibraryGames>, game: PastGame): string | null {
+  const match = libraryGame(games, game);
+  const path = match?.game.art.hero?.find(Boolean) ?? match?.game.art.launchBackground;
+  return path ? toSrc(path) : null;
+}
+
+/** 3.4.0 (board M34Club): the focused pick large at the top over its wide art, then each year: its months, then its covers
+ *  in month order. Up goes to the months, left and right there jump month by month, up again changes year. */
+function PastByYear({ years, focus, active, mine, member, startOf, wideArt, inLibrary, onOpen }: {
+  years: ReturnType<typeof pastYears<PastGame>>; focus: PastFocus; active: boolean; mine: (game: PastGame) => boolean; member: boolean;
+  startOf: (game: PastGame) => number | null; wideArt: (game: PastGame) => string | null; inLibrary: (game: PastGame) => boolean;
+  onOpen: (game: PastGame, at: PastFocus) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement | null>(null);
+  useScrollFocus(box, `${focus.year}`);
+  useScrollFocus(strip, `${focus.year}:${focus.pick}`, { axis: "x", page: focus.year });
+  useWideArt(); // 3.5.0: redraws when the catalog's picture arrives
+  const game = years[focus.year]?.games[focus.pick];
+  if (!game) return <Calm>{t("No past picks fit this filter. X › Show every pick brings them all back.")}</Calm>;
+  const started = startOf(game);
+  const run = latestRun(game);
+  const art = wideArt(game) || catalogWide(game.console, game.title) || null;
+  const focusMonth = started === null ? -1 : new Date(started).getMonth();
+  return <div className="core-club-py">
+    <div className="core-club-py-art" aria-hidden="true">{art && <img key={art} src={art} alt="" draggable={false} />}</div>
+    <div className="core-club-py-hero" key={game.title} aria-live="polite">
+      <span className="core-club-py-kicker">{[started !== null ? KICKER.format(started) : "", run ? eventName({ event: run.event }) : ""].filter(Boolean).join(" · ")}</span>
+      <strong className="core-club-ell">{game.title}</strong>
+      <span className="core-club-py-facts">{game.rating != null && <b>{STAR}{ratingText(game.rating)}</b>}{game.console && <span>{`· ${game.console}`}</span>}</span>
+      {game.beaten != null && <span className="core-club-py-line">{t("Beaten by {n} in the club", { n: numberText(game.beaten) })}</span>}
+      {member && mine(game) && <span className="core-club-py-mine">{BEAT}{t("You beat it")}</span>}
+    </div>
+    <div className="core-club-py-years" ref={box}>
+      {years.map((year, y) => <section key={year.year || "earlier"} className={`core-club-py-year${y === focus.year ? " is-here" : ""}`}>
+        <div className="core-club-py-months">
+          <h3>{year.year || t("Earlier")}</h3>
+          {year.year && MONTHS.map((name, month) => <span key={name}
+            className={`${year.months[month] === null ? "is-empty" : ""}${y === focus.year && month === focusMonth ? " is-now" : ""}${active && y === focus.year && focus.months && month === focusMonth ? " is-focused" : ""}`}>
+            {name}{active && y === focus.year && focus.months && month === focusMonth && <FocusLine />}</span>)}
+        </div>
+        <div className="core-club-py-strip" ref={y === focus.year ? strip : undefined}>
+          {year.games.map((entry, c) => {
+            const focused = active && !focus.months && y === focus.year && c === focus.pick;
+            const at = startOf(entry);
+            return <button type="button" key={entry.title + c} className={`core-club-py-tile${focused ? " is-focused" : ""}${y === focus.year && c === focus.pick ? " is-picked" : ""}`}
+              onClick={() => onOpen(entry, { year: y, pick: c, months: false })}>
+              <span className="core-club-py-cover">
+                <Art src={entry.cover} title={entry.title} inLibrary={inLibrary(entry)} className="core-club-py-img" />
+                {entry.console && <span className="core-club-pp-system">{entry.console}</span>}
+                {member && mine(entry) && <span className="core-club-pp-beat" title={t("You beat it")}>{BEAT}</span>}
+                <span className="core-club-py-name">{entry.title}</span>
+                {focused && <FocusLine />}
+              </span>
+              <span className="core-club-py-under">
+                <span>{at !== null ? MONTHS[new Date(at).getMonth()] : ""}</span>
+                {entry.rating != null && <span className="core-club-pp-rating">{STAR}{ratingText(entry.rating)}</span>}
+              </span>
+            </button>;
+          })}
+        </div>
+      </section>)}
     </div>
   </div>;
 }
@@ -705,6 +807,13 @@ function Vote({ active, feed, site, picks }: PanelProps) {
   const current = items[at];
   const match = current ? libraryGame(games, current) : null;
   const [sheet, setSheet] = useState(false);
+  // 3.4.0 (tour 35): his ranking for each event, kept in Core (this PC) for this vote, copied when he opens Discord.
+  const [kept, setKept] = useState(loadRanking);
+  const keyOf = (group: (typeof groups)[number] | undefined) => group ? rankKey(group.event, group.period) : "";
+  const ranking = kept[keyOf(groups[col])] ?? [];
+  const changeRank = (next: string[]) => { const all = { ...kept, [keyOf(groups[col])]: next }; setKept(all); saveRanking(all); };
+  const rankedText = () => groups.map((group) => ({ group, list: kept[keyOf(group)] ?? [] })).filter(({ list }) => list.length)
+    .map(({ group, list }) => rankingText(eventName({ event: group.event }), list)).join("\n\n");
 
   const vote = picks.find((pick) => pick.vote)?.vote ?? feed?.schedule.votes[0];
   const opens = when(groups.find((group) => group.opens)?.opens ?? vote?.opens);
@@ -717,21 +826,30 @@ function Vote({ active, feed, site, picks }: PanelProps) {
     if (action === "right") return col < groups.length - 1 ? setColumn(col + 1) : "edge";
     if (action === "up") return at > 0 ? setRow(at - 1) : "edge";
     if (action === "down") return at < items.length - 1 ? setRow(at + 1) : "edge";
-    if (action === "a") return voteInDiscord();
-    // Core 2.3.0: X opens the game's Options (Show in library, was Y).
-    if (action === "x") return match ? setSheet(true) : "edge"; // meaning: options
+    if (action === "a") return voteInDiscord(rankedText() || undefined);
+    // Core 2.3.0: X opens the game's Options (Show in library, was Y). 3.4.0: and his ranking.
+    if (action === "x") return current ? setSheet(true) : "edge"; // meaning: options
     return false;
   }, PANEL, active && !sheet);
   const hints: Hint[] = [[["lb", "rb"], "Tabs"]];
   if (groups.length) hints.push(["a", "Vote in Discord"]);
-  if (match) hints.push(["x", "Options"]);
+  if (current) hints.push(["x", "Options"]);
   useHints(hints, PANEL, active && !sheet);
 
   if (!groups.length) return <>{unreadNote(site, "nominations") ?? <Calm>{t("No nominations to show right now. Core reads the club's site once an hour.")}</Calm>}</>;
   const deadline = closes ? t("Closes {when}", { when: formatMoment(closes) }) : opens ? t("Opens {when}", { when: formatMoment(opens) }) : "";
   return <div className="core-club-vote">
-    <OptionsSheet open={sheet && active && !!match} context={current?.title} onClose={() => setSheet(false)}
-      sections={[{ rows: match ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(match) }] : [] }]} />
+    <OptionsSheet open={sheet && active && !!current} context={current?.title} onClose={() => setSheet(false)}
+      sections={[{ rows: [
+        ...(current ? [{ id: "rank", label: ranking.includes(current.title) ? t("Take out of my ranking") : t("Add to my ranking"), icon: SHEET_ICONS.list,
+          sub: ranking.includes(current.title) ? t("Number {n} now", { n: ranking.indexOf(current.title) + 1 }) : t("Number {n}", { n: ranking.length + 1 }),
+          run: () => { changeRank(toggleRank(ranking, current.title)); return "stay" as const; } }] : []),
+        ...(current && ranking.indexOf(current.title) > 0 ? [{ id: "raise", label: t("Move up one place"), icon: SHEET_ICONS.sort,
+          run: () => { changeRank(raiseRank(ranking, current.title)); return "stay" as const; } }] : []),
+        ...(ranking.length ? [{ id: "clear", label: t("Clear my ranking"), sub: t("For {event}", { event: eventShort(groups[col].event) }), icon: SHEET_ICONS.undo,
+          run: () => { changeRank([]); return "stay" as const; } }] : []),
+        ...(match ? [{ id: "library", label: t("Show in library"), icon: SHEET_ICONS.library, run: () => showInLibrary(match) }] : []),
+      ] }]} />
     {unreadNote(site, "nominations")}
     <div className="core-club-card core-club-vote-head">
       <div className="core-club-vote-head-text">
@@ -739,7 +857,7 @@ function Vote({ active, feed, site, picks }: PanelProps) {
         <span className="core-club-muted">{t("One vote each, shared by Discord and the forum")}</span>
       </div>
       {deadline && <span className="core-club-quiet core-club-vote-when">{deadline}</span>}
-      <span className="core-club-pill"><Glyph b="a" size={.9} />{t("Vote in Discord")}</span>
+      <span className="core-club-pill"><Glyph b="a" size={.9} />{ranking.length || rankedText() ? t("Copy my ranking and open Discord") : t("Vote in Discord")}</span>
     </div>
     <div className="core-club-vote-columns">
       {groups.map((group, index) => {
@@ -755,6 +873,8 @@ function Vote({ active, feed, site, picks }: PanelProps) {
               <Art src={item.cover} title={item.title} className="core-club-vote-art" />
               <span className="core-club-vote-text"><span className="core-club-ell core-club-strong">{item.title}</span>{item.console && <span className="core-club-ell core-club-quiet">{item.console}</span>}</span>
               {owned && <Chip>{t("In library")}</Chip>}
+              {(kept[keyOf(group)] ?? []).includes(item.title) && <span className="core-club-vote-rank" aria-label={t("Number {n} in your ranking", { n: (kept[keyOf(group)] ?? []).indexOf(item.title) + 1 })}>
+                {(kept[keyOf(group)] ?? []).indexOf(item.title) + 1}</span>}
               {focused && <FocusLine />}
             </div>;
           })}

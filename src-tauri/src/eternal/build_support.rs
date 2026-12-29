@@ -16,6 +16,7 @@ tauri_build::try_build(
                 println!("cargo:rustc-link-arg=delayimp.lib");
             }
             println!("cargo:rerun-if-env-changed=CORE_TEST_MANIFEST");
+            println!("cargo:rerun-if-env-changed=CORE_SIMKL_CLIENT_ID"); // Core 3.4.0: Core's public Simkl client_id (simkl.rs)
             if std::env::var_os("CORE_TEST_MANIFEST").is_some() {
                 let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/eternal/test-common-controls.manifest");
                 println!("cargo:rerun-if-changed={}", manifest.display());
@@ -23,7 +24,9 @@ tauri_build::try_build(
                 println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
                 tauri_build::WindowsAttributes::new_without_app_manifest()
             } else {
-                tauri_build::WindowsAttributes::new()
+                // Core 3.5.0 (Aster 1.3.0): Tauri's manifest plus Windows 10 and 11 (aster.exe.manifest); without it Windows
+                // tells every library in the process that it runs on Windows 8, and Lossless Scaling captures nothing.
+                tauri_build::WindowsAttributes::new().app_manifest(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/aster.exe.manifest")))
             }
         })
         .plugin(
@@ -63,6 +66,7 @@ tauri_build::try_build(
                 "captures_list", "capture_share", "capture_recycle", "pip_place", "pip_close", "voice_start", "voice_stop",
                 "mcp_status", "mcp_set_enabled", "mcp_set_allow_writes", "mcp_set_network", "desktop_show", "desktop_restore",
                 "forge_overview", "forge_tile", "forge_game", "forge_set_enabled", "forge_order", "forge_plugins", "forge_swap", "forge_profile", "forge_next_profile", "forge_remove", "forge_browse", "forge_install", "forge_install_framework", "forge_jobs", "forge_job_cancel", "forge_jobs_clear", "forge_fomod_finish", "forge_nexus_open", "forge_nexus_status", "forge_requirements", "forge_check_updates", "forge_update", "forge_saves", "forge_save_now", "forge_save_restore", "forge_before_play", "forge_session", "forge_last_good", "forge_offline_launch", "forge_storage", "forge_free", "forge_phone_start", "forge_phone_status", "forge_phone_stop", "forge_legacy", "forge_legacy_import", "forge_legacy_skip", "forge_rom_choice",
+                "forge_overview", "forge_tile", "forge_game", "forge_set_enabled", "forge_order", "forge_plugins", "forge_swap", "forge_profile", "forge_next_profile", "forge_remove", "forge_browse", "forge_install", "forge_install_framework", "forge_jobs", "forge_job_cancel", "forge_jobs_clear", "forge_fomod_finish", "forge_nexus_open", "forge_nexus_status", "forge_requirements", "forge_check_updates", "forge_update", "forge_saves", "forge_save_now", "forge_save_restore", "forge_before_play", "forge_session", "forge_last_good", "forge_offline_launch", "forge_storage", "forge_free", "forge_phone_start", "forge_phone_status", "forge_phone_stop", "forge_legacy", "forge_legacy_import", "forge_legacy_skip", "forge_rom_choice", "forge_loader_launch",
                 "control_state", "control_live", "control_profiles", "control_profile", "control_profile_save",
                 "control_profile_new", "control_game_profile", "control_profile_choose", "control_game", "control_show_all",
                 "download_queue_state", "download_queue_act", // Core 3.3.0
@@ -76,6 +80,7 @@ tauri_build::try_build(
                 "store_exclusives", "store_not_on_steam", "store_open_exclusive",
                 "resume_state", "resume_check", "resume_suspend", "resume_resume", "resume_release", "resume_force_close",
                 "pip_dock", "pip_big", "pip_reveal",
+                "pip_youtube", "pip_youtube_do", "pip_youtube_fit",
                 "steam_install_open",
                 "steam_downloads_open",
                 "bluetooth_state", "bluetooth_set",
@@ -127,8 +132,21 @@ tauri_build::try_build(
                 "install_places", "install_place_ready", "steam_licence_before", "steam_licence_agree",
                 "store_saves", "store_saves_bring_back",
                 "emu_core_copies", "emu_move_copy", "emu_xbox_to_xbased", "emu_xbox_state", "emu_xbox_back", "emu_cemu_choices", "emu_cemu_choose", "emu_patches_now",
-                "xbox_friends_read", "xbox_game_bar_open",
+                "xbox_friends_read", "xbox_game_bar_open", "xbox_messages_inbox", "xbox_messages_thread", "xbox_messages_send",
                 "core_second_screen", "core_tv_state", "core_tv_do", "core_monitor_state", "core_monitor_do", "core_two_screens", "core_two_screens_swap", "core_dock_show", "core_dock_gate", "core_dock_measure", "core_second_open_state", "core_second_arm", "core_second_move", "core_controller_move",
+                "emu_console_folder", "emu_dead_emulators",
+                "livetv_keep", "livetv_hz", "livetv_hz_restore", "scores_games",
+                "simkl_status", "simkl_connect_start", "simkl_connect_poll", "simkl_disconnect", "simkl_scrobble", "simkl_playback",
+                "stremio_skip_frame",
+                "core_coming_details", "core_series_search", "core_store_games", "core_release_states", "core_vr_state", "core_workshop_items", "core_port_shortcuts", "core_port_open", "core_port_link", "core_vr_start", "core_workshop_open",
+                "four_k_check", "four_k_fill", "four_k_restore",
+                "anticheat_check",
+                "recycled_list", "recycled_clear", "amd_driver_newest",
+                "sharper_shaders", "yt_picture_set",
+                "parsec_state", "parsec_set_hosting", "parsec_open", "parsec_accept", "dated_log_add", "dated_log_starts",
+                "ytm_history_days",
+                "pip_youtube_time", "stremio_skip_want",
+                "adult_found", "adult_ids_set", "adult_steam_private", "adult_friends_before", "adult_friends_after",
             ])
             .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
     ),

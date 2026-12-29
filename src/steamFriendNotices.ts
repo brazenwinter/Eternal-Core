@@ -7,13 +7,14 @@ import { patchAster } from "./aster";
 import { t } from "./i18n";
 import { notify } from "./notifications";
 import { gamesRunning, toast, useStore } from "./store";
+import { steamFriends } from "./steamFriends";
 import { libraryGame } from "./steamFriendsModel";
 import { coreSteamNotify } from "./eternal/friends/friendsRules"; // Core 3.3.0
 import { readSteamEvents } from "./eternal/friends/steamEvents"; // Core 3.3.0
 import { coreMarksOn } from "./eternal/shell/marks"; // Core 3.3.0
 import {
-  steamFriendChanges, steamFriendNotifySettings as readSettings,
-  type SteamFriendEvents, type SteamFriendNotice, type SteamFriendNotifySettings,
+  followSteamFriends, steamFriendNotifySettings as readSettings, steamListStarts,
+  type SteamFriendNotice, type SteamFriendNotifySettings, type SteamFriendWatch,
 } from "./steamFriendNoticeModel";
 
 declare module "./types" {
@@ -57,7 +58,9 @@ export function showSteamFriendNotice(notice: SteamFriendNotice) {
 }
 
 const POLL = 10_000;
-let last: { account: string; read: SteamFriendEvents } | null = null;
+let last: { account: string; watch: SteamFriendWatch } | null = null;
+/** Whose list was complete when a game started: Steam kept running, so nothing has to settle again after it. */
+let steadyFor: string | undefined;
 let reading = false;
 
 function account() {
@@ -73,6 +76,12 @@ function say(line: string) {
   api.log("info", "Steam friend notices: " + line);
 }
 
+/** Who Steam's servers say is online now: the client can take over a minute to know it after it starts. */
+async function onlineNow() {
+  const friends = await steamFriends().catch(() => []);
+  return friends.length ? friends.filter(friend => friend.status !== "offline").map(friend => friend.key) : undefined;
+}
+
 async function poll() {
   if (reading) return;
   const owner = account();
@@ -83,6 +92,8 @@ async function poll() {
   if (!owner || !wanted || gamesRunning(useStore.getState()).length) {
     say(!owner ? "paused, Aster is not signed in to Steam" : !wanted ? "paused, every kind is turned off in Settings"
       : "paused while a game runs");
+    if (last && owner && wanted) steadyFor = Date.now() >= last.watch.quiet ? last.account : undefined;
+    else if (!owner || !wanted) steadyFor = undefined;
     last = null;
     return;
   }
@@ -93,11 +104,17 @@ async function poll() {
     if (!read || account() !== owner || gamesRunning(useStore.getState()).length) {
       say(!read ? "nothing read from Steam (the reason is in the line «Steam friend events»)" : "read dropped, the account or a game changed meanwhile");
       last = null;
+      if (!read) steadyFor = undefined;
       return;
     }
-    const before = last?.account === owner ? last.read : null;
-    last = { account: owner, read };
-    const notices = steamFriendChanges(before, read, steamFriendNotifySettings());
+    const before = last?.account === owner ? last.watch : null;
+    const steady = steadyFor === owner;
+    steadyFor = undefined;
+    const now = Date.now();
+    const known = settings.online && steamListStarts(before, read) ? await onlineNow() : undefined;
+    if (account() !== owner) { last = null; return; }
+    const { watch, notices } = followSteamFriends(before, read, steamFriendNotifySettings(), now, { steady, known });
+    last = { account: owner, watch };
     for (const notice of notices) showSteamFriendNotice(notice);
     const kinds = settings.online + "/" + settings.messages + "/" + settings.games + "/" + settings.chats;
     if (notices.length) {

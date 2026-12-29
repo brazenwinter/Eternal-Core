@@ -173,12 +173,14 @@ pub fn map(profile: &Profile, input: &Input, state: &mut State, now: Instant) ->
     let in_set;
     let profile = if state.sets.active > 0 { in_set = super::sets::effective(profile, state.sets.active); &in_set } else { profile };
     // Core 3.0.0: trackpads, gyro, flick stick and kinds of press; the buttons they answer for are left to them.
-    let advanced = state.advanced.step(profile, input, now);
+    // The shift layer is read from the raw input, so a shift button with kinds of press still shifts (code check N0026).
+    let shift_index = BUTTONS.iter().find(|(name, _)| *name == profile.shift.button).map(|(_, index)| *index);
+    let shifted = shift_index.is_some_and(|index| input.pressed(index) && switches & (1 << index) == 0);
+    let shift_bit = shift_index.map_or(0, |index| 1u64 << index);
+    let advanced = state.advanced.step_layered(profile, input, shifted, switches | shift_bit, now);
     let mut quiet_input = *input;
     quiet_input.buttons &= !(switches | advanced.quiet);
     let input = &quiet_input;
-    let shift_index = BUTTONS.iter().find(|(name, _)| *name == profile.shift.button).map(|(_, index)| *index);
-    let shifted = shift_index.is_some_and(|index| input.pressed(index));
 
     // Each button: its binding (or its shift binding), with turbo.
     for (name, index) in BUTTONS {

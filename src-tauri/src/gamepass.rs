@@ -99,7 +99,9 @@ pub async fn fetch(language: &str) -> Result<Catalog, String> {
     let ids = all;
 
     let install = install_uri();
-    let listed = products(&http, &ids, &market, language).await;
+    let (listed, missing) = products_checked(&http, &ids, &market, language).await;
+    // Core 3.4.0: a part of the catalog that didn't load keeps the last whole one instead.
+    if missing || listed.is_empty() { return Err("The Game Pass catalog couldn't be loaded".into()); }
 
     let mut catalog = Catalog { format: FORMAT, at: now(), language: language.to_string(), ..Default::default() };
     for p in &listed {
@@ -139,6 +141,12 @@ pub async fn fetch(language: &str) -> Result<Catalog, String> {
 }
 
 pub(crate) async fn products(http: &reqwest::Client, ids: &[String], market: &str, language: &str) -> Vec<Value> {
+    products_checked(http, ids, market, language).await.0
+}
+
+/// Core 3.4.0: the same, each batch asked a second time if the first failed, and whether any batch is still
+/// missing, so a bad connection isn't kept as the whole catalog.
+async fn products_checked(http: &reqwest::Client, ids: &[String], market: &str, language: &str) -> (Vec<Value>, bool) {
     // Owned strings: a stream over borrowed chunks makes the command's future not Send.
     let batches: Vec<String> = ids.chunks(BATCH).map(|c| c.join(",")).collect();
     let (market, language) = (market.to_string(), language.to_string());
@@ -148,14 +156,19 @@ pub(crate) async fn products(http: &reqwest::Client, ids: &[String], market: &st
                 .get("https://displaycatalog.mp.microsoft.com/v7.0/products")
                 .query(&[("bigIds", batch.as_str()), ("market", &market), ("languages", &language)]);
             async move {
-                let v: Value = req.send().await.ok()?.json().await.ok()?;
-                v.get("Products")?.as_array().cloned()
+                for _ in 0..2 {
+                    let Some(again) = req.try_clone() else { break };
+                    let answer: Option<Value> = match again.send().await { Ok(reply) => reply.json().await.ok(), Err(_) => None };
+                    if let Some(list) = answer.as_ref().and_then(|v| v.get("Products")?.as_array().cloned()) { return Some(list); }
+                }
+                None
             }
         })
         .buffered(6)
         .collect()
         .await;
-    batches.into_iter().flatten().flatten().collect()
+    let missing = batches.iter().any(Option::is_none);
+    (batches.into_iter().flatten().flatten().collect(), missing)
 }
 
 fn features(p: &Value) -> Vec<&'static str> {

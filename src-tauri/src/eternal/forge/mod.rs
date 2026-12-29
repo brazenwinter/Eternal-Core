@@ -200,7 +200,7 @@ pub async fn forge_save_now(game: GameRef) -> Result<Option<saves::Copy>, String
     saves::refresh_manifest().await;
     blocking(move || {
         let folder = game.folder().ok_or("Forge needs the game installed on this PC first")?;
-        Ok(saves::take(&game.id, game.appid, &game.name, &folder, "kept by hand"))
+        saves::take_checked(&game.id, game.appid, &game.name, &folder, "kept by hand") // Core 3.4.0 (code check 5): a failed copy is said
     }).await
 }
 
@@ -234,6 +234,18 @@ pub async fn forge_last_good(game: GameRef) -> Result<Vec<String>, String> { blo
 
 #[tauri::command]
 pub async fn forge_offline_launch(game: GameRef) -> Result<(), String> { blocking(move || session::offline_launch(&game)).await }
+
+/// Core 3.4.0 (code check X11): a game whose mods Forge has placed (or whose files it keeps in `_originals`) isn't moved
+/// to another folder: the copy would take the mods' links as plain files and leave the originals behind on the old
+/// drive, and the old folder is deleted after. Switching the game to Vanilla first puts its own files back.
+pub fn move_refusal(game_id: &str) -> Option<String> {
+    let modded = store::read(|db| db.games.get(game_id).is_some_and(|game| game.kind == "pc" && (!game.placed.is_empty() || !game.originals.is_empty()))).unwrap_or(false);
+    modded.then(|| "Forge has mods placed in this game. Switch it to Vanilla in Forge first, then move it.".to_owned())
+}
+
+/// Core 3.4.0 (code check 15): starts a Bethesda game through its script extender's loader.
+#[tauri::command]
+pub async fn forge_loader_launch(game: GameRef) -> Result<(), String> { blocking(move || session::loader_launch(&game)).await }
 
 #[tauri::command]
 pub async fn forge_storage() -> storage::Space { blocking(|| Ok(storage::space())).await.unwrap_or_default() }

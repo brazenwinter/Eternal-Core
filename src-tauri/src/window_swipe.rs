@@ -125,12 +125,14 @@ mod native {
             std::thread::sleep(Duration::from_millis(220));
             let Some((_, hwnd)) = main_window(&app) else { return };
             let current = || unsafe { GetForegroundWindow() == window && owner(window) == pid && screen_window(window) };
-            if !current() { return let_go(&app, std::ptr::null_mut()); }
+            // Core 3.4.0 (N0937): the window in front now (the app's next window, after a quick splash) goes above Aster; with
+            // a null handle Aster dropped only its topmost flag and stayed over the app.
+            if !current() { return let_go(&app, unsafe { GetForegroundWindow() }); }
             if crate::window_previews::enter(hwnd as isize, front, SWIPE) {
                 let _ = app.emit_to("main", "aster:swipe", Some(SWIPE.as_millis() as u32));
                 std::thread::sleep(SWIPE + Duration::from_millis(40));
             }
-            let_go(&app, if current() { window } else { std::ptr::null_mut() });
+            let_go(&app, if current() { window } else { unsafe { GetForegroundWindow() } });
             crate::window_previews::clear();
             let _ = app.emit_to("main", "aster:swipe", None::<u32>);
         });

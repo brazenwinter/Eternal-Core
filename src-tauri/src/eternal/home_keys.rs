@@ -55,7 +55,14 @@ pub struct SteamChange { pub file: String, pub key: String, pub previous: Option
 pub struct Owed {
     pub steam: Vec<SteamChange>,
     /// Game Bar's value before Core set it to 0: Some(None) when it wasn't written; None when Core owes nothing.
+    /// Core 3.4.0 (N0114): kept as `null` in the file for Some(None) and left out for None, so "wasn't written" survives a reload.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub game_bar: Option<Option<u32>>,
+}
+
+/// A field that is in the file is owed, even as `null` (a missing one is the struct's default, None).
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<u32>>, D::Error> {
+    Option::<u32>::deserialize(deserializer).map(Some)
 }
 
 impl Owed { fn nothing(&self) -> bool { self.steam.is_empty() && self.game_bar.is_none() } }
@@ -411,7 +418,7 @@ pub fn start(app: &tauri::AppHandle) {
     }).ok();
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0 (N0116): file, registry and process reads off the main thread
 pub fn home_keys_status() -> Status { check() }
 
 #[tauri::command]
@@ -863,6 +870,17 @@ pub fn push_to_talk(app: &tauri::AppHandle, held: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_bar_not_written_before_survives_a_reload() {
+        let owed = Owed { steam: Vec::new(), game_bar: Some(None) };
+        let back: Owed = serde_json::from_str(&serde_json::to_string(&owed).unwrap()).unwrap();
+        assert_eq!(back.game_bar, Some(None));
+        let none: Owed = serde_json::from_str(&serde_json::to_string(&Owed::default()).unwrap()).unwrap();
+        assert_eq!(none.game_bar, None);
+        let five: Owed = serde_json::from_str("{\"gameBar\": 5}").unwrap();
+        assert_eq!(five.game_bar, Some(Some(5)));
+    }
 
     /// Core 3.3.0: one frame of the double-press rule, from a start instant and a millisecond offset.
     fn double_frame(rule: &mut DoubleHome, start: Instant, ms: u64, events: &[HomeEvent], waits: bool) -> (Vec<HomeEvent>, DoubleOut) {

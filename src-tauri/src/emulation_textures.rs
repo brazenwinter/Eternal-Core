@@ -409,15 +409,20 @@ fn subject(app: &AppHandle, id: &str) -> Result<Subject, String> {
 }
 
 fn subject_for(app: &AppHandle, id: &str, needs_native_configuration: bool) -> Result<Subject, String> {
-    let (rom, binary, emulator, portable, preset, profile_id, cores_copy) = {
+    // N0729 (Core 3.4.0): only what's needed is copied while the shared user lock is held; the folder checks below (which
+    // can touch a sleeping or network drive) run after it is let go.
+    let (rom_path, profile, configured) = {
         let state = app.state::<AppState>();
         let user = state.user.lock().unwrap();
         let game = emulated_title(&user, id).ok_or("Game not found")?;
         let profiles = saved_profiles(&user.settings);
-        let Some(profile) = game_profile(game, &profiles) else {
+        (game.rom_path.clone(), game_profile(game, &profiles).cloned(), crate::launch_arguments::configured_text(&user.settings, id).to_owned())
+    };
+    let (rom, binary, emulator, portable, preset, profile_id, cores_copy) = {
+        let Some(profile) = profile.as_ref() else {
             return Ok(Subject::Unsupported(Unsupported { why: Why::NoProfile, preset: String::new(), profile: None, cores_copy: false }));
         };
-        let rom = PathBuf::from(game.rom_path.clone().unwrap_or_default());
+        let rom = PathBuf::from(rom_path.clone().unwrap_or_default());
         let binary = PathBuf::from(&profile.executable);
         let preset = profile.preset.clone();
         let cores_copy = in_cores_folder(&binary, &preset);
@@ -425,7 +430,7 @@ fn subject_for(app: &AppHandle, id: &str, needs_native_configuration: bool) -> R
         let (emulator, portable) = match profile.preset.as_str() {
             "pcsx2" => {
                 if needs_native_configuration {
-                    let configured = crate::launch_arguments::configured_text(&user.settings, id);
+                    let configured = configured.as_str();
                     let Ok(extra) = crate::launch_arguments::parse(configured) else { return no(Why::Arguments); };
                     let launch = profile.launch_arguments(&rom);
                     let mut arguments = launch.iter().map(String::as_str).take_while(|arg| *arg != "--")
@@ -438,7 +443,7 @@ fn subject_for(app: &AppHandle, id: &str, needs_native_configuration: bool) -> R
                 (Emulator::Pcsx2, None)
             },
             "ppsspp" => {
-                let configured = crate::launch_arguments::configured_text(&user.settings, id);
+                let configured = configured.as_str();
                 let Ok(extra) = crate::launch_arguments::parse(configured) else { return no(Why::Arguments); };
                 let launch = profile.launch_arguments(&rom);
                 let arguments = launch.iter().map(String::as_str).chain(extra.iter().filter_map(|arg| arg.to_str()));
@@ -447,7 +452,7 @@ fn subject_for(app: &AppHandle, id: &str, needs_native_configuration: bool) -> R
             }
             // Only the portable Dolphin Aster manages, and only when no launch argument sends it to another user folder.
             "dolphin" => {
-                let configured = crate::launch_arguments::configured_text(&user.settings, id);
+                let configured = configured.as_str();
                 let Ok(extra) = crate::launch_arguments::parse(configured) else { return no(Why::Arguments); };
                 let launch = profile.launch_arguments(&rom);
                 let arguments = launch.iter().map(String::as_str).take_while(|arg| *arg != "--")
@@ -1212,7 +1217,17 @@ fn enable_replacements(target: &Target) {
 /// Move complete payloads only. Leave the old copy recoverable at `backup` if Windows refuses a rollback.
 fn install_prepared(ready: &Path, destination: &Path, backup: Option<&Path>, finalize: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
     if let Some(backup) = backup {
-        if fs::symlink_metadata(backup).is_ok() { return Err(UNREADABLE.into()); }
+        // N0728 (Core 3.4.0): a copy left from a change that was cut short (Core closed, a file locked) no longer blocks every
+        // later change: with nothing in place it goes back; beside a pack in place, it is the old one and is cleared.
+        if let Ok(meta) = fs::symlink_metadata(backup) {
+            if fs::symlink_metadata(destination).is_err() {
+                fs::rename(backup, destination).map_err(|_| UNREADABLE)?;
+            } else {
+                let cleared = if meta.is_dir() { fs::remove_dir_all(backup) } else { fs::remove_file(backup) };
+                if cleared.is_err() { return Err(UNREADABLE.into()); }
+            }
+            crate::log::info(&format!("textures: an earlier change's leftover copy was settled first ({})", backup.display()));
+        }
         fs::rename(destination, backup).map_err(|_| UNREADABLE)?;
     } else {
         // Emulators can create an empty destination before a pack is installed.

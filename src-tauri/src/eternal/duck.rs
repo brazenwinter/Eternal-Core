@@ -137,6 +137,9 @@ fn fade(sessions: &[(&platform::Session, f32, f32)]) {
 fn worker() {
     let _com = platform::Com::join();
     let mut ledger = Ledger::default();
+    // 3.4.0 (code check 54): each lowered session's program, so one that closes while lowered gets its level back later
+    // (duck_pending.rs); 3.3.0 kept sessions by their own id only, which a new run of the program never has.
+    let mut programs: HashMap<String, String> = HashMap::new();
     let mut logged = false;
     loop {
         let want = {
@@ -152,12 +155,26 @@ fn worker() {
             let mut lowered = Vec::new();
             for session in sessions.iter().filter(|s| !own.contains(&s.pid)) {
                 let Some(level) = session.level() else { continue };
-                if let Some(set) = ledger.lower(&session.id, level) { lowered.push((session, level, set)); }
+                if ledger.entries.contains_key(&session.id) { continue; }
+                let exe = super::duck_pending::exe_of(session.pid);
+                // A program that closed while lowered comes back at the level Core set: its own level is the one kept.
+                let base = exe.as_deref().and_then(super::duck_pending::kept)
+                    .filter(|kept| (level - kept.set).abs() <= SAME).map_or(level, |kept| kept.before);
+                if let Some(set) = ledger.lower(&session.id, base) {
+                    if let Some(exe) = exe {
+                        super::duck_pending::remember(&exe, super::duck_pending::Kept { before: base, set });
+                        programs.insert(session.id.clone(), exe);
+                    }
+                    lowered.push((session, level, set));
+                }
             }
             if !lowered.is_empty() {
                 // The reason may have ended while the sessions were read: then don't lower at all.
                 if wanted(|w| w.reasons.is_empty()) {
-                    for (session, _, _) in &lowered { ledger.entries.remove(&session.id); }
+                    for (session, _, _) in &lowered {
+                        ledger.entries.remove(&session.id);
+                        if let Some(exe) = programs.remove(&session.id) { super::duck_pending::forget(&exe); }
+                    }
                     continue;
                 }
                 write_marker(&ledger);
@@ -169,6 +186,14 @@ fn worker() {
             let sessions = platform::sessions();
             let now: HashMap<String, f32> = sessions.iter().filter_map(|s| Some((s.id.clone(), s.level()?))).collect();
             let total = ledger.len();
+            // 3.4.0: sessions gone (their program closed while lowered) stay kept by program until it comes back.
+            let gone: Vec<String> = ledger.entries.keys().filter(|id| !now.contains_key(*id)).cloned().collect();
+            for id in ledger.entries.keys() {
+                if gone.contains(id) { continue; }
+                if let Some(exe) = programs.get(id) { super::duck_pending::forget(exe); }
+            }
+            if gone.iter().any(|id| programs.contains_key(id)) { super::duck_pending::watch(); }
+            programs.clear();
             let back = ledger.restore(&now);
             let fades: Vec<(&platform::Session, f32, f32)> = back.iter()
                 .filter_map(|(id, lowered)| sessions.iter().find(|s| &s.id == id).map(|s| (s, lowered.set, lowered.before)))

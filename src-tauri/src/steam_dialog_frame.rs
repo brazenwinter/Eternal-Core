@@ -136,6 +136,8 @@ pub struct Frame {
     at_notices: bool,
     /// Steam's own log says it is asking how to start this game.
     asks_options: bool,
+    /// Core 3.4.0 (code check N0885): since when reads of a question already shown in Aster's frame have failed.
+    read_failing: Option<Instant>,
     /// The player chose for good, in the game's Properties, how this game starts: only then does Aster
     /// answer Steam's question about it. Otherwise Steam's own window asks (Andrea, 24 Dec).
     preset: bool,
@@ -161,6 +163,7 @@ impl Frame {
             answered: 0,
             at_notices: false,
             asks_options: false,
+            read_failing: None,
         }
     }
 
@@ -212,7 +215,17 @@ impl Frame {
     }
 
     pub fn advance(&mut self, candidate: Option<HWND>) -> Mode {
-        if self.blocked && candidate.is_none() { return Mode::Covered(std::ptr::null_mut()); }
+        if self.blocked && candidate.is_none() {
+            // Core 3.4.0 (code check N0887): the Steam window handed to the player has closed: nothing is held any more.
+            let framed = FRAMED.load(Ordering::Acquire);
+            let native = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                .is_some_and(|state| state.notice.launch == self.launch && state.notice.phase == Phase::Native);
+            if native && framed != 0 && unsafe { IsWindowVisible(framed as HWND) } == 0 {
+                self.release();
+                return Mode::None;
+            }
+            return Mode::Covered(std::ptr::null_mut());
+        }
         if self.blocked { self.release(); }
         let target = candidate
             .and_then(|hwnd| {
@@ -223,7 +236,8 @@ impl Frame {
             .or(self.target);
         let Some(target) = target.filter(|target| target.is_live()) else {
             self.release();
-            if candidate.is_some() { return self.block(candidate, false); }
+            // N0887: a window already gone isn't handed to the player.
+            if candidate.is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) } != 0) { return self.block(candidate, false); }
             return Mode::None;
         };
         if self
@@ -279,6 +293,7 @@ impl Frame {
         }) {
             self.probe = None;
             let before = state.notice.clone();
+            if result.is_ok() { self.read_failing = None; }
             match result {
                 Ok(prompt) if launching(&prompt) => {
                     if self.settled.is_none() { failure::log("INFO", Code::SteamPromptUnanswered, &format!("launch {}: Steam's starting card kept out of sight", self.id)); }
@@ -362,7 +377,16 @@ impl Frame {
                     && crate::steam_dialog_uia::still_drawing(error) => {
                     self.next_probe = now + PROBE_INTERVAL;
                 }
+                // Core 3.4.0 (code check N0885): a question shown in Aster's frame (or being answered) stays through a
+                // brief Steam stall: while an answer is on its way until answer_by, otherwise for READ_PATIENCE of
+                // failed reads in a row.
+                Err(error) if matches!(state.notice.phase, Phase::Proxy | Phase::Auto)
+                    && crate::steam_dialog_uia::still_drawing(error)
+                    && (state.notice.responding || now.duration_since(*self.read_failing.get_or_insert(now)) < READ_PATIENCE) => {
+                    self.next_probe = now + PROBE_INTERVAL;
+                }
                 Err(error) => {
+                    self.read_failing = None;
                     let why = if error == Failure::Unsupported { format!("not readable: {}", crate::steam_dialog_uia::why_unsupported()) }
                         else { format!("not readable ({error:?})") };
                     native(state, &self.id, &why);
@@ -608,13 +632,12 @@ pub(crate) fn find_background_launch_prompt(game: &str, launch: u64) -> Option<H
     }
     unsafe extern "system" fn visit(hwnd: HWND, state: LPARAM) -> i32 {
         let state = unsafe { &mut *(state as *mut Search) };
+        // Core 3.4.0 (code check N0886): only visible windows count toward the limit (a PC has hundreds of hidden
+        // ones), and reaching it keeps a single match already found.
+        if unsafe { IsWindowVisible(hwnd) } == 0 { return 1; }
         state.count += 1;
-        if state.count > 256 {
-            state.ambiguous = true;
-            return 0;
-        }
-        if unsafe { IsWindowVisible(hwnd) } != 0
-            && launch_title(&normalized(&caption(hwnd)), &state.game)
+        if state.count > 256 { return 0; }
+        if launch_title(&normalized(&caption(hwnd)), &state.game)
             && steam_target(hwnd, state.launch).is_some_and(|target| target.hwnd == hwnd as isize)
         {
             if state.answer.replace(hwnd).is_some() {
@@ -666,9 +689,10 @@ fn steam_windows() -> (Option<HWND>, Option<HWND>) {
     struct Found { seen: usize, asking: Option<HWND>, any: Option<HWND> }
     unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> i32 {
         let found = unsafe { &mut *(found as *mut Found) };
+        if unsafe { IsWindowVisible(hwnd) } == 0 { return 1; } // Core 3.4.0 (N0886): hidden windows don't count
         found.seen += 1;
         if found.seen > 256 { return 0; }
-        if unsafe { IsWindowVisible(hwnd) } == 0 || caption(hwnd).is_empty() { return 1; }
+        if caption(hwnd).is_empty() { return 1; }
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         if crate::launcher::exe_of(pid).is_some_and(|exe| installed_steam_executable(&exe)) {

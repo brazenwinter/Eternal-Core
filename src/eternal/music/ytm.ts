@@ -39,19 +39,23 @@ export const useYouTubeDial = create<{ items: DialItem[]; source: string; at: nu
 }));
 
 /** YouTube Music's Speed dial (its own shelf, else your listening history, else the last good one). */
+/** 3.4.0 (code check N1240): which account the answers are for; signing out moves it on, so a late answer is dropped. */
+let account = 0;
 export async function loadYouTubeDial(force = false) {
   const state = useYouTubeDial.getState();
   if (state.loading || (!force && Date.now() - state.at < DIAL_KEEP)) return;
   useYouTubeDial.setState({ loading: true });
+  const mine = account;
   try {
     const answer = await core<DialAnswer | null>("ytm_speed_dial");
+    if (mine !== account) return;
     if (answer && !answer.signedIn) { useYouTubeDial.setState({ items: [], source: "", at: Date.now(), error: undefined }); return; }
     const items = (answer?.items ?? []).slice(0, 27);
     if (items.length) {
       useYouTubeDial.setState({ items, source: answer!.source, at: Date.now(), error: undefined });
       try { localStorage.setItem(LAST_GOOD, JSON.stringify({ items, source: answer!.source })); } catch { /* the session keeps it */ }
     } else useYouTubeDial.setState({ at: Date.now(), error: undefined }); // keep the last good dial
-  } catch (error) { useYouTubeDial.setState({ at: Date.now() - DIAL_KEEP + 60_000, error: String(error ?? "failed") }); } // try again in a minute
+  } catch (error) { if (mine === account) useYouTubeDial.setState({ at: Date.now() - DIAL_KEEP + 60_000, error: String(error ?? "failed") }); } // try again in a minute
   finally { useYouTubeDial.setState({ loading: false }); }
 }
 
@@ -72,10 +76,12 @@ export async function loadYouTubePodcasts(force = false) {
   const state = useYouTubePodcasts.getState();
   if (state.loading || (!force && Date.now() - state.at < PODCASTS_KEEP)) return;
   useYouTubePodcasts.setState({ loading: true });
+  const mine = account;
   try {
     const answer = await core<PodcastAnswer | null>("ytm_podcasts");
+    if (mine !== account) return;
     if (answer) useYouTubePodcasts.setState({ shows: answer.shows ?? [], later: answer.later ?? [], fresh: answer.fresh ?? [], signedIn: answer.signedIn, at: Date.now(), error: undefined });
-  } catch (error) { useYouTubePodcasts.setState({ at: Date.now() - PODCASTS_KEEP + 60_000, error: String(error ?? "failed") }); }
+  } catch (error) { if (mine === account) useYouTubePodcasts.setState({ at: Date.now() - PODCASTS_KEEP + 60_000, error: String(error ?? "failed") }); }
   finally { useYouTubePodcasts.setState({ loading: false }); }
 }
 
@@ -115,9 +121,19 @@ export const useYouTubeHome = create<{ chips: YtmChip[]; shelves: YtmShelf[]; pa
 let homeAsk = 0;
 const homeLog = (line: string) => { void import("../../api").then(({ api }) => api.log("info", `[core:music] home: ${line}`)).catch(() => {}); };
 /** `why`: 3.3.0 (M1), for the timing line: the Music tab opened, or the warm-up a little after start. */
-export async function loadYouTubeHome(params: string | null = useYouTubeHome.getState().params, force = false, why: "open" | "warm" = "open") {
+/** 3.4.0 (code check N1241): the read under way, so a screen that opens during the warm-up waits for it. */
+let homeRunning: Promise<void> | undefined;
+export function loadYouTubeHome(params: string | null = useYouTubeHome.getState().params, force = false, why: "open" | "warm" = "open"): Promise<void> {
   const state = useYouTubeHome.getState();
-  if (!force && params === state.params && (state.loading || Date.now() - state.at < HOME_KEEP)) return;
+  if (!force && params === state.params && state.loading && homeRunning) return homeRunning;
+  if (!force && params === state.params && (state.loading || Date.now() - state.at < HOME_KEEP)) return Promise.resolve();
+  const run = readYouTubeHome(params, why);
+  homeRunning = run;
+  return run.finally(() => { if (homeRunning === run) homeRunning = undefined; });
+}
+
+async function readYouTubeHome(params: string | null, why: "open" | "warm") {
+  const state = useYouTubeHome.getState();
   const ask = ++homeAsk;
   const began = performance.now();
   useYouTubeHome.setState({ loading: true, params });
@@ -151,6 +167,10 @@ export async function loadYouTubeHome(params: string | null = useYouTubeHome.get
  *  account never starts on the last one's. An answer still on its way is dropped. */
 export function forgetYouTubeHome() {
   homeAsk++;
+  account++;
+  // N1240: the last account's podcasts and the pages read for it go too.
+  useYouTubePodcasts.setState({ shows: [], later: [], fresh: [], at: 0, loading: false, signedIn: true, error: undefined });
+  explored.clear();
   try { localStorage.removeItem(HOME_SAVED); localStorage.removeItem(LAST_GOOD); } catch { /* nothing was kept */ }
   useYouTubeHome.setState({ chips: [], shelves: [], params: null, at: 0, loading: false, signedIn: true, error: undefined, fromDisk: false });
   useYouTubeDial.setState({ items: [], source: "", at: 0, error: undefined });

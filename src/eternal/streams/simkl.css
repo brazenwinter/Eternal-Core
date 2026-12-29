@@ -1,0 +1,11 @@
+/* Core 3.4.0 (Simkl): the sign-in sheet's lead, in the RomM pairing page's type sizes. */
+.core-simkl-lead { display: flex; flex-direction: column; gap: .4rem; margin: .25rem 0 1rem; }
+.core-simkl-lead b { font-size: 1.25rem; font-weight: 700; }
+.core-simkl-lead small { font-size: .9375rem; font-weight: 550; color: rgb(244 244 241 / .72); line-height: 1.4; }
+.core-simkl-lead.is-code { flex-direction: row; align-items: center; gap: 1.25rem; }
+.core-simkl-lead.is-code > div:last-child { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }
+.core-simkl-qr { flex: none; width: 8.5rem; height: 8.5rem; padding: .5rem; border-radius: .75rem; background: #fff; }
+.core-simkl-qr img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.core-simkl-qr.is-none { background: rgb(255 255 255 / .06); }
+.core-simkl-code { font-size: 2.5rem; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.core-simkl-dim { color: rgb(244 244 241 / .5) !important; }

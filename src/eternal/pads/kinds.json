@@ -37,6 +37,7 @@
     { "vendor": "054c", "product": "0ce6", "name": "DualSense Wireless Controller", "kind": "dualsense", "family": "playstation" },
     { "vendor": "045e", "product": "0b13", "name": "Xbox Wireless Controller", "kind": "xbox", "family": "xbox" },
     { "vendor": "045e", "product": "02ff", "name": "Controller (Xbox One For Windows)", "kind": "xbox", "family": "xbox" },
+    { "vendor": "045e", "product": "02ff", "name": "8BitDo Arcade Controller for Xbox (wired)", "kind": "arcade", "family": "xbox" },
     { "vendor": "28de", "product": "1302", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },
     { "vendor": "28de", "product": "1303", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },
     { "vendor": "28de", "product": "1304", "name": "Steam Controller", "kind": "steam2026", "family": "steam" },

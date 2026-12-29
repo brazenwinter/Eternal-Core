@@ -37,12 +37,21 @@ const log = (line: string) => { void import("../../api").then(({ api }) => api.l
 const MAX_JUMP_MS = 450;
 
 /** What's focused now, roughly: enough to tell when a move changed nothing. */
+// Core 3.4.0 (code check N0354): the focused elements themselves are compared too, not only where they sit, so rows of
+// the same height scrolled to the same edge still count as a move and L2/R2 reach the end of a long list.
+const focusedElements = new WeakMap<Element, number>();
+let nextElementId = 1;
+function elementId(el: Element) {
+  let id = focusedElements.get(el);
+  if (!id) { id = nextElementId++; focusedElements.set(el, id); }
+  return id;
+}
 function focusSignature() {
   const focused = [...document.querySelectorAll(".is-focused, [data-focused='true'], [aria-selected='true']")];
   return [document.activeElement, ...focused].map((el) => {
     if (!el || el === document.body) return "";
     const box = el.getBoundingClientRect();
-    return `${el.tagName}:${Math.round(box.top)}:${Math.round(box.left)}`;
+    return `${el.tagName}#${elementId(el)}:${Math.round(box.top)}:${Math.round(box.left)}`;
   }).join("|");
 }
 

@@ -14,7 +14,7 @@ import { errorText, locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { ease, screenEntryDuration } from "../motion";
 import { usePanelEntry } from "../panelMotion";
-import { useStore } from "../store";
+import { toast, useStore } from "../store";
 import type { EmulationPreferences, Game } from "../types";
 import { ArtPicker } from "./ArtPicker";
 import { AsterIcon } from "./AsterIcon";
@@ -232,7 +232,7 @@ function ReviewGames({ games, columns, selected, group, coverShape, excluded, gr
       {games.slice(0, visible).map(game => {
         const id = pathKey(game.path);
         return <FocusRow key={id} title={gameName(game)} focus={focus("game:" + id)} gamePath={game.path}
-          note={game.missingParts ? t("Disc files missing") : excluded.has(id) ? t("Do not import") : undefined}
+          note={game.missingParts ? t("Disc files missing") : game.needsUnzip ? t("Unzip first") : excluded.has(id) ? t("Do not import") : undefined}
           onClick={() => options(game)} />;
       })}
     </ul>
@@ -255,13 +255,14 @@ function ReviewGames({ games, columns, selected, group, coverShape, excluded, gr
             role="checkbox" aria-checked={!excluded.has(id)} data-emulation-game={game.path} data-ui-context="" {...events}
             onContextMenu={event => { event.preventDefault(); options(game); }} onClick={() => toggle(id)}>
             <span className="setup-emulation-game-cover" aria-hidden="true">
-              <Img key={coverShape} srcs={sources} lazy
+              <Img key={coverShape} srcs={sources} lazy cacheLocalCover edge={512}
                 fallback={<CoverPlaceholder game={{ name: gameName(game) }} />} />
               <SetupCheck checked={!excluded.has(id)} />
             </span>
             <ReviewTitle title={game.discNumber
               ? `${gameName(game)} · ${t("Disc {n}", { n: game.discNumber })}` : gameName(game)} />
             {game.missingParts && <span className="setup-emulation-disc-issue">{t("Disc files missing")}</span>}
+            {!game.missingParts && game.needsUnzip && <span className="setup-emulation-disc-issue">{t("Unzip first")}</span>}
           </button>
         </li>;
       })}
@@ -272,7 +273,9 @@ function ReviewGames({ games, columns, selected, group, coverShape, excluded, gr
 
 export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, onGuideChange }: Props) {
   const present = useIsPresent();
-  const offer = useStore((state) => settingsEntry === "offer" ? state.consoleOffer : undefined);
+  // Core 3.4.0 (code check N1043): the one-console offer is read once, as the flow opened: the store clearing it midway
+  // (its emulator saved) doesn't turn the flow into the full setup.
+  const [offer] = useState(() => settingsEntry === "offer" ? useStore.getState().consoleOffer : undefined);
   useEffect(() => {
     useStore.setState(state => ({ emulationSetupCount: (state.emulationSetupCount ?? 0) + 1 }));
     return () => { useStore.setState(state => ({ emulationSetupCount: Math.max(0, (state.emulationSetupCount ?? 1) - 1) })); };
@@ -360,6 +363,8 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
   const [loadingAssociation, setLoadingAssociation] = useState<string>();
   const associationAfterConsole = useRef(false);
   const automaticMetadata = useRef(new Map<string, EmulationRom["metadata"]>());
+  // Core 3.5.0 (code check N1044): a corrected match's full record, still loading; Continue waits for it.
+  const pendingMetadata = useRef(new Map<string, Promise<{ databaseId: number; full: Awaited<ReturnType<typeof emulationAssociationMetadata>> } | null>>());
   const [graphicsFocus, setGraphicsFocus] = useState("preset:" + preferences.graphics);
   const [audioOpen, setAudioOpen] = useState(false);
   // The Enhancements step: the HD texture packs there are for the games just imported.
@@ -372,6 +377,8 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
   const saveErrorShown = useRef(false);
   const emulatorDownload = useActivityTransfers(state => Object.entries(state.jobs).find(([id]) => id.startsWith("emulator:"))?.[1].progress);
   const leaving = useRef(false);
+  // Core 3.4.0 (code check N1042): back on this step before its fade-out ended: it listens again.
+  useEffect(() => { if (present) { leaving.current = false; savingNow.current = false; setSaving(false); } }, [present]);
 
   const currentScan = useRef<ReturnType<typeof startEmulationCatalogScan> | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -680,10 +687,26 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
     saveErrorShown.current = false;
     setSaveError("");
     setSaving(true);
+    // N1044: a match corrected just now is saved with its pictures, not the empty ones the picker had.
+    let list = games;
+    if (pendingMetadata.current.size) {
+      const loaded = await Promise.all([...pendingMetadata.current].map(async ([key, load]) => [key, await load] as const));
+      const failed = loaded.filter(([, result]) => result === null).map(([key]) => key);
+      for (const key of failed) pendingMetadata.current.delete(key);
+      if (failed.length) {
+        savingNow.current = false; setSaving(false);
+        saveErrorShown.current = true; setSaveError(t("Could not load the content"));
+        return;
+      }
+      list = list.map((game) => {
+        const hit = loaded.find(([key]) => key === pathKey(game.path))?.[1];
+        return hit && game.metadata?.databaseId === hit.databaseId ? { ...game, metadata: hit.full } : game;
+      });
+    }
     const previous = useStore.getState().settings?.aster?.emulation;
     const verifiedTitles = { ...previous?.verifiedTitles };
     const reviewCatalog = { ...previous?.reviewCatalog };
-    for (const game of games) {
+    for (const game of list) {
       const key = pathKey(game.path);
       // An association restored to automatic, where nothing automatic is known: what an earlier
       // session saved for it is gone too, or the import would bring the removed match back.
@@ -721,7 +744,12 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
   // never holds the player here.
   const finishGraphics = () => finish(async () => {
     if (settingsEntry) { exit(onNext); return; }
-    const packs = await emulationTextureLibrary().catch(() => [] as LibraryTexturePack[]);
+    // Core 3.5.0 (code check N1045): a lookup that never answers doesn't hold the page (B included); after a few seconds
+    // setup moves on as it does when there's nothing to offer.
+    const packs = await Promise.race([
+      emulationTextureLibrary().catch(() => [] as LibraryTexturePack[]),
+      new Promise<LibraryTexturePack[]>((resolve) => window.setTimeout(() => resolve([]), 6000)),
+    ]);
     if (leaving.current) return;
     const available = packs.filter((pack) => pack.state === "available");
     if (!available.length) { exit(onNext); return; }
@@ -766,10 +794,26 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
     const savedProfiles = useStore.getState().settings?.aster?.emulatorProfiles ?? [];
     const batches = new Map<string, { platform: string; folder: string; games: EmulationRom[] }>();
     let incomplete = false;
+    // Core 3.4.0 (his "Original Xbox games found but not added"): each console's games left out, and why, said once.
+    const skipped: Record<string, string[]> = {};
+    const sayWhatWasSkipped = (added: readonly string[]) => {
+      const lines = Object.entries(skipped).filter(([, why]) => why.length).map(([id, why]) => {
+        const name = consoles.find((entry) => entry.id === id)?.name ?? id;
+        api.log("warn", `[core:setup] ${name}: ${why.length} games not added: ${why.join("; ")}`);
+        return added.includes(id) ? t("{console}: {n} not added. {why}", { console: name, n: why.length, why: why[0] })
+          : t("{console} wasn't added. {why}", { console: name, why: why[0] });
+      });
+      if (lines.length) toast(lines.join(" · "), "warn");
+    };
     for (const game of games) {
       if (!game.platform || !isSelectedForImport(game)) continue;
       if (game.missingParts) {
         incomplete = true;
+        continue;
+      }
+      // Core 3.4.0: a zipped game its emulator can't open stays out, and the notice below names it.
+      if (game.needsUnzip) {
+        (skipped[game.platform] ??= []).push(t("{name}: unzip it first", { name: gameName(game) }));
         continue;
       }
       const path = pathKey(game.path);
@@ -793,6 +837,7 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
       else batches.set(key, { platform: game.platform, folder, games: [game] });
     }
     if (!batches.size) {
+      sayWhatWasSkipped([]);
       if (incomplete) setRomError(t("This game is missing one or more files"));
       else if (addingConsoles) exit(onNext);
       else if (!addingPlatform) graphics();
@@ -810,12 +855,16 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
       for (const { platform: console, folder, games: selected } of batches.values()) {
         for (const [index, game] of selected.entries()) {
           if (request !== romGeneration.current || leaving.current) return;
+          let why = "";
           const inspected = await inspectEmulationRom(game.path, console).catch((error) => {
-            firstError ||= errorText(error);
+            why = errorText(error);
+            firstError ||= why;
             return undefined;
           });
           if (!inspected?.platform || inspected.console !== console || inspected.missingParts) {
             incomplete = true;
+            (skipped[console] ??= []).push(`${gameName(game)}: ${why || (inspected?.missingParts ? t("disc files missing")
+              : inspected && inspected.console !== console ? t("it isn't a game for this console") : t("Core couldn't open it"))}`);
             continue;
           }
           const paths = selected.slice(index).map((game) => game.path);
@@ -828,6 +877,7 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
         }
       }
       if (request !== romGeneration.current || leaving.current) return;
+      sayWhatWasSkipped(sources.map((source) => source.platform));
       if (!sources.length) {
         setPage(setupFrom.current);
         setRomError(firstError || t("Could not prepare the selected games for import."));
@@ -927,13 +977,19 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
     // The picker only knows the title and a cover. Everything else the catalog has for this game (year,
     // developer, publisher, the four pictures) is loaded now, as for a game matched on its own.
     setLoadingAssociation(key);
-    void emulationAssociationMetadata(platform, databaseId, properties.region).then((full) => {
+    const loading = emulationAssociationMetadata(platform, databaseId, properties.region).then((full) => {
       // Only while this is still the association chosen for the game: another pick, or the automatic one, wins.
       const current = (game: EmulationRom) => pathKey(game.path) === key && game.platform === platform && game.metadata?.databaseId === databaseId;
       const merged = (game: EmulationRom) => ({ ...game, metadata: full });
       setGames(items => items.map(game => current(game) ? merged(game) : game));
       setProperties(item => item && current(item) ? merged(item) : item);
-    }).catch(() => undefined).finally(() => setLoadingAssociation(value => value === key ? undefined : value));
+      return { databaseId, full };
+    }).catch(() => null);
+    pendingMetadata.current.set(key, loading);
+    void loading.then((result) => {
+      setLoadingAssociation(value => value === key ? undefined : value);
+      if (result && pendingMetadata.current.get(key) === loading) pendingMetadata.current.delete(key);
+    });
   };
   const introChoices = [
     { id: "folder", icon: "folder", label: "I already have an emulation folder set up", detail: "If you set it up with EmuDeck or your own emulators, select it here.", run: openFolder },

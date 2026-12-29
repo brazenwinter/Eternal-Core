@@ -209,7 +209,8 @@ fn hang_step(state: &mut Option<Hung>, window: Option<isize>, now: Instant) -> H
         *state = Some(Hung { window, since: now, logged: false, raised: false });
     }
     let Some(hung) = state.as_mut() else { return HangStep::Quiet };
-    let frozen = now.saturating_duration_since(hung.since);
+    // A window that did not answer as the PC went to sleep has not been frozen all night.
+    let frozen = now.saturating_duration_since(hung.since).saturating_sub(crate::system::asleep(hung.since, now));
     if !hung.logged && frozen >= HUNG_LOG {
         hung.logged = true;
         return HangStep::Log(frozen);
@@ -219,6 +220,11 @@ fn hang_step(state: &mut Option<Hung>, window: Option<isize>, now: Instant) -> H
         return HangStep::Raise(frozen);
     }
     HangStep::Quiet
+}
+
+/// Only after its line in the log: that one still says how the loading went.
+fn still_loading(state: &mut Option<Hung>, now: Instant) {
+    if let Some(hung) = state.as_mut().filter(|hung| hung.logged) { hung.since = now; }
 }
 
 /// The last window of the running game seen answering, and the freeze being timed, if any.
@@ -280,6 +286,9 @@ pub(super) fn check_hang(app: &AppHandle, games: &[String], watch: &mut HangWatc
             pids.contains(&super::window_owner(hwnd)) && player_sees(front, hwnd) && window_hung(hwnd)
         })
     };
+    // Still under its launch window, which waits for the game's picture as long as it loads: nobody is left in front of
+    // a frozen one. The minute counts from when that window goes.
+    if crate::launch_curtain::covered().is_some_and(|(game, _)| game == *id) { still_loading(&mut watch.hung, Instant::now()); }
     match hang_step(&mut watch.hung, candidate, Instant::now()) {
         HangStep::Quiet => {}
         // Most games stop answering while they load: only a long freeze is a warning.
@@ -287,9 +296,14 @@ pub(super) fn check_hang(app: &AppHandle, games: &[String], watch: &mut HangWatc
         HangStep::Raise(frozen) => {
             let console = crate::gaming_mode::active() && !crate::guide::presented()
                 && crate::app_controller::input_desktop_matches();
-            crate::log::warn(&format!("game {id}: still not responding after {} s; Aster comes forward={console}, the game keeps running",
+            // Core 3.5.0 (code check N0796): Aster can't come forward now (lock screen, a permission prompt, Control Center):
+            // the freeze stays unraised, so it's offered once Aster can.
+            if !console {
+                if let Some(hung) = watch.hung.as_mut() { hung.raised = false; }
+                return;
+            }
+            crate::log::warn(&format!("game {id}: still not responding after {} s; Aster comes forward, the game keeps running",
                 frozen.as_secs()));
-            if !console { return; }
             let name = crate::find_game(&app.state::<AppState>(), id).map(|game| game.name).unwrap_or_default();
             let _ = app.emit("game-not-responding", serde_json::json!({ "id": id, "name": name }));
             super::to_front(app);
@@ -317,6 +331,21 @@ mod tests {
         assert!(!steam_running_changed(Some(&one), &one));
         assert!(steam_running_changed(Some(&one), &none));
         assert!(steam_running_changed(Some(&none), &one));
+    }
+
+    #[test]
+    fn a_game_loading_under_its_launch_window_is_never_called_frozen() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        let mut state = None;
+        assert_eq!(hang_step(&mut state, Some(7), t), HangStep::Quiet);
+        still_loading(&mut state, t + s(4));
+        assert_eq!(hang_step(&mut state, Some(7), t + s(6)), HangStep::Log(s(6)));
+        still_loading(&mut state, t + s(100));
+        assert_eq!(hang_step(&mut state, Some(7), t + s(100)), HangStep::Quiet);
+        // The window has gone and the game still does not answer: a minute from then.
+        assert_eq!(hang_step(&mut state, Some(7), t + s(159)), HangStep::Quiet);
+        assert_eq!(hang_step(&mut state, Some(7), t + s(160)), HangStep::Raise(s(60)));
     }
 
     #[test]

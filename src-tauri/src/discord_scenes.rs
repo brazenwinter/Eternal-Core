@@ -106,10 +106,11 @@ fn save(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn jpeg(bytes: Vec<u8>) -> Option<Vec<u8>> {
+/// "crop" takes the middle band of a picture that is not wide, for a source that has nothing else.
+fn jpeg(bytes: Vec<u8>, crop: bool) -> Option<Vec<u8>> {
     let (w, h, _) = curtain_background::dimensions(&bytes)?;
-    if w <= h
-        || h < 80
+    if (w <= h && !crop)
+        || w.min(h) < 80
         || u64::from(w) * u64::from(h) > 16_000_000
         || art_thumbs::is_animated(&bytes)
     {
@@ -123,7 +124,11 @@ fn jpeg(bytes: Vec<u8>) -> Option<Vec<u8>> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?;
+    let mut image = reader.decode().ok()?;
+    if w <= h {
+        let band = w * 9 / 16;
+        image = image.crop_imm(0, (h - band) / 2, w, band);
+    }
     let frame = if w > 800 {
         image.thumbnail(800, 800)
     } else {
@@ -136,7 +141,7 @@ fn jpeg(bytes: Vec<u8>) -> Option<Vec<u8>> {
     (buf.len() as u64 <= MAX_FILE).then_some(buf)
 }
 
-async fn get(dir: PathBuf, title: &str, state: &crate::AppState) -> Option<Vec<u8>> {
+async fn get(dir: PathBuf, title: &str, app: Option<&str>, state: &crate::AppState) -> Option<Vec<u8>> {
     let path = key(&dir, title);
     let (base, file) = (dir.clone(), path.clone());
     if let Some(hit) = tokio::task::spawn_blocking(move || read(&base, &file))
@@ -148,24 +153,59 @@ async fn get(dir: PathBuf, title: &str, state: &crate::AppState) -> Option<Vec<u
     // Never queue a local hit behind another friend's network request.
     use super::SceneProvider::*;
     let _slot = DOWNLOAD.acquire().await.ok()?;
-    for (provider, name) in [(Grid, "SteamGridDB"), (Steam, "Steam"), (Xbox, "Xbox")] {
-        let urls = super::activity_sources(state, title, provider).await;
+    // Andrea, 27 Dec: no background for a friend playing «World of Warcraft: Forever», which none of the three has.
+    // The series' own picture on SteamGridDB comes next, then the one Discord keeps for exactly that game: always
+    // the right one, but never larger than 233 pixels.
+    let sources = [
+        (Grid, "SteamGridDB", Some(title)),
+        (Steam, "Steam", Some(title)),
+        (Xbox, "Xbox", Some(title)),
+        (Grid, "SteamGridDB, main title", super::main_title(title)),
+    ];
+    let mut found = None;
+    for (provider, name, wanted) in sources {
+        let Some(wanted) = wanted else { continue };
+        let urls = super::activity_sources(state, wanted, provider).await;
         // A listing may succeed while its CDN fails or serves unusable art.
         // Leave time in the overall budget for the next provider.
         let listed = urls.len();
         if let Ok(Some(image)) = tokio::time::timeout(Duration::from_secs(8), fetch_scene(urls)).await {
-            // The log says which source answered, never the friend or the game.
-            crate::log::info(&format!("friend scene: {name} image kept, {} KB", image.len() / 1024));
-            return tokio::task::spawn_blocking(move || {
-                if let Err(reason) = save(&dir, &path, &image) {
-                    crate::log::warn(&format!("friend scene: not saved ({reason})"));
-                }
-                image
-            }).await.ok();
+            found = Some((name, image));
+            break;
         }
         crate::log::info(&format!("friend scene: {name} gave {listed} addresses, none usable"));
     }
-    None
+    if let Some(app) = app.filter(|_| found.is_none()) {
+        match tokio::time::timeout(Duration::from_secs(8), discord_cover(app)).await {
+            Ok(Some(image)) => found = Some(("Discord", image)),
+            _ => crate::log::info("friend scene: Discord gave no picture"),
+        }
+    }
+    let (name, image) = found?;
+    // The log says which source answered, never the friend or the game.
+    crate::log::info(&format!("friend scene: {name} image kept, {} KB", image.len() / 1024));
+    tokio::task::spawn_blocking(move || {
+        if let Err(reason) = save(&dir, &path, &image) {
+            crate::log::warn(&format!("friend scene: not saved ({reason})"));
+        }
+        image
+    }).await.ok()
+}
+
+/// The cover Discord shows for a game, from its public record of the application: no account, no token.
+async fn discord_cover(app: &str) -> Option<Vec<u8>> {
+    let http = super::client();
+    let record: serde_json::Value = http.get(format!("https://discord.com/api/v10/applications/{app}/rpc"))
+        .send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    let cover = record.get("cover_image")?.as_str()
+        .filter(|hash| hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit()))?;
+    let response = http.get(format!("https://cdn.discordapp.com/app-icons/{app}/{cover}.png?size=512"))
+        .send().await.ok()?.error_for_status().ok()?;
+    if response.content_length().is_some_and(|size| size > BYTES) {
+        return None;
+    }
+    let bytes = response.bytes().await.ok()?.to_vec();
+    tokio::task::spawn_blocking(move || jpeg(bytes, true)).await.ok()?
 }
 
 async fn fetch_scene(urls: Vec<String>) -> Option<Vec<u8>> {
@@ -178,7 +218,7 @@ async fn fetch_scene(urls: Vec<String>) -> Option<Vec<u8>> {
         else {
             continue;
         };
-        let result = tokio::task::spawn_blocking(move || jpeg(bytes)).await.ok()?;
+        let result = tokio::task::spawn_blocking(move || jpeg(bytes, false)).await.ok()?;
         if result.is_some() {
             return result;
         }
@@ -186,10 +226,10 @@ async fn fetch_scene(urls: Vec<String>) -> Option<Vec<u8>> {
     None
 }
 
-pub(super) async fn lookup(title: &str, state: &crate::AppState) -> Vec<String> {
+pub(super) async fn lookup(title: &str, app: Option<&str>, state: &crate::AppState) -> Vec<String> {
     let dir = crate::paths::get().cache().join("discord-scenes");
     // Nothing waits on this: the card shows the friend at once and the picture when it arrives.
-    let request = tokio::time::timeout(Duration::from_secs(30), get(dir, title, state)).await;
+    let request = tokio::time::timeout(Duration::from_secs(30), get(dir, title, app, state)).await;
     request
         .ok()
         .flatten()
@@ -232,6 +272,22 @@ mod tests {
         }
         fs::remove_dir(dir).unwrap();
     }
+    #[test]
+    fn a_square_cover_becomes_a_wide_scene_only_when_asked() {
+        let png = |w, h| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert!(jpeg(png(233, 233), false).is_none());
+        for size in [(233, 233), (233, 350)] {
+            let scene = jpeg(png(size.0, size.1), true).unwrap();
+            assert_eq!(curtain_background::dimensions(&scene).map(|(w, h, _)| (w, h)), Some((233, 131)));
+        }
+        // A wide picture is never cut, and a tiny one is never a background.
+        assert_eq!(curtain_background::dimensions(&jpeg(png(460, 215), true).unwrap()).map(|(w, h, _)| (w, h)), Some((460, 215)));
+        assert!(jpeg(png(64, 64), true).is_none());
+    }
     #[tokio::test]
     #[ignore = "Opt-in live artwork QA, needs ASTER_SCENE_QA pointing to a fresh folder"]
     async fn live_activities() {
@@ -243,7 +299,7 @@ mod tests {
         for (i, title) in ["Cuphead", "SMITE 2"].iter().enumerate() {
             for turn in 1..=3 {
                 let started = std::time::Instant::now();
-                let bytes = get(cache.clone(), title, &state)
+                let bytes = get(cache.clone(), title, None, &state)
                     .await
                     .expect("Missing real artwork");
                 let (w, h, _) = curtain_background::dimensions(&bytes).unwrap();

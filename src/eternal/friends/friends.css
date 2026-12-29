@@ -211,3 +211,25 @@ html[data-pointer-navigation] .core-fr :is(.core-fr-row, .core-fr-card, .core-fr
 }
 /* The panels stay dark on Aster's light theme, so their words stay light. */
 .aster-light .core-fr { --ui-ink-1: #f4f4f1; --ui-ink-2: rgb(244 244 241 / .74); --ui-ink-3: rgb(244 244 241 / .52); }
+
+/* Core 3.4.0 (his 3.3.0 tour 27, "fonts differ: Discord 20/15 px, Steam and Xbox 24/19"): one set of sizes on the Friends page.
+   Discord's own page reads Aster's type tokens, so here they take Steam's and Xbox's sizes: names 24 px, lines under them
+   19 px, messages 24 px, section labels 19 px, the chat title 28 px. Aster mode keeps Aster's sizes. */
+:root:not(.core-aster-mode) .core-friends .discord-tab {
+  --ui-text-label: 1.5rem; --ui-text-caption: 1.1875rem; --ui-text-body: 1.5rem; --ui-text-eyebrow: 1.1875rem; --ui-text-title-3: 1.75rem;
+}
+
+/* ---- Core 3.5.0 (tour note 14, board T34Xbox): Xbox messages ---- */
+/* A row's end: the time of the last message (or when they were last on), the unread count under it. */
+.core-fr-end { flex: none; margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: .375rem; }
+.core-fr-when { font-size: 1.1875rem; font-weight: 600; line-height: 1.2; color: var(--ui-ink-3); white-space: nowrap; }
+/* Theirs in a soft wash of the accent, his in plain grey, as the board draws them. */
+.core-fr[data-service="xbox"] .core-fr-line > p { background: color-mix(in srgb, var(--ui-accent, #3fd0e0) 16%, transparent); }
+.core-fr[data-service="xbox"] .core-fr-line.is-mine > p { color: inherit; background: rgb(244 244 241 / .12); }
+.core-fr-line.is-pending > p { opacity: .62; }
+/* "It didn't arrive. A sends it again": amber, calm, a stop of its own. */
+.core-fr-again { position: relative; justify-self: end; display: inline-flex; align-items: center; gap: .625rem; min-height: 3rem; padding: 0 1rem;
+  border: 0; border-radius: .875rem; background: transparent; font-size: 1.1875rem; font-weight: 650; color: #F5B84B;
+  animation: core-fade-in var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.2, 0, 0, 1)) backwards; }
+.core-fr-again > svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.core-fr-field > .core-fr-mic { margin-left: auto; width: 2rem; height: 2rem; fill: none; stroke: rgb(244 244 241 / .72); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

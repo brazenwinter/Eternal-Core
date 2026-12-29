@@ -91,3 +91,23 @@ test("the controller marker says where it landed and how games hear it", async (
   assert.equal(markerText({ player: 0, screen: "tv", stays: false, all: true }), "Every controller is on the TV");
   assert.equal(tvNoticeText({ player: 3, screen: "tv", stays: false }), "Controller 3 is here");
 });
+
+// Core 3.5.0 (tour 3, board T34Dock): "If the monitor can't take it, Core says why".
+test("a controller that stays on the TV says why", async () => {
+  const { markerText, markerDetail } = await import("./secondRules.ts");
+  const stays = { player: 1, screen: "tv", stays: true };
+  assert.equal(markerText({ ...stays, why: "off" }), "The monitor is off");
+  assert.equal(markerDetail({ ...stays, why: "off" }), "Your controller stays on the TV");
+  assert.equal(markerText({ ...stays, why: "dockOff" }), "The dock is off");
+  assert.match(markerDetail({ ...stays, why: "dockOff" }), /Screens card/);
+  assert.equal(markerText({ ...stays, why: "twoScreens" }), "The monitor shows the game's second screen");
+  assert.equal(markerDetail({ ...stays, why: "kind" }), "Guitars and Wii Remotes play on the TV");
+});
+
+test("the players on the monitor follow each move", async () => {
+  const { playersAfter } = await import("./dock/dockPage.ts");
+  assert.deepEqual(playersAfter([], { player: 1, screen: "monitor", stays: false }), [1]);
+  assert.deepEqual(playersAfter([1], { player: 1, screen: "monitor", stays: true }), []);
+  assert.deepEqual(playersAfter([1, 2], { player: 1, screen: "tv", stays: false }), [2]);
+  assert.deepEqual(playersAfter([1, 2], { player: 0, screen: "tv", stays: false, all: true }), []);
+});

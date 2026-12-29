@@ -43,8 +43,9 @@ export type PlayerView = {
 };
 
 export type PlayerActions = {
-  /** Plays `items` from `index` (the rest of the list follows as Up next). */
-  playQueue(items: MusicItem[], index?: number): Promise<void>;
+  /** Plays `items` from `index` (the rest of the list follows as Up next). 3.4.0: false when it didn't start (failed, or a
+   *  newer press took over). */
+  playQueue(items: MusicItem[], index?: number): Promise<boolean | void>;
   play(): void;
   pause(): void;
   toggle(): void;
@@ -80,7 +81,7 @@ const screenActions: PlayerActions = {
     const now = open && !!chosen && isPlayable(chosen); // an album or playlist reads its songs first
     const started = playerActions.playQueue(items, index);
     if (now) openMusicPlayer();
-    await started;
+    return await started;
     if (open && !now && playerHasSomething()) openMusicPlayer();
   },
 };

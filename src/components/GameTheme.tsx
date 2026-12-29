@@ -195,9 +195,9 @@ function GameThemeAudioElement({ track, active, local, onFailure, onPlaying, pre
       silent.current?.();
       return;
     }
-    const alreadyQuiet = beforeCall.current === false;
+    // Core 3.4.0 (code check N1009): when the call ends, the theme plays if it should play now, even when it was
+    // covered or not started yet as the call began (a theme that ended stays ended: finished.current below).
     beforeCall.current = undefined;
-    if (alreadyQuiet && play) return;
     if (!play) {
       if (!fades) {
         element.pause();
@@ -215,11 +215,16 @@ function GameThemeAudioElement({ track, active, local, onFailure, onPlaying, pre
       return;
     }
     if (!ready || finished.current) return;
-    const retry = () => { if (!fades) element.volume = level.current.volume; void element.play().catch(() => {}); };
     let current = true;
     let frame = 0;
     let again = 0;
     const fade = fades ? Math.max(level.current.fadeIn, THEME_FADE_IN_MS) : level.current.fadeIn;
+    // Core 3.5.0 (code check N1013): a start that autoplay refused, retried on his next press, fades in from the silent
+    // start instead of playing at volume 0.
+    const retry = () => {
+      if (!fades) element.volume = level.current.volume;
+      void element.play().then(() => { if (current && fades) fadeTo(element, "in", fade); }).catch(() => {});
+    };
     if (fade > 0 && element.paused) element.volume = 0;
     const begin = () => element.play().then(() => {
       if (!current) return;
@@ -350,7 +355,7 @@ export const useGameThemeHoldsMusic = () => useThemeFloor((state) => state.held)
 
 export function GameTheme({ blocked: shellBlocked = false, callHold = false }: { blocked?: boolean; callHold?: boolean }) {
   // After setup's last A no theme starts until the Home has composed itself; the first one then fades in.
-  const intro = useHomeIntro((state) => state.playing);
+  const intro = useHomeIntro((state) => state.playing || state.waking);
   const fadeIn = useHomeIntro((state) => state.musicFade);
   const blocked = shellBlocked || intro;
   const homeId = useThemeScene((state) => state.homeId);

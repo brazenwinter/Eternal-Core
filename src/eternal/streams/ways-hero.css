@@ -104,3 +104,4 @@
 .core-way-sheet-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem .75rem; margin: 1rem 0 0; }
 .core-way-sheet-facts dt { font-size: 1.0625rem; font-weight: 650; color: rgb(244 244 241 / .58); }
 .core-way-sheet-facts dd { margin: .375rem 0 0; font-size: 1.25rem; font-weight: 650; color: #f4f4f1; overflow-wrap: anywhere; }
+.core-ways-tag.is-busy { background: rgb(255 255 255 / .1); color: rgb(244 244 241 / .72); }

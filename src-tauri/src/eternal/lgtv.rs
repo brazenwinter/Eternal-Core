@@ -408,7 +408,11 @@ fn open(tv: &Tv, step: std::time::Duration) -> Result<session::Session, Outcome>
     };
     match session.register(Some(&key), step) {
         session::Registered::Key(_) => Ok(session),
-        _ => {
+        // Core 3.4.0 (code check X2): a TV still starting up answers slowly. That isn't a lost pairing: it's "no answer
+        // yet" (a wake keeps trying), and "failed" for a broken answer.
+        session::Registered::TimedOut => Err(outcome("unreachable")),
+        session::Registered::Failed => Err(outcome("failed")),
+        session::Registered::Declined => {
             crate::log::warn("[core] LG TV: the saved pairing wasn't accepted; pair the TV again from Settings");
             Err(outcome("notPaired"))
         }
@@ -503,8 +507,9 @@ pub fn wake_for(tv: &Tv, seconds: u64) -> Outcome {
     let mut packets = 0u32;
     let mut screen_tried = false;
     let mut screen_asks = 0u32;
+    let mut step = Duration::from_millis(2500);
     while Instant::now() < until {
-        match open(tv, Duration::from_millis(2500)) {
+        match open(tv, step) {
             Ok(mut session) => {
                 let state = session.power_state(Duration::from_secs(2));
                 let power = power_of(state.as_deref());
@@ -570,8 +575,18 @@ pub fn wake_for(tv: &Tv, seconds: u64) -> Outcome {
                     }
                 }
             }
-            Err(stop) if stop.outcome != "unreachable" => return stop,
+            // Core 3.4.0 (code check X2): a slow or broken answer while the TV starts up is tried again until the wake's
+            // time runs out (it gave up at once before); each later try waits longer for the answer.
+            Err(stop) if stop.outcome != "unreachable" && stop.outcome != "failed" => return stop,
+            Err(stop) if stop.outcome == "failed" => {
+                if said.as_deref() != Some("slow") {
+                    crate::log::info("[core:tv] the TV answered but not properly yet (starting up?); trying again");
+                    said = Some("slow".into());
+                }
+                step = Duration::from_millis(5000);
+            }
             Err(_) => {
+                step = Duration::from_millis(5000);
                 if first.is_none() { first = Some("off the network".into()); }
                 if said.as_deref() != Some("unreachable") {
                     crate::log::info("[core:tv] the TV doesn't answer on the network (off, or the network isn't up yet)");

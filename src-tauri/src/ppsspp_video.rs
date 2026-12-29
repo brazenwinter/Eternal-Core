@@ -210,9 +210,62 @@ fn merge_activity(file: &Path, baseline: &[Option<String>; ACTIVITY_SECTIONS.len
     Ok(())
 }
 
+/// Core 3.4.0 (N0849): `section`, `key` and value of every setting line, in order.
+fn ini_pairs(text: &str) -> Vec<(String, String, String)> {
+    let mut section = String::new();
+    let mut pairs = Vec::new();
+    for line in text.lines() {
+        let line = line.strip_prefix('\u{feff}').unwrap_or(line).trim_matches(INI_SPACE);
+        if let Some(name) = line.strip_prefix('[').and_then(|line| line.split_once(']')).map(|(name, _)| name) {
+            section = name.to_owned();
+        } else if let Some((key, value)) = line.split_once('=') {
+            if !line.starts_with(';') && !line.starts_with('#') {
+                pairs.push((section.clone(), key.trim_matches(INI_SPACE).to_owned(), value.trim_matches(INI_SPACE).to_owned()));
+            }
+        }
+    }
+    pairs
+}
+
+fn ini_value<'a>(pairs: &'a [(String, String, String)], section: &str, key: &str) -> Option<&'a str> {
+    pairs.iter().find(|(s, k, _)| s.eq_ignore_ascii_case(section) && k == key).map(|(_, _, value)| value.as_str())
+}
+
+/// N0849: what the player changed in PPSSPP's own menus during a session goes back to the shared profile, unless that
+/// setting was changed there meanwhile. `record` holds the shared profile and the session file as they began.
+fn merge_settings(file: &Path, record: &Path) -> Result<usize, &'static str> {
+    let saved = read_firmware_config(record, CONFIG_ERROR)?.ok_or(CONFIG_ERROR)?;
+    let [original, start]: [String; 2] = serde_json::from_str(&saved).map_err(|_| CONFIG_ERROR)?;
+    let session = read_firmware_config(file, CONFIG_ERROR)?.ok_or(CONFIG_ERROR)?;
+    let base = file.parent().and_then(Path::parent).ok_or(CONFIG_ERROR)?.join("ppsspp.ini");
+    if !plain_path(&base) || !base.is_file() { return Err(CONFIG_ERROR); }
+    let previous = read_firmware_config(&base, CONFIG_ERROR)?.ok_or(CONFIG_ERROR)?;
+    let (original, start, now) = (ini_pairs(&original), ini_pairs(&start), ini_pairs(&previous));
+    let mut updated = previous.clone();
+    let mut changed = 0;
+    for (section, key, value) in ini_pairs(&session) {
+        if ACTIVITY_SECTIONS.iter().any(|name| name.eq_ignore_ascii_case(&section)) { continue; }
+        if ini_value(&start, &section, &key) == Some(value.as_str()) { continue; }
+        if ini_value(&now, &section, &key) != ini_value(&original, &section, &key) { continue; }
+        set_or_add_windows(&mut updated, &section, &key, &value).ok_or(CONFIG_ERROR)?;
+        changed += 1;
+    }
+    if updated != previous { write_emulator_config(&base, Some(&previous), &updated, CONFIG_ERROR)?; }
+    Ok(changed)
+}
+
 fn finish_session(file: &Path) {
     let Ok(_guard) = CLEANUP.lock() else { return; };
     if missing(file) || !file.ancestors().all(plain_path) || !file.is_file() { return; }
+    let settings = file.with_extension("settings.json");
+    if !missing(&settings) && plain_path(&settings) && settings.is_file() && file.parent().is_some_and(own_workspace) {
+        match merge_settings(file, &settings) {
+            Ok(0) => {}
+            Ok(count) => crate::log::info(&format!("ppsspp: {count} settings changed in PPSSPP during the game kept")),
+            Err(_) => crate::log::warn("ppsspp: could not keep the settings changed in PPSSPP during the game"),
+        }
+        remove_session(&settings);
+    }
     let record = file.with_extension("activity.json");
     if !missing(&record) {
         let result = (|| {
@@ -312,9 +365,16 @@ fn update_config(root: &Path, settings: &[(&str, Option<u32>)], game: &[(&str, &
         let baseline = ACTIVITY_SECTIONS.map(|name| activity(original.as_deref().unwrap_or_default(), name));
         let baseline = serde_json::to_string(&baseline).map_err(|_| CONFIG_ERROR)?;
         write_emulator_config(&record, None, &baseline, CONFIG_ERROR)?;
+        // N0849: the shared profile and this session file as they begin, to keep what the player changes in PPSSPP.
+        if let Some(original) = original.as_deref() {
+            if let Ok(start) = serde_json::to_string(&[original, updated.as_str()]) {
+                let _ = write_emulator_config(&file.with_extension("settings.json"), None, &start, CONFIG_ERROR);
+            }
+        }
     }
     if let Err(error) = write_emulator_config(&file, None, &updated, CONFIG_ERROR) {
         remove_session(&record);
+        remove_session(&file.with_extension("settings.json"));
         return Err(error);
     }
     Ok(Some(file))
@@ -323,6 +383,14 @@ fn update_config(root: &Path, settings: &[(&str, Option<u32>)], game: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_changed_in_ppsspp_are_read_by_section_and_key() {
+        let pairs = ini_pairs("\u{feff}[General]\r\nFrameSkip = 0\r\n; note = x\r\n[Sound]\r\nGlobalVolume = 7\r\n");
+        assert_eq!(ini_value(&pairs, "General", "FrameSkip"), Some("0"));
+        assert_eq!(ini_value(&pairs, "sound", "GlobalVolume"), Some("7"));
+        assert_eq!(ini_value(&pairs, "General", "note"), None);
+    }
 
     fn set_resolution(original: &str, scale: u32) -> String {
         set_graphics_integer(original, "InternalResolution", scale)

@@ -215,14 +215,32 @@ fn fix_now(id: &str) -> Result<(), String> {
     match id {
         "steam" => super::steam_controller::start_steam(),
         "setup-screens" => {
-            let mut undo: Undo = std::fs::read(undo_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+            // Core 3.4.0: Windows' own values are saved first (temp file + rename) and only then changed, so a
+            // failed write or a half-done change never leaves the originals unrecorded. A record that can't be
+            // read stops the fix rather than being replaced by one holding Core's own zeros.
+            let path = undo_file();
+            let mut undo: Undo = match std::fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                    crate::log::warn("[core:health] setup screens: the saved originals can't be read; nothing changed");
+                    "Core's note of your original settings can't be read, so it changed nothing".to_owned()
+                })?,
+                Err(_) => Undo::default(),
+            };
             for (key, name) in native::SETUP_SCREENS {
                 if !undo.values.iter().any(|(k, n, _)| k == key && n == name) {
                     undo.values.push((key.to_owned(), name.to_owned(), native::user_u32(key, name)));
                 }
+            }
+            let bytes = serde_json::to_vec(&undo).map_err(|_| "Couldn't save your original settings".to_owned())?;
+            let temporary = path.with_extension("json.tmp");
+            if let Err(error) = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, &path)) {
+                let _ = std::fs::remove_file(&temporary);
+                crate::log::warn(&format!("[core:health] setup screens: originals not saved ({error}); nothing changed"));
+                return Err("Couldn't save your original settings, so Core changed nothing".into());
+            }
+            for (key, name) in native::SETUP_SCREENS {
                 if !native::set_user_u32(key, name, 0) { return Err("Windows didn't take the change".into()); }
             }
-            let _ = serde_json::to_vec(&undo).map(|bytes| std::fs::write(undo_file(), bytes));
             Ok(())
         }
         "drivers" => native::elevated("reg.exe",

@@ -379,6 +379,11 @@ impl Pad {
         self.shared.lock().unwrap_or_else(|error| error.into_inner()).rumble.take()
     }
 
+    /// Core 3.5.0 (code check N0718): whether `submit` would send anything, so a report is noted only when one goes out.
+    pub(crate) fn would_change(&self, buttons: u16, sticks: [i16; 4], triggers: [u8; 2]) -> bool {
+        self.last != Some(report(buttons, sticks, triggers))
+    }
+
     /// True when the pad's state changed. `buttons` are XInput's own bits, the sticks point up and right.
     pub(crate) fn submit(&mut self, buttons: u16, sticks: [i16; 4], triggers: [u8; 2]) -> io::Result<bool> {
         let next = report(buttons, sticks, triggers);

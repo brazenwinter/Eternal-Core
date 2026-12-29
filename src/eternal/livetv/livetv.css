@@ -160,3 +160,77 @@
 
 /* 2.0.0: nothing of the guide draws over a playing channel (the native player sits under the page). */
 .core-livetv[data-watching] > :is(.filter-rail, .core-livetv-missing, .core-livetv-preview, .core-livetv-guide, .core-sports) { visibility: hidden; }
+
+/* ——— Core 3.4.0 (board M34Find): finding a channel that works. Sizes at 1080p (1rem = 16 px). The page darkens over the
+   player to 86% so the list reads; rows arrive from below on the glide curve (M34Motion "Finding one that works"). ——— */
+.core-live-find {
+  position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; padding-top: 11.875rem;
+  background: rgb(0 0 0 / .86); color: #f4f4f1; pointer-events: none;
+  animation: core-fade-in var(--core-dur-2) var(--core-ease-out) both;
+}
+.core-live-find h2 { margin: 0; font-size: 3.75rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; text-align: center; }
+.core-live-find > p { margin: .3rem 0 0; font-size: 1.75rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-live-find ol { list-style: none; margin: 4.5rem 0 0; padding: 0; width: 45rem; display: grid; gap: .5rem; }
+.core-live-find li {
+  position: relative; display: flex; align-items: center; gap: 1.5rem; height: 5.75rem; padding: 0 1.875rem; border-radius: 1.375rem;
+  color: rgb(244 244 241 / .58);
+  animation: core-live-row-in var(--core-dur-3) var(--core-ease-out) both;
+  transition: opacity var(--core-dur-3) var(--core-ease-std), transform var(--core-dur-3) var(--core-ease-std);
+}
+.core-live-find li:nth-child(2) { animation-delay: 30ms; } .core-live-find li:nth-child(3) { animation-delay: 60ms; }
+.core-live-find li:nth-child(4) { animation-delay: 90ms; } .core-live-find li:nth-child(5) { animation-delay: 120ms; }
+/* The ones that don't work fade back; the one being tried stands out. */
+.core-live-find li[data-state="skipped"] { opacity: .78; }
+.core-live-find li[data-state="checking"], .core-live-find li[data-state="opening"] {
+  color: #f4f4f1; background: rgb(6 6 8 / .8); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .3);
+}
+@keyframes core-live-row-in { from { opacity: 0; transform: translate3d(0, calc(1.875rem * var(--core-travel)), 0); } }
+.core-live-find-icon { flex: none; width: 2.125rem; height: 2.125rem; display: grid; place-items: center; }
+.core-live-find-dot { width: .625rem; height: .625rem; border-radius: 50%; background: rgb(244 244 241 / .3); }
+.core-live-find-signal { animation: core-live-pulse 1.2s var(--core-ease-std) infinite; }
+@keyframes core-live-pulse { 50% { opacity: .45; } }
+.core-live-find-words { display: grid; gap: .25rem; min-width: 0; flex: 1; }
+.core-live-find-words b { font-size: 1.6875rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-live-find-words small { font-size: 1.25rem; font-weight: 550; color: inherit; opacity: .9; }
+.core-live-find li em { font-style: normal; font-size: 1.25rem; font-weight: 600; }
+.core-live-find-progress { position: absolute; left: 5.375rem; right: 3.75rem; bottom: .5rem; height: .25rem; border-radius: 999px; background: rgb(244 244 241 / .16); overflow: hidden; }
+.core-live-find-progress > i { position: absolute; inset: 0; background: var(--accent, #E0314A); transform-origin: left center; animation: core-live-check 4s linear both; }
+@keyframes core-live-check { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* None of them work: it says so and stops. */
+.core-live-none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; text-align: center;
+  animation: core-fade-in var(--core-dur-3) var(--core-ease-out) both; }
+.core-live-none h2 { margin: 0; font-size: 2.75rem; font-weight: 700; }
+.core-live-none p { margin: 0; font-size: 1.5rem; color: rgb(244 244 241 / .72); }
+.core-live-none-buttons { display: flex; gap: 1rem; margin-top: 1.5rem; }
+.core-live-none-buttons button { height: 3.5rem; padding: 0 1.75rem; border: 0; border-radius: 999px; font: inherit; font-size: 1.375rem; font-weight: 600;
+  color: #f4f4f1; background: transparent; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .22); }
+.core-live-none-buttons button.is-focused { box-shadow: 0 0 0 3px var(--accent, #E0314A); }
+
+/* ——— Core 3.4.0 (board M34Steady): what Core does by itself while you watch. The picture dims while it reconnects; one line
+   at the top left says why (M34Motion "It freezes, and comes back": the line drops in on the spring, out on the glide). ——— */
+.core-live-dim { position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); pointer-events: none;
+  animation: core-fade-in var(--core-dur-3) var(--core-ease-out) both; }
+.core-live-pill {
+  position: fixed; z-index: 31; top: 3rem; left: 3.5rem; display: flex; align-items: center; gap: .875rem; padding: 1rem 1.5rem;
+  border-radius: 1.125rem; background: rgb(6 6 8 / .82); box-shadow: inset 0 0 0 1px rgb(244 244 241 / .14); color: #f4f4f1; pointer-events: none;
+  animation: core-live-pill-in var(--core-dur-3) var(--core-ease-spring) both;
+}
+.core-live-pill b { font-size: 1.5rem; font-weight: 700; }
+.core-live-pill span { font-size: 1.25rem; color: rgb(244 244 241 / .72); }
+@keyframes core-live-pill-in { from { opacity: 0; transform: translate3d(0, calc(-3.125rem * var(--core-travel)), 0); } }
+.core-live-pill-spin { width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 2.5px solid rgb(244 244 241 / .25); border-top-color: #f4f4f1;
+  animation: core-live-spin .9s linear infinite; }
+@keyframes core-live-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .core-live-pill-spin { animation: core-live-pulse 1.2s linear infinite; } }
+
+/* ——— Core 3.4.0 (board M34Guide): a thin line under each show that's on, for how far in it is; white on the row you're on,
+   softer on the others; none on what's coming later. scaleX, moved once a minute. ——— */
+.core-livetv-block .core-livetv-far { position: absolute; left: .75rem; right: .75rem; bottom: .4rem; height: .1875rem; border-radius: 999px;
+  background: rgb(244 244 241 / .14); overflow: hidden; pointer-events: none; }
+.core-livetv-block .core-livetv-far > i { position: absolute; inset: 0; border-radius: inherit; background: rgb(244 244 241 / .45);
+  transform-origin: left center; transform: scaleX(var(--far, 0)); transition: transform var(--core-dur-4) var(--core-ease-out); }
+.core-livetv-row[data-selected] .core-livetv-block .core-livetv-far > i { background: #f4f4f1; }
+
+/* Live TV's list and guide read from this PC while a new one is read (M34Groups). */
+.core-livetv-fresh { position: absolute; top: 0; right: 0; font-size: 1.125rem; color: rgb(244 244 241 / .58); }

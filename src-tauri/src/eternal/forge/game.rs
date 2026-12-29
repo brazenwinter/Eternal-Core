@@ -183,7 +183,8 @@ pub fn view(game: &GameRec, running: bool) -> GameView {
         }).collect(),
         clashes,
         bethesda: engine == rules::Engine::Bethesda,
-        plugins: game.plugins.clone(),
+        // Plugins of mods that are off keep their place in the record (notes N0093, N1288) but aren't listed.
+        plugins: { let on = super::loadorder::enabled_names(game); game.plugins.iter().filter(|plugin| on.contains(&plugin.name.to_lowercase())).cloned().collect() },
         frameworks,
         last_good: game.last_good.as_ref().map(|good| good.at),
         changed_since_good: game.changed_since_good,
@@ -208,13 +209,28 @@ pub fn place(game: &mut GameRec, running: bool, why: &str) -> Result<Vec<String>
         game.waiting = true;
         return Ok(vec!["waiting".into()]);
     }
+    let mut early = Vec::new();
     if game.kind == "pc" {
-        let _ = saves::take(&game.id, game.appid, &game.name, Path::new(&game.dir), why);
-        if let Some(build) = deploy::steam_build(Path::new(&game.dir), game.appid) { game.build = Some(build); }
+        // Core 3.4.0 (code check 5): a copy that failed is said, not taken for "no saves to copy".
+        if let Err(error) = saves::take_checked(&game.id, game.appid, &game.name, Path::new(&game.dir), why) {
+            crate::log::warn(&format!("[core:forge] {}: the save copy before placing failed: {error}", game.name));
+            early.push(format!("Forge couldn't copy the saves first: {error}"));
+        }
+        if let Some(build) = deploy::steam_build(Path::new(&game.dir), game.appid) {
+            // Core 3.4.0 (code check 11): the game updated since the mods were placed: its new files are kept as the
+            // originals (verify) before anything is taken away, so an update's files never make way for old ones.
+            if game.build.is_some() && game.build.as_deref() != Some(build.as_str()) {
+                crate::log::info(&format!("[core:forge] {} updated since its mods were placed; checking them first", game.name));
+                game.changed_since_good = true;
+                deploy::verify(game)?;
+            }
+            game.build = Some(build);
+        }
     }
-    let notes = if game.kind == "rom" { super::rom::apply(game)? } else { deploy::apply(game)? };
+    let mut notes = if game.kind == "rom" { super::rom::apply(game)? } else { deploy::apply(game)? };
     game.waiting = false;
-    Ok(notes)
+    early.append(&mut notes);
+    Ok(early)
 }
 
 /// Runs `change` on the game's record, then places the result. The records are written either way, matching disk.
@@ -261,7 +277,12 @@ pub fn set_order(game: &GameRef, order: &[String]) -> Result<Vec<String>, String
 pub fn set_plugins(game: &GameRef, plugins: Vec<store::Plugin>, sort_with: Option<String>) -> Result<Vec<String>, String> {
     change(game, "the plugin list changed", |record| {
         if let Some(masterlist) = sort_with { super::loadorder::sort(record, Some(&masterlist)); }
-        else if !plugins.is_empty() { record.plugins = plugins; }
+        else if !plugins.is_empty() {
+            // The page lists only the enabled mods' plugins: the others keep their entries, after these.
+            let mut merged = plugins;
+            for kept in record.plugins.iter().filter(|old| !merged.iter().any(|new| new.name.eq_ignore_ascii_case(&old.name))).cloned().collect::<Vec<_>>() { merged.push(kept); }
+            record.plugins = merged;
+        }
         else { super::loadorder::sort(record, None); }
         Ok(())
     }).map(|(_, notes)| notes)
@@ -293,7 +314,8 @@ pub fn profile(game: &GameRef, action: &str, name: &str, new_name: &str) -> Resu
                 record.active = clean.clone();
             }
             "rename" => {
-                if name == VANILLA { return Err("Vanilla keeps its name".into()); }
+                // Core 3.5.0 (N1306): Modded is made again whenever it's missing, so it keeps its name too.
+                if name == VANILLA || name == MODDED { return Err("Modded and Vanilla keep their names".into()); }
                 if clean.is_empty() || record.profiles.iter().any(|profile| profile.name.eq_ignore_ascii_case(&clean)) { return Err("Pick a name no other profile has".into()); }
                 let Some(profile) = record.profiles.iter_mut().find(|profile| profile.name == name) else { return Err("That profile isn't here".into()) };
                 profile.name = clean.clone();
@@ -332,7 +354,15 @@ pub fn remove(game: &GameRef, mod_id: &str) -> Result<Vec<String>, String> {
         Ok(())
     });
     let notes = result.map(|(_, notes)| notes)?;
-    if notes.iter().any(|note| note == "waiting") { return Ok(notes); }
+    if notes.iter().any(|note| note == "waiting") {
+        // Core 3.4.0 (code check note N1267): finished once the game closes (place_waiting).
+        let _guard = ops();
+        store::change(|db| {
+            if let Some(entry) = db.games.get_mut(&game.id).and_then(|record| record.mods.iter_mut().find(|entry| entry.id == mod_id)) { entry.removing = true; }
+            Ok(())
+        })?;
+        return Ok(notes);
+    }
     let _guard = ops();
     store::allow_shrink();
     store::change(|db| {
@@ -348,7 +378,23 @@ pub fn place_waiting(game_id: &str) -> Result<bool, String> {
     let _guard = ops();
     let Some(mut record) = store::read(|db| db.games.get(game_id).cloned())? else { return Ok(false) };
     if !record.waiting || is_running(&record, false) { return Ok(false); }
-    place(&mut record, false, "changes made while the game ran")?;
+    // Core 3.4.0 (code check 2): the record is saved whatever placing did, as `change` does, so it always matches the
+    // folder; the error comes after. `waiting` stays on when it failed, so the next close tries again.
+    let placed = place(&mut record, false, "changes made while the game ran");
+    let mut gone: Vec<PathBuf> = Vec::new();
+    if placed.is_ok() {
+        // Mods removed while the game ran go now (note N1267): off everywhere already, so nothing of theirs is placed.
+        let staging = record.staging();
+        let removing: Vec<String> = record.mods.iter().filter(|entry| entry.removing).map(|entry| entry.id.clone()).collect();
+        for id in &removing {
+            if record.placed.values().any(|placed| &placed.mod_id == id) { continue; }
+            if let Some(entry) = record.find(id) { gone.push(staging.join(&entry.staged)); }
+            record.mods.retain(|entry| &entry.id != id);
+        }
+        if !gone.is_empty() { store::allow_shrink(); }
+    }
     store::change(|db| { db.games.insert(record.id.clone(), record); Ok(()) })?;
+    placed?;
+    if !gone.is_empty() { let _ = places::to_recycle_bin(&gone); }
     Ok(true)
 }

@@ -291,11 +291,15 @@ pub(crate) fn menu_chord_applies(app: &AppHandle) -> bool {
 
 #[cfg(windows)]
 fn press(key: &str, hold: std::time::Duration) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC};
     let number: u16 = key.trim_start_matches('F').parse().unwrap_or(2);
     let vk = 0x6F + number; // VK_F1 is 0x70
+    // N0076 (Core 3.4.0): the scan code too, so emulators that read the keyboard through DirectInput (Dolphin) hear it.
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16;
+    let flags = |up: bool| (if up { KEYEVENTF_KEYUP } else { 0 }) | if scan != 0 { KEYEVENTF_SCANCODE } else { 0 };
     let event = |up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT {
-        wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } } };
+        wVk: vk, wScan: scan, dwFlags: flags(up), time: 0, dwExtraInfo: 0 } } };
     unsafe {
         SendInput(1, &event(false), std::mem::size_of::<INPUT>() as i32);
         std::thread::sleep(hold);
@@ -313,7 +317,8 @@ fn retroarch_command(command: &str) -> Result<(), String> {
 
 /// One row of Core's in-game menu, sent to the emulator in front once Core has given it the screen back:
 /// save, load, next, previous, fastForward, rewind, screenshot.
-pub(crate) fn action(app: &AppHandle, action: &str) -> Result<(), String> {
+/// Answers the notice Core shows for it, where the emulator's own stays off (RetroArch's, since 3.4.0).
+pub(crate) fn action(app: &AppHandle, action: &str) -> Result<Option<&'static str>, String> {
     if !KEYS.iter().any(|(name, _)| *name == action) { return Err("Unknown action".into()); }
     let settings = app.state::<AppState>().user.lock().unwrap().settings.clone();
     // Core's panel has just given the window back; wait a moment for it to be in front.
@@ -334,15 +339,32 @@ pub(crate) fn action(app: &AppHandle, action: &str) -> Result<(), String> {
         };
         if action == "rewind" {
             for _ in 0..30 { retroarch_command(command)?; std::thread::sleep(std::time::Duration::from_millis(50)); }
-            return Ok(());
+            return Ok(None);
         }
-        return retroarch_command(command);
+        retroarch_command(command)?;
+        return Ok(retroarch_notice(action));
     }
     if coverage(&profile.preset).is_none() { return Err("This emulator has no shortcuts Core can press".into()); }
     if action == "rewind" && matches!(profile.preset.as_str(), "pcsx2" | "dolphin") { return Err("This emulator can't rewind".into()); }
+    // N0075 (Core 3.4.0): PPSSPP and Dolphin fast-forward only while the key is held, so a menu press gave 80 ms of speed.
+    if action == "fastForward" && matches!(profile.preset.as_str(), "ppsspp" | "dolphin") {
+        return Err("This emulator fast-forwards only while its button is held in the game".into());
+    }
     let hold = if action == "rewind" { 1500 } else { 80 };
     press(key(action), std::time::Duration::from_millis(hold));
-    Ok(())
+    Ok(None)
+}
+
+/// Core 3.4.0: RetroArch's own notices are off for Core's launches, so Core says what a menu row did.
+fn retroarch_notice(action: &str) -> Option<&'static str> {
+    match action {
+        "save" => Some("State saved"),
+        "load" => Some("State loaded"),
+        "next" => Some("Next save slot"),
+        "previous" => Some("Previous save slot"),
+        "screenshot" => Some("Screenshot taken"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

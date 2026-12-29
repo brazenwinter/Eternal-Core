@@ -357,22 +357,18 @@
 .core-canon-glint.is-two { left: 120%; top: 200%; animation-delay: -1.7s; }
 @keyframes core-canon-twinkle { 0%, 100% { opacity: .95; } 50% { opacity: .3; } }
 
-.core-canon-garland, .core-canon-snowline { display: block; width: 100%; height: 100%; overflow: visible; }
+.core-canon-garland { display: block; width: 100%; height: 100%; overflow: visible; }
 /* 2.1.0 (T20Header, Option A): the season right under the time and date, exactly as wide, 6 px below (canon.tsx sets
    left, width and --core-canon-top from the clock). The header itself stays invisible. */
 .core-canon-strip {
   position: fixed; z-index: 26; top: calc(var(--core-canon-top, 4.5rem) + .375rem); height: 1rem;
   pointer-events: none;
 }
-.core-canon-strip.is-snow { top: calc(var(--core-canon-top, 4.5rem) + .25rem); height: 1.5rem; }
+/* 3.5.0 (his 3.4.0 tour 5): the winter snow line under the clock is gone; the garland and the falling snow stay. */
 /* 3.0.0 (review L6): the garland strings along the bar, level with the clock and left of it (canon.tsx, garlandRules.ts),
    under the bar's own layer so a drop, notice or the volume pill never passes over or under it mid-animation. */
 .core-canon-strip.is-garland { top: var(--core-canon-top, 1.5rem); height: 1rem; }
-.core-canon-flakefall { animation: core-canon-flakefall 6s ease-in infinite; }
-.core-canon-flakefall.f1 { animation-delay: -1.5s; } .core-canon-flakefall.f2 { animation-delay: -3s; } .core-canon-flakefall.f3 { animation-delay: -4.5s; }
-@keyframes core-canon-flakefall { 0% { translate: 0 -10px; opacity: 0; } 15% { opacity: .8; } 100% { translate: 0 18px; opacity: 0; } }
-:root.core-anim-hold .core-canon-flakefall { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) { .core-canon-flakefall, .core-canon-bulb { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .core-canon-bulb { animation: none !important; } }
 .core-canon-bulb { animation: core-canon-twinkle 2.8s ease-in-out infinite; }
 .core-canon-bulb.b1 { animation-delay: -.9s; }
 .core-canon-bulb.b2 { animation-delay: -1.8s; }

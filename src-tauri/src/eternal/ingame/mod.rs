@@ -18,7 +18,7 @@ mod keys;
 use emulators::{EmuAction, Emulator, Way};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
@@ -91,11 +91,12 @@ fn front_hinted(app: &AppHandle, emulated: Option<bool>) -> Option<Front> {
 
 // ---- Anti-cheat ----------------------------------------------------------------------------------------------------
 
-/// Answers per process, since a check can read the game's folder.
+/// Answers per process, so a dial refresh never asks again.
 static ANTI_CHEAT: LazyLock<Mutex<HashMap<u32, Option<String>>>> = LazyLock::new(Default::default);
 
-/// The anti-cheat this game runs, if any: an online game Quick Resume already refuses (resume.rs), Forge's list of
-/// protected games, or anti-cheat files in its folder (forge/anticheat.rs). Emulators never count.
+/// The anti-cheat this game runs, if any. Core 3.5.0: the shared anti-cheat check (eternal/anticheat.rs), which holds
+/// what this function knew before (Quick Resume's online list, Forge's list, anti-cheat files in the game's folder) and
+/// more. Its no dims what sends keys, as a found anti-cheat did; emulators are always clear.
 fn anti_cheat(app: &AppHandle, front: &Front) -> Option<String> {
     if front.emulator.is_some() { return None; }
     if let Some(known) = ANTI_CHEAT.lock().unwrap_or_else(|e| e.into_inner()).get(&front.pid) { return known.clone(); }
@@ -103,16 +104,14 @@ fn anti_cheat(app: &AppHandle, front: &Front) -> Option<String> {
         use tauri::Manager;
         app.try_state::<crate::store::AppState>().and_then(|state| crate::find_game(&state, id))
     });
-    let appid = game.as_ref().and_then(|game| game.steam_app_id);
+    let answer = match game.as_ref().filter(|game| game.install_dir.as_deref().is_some_and(|dir| std::path::Path::new(dir).is_dir())) {
+        Some(game) => crate::eternal::anticheat::check_game(game),
+        None => crate::eternal::anticheat::check_exe(Some(app), &front.exe),
+    };
+    // The program in front counts for the online list too, as it did before 3.5.0.
     let file = front.exe.rsplit(['\\', '/']).next().unwrap_or(&front.exe).to_ascii_lowercase();
-    let found = crate::eternal::resume::listed(appid, &[file]).map(|name| format!("{name} is played online"))
-        .or_else(|| {
-            let folder = game.as_ref().and_then(|game| game.install_dir.clone()).map(std::path::PathBuf::from)
-                .filter(|dir| dir.is_dir())
-                .or_else(|| std::path::Path::new(&front.exe).parent().map(std::path::Path::to_path_buf))?;
-            let verdict = crate::eternal::forge::anticheat::check(appid, &folder);
-            verdict.protected.then(|| verdict.product.unwrap_or_else(|| "anti-cheat".into()))
-        });
+    let online = crate::eternal::resume::listed(game.as_ref().and_then(|game| game.steam_app_id), &[file]).map(|name| format!("{name} is played online"));
+    let found = answer.no().then(|| answer.product.unwrap_or_else(|| "anti-cheat".into())).or(online);
     let mut cache = ANTI_CHEAT.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() > 64 { cache.clear(); }
     cache.insert(front.pid, found.clone());
@@ -186,6 +185,7 @@ pub(crate) fn context(app: &AppHandle, emulated: Option<bool>) -> Context {
         return context;
     };
     context.title = Some(front.title.clone());
+    dial::warm(app); // Core 3.4.0 (tour 2): the dial's window is ready before Home + stick first needs it
     context.admin = keys::elevated_above_core(front.pid).unwrap_or(false);
     context.game_muted = mute::is_muted(front.pid);
     if let Some(emulator) = front.emulator {
@@ -316,7 +316,10 @@ fn run_inner(app: &AppHandle, id: &str, phase: &str, emulated: Option<bool>) -> 
     // load runs only on its hold, once the 0.6 s ring has filled (its press starts the ring and its release cancels it,
     // both on the page, so a slip never costs progress); the rest run on press.
     if !phase_used(id, phase) { return outcome; }
-    if id == "emu.rewind" && phase == "release" { return stop_held(id, outcome); }
+    // 3.4.0 (code check 21, N0129): a release counts even when it comes before its press has started the rewind (the press
+    // looks up the window and the emulator's port first); the press then lets go at once.
+    if id == "emu.rewind" && phase == "release" { REWIND_RELEASES.fetch_add(1, Ordering::AcqRel); return stop_held(id, outcome); }
+    if id == "emu.rewind" { REWIND_PRESS_SAW.store(REWIND_RELEASES.load(Ordering::Acquire), Ordering::Release); }
     let window = if id == "emu.load" { Duration::from_millis(1200) } else { Duration::from_millis(250) };
     if debounced(id, window) { outcome.message = Some("again too soon".into()); return outcome; }
 
@@ -349,7 +352,7 @@ fn run_inner(app: &AppHandle, id: &str, phase: &str, emulated: Option<bool>) -> 
     match id {
         "pc.clip30" => {
             outcome.how = Some("rolling recording".into());
-            match clip::save(app) {
+            match clip::save(app, front.pid) {
                 Ok(saved) => { outcome.state = "done"; outcome.message = Some(saved); }
                 Err(clip::Refused::Off) => { outcome.state = "unavailable"; outcome.reason = Some("clip-off"); }
                 Err(clip::Refused::Failed(message)) => { outcome.state = "failed"; outcome.message = Some(message); }
@@ -388,6 +391,9 @@ fn run_inner(app: &AppHandle, id: &str, phase: &str, emulated: Option<bool>) -> 
 /// A key or command kept going while the stick is held (rewind), or a held fast-forward (PPSSPP), with its stop switch.
 struct Held { id: &'static str, pid: u32, stop: Arc<AtomicBool> }
 static HELD: LazyLock<Mutex<Vec<Held>>> = LazyLock::new(Default::default);
+/// 3.4.0 (code check 21): rewind releases so far, and the count the latest press saw when it began.
+static REWIND_RELEASES: AtomicU64 = AtomicU64::new(0);
+static REWIND_PRESS_SAW: AtomicU64 = AtomicU64::new(0);
 /// Emulators (by process) Core turned fast-forward on in, as Core counts its own presses.
 static FAST: LazyLock<Mutex<Vec<u32>>> = LazyLock::new(Default::default);
 
@@ -406,6 +412,10 @@ fn start_held(id: &'static str, pid: u32, way: Way, limit: Duration) -> bool {
     let flag = stop.clone();
     if let Way::Hold { vk } = way { if !keys::key(vk, true) { return false; } }
     HELD.lock().unwrap_or_else(|e| e.into_inner()).push(Held { id, pid, stop });
+    if id == "emu.rewind" && REWIND_RELEASES.load(Ordering::Acquire) != REWIND_PRESS_SAW.load(Ordering::Acquire) {
+        flag.store(true, Ordering::Release);
+        crate::log::info("[core:ingame] emu.rewind: let go before it started; stopped at once");
+    }
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut next = Instant::now();
@@ -587,14 +597,21 @@ pub fn ingame_log(line: String) {
     crate::log::info(&format!("[core:ingame] {line}"));
 }
 
+/// 3.4.0 (his 3.3.0 tour 2: Home + a stick froze Core in a game): async. The plain command ran on the main thread and its
+/// first call built the dial's window there, inside the page's call, which waits on the main thread itself.
 #[tauri::command]
-pub fn ingame_dial(app: AppHandle, state: serde_json::Value, visible: bool) { dial::set(&app, state, visible); }
+pub async fn ingame_dial(app: AppHandle, state: serde_json::Value, visible: bool) {
+    let _ = tauri::async_runtime::spawn_blocking(move || dial::set(&app, state, visible)).await;
+}
 
 #[tauri::command]
 pub fn ingame_dial_state() -> Option<serde_json::Value> { dial::last() }
 
+/// 3.4.0 (code check 45, N0127): async; turning it off closes the recorder and its file, which is slow work.
 #[tauri::command]
-pub fn ingame_clip_set(app: AppHandle, on: bool) { clip::set_enabled(&app, on); }
+pub async fn ingame_clip_set(app: AppHandle, on: bool) {
+    let _ = tauri::async_runtime::spawn_blocking(move || clip::set_enabled(&app, on)).await;
+}
 
 #[cfg(test)]
 mod tests {

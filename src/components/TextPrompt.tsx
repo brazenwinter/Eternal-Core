@@ -28,13 +28,15 @@ type TextPromptProps = {
   search?: boolean;
   /** Core 3.2.0 (S1/S2): told of every change while typing, so a page can show live results beside the keyboard. */
   onInput?: (value: string) => void;
+  /** The document it is asked in: the Control Center's own window over a game. */
+  page?: Document;
 };
 
 export function TextPrompt({ presentation, ...props }: TextPromptProps) {
   return presentation === "onboarding" ? <OnboardingTextPrompt {...props} /> : <InlineTextPrompt {...props} />;
 }
 
-function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, maxLength, passHome, inputPriority, search, onInput }: TextPromptProps) {
+function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, maxLength, passHome, inputPriority, search, onInput, page }: TextPromptProps) {
   const [value, setValueOnly] = useState(initial);
   const setValue = (next: string) => { setValueOnly(next); onInput?.(next); }; // Core 3.2.0: live results
   const input = useRef<HTMLInputElement>(null);
@@ -51,7 +53,7 @@ function InlineTextPrompt({ title, hint, initial, onDone, masked, multiline, max
   };
   return <InlineKeyboard field={multiline ? textArea : input} value={value} onChange={setValue}
     restoreOnCancel={false} onConfirm={(text) => onDone(text.trim())} onCancel={() => onDone(null)}
-    multiline={multiline} maxLength={maxLength} passHome={passHome} inputPriority={inputPriority} search={search}>
+    multiline={multiline} maxLength={maxLength} passHome={passHome} inputPriority={inputPriority} page={page} search={search}>
     <div className="aster-inline-field">
       <label htmlFor={id}>{title}</label>
       <div className="aster-keyboard-input-wrap">
@@ -119,7 +121,7 @@ function OnboardingTextPrompt({
     const r = kb.handle(a, repeat, phase);
     return r === false ? "silent" : r;
   }, inputPriority, true, (action) => !closing && !submitting && repeatKeyboardButton(action));
-  const hints = useKeyboardHints(multiline);
+  const hints = useKeyboardHints(multiline, kb.canPaste);
   useHints([...hints, ["b", "Cancel"]], inputPriority);
   const handleKey = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (multiline && (event.key === "ArrowUp" || event.key === "ArrowDown")) event.stopPropagation();

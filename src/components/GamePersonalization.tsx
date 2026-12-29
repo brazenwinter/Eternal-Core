@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
+import { artEdge } from "../artLoader";
 import { patchAster } from "../aster";
 import { useScrollFocus } from "../hooks";
 import { errorText, t } from "../i18n";
@@ -53,7 +54,8 @@ export function GamePersonalization({ game, onClose }: { game: Game; onClose: ()
         <div className="game-personalization-art">
           <motion.div key={preview} className={"game-personalization-preview " + preview}
             initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .22 }}>
-            <Img srcs={game.art.hero} hero fallback={<Img srcs={game.art.cover} />} />
+            <Img srcs={game.art.hero} hero cacheLocalCover edge={artEdge.hero()}
+              fallback={<Img srcs={game.art.cover} cacheLocalCover edge={artEdge.hero()} />} />
           </motion.div>
         </div>}
       <div className="game-personalization-actions">

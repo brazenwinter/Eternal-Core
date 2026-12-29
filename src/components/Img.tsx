@@ -1,9 +1,10 @@
 import { AsterLoader } from "./AsterLoader";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, toSrc } from "../api";
-import { artEdge, isDecoded, isScalableArt, isThumbSrc, rememberDecoded, thumbSrc, trackOnscreen } from "../artLoader";
+import { invoke } from "@tauri-apps/api/core";
+import { artEdge, isDecoded, isLocalArt, isRemoteArt, isScalableArt, isThumbSrc, previewSrc, rememberDecoded, storePicturesOpen, thumbSrc, trackOnscreen } from "../artLoader";
 import { logoViewBox } from "../util";
-import { useHeroCrop } from "../heroArtwork";
+import { eligible, useHeroCrop } from "../heroArtwork";
 
 const reported = new Set<string>();
 const imagesWaiting = new WeakMap<Element, () => void>();
@@ -79,6 +80,8 @@ interface Attempt {
   /** The scaled copy of this candidate failed: its original is tried before the next candidate. */
   original: boolean;
   failedCrop?: boolean;
+  /** This local file was refused once and is being asked a second time. */
+  again?: boolean;
   loaded: boolean;
   viewBox: string | null;
 }
@@ -91,7 +94,7 @@ interface Attempt {
  * (revealed on load) invisible.
  */
 export function Img({
-  srcs,
+  srcs: asked,
   className,
   fallback = null,
   lazy = false,
@@ -106,6 +109,7 @@ export function Img({
   decodeBeforeReveal = false,
   keepDecoded = false,
   edge: askedEdge = 0,
+  preview = 0,
 }: {
   srcs: string[];
   className?: string;
@@ -128,9 +132,14 @@ export function Img({
   keepDecoded?: boolean;
   /** …or to this long edge, in pixels, where the grid knows how large it shows them (the Library). */
   edge?: number;
+  /** A picture of a gallery, only looked at: it comes this large (its long edge, in pixels), made in memory, while
+   *  `onLoad` still says how large the original is. */
+  preview?: number;
   onLoad?: (src: string, dimensions: { width: number; height: number }, cropped: boolean, original: string) => void;
 }) {
-  const key = (storePortrait ? "portrait:" : "") + srcs.join("|");
+  // The composition is in the original: a preview is cut out of that one and never needs the store's own small copy.
+  const srcs = preview && typeof hero === "string" && eligible(hero) ? [...new Set([hero, ...asked])] : asked;
+  const key = (storePortrait ? "portrait:" : "") + (preview ? `${preview}:` : "") + srcs.join("|");
   const [attempt, setAttempt] = useState<Attempt>({ key, index: 0, original: false, loaded: false, viewBox: null });
   // Reset synchronously when the candidates change, so a stale "loaded" never leaks across.
   const cur = attempt.key === key ? attempt : { key, index: 0, original: false, loaded: false, viewBox: null };
@@ -138,15 +147,18 @@ export function Img({
   const update = (patch: Partial<Attempt>) => setAttempt((a) => (a.key === key ? { ...a, ...patch } : a));
 
   const candidate = srcs[cur.index] ?? "";
-  const edge = cacheLocalCover && isScalableArt(candidate) ? (askedEdge || (tilePreview ? artEdge.cover() : artEdge.large())) : 0;
-  const scaled = edge && !cur.original ? thumbSrc(candidate, edge, storePortrait) : "";
+  // A catalog's logo comes from its copy on disk too (logoSrc): asked from the web, it was also fetched twice, once to trim it.
+  const edge = cacheLocalCover && isScalableArt(candidate) ? (askedEdge || (tilePreview ? artEdge.cover() : artEdge.large()))
+    : trim && isRemoteArt(candidate) ? artEdge.large() : 0;
+  const small = preview && !cur.original ? previewSrc(candidate, preview, !!hero) : "";
+  const scaled = small || (edge && !cur.original ? thumbSrc(candidate, edge, storePortrait) : "");
   const fallbackSrc = scaled || (candidate ? toSrc(candidate) : "");
   // Decoded already (shown before, or preloaded by the grid): no waiting for it to come into view,
   // and it comes with its tile instead of fading in again.
   const fallbackWarm = !!fallbackSrc && !trim && !requireShape && !decodeBeforeReveal && isDecoded(fallbackSrc);
   const [visible, setVisible] = useState(!lazy || fallbackWarm);
   const fullHero = typeof hero === "string" && cur.index === 0 ? hero : candidate;
-  const crop = useHeroCrop(fullHero, !!hero && (visible || fallbackWarm) && !cur.failedCrop);
+  const crop = useHeroCrop(fullHero, !!hero && !small && (visible || fallbackWarm) && !cur.failedCrop);
   const src = crop ? toSrc(crop.path) : crop === undefined ? "" : fallbackSrc;
   const warm = !!src && !trim && !requireShape && !decodeBeforeReveal && isDecoded(src);
   // Shown once from the decoded copy: shown for good. Without this, a lazy tile that mounted warm
@@ -161,9 +173,17 @@ export function Img({
   }, [waiting]);
   // A scaled copy that fails is followed by its original, then by the next candidate; neither is
   // "loaded" before its own load event.
-  const fail = () => update(crop ? { failedCrop: true, loaded: false }
-    : isThumbSrc(src) ? { original: true, loaded: false }
-    : { index: cur.index + 1, original: false, failedCrop: false, loaded: false });
+  const fail = () => {
+    if (crop) return update({ failedCrop: true, loaded: false });
+    if (isThumbSrc(src)) return update({ original: true, loaded: false });
+    // Windows' file asked while Aster was still opening the stores' folders is refused, not kept waiting like a
+    // scaled copy: it is asked once more when they are open.
+    if (isLocalArt(candidate) && !cur.again) {
+      void storePicturesOpen().then(() => update({ again: true, loaded: false }));
+      return;
+    }
+    update({ index: cur.index + 1, original: false, failedCrop: false, again: false, loaded: false });
+  };
   const loaded = warm || cur.loaded;
   // Shown from the decoded copy: remember it here as well, so it stays shown if that copy goes.
   useEffect(() => { if (warm && !cur.loaded) update({ loaded: true }); }, [warm, cur.loaded, key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -186,7 +206,7 @@ export function Img({
   return <>
     {showLoading && !loaded && <span className="artwork-loading" aria-hidden="true"><AsterLoader decorative size="1.35rem" delay={220} /></span>}
     {src && <img
-      key={`${key}#${cur.index}#${crop ? "crop" : cur.original ? "original" : "scaled"}`}
+      key={`${key}#${cur.index}#${crop ? "crop" : cur.original ? "original" : "scaled"}${cur.again ? "#again" : ""}`}
       src={src}
       className={`${className ?? ""} ${loaded ? "is-loaded" : ""}`}
       data-hero-crop={!!crop || undefined}
@@ -204,7 +224,7 @@ export function Img({
           : requireShape === "portrait" ? naturalWidth >= naturalHeight
           : requireShape === "landscape" && naturalWidth <= naturalHeight;
         if (naturalWidth < 8 || (requireShape && naturalHeight < 8) || wrongShape) {
-          return update({ index: cur.index + 1, original: false, loaded: false });
+          return update({ index: cur.index + 1, original: false, again: false, loaded: false });
         }
         if (trim) {
           // Reveal only once cropped, so the logo doesn't jump in size.
@@ -227,8 +247,13 @@ export function Img({
             setTimeout(show, 1500);
           }
         }
-        if (scaled) rememberDecoded(src, image);
-        onLoad?.(src, { width: image.naturalWidth, height: image.naturalHeight }, !!crop, candidate);
+        // A preview is not kept: it would push out the covers of the Library.
+        if (scaled && !small) rememberDecoded(src, image);
+        const natural = { width: image.naturalWidth, height: image.naturalHeight };
+        if (small && onLoad) {
+          void invoke<{ width: number; height: number; cropped: boolean } | null>("art_preview_size", { source: candidate, hero: !!hero })
+            .catch(() => null).then((size) => onLoad(src, size ? { width: size.width, height: size.height } : natural, !!size?.cropped, candidate));
+        } else onLoad?.(src, natural, !!crop, candidate);
       }}
       onError={fail}
     />}

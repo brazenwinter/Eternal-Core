@@ -57,18 +57,20 @@ fn level_matching_game(root: &Path, game_dir: &Path) -> Option<PathBuf> {
 fn has_child(dir: &Path, names: &[&str]) -> bool { children(dir).iter().any(|path| names.contains(&name_of(path).as_str())) }
 
 fn bethesda(root: &Path) -> Plan {
-    if let Some(data) = children(root).into_iter().find(|path| path.is_dir() && name_of(path) == "data") { return map_all(&data, "Data"); }
-    // A script extender or other root files (a loader exe beside the game).
+    // A script extender or other root files (a loader exe beside the game). Core 3.4.0 (code check 15): before the Data
+    // check, since SKSE and F4SE archives hold Data beside the loader and its DLLs; the archive's source code (src) stays out.
     if children(root).iter().any(|path| name_of(path).ends_with("_loader.exe")) {
         let mut plan = Vec::new();
         for rel in places::files_under(root) {
             let lower = rel.to_lowercase();
             if lower.ends_with(".txt") && !lower.contains('/') { continue; }
+            if lower.starts_with("src/") { continue; }
             let target = if lower.starts_with("data/") { format!("Data/{}", rel.get(5..).unwrap_or("")) } else { rel.clone() };
             if let Some(target) = places::clean_rel(&target) { plan.push((places::join(root, &rel), target)); }
         }
         return plan;
     }
+    if let Some(data) = children(root).into_iter().find(|path| path.is_dir() && name_of(path) == "data") { return map_all(&data, "Data"); }
     // The level that holds plugins or data folders.
     let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0)]);
     while let Some((dir, depth)) = queue.pop_front() {
@@ -101,6 +103,11 @@ fn red_engine(root: &Path) -> Plan {
 }
 
 fn bepinex(root: &Path, context: &Context) -> Plan {
+    // Core 3.4.0 (code check 43): Thunderstore's BepInEx pack keeps BepInEx one folder down (BepInExPack_<Game>/BepInEx,
+    // beside manifest.json and icon.png): that folder is the root, so BepInEx and winhttp.dll reach the game's folder.
+    let has_bepinex = |dir: &Path| children(dir).into_iter().any(|path| path.is_dir() && name_of(&path) == "bepinex");
+    let pack = if has_bepinex(root) { None } else { children(root).into_iter().find(|path| path.is_dir() && has_bepinex(path)) };
+    let root = pack.as_deref().unwrap_or(root);
     if let Some(folder) = children(root).into_iter().find(|path| path.is_dir() && name_of(path) == "bepinex") {
         let mut plan = map_all(&folder, "BepInEx");
         // Files beside BepInEx (winhttp.dll, doorstop_config.ini) belong in the game's folder.
@@ -181,4 +188,51 @@ pub fn plan(unpacked: &Path, context: &Context) -> Result<Plan, String> {
     }).collect();
     if plan.is_empty() { return Err("Forge couldn't find anything in that download to put in the game.".into()); }
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("core-forge-layout-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn touch(path: PathBuf) { std::fs::create_dir_all(path.parent().unwrap()).unwrap(); std::fs::write(path, b"x").unwrap(); }
+
+    #[test]
+    fn a_script_extender_brings_its_loader_and_leaves_its_source_out() {
+        let root = scratch("skse");
+        touch(root.join("skse64_loader.exe"));
+        touch(root.join("skse64_1_6_1170.dll"));
+        touch(root.join("Data/Scripts/Actor.pex"));
+        touch(root.join("src/skse64/main.cpp"));
+        touch(root.join("readme.txt"));
+        let targets: Vec<String> = bethesda(&root).into_iter().map(|(_, rel)| rel).collect();
+        assert!(targets.contains(&"skse64_loader.exe".to_owned()), "{targets:?}");
+        assert!(targets.contains(&"skse64_1_6_1170.dll".to_owned()));
+        assert!(targets.contains(&"Data/Scripts/Actor.pex".to_owned()));
+        assert!(!targets.iter().any(|rel| rel.to_lowercase().starts_with("src/") || rel == "readme.txt"), "{targets:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn thunderstores_bepinex_pack_goes_to_the_games_folder() {
+        let root = scratch("pack");
+        touch(root.join("manifest.json"));
+        touch(root.join("icon.png"));
+        touch(root.join("BepInExPack_Valheim/winhttp.dll"));
+        touch(root.join("BepInExPack_Valheim/doorstop_config.ini"));
+        touch(root.join("BepInExPack_Valheim/BepInEx/core/BepInEx.dll"));
+        let game = scratch("pack-game");
+        let context = Context { game_dir: &game, appid: None, mod_name: "BepInExPack Valheim", package: Some("denikson-BepInExPack_Valheim") };
+        let targets: Vec<String> = bepinex(&root, &context).into_iter().map(|(_, rel)| rel).collect();
+        assert!(targets.contains(&"winhttp.dll".to_owned()), "{targets:?}");
+        assert!(targets.contains(&"BepInEx/core/BepInEx.dll".to_owned()), "{targets:?}");
+        assert!(!targets.iter().any(|rel| rel.contains("plugins")), "{targets:?}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&game);
+    }
 }

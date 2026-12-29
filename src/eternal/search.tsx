@@ -77,8 +77,12 @@ export function useHltbForLengthSearch(query: string, games: Game[], open: boole
   const asking = lengthQuery(query) != null;
   const pool = useMemo(() => games.filter((game) => !game.hidden && isGame(game) && game.installed && !game.emulationPlatform), [games]);
   const running = useRef(false);
+  // 3.4.0 (code check N1445): the library changing mid-run asks for one more run once this one ends, not nothing.
+  const again = useRef(false);
+  const [rerun, setRerun] = useState(0);
   useEffect(() => {
-    if (!open || !asking || running.current) return;
+    if (!open || !asking) return;
+    if (running.current) { again.current = true; return; }
     let live = true;
     running.current = true;
     void (async () => {
@@ -89,9 +93,12 @@ export function useHltbForLengthSearch(query: string, games: Game[], open: boole
         const times = await hltbFor(game).catch(() => null);
         if (live && times) setTick((value) => value + 1);
       }
-    })().finally(() => { running.current = false; });
+    })().finally(() => {
+      running.current = false;
+      if (again.current) { again.current = false; setRerun((value) => value + 1); }
+    });
     return () => { live = false; };
-  }, [open, asking, pool]);
+  }, [open, asking, pool, rerun]);
   return tick;
 }
 

@@ -15,6 +15,7 @@ import { GROUPS, checkHealth, fixQuickOnes, problems, runFix, useHealth, type He
 import "./system.css";
 import { useMusicCheckRows } from "../music/musicCheck"; // Core 2.4.0: Health › Music
 import { saveTourReport, useTourReport } from "./tourReport"; // Core 2.5.0: Save a tour report
+import { FreeSpacePage } from "./FreeSpacePage"; // Core 3.5.0 (drawing 51): Free up space
 
 function Dot({ state }: { state: HealthRow["state"] }) {
   return <span className={`core-health-dot is-${state}`} aria-hidden="true" />;
@@ -34,11 +35,12 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
   const focused = rows.find((row) => row.id === focus);
   // Core 2.3.0 (the 22 Dec control rules): X opens Options (Check again, Keep it this way; were X and Y).
   const [sheet, setSheet] = useState(false);
+  const [space, setSpace] = useState(false); // Core 3.5.0: Free up space, its own page
   useInput((action, repeat) => {
     if (repeat) return false;
     if (action === "x") { setSheet(true); return; } // meaning: options
     return false;
-  }, Layer.modal + 1, !sheet);
+  }, Layer.modal + 1, !sheet && !space);
   const sheetRows: SheetRow[] = [
     { id: "check", label: t("Check again"), sub: t("Every check, now"), icon: SHEET_ICONS.refresh, run: () => { setArmed(null); void checkHealth(); } },
     ...(focused?.keep ? [{ id: "keep", label: t("Keep it this way"), sub: focused.title, icon: SHEET_ICONS.check, run: () => { void focused.keep!().then(checkHealth); } }] : []),
@@ -69,6 +71,10 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
     }));
   }
   list.push(...musicRows);
+  // Core 3.5.0 (drawing 51, A13System): one place for all of it, each row cleared alone. Moves to Storage in 4.4.0.
+  list.push({ id: "core-health-free-space", sectionTitle: t("Space"), label: t("Free up space"),
+    detail: t("Temporary files, caches, shaders of removed games, Forge's spare copies and the Recycle Bin"),
+    value: <PanelRowAction label={t("Open")} />, run: () => setSpace(true) });
   // Core 2.5.0: one zip (logs and these checks, scrubbed); Core sends it nowhere. 3.2.0: in Core's own folder on this PC
   // (%LOCALAPPDATA%\Core\Tour reports), never Documents, which OneDrive may hold (his rule).
   list.push({ id: "core-health-tour-report", sectionTitle: t("Tour report"),
@@ -89,8 +95,9 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
   const intro = <span className="core-health-summary"><Dot state={state} /><span><strong>{summary}</strong>
     <small>{at ? t("{ok} of {n} OK · checked {time}, and again after every wake", { ok: rows.filter((row) => row.state === "ok").length, n: rows.length, time: at }) : t("Checking…")}</small></span></span>;
   return <>
-    <SettingsPopup label={t("Health")} heading={t("Health")} intro={intro} rows={list} extraHints={hints} active={!sheet}
+    <SettingsPopup label={t("Health")} heading={t("Health")} intro={intro} rows={list} extraHints={hints} active={!sheet && !space}
       onFocusRow={(id) => setFocus(id.replace(/^core-health-/, ""))} onClose={onClose} className="core-health-page" />
+    {space && <FreeSpacePage onClose={() => setSpace(false)} />}
     <OptionsSheet open={sheet} title={t("Health")} context={focused?.title} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} priority={Layer.modal + 6} />
   </>;
 }

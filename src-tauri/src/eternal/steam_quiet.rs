@@ -224,7 +224,11 @@ fn overlay_step(owed: &mut Owed, root: &Path, target: Option<&str>) -> Vec<Strin
             let mut back = 0;
             owed.overlay.retain(|change| {
                 let path = PathBuf::from(&change.file);
-                let Ok(text) = std::fs::read_to_string(&path) else { return false };
+                // Core 3.4.0: only a file that's gone drops the record; a read that failed (a brief lock) is tried again later.
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+                };
                 // Only Core's own "0" goes back; a value he set since stays his.
                 if overlay_on(system_value(&text, OVERLAY).as_deref()) { return false; }
                 if !overlay_on(change.previous.as_deref()) { return false; }
@@ -295,14 +299,40 @@ pub fn may_restart(owed: usize, allowed: bool, tried: bool, game: bool, download
     Ok(())
 }
 
-/// Something was written in Steam's download folder in the last two minutes (a download under way), or Core drives one.
+/// A download under way, or Core drives one. Core 3.4.0 (code check N0230): every Steam library is looked at, not only
+/// Steam's own; a game record says so (Steam's update running, or started and its record written in the last two
+/// minutes, not paused), or a file in a download folder was written in the last two minutes (a folder's own time doesn't
+/// change while files inside it are written).
 fn downloading(root: &Path) -> bool {
     if crate::eternal::steam_silent::driving_install() { return true; }
     let recent = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok()
         .and_then(|at| SystemTime::now().duration_since(at).ok()).is_some_and(|age| age < Duration::from_secs(120));
-    let folder = root.join("steamapps").join("downloading");
-    let Ok(entries) = std::fs::read_dir(&folder) else { return false };
-    entries.flatten().any(|entry| recent(&entry.path()))
+    crate::eternal::steam_remote::libraries(root).iter().any(|apps| {
+        let records = std::fs::read_dir(apps).into_iter().flatten().flatten().any(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) { return false; }
+            let Some(flags) = std::fs::read_to_string(&path).ok().and_then(|text| state_flags(&text)) else { return false };
+            update_running(flags, recent(&path))
+        });
+        records || std::fs::read_dir(apps.join("downloading")).into_iter().flatten().flatten().any(|entry| {
+            let path = entry.path();
+            recent(&path) || (path.is_dir() && std::fs::read_dir(&path).into_iter().flatten().flatten().take(200).any(|inner| recent(&inner.path())))
+        })
+    })
+}
+
+/// A game record's StateFlags.
+fn state_flags(text: &str) -> Option<u32> {
+    text.lines().find_map(|line| {
+        let parts: Vec<&str> = line.split('"').filter(|part| !part.trim().is_empty()).collect();
+        (parts.len() == 2 && parts[0].eq_ignore_ascii_case("StateFlags")).then(|| parts[1].trim().parse().ok()).flatten()
+    })
+}
+
+/// Steam's update running (256), or started (1024) and not paused (512) with its record written lately.
+fn update_running(flags: u32, written_lately: bool) -> bool {
+    flags & 256 != 0 || (flags & 1024 != 0 && flags & 512 == 0 && written_lately)
 }
 
 fn game_in_the_way(app: &AppHandle) -> Option<String> {
@@ -500,6 +530,18 @@ pub async fn steam_quiet_restart(app: AppHandle) -> Result<Status, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_record_tells_a_running_download() {
+        assert_eq!(state_flags("\"AppState\"\n{\n\t\"appid\"\t\t\"440\"\n\t\"StateFlags\"\t\t\"1026\"\n}\n"), Some(1026));
+        assert_eq!(state_flags("\"AppState\"\n{\n}\n"), None);
+        assert!(update_running(4 | 256, false));
+        assert!(update_running(1026, true));
+        assert!(!update_running(1026, false));
+        assert!(!update_running(1024 | 512 | 2, true));
+        assert!(!update_running(6, true));
+        assert!(!update_running(4, true));
+    }
 
     const LOCAL: &str = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t}\n\t}\n\t\"system\"\n\t{\n\t\t\"EnableGameOverlay\"\t\t\"1\"\n\t\t\"InGameOverlayShortcutKey\"\t\t\"Shift\tKEY_TAB\"\n\t}\n}\n";
 

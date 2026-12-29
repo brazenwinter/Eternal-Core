@@ -112,6 +112,19 @@ function nearestRow(box: HTMLElement, rows: DomRow[]) {
   return best;
 }
 
+/** The item of a row nearest the focus line (a third down the box). */
+function nearestItem(box: HTMLElement, items: HTMLElement[]) {
+  const line = box.getBoundingClientRect().top + box.clientHeight / 3;
+  let best = 0;
+  let gap = Infinity;
+  items.forEach((item, index) => {
+    const rect = item.getBoundingClientRect();
+    const distance = Math.abs((rect.top + rect.bottom) / 2 - line);
+    if (distance < gap) { gap = distance; best = index; }
+  });
+  return best;
+}
+
 function onScreen(box: HTMLElement, node: HTMLElement) {
   const outer = box.getBoundingClientRect();
   const inner = node.getBoundingClientRect();
@@ -138,9 +151,12 @@ export function useRowFocus(root: () => HTMLElement | null, box: () => HTMLEleme
       if (pos && scroller && !onScreen(scroller, rows[pos.row].items[pos.index])) {
         const near = nearestRow(scroller, rows);
         if (near >= 0) {
-          const kept = memory[rows[near].id];
-          const index = typeof kept === "number" && kept < rows[near].count ? kept : 0;
-          focus(rows[near].items[index].dataset.cm ?? "");
+          // Core 3.4.0 (code check N0463): a long list is one row, so the nearest row is often the focused one; the
+          // remembered item counts only while it's on screen, otherwise the item nearest the focus line is taken.
+          const row = rows[near];
+          const kept = memory[row.id];
+          const index = typeof kept === "number" && kept < row.count && onScreen(scroller, row.items[kept]) ? kept : nearestItem(scroller, row.items);
+          focus(row.items[index].dataset.cm ?? "");
           return;
         }
       }

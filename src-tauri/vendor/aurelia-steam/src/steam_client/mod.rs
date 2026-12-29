@@ -12,7 +12,7 @@ use crate::library::cloud_sync::{
     UfsSaveSpec, default_cloud_root,
 };
 use crate::library::depot_browser::ManifestFileEntry;
-use crate::web::cm_list::get_cm_endpoints;
+use crate::web::cm_list::fallback_cm_endpoints;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};

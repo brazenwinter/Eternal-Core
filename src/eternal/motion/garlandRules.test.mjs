@@ -42,7 +42,8 @@ test("no clock, or no room: no garland", () => {
 
 test("the strip uses the rule and no longer hangs under the clock", () => {
   const canon = readFileSync(new URL("./canon.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(canon, /useClockBox\(!!kind, kind === "christmas"\)/);
+  // 3.5.0 (tour note 5): only the garland is drawn there now, so the strip measures the clock for Christmas alone.
+  assert.match(canon, /useClockBox\(look === "christmas", true\)/);
   assert.match(canon, /className="core-canon-strip is-garland"/);
   assert.match(readFileSync(new URL("./motion.css", import.meta.url), "utf8"), /\.core-canon-strip\.is-garland \{ top: var\(--core-canon-top/);
 });

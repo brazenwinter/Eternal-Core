@@ -94,3 +94,28 @@ test("what YouTube Music, the TV and the Windows widget share with it never asks
   assert.deepEqual(users, ["src-tauri/src/lib.rs"]);
   assert.match(rust("src-tauri/src/lib.rs", "fn configure_spotify_audio("), /if !eternal::aster_guards::SPOTIFY_RUNS \{ return; \}/);
 });
+
+test("3.4.0: the engine isn't built in unless asked for, and every name it had still answers", () => {
+  const cargo = read("src-tauri/Cargo.toml");
+  assert.match(cargo, /^spotify = \["dep:librespot"\]$/m);
+  assert.match(cargo, /^librespot = \{[^\n]*optional = true \}$/m);
+  assert.doesNotMatch(cargo.slice(cargo.indexOf("[features]"), cargo.indexOf("[lib]")), /^default = [^\n]*spotify/m);
+  const lib = read("src-tauri/src/lib.rs");
+  for (const [module, file] of [["spotify_web", "web"], ["spotify_connect", "connect"], ["spotify_connect_service", "connect_service"], ["spotify_profile", "profile"]]) {
+    assert.match(lib, new RegExp(`feature = "spotify"\\)+\\]\\nmod ${module};`), `${module} needs the feature`);
+    assert.match(lib, new RegExp(`not\\(feature = "spotify"\\)\\)*\\]\\n#\\[path = "eternal/spotify_off/${file}\\.rs"\\]\\nmod ${module};`), `${module} has its stand-in`);
+  }
+  // Every Spotify command the handler lists exists in a stand-in, and answers without librespot.
+  const handler = lib.slice(lib.indexOf("generate_handler!["));
+  const listed = [...handler.matchAll(/^\s*(spotify_(?:web|connect_service|profile))::(\w+),$/gm)].map(([, module, name]) => [module, name]);
+  assert.equal(listed.length, 24);
+  const off = { spotify_web: "web", spotify_connect_service: "connect_service", spotify_profile: "profile" };
+  for (const [module, name] of listed) {
+    const text = read(`src-tauri/src/eternal/spotify_off/${off[module]}.rs`);
+    assert.match(text, new RegExp(`#\\[tauri::command\\]\\npub (async )?fn ${name}\\(`), `${module}::${name}`);
+  }
+  for (const file of ["web", "connect", "connect_service", "profile"]) {
+    assert.doesNotMatch(read(`src-tauri/src/eternal/spotify_off/${file}.rs`), /librespot::|crate::spotify_(web|connect|profile)\b/, file);
+  }
+  assert.match(read("src-tauri/src/spotify_equalizer.rs"), /#\[cfg\(not\(feature = "spotify"\)\)\]\nconst SAMPLE_RATE: u32 = 44_100;/);
+});

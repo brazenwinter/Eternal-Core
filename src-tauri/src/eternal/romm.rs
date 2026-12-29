@@ -47,6 +47,8 @@ pub struct Progress {
     pub folder: Option<String>,
     /// Core 1.3.0: games that weren't downloaded because the console's emulator isn't ready for them.
     pub missing: Option<Missing>,
+    /// Core 3.4.0 (N0187): games that failed; the download goes on with the rest.
+    pub failed: u64,
 }
 
 static PROGRESS: LazyLock<Mutex<Progress>> = LazyLock::new(|| Mutex::new(Progress::default()));
@@ -256,42 +258,60 @@ pub async fn download_platform(app: tauri::AppHandle, address: String, platform:
             let all = roms(&base, platform).await?;
             let list: Vec<_> = all.iter().filter_map(|rom| rom_of(rom).map(|found| (found, rom))).collect();
             update(|p| p.total = list.len() as u64);
+            // Core 3.4.0 (N0187): one game that fails is logged and counted, and the rest still come; only three
+            // failures in a row (the server gone, the disk full, the sign-in refused) stop the download.
+            let mut in_a_row = 0;
             for ((id, name, size), rom) in list {
-                // Core 3.1.0: a game of several files goes file by file into its own folder (romm_files.rs).
-                if super::romm_files::is_multi(rom) {
-                    update(|p| p.current = Some(clean_title(&name)));
-                    let detail = super::romm_files::detail(&base, id).await?;
-                    match super::romm_files::install_game(&base, &settings, &console, &detail, &mut |_: u64| true).await? {
-                        Ok(_) => update(|p| { p.done += 1; p.downloaded += 1; }),
-                        Err(missing) => update(|p| { p.done += 1; p.skipped += 1; if p.missing.is_none() { p.missing = Some(missing); } }),
+                // N0188: one game at a time with the single installs from a tile, so the two never write the same file.
+                let Ok(_turn) = QUEUE.acquire().await else { return Err("RomM downloads stopped".into()) };
+                let title = clean_title(&name);
+                let one: Result<(), String> = async {
+                    // Core 3.1.0: a game of several files goes file by file into its own folder (romm_files.rs).
+                    if super::romm_files::is_multi(rom) {
+                        update(|p| p.current = Some(title.clone()));
+                        let detail = super::romm_files::detail(&base, id).await?;
+                        match super::romm_files::install_game(&base, &settings, &console, &detail, &mut |_: u64| true).await? {
+                            Ok(_) => update(|p| { p.done += 1; p.downloaded += 1; }),
+                            Err(missing) => update(|p| { p.done += 1; p.skipped += 1; if p.missing.is_none() { p.missing = Some(missing); } }),
+                        }
+                        return Ok(());
                     }
-                    continue;
-                }
-                let target = match place(&settings, &console, &name) {
-                    Ok(target) => target,
-                    Err(missing) => {
-                        update(|p| { p.done += 1; p.skipped += 1; if p.missing.is_none() { p.missing = Some(missing); } });
-                        continue;
+                    let target = match place(&settings, &console, &name) {
+                        Ok(target) => target,
+                        Err(missing) => {
+                            update(|p| { p.done += 1; p.skipped += 1; if p.missing.is_none() { p.missing = Some(missing); } });
+                            return Ok(());
+                        }
+                    };
+                    update(|p| p.folder = Some(target.to_string_lossy().into_owned()));
+                    tokio::fs::create_dir_all(&target).await.map_err(|error| error.to_string())?;
+                    let file = target.join(&name);
+                    let present = tokio::fs::metadata(&file).await.ok().map(|meta| meta.len());
+                    if present.is_some() && (size.is_none() || present == size) {
+                        update(|p| { p.done += 1; p.skipped += 1; });
+                        return Ok(());
                     }
-                };
-                update(|p| p.folder = Some(target.to_string_lossy().into_owned()));
-                tokio::fs::create_dir_all(&target).await.map_err(|error| error.to_string())?;
-                let file = target.join(&name);
-                let present = tokio::fs::metadata(&file).await.ok().map(|meta| meta.len());
-                if present.is_some() && (size.is_none() || present == size) {
-                    update(|p| { p.done += 1; p.skipped += 1; });
-                    continue;
+                    update(|p| p.current = Some(title.clone()));
+                    download(&base, id, &name, &file, size, &super::romm_files::Hashes::of(rom)).await?;
+                    update(|p| { p.done += 1; p.downloaded += 1; });
+                    Ok(())
+                }.await;
+                match one {
+                    Ok(()) => in_a_row = 0,
+                    Err(error) => {
+                        log(&format!("console {console}: {title} failed ({error}); going on with the rest"));
+                        update(|p| { p.done += 1; p.failed += 1; if p.error.is_none() { p.error = Some(format!("{title}: {error}")); } });
+                        in_a_row += 1;
+                        if in_a_row >= 3 { return Err(error); }
+                    }
                 }
-                update(|p| p.current = Some(clean_title(&name)));
-                download(&base, id, &name, &file, size, &super::romm_files::Hashes::of(rom)).await?;
-                update(|p| { p.done += 1; p.downloaded += 1; });
             }
             Ok(())
         }.await;
         let summary = progress();
-        log(&format!("console {console}: {} downloaded, {} skipped{}", summary.downloaded, summary.skipped,
+        log(&format!("console {console}: {} downloaded, {} skipped, {} failed{}", summary.downloaded, summary.skipped, summary.failed,
             result.as_ref().err().map(|error| format!(", stopped: {error}")).unwrap_or_default()));
-        update(|p| { p.running = false; p.current = None; p.error = result.err(); });
+        update(|p| { p.running = false; p.current = None; if let Err(error) = result { p.error = Some(error); } });
     });
     Ok(())
 }
@@ -332,6 +352,9 @@ pub struct ServerGame {
     /// Core 3.1.0: RomM's hash of a single-file game, to check the download (not sent to the page).
     #[serde(skip)]
     pub(crate) hashes: super::romm_files::Hashes,
+    /// Core 3.5.0 (adult games, drawing 61): RomM's answer says adult (IGDB's theme "Erotic", or an ESRB "AO"), eternal/adult.rs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adult: bool,
 }
 
 /// Core 2.4.0: the database number RomM matched the game with, first of IGDB, MobyGames, ScreenScraper, LaunchBox.
@@ -471,6 +494,7 @@ fn server_game(root: &Path, platform: u64, console: &str, rom: &Value) -> Option
         multi: super::romm_files::is_multi(rom),
         files: rom.get("files").and_then(Value::as_array).map(|files| files.len() as u32),
         hashes: super::romm_files::Hashes::of(rom),
+        adult: super::adult::romm_adult(rom),
     })
 }
 
@@ -706,8 +730,11 @@ pub fn cancel(id: u64) {
 }
 
 /// Forgets finished, failed and canceled entries once the frontend has seen them.
-pub fn clear_finished() {
-    if let Ok(mut list) = INSTALLS.lock() { list.retain(|install| matches!(install.state, "queued" | "downloading")); }
+/// Core 3.4.0 (N0506): only the ones it names, when it names them, so one that ended a moment later is still seen.
+pub fn clear_finished(ids: Option<&[u64]>) {
+    if let Ok(mut list) = INSTALLS.lock() {
+        list.retain(|install| matches!(install.state, "queued" | "downloading") || ids.is_some_and(|ids| !ids.contains(&install.id)));
+    }
 }
 
 #[cfg(test)]

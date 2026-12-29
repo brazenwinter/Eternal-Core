@@ -152,6 +152,7 @@ pub(crate) async fn open_youtube_site(caller: Webview, video_id: Option<String>)
         .disable_drag_drop_handler()
         .devtools(false)
         .initialization_script_for_all_frames(include_str!("youtube_site_navigation.js"))
+        .initialization_script(crate::eternal::sharper::yt_script(app)) // Core 3.4.0 (M34Sharper): HDR and Sharper, a trial
         .on_navigation({ let app = app.clone(); move |url| crate::eternal::youtube_tv::navigation(&app, url, site_page(url)) }) // Core: phone sign-in
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(|view, page| {
@@ -174,6 +175,7 @@ pub(crate) async fn open_youtube_site(caller: Webview, video_id: Option<String>)
         let _ = child.close();
         return Err(error);
     }
+    crate::eternal::sharper::yt_attach(&child); // Core 3.4.0 (M34Sharper): the trial's cost reports
     Ok(())
 }
 

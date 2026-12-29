@@ -311,7 +311,11 @@ mod native {
     /// Blocks until a source fires or `timeout` passes; the indices of every source that fired.
     fn wait(sources: &[Source], timeout: Option<Duration>) -> Vec<usize> {
         if sources.is_empty() {
-            std::thread::sleep(timeout.unwrap_or(IDLE_LOOK));
+            // Core 3.5.0 (code check N0806): with nothing watched, a store turned on still wakes the loop at once.
+            let event = wake_event();
+            let pause = timeout.unwrap_or(IDLE_LOOK);
+            if event.is_null() { std::thread::sleep(pause); }
+            else { unsafe { WaitForSingleObject(event, pause.as_millis().min(u128::from(INFINITE - 1)) as u32) }; }
             return Vec::new();
         }
         let mut handles: Vec<HANDLE> = sources.iter().map(|source| source.handle).collect();
@@ -406,6 +410,18 @@ mod native {
         only.amazon &= stores.contains(&"amazon");
         crate::store_game_operations::scan_installed(app, &mut scan.games, &only);
         crate::allow_assets(app, &scan.asset_dirs);
+        // The folders keep_last_known needs below: asked here, never with the locks taken. A sleeping drive takes
+        // seconds to answer, a share that is gone takes long every time.
+        let mut there = std::collections::HashMap::new();
+        if !scan.partial.is_empty() {
+            let folders: Vec<String> = state.cache.lock().unwrap_or_else(|e| e.into_inner()).library.iter()
+                .filter(|game| game.installed && scan.partial.contains(&game.source.as_str()))
+                .filter_map(|game| game.install_dir.clone()).collect();
+            for folder in folders {
+                let found = Path::new(&folder).is_dir();
+                there.insert(folder, found);
+            }
+        }
         let changed = {
             let mut cache = state.cache.lock().unwrap_or_else(|e| e.into_inner());
             let mut user = state.user.lock().unwrap_or_else(|e| e.into_inner());
@@ -418,7 +434,9 @@ mod native {
             // A game moving to another folder keeps the entry it had until its move is over.
             super::super::moving::hold(&cache.library, &mut scan.games, Some(stores.as_slice()));
             // A store that could not be read, wholly or in part, keeps the games it had.
-            super::super::keep_last_known(&cache.library, &mut scan.games, &scan.unreadable, &scan.partial);
+            super::super::keep_last_known_in(&cache.library, &mut scan.games, &scan.unreadable, &scan.partial,
+                |dir| there.get(dir).copied().unwrap_or(true));
+            super::super::keep_last_playtime(&cache.library, &mut scan.games, &scan.unread_playtime);
             let changed = merge_stores(&mut cache.library, &stores, scan.games);
             if changed {
                 let t = crate::model::now();

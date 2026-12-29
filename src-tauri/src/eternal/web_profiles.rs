@@ -29,6 +29,8 @@ pub const UBISOFT: &str = "core-ubisoft-web";
 pub const ARTWORK: &str = "core-artwork-web";
 /// Forge's Nexus Mods window.
 pub const NEXUS: &str = "core-nexus-web";
+/// Core 3.4.0: shops and key sites opened from Buy inside Core (shop_window.rs).
+pub const SHOPS: &str = "core-shops-web";
 
 /// The folder of a service's own profile.
 pub fn profile(name: &str) -> PathBuf {
@@ -43,6 +45,32 @@ pub fn sign_out_line(service: &str) -> String {
 
 /// Clears a service's own profile after its sign-out (cookies, cache, site storage), never the main window's.
 /// Any window still open on that profile is closed first, so nothing writes the session back.
+/// Core 3.4.0: clears the whole profile and waits (up to 20 s) for WebView2 to report it done.
+#[cfg(windows)]
+fn clear_and_wait(window: &tauri::WebviewWindow) -> bool {
+    use webview2_com::ClearBrowsingDataCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile2, ICoreWebView2_13};
+    use windows::core::Interface;
+    let (sender, done) = std::sync::mpsc::channel::<bool>();
+    let asked = window.with_webview(move |view| unsafe {
+        let profile = view.controller().CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_13>())
+            .and_then(|core| core.Profile())
+            .and_then(|profile| profile.cast::<ICoreWebView2Profile2>());
+        let Ok(profile) = profile else { let _ = sender.send(false); return };
+        let answer = sender.clone();
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+            let _ = answer.send(result.is_ok());
+            Ok(())
+        }));
+        if profile.ClearBrowsingDataAll(&handler).is_err() { let _ = sender.send(false); }
+    });
+    asked.is_ok() && done.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn clear_and_wait(window: &tauri::WebviewWindow) -> bool { window.clear_all_browsing_data().is_ok() }
+
 pub async fn clear_after_sign_out(app: &AppHandle, service: &str, name: &str, open_labels: &[&str]) {
     for label in open_labels {
         if let Some(window) = app.get_webview_window(label) { let _ = window.destroy(); }
@@ -57,10 +85,11 @@ pub async fn clear_after_sign_out(app: &AppHandle, service: &str, name: &str, op
     }
     match builder.build() {
         Ok(window) => {
+            // Core 3.4.0: WebView2 clears in the background; the window stays open until it says it's done.
             let cleared = tauri::async_runtime::spawn_blocking(move || {
-                let result = window.clear_all_browsing_data();
+                let result = clear_and_wait(&window);
                 let _ = window.close();
-                result.is_ok()
+                result
             }).await.unwrap_or(false);
             if cleared {
                 crate::log::info(&sign_out_line(service));

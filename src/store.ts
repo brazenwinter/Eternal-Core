@@ -11,11 +11,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { activityProgress, trackActivityTransfer } from "./activityTransfers";
 import { openAsterSettings } from "./settingsRoute";
-import { announceAsterUpdate } from "./asterUpdate";
 import type { EmulationScanProgress } from "./emulationCatalog";
 import { withoutRemovedGameMedia, type MediaRemoval } from "./gameMediaSelection";
 import { errorText, loadLanguage, locale, resolveLanguageId, steamLanguage, t } from "./i18n";
-import { ACHIEVEMENT_PROVIDERS, notify, showWaitingAchievement, type AchievementProvider, type Notice, type NoticeMessage, type NotificationCategory, type NotificationTone } from "./notifications";
+import { ACHIEVEMENT_PROVIDERS, notify, showWaitingNotice, type AchievementProvider, type Notice, type NoticeMessage, type NotificationCategory, type NotificationTone } from "./notifications";
 import { DEFAULT_SOUND_VOLUME, setSoundEnabled, setSoundVolume, sound } from "./sound";
 import type { AccountsStatus, ArtKind, Editions, Game, InstallProgress, Running, SavedGameArtwork, Settings, StoreHome, StoreInstallChoice, StoreShelf } from "./types";
 import { accentFor, baseTitle, DEFAULT_ACCENT, downloadComplete, money, SOURCE_NAME } from "./util";
@@ -30,6 +29,7 @@ import { directAllows, steamDirectBackup, steamDirectEnded, steamDirectReady, st
 import { storeHidden } from "./eternal/storeSwitchRules"; // Core 3.3.0
 import { coreMarksOn } from "./eternal/shell/marks"; // Core 3.3.0: Core's install sheet (board T25Install)
 import { saveBeforeClose } from "./eternal/game/closing"; // Core: save before closing an emulator
+import { withoutAdultRows } from "./eternal/adult/storeRows"; // Core 3.5.0 (a leaf, no imports)
 import { isParked, updateHold } from "./eternal/resume/parked"; // Core 2.1.0: Quick Resume (a leaf, no imports)
 import { decideSetup, settingsSaySetUp } from "./eternal/setup/setupMark"; // Core 2.4.0: Setup's mark in the settings file (a leaf)
 import { followUntilInstalled } from "./eternal/game/installCheck"; // Core 3.0.0 (review B2): rescans until Steam's record lands
@@ -110,6 +110,8 @@ interface State {
   youtubeSiteBackground: boolean;
   /** The Control Center opened with Home over the window manager: closing it goes back there. */
   centerOverDashboard: boolean;
+  /** The game that covers the performance overlay, until the player has been told. */
+  overlayCovered: string | null;
   youtubeSiteVideo?: string;
   /** Andrea (E20): games of a console not set up yet were found at startup. */
   consoleOffer?: { platform: string; folder: string; count: number; paths?: string[] };
@@ -159,6 +161,7 @@ export const useStore = create<State>(() => ({
   youtubeSiteOpen: false,
   youtubeSiteBackground: false,
   centerOverDashboard: false,
+  overlayCovered: null,
   games: [],
   catalog: [],
   steamStore: null,
@@ -336,6 +339,9 @@ useStore.subscribe((state, previous) => {
   setGameBusy(state.launching?.phase === "starting" || gamesRunning(state).length > 0);
 });
 
+/** Nobody can see Aster's page. Windows never calls it hidden behind a game: the sheet says so. */
+export const outOfSight = () => document.hidden || get().gameVeil;
+
 /** Whether the pad may drive Aster while it isn't focused: not while a game runs, nor while an
  *  app's window is in front of Aster. */
 export const padIsFree = () => !gamesRunning(get()).length && !get().appInFront && !handedOff && !padElsewhere;
@@ -488,10 +494,12 @@ function keepStoreGames(games: Game[]) {
 let storeLanguage: string | null = null;
 
 async function loadSteamStore() {
-  if (!get().settings?.sources.steam) return set((st) => ({ steamStore: null, view: st.view === "steam" ? "home" : st.view }));
-  if (storeLanguage === steamLanguage()) return;
+  // Core 3.4.0 (code check N0622): turned off, the store forgets its language too, so turning it on reads it again.
+  if (!get().settings?.sources.steam) { storeLanguage = null; return set((st) => ({ steamStore: null, view: st.view === "steam" ? "home" : st.view })); }
+  if (storeLanguage === steamLanguage() && get().steamStore) return;
   try {
-    const home = await api.steamStoreHome();
+    const found = await api.steamStoreHome();
+    const home = { ...found, shelves: found.shelves.map((shelf) => ({ ...shelf, games: withoutAdultRows(shelf.games) })) }; // Core 3.5.0: rows never offer an adult game
     storeLanguage = steamLanguage();
     keepStoreGames(home.shelves.flatMap((s) => s.games));
     set({ steamStore: home });
@@ -502,7 +510,8 @@ async function loadSteamStore() {
 
 /** A page of a Steam store list, all games if `tag` is null. */
 export async function steamPage(list: string, tag: number | null, start: number) {
-  const page = await api.steamStorePage(list, tag, start);
+  const found = await api.steamStorePage(list, tag, start);
+  const page = { ...found, games: withoutAdultRows(found.games) }; // Core 3.5.0: store lists never offer an adult game; search still finds it
   keepStoreGames(page.games);
   return page;
 }
@@ -510,8 +519,8 @@ export async function steamPage(list: string, tag: number | null, start: number)
 let xboxStoreLanguage: string | null = null;
 
 async function loadXboxStore() {
-  if (!get().settings?.sources.xbox) return set({ xboxStore: null });
-  if (xboxStoreLanguage === locale()) return;
+  if (!get().settings?.sources.xbox) { xboxStoreLanguage = null; return set({ xboxStore: null }); }
+  if (xboxStoreLanguage === locale() && get().xboxStore) return;
   try {
     const shelves = await api.xboxStoreHome(locale().toLowerCase());
     xboxStoreLanguage = locale();
@@ -639,6 +648,11 @@ function rememberedStoreGames(): Game[] {
   }
 }
 
+// Core 3.5.0 (code check N0627): what the last run left, read once at load. An install started (or artwork changed) before
+// the first scan ends rewrites the saved list, which used to erase a game that finished while Core was closed.
+const startupInstalls = rememberedInstalls();
+const startupStoreGames = rememberedStoreGames();
+
 let followed = false;
 /**
  * Catches up once on what Windows did on its own: installs still going, from before a restart or
@@ -648,8 +662,8 @@ let followed = false;
 async function followInstalls() {
   if (followed) return;
   followed = true;
-  const before = rememberedInstalls();
-  const fromStores = rememberedStoreGames();
+  const before = startupInstalls;
+  const fromStores = startupStoreGames;
   keepStoreGames(fromStores);
   const products = await api.installsUnderWay().catch(() => [] as string[]);
   const { games, catalog } = get();
@@ -820,6 +834,9 @@ async function initialize() {
   }
   void api.installs().then(restoreInstallSnapshot, () => restoreInstallSnapshot([]));
   api.appVersion().then((version) => set({ version }));
+  if (isTauri) void invoke<boolean>("saved_data_unread").then((unread) => {
+    if (unread) toast(t("Aster could not open your saved data, so the changes you make now are not kept. Restart Aster."), "warn", "system");
+  }, () => {});
   // The library scan carries on behind it, so setup can show what it found.
   // Core 2.4.0: blank settings next to a good copy ask "Restore from <time>?" first (system/recovery.ts); Setup waits.
   if (await settingsHeld()) api.log("info", "[core:setup] Setup waits: Core is asking whether to restore the settings");
@@ -833,7 +850,8 @@ async function initialize() {
   await measureStartup("library-enrichment", () => rescan(true));
   void startupEmulationUpdate();
   // Andrea, 17 Dec: a newer Aster on GitHub is announced once, with a notice that opens Settings → Aster updates.
-  if (isTauri || new URLSearchParams(location.search).has("asterUpdate")) setTimeout(() => void announceAsterUpdate(), 6_000); // Core: the notice alone; Aster 1.1 also opens its update pop-up at start
+  // Core 3.4.0: at start, after a wake and every few hours; one notice per version, held during a game (system/updateWatch.ts).
+  void import("./eternal/system/updateWatch").then(({ startUpdateWatch }) => startUpdateWatch());
   // A dev build would "update" itself into the installed release, unless it was built to take a
   // test feed (tools/ally.sh build-dev update-test). Sample data offers one with ?mockUpdate.
   if (updatesHere()) {
@@ -1021,9 +1039,23 @@ let emulationRefresh: Promise<void> | undefined;
 
 type EmulationRefreshOptions = { platforms?: string[]; prune?: boolean; quiet?: boolean };
 
+let emulationRefreshOptions: EmulationRefreshOptions = {};
+
+/** Core 3.5.0 (code check N0628): whether the refresh under way already does all of `wanted` (its consoles, its messages). */
+export function emulationRefreshCovers(running: EmulationRefreshOptions, wanted: EmulationRefreshOptions): boolean {
+  return (!running.quiet || !!wanted.quiet)
+    && (!wanted.prune || !!running.prune)
+    && (!running.platforms || (!!wanted.platforms && wanted.platforms.every((platform) => running.platforms!.includes(platform))));
+}
+
 export function refreshEmulatedLibrary(options: EmulationRefreshOptions = {}): Promise<void> {
   if (get().settings?.aster?.emulation?.libraryRemoved) return Promise.resolve();
-  if (emulationRefresh) return emulationRefresh;
+  if (emulationRefresh) {
+    if (emulationRefreshCovers(emulationRefreshOptions, options)) return emulationRefresh;
+    // A wider or spoken request (the player's own) runs once the quiet start-up one is done, instead of being swallowed.
+    return emulationRefresh.catch(() => undefined).then(() => refreshEmulatedLibrary(options));
+  }
+  emulationRefreshOptions = options;
   emulationRefresh = runEmulationRefresh(options).finally(() => { emulationRefresh = undefined; });
   return emulationRefresh;
 }
@@ -1092,15 +1124,26 @@ async function startupEmulationUpdate() {
 }
 
 export async function removeEmulatedLibrary() {
-  try {
+  // Core 3.4.0 (code check N0625): runs between settings saves, and a save still waiting takes the result, so the old
+  // emulation setup can't be written back over it.
+  pendingSettingsSave?.flush();
+  pendingSettingsWork++;
+  const work = settingsSave.catch(() => {}).then(async () => {
     const result = await invoke<{ removedIds: string[]; settings: Settings }>("remove_emulation_library");
     const removed = new Set(result.removedIds);
     libraryScanVersion++;
+    const apply = (settings: Settings): Settings => ({ ...settings, aster: { ...settings.aster,
+      emulation: result.settings.aster?.emulation, gameMedia: result.settings.aster?.gameMedia } });
+    for (const batch of settingsBatches) batch.settings = apply(batch.settings);
     set((state) => ({
       games: state.games.filter(({ id }) => !removed.has(id)),
-      settings: state.settings ? { ...state.settings, aster: { ...state.settings.aster,
-        emulation: result.settings.aster?.emulation, gameMedia: result.settings.aster?.gameMedia } } : result.settings,
+      settings: state.settings ? apply(state.settings) : result.settings,
     }));
+  });
+  settingsSave = work.then(() => {}, () => {});
+  void settingsSave.then(() => { pendingSettingsWork--; });
+  try {
+    await work;
     toast(t("Emulation library removed"), "good");
   } catch (error) {
     toast(errorText(error), "warn");
@@ -1129,7 +1172,11 @@ async function runEmulationRefresh({ platforms, prune, quiet }: EmulationRefresh
       platforms = platforms?.filter(platform => configured.has(platform) && options.autoRescan?.[platform] !== false);
       if (!platforms?.length) return;
     }
-    const result = await invoke<{ added: number; partial: boolean; removed?: number }>("refresh_emulation_library", { scanId, platforms, prune });
+    const result = await invoke<{ added: number; partial: boolean; removed?: number; missing?: string[] }>("refresh_emulation_library", { scanId, platforms, prune });
+    // At startup only once for the same emulators.
+    const missing = (result.missing ?? []).join(", ");
+    if (missing && (!quiet || localStorage.getItem("aster.emulatorsMissing") !== missing)) toast(`${t("Emulator installation not found")}: ${missing}`, "warn");
+    if (missing) localStorage.setItem("aster.emulatorsMissing", missing); else localStorage.removeItem("aster.emulatorsMissing");
     if (result.added > 0 || result.removed || !quiet) await refreshLibrary();
     // At startup the update speaks only when something changed (Andrea, E20).
     if (result.partial && !quiet) toast(t("Some emulation folders could not be fully refreshed."), "warn");
@@ -1284,12 +1331,33 @@ export function persistGameThemeRemoval<T extends MediaRemoval>(remove: () => Pr
 }
 
 export async function restoreSavedPreferences(restore: () => Promise<void>) {
-  await settingsSave.catch(() => {});
-  await restore();
-  const settings = await api.getSettings();
-  set({ settings });
-  syncInterfaceSounds(settings);
+  // Core 3.4.0 (code check N0625): the restore runs in the settings save queue, and a save that waits behind it writes
+  // the restored settings, not the ones in memory from before.
+  pendingSettingsSave?.flush();
+  pendingSettingsWork++;
+  const work = settingsSave.catch(() => {}).then(async () => {
+    await restore();
+    const settings = await api.getSettings();
+    for (const batch of settingsBatches) batch.settings = settings;
+    set({ settings });
+    syncInterfaceSounds(settings);
+  });
+  settingsSave = work.then(() => {}, () => {});
+  void settingsSave.then(() => { pendingSettingsWork--; });
+  await work;
   void refreshLibrary().catch(() => {});
+}
+
+/** The backend gave moved ROMs their new path: the choices kept by path, and by the id of a joined duplicate, are read again. */
+export async function readMovedGames() {
+  const work = settingsSave.catch(() => {}).then(async () => {
+    const aster = (await api.getSettings()).aster;
+    set(({ settings }) => settings ? { settings: { ...settings, aster: { ...settings.aster,
+      emulation: aster?.emulation, gameMedia: aster?.gameMedia } } } : {});
+  });
+  settingsSave = work.catch(() => {});
+  await work.catch(() => {});
+  await refreshLibrary().catch(() => {});
 }
 
 // Serialize a commit that must update the interface only after the settings are saved.
@@ -1435,8 +1503,21 @@ function forgetHomeRemoval(id: string) {
   }).catch(() => {});
 }
 
+let preparingLaunch: string | null = null;
 async function launchSelected(game: Game, origin?: ActivityOrigin, details = false) {
   if (get().uninstalling.includes(game.id)) return;
+  // Core 3.4.0: a ROM's chosen PC port plays instead, and a VR game hands over to the headset (src/eternal/newgames/launch.ts).
+  // Join of 3.4.0: the route (a port's shortcut, SteamVR's start) runs under the same one-at-a-time guard as the checks
+  // below (code check N0623), so a second press while it works never opens the port or starts SteamVR twice.
+  if (preparingLaunch) return;
+  if (isTauri && isGame(game)) {
+    preparingLaunch = game.id;
+    let routed: Game | null;
+    try { routed = await import("./eternal/newgames/launch").then((n) => n.coreLaunchRoute(game)).catch(() => game); }
+    finally { preparingLaunch = null; }
+    if (!routed) return;
+    game = routed;
+  }
   if (game.steamLicenseRevoked && !get().running.some(entry => entry.id === game.id)) {
     const appId = game.steamAppId;
     if (isTauri && game.source === "steam" && typeof appId === "number" && Number.isInteger(appId)
@@ -1496,8 +1577,16 @@ async function launchSelected(game: Game, origin?: ActivityOrigin, details = fal
     }
     return;
   }
-  if (isTauri && !(await import("./eternal/forge/tile").then((forge) => forge.forgeBeforePlay(game)).catch(() => true))) return; // Core: Forge checks its mods first (src/eternal/forge/tile.tsx)
-  if (isTauri && !(await import("./eternal/saves/api").then((saves) => saves.savesBeforePlay(game)).catch(() => true))) return; // Core 3.1.0: a newer save comes down from RomM first (src/eternal/saves/)
+  // Core 3.4.0 (code check N0623): the checks before Play take a moment; a second press, or Play on another game, meanwhile
+  // is let go, and the game is looked at again once they're done.
+  if (preparingLaunch) return;
+  preparingLaunch = game.id;
+  try {
+    if (isTauri && !(await import("./eternal/forge/tile").then((forge) => forge.forgeBeforePlay(game)).catch(() => true))) return; // Core: Forge checks its mods first (src/eternal/forge/tile.tsx)
+    if (isTauri && !(await import("./eternal/saves/api").then((saves) => saves.savesBeforePlay(game)).catch(() => true))) return; // Core 3.1.0: a newer save comes down from RomM first (src/eternal/saves/)
+    if (isTauri && !(await import("./eternal/adult/friends").then((friends) => friends.friendsBeforePlay(game)).catch(() => true))) return; // Core 3.5.0: an adult game kept from friends (src/eternal/adult/friends.ts)
+  } finally { preparingLaunch = null; }
+  if (get().running.some((entry) => entry.id === game.id) || get().launching?.id === game.id) return;
   const curtain = get().settings?.aster?.gameMedia?.[game.id]?.curtain;
   const hideCurtain = curtain?.hidden;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1612,7 +1701,8 @@ function finishRunning(id: string) {
 }
 
 /** The game gets a few seconds to quit by itself; "game-stopped" then says it's gone. */
-export async function closeRunning(id: string) {
+/** Core 3.4.0 (code check 36): answers false when the close was refused (Close fully on a suspended game reads it). */
+export async function closeRunning(id: string): Promise<boolean | void> {
   if (get().closing.includes(id)) return;
   const closingSession = get().running.find((entry) => entry.id === id);
   set((s) => ({ closing: [...s.closing, id] }));
@@ -1621,7 +1711,8 @@ export async function closeRunning(id: string) {
     await api.closeGame(id);
   } catch (e) {
     toast(errorText(e), "warn");
-    return set((s) => ({ closing: notClosing(s, id) }));
+    set((s) => ({ closing: notClosing(s, id) }));
+    return false;
   }
   // A launch that never got going is simply dropped, with no "game-stopped" to follow.
   try {
@@ -1681,7 +1772,9 @@ export function wireEvents() {
       notify({ key: "Aster pressed OK on a message from {name}", vars: { name } }, "info", "system", false,
         { ...gameNoticeMedia({ id: event.gameId }), detail: text || name, overGame: true });
     }),
-    api.on("notice-overlay-deferred", (payload) => showWaitingAchievement(payload)),
+    // A game with the screen to itself: said in the Control Center, the first place where it can be read.
+    api.on("performance-overlay-covered", (id) => set({ overlayCovered: typeof id === "string" ? id : null })),
+    api.on("notice-overlay-deferred", (payload) => showWaitingNotice(payload)),
     api.on("game-started", (id) => {
       set((s) => ({
         running: s.running.some((r) => r.id === id)
@@ -1690,6 +1783,10 @@ export function wireEvents() {
         launching: !isTauri && s.launching?.id === id ? { id: id as string, phase: "started" } : s.launching,
       }));
       // Andrea, 14 Dec: no notice for an app that has just opened.
+    }),
+    api.on("aster-slept", (payload) => {
+      const asleep = new Map((payload as Running[]).map((row) => [row.id, row.asleep]));
+      set((s) => ({ running: s.running.map((r) => asleep.has(r.id) ? { ...r, asleep: asleep.get(r.id) } : r) }));
     }),
     api.on("steam-license-error", () => toast(t("Could not verify the license"), "warn")),
     // A Steam update downloaded with Aurelia's session waits for Steam to be free before it goes in.
@@ -1758,7 +1855,11 @@ export function wireEvents() {
     }),
     api.on("install-progress", (payload) => {
       const progress = payload as InstallProgress;
-      if (get().settings && storeHidden(get().settings?.sources, progress.id)) return void (get().installs[progress.id] && dropInstall(progress.id)); // Core 3.3.0: a store that is off
+      if (get().settings && storeHidden(get().settings?.sources, progress.id)) { // Core 3.3.0: a store that is off
+        // Core 3.4.0 (code check N0624): its update's last event still ends the update, so the next one isn't held back.
+        if (["done", "canceled", "error", "untracked"].includes(progress.state)) { removeQueuedStoreUpdate(progress.id); finishStoreUpdate(progress.id); }
+        return void (get().installs[progress.id] && dropInstall(progress.id));
+      }
       void installProgress(progress);
     }),
     api.on("game-uninstalled", (payload) => void gameUninstalled(payload as string)),
@@ -1792,6 +1893,11 @@ export function wireEvents() {
       // The game is left running: it may still be saving. Close game in the quick menu ends it.
       toast(name ? t("{name} isn’t responding. You can close it with Close game.", { name })
         : t("The game isn’t responding. You can close it with Close game."), "warn", "system", id);
+    }),
+    api.on("aster-optiscaler", (payload) => {
+      const { id, name, reason } = payload as { id: string; name: string; reason: string };
+      toast(t(reason === "closed" ? "OptiScaler was removed from {name}: the game closed as soon as it started."
+        : "OptiScaler was removed from {name}: the game's files have changed.", { name }), "warn", "system", id);
     }),
     api.on("steam-sign-in-lost", () => {
       // Sent once, only when Steam refused the saved sign-in: a slow or offline Steam never gets here.
@@ -2173,6 +2279,14 @@ export async function uninstall(game: Game) {
       set(s => ({ uninstalling: s.uninstalling.filter(id => id !== game.id) }));
       opening();
     }
+    // Core 3.4.0 (code check N0626): a Steam removal that never finishes (Steam gave up, nothing said so) doesn't leave the
+    // game unplayable: after 10 minutes the mark goes and the library is read again.
+    if (game.source === "steam") globalThis.setTimeout?.(() => {
+      if (!get().uninstalling.includes(game.id)) return;
+      api.log("warn", `${game.id}: Steam's removal didn't finish within 10 minutes; the game can be played again`);
+      set(s => ({ uninstalling: s.uninstalling.filter(id => id !== game.id) }));
+      void refreshLibrary().catch(() => {});
+    }, 10 * 60_000);
   } catch (e) {
     if (get().uninstalling.includes(game.id)) set(s => ({ uninstalling: s.uninstalling.filter(id => id !== game.id) }));
     toast(t("Couldn't uninstall {name}: {error}", { name: game.name, error: errorText(e) }), "warn", "installs", game.id);
@@ -2403,7 +2517,15 @@ if (isTauri) {
     firstSearch = "asked";
     void (async () => {
       const { musicLibrary } = await import("./asterApi");
-      for (const path of paths) await musicLibrary(path, true, undefined, true, false, true).catch(() => []);
+      // Core 3.5.0 (code check N0629): a folder that couldn't be read (a drive asleep or gone) isn't a complete library; the
+      // one search is then tried again at the next start instead of being marked done.
+      let unread = false;
+      for (const path of paths) await musicLibrary(path, true, undefined, true, false, true).catch(() => { unread = true; return []; });
+      if (unread) {
+        if (firstSearch === "asked") firstSearch = "no";
+        api.log("warn", "music: a music folder couldn't be read; the search for missing artist pictures waits for the next start");
+        return;
+      }
       // Nothing was missing: no search ran, and there is none to wait for.
       window.setTimeout(() => { if (firstSearch === "asked") { firstSearch = "no"; searched(); } }, 5000);
     })();

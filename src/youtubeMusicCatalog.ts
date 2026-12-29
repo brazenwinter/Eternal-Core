@@ -182,11 +182,17 @@ export async function loadYouTubePage(request: SpotifyRequest, isLive: () => boo
   } else {
     const home = await browse("home");
     value.sections = shelves(home);
-    if (value.sections.length < HOME_SHELVES && live()) {
-      if (value.sections.length) onProgress?.({ value, more: false, partial: false, loading: true });
-      // New releases, charts and moods, after the shelves made for the listener.
-      const explore = await browse("home", undefined, "/explore").catch(() => [] as YouTubeMusicItem[]);
-      if (explore.length) value = { ...value, sections: shelves([...home, ...explore]) };
+    if (value.sections.length < HOME_SHELVES) {
+      // Core 3.4.0 (code check N1144): a Home that needed Explore and didn't get it (skipped or failed) isn't kept as
+      // complete for an hour; the next look reads it again.
+      if (!live()) incomplete = true;
+      else {
+        if (value.sections.length) onProgress?.({ value, more: false, partial: false, loading: true });
+        // New releases, charts and moods, after the shelves made for the listener.
+        const explore = await browse("home", undefined, "/explore").catch(() => [] as YouTubeMusicItem[]);
+        if (explore.length) value = { ...value, sections: shelves([...home, ...explore]) };
+        else incomplete = true;
+      }
     }
     if (!value.sections?.length) throw new Error("youtube-music-content");
   }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { DiscordRefs } from "../discord";
 import { locale, t } from "../i18n";
 
@@ -65,10 +65,12 @@ function inline(text: string, refs: DiscordRefs | undefined, key: string): React
       out.push(<span key={k} className="dc-ping is-role" style={role?.color ? { "--dc-role": role.color } as React.CSSProperties : undefined}>@{role?.name ?? t("unknown role")}</span>);
     }
     else if (g.channel) out.push(<span key={k} className="dc-ping is-channel">#{refs?.channels?.[g.channel] ?? t("unknown channel")}</span>);
-    else if (g.emojiId) out.push(<img key={k} className="dc-emoji-inline" alt={":" + g.emoji + ":"} title={":" + g.emoji + ":"} draggable={false}
-      src={`https://cdn.discordapp.com/emojis/${g.emojiId}.${g.animated ? "gif" : "webp"}?size=48`}
-      onError={(event) => { event.currentTarget.replaceWith(document.createTextNode(":" + g.emoji + ":")); }} />);
-    else if (g.stamp) out.push(<time key={k} className="dc-md-time" dateTime={new Date(Number(g.stamp) * 1000).toISOString()}>{timestamp(Number(g.stamp), g.style)}</time>);
+    else if (g.emojiId) out.push(<InlineEmoji key={k + ":" + g.emojiId} id={g.emojiId} name={g.emoji} animated={!!g.animated} />);
+    else if (g.stamp) {
+      const date = new Date(Number(g.stamp) * 1000); // past the last date JavaScript knows, it stays as written
+      out.push(Number.isNaN(date.getTime()) ? <span key={k}>{match[0]}</span>
+        : <time key={k} className="dc-md-time" dateTime={date.toISOString()}>{timestamp(Number(g.stamp), g.style)}</time>);
+    }
     else if (g.everyone) out.push(<span key={k} className="dc-ping">@{g.everyone}</span>);
     else if (g.href) out.push(<span key={k} className="dc-link" title={g.href}>{inline(g.label, refs, k)}</span>);
     else if (g.url) out.push(<span key={k} className="dc-link">{g.url}</span>);
@@ -132,4 +134,13 @@ export function discordPlainText(text: string, refs?: DiscordRefs) {
     .replace(/\[([^\]\n]{1,200})\]\(<?https?:\/\/[^\s)>]+>?\)/g, "$1")
     .replace(/```(?:[\w+#-]{1,20}\n)?|\*\*|__|~~|\|\||`/g, "")
     .replace(/^(?:>{1,3} |#{1,3} |-# )/gm, "");
+}
+
+/** A server emoji; a picture that fails to load turns into its :name:, drawn by React rather than swapped by hand. */
+function InlineEmoji({ id, name, animated }: { id: string; name?: string; animated: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const label = ":" + (name ?? "") + ":";
+  if (failed) return <>{label}</>;
+  return <img className="dc-emoji-inline" alt={label} title={label} draggable={false}
+    src={`https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48`} onError={() => setFailed(true)} />;
 }

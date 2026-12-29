@@ -21,7 +21,7 @@ function controller() {
   const events = [], stick = [], handlers = {};
   const document = { hasFocus: () => focus, hidden: false, documentElement: { toggleAttribute() {} },
     addEventListener(name, fn) { handlers[name] = fn; } };
-  const window = { document, navigator: { getGamepads: () => pads }, requestAnimationFrame() {},
+  const window = { document, navigator: { getGamepads: () => pads }, requestAnimationFrame() {}, setTimeout() {}, clearTimeout() {}, // 3.5.0: Aster 1.3 rests the loop behind a game
     addEventListener(name, fn) { handlers[name] = fn; } };
   const entry = { repeatPad: { current: () => true }, verticalStick: { current: (value) => stick.push(value) } };
   const api = runInNewContext(script + "\nbindInputWindow(window); ({ poll, setNativeNavigation, setBackgroundInput, configureHomeShortcut })", {

@@ -171,6 +171,12 @@ fn belongs(id: &str, key: &str, depends_on: &str, game_id: &str) -> bool {
     own || depends_on.split([',', ' ', ';']).any(|part| part.trim() == id)
 }
 
+/// Aster stopped waiting for this request: its `cancel` file names the request. Only ever a reason to write nothing.
+fn given_up(nonce: &str) -> bool {
+    task_folder(exchange_dir()).and_then(|dir| std::fs::read_to_string(dir.join("cancel")).ok())
+        .is_some_and(|text| text.trim() == nonce)
+}
+
 /// Rewrite the keys of `request.id` and its add-ons from `from` to `to`. Done elevated.
 /// All of them or none: a value that can't be written puts back the ones already written.
 fn rewrite_keys(request: &Request) -> Result<usize, Refusal> {
@@ -205,6 +211,9 @@ fn rewrite_keys(request: &Request) -> Result<usize, Refusal> {
         }
     }
     check_move(request, &registered, &changes)?;
+    // Core 3.5.0 (code check N0787): the check can take long on a sleeping drive; a request Aster already gave up on (and
+    // reported as failed) changes nothing now.
+    if given_up(&request.nonce) { return Err(Refusal::Changed); }
     for (done, ((key, name), change)) in planned.iter().zip(&changes).enumerate() {
         if key.set_value(name, &change.after).is_err() {
             for ((key, name), change) in planned.iter().zip(&changes).take(done) { let _ = key.set_value(name, &change.before); }
@@ -214,10 +223,25 @@ fn rewrite_keys(request: &Request) -> Result<usize, Refusal> {
     Ok(planned.len())
 }
 
+/// Where the elevated task looks for a request, as Windows really finds it: any program of this account can put a link
+/// in the folder's place, and one that does not lead to a folder on a disk is refused.
+pub(crate) fn task_folder(dir: Option<PathBuf>) -> Option<PathBuf> {
+    std::fs::canonicalize(dir?).ok().filter(|dir| dir.is_dir())
+}
+
+/// The elevated task's answer. Only ever a new file: with these rights nothing that is already there may be written
+/// over, wherever a link points.
+pub(crate) fn task_answer(dir: &Path, answer: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let reply = dir.join("reply");
+    let _ = std::fs::remove_file(&reply);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(reply)?.write_all(answer)
+}
+
 /// The elevated task's half: one fresh request, checked, carried out, answered. False when no
 /// request of this kind is waiting, so the task goes on with its usual work.
 pub fn run_task_request() -> bool {
-    let Some(dir) = exchange_dir() else { return false };
+    let Some(dir) = task_folder(exchange_dir()) else { return false };
     let file = dir.join("request");
     let Ok(meta) = std::fs::metadata(&file) else { return false };
     let fresh = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age <= REQUEST_AGE);
@@ -234,7 +258,7 @@ pub fn run_task_request() -> bool {
             false
         }
     };
-    let _ = std::fs::write(dir.join("reply"), format!("{} {}", request.nonce, if ok { "ok" } else { "failed" }));
+    let _ = task_answer(&dir, format!("{} {}", request.nonce, if ok { "ok" } else { "failed" }).as_bytes());
     true
 }
 
@@ -378,6 +402,7 @@ pub(crate) fn point_keys(id: &str, from: &Path, to: &Path) -> Result<(), ()> {
     std::fs::create_dir_all(&dir).map_err(|_| ())?;
     let reply = dir.join("reply");
     let _ = std::fs::remove_file(&reply);
+    let _ = std::fs::remove_file(dir.join("cancel"));
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u32(std::process::id());
     let nonce = format!("{:016x}", hasher.finish());
@@ -396,6 +421,8 @@ pub(crate) fn point_keys(id: &str, from: &Path, to: &Path) -> Result<(), ()> {
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = std::fs::remove_file(dir.join("request"));
+    // N0787: a task still checking (a slow drive) sees this before it writes and leaves the keys as they are.
+    let _ = std::fs::write(dir.join("cancel"), &nonce);
     crate::log::warn("gog move: the elevated task didn't answer");
     Err(())
 }

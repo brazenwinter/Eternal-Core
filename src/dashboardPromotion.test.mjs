@@ -15,7 +15,7 @@ const menu=app.match(/<Menu target=\{([^}]+)\} hidden=\{([^}]+)\}/);
 assert.ok(menu,"menu target and visibility");
 const body = [
   input.match(/let guideScope = 0;/)[0],
-  "let mainPointerTimer,restartPointerTimer,panel, inputPanelTicket, nativePanelTicket, nativeNavigation = [{}], inputWindow = window, inputFrame=0;",
+  "let mainPointerTimer,restartPointerTimer,panel, inputPanelTicket, nativePanelTicket, nativeNavigation = [{}], inputWindow = window, inputFrame=0, inputLoop=0;", // Core 3.5.0: input.ts's loop count (code check N0621)
   "let dashboard=false,dashboardReady=true,controlCenterTarget,centerOverDashboard=false;",
   "const promotion={current:undefined}, dashboardOpen={current:false},returningPanel={current:false};",
   "const setDashboard=(next)=>{dashboard=dashboardOpen.current=next},setDashboardReady=(next)=>{dashboardReady=next};",

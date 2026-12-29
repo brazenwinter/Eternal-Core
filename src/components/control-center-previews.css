@@ -107,7 +107,7 @@
 }
 .cc-fullscreen .cc-app-icon img, .cc-news-photo-image { transition: opacity .18s ease; }
 
-.cc-widget:is(.cc-widget-news, .cc-widget-activity, .cc-widget-notifications, .cc-widget-audio) {
+.cc-widget:is(.cc-widget-news, .cc-widget-activity, .cc-widget-notifications, .cc-widget-audio, .cc-widget-lossless) {
   display: flex;
   flex-direction: column;
 }
@@ -420,7 +420,7 @@
 .cc-friend-info > :is(b,span) { max-width:74cqw; }
 .cc-friend-info > small { font-size: max(9px,min(2.6cqw,3.8cqh)); font-weight:760; text-transform:uppercase; letter-spacing:.055em; opacity:.92; }
 .cc-friend-info > small i { margin-right:1.3cqw; }
-.cc-friend-info > b { margin:1.1cqh 0; font-size:min(8.15cqw,11.3cqh); font-weight:760; line-height:1.14; letter-spacing:-.045em; }
+.cc-friend-info > b { margin:1.1cqh 0; font-size:min(8.15cqw,11.3cqh); font-weight:760; line-height:1.14; letter-spacing:-.045em; padding-inline-end: .1em; }
 .cc-friend-info > span { gap:1.5cqw; font-size:max(11px,min(3.65cqw,5.1cqh)); font-weight:560; }
 .cc-friend-info > span .dc-icon { width:1.05em; height:1.05em; flex:none; }
 .cc-discord-faces-grid { position:relative; display:flex; margin:0 2.4cqw; overflow:auto hidden; scrollbar-width:none; }

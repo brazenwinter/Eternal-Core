@@ -3,7 +3,7 @@
 // L1 and R1 step through All, Screenshots, Clips and By game; A views, X shares (the file goes on the
 // clipboard), ☰ opens Options (Open the game, Delete to the Recycle Bin after asking). Opens over any tab.
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionConfirmation } from "../../components/ActionConfirmation";
 import { useHints, type Hint } from "../../components/Hints";
 import { SettingsPopup } from "../../components/SettingsPopup";
@@ -80,9 +80,11 @@ export function MediaPage({ active }: { active: boolean }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [game, setGame] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [options, setOptions] = useState(false);
+  // Core 3.4.0 (code check N0431, N1343): Options and the viewer hold the capture itself (by path), not a place in the list,
+  // so a capture saved or removed meanwhile can't make Share, Send or Delete act on a neighbour.
+  const [options, setOptions] = useState<Capture | null>(null);
   const [deleting, setDeleting] = useState<Capture | null>(null);
-  const [viewing, setViewing] = useState<number | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   useEffect(() => { void refreshCaptures(); }, [saved]);
 
@@ -119,6 +121,21 @@ export function MediaPage({ active }: { active: boolean }) {
   }, [focusPath, flat]);
   const i = Math.min(index, Math.max(0, flat.length - 1));
   const current = flat[i];
+  // When the list changes under it, focus stays on the same capture; Options and the viewer close if theirs is gone.
+  const focused = useRef<{ path?: string; view: string }>({ view: "" });
+  const view = `${filter}|${game ?? ""}`;
+  useLayoutEffect(() => {
+    const { path, view: before } = focused.current;
+    if (path && before === view) {
+      const at = flat.findIndex((item) => item.path === path);
+      if (at >= 0 && at !== index) setIndex(at);
+    }
+    const has = (path: string) => flat.some((item) => item.path === path);
+    setOptions((open) => open && !has(open.path) ? null : open);
+    setViewing((open) => open && !has(open) ? null : open);
+  }, [flat]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { focused.current = { path: current?.path, view }; });
+  const viewingAt = viewing === null ? -1 : flat.findIndex((item) => item.path === viewing);
   const rowOf = (n: number) => rows.findIndex((row) => row.kind === "tiles" && n >= row.first && n < row.first + row.items.length);
   const focusRow = rowOf(i);
   const tops = useMemo(() => { let top = 0; return rows.map((row) => { const at = top; top += row.kind === "head" ? HEAD_REM : TILE_REM; return at; }); }, [rows]);
@@ -138,7 +155,8 @@ export function MediaPage({ active }: { active: boolean }) {
     if (at < 0 || at >= tabs.length) return "edge" as const;
     const next = tabs[at].id;
     setIndex(0);
-    if (next === "game") { setFilter("game"); if (!game) setChoosing(true); return; }
+    // Core 3.4.0: the game list opens every time, so another game can be picked (B keeps the current one).
+    if (next === "game") { setFilter("game"); setChoosing(true); return; }
     setFilter(next);
   };
   const share = async (item: Capture) => {
@@ -151,7 +169,7 @@ export function MediaPage({ active }: { active: boolean }) {
     catch (error) { toast(errorText(error), "warn"); }
   };
 
-  const busy = choosing || options || !!deleting || viewing !== null;
+  const busy = choosing || !!options || !!deleting || viewing !== null;
   useInput((action) => {
     if (action === "b") return closeMediaPage();
     if (action === "lb") return step(-1);
@@ -170,9 +188,9 @@ export function MediaPage({ active }: { active: boolean }) {
         }
         return "edge";
       }
-      case "a": return setViewing(i);
+      case "a": return setViewing(current.path);
       // Core 2.3.0 (the 22 Dec control rules): X opens the capture's Options, Share first (was Share at once; Start opened them).
-      case "x": return setOptions(true);
+      case "x": return setOptions(current);
       case "home": case "view": case "y": return false;
       default: return "silent";
     }
@@ -186,18 +204,19 @@ export function MediaPage({ active }: { active: boolean }) {
   const bytes = all.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
   const nearRows = [focusRow - 4, focusRow + 8];
   const rowsToDraw = rows.map((row, r) => ({ row, r })).filter(({ r }) => tops[r] >= offset - TILE_REM * 2 && tops[r] <= offset + 72);
-  const optionRows = current ? [
-    { id: "share", label: t("Share"), detail: t("Copies the file, ready to paste"), run: () => { setOptions(false); void share(current); } },
+  const chosen = options;
+  const optionRows = chosen ? [
+    { id: "share", label: t("Share"), detail: t("Copies the file, ready to paste"), run: () => { setOptions(null); void share(chosen); } },
     { id: "phone", label: t("Send to your phone"), detail: t("Scan a code, and it's on your phone"), run: () => {
-      setOptions(false);
-      openSendToPhone([phoneItem(current, durations.get(current.path))], { from: "media", pool: flat.map((item) => phoneItem(item, durations.get(item.path))) });
+      setOptions(null);
+      openSendToPhone([phoneItem(chosen, durations.get(chosen.path))], { from: "media", pool: flat.map((item) => phoneItem(item, durations.get(item.path))) });
     } },
-    ...(current.gameId ? [{ id: "game", label: t("Open the game"), run: () => {
-      const found = useStore.getState().games.find((entry) => entry.id === current.gameId);
-      setOptions(false);
+    ...(chosen.gameId ? [{ id: "game", label: t("Open the game"), run: () => {
+      const found = useStore.getState().games.find((entry) => entry.id === chosen.gameId);
+      setOptions(null);
       if (found) { closeMediaPage(); openGameDetails(found); }
     } }] : []),
-    { id: "delete", label: t("Delete"), detail: t("Sends it to the Recycle Bin"), run: () => { setOptions(false); setDeleting(current); } },
+    { id: "delete", label: t("Delete"), detail: t("Sends it to the Recycle Bin"), run: () => { setOptions(null); setDeleting(chosen); } },
   ] : [];
 
   return <motion.section className="core-media-page" aria-label={t("Media")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -239,11 +258,11 @@ export function MediaPage({ active }: { active: boolean }) {
       </div>
     </footer>}
     <AnimatePresence>
-      {viewing !== null && flat[viewing] && <MediaViewer key="viewer" list={flat} index={viewing} onIndex={(n) => { setViewing(n); setIndex(n); }}
+      {viewingAt >= 0 && <MediaViewer key="viewer" list={flat} index={viewingAt} onIndex={(n) => { if (flat[n]) setViewing(flat[n].path); setIndex(n); }}
         onShare={(item) => void share(item)} onClose={() => setViewing(null)} active={active} />}
       {choosing && <SettingsPopup key="games" label={t("By game")} heading={t("Which game?")} onClose={() => { setChoosing(false); if (!game) setFilter("all"); }}
         rows={games.map(([name, count]) => ({ id: name, label: name, value: String(count), run: () => { setGame(name); setFilter("game"); setIndex(0); setChoosing(false); } }))} />}
-      {options && current && <SettingsPopup key="options" label={t("Options")} heading={gameOf(current)} onClose={() => setOptions(false)} rows={optionRows} />}
+      {chosen && <SettingsPopup key="options" label={t("Options")} heading={gameOf(chosen)} onClose={() => setOptions(null)} rows={optionRows} />}
       {deleting && <ActionConfirmation key="delete" title={t("Delete this capture?")}
         description={t("It goes to the Recycle Bin, where you can still get it back.")} confirmLabel={t("Delete")} icon="trash" danger showCancel
         priority={Layer.modal} close={() => setDeleting(null)} confirm={() => void recycle(deleting)} />}

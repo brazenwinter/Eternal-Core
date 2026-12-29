@@ -32,7 +32,7 @@ pub struct Pending {
     language: String,
     theme: &'static str,
     accent: Option<String>,
-    /// «Read notices aloud to screen readers» in Settings; on unless turned off.
+    /// «Read notifications aloud to screen readers» in Settings; on unless turned off.
     #[serde(rename="readAloud")]
     read_aloud: bool,
     /// Core 3.3.0 (his 3.2.0 tour P4): Core's look is on (Aster mode off, notices from the clock on), so the overlay
@@ -134,13 +134,15 @@ fn present(_: &AppHandle, _: Value, _: u64, _: bool) -> bool { false }
 fn present(app: &AppHandle, notice: Value, stay: u64, quiet: bool) -> bool {
     use tauri::Emitter;
     if destination(quiet).is_none() {
+        // A game that is starting has lost the front to Aster for a moment.
+        if !quiet && crate::in_game_turn::busy() && patience(&notice).is_some() { defer(app, notice, stay); return true; }
         if !quiet { crate::log::info("notice overlay: foreground is not a verified game"); }
         return false;
     }
     // Positioning a window does not guarantee visibility in exclusive fullscreen.
     // Keep this diagnostic out of the rapid volume path.
     let mut screen = 0;
-    if !quiet { unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut screen) }; }
+    if !quiet { screen = screen_now(); }
     // Andrea, 21 Dec (Need for Speed Heat): an achievement unlocked while the game held the screen in
     // exclusive fullscreen was placed above it and never seen. Such a game draws over every window, so the
     // achievement waits and is shown as soon as something else can be seen: the game leaving exclusive
@@ -150,9 +152,23 @@ fn present(app: &AppHandle, notice: Value, stay: u64, quiet: bool) -> bool {
     // Control Center showed only by taking the front, and the TV changed mode each time, the mark of a real
     // exclusive screen. The unlock is still felt at once: its sound plays from the main window's banner
     // (notifications.ts), with the notification sound settings.
+    let kind = notice["category"].as_str().unwrap_or("other").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(24).collect::<String>();
+    if !quiet && screen == EXCLUSIVE_FULLSCREEN { crate::screen_truth::note("notice", unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }); }
     if !quiet && wait_for_screen(screen, &notice) {
+        // Unless Aster draws in this game: an achievement alone.
+        if kind == "achievements" && crate::in_game::achievement(app, &notice, stay) {
+            crate::log::info(&format!("notice: route=frame category={kind}"));
+            return true;
+        }
+        crate::log::info(&format!("notice: route=wait category={kind}"));
         defer(app, notice, stay);
         return true;
+    }
+    // «hidden-exclusive»: placed, but the game covers every window until it leaves exclusive fullscreen.
+    if !quiet {
+        crate::log::info(&format!("notice: route={} category={kind}",
+            if screen == EXCLUSIVE_FULLSCREEN { "hidden-exclusive" } else { "window" }));
     }
     let asked = std::time::Instant::now();
 
@@ -169,11 +185,18 @@ fn present(app: &AppHandle, notice: Value, stay: u64, quiet: bool) -> bool {
         .is_ok_and(|user| read_aloud(user.settings.aster.as_ref()));
     let handle = app.clone();
     let queued = app.run_on_main_thread(move || {
-        let Some(window) = overlay(&handle) else { return; };
-        let Some(bounds) = destination(quiet) else { return; };
+        // Core 3.5.0 (code check N0845): a notice the overlay can't show goes to the main window's waiting notices
+        // instead of being lost (the rapid volume popups excepted).
+        let hand_back = |handle: &AppHandle, notice: Value, why: &str| {
+            if quiet { return; }
+            crate::log::info(&format!("[core:notice] overlay {why}; the notice waits in the main window"));
+            let _ = handle.emit_to("main", "notice-overlay-deferred", notice);
+        };
+        let Some(window) = overlay(&handle) else { return hand_back(&handle, notice, "window unavailable"); };
+        let Some(bounds) = destination(quiet) else { return hand_back(&handle, notice, "game no longer in front"); };
         if !choosing_in_game(bounds.front as HWND) && !position(&window, bounds) {
             crate::log::warn("notice overlay: could not be placed above the game");
-            return;
+            return hand_back(&handle, notice, "not placed");
         }
         QUEUE.lock().unwrap().push(notice);
         if !quiet {
@@ -217,19 +240,31 @@ fn present(app: &AppHandle, notice: Value, stay: u64, quiet: bool) -> bool {
 
 /// Windows' own answer when a Direct3D game owns the screen in exclusive fullscreen.
 const EXCLUSIVE_FULLSCREEN: i32 = 3;
-/// An achievement still unseen after this long is dropped: it stays in the history.
-#[cfg(windows)]
-const DEFERRED_LIMIT: Duration = Duration::from_secs(30 * 60);
 
-/// Only an achievement waits for the screen; any other notice is passing news.
+/// Windows' word on the screen. It says the same of the games it shows our windows over: for those, a busy screen (2).
+#[cfg(windows)]
+fn screen_now() -> i32 {
+    let mut screen = 0;
+    unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut screen) };
+    if screen == EXCLUSIVE_FULLSCREEN && !crate::screen_truth::hides_others(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }) { return 2; }
+    screen
+}
+
+/// How long a notice waits for a screen it can be seen on. Later it is dropped: it stays in the history. A call on
+/// Discord is news only while it rings.
+fn patience(notice: &Value) -> Option<Duration> {
+    if notice["category"] == "achievements" { return Some(Duration::from_secs(30 * 60)); }
+    (notice["category"] != "discord").then_some(Duration::from_secs(5 * 60))
+}
+
 fn wait_for_screen(screen: i32, notice: &Value) -> bool {
-    screen == EXCLUSIVE_FULLSCREEN && notice["category"] == "achievements"
+    screen == EXCLUSIVE_FULLSCREEN && patience(notice).is_some()
 }
 
 #[derive(Debug, PartialEq)]
 enum Release { Wait, Overlay, Main }
 
-/// Where a waiting achievement can be seen now: above the game once it no longer holds the screen
+/// Where a waiting notice can be seen now: above the game once it no longer holds the screen
 /// alone, or in Aster's own window once the player is back there (not under a panel).
 fn release_now(exclusive: bool, game_in_front: bool, aster_in_front: bool, panel: bool) -> Release {
     if game_in_front && !exclusive { Release::Overlay }
@@ -238,11 +273,12 @@ fn release_now(exclusive: bool, game_in_front: bool, aster_in_front: bool, panel
 }
 
 #[test]
-fn an_achievement_waits_while_the_game_owns_the_screen() {
+fn a_notice_waits_while_the_game_owns_the_screen() {
     let achievement = serde_json::json!({ "category": "achievements" });
     assert!(wait_for_screen(EXCLUSIVE_FULLSCREEN, &achievement));
     assert!(!wait_for_screen(2, &achievement));
-    assert!(!wait_for_screen(EXCLUSIVE_FULLSCREEN, &serde_json::json!({ "category": "system" })));
+    assert!(wait_for_screen(EXCLUSIVE_FULLSCREEN, &serde_json::json!({ "category": "system" })));
+    assert!(!wait_for_screen(EXCLUSIVE_FULLSCREEN, &serde_json::json!({ "category": "discord" })));
     assert_eq!(release_now(true, true, false, false), Release::Wait);
     assert_eq!(release_now(false, true, false, false), Release::Overlay);
     assert_eq!(release_now(true, false, true, false), Release::Main);
@@ -256,44 +292,52 @@ static DEFERRED: Mutex<Vec<(Value, u64, std::time::Instant)>> = Mutex::new(Vec::
 static DEFERRING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
-fn defer(app: &AppHandle, notice: Value, stay: u64) {
+pub(crate) fn defer(app: &AppHandle, notice: Value, stay: u64) {
     {
         let mut waiting = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
+        // The same sign, changed meanwhile: only how it is now is news.
+        waiting.retain(|(old, _, _)| old["id"].is_null() || old["id"] != notice["id"]);
         if waiting.len() >= 20 { waiting.remove(0); }
         waiting.push((notice, stay, std::time::Instant::now()));
     }
-    crate::log::info("notice overlay: the game holds the screen in exclusive fullscreen, the achievement waits until it can be seen");
+    crate::log::info("notice overlay: the game holds the screen in exclusive fullscreen, the notice waits until it can be seen");
     if DEFERRING.swap(true, Ordering::AcqRel) { return; }
     let app = app.clone();
     let _ = std::thread::Builder::new().name("Aster waiting notices".into()).spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
-        let mut screen = 0;
-        unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut screen) };
-        let aster_in_front = foreground_target().is_some_and(|target| target.pid == std::process::id());
+        let screen = screen_now();
+        let aster_in_front = !crate::in_game_turn::busy() && foreground_target().is_some_and(|target| target.pid == std::process::id());
         let decision = release_now(screen == EXCLUSIVE_FULLSCREEN, destination(false).is_some(), aster_in_front,
             crate::guide::presented());
-        let ready = {
+        // One at a time: where it can be seen is asked again for each.
+        let (notice, stay, since) = {
             let mut waiting = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
-            waiting.retain(|(_, _, since)| since.elapsed() < DEFERRED_LIMIT);
+            waiting.retain(|(notice, _, since)| patience(notice).is_some_and(|limit| since.elapsed() < limit));
             if waiting.is_empty() {
                 DEFERRING.store(false, Ordering::Release);
                 return;
             }
             if decision == Release::Wait { continue; }
-            std::mem::take(&mut *waiting)
+            // Core 3.4.0 (code check N0842): one notice per pass, and the place to show it is decided again for the next one.
+            // Taking the whole list at once lost the rest when he moved between the game and Core while they were shown.
+            waiting.remove(0)
         };
-        crate::log::info(&format!("notice overlay: {} waiting achievement(s) shown {}", ready.len(),
-            if decision == Release::Overlay { "above the game" } else { "in Aster" }));
-        for (notice, stay, _) in ready {
-            if decision == Release::Overlay {
-                present(&app, notice, stay, false);
-            } else {
-                use tauri::Emitter;
-                let _ = app.emit_to("main", "notice-overlay-deferred", notice);
-            }
-            // One after the other, as the unlock queue does.
-            std::thread::sleep(Duration::from_millis(stay.min(LONGEST) + 600));
+        let shown = if decision == Release::Overlay {
+            present(&app, notice.clone(), stay, false)
+        } else {
+            use tauri::Emitter;
+            app.emit_to("main", "notice-overlay-deferred", notice.clone()).is_ok()
+        };
+        if !shown {
+            // The game left the front between the decision and the notice: it goes back first in line, with its own time.
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).insert(0, (notice, stay, since));
+            crate::log::info("notice overlay: a waiting achievement couldn't be shown just now; it stays first in line");
+            continue;
         }
+        crate::log::info(&format!("notice overlay: a waiting achievement shown {}",
+            if decision == Release::Overlay { "above the game" } else { "in Aster" }));
+        // One after the other, as the unlock queue does.
+        std::thread::sleep(Duration::from_millis(stay.min(LONGEST) + 600));
     });
 }
 
@@ -410,8 +454,14 @@ impl Ring {
 
 static RING: std::sync::LazyLock<Mutex<Ring>> = std::sync::LazyLock::new(|| Mutex::new(Ring::default()));
 static ARMED: AtomicU64 = AtomicU64::new(0);
+/// The game in front holds the screen alone, so the call drawn above it cannot be seen: Home must open the
+/// Control Center as always, not the answers of a banner nobody sees.
+#[cfg(windows)]
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[tauri::command]
+/// Core 3.4.0 (code check N0844): async, so it no longer runs on the main thread inside the overlay's own message callback;
+/// the window check that can move, raise and show the overlay is handed to the main thread, as notice_overlay_call does.
+#[tauri::command(async)]
 pub fn notice_overlay_rendered(webview: Webview, revision: u64) {
     if webview.label() != LABEL { return; }
     let mut ring = RING.lock().unwrap();
@@ -422,7 +472,11 @@ pub fn notice_overlay_rendered(webview: Webview, revision: u64) {
         drop(ring);
         crate::log::info("notice overlay: call rendered by WebView");
         #[cfg(windows)]
-        if let Some(bounds) = passive { check_surface(webview.app_handle(), bounds, true); }
+        if let Some(bounds) = passive {
+            let app = webview.app_handle().clone();
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || check_surface(&handle, bounds, true));
+        }
     }
 }
 
@@ -452,6 +506,11 @@ pub fn notice_overlay_call(app: AppHandle, webview: Webview, revision: u64, call
             let target = if active {
                 destination(false)
             } else { None };
+            let screen = if target.is_some() { screen_now() } else { 0 };
+            let unseen = screen == EXCLUSIVE_FULLSCREEN;
+            if UNSEEN.swap(unseen, Ordering::AcqRel) != unseen {
+                crate::log::info(&format!("notice overlay: call route={}", if unseen { "hidden-exclusive" } else { "window" }));
+            }
             let dismissed = choice.is_some_and(|c| !c.focused() || !c.valid());
             if previous != Some(target) || dismissed || expired || (missing && target.is_some() && std::time::Instant::now() >= retry_at) {
                 retry_at = std::time::Instant::now() + Duration::from_millis(480);
@@ -546,7 +605,7 @@ impl Choice {
 
 #[cfg(windows)]
 pub(crate) fn ring_in_front(foreground: HWND) -> Option<u64> {
-    if ARMED.load(Ordering::Acquire) == 0 { return None; }
+    if ARMED.load(Ordering::Acquire) == 0 || UNSEEN.load(Ordering::Acquire) { return None; }
     let ring = RING.lock().unwrap();
     if ring.choice.is_some() { return None; }
     ring.active(foreground as isize)
@@ -708,7 +767,9 @@ fn hide_idle(app: &AppHandle) {
 fn destination(volume: bool) -> Option<Target> {
     let target = foreground_target()?;
     let front = target.front as HWND;
-    if !rehearsal() && (target.pid == std::process::id() || (!volume && !crate::launcher::foreground_is_tracked_game(front)
+    // A question or a splash of the game itself is still the game.
+    let of_game = || crate::launcher::window_game_id(target.pid).is_some_and(|id| !id.starts_with("app:"));
+    if !rehearsal() && (target.pid == std::process::id() || (!volume && !crate::launcher::foreground_is_tracked_game(front) && !of_game()
         && crate::launch_curtain::launching_renderer(front, std::time::Instant::now()).is_none())) { return None; }
     Some(target)
 }
@@ -729,8 +790,32 @@ fn foreground_target() -> Option<Target> {
     }
 }
 
+/// Over a game that lowered the monitor's resolution the page is reduced with it: a notice keeps its share of the screen.
+#[cfg(windows)]
+fn fit_lowered(window: &tauri::WebviewWindow) {
+    static APPLIED: AtomicU64 = AtomicU64::new(100);
+    let Ok(hwnd) = window.hwnd() else { return; };
+    let zoom = crate::fullscreen_layout::zoom_over_game(hwnd.0, None).unwrap_or(1.0);
+    let percent = (zoom * 100.0).round() as u64;
+    if APPLIED.load(Ordering::Relaxed) == percent { return; }
+    match window.set_zoom(zoom) {
+        Ok(()) => {
+            APPLIED.store(percent, Ordering::Relaxed);
+            crate::log::info(&format!("notice overlay: page at {percent}% for the resolution of the game"));
+        }
+        Err(error) => crate::log::warn(&format!("notice overlay: page size not set: {error}")),
+    }
+}
+
 #[cfg(windows)]
 fn position(window: &tauri::WebviewWindow, bounds: Target) -> bool {
+    let placed = place(window, bounds);
+    if placed { fit_lowered(window); }
+    placed
+}
+
+#[cfg(windows)]
+fn place(window: &tauri::WebviewWindow, bounds: Target) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
         SWP_NOZORDER, SWP_SHOWWINDOW};
     window.hwnd().is_ok_and(|hwnd| unsafe {
@@ -788,6 +873,8 @@ fn check_surface(app: &AppHandle, bounds: Target, report: bool) {
     let Some(bounds) = bounds.follow(foreground_target()) else { return; };
     let Some(window) = app.get_webview_window(LABEL) else { return; };
     let Ok(hwnd) = window.hwnd() else { return; };
+    // The scale of a new resolution can arrive after the window was placed.
+    fit_lowered(&window);
     let issue = surface_issue(hwnd.0, bounds);
     if let Some(reason) = issue {
         if !matches!(reason, "cloaked" | "order-unknown") && position(&window, bounds) {

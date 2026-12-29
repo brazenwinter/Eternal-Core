@@ -41,6 +41,7 @@ import { noWarpFor } from "../resume/quietClose"; // 2.5.0: no Warp for a suspen
 import "./motion.css";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 import { fillStyle } from "../look/motion";
+import { FirstLaunchMoment } from "../newgames/FirstLaunch";
 
 const warpOn = () => coreMarksOn() && eternalSettings().warp;
 const isRealGame = (game: Game | null | undefined): game is Game => !!game && isGame(game) && !isSteamUtility(game);
@@ -131,7 +132,7 @@ export function CoreWarpLaunch({ phase, message }: { phase: string; message?: st
     if (action === "a" && covering) { void core("warp_launcher_step_aside").catch(quiet("warp", "the launcher didn't step aside")); return "silent"; }
     if (action === "b" && shown) { void core("warp_launcher_hide").catch(quiet("warp", "the launcher didn't hide")); return "silent"; }
     return false;
-  }, Layer.update + 30, on && (covering || shown));
+  }, Layer.update + 30, on && (covering || shown) && phase !== "error" && phase !== "timeout"); // Core 3.4.0 (code check N1408): the error screen keeps A and B
   const logo = useLogoBox(root, on, Math.floor(elapsed / 500));
 
   if (!on) return <div ref={root} hidden />;
@@ -150,6 +151,7 @@ export function CoreWarpLaunch({ phase, message }: { phase: string; message?: st
     </div>
     {WARP_PIP_HOOK.render?.({ phase, handoff })}
     <WarpMusic root={root} on={on && !notice} handoff={handoff} />
+    {!notice && <FirstLaunchMoment handoff={handoff} />}{/* 3.4.0 (board M33First): once per game */}
     {!notice && <div className={`core-warp-launch-ui${logo ? " is-placed" : ""}`} data-handoff={handoff || undefined} style={placed}>
       <div className="core-warp-line"><b style={fillStyle(fill / 100)} /></div>
       <div className="core-warp-step" key={words} role="status">{words}</div>
@@ -312,11 +314,21 @@ export function watchWarp() {
   // Launchers: noted when a launch starts, closed (unless downloading) once the last game has ended.
   const realGames = (state: ReturnType<typeof useStore.getState>) =>
     state.running.filter((entry) => entry.detected && isRealGame(state.games.find((game) => game.id === entry.id))).length;
+  // Core 3.4.0 (code check N0456, N1407): never while another game is starting (launching, or running but not yet
+  // detected): the launcher being closed could be the one starting it. The clean-up waits, and runs once that launch
+  // ends with no game.
+  let owed = false;
+  const settled = (state: ReturnType<typeof useStore.getState>) => !state.launching && !state.running.some((entry) => !entry.detected);
   useStore.subscribe((state, previous) => {
     if (!eternalSettings().closeLaunchers) return;
     if (state.launching && !previous.launching) void core("launchers_mark", { fresh: realGames(state) === 0 }).catch(() => {});
-    if (state.running === previous.running) return;
+    if (state.running === previous.running && state.launching === previous.launching) return;
     const before = realGames(previous), now = realGames(state);
-    if (before > 0 && now === 0) void core("launchers_after_game", { othersRunning: false }).catch(() => {});
+    if (now > 0) { owed = false; return; }
+    if (before > 0) owed = true;
+    if (owed && settled(state)) {
+      owed = false;
+      void core("launchers_after_game", { othersRunning: false }).catch(() => {});
+    }
   });
 }

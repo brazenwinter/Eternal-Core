@@ -150,7 +150,14 @@ export function FolderPicker({ onDone, initial = null, title, footerNote, embedd
       if (path) parents.current.set(path, data.parent);
       setResult({ revision: request.revision, scope, listing: data });
     }, () => {
-      if (alive && revision.current === request.revision) setResult((prior) => ({ ...prior, revision: request.revision, scope, failed: true }));
+      if (!alive || revision.current !== request.revision) return;
+      // An initial folder that does not exist yet (such as Aster's default Games folder before the
+      // first install) opens at This PC instead of stranding the picker on an error.
+      if (request.revision === 0 && path) {
+        setRequest({ path: null, revision: ++revision.current });
+        return;
+      }
+      setResult((prior) => ({ ...prior, revision: request.revision, scope, failed: true }));
     });
     return () => { alive = false; };
   }, [path, request.revision, scope, images, audio, allFiles]);

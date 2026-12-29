@@ -58,7 +58,7 @@ fn executable_path(raw: Option<&str>) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn version_of(path: &Path) -> Option<String> {
+pub(crate) fn version_of(path: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
     let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -210,7 +210,9 @@ fn package_versions(stdout: &str, package: &str) -> Option<(String, Option<Strin
     let mut found = stdout.lines().filter_map(|line| {
         let mut fields = line.split_whitespace();
         fields.find(|value| value.eq_ignore_ascii_case(package))?;
-        let installed = fields.next()?;
+        // Core 3.5.0 (code check N0743): winget's approximate "> 1.21.0" is a sign and then the version.
+        let mut installed = fields.next()?;
+        if matches!(installed, "<" | ">") { installed = fields.next()?; }
         let next = fields.next().filter(|value| !value.eq_ignore_ascii_case("winget"));
         Some((installed.to_owned(), next.map(str::to_owned)))
     });
@@ -349,6 +351,11 @@ mod tests {
             "DolphinEmulator.Dolphin"), Some(("5.0".into(), Some("6.0".into()))));
         assert_eq!(package_versions("RetroArch Libretro.RetroArch 1.21.0 winget", "Libretro.RetroArch"),
             Some(("1.21.0".into(), None)));
+        // Core 3.5.0 (code check N0743): winget's approximate installed version.
+        assert_eq!(package_versions("RetroArch Libretro.RetroArch > 1.21.0 winget", "Libretro.RetroArch"),
+            Some(("1.21.0".into(), None)));
+        assert_eq!(package_versions("RetroArch Libretro.RetroArch < 1.21.0 1.22.0 winget", "Libretro.RetroArch"),
+            Some(("1.21.0".into(), Some("1.22.0".into()))));
         assert!(semver("v1.9.10").unwrap() < semver("v1.10.1").unwrap());
         assert_eq!(semver("development-build"), None);
         assert_eq!(official_version("duckstation", "v0.1-11894"), Some([0, 1, 11894, 0]));

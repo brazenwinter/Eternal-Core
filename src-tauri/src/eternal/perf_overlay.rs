@@ -45,6 +45,10 @@ struct Frame {
     position: String,
     colour: String,
     fps: Option<f64>,
+    /// Core 3.4.0: Lossless Scaling's frames beside the game's ("60 → 120"), and its added delay as a live estimate (about one
+    /// real frame held back), for the expanded view only. Never a measurement.
+    generated: Option<f64>,
+    delay_estimate_ms: Option<f64>,
     low: Option<f64>,
     frame_ms: Option<f64>,
     cpu: Option<f64>,
@@ -54,6 +58,8 @@ struct Frame {
     ram_total: Option<u64>,
     vram_used: Option<u64>,
     vram_total: Option<u64>,
+    /// Core 3.5.0 (drawing 49): the card's temperature in °C, from Aster 1.3's sensor (gpu_sensors.rs); None without one.
+    gpu_temp: Option<f64>,
     /// The last minute of frame times (ms), one a second, for the graph.
     history: Vec<f64>,
     lossless: Option<String>,
@@ -86,6 +92,18 @@ pub fn set(app: &AppHandle, options: Options) {
     }
 }
 
+/// Core 3.5.0 (drawing 49): the card's temperature, read through Aster 1.3's sensor (one reader kept for the overlay).
+#[cfg(windows)]
+async fn gpu_temperature() -> Option<f64> {
+    tauri::async_runtime::spawn_blocking(|| {
+        static SENSOR: std::sync::OnceLock<Mutex<Option<crate::system_monitor::VideoMemory>>> = std::sync::OnceLock::new();
+        let mut sensor = SENSOR.get_or_init(|| Mutex::new(crate::system_monitor::VideoMemory::open())).lock().ok()?;
+        sensor.as_mut()?.temperature().map(f64::from)
+    }).await.ok().flatten()
+}
+#[cfg(not(windows))]
+async fn gpu_temperature() -> Option<f64> { None }
+
 fn options() -> Options { OPTIONS.lock().map(|options| options.clone()).unwrap_or_default() }
 
 async fn run(app: AppHandle) {
@@ -106,13 +124,16 @@ async fn run(app: AppHandle) {
                 let number = |key: &str| glance.as_ref().and_then(|value| value.get(key)).and_then(|value| value.as_f64());
                 memory.refresh_memory();
                 let vram = crate::eternal::performance::video_memory();
+                let gpu_temp = gpu_temperature().await;
                 let frame = Frame {
                     level: options.level.clone(), style: options.style.clone(),
                     position: options.position.clone(), colour: options.colour.clone(),
                     fps: reading.as_ref().map(|r| r.fps), low: reading.as_ref().map(|r| r.low), frame_ms: reading.as_ref().map(|r| r.frame_ms),
+                    generated: reading.as_ref().and_then(|r| r.generated),
+                    delay_estimate_ms: reading.as_ref().filter(|r| r.generated.is_some() && r.fps > 0.0).map(|r| (1000.0 / r.fps).round()),
                     cpu: number("cpu"), gpu: number("gpu"), ram: number("memory"),
                     ram_used: Some(memory.used_memory()).filter(|used| *used > 0), ram_total: Some(memory.total_memory()).filter(|total| *total > 0),
-                    vram_used: vram.used, vram_total: vram.total,
+                    vram_used: vram.used, vram_total: vram.total, gpu_temp,
                     history: history.clone(),
                     lossless: options.lossless.clone(), opti: options.opti.clone(),
                     // 2.1.0 (Vonn's 2.0.0 tour): the approval note is the widget's business, never over a game.

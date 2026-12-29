@@ -47,18 +47,20 @@ const SECTION_LISTS: Partial<Record<StoreId, Record<string, string[]>>> = {
 // ---- Lists, read once each (Rust keeps them 6 hours and their last good copy) ---------------------------------------
 
 type ListAnswer = { items: Item[]; failed: boolean; kept: boolean };
-const lists = new Map<string, Promise<ListAnswer>>();
+const lists = new Map<string, { at: number; ask: Promise<ListAnswer> }>();
+/** 3.4.0 (code check N0538/N1419): a list is asked again after half an hour (Rust keeps its own copy, so it's cheap), and
+ *  a failed, old (Rust's last good copy) or empty answer isn't kept at all. */
+const LIST_AGE_MS = 30 * 60_000;
 
 function readList(store: string, list: string): Promise<ListAnswer> {
   const key = `${store}:${list}`;
-  let found = lists.get(key);
-  if (!found) {
-    found = core<ListAnswer>("store_rotation_list", { store, list, country: country(), language: locale().toLowerCase() })
-      .then((answer) => { if (answer.failed) lists.delete(key); return answer; })
-      .catch(() => { lists.delete(key); return { items: [], failed: true, kept: false }; });
-    lists.set(key, found);
-  }
-  return found;
+  const kept = lists.get(key);
+  if (kept && Date.now() - kept.at < LIST_AGE_MS) return kept.ask;
+  const ask = core<ListAnswer>("store_rotation_list", { store, list, country: country(), language: locale().toLowerCase() })
+    .then((answer) => { if (answer.failed || answer.kept || !answer.items.length) lists.delete(key); return answer; })
+    .catch(() => { lists.delete(key); return { items: [], failed: true, kept: false }; });
+  lists.set(key, { at: Date.now(), ask });
+  return ask;
 }
 
 function useList(store: string, list: string | null, active: boolean): ListAnswer | null {
@@ -74,13 +76,15 @@ function useList(store: string, list: string | null, active: boolean): ListAnswe
 
 /** A Microsoft Store list (Aster's own reader), the first two pages. */
 const xboxLists = new Map<string, Promise<Game[]>>();
+const xboxListsAt = new Map<string, number>(); // N0538: read again after half an hour
 function useXboxList(list: string | null, active: boolean): Game[] | null {
   const [games, setGames] = useState<Game[] | null>(null);
   useEffect(() => {
     if (!active || !list) return;
     let live = true;
-    let found = xboxLists.get(list);
+    let found = Date.now() - (xboxListsAt.get(list) ?? 0) < LIST_AGE_MS ? xboxLists.get(list) : undefined;
     if (!found) {
+      xboxListsAt.set(list, Date.now());
       found = Promise.all([xboxPage(list, null, 1), xboxPage(list, null, 2).catch(() => null)])
         .then(([first, second]) => [...first.games, ...(second?.games ?? [])])
         .catch(() => { xboxLists.delete(list); return [] as Game[]; });
@@ -95,12 +99,14 @@ function useXboxList(list: string | null, active: boolean): Game[] | null {
 // ---- Tiles -------------------------------------------------------------------------------------------------------------
 
 function itemTile(item: Item, redraw: () => void): Tile {
-  const next = item.when === "next";
+  // N1419: "next week's" free game counts as upcoming only until its start time; after that it can be claimed.
+  const begun = !!item.starts && Number.isFinite(Date.parse(item.starts)) && Date.parse(item.starts) <= Date.now();
+  const next = item.when === "next" && !begun;
   return {
     id: item.id, title: shownName(item.title), art: [item.wide, item.tall].filter((src): src is string => !!src),
     price: item.free ? (next ? null : t("Free")) : item.price ?? null, cut: item.cut, free: item.free,
     sub: item.starts || item.ends ? freeLine(item) : null,
-    hint: next ? (hasReminder(item.id) ? "Reminder on" : "Remind me") : item.free && item.when === "now" ? `Claim on ${item.store}` : `Open on ${item.store}`,
+    hint: next ? (hasReminder(item.id) ? "Reminder on" : "Remind me") : item.free && (item.when === "now" || begun) ? `Claim on ${item.store}` : `Open on ${item.store}`,
     open: () => {
       if (item.store === "Game Pass") {
         const product = item.id.split(":")[1];

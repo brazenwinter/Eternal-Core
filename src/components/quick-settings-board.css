@@ -23,27 +23,28 @@
   gap: clamp(8px,1.35vw,22px);
   padding: .5rem .25rem 1.2rem;
 }
-.cc-quick-settings-grid[data-quick-group="amd"] {
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) {
   --cc-quick-tile-height: clamp(100px, 12vh, 8.7rem);
 }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-control {
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-control {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   align-items: center;
   gap: .38rem .6rem;
   padding: .85rem 1rem;
 }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-tile.is-level .cc-quick-control {
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-tile.is-level .cc-quick-control {
   padding-block-end: max(25px, 2.45rem);
 }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-control > strong { grid-area: 1 / 1; }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-control > .aster-icon { grid-area: 1 / 2; }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-control > :is(.switch, output) { grid-area: 2 / 1; }
-.cc-quick-settings-grid[data-quick-group="amd"] .cc-quick-pin-mark {
-  position: static;
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-control > strong { grid-area: 1 / 1; }
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-control > .aster-icon { grid-area: 1 / 2; }
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-control > :is(.switch, output) { grid-area: 2 / 1; }
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-pin-mark {
   grid-area: 2 / 2;
   justify-self: end;
 }
+/* A list keeps its arrow in that corner. */
+.cc-quick-settings-grid:is([data-quick-group="amd"], [data-quick-group="lossless"]) .cc-quick-control:has(> .cc-quick-choice-caret) > .cc-quick-pin-mark { margin-inline-end: 1rem; }
 @media (max-width: 1099px) { .cc-quick-settings-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 680px) { .cc-quick-settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .cc-quick-tile {
@@ -83,16 +84,16 @@
 }
 @media (min-height: 821px) {
   /* At 1440p the row height is capped before the font finishes scaling. */
-  .cc-quick-settings-grid:not([data-quick-group="amd"]) .cc-quick-control:not([aria-pressed]) {
+  .cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-control:not([aria-pressed]) {
     gap: .55rem;
   }
 }
 @media (max-height: 680px) {
-  .cc-quick-settings-grid:not([data-quick-group="amd"]) .cc-quick-control {
+  .cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-control {
     padding-block-start: 8px;
     gap: .32rem;
   }
-  .cc-quick-settings-grid:not([data-quick-group="amd"]) .cc-quick-tile:not(.is-level) > .cc-quick-control {
+  .cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-tile:not(.is-level) > .cc-quick-control {
     padding-block-end: 8px;
   }
 }
@@ -128,9 +129,35 @@
 .cc-quick-control output { font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .cc-quick-control .switch { min-width: 0; }
 .cc-quick-tile.is-level .cc-quick-control { padding-block-end: max(22px, 2.25rem); }
-.cc-quick-pin-mark { position: absolute; inset-block-start: .55rem; inset-inline-start: .65rem; color: var(--ink-3); line-height: 0; }
-.cc-quick-pin-mark svg { width: max(14px, 1.35rem); }
-.cc-quick-tile.is-level .cc-quick-pin-mark { inset-inline-start: .5rem; }
+/* Pinned: the word itself, on the row of the control's icon. */
+.cc-quick-control > span.cc-quick-pin-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: .32em;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: .22em .62em .22em .42em;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--cc-highlight) 24%, transparent);
+  color: var(--ink);
+  font-size: max(11px, .88rem);
+  font-weight: 640;
+  line-height: 1.2;
+  animation: cc-quick-pin-in .2s var(--ease-out, ease-out);
+}
+.cc-quick-pin-mark svg { flex: none; width: 1.15em; height: 1.15em; }
+.cc-quick-pin-mark > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes cc-quick-pin-in { from { opacity: 0; scale: .9; } }
+@media (prefers-reduced-motion: reduce) { .cc-quick-control > span.cc-quick-pin-mark { animation: none; } }
+.cc-quick-tile.is-pinned > .cc-quick-control { border-color: color-mix(in srgb, var(--cc-highlight) 42%, var(--stroke)); }
+.cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-tile.is-pinned > .cc-quick-control {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: .5rem;
+}
+.cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-tile.is-pinned > .cc-quick-control > * { grid-column: 1 / -1; }
+.cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-tile.is-pinned > .cc-quick-control > span.cc-quick-pin-mark { grid-area: 1 / 1; }
+.cc-quick-settings-grid:not(:is([data-quick-group="amd"], [data-quick-group="lossless"])) .cc-quick-tile.is-pinned > .cc-quick-control > .aster-icon { grid-area: 1 / 2; }
 .cc-quick-pin-status { color: var(--ink-2); font-size: 1rem; margin: 0; }
 .cc-quick-pin-status:empty { display: none; }
 .cc-quick-slider-track.volume-slider {
@@ -245,8 +272,8 @@
   inset: auto max(calc(5 * var(--shell-px)), .53rem) max(calc(2 * var(--shell-px)), .24rem);
   height: max(calc(9 * var(--shell-px)), .94rem);
 }
-.cc-widgets:has(.cc-widget-audio) { --cc-grid-row-min: max(calc(166 * var(--shell-px)), 11rem); }
-.cc-widget-audio { container: cc-quick-card / size; }
+.cc-widgets:has(.cc-widget-audio, .cc-widget-lossless) { --cc-grid-row-min: max(calc(166 * var(--shell-px)), 11rem); }
+:is(.cc-widget-audio, .cc-widget-lossless) { container: cc-quick-card / size; }
 @container cc-quick-card (max-height: 210px) and ((max-height: 16.41rem) or (not style(--shell-dense: 1))) {
   /* Keep the switch alongside the label in shallow cards. */
   .cc-pinned-settings .cc-quick-control:has(> :is(.switch,.cc-quick-detail)) > .aster-icon { display: none; }

@@ -245,7 +245,13 @@ pub(crate) async fn emulation_scan_catalog(
         });
     }
     if new_only == Some(true) {
-        crate::emulators::retain_new_roms(&app, &mut scan.games);
+        // It asks the disk about every known file.
+        let looking = app.clone();
+        scan.games = tauri::async_runtime::spawn_blocking(move || {
+            let mut games = scan.games;
+            crate::emulators::retain_new_roms(&looking, &mut games);
+            games
+        }).await.map_err(|_| "Could not finish the emulation scan".to_owned())?;
     }
     if !scan.games.is_empty() {
         let folders = emulator_folders(&app);

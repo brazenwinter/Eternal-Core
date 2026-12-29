@@ -2,7 +2,7 @@
 
 Core (GPL-3.0-or-later) is a fork of Aster (see UPSTREAM.md). Beyond Aster, it adapts these, with their notices kept here.
 
-## Scarlett (Quick Resume, Core 2.1.0; Steam downloads, Core 2.3.0)
+## Scarlett (Quick Resume, Core 2.1.0; Steam downloads, Core 2.3.0; Xbox messages, Core 3.5.0)
 
 Core's Quick Resume (src-tauri/src/eternal/resume.rs) follows the approach of Scarlett's Quick Resume
 (https://github.com/Eltarras/scarlett, C#): suspending a game's processes with `NtSuspendProcess`, pushing their memory
@@ -24,6 +24,13 @@ Core 2.4.0 adds, from the same files: Scarlett's passes in Scarlett's order (the
 page's `webapi_token`, the store's `pointssummary/ajaxgetasyncconfig`, the chat page last), the account the Steam app on
 this PC is signed in to (`loginusers.vdf`, as `SteamCommunity.LocalUserId`), and the Downloads check's read of this PC
 in Steam's list (after `SteamRemoteProbe.cs`) in src-tauri/src/eternal/steam_check.rs.
+
+Core 3.5.0's Xbox messages (src-tauri/src/eternal/xbox_messages.rs, src/eternal/friends/XboxChat.tsx and xboxMessages.ts)
+were learned from Scarlett's Xbox friends: messages read from Xbox's messaging service (`xblmessaging.xboxlive.com`, the
+inbox and one conversation), sent through the message outbox (`msg.xboxlive.com`, contract 3), with the Xbox sign-in the
+app already holds. Core's code is its own Rust and TypeScript; it adds the switch that starts off, the look after each send
+before it says Sent, and leaves out the live chat connection, party chat and invites. Like Scarlett, Core says plainly
+that this way in is not approved by Microsoft and may stop working.
 
 ```
 MIT License
@@ -80,3 +87,23 @@ Downloaded from their own sites when a feature needs them, never bundled:
 
 Not used in Core, though Aster has them: RetroBIOS (BIOS files come only from his own RomM) and the hltb-dataset list (Core has its
 own times).
+
+## What came with Aster 1.3.0 (Core 3.5.0)
+
+Aster's own new credits (ILDaviz's contributions, Aster Vision and what it learned from MangoHud, the Vulkan loader, ReShade
+and Borderless Gaming) are in the repo's [CREDITS.md](../../CREDITS.md), which Core keeps and ships.
+
+| Component | What it does in Core | License, and where it's stated |
+|---|---|---|
+| Aster Vision by LoZazaMastro, https://github.com/LoZazaMastro/Aster (`src-tauri/in-game/`, `in_game*.rs`), changed for Core | Drawing over a game in exclusive fullscreen: off for every game, a switch per game, only where the anti-cheat check is clear | GPL-3.0-or-later with section 7 terms (`src-tauri/in-game/NOTICE.md`, shipped as Aster-Vision-NOTICE.md) |
+| Aster 1.3's OptiScaler removal after a crash, ported into `src-tauri/src/eternal/optiscaler.rs` | Takes OptiScaler out of a game that crashed at once with it | GPL-3.0 (the repo's LICENSE) |
+
+## Shop window add-ons (Core 3.5.0, 3.4.0 tour item 17)
+
+Licences checked before bundling: both allow shipping inside Core (GPL-3.0). uBlock Origin Lite is GPL-3.0 like Core itself; autoconsent
+is MPL-2.0, which may be combined with GPL code and is shipped unmodified with its licence.
+
+| Component | What it does in Core | License, and where it's stated |
+|---|---|---|
+| uBlock Origin Lite by Raymond Hill (gorhill) and contributors, https://github.com/uBlockOrigin/uBOL-home (source: https://github.com/gorhill/uBlock, `platform/mv3`) | Blocks ads in Core's shop window, loaded as a browser add-on in the shops' own WebView2 profile; off for a site he allows in the window's X sheet. Taken from its own release by the Windows build (`scripts/eternal/fetch_ublock_lite.py`, pin in `src-tauri/resources/ShopAddons/ublock-lite.json`) | GPL-3.0 (`src-tauri/resources/ShopAddons/uBlock-Origin-Lite-LICENSE.txt`, shipped in `ShopAddons`) |
+| autoconsent by DuckDuckGo, https://github.com/duckduckgo/autoconsent, npm `@duckduckgo/autoconsent` 19.6.0, `dist/autoconsent.standalone.js` unmodified (`src-tauri/vendor/autoconsent/`) | Answers cookie prompts in Core's shop window with the most private choice and hides one that can't be refused; never accepts. Off for a site he allows | MPL-2.0 (`src-tauri/vendor/autoconsent/LICENSE`, shipped as `licenses/autoconsent/LICENSE`) |

@@ -6,6 +6,8 @@ import { bestMatch, orderStreams, QUALITY_FILTERS, streamInfo, type QualityFilte
 import { useSourceRanker } from "./sourcePrefs";
 import { useEternal } from "../settings";
 import { failedWays, onFailedWays, wayFailed } from "./failedWays";
+import { serverBusyUntil, useBusyServers } from "./busyServers";
+import { showJudge } from "./showSources";
 
 /** `all` and `provider`: the title's sources and Aster's source button (All sources or one add-on), as StreamingTab filters them. */
 export function useWaysToWatch(all: Stream[], provider: string, sourceId: string | undefined, locale: string, playable: (stream: Stream) => boolean, show?: string) {
@@ -18,11 +20,19 @@ export function useWaysToWatch(all: Stream[], provider: string, sourceId: string
   const ranker = useSourceRanker(show); // 2.4.0: the show's own preferred add-on first
   // 3.2.0 (V1): X › Use this service first: that debrid service's ways come before every add-on's order.
   const serviceFirst = useEternal("streamServiceFirst");
-  const rank = useMemo(() => streams.map((stream, index) => ranker(stream.provider) - (serviceFirst && infos[index]?.service === serviceFirst ? 1000 : 0)),
-    [streams, ranker, serviceFirst, infos]);
   // 3.3.0 (V3): ways that didn't work within the day are never the Best match and come last ("Didn't work last time").
   const failedSet = useSyncExternalStore(onFailedWays, failedWays);
-  const failed = useMemo(() => infos.map((info) => wayFailed(info.identity)), [infos, failedSet]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 3.5.0 (his 3.4.0 tour, note 24): the show's memory: the source that played its last episode leads among equals, and one
+  // whose earlier episode was an error clip is never the Best match.
+  const judged = useMemo(() => { const judge = showJudge(show, locale); return streams.map((stream) => judge?.(stream)); },
+    [streams, show, locale, failedSet]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rank = useMemo(() => streams.map((stream, index) => ranker(stream.provider) - (serviceFirst && infos[index]?.service === serviceFirst ? 1000 : 0)
+    - (judged[index]?.worked ? 500 : judged[index]?.workedService ? 250 : 0)),
+    [streams, ranker, serviceFirst, infos, judged]);
+  // 3.4.0 (drawing 25): a way on a busy server waits too: last, never the Best match, with when it's tried again.
+  const busyVersion = useBusyServers();
+  const busy = useMemo(() => streams.map((stream) => serverBusyUntil(stream.url)), [streams, busyVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const failed = useMemo(() => infos.map((info, index) => wayFailed(info.identity) || busy[index] !== undefined || !!judged[index]?.failed), [infos, failedSet, busy, judged]); // eslint-disable-line react-hooks/exhaustive-deps
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const best = useMemo(() => bestMatch(infos, streams.map(playable), rank, failed), [infos, streams, rank, failed]);
   const order = useMemo(() => orderStreams(infos, quality, best, rank, failed), [infos, quality, best, rank, failed]);
@@ -38,5 +48,5 @@ export function useWaysToWatch(all: Stream[], provider: string, sourceId: string
     const index = match ? Number(match[1]) : -1;
     return index >= 0 && index < streams.length ? index : -1;
   };
-  return { infos, best, order, quality, setQuality, step, indexOf, failed };
+  return { infos, best, order, quality, setQuality, step, indexOf, failed, busy };
 }

@@ -65,7 +65,8 @@ function holdLengths() {
   const out = {};
   for (const { path, text } of files) {
     if (path === "src/eternal/controls/map.ts") continue;
-    for (const [, name, value] of text.matchAll(HOLD_CONST)) if (value !== "600" && value !== "1000") out[`${path}#${name}`] = Number(value);
+    // 3.5.0: Aster 1.3's holdSpring.ts HOLD_RETURN_MS is how long a ring takes to open again after a release, not a hold.
+    for (const [, name, value] of text.matchAll(HOLD_CONST)) if (value !== "600" && value !== "1000" && !name.endsWith("_RETURN_MS")) out[`${path}#${name}`] = Number(value);
     for (const [, value] of text.matchAll(PRESS_HOLD)) if (value !== "600" && value !== "1000") out[`${path}#usePressHold`] = Number(value);
   }
   return out;

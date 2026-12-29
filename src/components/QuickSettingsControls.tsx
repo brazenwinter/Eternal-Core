@@ -1,4 +1,4 @@
-import { PinOutline } from "./ShortcutGlyph";
+import { PinFilled } from "./ShortcutGlyph";
 import { sliderSound } from "../sound";
 import { useScreenEntry } from "../motion";
 import { motion, useReducedMotion } from "motion/react";
@@ -12,16 +12,20 @@ import { errorText, language, t } from "../i18n";
 import { useInput } from "../input";
 import { sliderJump } from "../rightStick";
 import { saveSettings, toast, useStore } from "../store";
-import type { AudioDeviceKind, AudioEndpoint, AudioEndpoints, Quick } from "../types";
+import type { AudioDeviceKind, AudioEndpoint, AudioEndpoints, Game, Quick } from "../types";
 import { AsterIcon } from "./AsterIcon";
 import { useNvidiaControls } from "./nvidiaControls";
 import { useRadeonControls, type RadeonScale } from "./amdControls";
+import { useLosslessControls, useLosslessFrames, useLosslessScaling, type LosslessControl } from "../losslessScaling";
 import { DisplayModeConfirmation, useDisplayControls } from "./DisplayModePanel";
+import { LosslessFrames } from "./LosslessFrames";
 import { FilterRibbon } from "./FilterRibbon";
 import { useHints, type Hint } from "./Hints";
 import { SpeakerTestPanel } from "./SpeakerTestPanel";
 import { isPowerControl, usePowerControls } from "../usePowerControls";
+import { isHandheldControl, useHandheldControls } from "../useHandheldControls";
 import { ScrollingText } from "./ScrollingText";
+import { settingHelpText } from "./SettingsContext";
 import { SettingsShortcutIcon } from "./SettingsShortcutIcon";
 import { PreferenceDropdown, type PreferenceOption, type PreferenceTrigger } from "./PreferenceDropdown";
 import { SystemMonitor } from "./SystemMonitor";
@@ -56,6 +60,8 @@ declare module "../types" {
 const MAX_PINS = 6;
 const DEFAULT_PINS = ["volume", "microphone", "brightness", "speakers", "system", "power"]; // Core: volume and microphone show as Sound and Microphone
 const retiredPins = new Set(["theme", "accent", "hero", "trailer", "ambient", "compact", "date", "clock", "amd"]);
+// Andrea, 27 Dec: Lossless Scaling is a widget of its own, never a second copy here.
+const isRetired = (id: string) => retiredPins.has(id) || id.startsWith("lossless:");
 const tileSpring = { type: "spring", stiffness: 435, damping: 34, mass: .7 } as const;
 
 function commit(pending: Promise<void>) {
@@ -69,7 +75,7 @@ function updatePins(pins: string[]) {
 function usePins() {
   const stored = useStore((state) => state.settings?.aster?.quickPins);
   const coreMode = useCoreMarks(); // Core
-  return coreAudioPins(stored ? [...new Set(stored.map((id) => id === "mute" ? "microphone" : id).filter((id) => !retiredPins.has(id)))] : DEFAULT_PINS, coreMode); // Core
+  return coreAudioPins(stored ? [...new Set(stored.map((id) => id === "mute" ? "microphone" : id).filter((id) => !isRetired(id)))] : DEFAULT_PINS, coreMode); // Core
 }
 
 function visiblePins(ids: string[], options: Control[]) {
@@ -108,12 +114,13 @@ function deviceLevel(channel: Channel, label: string, icon: string, value: numbe
 }
 
 function useOptions({ quick, audio, selectAudio, selectSpatialAudio, setLevel }: QuickDevice, openPage: (page: QuickPage) => void,
-  display: DisplayControls, details = false, host?: RefObject<HTMLElement | null>): Record<Group, Control[]> {
+  openApp: (app: Game) => void, display: DisplayControls, details = false, host?: RefObject<HTMLElement | null>): Record<Group, Control[]> {
   const coreMode = useCoreMarks(); // Core: Sound and Microphone in place of the four audio controls
   const settings = useStore((state) => state.settings);
   const prefs = settings?.aster;
   const savedPins = usePins();
   const power = usePowerControls(isTauri && (details || savedPins.some(isPowerControl)), host);
+  const handheld = useHandheldControls(details || savedPins.some(isHandheldControl), openApp);
   const radeon = useRadeonControls(details || savedPins.some((id) => id.startsWith("amd:")));
   const nvidia = useNvidiaControls(details || savedPins.some((id) => id.startsWith("nvidia:")));
   const hdr = display.hdr;
@@ -153,6 +160,7 @@ function useOptions({ quick, audio, selectAudio, selectSpatialAudio, setLevel }:
     ],
     performance: [
       ...power.filter((control) => !coreMode || control.id !== "power-plan"), // Core: its own Power plan tile (A = the next plan) is below
+      ...handheld,
       { id: "system", label: t("System monitor"), icon: "activity", kind: "action", run: () => openPage("system") },
       ...(coreMode ? coreQuickControls("system", quick) : []), // Core 2.3.0: power plan, Game Mode, network, controllers
     ],
@@ -161,14 +169,22 @@ function useOptions({ quick, audio, selectAudio, selectSpatialAudio, setLevel }:
       : { ...control, icon: "video", kind: "choice", detail: control.options.find(option => option.id === control.value)?.label }),
     amd: radeon.map((control) => control.kind === "toggle"
       ? { ...control, icon: "video", checked: control.value, run: () => control.set(!control.value) }
-      : { ...control, icon: "video", kind: "level" }),  };
+      : { ...control, icon: "video", kind: "level" }),
+  };
 }
 
+function useLosslessTiles(active: boolean): Control[] {
+  return useLosslessControls(active).map((control): Control => control.kind === "toggle"
+    ? { ...control, icon: "video", run: () => control.set(!control.checked) }
+    : control.kind === "level" ? { ...control, icon: "video" }
+      : { ...control, icon: "video", detail: control.options.find(({ id }) => id === control.value)?.label });
+}
+
+/** Says it in a word: a pin alone in a corner had to be guessed. */
 function PinMark({ label }: { label: string }) {
-  return <span className="cc-quick-pin-mark" title={label} aria-label={label} role="img">
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">
-      <PinOutline />
-    </svg>
+  return <span className="cc-quick-pin-mark">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><PinFilled /></svg>
+    <span>{label}</span>
   </span>;
 }
 
@@ -227,7 +243,9 @@ function useQuickChoice(controls: Control[], root: RefObject<HTMLDivElement | nu
     selection?.select(value);
     return dismiss();
   };
-  useEffect(() => { if (!active) setId(undefined); }, [active]);
+  // A control that goes away takes its list with it: when it came back, the list opened again by itself.
+  const lost = !!id && !selection;
+  useEffect(() => { if (!active || lost) setId(undefined); }, [active, lost]);
   useInput((action) => {
     if (action === "home") return false;
     if (!selection) return "silent";
@@ -254,7 +272,7 @@ function useQuickChoice(controls: Control[], root: RefObject<HTMLDivElement | nu
 function QuickLabel({ id, label, icon }: Pick<Control, "id" | "label" | "icon">) {
   const fallback = <AsterIcon name={icon} />;
   return <>
-    {isPowerControl(id) ? <SettingsShortcutIcon id={id} fallback={fallback} /> : fallback}
+    {isPowerControl(id) || isHandheldControl(id) || id.startsWith("lossless:") ? <SettingsShortcutIcon id={id} fallback={fallback} /> : fallback}
     <strong><ScrollingText text={label} /></strong>
   </>;
 }
@@ -276,7 +294,7 @@ function Tile({ control, focused, editing, pinned, dashboard, onFocus, activate,
   if (coreKind && device) return <CoreAudioTile kind={coreKind} device={device} focused={focused} dashboard={dashboard} onFocus={onFocus} activate={activate} />;
   const slider = control.kind === "level" ? control : null;
   const valueLabel = slider && (slider.scale?.text(slider.value) ?? `${slider.value}%`);
-  const tile = (trigger?: PreferenceTrigger) => <div className={`cc-quick-tile${slider ? " is-level" : ""}${editing ? " is-editing" : ""}`}
+  const tile = (trigger?: PreferenceTrigger) => <div className={`cc-quick-tile${slider ? " is-level" : ""}${editing ? " is-editing" : ""}${pinned ? " is-pinned" : ""}`}
     data-live-slider={!!slider?.scale || undefined}>
     <button type="button" className={`cc-quick-control${focused ? " is-focused" : ""}`}
       data-cc-widget-control={dashboard ? `quick:${control.id}` : undefined} data-quick-option={control.id}
@@ -306,7 +324,7 @@ function Tile({ control, focused, editing, pinned, dashboard, onFocus, activate,
     onFocus={onFocus} onOpen={activate} onSelect={choices.apply} onDismiss={choices.dismiss} trigger={tile} /> : tile();
 }
 
-function adjustLevel(level: Level, action: string) {
+export function adjustLevel(level: Pick<Extract<LosslessControl, { kind: "level" }>, "value" | "set" | "adjust"> & { scale?: RadeonScale }, action: string) {
   const step = level.scale?.step ?? 1;
   const next = sliderJump(action, level.value, 0, level.scale?.max, step);
   if (next !== undefined) {
@@ -369,7 +387,7 @@ function PrimePins() {
   const saved = usePins();
   const display = useDisplayControls(saved.some(id => displayPins.has(id)));
   const device = useDeviceControls(true, saved.some(id => ["audio-output", "audio-input", "microphone", "spatial-audio", ...CORE_AUDIO_PIN_IDS].includes(id))); // Core
-  const options = Object.values(useOptions(device, () => {}, display)).flat();
+  const options = Object.values(useOptions(device, () => {}, () => {}, display)).flat();
   usePinFaces(saved, options);
   return null;
 }
@@ -391,13 +409,13 @@ export function QuickSettingsPrimer({ open }: { open: boolean }) {
   return reading && !open ? <PrimePins /> : null;
 }
 
-export function QuickSettingsPreview({ active, priority, device, openPage }: {
-  active: boolean; priority: number; device: QuickDevice; openPage: (page: QuickPage | null) => void;
+export function QuickSettingsPreview({ active, priority, device, openPage, openApp }: {
+  active: boolean; priority: number; device: QuickDevice; openPage: (page: QuickPage | null) => void; openApp: (app: Game) => void;
 }) {
   const saved = usePins();
   const display = useDisplayControls(isTauri && saved.some((id) => displayPins.has(id)));
   const root = useRef<HTMLDivElement>(null);
-  const options = Object.values(useOptions(device, openPage, display, false, root)).flat();
+  const options = Object.values(useOptions(device, openPage, openApp, display, false, root)).flat();
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
@@ -453,7 +471,8 @@ export function QuickSettingsPreview({ active, priority, device, openPage }: {
         : action === "up" ? index - 2 : action === "down" ? index + 2 : -1;
       return shown[next] ? relocate(shown[next].id) : "edge";
     }
-    if (level && root.current?.contains(document.activeElement)) {
+    const focused = (root.current?.ownerDocument ?? document).activeElement; // the popup has a document of its own
+    if (level && root.current?.contains(focused)) {
       if (action === "b" || action === "a") {
         setEditing(null);
         root.current?.querySelector<HTMLButtonElement>(`[data-quick-option="${level.id}"]`)?.focus({ preventScroll: true });
@@ -463,8 +482,8 @@ export function QuickSettingsPreview({ active, priority, device, openPage }: {
       if (adjustment) return adjustment;
       if (action === "up" || action === "down") return "silent";
     }
-    if (action !== "x" || !root.current?.contains(document.activeElement)) return false;
-    const id = (document.activeElement as HTMLElement).dataset.quickOption;
+    if (action !== "x" || !root.current?.contains(focused)) return false;
+    const id = (focused as HTMLElement).dataset.quickOption;
     if (!id) return false;
     if (shown.filter(Boolean).length < 2) return "edge";
     setEditing(null);
@@ -489,12 +508,107 @@ export function QuickSettingsPreview({ active, priority, device, openPage }: {
     </motion.div>)}
     <button type="button" className="cc-quick-show-all" data-cc-widget-control="quick:all" disabled={!!draft}
       onFocus={() => setEditing(null)} onClick={() => openPage(null)}>{t("Show all")}</button>
-  </div><DisplayModeConfirmation controls={display} priority={priority + 2} />
+  </div><DisplayModeConfirmation controls={display} priority={priority + 2} page={root.current?.ownerDocument} />
   {coreAudio && <CoreAudioMenu device={device} priority={priority + 3} />}{/* Core */}</>;
 }
 
-export function QuickSettingsWidget({ back, priority, device, initialPage = null }: {
+/** The Lossless Scaling card. */
+export function LosslessPreview({ active, priority }: { active: boolean; priority: number }) {
+  const { supported, note } = useLosslessScaling(true);
+  const [grabbed, setGrabbed] = useState(false);
+  useEffect(() => { if (!active) setGrabbed(false); }, [active]);
+  if (!supported) return <div className="cc-widget-state"><p>{note}</p></div>;
+  return <LosslessFrames priority={priority} active={active} grabbed={grabbed} onGrab={setGrabbed} />;
+}
+
+/** The page of the same widget: the frames on one side, every setting beside them. */
+export function LosslessWidget({ back, priority }: { back: () => void; priority: number }) {
+  const { supported, note } = useLosslessScaling(true);
+  const controls = useLosslessTiles(true);
+  const frames = useLosslessFrames(true);
+  const root = useRef<HTMLElement>(null);
+  const board = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLButtonElement>(null);
+  const [place, setPlace] = useState("field");
+  /** The setting under the pointer, while there is one. */
+  const [under, setUnder] = useState("");
+  const [edit, setEdit] = useState<string | null>(null);
+  const choices = useQuickChoice(controls, board, priority, true);
+  // The grid is there only once Lossless Scaling has answered.
+  const columns = useGridColumns(board, supported);
+  const index = controls.findIndex((control) => control.id === place);
+  const selected = controls[index];
+  const editing = selected?.kind === "level" && edit === selected.id;
+  const grabbed = edit === "field" && place === "field";
+  // A setting that goes with another one can disappear under the highlight.
+  const here = place === "field" || place === "switch" || selected ? place : "field";
+  useEffect(() => { if (here !== place) focus(here); }, [here, place]);
+  useEffect(() => { field.current?.focus({ preventScroll: true }); }, [supported]);
+  const focus = (id: string) => {
+    setPlace(id);
+    if (edit !== id) setEdit(null);
+    const target = root.current?.querySelector<HTMLButtonElement>(id === "field" ? ".cc-frames-choice" : id === "switch" ? ".cc-frames-switch"
+      : `[data-quick-option="${CSS.escape(id)}"]`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  // What the setting in hand does, in the room under the tiles.
+  const about = controls.some(({ id }) => id === under) || under === "field" || under === "switch" ? under : here;
+  const topic = about === "field" ? { id: frames?.topic ?? "lossless:frames", label: t(frames?.label ?? "Frame generation") } : about === "switch" ? { id: "lossless:scale", label: "Lossless Scaling" }
+    : { id: about, label: controls.find(({ id }) => id === about)?.label ?? "" };
+  const activate = (control: Control) => {
+    if (control.kind === "level") setEdit(edit === control.id ? null : control.id);
+    else if (control.kind === "choice") return choices.open(control);
+    else control.run();
+  };
+  /** On a narrow screen the settings are under the frames, not beside them. */
+  const stacked = () => !!board.current && !!field.current
+    && board.current.getBoundingClientRect().top >= field.current.getBoundingClientRect().bottom;
+  useInput((action) => {
+    if (action === "home") return false;
+    if (action === "b") return editing ? setEdit(null) : back();
+    if (editing && action !== "a") return adjustLevel(selected, action) || "silent";
+    if (here === "field" || here === "switch") {
+      const button = root.current?.querySelector<HTMLButtonElement>(here === "field" ? ".cc-frames-choice" : ".cc-frames-switch");
+      if (action === "a") return button?.click();
+      if (action === "right" && controls.length) return focus(controls[0].id);
+      if (action === "down" && here === "field" && !root.current?.querySelector<HTMLButtonElement>(".cc-frames-switch")?.disabled) return focus("switch");
+      if (action === "up" && here === "switch") return focus("field");
+      if (action === "down" && controls.length && stacked()) return focus(controls[0].id);
+      return action === "up" || action === "down" || action === "left" || action === "right" ? "edge" : "silent";
+    }
+    if (action === "a" && selected) return activate(selected);
+    if (action === "left" && index % columns === 0 || action === "up" && index < columns && stacked()) return focus("field");
+    const next = action === "left" ? index - 1 : action === "right" ? index % columns + 1 < columns ? index + 1 : -1
+      : action === "up" ? index - columns : action === "down" ? index + columns : undefined;
+    if (next === undefined) return "silent";
+    return controls[next] ? focus(controls[next].id) : "edge";
+  }, priority, !grabbed);
+  useHints(editing ? [["dpad", "Adjust", true], ["b", "Done"], ["home", "Close"]]
+    : [["a", here === "field" ? "Adjust" : selected?.kind === "level" ? "Edit" : "Select"], ["b", "Back"], ["home", "Close"]], priority, !grabbed);
+  return <div className="cc-quick-screen"><section className="cc-quick-settings" aria-label="Lossless Scaling" ref={root}>
+    <div className="cc-widget-heading"><h2>Lossless Scaling</h2></div>
+    {supported ? <div className="cc-frames-page" onPointerLeave={() => setUnder("")} onPointerOver={({ target }) => {
+      const button = (target as Element).closest<HTMLElement>("[data-quick-option], .cc-frames-field, .cc-frames-switch");
+      setUnder(!button ? "" : button.dataset.quickOption ?? (button.classList.contains("cc-frames-field") ? "field" : "switch"));
+    }}>
+      <LosslessFrames priority={priority + 1} active expanded grabbed={grabbed} onGrab={(on) => setEdit(on ? "field" : null)} field={field}
+        focused={here === "field" || here === "switch" ? here : undefined} onFocus={(part) => { setPlace(part); if (part === "switch") setEdit(null); }} />
+      <div className="cc-quick-settings-grid" ref={board} data-quick-group="lossless">
+        {controls.map((control) => <Tile key={control.id} control={control} focused={control.id === here} editing={edit === control.id}
+          onFocus={() => { setPlace(control.id); if (edit !== control.id) setEdit(null); }}
+          onSliderFocus={() => { setPlace(control.id); setEdit(control.id); }}
+          activate={() => { setPlace(control.id); activate(control); }} choices={choices} />)}
+      </div>
+      <div className="cc-frames-help" role="status"><h3>{topic.label}</h3><p>{settingHelpText(topic.id)}</p></div>
+    </div> : <div className="cc-widget-state"><p>{note}</p></div>}
+    {supported && <p className="cc-quick-pin-status" role="status">{note}</p>}
+  </section></div>;
+}
+
+export function QuickSettingsWidget({ back, priority, device, openApp, initialPage = null }: {
   back: () => void;
+  openApp: (app: Game) => void;
   priority: number;
   device: QuickDevice;
   initialPage?: QuickPage | null;
@@ -505,10 +619,10 @@ export function QuickSettingsWidget({ back, priority, device, initialPage = null
   const [focus, setFocus] = useState("");
   const [edit, setEdit] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const display = useDisplayControls(isTauri && !page);
-  const options = useOptions(device, setPage, display, !page, pageFrame);
   const pins = usePins();
   const coreAudio = useCoreMarks(); // Core
+  const display = useDisplayControls(isTauri && !page);
+  const options = useOptions(device, setPage, openApp, display, !page, pageFrame);
   const visible = visiblePins(pins, Object.values(options).flat()).map(({ id }) => id);
   const board = useRef<HTMLDivElement>(null);
   const choices = useQuickChoice(options[group], board, priority, !page);
@@ -521,7 +635,8 @@ export function QuickSettingsWidget({ back, priority, device, initialPage = null
   const selected = controls[index];
   const editing = selected?.kind === "level" && edit === selected.id;
   const choose = (id: Group) => { setGroup(id); setFocus(""); setEdit(null); setStatus(""); };
-  useEffect(() => { if ((group === "amd" || group === "nvidia") && !options[group].length && !page) choose("performance"); }, [group, options.amd.length, options.nvidia.length, page]);
+  useEffect(() => { if ((group === "amd" || group === "nvidia") && !options[group].length && !page) choose("performance"); },
+    [group, options.amd.length, options.nvidia.length, page]);
   const activate = (control: Control) => {
     if (control.kind === "level") setEdit(edit === control.id ? null : control.id);
     else if (control.kind === "choice") return choices.open(control);
@@ -579,7 +694,7 @@ export function QuickSettingsWidget({ back, priority, device, initialPage = null
         activate={() => { setFocus(control.id); activate(control); }} choices={choices} />)}
     </div>
     <p className="cc-quick-pin-status" role="status">{status}</p>
-    <DisplayModeConfirmation controls={display} priority={priority + 2} />
+    <DisplayModeConfirmation controls={display} priority={priority + 2} page={board.current?.ownerDocument} />
     {coreAudio && <CoreAudioMenu device={device} priority={priority + 3} />}{/* Core */}
   </section>}</div>;
 }

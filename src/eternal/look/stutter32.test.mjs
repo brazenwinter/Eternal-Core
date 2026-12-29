@@ -41,7 +41,9 @@ test("the Emulation page: an unchanged RomM list is not published again, and til
   const romm = read("../romm/rommLibrary.ts");
   assert.match(romm, /if \(publishedKey\(list\) !== lastPublished \|\| !useRommLibrary\.getState\(\)\.tiles\.length\) publish\(list\);/);
   assert.match(romm, /function publish\(games: ServerGame\[\]\) \{\n  lastPublished = publishedKey\(games\);/);
-  assert.match(romm, /const launches = ready\.map\(launchText\)\.join\("\\n"\);/);
+  // 3.4.0 (N0505): still one search per console's block of launch lines, never a pass per game.
+  assert.match(romm, /const launches = new Map<string, string>\(\);/);
+  assert.match(romm, /\["\\\\\\\\", "\/", "\\""\]\.some\(\(before\) => text\.includes\(before \+ wanted\)\)/);
   assert.match(romm, /const own = byId\.get\(tile\.id\);/);
   assert.doesNotMatch(romm, /launches\.some\(/);
   assert.doesNotMatch(romm, /games\.find\(\(game\) => PREFIX \+ game\.id === tile\.id\)/);

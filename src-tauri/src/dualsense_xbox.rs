@@ -214,6 +214,8 @@ impl Controller for Pad {
         match self {
             Self::One(pad) => pad.update(input),
             Self::Classic(pad) => {
+                // Core 3.5.0 (code check N0718): like the Xbox One pad, nothing is noted for a tick that sends nothing.
+                if !pad.would_change(input.buttons as u16, input.sticks, input.triggers) { return Ok(false); }
                 crate::guide::note_virtual_pad_report();
                 // The low sixteen bits are XInput's own, the same on both pads.
                 let changed = pad.submit(input.buttons as u16, input.sticks, input.triggers)?;
@@ -416,13 +418,28 @@ fn pad_state(confirmed: bool, foreground: bool, active: bool, released: bool) ->
 /// pad to do now, for the caller to play on the real DualSense; all zero while the game is not in front.
 pub(crate) fn update(now: Instant, foreground: Option<GameProcess>, source: Option<(u32, impl FnOnce() -> XboxInput)>) -> Rumble {
     if !requested() { return Rumble::default(); }
-    let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
-    // A game whose window was never confirmed: it is the one in front that belongs to it.
+    // A game whose window was never confirmed: it is the one in front that belongs to it. Core 3.4.0: looked at
+    // again whenever another window comes in front (a launcher or splash taken first, a game that restarted itself
+    // as a new process), and asked of the launcher with the bridge's lock let go, so neither waits on the other.
+    static LAST_FRONT: Mutex<Option<GameProcess>> = Mutex::new(None);
     if let Some(front) = foreground {
-        for (id, session) in bridge.sessions.iter_mut().filter(|(_, session)| session.kept && session.renderer.is_none()) {
-            if crate::launcher::current_game_audio_process(id, front) { session.renderer = Some(front); }
+        let changed = LAST_FRONT.lock().map(|mut last| last.replace(front) != Some(front)).unwrap_or(true);
+        let unbound: Vec<(String, Instant)> = BRIDGE.lock().unwrap_or_else(|error| error.into_inner()).sessions.iter()
+            .filter(|(_, session)| session.kept && (session.renderer.is_none() || (changed && session.renderer != Some(front))))
+            .map(|(id, session)| (id.clone(), session.requested_at)).collect();
+        let belongs: Vec<(String, Instant)> = unbound.into_iter()
+            .filter(|(id, _)| crate::launcher::current_game_audio_process(id, front)).collect();
+        if !belongs.is_empty() {
+            let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
+            for (id, requested_at) in belongs {
+                if let Some(session) = bridge.sessions.get_mut(&id).filter(|session| session.kept && session.requested_at == requested_at) {
+                    if session.renderer.is_some() { crate::log::info(&format!("[core:pad] the game's window changed; the virtual pad follows it ({id})")); }
+                    session.renderer = Some(front);
+                }
+            }
         }
-    }
+    } else if let Ok(mut last) = LAST_FRONT.lock() { *last = None; }
+    let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     let rumble = bridge.tick(now, foreground, source);
     if bridge.sessions.is_empty() { REQUESTED.store(false, Ordering::Release); }
     rumble

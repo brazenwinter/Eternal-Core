@@ -1,6 +1,7 @@
 // Core's Steam storefront (Core 1.3.0): prices, DLC, the facts each store game carries as tags (reviews, Steam
 // Deck, the price before the discount; src-tauri/src/eternal/store.rs) and the Buy sheet's state.
 // Rust side: src-tauri/src/eternal/storefront.rs (prices, DLC, sorted lists) and buy.rs (the three ways to buy).
+import { growFromPress } from "../perf/motion34"; // Core 3.4.0
 import { create } from "zustand";
 import { api } from "../../api";
 import { errorText, locale, steamLanguage, t } from "../../i18n";
@@ -261,19 +262,39 @@ export async function buyOnXbox(product: string) {
 /** Which game a shop's page was opened for, until its window closes (then: activate the key). */
 const shopPages = new Map<string, Game>();
 
-export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string) {
+/** 3.4.0 (code check N0537/N1420): what Buy was opened for (a DLC's parent, a bundle's package), kept with the game a
+ *  shop's page was opened for, so its key is activated and watched as that DLC, not as a new game. */
+const shopExtras = new Map<number | string, BuyExtra>();
+
+/** 3.4.0 (code check N1427): whether the command went through (its value aside). */
+async function runOk(command: string, args: Record<string, unknown>): Promise<boolean> {
+  try { await core(command, args); return true; }
+  catch (error) { toast(errorText(error), "warn"); return false; }
+}
+
+export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string, price?: string) {
+  const extra = useBuy.getState().extra;
   useBuy.setState({ game: null, extra: {} });
-  shopPages.set(`core-buy:${shop}:${game.steamAppId}`, game);
-  await run("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name) });
-  watchForPurchase(game, "shop");
+  const page = `core-buy:${shop}:${game.steamAppId}`;
+  shopPages.set(page, game);
+  if (game.steamAppId != null && (extra.parent || extra.package)) shopExtras.set(game.steamAppId, extra);
+  growFromPress(); // 3.4.0 (board M34Motion3): the page grows from the press while Core's shop window opens
+  // N1427: a page that didn't open isn't watched for an hour. 3.4.0 (perf slice): the price on Core's top line.
+  if (!(await runOk("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name), price: price ?? null }))) {
+    shopPages.delete(page);
+    return;
+  }
+  watchForPurchase(game, "shop", extra);
 }
 
 /** Steam's "Activate a product" in Core's own store window, with the key filled in when one is given. The key is
  *  passed straight on and never kept; once Steam has it, the game shows up in the library (afterBuy.ts). */
 export async function activateOnSteam(game: Game, key?: string | null) {
   useBuy.setState({ activate: null });
-  await run("steam_activate_product", { key: key ?? null });
-  watchForPurchase(game, "key");
+  const extra = (game.steamAppId != null ? shopExtras.get(game.steamAppId) : undefined) ?? {};
+  if (!(await runOk("steam_activate_product", { key: key ?? null }))) return; // N1427
+  if (game.steamAppId != null) shopExtras.delete(game.steamAppId);
+  watchForPurchase(game, extra.parent && !extra.package ? "dlc" : "key", extra);
 }
 
 // A shop's Edge window closed and Core is in front again: offer to activate the key, and look for the game.

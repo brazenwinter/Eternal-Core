@@ -211,7 +211,13 @@ pub(crate) async fn download(folder: &Path, package: &Package) -> Result<(), &'s
     }
     if bytes.len() as u64 != pin.size || digest(&bytes) != pin.sha256 { return Err("Firmware checksum does not match"); }
     let path = folder.join(pin.version).join(package.filename);
-    tokio::task::spawn_blocking(move || stage(&path, &bytes)).await
+    tokio::task::spawn_blocking(move || {
+        // Core 3.4.0 (N0858): a damaged copy left in this private cache would block the good one, so it goes first.
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !crate::replaced_media::reparse_point(&meta)) {
+            let _ = fs::remove_file(&path);
+        }
+        stage(&path, &bytes)
+    }).await
         .map_err(|_| "Could not save firmware")?.map_err(|_| "Could not save firmware")
 }
 

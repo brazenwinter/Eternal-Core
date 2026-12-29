@@ -23,13 +23,22 @@ export function useCoreFlick(currentKey: string, home: boolean, title: string) {
   const closeRef = useRef<(() => void) | null>(null);
   const [nudge, setNudge] = useState(0);
 
+  // Core 3.4.0 (code check N0455, N1398): the close is the one for the card he confirmed, taken at the press; if the card
+  // changes during the lift (that window went by itself), the timer is cancelled and nothing else is closed.
+  const leaveTimer = useRef(0);
   // Another card, or the window gone: the question goes.
-  useEffect(() => { setStage((now) => now && now.key !== currentKey ? null : now); }, [currentKey]);
+  useEffect(() => {
+    setStage((now) => now && now.key !== currentKey ? null : now);
+    window.clearTimeout(leaveTimer.current);
+  }, [currentKey]);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
   const confirm = () => {
+    const close = closeRef.current;
     setStage({ key: currentKey, step: "leaving" });
-    window.setTimeout(() => {
-      closeRef.current?.();
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => {
+      close?.();
       setStage(null);
     }, reduced ? 0 : LEAVE_MS);
   };

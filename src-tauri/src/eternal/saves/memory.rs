@@ -3,6 +3,12 @@
 //! choice, and a question waiting for him. No token, no save contents. Written the settings-safe way
 //! (settings_guard.rs's rules): loaded before any write, written through a temporary file and a rename, the previous copy
 //! kept as sync.json.prev, and never an emptied list over a full one.
+//!
+//! Core 3.5.0 (N0192 + N1322, his yes 27 Dec 9:49 PM, "a new RomM server starts fresh; the old game links are kept in a
+//! backup"): the record names the server its ids belong to. When the RomM address changes, the old record is copied whole
+//! to sync.server-<time>.json (kept for good, never deleted), and Core starts fresh with the new server: no device id (it
+//! registers again), and each game keeps only what is true on this PC (title, emulator, its save file) while RomM's id, the
+//! agreed save, a waiting question and the sent list go. Nothing on either server and no save on this PC is touched.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -36,6 +42,8 @@ pub struct Game {
     /// Where the save in use came from, in words ("This TV", "Thor"), and when it was written there. None: not known.
     pub from: Option<String>,
     pub from_at: i64,
+    /// Core 3.4.0 (code check 29): RomM sent a save that wasn't written here; nothing goes up by itself until they agree.
+    pub unconfirmed: bool,
 }
 
 /// One save this PC sent to RomM.
@@ -72,6 +80,69 @@ pub struct Memory {
     /// The restore point made before the first sync (backup.rs, kind "before-sync"; kept for good).
     pub backup_point: Option<String>,
     pub games: BTreeMap<String, Game>,
+    /// Core 3.5.0 (N0192 + N1322): the RomM address the ids above belong to (normalised: lower case, no trailing slash).
+    /// None in a record from before 3.5.0: the first sync adopts the address in use, with nothing reset.
+    pub server: Option<String>,
+}
+
+/// The address as the record keeps it: trimmed, lower case, no trailing slash.
+pub fn normalise_server(address: &str) -> String { address.trim().trim_end_matches('/').to_ascii_lowercase() }
+
+/// What a fresh start with a new server keeps of a game: only what is true on this PC.
+fn fresh_game(game: &Game) -> Game {
+    Game { title: game.title.clone(), preset: game.preset.clone(), file: game.file.clone(), last: game.last.clone(), last_at: game.last_at,
+        ..Game::default() }
+}
+
+/// The record after a server change (pure, for the tests): the new server, no device, each game reduced to its PC facts.
+pub fn fresh_for(before: &Memory, server: &str) -> Memory {
+    Memory { version: 1, device_id: None, backup_point: before.backup_point.clone(),
+        games: before.games.iter().map(|(id, game)| (id.clone(), fresh_game(game))).collect(), server: Some(server.to_owned()) }
+}
+
+/// Whether the record belongs to another server than `address` (an empty address or an unnamed record never does).
+pub fn other_server(memory: &Memory, address: &str) -> bool {
+    let now = normalise_server(address);
+    !now.is_empty() && memory.server.as_deref().is_some_and(|kept| kept != now)
+}
+
+/// Core 3.5.0 (N0192 + N1322): called before every sync with the address in use. Same server: nothing. A record from
+/// before 3.5.0: it adopts the address. Another server: the old record is copied whole to a backup first, and only once
+/// that copy is on disk does Core start fresh. Answers false when the fresh start couldn't be made (nothing changed).
+pub fn follow_server(address: &str) -> bool {
+    let now = normalise_server(address);
+    if now.is_empty() { return true; }
+    let current = get();
+    if current.server.is_none() {
+        return change(|memory| memory.server = Some(now.clone()));
+    }
+    if !other_server(&current, address) { return true; }
+    let Some(path) = file() else { return false };
+    let stamp = crate::model::now();
+    let backup = path.with_file_name(format!("sync.server-{stamp}.json"));
+    if !write_backup(&backup, &current) {
+        crate::log::warn("[core:saves] the RomM server changed, but the old record couldn't be backed up, so nothing was reset");
+        return false;
+    }
+    let fresh = fresh_for(&current, &now);
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    // The one write that may drop the device id: the old record is safe in its backup.
+    if !write(&path, &fresh) {
+        crate::log::warn("[core:saves] the RomM server changed; the fresh record couldn't be written, the old one stays");
+        return false;
+    }
+    *loaded = Some(fresh);
+    crate::log::info(&format!("[core:saves] the RomM server changed: starting fresh with it, the old game and device ids are kept in {}",
+        backup.file_name().and_then(|name| name.to_str()).unwrap_or("a backup")));
+    true
+}
+
+fn write_backup(path: &Path, memory: &Memory) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    if std::fs::create_dir_all(parent).is_err() { return false; }
+    let Ok(bytes) = serde_json::to_vec_pretty(memory) else { return false };
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, path).is_ok() && read(path).as_ref() == Some(memory)
 }
 
 static LOADED: Mutex<Option<Memory>> = Mutex::new(None);
@@ -171,6 +242,33 @@ mod tests {
         let mut long = Game { started_at: 10, ..Game::default() };
         long.note_sent("bb", 10 + 30 * 3600);
         assert_eq!(long.sent_save("bb").map(|sent| sent.played), Some(0));
+    }
+
+    #[test]
+    fn a_new_server_starts_fresh_and_the_old_ids_are_kept() {
+        let mut old = Memory { version: 1, device_id: Some("pc-1".into()), backup_point: Some("Core-RP-1-before-sync".into()),
+            server: Some(normalise_server("http://Romm.local:8080/")), ..Memory::default() };
+        old.games.insert("custom:emu-1".into(), Game { title: "Super Metroid".into(), rom_id: Some(42), preset: "retroarch".into(),
+            file: Some("C:/saves/sm.srm".into()), baseline: Some("abc".into()), pending: Some("two-saves".into()), chosen: true,
+            sent: vec![SentSave { hash: "abc".into(), at: 1, played: 2 }], unconfirmed: true, ..Game::default() });
+        assert_eq!(old.server.as_deref(), Some("http://romm.local:8080"));
+        assert!(!other_server(&old, "http://romm.local:8080"), "the same server, written another way");
+        assert!(!other_server(&old, ""), "no address: nothing changes");
+        assert!(other_server(&old, "http://192.168.1.20:8080"));
+        assert!(!other_server(&Memory::default(), "http://anything"), "a record from before 3.5.0 adopts the address");
+        let fresh = fresh_for(&old, "http://192.168.1.20:8080");
+        assert_eq!(fresh.device_id, None);
+        assert_eq!(fresh.backup_point, old.backup_point, "the restore point stays");
+        let game = &fresh.games["custom:emu-1"];
+        assert_eq!((game.title.as_str(), game.preset.as_str(), game.file.as_deref()), ("Super Metroid", "retroarch", Some("C:/saves/sm.srm")));
+        assert_eq!((game.rom_id, game.baseline.as_deref(), game.pending.as_deref(), game.chosen, game.sent.len(), game.unconfirmed),
+            (None, None, None, false, 0, false));
+        // The backup holds the old record whole.
+        let dir = std::env::temp_dir().join(format!("core-saves-server-{}", std::process::id()));
+        let backup = dir.join("sync.server-1.json");
+        assert!(write_backup(&backup, &old));
+        assert_eq!(read(&backup), Some(old.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

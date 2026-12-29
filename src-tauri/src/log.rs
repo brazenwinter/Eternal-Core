@@ -143,6 +143,7 @@ pub fn write(level: &str, msg: &str) {
     let Some(path) = FILE.get() else { return };
     // Core 2.5.0: a Steam account number never reaches the log (eternal/steam_remote.rs).
     let scrubbed = crate::eternal::steam_remote::hide_steam_ids(msg);
+    let scrubbed = crate::eternal::adult::hide_adult(scrubbed); // Core 3.5.0: an adult game's id or name never reaches the log
     let msg: &str = &scrubbed;
     let epoch = (msg == "Home held: dashboard requested").then(|| std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());

@@ -140,33 +140,48 @@ export function ControlPage({ active }: { active: boolean }) {
   const overGame = options.from === "game page";
 
   // The profile shown: the one this game uses for this kind (or the kind's default for every game).
+  // Core 3.4.0 (N0309, N1180): only the latest load lands (a late answer for another controller is dropped).
+  const loadSeq = useRef(0);
   const load = async () => {
+    const seq = ++loadSeq.current;
     try {
       const [all, current] = await Promise.all([controlProfiles(kind), controlProfile(scope === "game" && game ? game.id : null, kind)]);
+      if (seq !== loadSeq.current) return;
       setSaved(all);
       setProfile(current);
-    } catch (error) { toast(errorText(error), "warn"); }
+    } catch (error) { if (seq === loadSeq.current) toast(errorText(error), "warn"); }
   };
-  useEffect(() => { void load(); }, [kind, scope, game?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Core 3.4.0 (N1176): read again whenever the page comes back (the Control Center's widget may have changed the profile).
+  useEffect(() => { if (active) void load(); }, [kind, scope, game?.id, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Makes sure edits land where Changes apply to says, then applies one. */
-  const edit = async (change: (draft: Profile) => void) => {
-    if (!base) return;
-    let target = base;
+  /** Core 3.4.0 (N0306, N1178): the profile an edit lands in, as Changes apply to says (this game's own, made first when it
+   *  still uses Default). Null: it couldn't be made (said). Also null for a profile of another controller (N0309). */
+  const target = async (): Promise<Profile | null> => {
+    if (!base || (base as ProfileM3).kind !== kind) return null;
     try {
-      if (scope === "game" && game && target.id.startsWith("default.")) {
-        target = await gameProfile(game.id, game.name, kind);
-        await chooseProfile(game.id, kind, target.id);
+      if (scope === "game" && game && base.id.startsWith("default.")) {
+        const own = await gameProfile(game.id, game.name, kind);
+        await chooseProfile(game.id, kind, own.id);
+        return own;
       }
-    } catch (error) { toast(errorText(error), "warn"); return; }
-    const next = clone(target);
-    applyInSet(next as ProfileM3, setAt, change); // 3.0.0: into the button set on show, keeping only what differs from Gameplay
+    } catch (error) { toast(errorText(error), "warn"); return null; }
+    return base;
+  };
+  /** Makes sure edits land where Changes apply to says, then applies one. `whole`: a change to the profile itself (its sets),
+   *  never into the set on show. */
+  const edit = async (change: (draft: Profile) => void, whole = false): Promise<boolean> => {
+    const into = await target();
+    if (!into) return false;
+    const next = clone(into);
+    if (whole) change(next);
+    else applyInSet(next as ProfileM3, setAt, change); // 3.0.0: into the button set on show, keeping only what differs from Gameplay
     setProfile(next);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveProfile(next).then((stored) => setSaved((all) => [...all.filter((item) => item.id !== stored.id), stored]))
         .catch((error) => toast(errorText(error), "warn"));
     }, 250);
+    return true;
   };
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
 
@@ -202,7 +217,8 @@ export function ControlPage({ active }: { active: boolean }) {
       }
       if (item.mode) { setMode(item.mode); toast(item.mode === "steam" ? t("Steam Input takes this game") : t("This game sees your controller as it is"), "info"); return; }
       setMode("core");
-      if (game) await chooseProfile(game.id, kind, item.profile ?? null);
+      // Core 3.4.0 (N0307, N1179): a profile picked with a game present is this game's: the page says so, and edits follow.
+      if (game) { await chooseProfile(game.id, kind, item.profile ?? null); setScope("game"); }
       setProfile(await controlProfile(game?.id ?? null, kind).then((p) => game ? p : saved.find((s) => s.id === item.profile) ?? p));
     } catch (error) { toast(errorText(error), "warn"); }
   };
@@ -349,22 +365,34 @@ export function ControlPage({ active }: { active: boolean }) {
     if (!base) return;
     const sets = (base as ProfileM3).sets ?? [];
     const made = newSet(which, has, sets.map((entry) => entry.switch));
-    void edit((draft) => { const d = draft as ProfileM3; d.sets = [...(d.sets ?? []), made]; }).then(() => setSetAt(sets.length + 1));
-    toast(made.switch ? t("{name} added. {button} switches to it", { name: t(made.name), button: nameOf(def, made.switch) }) : t("{name} added. Choose a button to switch to it", { name: t(made.name) }), "info");
+    // Core 3.4.0 (N1182): a set is added to the profile itself (never through the set on show), and said once it is.
+    void edit((draft) => { const d = draft as ProfileM3; d.sets = [...(d.sets ?? []), made]; }, true).then((done) => {
+      if (!done) return;
+      setSetAt(sets.length + 1);
+      toast(made.switch ? t("{name} added. {button} switches to it", { name: t(made.name), button: nameOf(def, made.switch) }) : t("{name} added. Choose a button to switch to it", { name: t(made.name) }), "info");
+    });
   };
   /** Changes the set on show itself (its name, picture, switch), never what it holds. */
-  const changeSet = (change: (set: NonNullable<ProfileM3["sets"]>[number]) => void) => {
+  const changeSet = async (change: (set: NonNullable<ProfileM3["sets"]>[number]) => void) => {
     if (!base || setAt < 1) return;
-    const next = clone(base) as ProfileM3;
+    // Core 3.4.0 (N0306, N1178): into this game's own profile when the page says this game only; a pending edit's save
+    // can't land after it.
+    const into = await target();
+    if (!into) return;
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    const next = clone(into) as ProfileM3;
     const entry = next.sets?.[setAt - 1];
     if (!entry) return;
     change(entry);
     setProfile(next);
     saveProfile(next).catch((error) => setNotSaved(next, error));
   };
-  const removeSet = () => {
+  const removeSet = async () => {
     if (!base || setAt < 1) return;
-    const next = clone(base) as ProfileM3;
+    const into = await target(); // Core 3.4.0 (N0306, N1178)
+    if (!into) return;
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    const next = clone(into) as ProfileM3;
     const gone = next.sets?.[setAt - 1]?.name ?? "";
     next.sets = (next.sets ?? []).filter((_, n) => n !== setAt - 1);
     setSetAt(0); setM3(null); setProfile(next);
@@ -523,7 +551,7 @@ export function ControlPage({ active }: { active: boolean }) {
     {!overGame && <CoreStarfield />}
     <AskPadSheet ask={ask} active={active && !tester} />
     {guitar && pad && !tester ? <GuitarPage active={active} pad={pad} pads={pads} onPickPad={(key) => { setPadKey(key); setFocus(0); }} overGame={overGame} />
-      : tester ? <CheckPage padKey={pad?.key} onLeave={() => setTester(false)} /> : <>
+      : tester ? <CheckPage padKey={pad?.key} onLeave={() => setTester(false)} active={active} /> : <>
       <div className="core-ctl-top">
         <h1>{t("Core Control")}</h1>
         {pads.length > 1 && <PadStrip pads={pads} shown={pad?.key} focused={zone === "pads"} onPick={(key) => { setPadKey(key); setFocus(0); }} />}
@@ -589,7 +617,7 @@ export function ControlPage({ active }: { active: boolean }) {
         </aside>
       </> : <div className="core-ctl-empty">{t("Switch a controller on and press anything. Core Control shows it here.")}</div>}
     </>}
-    <AnimatePresence>{list && <motion.div className="core-ctl-sheet" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <AnimatePresence>{list && active && <motion.div className="core-ctl-sheet" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <RemapList title={list.title} items={list.items} selected={list.selected} priority={PRIORITY + 5} onPick={list.pick} onClose={() => setList(null)} />
     </motion.div>}</AnimatePresence>
     <AnimatePresence>{picker && active && <motion.div key="picker" className="core-ctl-picker-layer" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }}

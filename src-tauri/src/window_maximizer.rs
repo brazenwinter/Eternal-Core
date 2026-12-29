@@ -12,7 +12,7 @@
 //! maximized (launch_feedback.rs), and its first main window is maximized the moment it is shown.
 //! A game's windows are fitted at the event itself: the borderless tools (Borderless Gaming, NoMoreBorder)
 //! look at the windows a few times a second, so the game is first seen in its window. The frame styles and
-//! the geometry are gaming_mode.rs's. A window that already covers its whole screen (fullscreen video, a
+//! the geometry are gaming_mode.rs's, in Borderless Gaming's own order: frame off, sized to the screen, maximized. A window that already covers its whole screen (fullscreen video, a
 //! borderless game, F11 in a browser) is left as it is, and so is an app that keeps undoing the change.
 
 use std::{sync::Mutex, time::{Duration, Instant}};
@@ -40,6 +40,8 @@ struct Kept {
     birth: u64,
     due: Option<Instant>,
     fixes: Vec<Instant>,
+    /// Core 3.5.0 (code check N0939): a refit skipped because the window wasn't in front waits for it to come back.
+    missed: bool,
 }
 
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
@@ -89,6 +91,7 @@ fn fit_game(hwnd: HWND, pid: u32, birth: u64) -> bool {
         if !game_turn(front == hwnd, owner(front), std::process::id(), pid, covers_screen(front)) { return true; }
     }
     if crate::guide::presented() || crate::launch_curtain::live_process_creation(pid) != Some(birth) { return true; }
+    if crate::in_game::kept_window(hwnd) { return true; }
     if !crate::gaming_mode::fit_now(hwnd as isize, pid, true) { return covers_screen(hwnd); }
     let mut games = GAMES.lock().unwrap_or_else(|e| e.into_inner());
     let Some(game) = games.iter_mut().find(|game| game.pid == pid) else { return true };
@@ -243,7 +246,7 @@ fn shown(hwnd: HWND) {
     EXPECTED.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(other, _, _)| other != pid);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if !kept.iter().any(|item| item.hwnd == hwnd as isize) {
-        kept.push(Kept { hwnd: hwnd as isize, pid, birth, due: None, fixes: Vec::new() });
+        kept.push(Kept { hwnd: hwnd as isize, pid, birth, due: None, fixes: Vec::new(), missed: false });
     }
 }
 
@@ -322,7 +325,7 @@ pub(crate) fn keep(hwnd: HWND, pid: u32) {
     {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         kept.retain(|item| item.hwnd != hwnd as isize && alive(item));
-        kept.push(Kept { hwnd: hwnd as isize, pid, birth, due: None, fixes: Vec::new() });
+        kept.push(Kept { hwnd: hwnd as isize, pid, birth, due: None, fixes: Vec::new(), missed: false });
     }
     start_watching();
 }
@@ -344,7 +347,16 @@ unsafe extern "system" fn moved(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND, ob
     }
     // The first fit happens as the window appears; only later moves wait for SETTLE.
     if event == EVENT_OBJECT_SHOW { shown(hwnd); return; }
-    if matches!(event, EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_FOREGROUND) { return; }
+    if event == EVENT_SYSTEM_FOREGROUND {
+        if let Ok(mut kept) = KEPT.try_lock() {
+            if let Some(item) = kept.iter_mut().find(|item| item.hwnd == hwnd as isize && item.missed) {
+                item.missed = false;
+                item.due = Some(Instant::now() + SETTLE);
+            }
+        }
+        return;
+    }
+    if event == EVENT_OBJECT_UNCLOAKED { return; }
     let Ok(mut kept) = KEPT.try_lock() else { return };
     if event == EVENT_OBJECT_DESTROY {
         kept.retain(|item| item.hwnd != hwnd as isize);
@@ -371,9 +383,21 @@ fn settle() {
     };
     for (handle, pid) in due {
         let hwnd = handle as HWND;
-        if busy(hwnd) || crate::launcher::foreground_is_tracked_game(hwnd) || crate::guide::presented()
-            || !crate::app_controller::input_desktop_matches() || !crate::app_controller::permits_game_input(hwnd) { continue; }
-        if !fit(hwnd) { continue; }
+        // Core 3.5.0 (code check N0939): a refit skipped for a moment (a drag paused, Control Center open, another desktop)
+        // is tried again; one skipped because the window isn't in front waits for it to come back.
+        let later = |again: bool| {
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(item) = kept.iter_mut().find(|item| item.hwnd == handle && item.pid == pid && item.due.is_none()) {
+                if again { item.due = Some(Instant::now() + SETTLE); } else { item.missed = true; }
+            }
+        };
+        if crate::launcher::foreground_is_tracked_game(hwnd) { continue; }
+        if busy(hwnd) || crate::guide::presented() || !crate::app_controller::input_desktop_matches()
+            || !crate::app_controller::permits_game_input(hwnd) { later(true); continue; }
+        if !fit(hwnd) {
+            if unsafe { GetForegroundWindow() } != hwnd { later(false); }
+            continue;
+        }
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         let Some(item) = kept.iter_mut().find(|item| item.hwnd == handle && item.pid == pid) else { continue };
         item.fixes.retain(|at| now.saturating_duration_since(*at) < PATIENCE);

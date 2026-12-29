@@ -184,6 +184,8 @@ async fn sync_game(app: &AppHandle, game: &Game, phase: Phase, resolution: Optio
     if latest.is_none() && matches!(direction, Direction::Conflict) && !inventory.files.is_empty() {
         direction = Direction::Upload;
     }
+    // Core 3.4.0 (code check 4): the cloud wasn't checked before this session: an upload over its saves asks first.
+    if phase == Phase::AfterSession { direction = local::guard_missed(direction, local::missed(&game.id), latest.is_none()); }
     let seen = format!("{key}|{}|{cloud_marker}", inventory.marker);
     if let Some(resolution) = resolution {
         if seen != resolution.seen {

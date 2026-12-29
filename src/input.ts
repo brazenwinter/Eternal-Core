@@ -285,8 +285,8 @@ setCueHook((name) => {
 
 export function dispatch(action: Action, repeat = false, origin: InputOrigin = "interface", phase?: PadPhase, key?: string, viewPadId?: number) {
   if (inputWindow !== window && inputWindow.document.body?.inert) return;
-  // Core: A and B swapped on a Nintendo pad when Settings › Controllers asks for it.
-  if (coreNintendoSwap && origin !== "interface" && (action === "a" || action === "b") && padOwnership.owner?.profile.family === "nintendo") action = action === "a" ? "b" : "a";
+  // Core: A and B swapped on a Nintendo pad when Settings › Controllers asks for it. Core 3.4.0 (N0614): pad buttons are
+  // swapped once in pollFrame (coreSwapAB), before the held map and repeats see them, so not here.
   markActivity();
   const woken = wake();
   if (action === "home") {
@@ -373,6 +373,8 @@ export function onHoldOwnerLost(cancel: () => void) {
   });
 }
 
+// Aster 1.3.0's hold Back for Home is left out of Core (category 3, Vonn: B never means Home).
+
 // ---- Which device -------------------------------------------------------
 
 /** Keyboard and pointer use the same hints. The most recent pad input supplies the controller profile. */
@@ -405,7 +407,6 @@ export function usePadFamily() {
 
 // Core: Settings › Controllers can show one style of button prompts and swap A/B on Nintendo pads (src/eternal/devices).
 let corePromptProfile = (profile: PadProfile) => profile;
-let coreNintendoSwap = false;
 export function setCorePadPreferences(prompts: (profile: PadProfile) => PadProfile, nintendoSwap: boolean) {
   corePromptProfile = prompts;
   coreNintendoSwap = nintendoSwap;
@@ -414,6 +415,8 @@ export function setCorePadPreferences(prompts: (profile: PadProfile) => PadProfi
 
 // Core: per-controller button remapping for moving around (Settings › Controllers, src/eternal/devices/remap.ts).
 // `remap` answers the action for a physical button of a pad, null for none, undefined to keep Aster's.
+// Core 3.4.0 (N0614): read once by pollFrame's coreSwapAB (and corePadHas); set by setCorePadPreferences above.
+let coreNintendoSwap = false;
 type CoreRemap = (pad: { native?: NativePad; id?: string }, button: number) => Action | null | undefined;
 let coreRemap: CoreRemap | null = null;
 export function setCoreRemap(remap: CoreRemap | null) { coreRemap = remap; }
@@ -580,6 +583,7 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
   // SDL devices and WebView2 devices have separate ID spaces. Only use one source of
   // navigation actions per frame to avoid replaying the same physical press.
   nativePanelTicket = samples[0]?.panel_ticket;
+  if (samples.length) wakeInput();
   nativeYouTubeBackHeld = samples.some(sample => sample.youtube_back_held);
   const seen = new Set<number>();
   nativeNavigation = samples.map(({ id, buttons, axes, home_chord }) => {
@@ -823,6 +827,26 @@ function corePadRef(pad: NavigationGamepad): CorePadRef {
   const native = pad.index < 0 ? nativeState?.pads.find((item) => item.id === -pad.index - 1) : undefined;
   return { native, id: (pad as Partial<Gamepad>).id };
 }
+/** Core 3.4.0 (N0618): a pad's reference from its index alone (the pad may be gone). */
+function corePadRefOf(index: number): CorePadRef {
+  const native = index < 0 ? nativeState?.pads.find((item) => item.id === -index - 1) : undefined;
+  const id = index >= 0 ? inputWindow.navigator.getGamepads?.()[index]?.id : undefined;
+  return { native, id };
+}
+/** Core 3.4.0 (N0618): a View shortcut or back button held when its pad goes (focus lost, disconnected, forgotten, the Home
+ *  shortcut changed) is told it ended, as the Home interruption does, so a timed hold never completes or sticks. */
+function endHeldShortcuts(index?: number) {
+  for (const [at, pair] of menuPairs) {
+    if (index !== undefined && at !== index) continue;
+    if (pair.with?.size) coreChord?.(corePadRefOf(at), "end", undefined, [...pair.with], true);
+    pair.with = undefined;
+  }
+  for (const [at, spares] of sparesHeld) {
+    if (index !== undefined && at !== index) continue;
+    for (const spare of spares) coreChord?.(corePadRefOf(at), "end", spare, [], false);
+    sparesHeld.delete(at);
+  }
+}
 /** Core 2.2.0: once View and Menu fire picture in picture on any pad, no View or Menu tap counts again, from any pad or
  *  source, until every pad has let go of both for CHORD_SETTLE_MS. The per-pad pairs above are dropped when a pad's
  *  index or source changes mid-chord (picture in picture moves the foreground), which leaked a lone View. */
@@ -860,6 +884,7 @@ export function configureHomeShortcut(index?: number) {
   homeShortcut = next;
   guideScope++;
   browserGuide = undefined;
+  endHeldShortcuts();
   menuPairs.clear();
   chordHeld.clear();
   homeHeld.clear();
@@ -940,6 +965,7 @@ function claimBrowserPad(pad: Gamepad) {
 
 function forgetBrowserPad(index: number) {
   padInputs.delete(index);
+  endHeldShortcuts(index);
   menuPairs.delete(index);
   if (lastPad?.index !== index) return;
   if (deferredBrowserInput?.claim.key === browserClaim?.key) deferredBrowserInput = undefined;
@@ -1200,6 +1226,8 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
         if (!mapped) continue;
         // Core 2.3.0: part of a View chord (a button already held before View went down stays the screen's)
         if (joined && !(held.has(mapped) && !pair?.with?.has(mapped))) { joined.add(mapped); continue; }
+        // Core 3.5.0 (code check N0619): Start touched during View + A ends the chording, but A still belongs to the chord.
+        if (!joined && pair?.with?.has(mapped)) continue;
         if (kept?.has(mapped)) continue; // still held from a chord
         out.add(mapped);
       }
@@ -1218,6 +1246,11 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
         position.x = x;
         position.y = y;
       }
+      // Core 3.4.0 (N0617): View shortcuts (buttons only; the stick is the editor's) and a chord's kept buttons still work
+      // on a screen with a two-axis stick.
+      if (joined || pair?.with?.size) { coreChordFrame(pad, pair!, joined); continue; }
+      if (kept) for (const action of [...kept]) if (!heldOn(pad, action, x, y)) kept.delete(action);
+      if (kept && !kept.size) chordHeld.delete(pad.index);
       continue;
     }
     if (joined) { // Core 2.3.0: the left stick's directions join a View chord too (View + down, held: Sleep)
@@ -1243,7 +1276,8 @@ function activeActions(analog: boolean, position?: { x: number; y: number }): { 
       if (y > STICK) out.add("down");
     }
   }
-  for (const index of menuPairs.keys()) if (!connected.has(index)) menuPairs.delete(index);
+  for (const index of menuPairs.keys()) if (!connected.has(index)) { endHeldShortcuts(index); menuPairs.delete(index); }
+  for (const index of sparesHeld.keys()) if (!connected.has(index)) endHeldShortcuts(index);
   for (const index of chordHeld.keys()) if (!connected.has(index)) chordHeld.delete(index);
   for (const index of homeHeld) if (!connected.has(index)) homeHeld.delete(index);
   for (const index of pendingStick) if (!connected.has(index)) pendingStick.delete(index);
@@ -1286,6 +1320,10 @@ function coreChordFrame(pad: NavigationGamepad, pair: { chord: boolean; with?: S
   const before = pair.with ?? new Set<ChordInput>();
   const now = joined ?? new Set<ChordInput>();
   const ref = corePadRef(pad);
+  // Core 3.4.0 (N0616): noted first, so a shortcut handler that throws isn't sent the same press every frame.
+  pair.with = now;
+  // Core 3.4.0 (N0615): just back in front, buttons still down from before count as held, never as a new press.
+  if (returningPad) return;
   for (const action of now) {
     if (before.has(action)) continue;
     pair.chord = true;
@@ -1294,7 +1332,6 @@ function coreChordFrame(pad: NavigationGamepad, pair: { chord: boolean; with?: S
     coreChord?.(ref, "press", action, [...now], true);
   }
   for (const action of before) if (!now.has(action)) coreChord?.(ref, "release", action, [...now], true);
-  pair.with = now;
 }
 /** Core 2.3.0: a back button pressed on its own (no View): reported as a one-button shortcut, never routed to a screen. */
 function coreSpares(pad: NavigationGamepad, joined: Set<ChordInput> | undefined) {
@@ -1303,6 +1340,8 @@ function coreSpares(pad: NavigationGamepad, joined: Set<ChordInput> | undefined)
   for (const [i, spare] of SPARES) if (pad.buttons[i]?.pressed) down.add(spare);
   const before = sparesHeld.get(pad.index) ?? new Set<SpareButton>();
   if (joined) { for (const spare of down) joined.add(spare); sparesHeld.set(pad.index, down); return; }
+  // Core 3.4.0 (N0615): just back in front, a back button still down from before counts as held, never as a new press.
+  if (returningPad) { if (down.size) sparesHeld.set(pad.index, down); else sparesHeld.delete(pad.index); return; }
   const ref = corePadRef(pad);
   for (const spare of down) if (!before.has(spare)) { markActivity(); setDevice("pad"); coreChord?.(ref, "press", spare, [...down], false); }
   for (const spare of before) if (!down.has(spare)) coreChord?.(ref, down.size ? "release" : "end", spare, [...down], false);
@@ -1337,9 +1376,14 @@ function pausePad() {
   }
 }
 export const mainInputReady = () => mainInputPolled;
+/** Core 3.5.0 (code check N0621): raised when a panel is bound or let go, which starts a loop of its own; a pass that began
+ *  before then doesn't schedule another, so a switch inside a button handler never leaves two loops running. */
+let inputLoop = 0;
 function poll(t: number) {
+  const loop = inputLoop;
   try {
     const listening = pollFrame(t);
+    inputListening = listening;
     if (!mainInputPolled && listening && inputWindow === window) mainInputPolled = true;
   }
   catch (error) {
@@ -1349,7 +1393,7 @@ function poll(t: number) {
       void import("./api").then(({ api }) => api.log("error", `input handler failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`), () => {});
     }
   }
-  finally { scheduleInputFrame(); }
+  finally { if (loop === inputLoop) scheduleInputFrame(); }
 }
 
 /** A line in aster.log about held buttons, at most one every 2 s. */
@@ -1361,8 +1405,28 @@ function logInput(message: string) {
   void import("./api").then(({ api }) => api.log("info", `[ui] input: ${message}`), () => {});
 }
 
+/** Whether the last pass read the pads. The first one that does not still runs at once: it lets go of what is held. */
+let inputListening = true;
+let inputRest: number | undefined;
 function scheduleInputFrame() {
+  if (inputRest !== undefined) { window.clearTimeout(inputRest); inputRest = undefined; }
+  // Behind a game Windows still calls the page visible, and asking for frames kept it awake at the refresh rate of the
+  // screen to read nothing. It looks twenty times a second until the pads are its own again; focus and a sample from
+  // the native side wake it at once.
+  if (inputWindow === window && !window.document.hidden && !inputListening && !resumeAfterYouTubeBack && !acceptsPadInput()) {
+    inputRest = window.setTimeout(() => { inputRest = undefined; poll(performance.now()); }, 50);
+    return;
+  }
   inputFrame = inputWindow.requestAnimationFrame(() => poll(performance.now()));
+}
+function wakeInput() {
+  if (inputRest !== undefined) scheduleInputFrame();
+}
+
+/** Core 3.4.0 (N0614): the Nintendo A/B swap (Settings › Controllers), applied to a pad's action once. */
+function coreSwapAB(action: Action): Action {
+  if (!coreNintendoSwap || (action !== "a" && action !== "b") || padOwnership.owner?.profile.family !== "nintendo") return action;
+  return action === "a" ? "b" : "a";
 }
 
 function pollFrame(t: number) {
@@ -1371,12 +1435,14 @@ function pollFrame(t: number) {
     pausePad();
     // A held button cannot start a second dashboard on focus return.
     if (browserGuide) browserGuide.opened = true;
+    endHeldShortcuts(); // Core 3.4.0 (N0618)
     menuPairs.clear(); chordHeld.clear(); sparesHeld.clear(); // Core: and the View chord's
   }
   const input = listening && entries.some(e => e.verticalStick.current || e.positionStick?.current) ? leadEntry() : undefined;
   const analog = input?.verticalStick.current ? input : undefined;
   const position = input?.positionStick?.current ? { x: 0, y: 0 } : undefined;
-  const { actions: now, vertical, viewPadId } = listening ? activeActions(!!analog, position) : { actions: new Set<Action>(), vertical: 0, viewPadId: undefined };
+  const { actions: rawNow, vertical, viewPadId } = listening ? activeActions(!!analog, position) : { actions: new Set<Action>(), vertical: 0, viewPadId: undefined };
+  const now = new Set<Action>([...rawNow].map(coreSwapAB));
   if (listening && returningPad) {
     if (returningPad.until === Infinity) returningPad.until = t + 50;
     // A real, fresh neutral report is enough to re-arm immediately. The
@@ -1454,9 +1520,12 @@ function pollFrame(t: number) {
     const h = held.get(action);
     if (!h) {
       setDevice("pad");
+      // Core 3.4.0 (N0616): noted as held before the screen hears it, so a handler that throws isn't sent the press again
+      // every frame.
+      const press: { since: number; last: number; owner?: Entry } = { since: t, last: t };
+      held.set(action, press);
       const entry = dispatch(action, false, "browserPad", "press", undefined, action === "view" ? viewPadId : undefined);
-      const owner = entry?.repeatPad.current?.(action) ? entry : undefined;
-      held.set(action, { since: t, last: t, owner });
+      press.owner = entry?.repeatPad.current?.(action) ? entry : undefined;
     } else if (!h.blocked && !h.pointerInterrupted && (h.owner || REPEATS.has(action)) && t - h.since > FIRST_REPEAT) {
       const heldMs = t - h.since;
       const rate = heldMs > REPEAT_ACCELERATES_AFTER ? REPEAT_FAST : REPEAT_SLOW;
@@ -1793,6 +1862,7 @@ function bindInputWindow(window: Window, signal: AbortSignal) {
     const action = KEYS[event.key];
     if (action && repeatingKeys.delete(action)) syncFastNavigation();
   }, { signal });
+  window.addEventListener("focus", wakeInput, { signal });
   window.addEventListener("blur", () => {
     if (inputWindow === window && !acceptsPadInput()) { guideScope++; pausePad(); }
     repeatingKeys.clear();
@@ -1819,15 +1889,19 @@ export function bindPanelInput(panel: Window, ticket: number) {
   // The popup can acquire focus even before the first main-frame sample.
   pausePad();
   bindInputWindow(panel, listeners.signal);
+  inputLoop++;
   scheduleInputFrame();
   return () => {
-    if (inputWindow !== panel) return;
-    if (!panel.closed) panel.cancelAnimationFrame(inputFrame);
+    // Core 3.5.0 (code check N0620): this binding's listeners go whatever came after it; only the binding still current
+    // (same window, same ticket) hands input back to the main window.
     listeners.abort();
+    if (inputWindow !== panel || inputPanelTicket !== ticket) return;
+    if (!panel.closed) panel.cancelAnimationFrame(inputFrame);
     guideScope++;
     inputWindow = window;
     inputPanelTicket = undefined;
     restartPointerTimer = mainPointerTimer;
+    inputLoop++;
     scheduleInputFrame();
   };
 }

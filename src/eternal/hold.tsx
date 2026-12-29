@@ -107,7 +107,8 @@ export function usePressHold({ action, ms, onTap, onDone, where }: {
   /** Spread on the button so a mouse or touch can hold it too; its click then does nothing more. */
   const pointer = {
     onPointerDown: (event: ReactPointerEvent) => { if (event.button === 0) { lastPointer.current = Date.now(); begin("pointer"); } },
-    onPointerUp: () => release("pointer"),
+    // Core 3.4.0 (code check N0408): the click after a long press comes right after this, so it isn't read as a tap.
+    onPointerUp: () => { lastPointer.current = Date.now(); release("pointer"); },
     onPointerLeave: () => { if (run.current?.device === "pointer") cancelWith("pointer"); },
     onPointerCancel: () => { if (run.current?.device === "pointer") cancelWith("pointer"); },
   };

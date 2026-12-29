@@ -281,6 +281,9 @@ pub(crate) async fn clear_profile(app: &AppHandle, label: &str) -> Result<(), St
     .build()
     .map_err(|_| ERROR)?;
     let result = view.clear_all_browsing_data().map_err(|_| ERROR.to_owned());
+    // Core 3.4.0 (code check N0913): WebView2 clears in the background; the window (and so its browser) stays 3 s
+    // before it closes, so the clearing isn't cut short. (The sign-in's cookies are never read to check.)
+    if result.is_ok() { tokio::time::sleep(std::time::Duration::from_secs(3)).await; }
     let _ = view.close();
     result
 }

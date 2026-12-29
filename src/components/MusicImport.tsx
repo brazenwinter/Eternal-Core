@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { cancelMusicScan, listenMusicScan, musicLibrary, type MusicScanProgress } from "../asterApi";
-import { t } from "../i18n";
+import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { usePanelEntry } from "../panelMotion";
+import { toast } from "../store";
 import { AsterProgress } from "./AsterProgress";
 import { EmulationIntroArt } from "./EmulationIntroArt";
 import { useHints } from "./Hints";
@@ -28,7 +29,7 @@ export function MusicImportStage({ progress }: { progress?: MusicScanProgress })
 export function MusicFolderImport({ path, onClose }: { path: string; onClose: () => void }) {
   const animateEntry = usePanelEntry();
   const [progress, setProgress] = useState<MusicScanProgress>();
-  const scan = useRef({ id: crypto.randomUUID(), cancelled: false });
+  const scan = useRef({ id: crypto.randomUUID(), cancelled: false, finished: false });
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -39,11 +40,18 @@ export function MusicFolderImport({ path, onClose }: { path: string; onClose: ()
       dispose = await listenMusicScan((event) => { if (live && event.scanId === id) setProgress(event); }).catch(() => undefined);
       if (!live) { dispose?.(); return; }
       try {
-        const tracks = await musicLibrary(path, true, id, false, true);
-        api.log("info", `music import: folder read from Settings, ${tracks.length} tracks`);
+        // Core 3.4.0 (code check N1020): B pressed while the listener was still being set up counts.
+        if (scan.current.cancelled) api.log("info", "music import: cancelled by the player before reading");
+        else {
+          const tracks = await musicLibrary(path, true, id, false, true);
+          api.log("info", `music import: folder read from Settings, ${tracks.length} tracks`);
+        }
       } catch (reason) {
         api.log(scan.current.cancelled ? "info" : "warn", "music import: " + (scan.current.cancelled ? "cancelled by the player" : "not read: " + String(reason)));
+        // Core 3.4.0 (code check N1021): a folder that couldn't be read says so instead of closing as if it worked.
+        if (!scan.current.cancelled) toast(errorText(reason), "warn");
       }
+      scan.current.finished = true;
       dispose?.();
       window.dispatchEvent(new Event("aster:music-library-refreshed"));
       if (live) close.current();
@@ -57,7 +65,19 @@ export function MusicFolderImport({ path, onClose }: { path: string; onClose: ()
   const cancel = () => {
     if (scan.current.cancelled) return;
     scan.current.cancelled = true;
-    void cancelMusicScan(scan.current.id).catch(() => {});
+    // Core 3.4.0 (code check N1020): the native request may still be waiting to register on the main thread
+    // (MusicLibraryRefresh.tsx retries for the same reason), so ask again every 100 ms until it takes or the scan
+    // ends; if asking fails, B works again.
+    void (async () => {
+      try {
+        while (!scan.current.finished && !await cancelMusicScan(scan.current.id)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+        }
+      } catch (reason) {
+        api.log("warn", "music import: cancel failed: " + String(reason));
+        scan.current.cancelled = false;
+      }
+    })();
   };
   useInput((action) => {
     if (action === "b") return cancel();

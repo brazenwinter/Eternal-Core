@@ -153,7 +153,9 @@ export function steamBlock(link: SteamLink): SteamBlock {
   return !link.installed ? "missing" : !link.remoteControl ? "switch" : !link.running ? "closed" : null;
 }
 
-export type XboxFriend = { key: string; name: string; avatar?: string | null; status: "online" | "idle" | "offline"; game?: string | null; detail?: string | null };
+export type XboxFriend = { key: string; name: string; avatar?: string | null; status: "online" | "idle" | "offline"; game?: string | null; detail?: string | null;
+  /** Core 3.5.0 (board T34Xbox): the last game an offline friend played, and when they were last on (ms). */
+  lastGame?: string | null; seenAt?: number | null };
 export type XboxAnswer = { state: "ok" | "signedOut" | "expired" | "refused" | "busy" | "offline" | "unreadable"; friends: XboxFriend[] };
 export type XboxFeed = { state: XboxAnswer["state"] | "loading"; friends?: XboxFriend[]; good: number };
 
@@ -177,6 +179,87 @@ export function xboxLine(state: XboxFeed["state"]): string | null {
     case "unreadable": return "Xbox answered in a way Core can't read yet.";
     default: return null;
   }
+}
+
+// ---- Xbox messages (Core 3.5.0, tour note 14, board T34Xbox) ---------------------------------------------------------
+
+/** Why messages can't be read or sent: the inbox's state from src-tauri/src/eternal/xbox_messages.rs. */
+export type XboxMessagesState = "ok" | "signedOut" | "expired" | "closed" | "busy" | "offline" | "unreadable" | "unknown";
+export type XboxConversation = { key: string; unread: number; last?: string | null; mine: boolean; at?: number | null };
+export type XboxInbox = { state: XboxMessagesState; conversations: XboxConversation[] };
+export type XboxMessage = { id: string; text: string; mine: boolean; at: number };
+export type XboxThread = { state: XboxMessagesState; messages: XboxMessage[] };
+export type XboxSent = { state: "sent" | "notArrived" | "notSent" | XboxMessagesState; messages: XboxMessage[] };
+
+/** Xbox's own apps stop at 256 characters (xbox_messages.rs MOST_CHARS). */
+export const XBOX_TEXT_LIMIT = 256;
+/** The drawing's three quick replies. */
+export const XBOX_QUICK_REPLIES = ["On my way", "Give me 10 min", "Not tonight"] as const;
+
+/** Why a text can't go, or null. */
+export function xboxTextProblem(text: string): string | null {
+  if (!text.trim()) return "Write something first";
+  if (Array.from(text).length > XBOX_TEXT_LIMIT) return "Xbox takes up to 256 characters";
+  return null;
+}
+
+/** One calm line for each reason messages aren't there. The friends list stays whatever this says. */
+export function xboxMessagesLine(state: XboxMessagesState): string | null {
+  switch (state) {
+    case "closed": return "Xbox closed the way Core reads messages. Your friends are still here.";
+    case "expired": return "Your Xbox sign-in has ended.";
+    case "busy": return "Xbox asked Core to wait a few minutes.";
+    case "offline": return "Xbox didn't answer.";
+    case "unreadable": return "Xbox answered in a way Core can't read yet.";
+    case "unknown": return "Core can't find this friend on Xbox right now.";
+    case "signedOut": return "Sign in to Xbox to see your messages.";
+    default: return null;
+  }
+}
+
+/** What the friend's row says: playing, or (with the switch on) the last game they played, or how they are. */
+export function xboxRowLine(friend: Pick<XboxFriend, "status" | "game" | "detail" | "lastGame">, lastPlayed: boolean): { text: string; playing: boolean } {
+  if (friend.status !== "offline" && friend.game) return { text: friend.game, playing: true };
+  if (friend.status === "offline" && lastPlayed && friend.lastGame) return { text: "Last played {game}", playing: false };
+  if (friend.status === "offline") return { text: "Offline", playing: false };
+  return { text: friend.status === "idle" ? "Away" : "Online", playing: false };
+}
+
+/** The time at the right of a row: minutes, hours, Yesterday, a weekday within the week, else the date. */
+export function xboxWhen(at: number | null | undefined, now: number): { key: string; vars?: Record<string, string | number> } | null {
+  if (!at || at > now + 60_000) return null;
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return { key: "Now" };
+  if (minutes < 60) return { key: "{n} min", vars: { n: minutes } };
+  const day = (time: number) => { const date = new Date(time); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  if (days === 0) return { key: "{n} h", vars: { n: Math.floor(minutes / 60) } };
+  if (days === 1) return { key: "Yesterday" };
+  if (days < 7) return { key: "weekday", vars: { at } };
+  return { key: "date", vars: { at } };
+}
+
+/** Unread from a friend: what Xbox counts, minus what he has already opened here since (seen: friend key → ms). */
+export function xboxUnread(conversation: XboxConversation, seen: Readonly<Record<string, number>>): number {
+  if (conversation.mine || !conversation.unread) return 0;
+  const opened = seen[conversation.key];
+  return opened && conversation.at && conversation.at <= opened ? 0 : conversation.unread;
+}
+
+/** New messages since the last look, for the one small notice: a friend whose newest message is theirs and newer. The
+ *  first look only learns, so nothing old is announced at start. */
+export function xboxNewMessages(before: readonly XboxConversation[] | null, after: readonly XboxConversation[]): XboxConversation[] {
+  if (!before) return [];
+  const old = new Map(before.map((row) => [row.key, row.at ?? 0]));
+  return after.filter((row) => !row.mine && row.last && row.at && row.unread > 0 && row.at > (old.get(row.key) ?? 0));
+}
+
+/** The friend a chat opens on: the one asked for, else the newest unread, else the newest conversation, else the first friend. */
+export function xboxChatFor(wanted: string, friends: readonly { key: string }[], conversations: readonly XboxConversation[], seen: Readonly<Record<string, number>>): string {
+  const known = new Set(friends.map((friend) => friend.key));
+  if (wanted && known.has(wanted)) return wanted;
+  const listed = [...conversations].filter((row) => known.has(row.key)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  return listed.find((row) => xboxUnread(row, seen) > 0)?.key ?? listed[0]?.key ?? friends[0]?.key ?? "";
 }
 
 /** A friend's game in his own library, by its title: Xbox gives a name, not a store id. */

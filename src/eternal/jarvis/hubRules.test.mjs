@@ -1,7 +1,8 @@
 // Run with: node --test src/eternal/jarvis/hubRules.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addTalk, carOf, homeGrid, todayCardsLayout, HUB_SECTIONS, isOn, localDay, nextSection, readTalk, sliderOf, statusPill, stepLevel, TALK_KEEP, tileValue,
+import { readFileSync } from "node:fs";
+import { addTalk, carOf, quietHub, homeGrid, todayCardsLayout, HUB_SECTIONS, isOn, localDay, nextSection, readTalk, sliderOf, statusPill, stepLevel, TALK_KEEP, tileValue,
   toggleWidgetTile, widgetTiles, WIDGET_TILES } from "./hubRules.ts";
 
 const entity = (id, state, more = {}) => ({ id, name: id, domain: id.split(".")[0], state, kind: "toggle", deviceClass: null, unit: null,
@@ -105,4 +106,20 @@ test("Today's cards never leave a hole", () => {
   assert.equal(todayCardsLayout(0), "none");
   assert.equal(todayCardsLayout(3), "three");
   assert.equal(todayCardsLayout(4), "four");
+});
+
+// Join of 3.4.0 (code check N0417, his yes 27 Dec 3:38 PM ET): the house stops answering, nothing old shows as live.
+test("when the house stops answering every tile, security ones too, reads Not answering, and the next good read brings them back", () => {
+  const hub = { label: true, weather: { id: "weather.home", state: "sunny", temperature: 41, unit: "°F" }, entities: [
+    entity("lock.front_door", "locked", { kind: "security" }), entity("cover.garage", "closed", { kind: "security" }),
+    entity("light.hall", "on", { level: 60 }), entity("sensor.car_battery", "81", { deviceClass: "battery", unit: "%" })] };
+  const quiet = quietHub(hub);
+  assert.deepEqual(quiet.entities.map(tileValue), ["Not answering", "Not answering", "Not answering", "Not answering"]);
+  assert.ok(quiet.entities.every((tile) => !isOn(tile)), "nothing lit");
+  assert.equal(quiet.weather, null, "no old weather on Today");
+  assert.equal(carOf(quiet.entities), null, "no old battery on Today");
+  assert.equal(tileValue(hub.entities[0]), "Locked", "the hub it came from is untouched; a fresh read replaces the quiet one");
+  const store = readFileSync(new URL("./homeHub.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(store, /hub: state\.hub \? quietHub\(state\.hub\) : null/, "a failed read quiets the tiles");
+  assert.match(store, /\.then\(\(hub\) => useHomeHub\.setState\(\{ hub, at: Date\.now\(\), error: null \}\)\)/, "a good read brings them back");
 });

@@ -453,7 +453,16 @@ impl GameConfig {
     }
 
     fn change(&self, id: &str, value: Option<&str>) -> Result<(), &'static str> {
-        let row = self.rows().find(|row| row.id() == id).ok_or(WRITE_ERROR)?;
+        let Some(row) = self.rows().find(|row| row.id() == id) else {
+            // N0738 (Core 3.4.0): a saved choice for a setting the catalog no longer has is taken off when it is reset, so a
+            // full reset doesn't stop there for good. (Its row is gone, so its value in the emulator's own file stays.)
+            if value.is_some() { return Err(WRITE_ERROR); }
+            let (stored, mut choices) = self.choices()?;
+            if choices.values.remove(id).is_none() { return Ok(()); }
+            let text = serde_json::to_string_pretty(&choices).map_err(|_| WRITE_ERROR)?;
+            write_emulator_config(&self.choices_file(), stored.as_deref(), &text, WRITE_ERROR)?;
+            return self.sync_vita(&choices);
+        };
         if value.is_some_and(|value| !row.options.iter().any(|(id, _)| id == value)) { return Err(WRITE_ERROR); }
         let (section, key) = placed(row).ok_or(WRITE_ERROR)?;
         let (stored, mut choices) = self.choices()?;

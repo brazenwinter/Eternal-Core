@@ -110,6 +110,9 @@ export function CustomizePage({ game, onClose }: { game: Game; onClose: () => vo
   // One undo: the last change, as a way to put it back.
   const [undo, setUndo] = useState<{ label: string; run: () => Promise<unknown> } | null>(null);
   const remember = useCallback((label: string, ids: string[], art?: Partial<Record<ArtKind, string | null>>) => {
+    // Core 3.4.0 (code check N0398, N1256): a change made on this page is never taken for one made in the Artwork
+    // picker, so its own undo (the whole page) isn't replaced by an art-only one as the pictures are read again.
+    opened.current = null;
     const media = mediaSnapshot(ids);
     const gameId = live.id;
     setUndo({ label, run: async () => {
@@ -135,7 +138,7 @@ export function CustomizePage({ game, onClose }: { game: Game; onClose: () => vo
     const before = picks[slot];
     if (!before) return;
     if (artUndoable(before)) remember(t("the art"), [], { [slot]: before });
-    else setUndo(null);
+    else { opened.current = null; setUndo(null); }
     void api.setArt(live.id, slot, null).then((result) => { publishGameArtwork(slot, result); toast(t("Back to the store's art"), "good"); },
       (error) => toast(errorText(error), "warn"));
   };
@@ -191,7 +194,10 @@ export function CustomizePage({ game, onClose }: { game: Game; onClose: () => vo
     for (const id of mates.ids) {
       const mine = all[id];
       const own = Object.fromEntries(Object.entries(mine?.curtain ?? {}).filter(([key]) => OWN_CURTAIN.includes(key)));
-      entries[id] = { ...mine, ...(copy.theme ? { theme: copy.theme as GameTrack } : {}), ...(copy.curtain ? { curtain: { ...copy.curtain, ...own } as CurtainSettings } : {}) };
+      // Core 3.4.0 (code check N1257): this game's downloaded curtain sound isn't shared, so each mate keeps its own.
+      const keptTrack = (all[live.id]?.curtain as { track?: { downloaded?: boolean } } | undefined)?.track?.downloaded && mine?.curtain?.track
+        ? { track: mine.curtain.track } : {};
+      entries[id] = { ...mine, ...(copy.theme ? { theme: copy.theme as GameTrack } : {}), ...(copy.curtain ? { curtain: { ...keptTrack, ...copy.curtain, ...own } as CurtainSettings } : {}) };
     }
     void patchAster({ gameMedia: withEntries(all, entries) }).then(
       () => toast(mates.ids.length === 1 ? t("Done for 1 more game in {series}", { series: mates.name }) : t("Done for {n} more games in {series}", { n: mates.ids.length, series: mates.name }), "good"),
@@ -212,6 +218,7 @@ export function CustomizePage({ game, onClose }: { game: Game; onClose: () => vo
   const runUndo = () => {
     const step = undo;
     if (!step) return;
+    opened.current = null;
     setUndo(null);
     void step.run().then(() => toast(t("Undone: {what}", { what: step.label }), "good"), (error) => toast(errorText(error), "warn"));
   };

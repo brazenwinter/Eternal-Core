@@ -83,7 +83,9 @@ static RESOLVED: Mutex<Option<HashMap<u32, bool>>> = Mutex::new(None);
 pub fn running_is_tool(id: &str) -> bool {
     let Some(appid) = id.strip_prefix("steam:").and_then(|number| number.parse::<u32>().ok()) else { return false };
     if KNOWN_TOOLS.contains(&appid) { return true; }
-    let cached = CACHE.lock().ok().and_then(|cache| cache.as_ref().and_then(|(_, known)| known.get(&appid).cloned()));
+    // Core 3.4.0: never waits for a read of appinfo.vdf in progress (types_for holds CACHE through it): busy reads as not
+    // known yet, like a fresh id.
+    let cached = CACHE.try_lock().ok().and_then(|cache| cache.as_ref().and_then(|(_, known)| known.get(&appid).cloned()));
     if let Some(kind) = cached { return is_tool_type(&kind); }
     if let Some(tool) = RESOLVED.lock().ok().and_then(|resolved| resolved.as_ref().and_then(|map| map.get(&appid).copied())) { return tool; }
     let fresh = ASKED.lock().map(|mut asked| asked.get_or_insert_with(HashSet::new).insert(appid)).unwrap_or(false);
@@ -141,7 +143,9 @@ pub(crate) fn read_blocks<R: Read + Seek>(mut reader: R, wanted: &HashSet<u32>) 
         if appid == 0 { break; }
         let size = u32_le(&mut reader).map_err(|error| error.to_string())? as usize;
         if !wanted.contains(&appid) || size <= fixed {
-            reader.seek(SeekFrom::Current(size as i64)).map_err(|error| error.to_string())?;
+            // Core 3.4.0: read past it rather than seek: BufReader's seek throws its 256 KB buffer away every time, so
+            // skipping thousands of small entries read the file many times over.
+            std::io::copy(&mut (&mut reader).take(size as u64), &mut std::io::sink()).map_err(|error| error.to_string())?;
             continue;
         }
         if size > 64 * 1024 * 1024 { return Err(format!("entry {appid} too large")); }
@@ -174,7 +178,17 @@ fn string_table<R: Read>(reader: &mut R) -> Result<Vec<String>, String> {
 }
 
 /// `appinfo › common › type` in one entry's binary key values, if it's there.
-fn common_type(data: &[u8], strings: Option<&[String]>) -> Option<String> {
+fn common_type(data: &[u8], strings: Option<&[String]>) -> Option<String> { common_value(data, strings, "type") }
+
+/// `appinfo › common › <name>` in one entry's binary key values, if it's a string there. Core 3.4.0: also the release state
+/// (new_games.rs, "preloadonly" when an owned game can be preloaded).
+pub(crate) fn common_value(data: &[u8], strings: Option<&[String]>, name: &str) -> Option<String> {
+    value_at(data, strings, &["appinfo", "common"], name)
+}
+
+/// Core 3.5.0: a string value at any depth of one entry's binary key values (`appinfo › common › category › category_8`,
+/// Steam's mark for a game Valve Anti-Cheat protects, read by the shared anti-cheat check in anticheat.rs).
+pub(crate) fn value_at(data: &[u8], strings: Option<&[String]>, at_path: &[&str], name: &str) -> Option<String> {
     let mut path: Vec<String> = Vec::new();
     let mut at = 0;
     loop {
@@ -204,8 +218,8 @@ fn common_type(data: &[u8], strings: Option<&[String]>) -> Option<String> {
             0x01 => {
                 let (text, next) = cstring(data, at)?;
                 at = next;
-                if path.len() == 2 && key.eq_ignore_ascii_case("type")
-                    && path[0].eq_ignore_ascii_case("appinfo") && path[1].eq_ignore_ascii_case("common") {
+                if path.len() == at_path.len() && key.eq_ignore_ascii_case(name)
+                    && path.iter().zip(at_path).all(|(have, want)| have.eq_ignore_ascii_case(want)) {
                     return Some(text);
                 }
             }

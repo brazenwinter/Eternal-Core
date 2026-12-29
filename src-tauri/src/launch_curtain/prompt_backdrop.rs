@@ -224,6 +224,9 @@ impl Backdrop {
         if !new_window && self.lifted.is_some_and(|at| at.elapsed() < REASSERT) { return; }
         let layer = self.hwnd as HWND;
         let page = page_of(dialog);
+        // Core 3.4.0 (N0793): another program's windows. One that doesn't answer would hold this watch (and the
+        // black layer) until it does, so it is left for the next pass.
+        if !answers(dialog) || (page != dialog && !answers(page)) { return; }
         if !new_window && page as isize == self.anchor && unsafe { IsWindowVisible(layer) != 0 } && is_above(page, layer) {
             self.lifted = Some(Instant::now());
             return;
@@ -286,8 +289,14 @@ impl Backdrop {
 /// A raised window becomes an ordinary window again, where it is.
 unsafe fn release(dialog: HWND) {
     if IsWindow(dialog) != 0 && GetWindowLongPtrW(dialog, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 {
-        SetWindowPos(dialog, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // N0793: asynchronous, so a window that stopped answering can't hold the layer's close.
+        SetWindowPos(dialog, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
+}
+
+/// N0793: whether another program's window answers within a moment.
+fn answers(window: HWND) -> bool {
+    unsafe { SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 150, std::ptr::null_mut()) != 0 }
 }
 
 impl Drop for Backdrop {

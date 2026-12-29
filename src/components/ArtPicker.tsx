@@ -23,6 +23,8 @@ import { FilterRibbon } from "./FilterRibbon";
 import { FolderPicker } from "./FolderPicker";
 import { Glyph } from "./Glyph";
 import { useHints, type Hint } from "./Hints";
+import { artEdge } from "../artLoader";
+import { GalleryPicture } from "./GalleryPicture";
 import { Img } from "./Img";
 import { FirstVisitGuide, useFirstVisit, type GuideStep } from "./FirstVisitGuide";
 import { PanelList, type PanelRow } from "./PanelList";
@@ -214,7 +216,8 @@ backdrop?: { current?: string;
     ?? state.catalog.find((entry) => entry.id === game.id) ?? state.storeGames[game.id]) ?? game;
   const covered = useStore((s) => s.overlay !== null || s.launching !== null);
   const management = !draft && !backdrop && (managing || (!guide.complete && guide.index >= 2));
-  const activeTab = management ? "saved" : artTab;
+  // Core 3.5.0 (code check N0974): the tab shown is the kind resolved, so an app (no cover tab) opens with Square cover lit.
+  const activeTab = management ? "saved" : meta.tab;
   const tabPanel = useScreenEntry<HTMLDivElement>(activeTab);
   const tabs = [...kinds.map(({ tab, label }) => ({ id: tab, label })), ...(draft || backdrop ? [] : [SAVED_TAB])];
   const grid = useRef<HTMLDivElement>(null);
@@ -407,7 +410,7 @@ backdrop?: { current?: string;
     if (to === activeTab) return "edge" as const;
     if (to === "saved") return openSaved();
     setManaging(false);
-    if (to !== artTab) {
+    if (to !== meta.tab) {
       setArtTab(to);
       setIndex(0);
     }
@@ -617,7 +620,7 @@ backdrop?: { current?: string;
               disabled={busy}
               onFocus={() => setSavedKind(id)} onClick={() => editSaved(id)}>
               <span className="art-saved-media" style={proportions(ratio, size)}>
-                <Img srcs={sources} className="art-saved-image"
+                <Img srcs={sources} className="art-saved-image" preview={artEdge.cover()}
                   onLoad={(_src, size) => rememberSize(sizeKey, size)} fallback={<span aria-hidden="true">—</span>} />
               </span>
               <span className="art-saved-meta">
@@ -712,7 +715,7 @@ backdrop?: { current?: string;
                           }}
                         >
                           {tile.srcs ? (
-                            <Img srcs={tile.srcs} className="artpick-img artwork-proportional-img" showLoading lazy
+                            <GalleryPicture choice={tile.choice} srcs={tile.srcs} className="artpick-img artwork-proportional-img" showLoading lazy preview={artEdge.cover()}
                               hero={kind === "hero" ? tile.choice?.url ?? true : undefined}
                               onLoad={(_source, size, cropped, original) => {
                                 rememberSize(sizeKey, cropped ? size : tile.dimensions ?? size);
@@ -777,9 +780,12 @@ backdrop?: { current?: string;
         }} />}
       <AnimatePresence>{panel === "filters" && <ArtworkFilterPanel key="filters" groups={filterGroups} close={closeFilters} active={!prompt}
         returningFromProducts={returningFromProducts.current}
-        reset={serverFilter !== "{}" || !community || provider !== "steamgriddb" ? () => {
+        reset={serverFilter !== "{}" || !community || (hasSteamGridDbKey && provider !== "steamgriddb") ? () => {
           if (community) setFilter({});
-          if (!community || provider !== "steamgriddb") selectSource("steamgriddb");
+          // Core 3.4.0 (code check N0972): without a SteamGridDB key a reset never leaves for Settings; from the store's
+          // own art it goes to LaunchBox, which needs no key.
+          if (hasSteamGridDbKey) { if (!community || provider !== "steamgriddb") selectSource("steamgriddb"); }
+          else if (!community) selectSource("launchbox");
         } : undefined} />}</AnimatePresence>
       {panel === "products" && createPortal(<div ref={productPanel} className="artpick-products" inert={prompt}><PanelList entryAnimation={false} initialId={product?.id} inputPriority={Layer.modal + 3} title={t("Choose a game")} rows={menuRows} active={!prompt} themedScroll syncFocus onClose={returnFromProducts}>
         {productNote === "…" ? <AsterLoader variant="block" delay={200} />

@@ -43,9 +43,14 @@ type PlayerProps = {
   /** Core 2.0.0: the Next episode card (src/eternal/streams), and word that this stream couldn't play, so the next
    *  source can be tried. */
   upNext?: UpNext;
-  onFailed?: (reason: string) => void;
+  onFailed?: (reason: string) => void | boolean; // Core 3.4.0 (M34Steady): true, the caller takes over (mpv only)
   /** Core 2.0.0: the first picture is on screen. */
   onStarted?: () => void;
+  /** Core 3.4.0 (Simkl): paused or playing again, after the first picture. */
+  onPaused?: (paused: boolean) => void;
+  /** Core 3.5.0 (note 24): the item's own length as soon as it is known, before a picture shows; true, it's an add-on's
+   *  error clip and the caller already moved on to the next way. */
+  onLength?: (duration: number) => boolean | void;
 };
 
 export const playerPriority = Layer.page + 1;
@@ -271,7 +276,7 @@ const mediaProblems = {
 } as const;
 type MediaProblem = keyof typeof mediaProblems;
 
-function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onRetry, upNext, onFailed, onStarted }: PlayerProps) {
+function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSeconds, shoulderSeekSeconds, onRetry, upNext, onFailed, onStarted, onLength }: PlayerProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(true);
@@ -303,6 +308,9 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
   });
   const conversionMode = useRef<"copy" | "aac" | CinemaEncoder>("copy");
   const conversionAtRef = useRef(conversionAt);
+  // Core 3.4.0 (code check 52): the conversion's error handler calls the latest recoverConversion, not the one from the
+  // render that started it (that one had no first frame yet, so it went back to where the conversion began).
+  const recoverRef = useRef<((problem: MediaProblem, detail?: string) => void) | null>(null);
   const conversionAudio = useRef<number | undefined>(undefined);
   const requestedAudio = useRef<number | undefined>(undefined);
   const keepAudioPaused = useRef(false);
@@ -472,7 +480,7 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
         ...input, audioTrack: conversionAudio.current, copyVideo, copyAudio: mode === "copy",
         encoder: copyVideo ? undefined : mode as CinemaEncoder,
         hdr: metadata && !Array.isArray(metadata) ? metadata.hdr ?? undefined : undefined,
-      }, (error) => recoverConversion(error === "cinema-transcode-timeout" ? "timeout" : "decode", error), (length) => {
+      }, (error) => { if (active) recoverRef.current?.(error === "cinema-transcode-timeout" ? "timeout" : "decode", error); }, (length) => {
         if (!active || attempt !== playbackGeneration.current) return;
         const full = conversionAt + length;
         const known = probedDuration.current ?? data.durationHint;
@@ -582,7 +590,8 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
   const [captionUrl, setCaptionUrl] = useState("");
   const externalCaption = useRef<HTMLTrackElement>(null);
   const [externalTrack, setExternalTrack] = useState<TextTrack | null>(null);
-  useLayoutEffect(() => { setExternalTrack(captionUrl ? externalCaption.current?.track ?? null : null); }, [captionUrl]);
+  // 3.4.0 (N1101): every attempt remounts <video> and its <track>, so the new track is picked up even at the same captions address.
+  useLayoutEffect(() => { setExternalTrack(captionUrl ? externalCaption.current?.track ?? null : null); }, [captionUrl, attempt]);
   useEffect(() => {
     const element = externalCaption.current;
     if (!element) return;
@@ -600,7 +609,7 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
       element.removeEventListener("load", loaded);
       element.track.removeEventListener("cuechange", changed);
     };
-  }, [captionUrl]);
+  }, [captionUrl, attempt]);
 
   const seen = useRef(0);
 
@@ -783,6 +792,7 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
     api.log("info", `Cinema stream-copy playback recovery (${conversionMode.current})`);
     startConversion(time + (firstFrame ? element?.currentTime ?? 0 : 0));
   };
+  recoverRef.current = recoverConversion;
   const retry = async () => {
     if (onRetry) {
       saveProgress();
@@ -935,6 +945,8 @@ function NativePlayback({ data, active, onClose, onProgress, nextEpisode, seekSe
   };
   const updateDuration = () => {
     if (conversionAt != null) return;
+    const own = directDuration(video.current?.duration);
+    if (own) onLength?.(own); // Core 3.5.0 (note 24): the item's own length, never the title's hint
     const total = probedDuration.current ?? directDuration(video.current?.duration, data.durationHint);
     if (!total) return;
     playingDuration.current = total;

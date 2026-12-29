@@ -41,3 +41,7 @@ html.core-perf-overlay-window .core-ovl { font-size: 1rem; }
 .core-ovl.at-top-center .core-ovl-graph, .core-ovl.at-bottom-center .core-ovl-graph { margin-inline: auto; }
 .core-ovl-graph polyline { stroke: #FF5C77; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .core-ovl-mid { stroke: rgb(244 244 241 / .22); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+
+/* Core 3.4.0: Lossless Scaling's frames beside the game's ("60 → 120"); the made number a little lighter than the real one. */
+.core-ovl-arrow { opacity: .6; }
+.core-ovl-made { opacity: .85; }

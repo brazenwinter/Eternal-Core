@@ -24,6 +24,10 @@ pub struct Choice {
     pub flow: u32,
     /// "off" | "ls1" | "fsr"
     pub scaling: String,
+    /// Core 3.4.0: Core's own overlay shows Lossless Scaling's frames ("60 → 120"), so its own counter is turned off in Core's
+    /// profile for the game (only where the profile has that setting).
+    #[serde(default)]
+    pub hide_counter: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -107,6 +111,10 @@ fn build(text: &str, game: &str, exe: &str, choice: &Choice) -> Result<(String, 
     }
     let scaling = match choice.scaling.as_str() { "ls1" => "LS1", "fsr" => "FSR", _ => "Off" };
     if set_child(&mut profile, |name| matches!(lower(name).as_str(), "scalingtype" | "scalingmode"), scaling).is_some() { applied.push("Scaling".into()); }
+    // Core 3.4.0: Lossless Scaling's own frame counter, off while Core's overlay shows its frames (on again otherwise).
+    if set_child(&mut profile, |name| lower(name) == "drawfps", if choice.hide_counter { "false" } else { "true" }).is_some() && choice.hide_counter {
+        applied.push("Counter off".into());
+    }
     let mut out = text.to_string();
     match ours {
         Some(node) => out.replace_range(node.range(), &profile),
@@ -132,25 +140,64 @@ pub fn save(game: &str, exe: &str, choice: &Choice) -> Result<Saved, String> {
     let backup = path.with_extension("xml.core-backup");
     let stale = std::fs::metadata(&backup).and_then(|meta| meta.modified()).map(|at| at.elapsed().map(|age| age.as_secs() > 86_400).unwrap_or(true)).unwrap_or(true);
     if stale { std::fs::copy(&path, &backup).map_err(|_| "Couldn't keep a copy of Lossless Scaling's settings")?; }
-    std::fs::write(&path, out).map_err(|_| "Couldn't save Lossless Scaling's settings")?;
+    // Core 3.4.0 (code check N0143): never empty the live file first. A full disk or Core ending mid-write left Settings.xml
+    // empty or cut short; the new text goes to a file beside it, flushed, then renamed over it.
+    if let Err(error) = replace_file(&path, out.as_bytes()) {
+        crate::log::warn(&format!("[core] lossless scaling: profile not saved, Settings.xml left as it was ({error})"));
+        return Err("Couldn't save Lossless Scaling's settings".into());
+    }
     crate::log::info(&format!("[core] lossless scaling: profile saved for {game} ({})", saved.applied.join(", ")));
     Ok(saved)
+}
+
+/// Writes `bytes` to a temporary file in the same folder, flushes it to disk, then renames it over `path`, so the old file
+/// stays whole until the new one is complete. The temporary file is removed if anything fails.
+pub(crate) fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let temp = path.with_file_name(format!("{name}.core-new"));
+    let result = (|| {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&temp); }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn replace_file_swaps_the_whole_file_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("core-ls-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Settings.xml");
+        std::fs::write(&path, "old").unwrap();
+        replace_file(&path, b"new text").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new text");
+        assert!(!dir.join("Settings.xml.core-new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Settings><GameProfiles><Profile><Title>Default</Title><Filter /><FrameGeneration>Off</FrameGeneration><LSFG3Multiplier>2</LSFG3Multiplier><FlowScale>1</FlowScale><ScalingType>LS1</ScalingType></Profile></GameProfiles></Settings>"#;
 
     #[test]
     fn adds_cores_own_profile_from_the_default() {
-        let choice = Choice { framegen: "x3".into(), target: 60, flow: 75, scaling: "off".into() };
+        let choice = Choice { framegen: "x3".into(), target: 60, flow: 75, scaling: "off".into(), hide_counter: false };
         let (out, saved) = build(XML, "Starfield", "Starfield.exe", &choice).unwrap();
         assert!(out.contains("<Title>Core · Starfield</Title><Filter>Starfield.exe</Filter><FrameGeneration>LSFG3</FrameGeneration><LSFG3Multiplier>3</LSFG3Multiplier><FlowScale>0.75</FlowScale><ScalingType>Off</ScalingType>"));
         assert!(out.contains("<Title>Default</Title>"));
         assert_eq!(saved.applied, vec!["Frame generation", "Multiplier", "Flow scale", "Scaling"]);
+        // A profile with Lossless Scaling's own counter: off only while Core's overlay shows the frames.
+        let with_counter = XML.replace("<ScalingType>LS1</ScalingType>", "<ScalingType>LS1</ScalingType><DrawFps>true</DrawFps>");
+        let (hidden, saved) = build(&with_counter, "Starfield", "Starfield.exe", &Choice { hide_counter: true, ..choice.clone() }).unwrap();
+        assert!(hidden.contains("<Title>Core · Starfield</Title>") && hidden.matches("<DrawFps>false</DrawFps>").count() == 1);
+        assert!(saved.applied.contains(&"Counter off".to_string()));
         // Saving again changes Core's profile in place.
         let (again, _) = build(&out, "Starfield", "Starfield.exe", &Choice { framegen: "off".into(), ..choice }).unwrap();
         assert_eq!(again.matches("Core · Starfield").count(), 1);

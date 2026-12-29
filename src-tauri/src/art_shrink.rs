@@ -158,7 +158,11 @@ fn shrink(path: &Path, len: u64) -> Result<Option<u64>, String> {
         }
         _ => return Ok(None),
     }
-    let temp = path.with_extension(format!("{}.shrink.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("img")));
+    // Core 3.5.0 (code check N0646): a name of its own per write, so the ten-minute pass and a fresh download of the same picture
+    // never write one temp file at once.
+    static TEMPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let serial = TEMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = path.with_extension(format!("{}.{}-{serial}.shrink.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("img"), std::process::id()));
     let written = fs::File::create(&temp).and_then(|mut file| file.write_all(&out).and_then(|_| file.sync_all()));
     if let Err(error) = written.and_then(|_| fs::rename(&temp, path)) {
         let _ = fs::remove_file(&temp);

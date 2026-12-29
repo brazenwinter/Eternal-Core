@@ -7,7 +7,8 @@ import { create } from "zustand";
 import { api, isTauri, type ConnectedController } from "../../api";
 import { chosenScreen } from "../screens/chosen"; // 3.3.0: the screen chosen for Core
 import { readDisplayModes, previewDisplayMode, finishDisplayMode, setDisplayHdr } from "../../displayModes";
-import { discoverEmulators, installEmulator, type SavedEmulatorProfile } from "../../emulator";
+import { discoverEmulators, emulatorPresets, installEmulator, type SavedEmulatorProfile } from "../../emulator";
+import { missingNames, type Dead } from "../emulation/missingRules"; // Core 3.5.0 (tour 28)
 import { errorText, t } from "../../i18n";
 import { notify } from "../../notifications";
 import { openAsterSettings } from "../../settingsRoute";
@@ -164,10 +165,17 @@ async function emulatorRows(): Promise<HealthRow[]> {
     const foundPaths = new Set(found.map((emulator) => path(emulator.executable)));
     const names = [...new Set([...found.map((emulator) => emulator.preset), ...profiles.map((profile) => profile.preset)])]
       .map((preset) => profiles.find((profile) => profile.preset === preset)?.name || preset).filter(Boolean);
-    const missing = profiles.filter((profile) => profile.executable && !foundPaths.has(path(profile.executable)))
+    const gone = profiles.filter((profile) => profile.executable && !foundPaths.has(path(profile.executable)))
       .filter((profile) => !found.some((emulator) => emulator.preset === profile.preset));
+    // Core 3.5.0 (tour 28): a gone emulator whose console now plays with its usual one (xemu to xbased) isn't missing; one
+    // whose usual one isn't here yet names that one, since that's the emulator the console needs.
+    const dead = gone.length ? await core<Dead[]>("emu_dead_emulators").catch(() => [] as Dead[]) : [];
+    const copies = gone.length ? await core<{ preset: string; installed: boolean }[]>("emu_core_copies").catch(() => []) : [];
+    const present = new Set([...found.map((emulator) => emulator.preset), ...copies.filter((copy) => copy.installed).map((copy) => copy.preset)]);
+    const missing = missingNames(gone.map((profile) => ({ id: profile.id, preset: profile.preset, name: profile.name || profile.preset })), dead, present,
+      (preset) => emulatorPresets.find((entry) => entry.id === preset)?.name ?? preset);
     const rows: HealthRow[] = [missing.length
-      ? { id: "emulators", group: "apps", state: "warn", title: t("Emulators"), detail: t("Set up but not found: {names}", { names: list(missing.map((p) => p.name)) }) }
+      ? { id: "emulators", group: "apps", state: "warn", title: t("Emulators"), detail: t("Set up but not found: {names}", { names: list(missing) }) }
       : { id: "emulators", group: "apps", state: names.length ? "ok" : "unknown", title: t("Emulators"),
         detail: names.length ? t("{n} found: {names}", { n: names.length, names: list(names) }) : t("None found") }];
     const cemu = found.some((emulator) => emulator.preset === "cemu") || profiles.some((profile) => profile.preset === "cemu" && foundPaths.has(path(profile.executable)));

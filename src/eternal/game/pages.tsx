@@ -19,7 +19,9 @@ function closeCoreGamePage() {
   const page = useCoreGamePage.getState().page;
   useCoreGamePage.setState({ page: null });
   // Core 2.5.0: a store game's DLC page (its page's DLC button) goes back to that page, not to Options.
-  if (page && page.from !== "page" && page.kind !== "customize" && !page.game.tags?.includes("store")) openGameMenu(page.game);
+  // Core 3.4.0 (code check N1269): Options gets the game as it is now (a tag or sort name changed on the page).
+  const game = page && (useStore.getState().games.find((entry) => entry.id === page.game.id) ?? page.game);
+  if (page && game && page.from !== "page" && page.kind !== "customize" && !page.game.tags?.includes("store")) openGameMenu(game);
 }
 
 /** Back from the Launch through page to Game settings, without closing the game menu. */

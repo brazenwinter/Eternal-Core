@@ -77,6 +77,13 @@ export function applyCaptureEvent(event: CaptureEvent) {
     saved: event.kind === "failed" ? state.saved : state.saved + 1,
   }));
   window.setTimeout(() => { if (useCapture.getState().toast?.id === id) useCapture.setState({ toast: null }); }, TOAST_MS);
+  // Core 3.4.0 (code check N1350): a screenshot that failed, or the last-30-seconds clip, during his own recording would
+  // take the REC pill away while it still records: ask Rust whether a clip is still running and keep the pill if so.
+  if (isTauri && (event.kind === "clip" || event.kind === "failed")) {
+    void core<{ recordingSince: number | null }>("capture_status").then((status) => {
+      if (status.recordingSince) useCapture.setState({ recordingSince: status.recordingSince, saving: null });
+    }).catch(() => {});
+  }
 }
 
 /** "0:42", "12:05", "1:02:10". */

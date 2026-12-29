@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { stageText } from "../locales/now-playing-stage";
 import { useLyrics, type LyricsTrack } from "../lyrics";
 import { lineAtTime } from "../lyricsCore";
+import { outOfSight } from "../store";
 import { Img } from "./Img";
 import "./now-playing-lyrics.css";
 
@@ -72,6 +73,7 @@ export function NowPlayingLyrics({ track, title, artist, cover, active, playing,
     const view = scroller.current;
     if (!active || !view || !lines?.length) return;
     let frame = 0;
+    let rest = 0;
     let last = performance.now();
     let lastRead = 0;
     const step = (now: number) => {
@@ -105,7 +107,11 @@ export function NowPlayingLyrics({ track, title, artist, cover, active, playing,
         }
       }
       // Unsynced text only needs frames while a manual scroll eases into place.
-      if (synced || own.target !== null || own.manualUntil) frame = requestAnimationFrame(step);
+      if (!synced && own.target === null && !own.manualUntil) return;
+      if (!outOfSight()) { frame = requestAnimationFrame(step); return; }
+      // Behind a game nobody reads them: four times a second keeps the line right for the return.
+      window.clearTimeout(rest);
+      rest = window.setTimeout(() => { if (!document.hidden && !frame) frame = requestAnimationFrame(step); }, 250);
     };
     const resume = () => {
       if (!document.hidden && !frame) { last = performance.now(); frame = requestAnimationFrame(step); }
@@ -115,6 +121,7 @@ export function NowPlayingLyrics({ track, title, artist, cover, active, playing,
     document.addEventListener("visibilitychange", resume);
     return () => {
       state.current.wake = () => {};
+      window.clearTimeout(rest);
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", resume);
     };

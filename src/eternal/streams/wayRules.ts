@@ -31,12 +31,16 @@ const SERVICES: [RegExp, string][] = [
   [/\bTR\b|torrin/i, "Torrin"], [/\bST\b|stremthru/i, "StremThru"],
 ];
 const CODES = "RD|AD|PM|TB|DL|OC|ED|PKP?|SDR|EN|DR|TR|ST";
+/** Service codes that are also two-letter language tags. */
+const LANGUAGE_LIKE = /^(?:EN|TR)$/;
 
 /** The debrid service a way comes through, from the marks in its name and title (null: none). */
 export function serviceOf(text: string): string | undefined {
   // Marks sit in brackets or parentheses, or beside the cached/uncached signs; whole words only, so "RD" inside a name
   // doesn't count. 3.3.0: also (Instant TB), (TB), [TB⚡] and the codes AIOStreams added (SDR, DR, TR).
-  const marks = [...text.matchAll(/[[(](?:[Ii]nstant\s+)?([A-Z]{2,5})(?:\+|\s*download|\s*⏳|\s*⚡\uFE0F?|\s*⬇\uFE0F?)?[\])]/gu)].map((match) => match[1]);
+  // 3.4.0 (code check N0549): [EN] and [TR] are also language tags, so those two count bare only with a cache sign or "Instant".
+  const marks = [...text.matchAll(/[[(]([Ii]nstant\s+)?([A-Z]{2,5})(\+|\s*download|\s*⏳|\s*⚡\uFE0F?|\s*⬇\uFE0F?)?[\])]/gu)]
+    .filter((match) => !LANGUAGE_LIKE.test(match[2]) || !!match[1] || !!match[3]).map((match) => match[2]);
   for (const mark of marks) for (const [pattern, name] of SERVICES) if (pattern.test(mark)) return name;
   for (const [pattern, name] of SERVICES) {
     const source = pattern.source.split("|").slice(1).join("|");

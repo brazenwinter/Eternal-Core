@@ -160,7 +160,13 @@ fn open_engine() -> Result<Engine, &'static str> {
 fn with_sink(f: impl FnOnce(&Sink)) -> Result<(), &'static str> {
     let mut engine = ENGINE.lock().map_err(|_| FAIL)?;
     if STALE.swap(false, Ordering::AcqRel) { *engine = None; }
-    if engine.is_none() { *engine = Some(open_engine()?); }
+    if engine.is_none() {
+        match open_engine() {
+            Ok(opened) => *engine = Some(opened),
+            // Core 3.4.0: a failed reopen is tried again by the next tick instead of leaving the player silent.
+            Err(error) => { STALE.store(true, Ordering::Release); return Err(error); }
+        }
+    }
     f(&engine.as_ref().unwrap().sink);
     Ok(())
 }
@@ -529,16 +535,23 @@ impl Audio {
         }
         let (segment, stop, decoder, source) = (state.clone(), cancelled.clone(), child.clone(), bytes.clone());
         std::thread::Builder::new().name("youtube-pcm".into()).spawn(move || {
-            let mut broken = false;
+            let (mut broken, mut replaced) = (false, false);
             loop {
                 match pcm_block(&mut stdout) {
                     Ok(samples) if samples.is_empty() => break,
-                    Ok(samples) => if !push(&segment, samples, &stop) { break },
+                    Ok(samples) => if !push(&segment, samples, &stop) { replaced = true; break },
                     Err(_) => { broken = true; break; }
                 }
             }
-            let exit = decoder.lock().ok().and_then(|mut child| child.wait().ok());
-            let failed = !stop.load(Ordering::Acquire)
+            // Core 3.4.0 (code check 50): the pipe closes before the decoder's lock is taken, and a song that was replaced
+            // has its ffmpeg ended first. Before, the wait below held the lock while ffmpeg sat blocked on a full pipe
+            // nobody read, so dropping the song (Decoder::drop) waited for ever and the music stopped answering.
+            drop(stdout);
+            let exit = decoder.lock().ok().and_then(|mut child| {
+                if replaced || broken { let _ = child.kill(); }
+                child.wait().ok()
+            });
+            let failed = !stop.load(Ordering::Acquire) && !replaced
                 && (broken || source.failed.load(Ordering::Acquire) || exit.is_some_and(|status| !status.success()));
             segment.failed.store(failed, Ordering::Release);
             segment.done.store(true, Ordering::Release);

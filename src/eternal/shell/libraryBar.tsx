@@ -61,7 +61,12 @@ export function useCoreTabBar(track: RefObject<HTMLElement | null>, value: strin
  *  pressed (R1 from the right, L1 from the left), a row at a time, 30 ms apart, on the out curve. It takes the place of
  *  the viewport's fade for a change of collection (a new sort or view keeps that fade). Opacity and the individual
  *  translate only, so a tile's own focus scale is left alone. `on`: Core's bar, motion allowed. */
-export function useGridSlide(grid: RefObject<HTMLElement | null>, viewport: RefObject<HTMLElement | null>, index: number, count: number, on: boolean) {
+/** Core 3.4.0 (board M34Motion4, "From console to console"): a console page's covers come in one after another, from 110 px
+ *  at 1080p, 400 ms each, 45 ms apart, instead of row by row. */
+export type GridSlideStep = { shiftRem: number; durationMs: number; perTileMs: number };
+export const CONSOLE_PAGE_SLIDE: GridSlideStep = { shiftRem: 6.875, durationMs: 400, perTileMs: 45 };
+
+export function useGridSlide(grid: RefObject<HTMLElement | null>, viewport: RefObject<HTMLElement | null>, index: number, count: number, on: boolean, step?: GridSlideStep) {
   const previous = useRef(index);
   useLayoutEffect(() => {
     const was = previous.current;
@@ -71,8 +76,16 @@ export function useGridSlide(grid: RefObject<HTMLElement | null>, viewport: RefO
     viewport.current?.removeAttribute("data-screen-entry"); // Aster's page fade gives way to the slide
     const side = tabDirection(was, index, count) === "next" ? 1 : -1;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    slideRows(Array.from(node.children) as HTMLElement[], side * 1.5 * rem);
+    if (step) slideTiles(Array.from(node.children) as HTMLElement[], side * step.shiftRem * rem, step);
+    else slideRows(Array.from(node.children) as HTMLElement[], side * 1.5 * rem);
   }, [index, on]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+function slideTiles(tiles: HTMLElement[], shift: number, step: GridSlideStep) {
+  tiles.forEach((tile, i) => {
+    tile.animate([{ opacity: 0, translate: `${shift}px 0` }],
+      { duration: step.durationMs, easing: EASE.out, delay: step.perTileMs * (Math.min(i, 16) + 1), fill: "backwards" });
+  });
 }
 
 function slideRows(tiles: HTMLElement[], shift: number) {

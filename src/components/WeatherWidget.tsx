@@ -27,6 +27,7 @@ const degrees = (value: unknown) => number(value) ? Math.round(value) + "°" : "
 const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 const capitalize = (text: string) => text ? text[0].toLocaleUpperCase(locale()) + text.slice(1) : text;
 const isWet = (code: unknown) => number(code) && code >= 51;
+const isSnow = (code: unknown) => number(code) && weatherConditionName(code) === "Snow";
 
 function localTimestamp(value: string | null | undefined, options: Intl.DateTimeFormatOptions) {
   if (!value) return "";
@@ -102,7 +103,8 @@ function hourCells(forecast: Weather, clock: Clock): HourCell[] {
 function speedText(value: unknown, unit: string | undefined) {
   return number(value) && unit ? Math.round(value) + " " + unit : "";
 }
-const kmh = (value: number, unit: string | undefined) => unit === "mph" ? value * 1.609 : unit === "m/s" ? value * 3.6 : unit === "kn" ? value * 1.852 : value;
+// Core 3.5.0 (code check N1060): Open-Meteo names miles per hour "mp/h".
+const kmh = (value: number, unit: string | undefined) => unit === "mph" || unit === "mp/h" ? value * 1.609 : unit === "m/s" ? value * 3.6 : unit === "kn" ? value * 1.852 : value;
 
 /** One or two short sentences under the temperature: what the next hours hold. */
 function summary(forecast: Weather, cells: HourCell[], clock: Clock) {
@@ -110,12 +112,13 @@ function summary(forecast: Weather, cells: HourCell[], clock: Clock) {
   const at = (cell: HourCell) => localTimestamp(cell.time, clock);
   const now = forecast.current;
   const lines: string[] = [];
-  if (isWet(now.weather_code)) {
+  if (isWet(now.weather_code) && !isSnow(now.weather_code)) {
     const dry = hours.slice(0, 12).find((cell) => !isWet(cell.code) && (!number(cell.rain) || cell.rain < 40));
     lines.push(dry ? t("Rain easing around {time}.", { time: at(dry) }) : t("Rain for the next few hours."));
   } else {
-    const rain = hours.slice(0, 12).find((cell) => isWet(cell.code) || (number(cell.rain) && cell.rain >= 50));
-    if (rain) lines.push(t("Rain likely from around {time}.", { time: at(rain) }));
+    // Snow is told like the sky, by its name: how long it lasts and what comes after it.
+    const wet = isSnow(now.weather_code) ? undefined : hours.slice(0, 12).find((cell) => isWet(cell.code) || (number(cell.rain) && cell.rain >= 50));
+    if (wet) lines.push(isSnow(wet.code) ? t("{condition} from around {time}.", { condition: t("Snow"), time: at(wet) }) : t("Rain likely from around {time}.", { time: at(wet) }));
     else if (number(now.weather_code)) {
       const condition = weatherConditionName(now.weather_code);
       const change = hours.slice(0, 12).findIndex((cell) => number(cell.code) && weatherConditionName(cell.code) !== condition);
@@ -312,8 +315,8 @@ export function WeatherWidget({ back, priority }: { back: () => void; priority: 
   const nextStop = (from: HTMLElement, direction: "up" | "down" | "left" | "right") => {
     const row = strip.current;
     if (row?.contains(from) && (direction === "left" || direction === "right")) {
-      const next = direction === "left" ? from.previousElementSibling : from.nextElementSibling;
-      return next instanceof HTMLElement && next.dataset.weatherNav ? next : null;
+      const next = (direction === "left" ? from.previousElementSibling : from.nextElementSibling) as HTMLElement | null;
+      return next?.dataset.weatherNav ? next : null;
     }
     const origin = from.getBoundingClientRect();
     const rowBounds = row?.getBoundingClientRect();
@@ -601,7 +604,8 @@ function Board({ data, subtitle, clock, imperial, focus, pick, strip, failed, ti
       </> : <Value value={precipitation || "–"} />}
       {precipitation && number(todayRain) && <span>{t("{amount} now", { amount: precipitation })}</span>}
       <span className="cc-wx-caption">{isWet(now.weather_code) ? summary({ ...data, current: { ...now, wind_gusts_10m: null } }, cells, clock)
-        : nextRain ? t("Next rain around {time}", { time: localTimestamp(nextRain.time, clock) }) : t("No rain expected in the next 24 hours")}</span>
+        : nextRain ? isSnow(nextRain.code) ? t("{condition} from around {time}.", { condition: t("Snow"), time: localTimestamp(nextRain.time, clock) })
+          : t("Next rain around {time}", { time: localTimestamp(nextRain.time, clock) }) : t("No rain expected in the next 24 hours")}</span>
     </DetailCard>
 
     <p className="cc-weather-attribution cc-wx-wide">Open-Meteo{updated && <span> · {t("Updated at {time}", { time: updated })}</span>}</p>

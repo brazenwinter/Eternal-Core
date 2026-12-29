@@ -125,6 +125,9 @@ pub(crate) fn apply_for_game(profile: &Profile, login: Option<&Login>, hardcore:
     if targets.is_empty() { return Ok(false); }
     if login.is_some_and(|login| !safe(login.user) || !safe(login.token)) { return Err(WRITE_ERROR); }
     let binary = crate::library::real_path(&profile.executable);
+    // N0744 (Core 3.4.0): no program, no writing. While an update has the emulator's folder moved aside, making the
+    // settings folder here would leave a stub that blocks both the update's last rename and its rollback.
+    if !Path::new(&binary).is_file() { return Ok(false); }
     let Some(root) = native_settings::configuration_root(profile, Path::new(&binary)) else { return Ok(false) };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let mut changed = false;
@@ -132,6 +135,12 @@ pub(crate) fn apply_for_game(profile: &Profile, login: Option<&Login>, hardcore:
         .map(|login| duckstation_token(login.user, login.token));
     let stored = login.map(|login| Login { user: login.user, token: encrypted.as_deref().unwrap_or(login.token) });
     let login = stored.as_ref();
+    // N0748 (Core 3.4.0): an installed (not portable) DuckStation keys its token to the machine, so the plain token
+    // would be refused and would replace a sign-in made inside DuckStation. Its own sign-in is left alone there.
+    let own_sign_in = profile.preset == "duckstation" && login.is_some() && encrypted.is_none();
+    if own_sign_in {
+        crate::log::info(&format!("[core:retro] {}: not portable, so sign in to RetroAchievements inside DuckStation", profile.preset));
+    }
     for target in targets {
         let (file, rows) = match target { Target::Flat(file, rows) | Target::Ini(file, _, rows) => (*file, *rows) };
         let path = root.join(file);
@@ -143,6 +152,7 @@ pub(crate) fn apply_for_game(profile: &Profile, login: Option<&Login>, hardcore:
         };
         let mut next = original.clone().unwrap_or_default();
         for (key, kind) in rows {
+            if own_sign_in && matches!(kind, Value::User | Value::Token | Value::Timestamp) { continue; }
             let text = value(*kind, login, hardcore, now);
             match target {
                 Target::Flat(..) => set_flat(&mut next, key, &text),

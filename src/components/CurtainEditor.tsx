@@ -193,7 +193,7 @@ export function CurtainEditor({ game, settings, update, onClose, onSound, onBack
   const currentRange = useRef<RangeDrag | null>(null);
   const reduced = useReducedMotion();
   const automatic = !settings?.background && !!game.art.launchBackground;
-  const placement = curtainLogoPlacement(settings, automatic);
+  const placement = curtainLogoPlacement(settings, automatic, !!game.emulationPlatform); // Core 3.4.0: as the launch shows it
   const logoVisible = settings?.showLogo !== false;
   const moving = active && !!edit;
 

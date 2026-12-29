@@ -227,7 +227,9 @@ pub async fn thunderstore_package(package: &str) -> Result<(String, String, Vec<
     if !url.starts_with("https://") { return Err(NO_ANSWER.into()); }
     let deps = latest.get("dependencies").and_then(Value::as_array).cloned().unwrap_or_default().iter()
         .filter_map(|dep| dep.as_str()).map(|dep| { let parts: Vec<&str> = dep.rsplitn(2, '-').collect(); parts.last().copied().unwrap_or(dep).to_owned() })
-        .filter(|dep| !dep.to_lowercase().starts_with("bepinex-bepinexpack")).collect();
+        // Core 3.4.0 (code check 43): the BepInEx pack stays in the list; jobs.rs leaves it out only where BepInEx is
+        // already in the game or Forge installs it itself.
+        .collect();
     Ok((text(&latest, &["/version_number"]), url, deps))
 }
 

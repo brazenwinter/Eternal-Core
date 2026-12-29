@@ -568,3 +568,662 @@ How to keep this list:
   one at start, say). That scan began with the old setting, so the games stay, or a store turned on stays empty, until the next one.
 - **Fix (Core 3.3.0, its own two switches only):** `rescanFresh()`, which waits for the running scan, then scans again.
 - **Where:** src/views/Settings.tsx (the `src-` rows), src/store.ts `rescan`.
+
+## 57. After an update that replaced a running copy, Aster thinks it's another install (Aster 1.0, Core 3.4.0)
+- **What:** Setup.cs renames an in-use exe to `name.<Guid "N">.aster-old`, a 32-character tag, but `shell_ready.rs` `same_install` only
+  accepts an 8-character one, so the copy just updated is taken for a different install.
+- **Fix (Core 3.4.0):** accept 8 or 32 hex characters as the tag.
+- **Where:** src-tauri/src/shell_ready.rs `same_install`.
+
+## 58. Reading a WebView cookie froze the window for seconds (Aster 1.2, Core 3.4.0)
+- **What:** `aurelia_steam.rs` `web_cookie_there` uses wry's `cookies_for_url`, which on Windows waits for WebView2 by pumping the main
+  thread's messages; called from a page command it held the main thread 2 to 7 s (Core's 22-minute stall log).
+- **Fix (Core 3.4.0):** ask `ICoreWebView2CookieManager::GetCookies` with a completion handler and wait on a channel off the main thread.
+- **Where:** src-tauri/src/aurelia_steam.rs; Core's helper src-tauri/src/eternal/web_cookies.rs.
+
+## 59. Launcher tracker: lock held while Steam starts, sleep counted as play time (Aster 1.2, Core 3.4.0)
+- **What:** `launcher.rs` `resume_steam_launch` starts Steam with the tracker lock held, and the ended loop finishes a session under it,
+  so any other launch call waits on a slow Steam start. Play time counts the hours the PC slept. `exited - requested` can panic when
+  the clock reads are out of order. Closing a launch that was never detected leaves its curtain and pending row.
+- **Fix (Core 3.4.0):** start Steam and finish sessions with the lock let go (relock and check the session is still current);
+  `saturating_duration_since`; session start moved forward by the sleep seen since (`system.rs` `slept_after`, fed by
+  PBT_APMSUSPEND/RESUME); `close_session` clears an undetected launch. A last bring-forward after the final try (`last_resort`).
+- **Where:** src-tauri/src/launcher.rs, src-tauri/src/system.rs.
+
+## 60. Guide: window left hidden or topmost after switching (Aster 1.2, Core 3.4.0)
+- **What:** `guide.rs` `show_for` leaves the main window hidden when it was left behind while detached; `poll_switch` back to the
+  same game leaves it minimized and Core's window topmost. With more than one free XInput slot the GameInput Xbox pad is guessed
+  anyway (wrong slot). A guitar's tilt shows as a right stick in the Home frame.
+- **Fix (Core 3.4.0):** restore visibility; restore the minimized game without activating and let go of topmost; guess only when
+  one free slot exists; zero the guitar's right stick.
+- **Where:** src-tauri/src/guide.rs.
+
+## 61. Window previews: locks taken in the wrong order (Aster 1.2, Core 3.4.0)
+- **What:** `window_previews.rs` reads the guide's presentation and the curtain state while it holds its own STATE lock; the other
+  side takes them the other way round, which can deadlock the main thread.
+- **Fix (Core 3.4.0):** read the hosted crop and origin first (`facts_of`), then take STATE.
+- **Where:** src-tauri/src/window_previews.rs.
+
+## 62. Small window faults (Aster 1.2, Core 3.4.0)
+- **What:** `window_swipe.rs` `let_go` gives focus to a null window; `launcher_windows.rs` clears a held window's topmost while the
+  curtain still covers it; `youtube_music_pipe.rs` writes to the pipe on the caller's thread and blocks it when the reader stalls.
+- **Fix (Core 3.4.0):** hand focus to `GetForegroundWindow()`; wait for the curtain (up to 120 s) before clearing topmost; a writer
+  thread fed by a channel.
+- **Where:** src-tauri/src/window_swipe.rs, src-tauri/src/launcher_windows.rs, src-tauri/src/youtube_music_pipe.rs.
+
+## 63. Controller and start-up order in the page (Aster 1.2, Core 3.4.0)
+- **What:** `input.ts` sets a held press after dispatching it, so a handler that checks it sees nothing; a shortcut held when the pad
+  disconnects or the window loses focus never ends. `App.tsx` shows the welcome before start-up services settle and the tab
+  correction runs on the early guess.
+- **Fix (Core 3.4.0):** record held before dispatch; end held shortcuts on disconnect, forget and focus loss; wait for services,
+  capped at 8 s.
+- **Where:** src/input.ts, src/App.tsx.
+
+## 64. Cloud saves: an empty save folder goes up over the cloud's (Aster 1.2, Core 3.4.0)
+- **What:** `cloud_saves_local.rs` `direction` compares each side only with the last sync, so after a reinstall or a deleted save
+  folder (local changed, cloud not) the empty or fresh folder is uploaded over the cloud's progress. A launch whose cloud check
+  timed out or ran offline also lets a fresh start go up after the session.
+- **Fix (Core 3.4.0):** no local saves while the cloud has some is always a download; a session whose pre-launch check was missed
+  turns an upload over a non-empty cloud into the usual conflict question (`guard_missed`, GOG and Epic).
+- **Where:** src-tauri/src/cloud_saves_local.rs, cloud_saves.rs, cloud_saves_epic.rs.
+
+## 65. Cloud saves: smaller faults (Aster 1.2, Core 3.4.0)
+- **What:** (a) a damaged `cloud_saves.json` (it was written without a flush) stops every later sync; (b) one 401 from Epic latches
+  the account off until restart; (c) with one GOG save folder refused (in OneDrive, say) a conflict in another folder is asked but
+  never applied (`if failed || seen != ...`); (d) a conflict answered after a session can be applied while the game runs again.
+- **Fix (Core 3.4.0):** (a) temp file, flush, rename, and a damaged record set aside (`.json.bad`) instead of blocking; (b) only 403
+  latches; (c) the `failed ||` is gone, `seen` already catches a folder that changed; (d) `settle` checks `state.running` after
+  taking the game operation.
+- **Where:** src-tauri/src/cloud_saves_local.rs, cloud_saves_epic_transport.rs, cloud_saves.rs.
+
+## 66. The user file read as missing on a busy disk (Aster 1.2, Core 3.4.0)
+- **What:** `store.rs` `read_json` treats any read error (the file held open by antivirus or a backup tool for a moment) like a
+  missing file, so the app starts empty and the next `save_user` writes that empty state over the real one.
+- **Fix (Core 3.4.0):** `read_retrying` tries 8 times, 250 ms apart; only NotFound is "missing"; while the file stays unreadable,
+  `save_user` and `save_user_checked` write nothing.
+- **Where:** src-tauri/src/store.rs (and Core's eternal/settings_recovery.rs uses the same read).
+
+## 67. A game started during its own move (Aster 1.2, Core 3.4.0)
+- **What:** `store_game_move.rs` checks the game isn't running only at the start; a launch during the copy is not seen, and the old
+  folder is deleted under the running game once the copy ends.
+- **Fix (Core 3.4.0):** `started_meanwhile` is checked again before the records change and before the old folder goes (Steam
+  library, Epic and GOG moves); a start meanwhile stops the move with the old folder kept.
+- **Where:** src-tauri/src/store_game_move.rs.
+
+## 68. An install whose program lands outside its folder (Aster 1.2, Core 3.4.0)
+- **What:** `store_game_operations.rs` `start` accepts any program path from a store's manifest, so a damaged or odd manifest can
+  launch a file outside the game's own folder.
+- **Fix (Core 3.4.0):** a program outside the install folder is refused, and the install ends with `StoreProgramMissing`.
+- **Where:** src-tauri/src/store_game_operations.rs.
+
+## 69. One bad picture spoils a whole backup (Aster 1.2, Core 3.4.0)
+- **What:** `aster_backup.rs` packs every media file it's given; one that isn't a real picture (a half-downloaded cover) makes the
+  restore stop, so a backup that saved fine never comes back.
+- **Fix (Core 3.4.0):** each asset is checked (first 256 KB with `checked_media`) when it's registered and skipped when bad; restore
+  skips one bad asset and its path, and keeps going.
+- **Where:** src-tauri/src/aster_backup.rs.
+
+## 70. Files rewritten in place (Aster 1.2, Core 3.4.0)
+- **What:** several small files are written with `fs::write` straight over the old one, so a full disk or a power cut leaves them
+  empty: `rpcs3_patches.rs` (the patch switches), `eden_setup.rs` (Eden's defaults) and `ubisoft_direct/manifest.rs` (the local
+  cache and the connect record).
+- **Fix (Core 3.4.0):** written to a temporary file beside it, flushed, then renamed over the old one (Core's `safe_files`).
+- **Where:** src-tauri/src/rpcs3_patches.rs, eden_setup.rs, ubisoft_direct/manifest.rs.
+
+## 71. One refused play session holds back a store's uploads (Aster 1.2, Core 3.4.0)
+- **What:** `playtime_sync.rs` `classify` turns every 4xx reply into `Retry`, and `run` then marks the whole store unavailable, so one
+  session the store refuses for good (a bad date, a game it doesn't know) stops every later session of that store from going up.
+- **Fix (Core 3.4.0):** a new `Rejected` outcome for 4xx other than 401, 408 and 429: that session stays queued, the others still go.
+- **Where:** src-tauri/src/playtime_sync.rs.
+
+## 72. Replying on Discord sends a plain message (Aster 1.2, Core 3.4.0; code check 25)
+- **What:** `src/views/DiscordTab.tsx` `answer` opens the Reply prompt and calls `setReplyTo`, but the prompt's `done` runs the
+  `act` of the render before that, whose `replying` is still empty, so the reply goes out with no `message` id.
+- **Fix (Core 3.4.0):** `act(action, text, reply?)`: the reply passes the message it answers; `act` uses it before `replying`.
+- **Where:** src/views/DiscordTab.tsx.
+
+## 73. An empty GIF or "Add friends" sheet can't be closed with the controller (Aster 1.2, Core 3.4.0; code check 26)
+- **What:** with no GIFs or nobody to add, the sheet has nothing focusable; the pad handler looks up focus first, so the D-pad
+  and shoulders do nothing and B leaves the tab with the sheet still open.
+- **Fix (Core 3.4.0):** B closes any open sheet before focus is looked up; the empty states are focusable (`data-dc-item`).
+- **Where:** src/views/DiscordTab.tsx (pad handler), src/views/DiscordChat.tsx (`ActionSheet`).
+
+## 74. Picking the correct game can wait for the whole catalogue download (Aster 1.2, Core 3.4.0; code check 28)
+- **What:** `emulation_review_artwork.rs` `emulation_association_metadata` calls `catalog_archive(.., offline = false)`: with a
+  catalogue older than 7 days the pick waits for the 110 MB download (minutes on a slow line), and behind
+  `refresh_catalog_later`'s lock too.
+- **Fix (Core 3.4.0):** as `emulation_metadata_search` does: the catalogue on disk first (`offline = true`) with
+  `refresh_catalog_later` (now `pub(crate)`) in the background; the waiting call only when none is on disk.
+- **Where:** src-tauri/src/emulation_review_artwork.rs, src-tauri/src/emulation_metadata.rs.
+
+## 75. "This PC" can overwrite the cloud save without the backup (Aster 1.2, Core 3.4.0; code check 31)
+- **What:** `SteamDialogFrame.tsx` `keepSave` sets `keeping` only after awaiting the cloud check, so a second press, Cancel or
+  the other choice still runs the first one when the check ends; and if the check fails, "local" skips the backup and the
+  "couldn't copy" step and answers Steam anyway.
+- **Fix (Core 3.4.0):** a ref locks the chooser before the first await; each try has a number that Cancel or unmount makes
+  stale, checked after every await; a failed cloud copy for "local" asks again (adds it to `noCopy`) unless he had already
+  confirmed knowing there is no copy.
+- **Where:** src/components/SteamDialogFrame.tsx.
+
+## 76. An in-place Steam update does not reserve the game (Aster 1.2, Core 3.4.0; code check 39)
+- **What:** `aurelia_library.rs` `put_in_waiting` / `put_in`: an update with no room for a stage downloads into the game folder
+  with Steam closed, but the app id is never in `TAKEN`, so a move or uninstall runs on the same files, and Cancel returns false.
+  A canceled update also stays in `WAITING` and starts again 20 s later.
+- **Fix (Core 3.4.0):** `put_in_reserved` takes `TAKEN` (and clears `STOPPED`) for the whole `put_in`; `settle` clears `WAITING`
+  on `Pass::Stopped`.
+- **Where:** src-tauri/src/aurelia_library.rs.
+
+## 77. Answering the Xenia question can deadlock (Aster 1.2, Core 3.4.0; code check 44)
+- **What:** `xenia_prompt.rs` `xenia_launch_respond` holds `CURRENT` while asking for the window handle on the main thread, and
+  `xenia_launch_prompt` is a synchronous command (runs on the main thread) that takes the same lock.
+- **Fix (Core 3.4.0, Core's steady part):** get the window handle before locking `CURRENT`; `xenia_launch_prompt` async.
+- **Where:** src-tauri/src/xenia_prompt.rs.
+
+## 78. Two commands wait on slow locks on the main thread (Aster 1.2, Core 3.4.0; code check 45, Aster's half)
+- **What:** `music_exclusive.rs` `music_local_started` and `shell_mode.rs` `shell_mode_set` are synchronous commands (they run on
+  the main thread) that take locks held across slow work, so Core can freeze when a local song starts or the console setting
+  changes. (Core's own `mic.rs` and `ingame/mod.rs` had the same fault.)
+- **Fix (Core 3.4.0, Core's steady part):** async commands, with the locking and slow work in `spawn_blocking`.
+- **Where:** src-tauri/src/music_exclusive.rs, src-tauri/src/shell_mode.rs.
+
+## 79. The controller thread waits on the main thread during games (Aster 1.2, Core 3.4.0; code check 46)
+- **What:** `guide.rs` `native::start`: the pad loop asks the main thread for the main window every 200 ms, so any stall of
+  Core's window reaches the pad in the game, and the last stick or button can stay held.
+- **Fix (Core 3.4.0, Core's steady part):** read the main window handle once and keep it in an atomic for the loop.
+- **Where:** src-tauri/src/guide.rs.
+
+## 80. Bringing a window forward can hang on a frozen program (Aster 1.2, Core 3.4.0; code check 47)
+- **What:** `launcher.rs` `focus_window_firmly` uses `AttachThreadInput` with the target and the current front window even when
+  either has stopped responding (`IsHungAppWindow` also misses the first 5 s), so a frozen game or launcher freezes Core.
+- **Fix (Core 3.4.0, Core's steady part):** return early when the target is hung; don't attach to a hung front window.
+- **Where:** src-tauri/src/launcher.rs.
+
+## 81. A local game that stays windowed is reported as a failed launch (Aster 1.2, Core 3.4.0; code check 48)
+- **What:** `launch_curtain.rs` `watch`: `refused_borderless` lets a windowed local game through to the reveal ("shown as it
+  is"), but the check after release still demands `current.fullscreen` (or the compositor off), so it fails every pass; the
+  launch never completes and `window_timeout` fires about 15 s later while the game is played.
+- **Fix (Core 3.4.0):** accept a window that was already windowed when revealed:
+  `current.fullscreen || !surface.fullscreen || compositor_off(..)`; the process and birth checks stay.
+- **Where:** src-tauri/src/launch_curtain.rs.
+
+## 82. Pausing a film that is still converting breaks it (Aster 1.2, Core 3.4.0; code check 51)
+- **What:** `cinema_transcode.rs` `copy_video` writes each block to ffmpeg's socket with a 12 s timeout; while the film is
+  paused ffmpeg stops reading, so a pause of about 12 s ends the copy and the film stops early or fails.
+- **Fix (Core 3.4.0):** no write timeout; stopping the conversion already ends the request.
+- **Where:** src-tauri/src/cinema_transcode.rs.
+
+## 83. A conversion error mid-film jumps back to where the conversion began (Aster 1.2, Core 3.4.0; code check 52)
+- **What:** `CinemaPlayer.tsx`: the conversion effect hands `playCinemaConversion` the `recoverConversion` of the render that
+  started it (no first frame yet), so a later error restarts at the conversion's start and overwrites the resume place.
+- **Fix (Core 3.4.0):** call the latest `recoverConversion` through a ref, and only while that conversion is still active.
+- **Where:** src/views/CinemaPlayer.tsx.
+
+## 84. Epic sign-in uses up its steps on one slow page (Aster 1.2, Core 3.4.0; code check 57)
+- **What:** `epic_signin.rs` `complete_authorization`: `navigate` only starts the move, so for a moment the window still shows
+  the callback and its old JSON; each 250 ms pass reads the same step again and counts it, until `MAX_STEPS` closes the window
+  with "Epic keeps asking for more steps".
+- **Fix (Core 3.4.0):** after navigating to a step page, wait (up to 15 s, or until the window goes) for it to leave the
+  callback before reading again.
+- **Where:** src-tauri/src/epic_signin.rs.
+
+## 85. The Discord tab goes dead if Settings goes away with a list open (Aster 1.2, Core 3.4.0; code check X4)
+- **What:** `DiscordSettings.tsx` sets `dropdownRef.current` while a list is open; when Settings unmounts with it open, the ref
+  keeps `open: true`, and the tab's pad handler gives every press to a list that no longer exists.
+- **Fix (Core 3.4.0):** an unmount cleanup clears `dropdownRef` and `adjustRef`.
+- **Where:** src/views/DiscordSettings.tsx.
+
+## 86. Medium code-check fixes in Aster's own files (Core 3.4.0)
+Each is a small fix in a file that came with Aster 1.2; all are in Core 3.4.0's medium code-check notes.
+- **Settings read error opens as new** (store.rs `read_json`): any read error, not only a missing file, gave empty settings.
+  Now a read is tried again for about two seconds, then `user.json.prev` is used.
+- **Moving a running game** (store_game_move.rs): `move_install`, `move_epic_launcher` and `move_gog_galaxy` now refuse a
+  running game (or one in Quick Resume) before the copy, and again after it before the records change.
+- **A wrong program pick deleted the finished download** (store_game_operations.rs): `PROGRAM_OUTSIDE` now carries
+  `StoreProgramMissing`, so the job pauses instead of failing and discarding the files.
+- **Install registry blank after a power cut** (store_game_operations.rs `write_registry`): the temp file is flushed with
+  `sync_all` before the rename.
+- **Second update with the same changed file failed for good** (store_managed_updates.rs `preserve_files`): the backup takes
+  a name free in both the stage and the installed folder (`.before-update`, `.before-update-2`, ...). The running check also
+  runs again just before `save_update`.
+- **Spent refresh token put back** (external_stores.rs `save_rotated_refresh`): on a failed save the new token stays in memory.
+- **Local music** (music_index.rs, music_metadata.rs): `System Volume Information` and `$RECYCLE.BIN` are skipped (one
+  unreadable folder kept every background check partial); a song whose extracted cover file is gone is read again; symbol-only
+  album titles and artist names ("+", "÷", "!!!") keep their own key instead of an empty one.
+- **`music_local_started` on the main thread** (music_exclusive.rs): now `#[tauri::command(async)]`, as it waits on `SWITCH`.
+- **YouTube audio Plain route** (youtube_audio.rs `resolve`): its failure no longer ends the search, since the last route that
+  worked is asked first.
+- **Steam installs** (steam_install.rs): a cancel that only marked the job detached now stops Core's silent route, and
+  `queue_updates` drops a detached job quietly.
+- **Theme download** (GameMusicSource.tsx): after "Continue in background" a press says why it waits instead of nothing.
+- **Local Music controller dead** (LocalMusicBigPicture.tsx): the search keyboard and artist images flags clear when the tab
+  goes inactive.
+
+## 87. More medium code-check fixes in Aster's own files (Core 3.4.0, second round)
+Each is a small fix in a file that came with Aster 1.2.
+- **Store state** (store.ts): removing an emulated library and restoring saved preferences go through the settings save queue
+  (no lost write); the store language resets when its store is switched off; Play re-checks "already running" after the
+  pre-launch checks; a hidden store's last install event still ends its update; a Steam removal that never finishes clears
+  its mark after 10 minutes.
+- **Local music** (music_index.rs, LocalMusicBigPicture.tsx): a file that can't be read is left out and the scan marked
+  partial, instead of being kept as a song with no length; a failed rescan keeps the songs it had.
+- **yt-dlp update** (youtube_tool.rs): a failed update keeps an installed newer copy instead of reporting it gone.
+- **Moving an Epic or GOG game** (store_game_move.rs): the launcher closed for the move is reopened on every way out.
+- **Backup YouTube Music player** (youtube_music.rs): line-up and radio work no longer block the
+  player thread; queue edits made in the last 20 s survive the gapless hand-over; an old radio answer can't fill a new queue;
+  a list read during sign-in no longer ends the sign-in's tracking; disconnect keeps the window 3 s so the clear isn't cut
+  short.
+- **Steam's launch questions** (steam_dialog_frame.rs): only visible windows count toward the 256 limit; a brief read error no
+  longer drops a question shown in the frame; a closed window handed to the player releases the hold.
+- **Steam install queue** (steam_install_queue.rs): a withdrawn ticket whose worker ends late no longer removes a newer
+  request for the same game (tickets keep the serial of the press that made them).
+- **Steam uninstall** (steam_removal.rs): no UI connection is "not sent", not "maybe started".
+- **Store sign-outs** (store_web_catalog.rs): the hidden window stays 3 s after clearing so the clear isn't cut short.
+- **Starting Steam during a move** (aurelia_library.rs): `start_permit_now`, a non-waiting permit for link presses.
+- **Control Center music** (ControlCenterMusic.tsx, ControlCenterMusicLibrary.tsx): a YouTube event that came while a press
+  was busy is read again after it; the library keeps the pressed row when two rows share an id.
+- **Media tab** (MediaTab.tsx): duplicate songs get their own row ids; the keyboard closes when the tab goes inactive.
+- **YouTube Music Home** (youtubeMusicCatalog.ts): a Home that needed Explore and didn't get it isn't kept as complete.
+
+## 88. Answering Xenia's question can freeze the app (Aster 1.2, Core 3.4.0)
+- **What:** `xenia_launch_respond` holds `CURRENT` while it asks for the main window's handle; off the main thread Tauri asks the main
+  loop for it, and the main loop may be waiting on `CURRENT` in `xenia_launch_prompt`. `xenia_launch_cancel` holds it across
+  `cancel_before_game` too.
+- **Fix (Core 3.4.0):** the handle is read before the lock; cancel copies the prompt out and lets go first.
+- **Where:** src-tauri/src/xenia_prompt.rs.
+
+## 89. The emulation setup drops a console whose files all fail, saying nothing (Aster 1.2, Core 3.4.0)
+- **What:** `prepareReviewedPlatforms` skips each game `inspectEmulationRom` refuses; when all of a console's games fail, the console
+  is left out with only a log line. A zipped game in a console folder (Game.xiso.zip in roms\xbox) is listed in the review by its
+  folder although its emulator can't open zips.
+- **Fix (Core 3.4.0):** each game left out and why, in one notice per console; zipped games for consoles that can't open archives
+  say "Unzip first" in the review and stay out of the import.
+- **Where:** src/components/SetupEmulation.tsx, src-tauri/src/rom_discovery.rs `classify_file`.
+
+## 90. A PS2 CHD over 2 GB or made with createcd gives no serial (Aster 1.2, Core 3.4.0)
+- **What:** the CHD reader allows 2 GB (a PSP disc's size) and only DVD-layout CHDs, so most PS2 DVDs and every createcd CHD give no
+  serial or patch identity.
+- **Fix (Core 3.4.0):** PS2 discs read both layouts up to 9 GB (`Disc::open_ps2`).
+- **Where:** src-tauri/src/rom_signatures.rs.
+
+## 91. Emulator files, launches and RomM installs: the code check's medium notes (Aster 1.2, Core 3.4.0, emu round two)
+- **What:** faults found by the code check in Aster's own files, each small: settings files written straight over (a full disk
+  or a crash leaves half a file: rpcs3_database.rs, rpcs3_patches.rs, xbased_setup.rs, xenia_profile.rs, eden_setup.rs); an
+  unreadable file read as empty and then replaced (xbased_game_improvements.rs, rpcs3_patches.rs); a damaged firmware cache
+  file never replaced (retrobios); slow disk work on the main thread and under the `user` lock (emulators.rs graphics and
+  game commands, prune_missing_roms, import_roms); a Forge or patched ROM skipping the Mupen64Plus setup (game_for_launch);
+  launch cleanup closures dropped without running on a late error; a RetroAchievements sign-in recreating an emulator folder
+  that an update had moved aside, and a non-portable DuckStation given a plain token it refuses (emulator_retro_login.rs);
+  an emulator update copying the data without a free-space check (emulator_portable.rs); a windowed game never completing
+  its launch, a picked window forgotten while its dialog is open, the black layer over a launcher's second window, and a
+  hung prompt window holding the launch watch (launch_curtain); PSP cheats creating a per-game file from nothing, and
+  PPSSPP menu changes lost after a per-game session (ppsspp_*); the Wii Remote keeping buttons "held" after it goes away.
+- **Fix (Core 3.4.0):** temp file and rename everywhere above, only NotFound read as empty, the damaged cache file removed and
+  fetched again, the commands async on spawn_blocking with the lock held only for memory, the launched file compared, the
+  cleanup run on the error paths, no writes without the program and no plain token for non-portable DuckStation, a free
+  space check, the launch-curtain checks widened as described in the code, a refusal when the PSP game has no config, the
+  session's changed settings merged back, and a release of every held button.
+- **Where:** the files named above; details and one line per note in Core's notes (medium-emu.md, commit e6c3f13).
+
+## 92. Saves, records and downloads that a failure could empty or mislead (Aster 1.0/1.2, Core 3.4.0)
+- **What / fix:** `itch_library.rs` profile written in place (temp + rename now; relinking repairs an unreadable file);
+  `widescreen_patches.rs` moved patches.zip aside before the new one was in (copy aside, rename over; a folder left with only
+  `.previous` is repaired); `save_conflict.rs` `steam_files` skipped links/placeholders without counting them, so a partial
+  backup counted as whole (counted as unplaced); `save_conflict_steam.rs` `before_steam_launch` stored a choice for a launch
+  left while saves were copied (checks `current()` after copying); `migrate.rs` `entries` read an unreadable folder as empty
+  (now postpones / keeps the link) and `rename_patiently` could wait ~9 s per locked entry (one 3 s budget per start);
+  `gog_install.rs` marked a failed runtime setup done (only 0/1638/1641/3010 now), ran runtime setups concurrently in one
+  folder (one at a time) and lost the resume journal after a late failure (`remember_finished`); `aster_update.rs`
+  download had no idle timeout (30 s per chunk); `local_metadata.rs` `matches_association(None)` looked for "v1" while
+  `fingerprint` writes "v3"; `retro_cheats.rs` 5 s limit for multi-MB lists (60 s) and a read failure cached as "no hashes";
+  `retro_identify.rs` lacked Mega Drive (1) and Master System (11); `ubisoft_direct/mod.rs` `connect_as` saved a renewed
+  session over a sign-out or new sign-in (compare tickets first).
+
+## 93. Main-thread waits and stuck input (Aster 1.0/1.2, Core 3.4.0)
+- **What / fix:** plain sync commands waiting on locks, disk or other programs on the main thread, now
+  `#[tauri::command(async)]`: lib.rs `install_game`, `start_xbox_update`, `start_managed_update`, `ubisoft_can_verify`,
+  `ubisoft_verify_game`, `install_program_folder`, `cancel_game_move`, `set_game_association`, `set_flag`,
+  `record_game_install`, `save_gaming_splash_logo`, `get_settings`, `accounts_status`, `running_games`;
+  `artwork_provider_keys` (also opens secrets with the lock released), `open_ea_library`, `resume_external_install`,
+  `list_linked_game_folders`, `spotify_profile_status`, `spotify_profile_unlink`. `devices.rs` scan stop is async with a
+  request number so start/stop can't flip; a nameless Bluetooth twin no longer hides the named one. `game_dialog.rs`
+  `raise` skips a hung window and posts the move; `gaming_mode.rs` `Frame::restore` skips a hung window and `restore_all`
+  lets the session lock go first; Explorer start failure no longer stops the window showing. `shell_mode.rs` ends an
+  Explorer it started that never shows a desktop after 60 s; `live.rs` `retire_game_desktop` records a lingering Explorer.
+  `app_controller.rs` B (Esc) in mouse mode is held like the other keys. `dualsense_xbox.rs` rebinds a kept session when
+  the game's real window comes in front, and asks the launcher without holding the bridge lock. `spotify_profile.rs`
+  `wait_for_code` resets the accepted socket to blocking. `device_sounds.rs` guard of an ended session could delete the next
+  session's record (owner token now; Aster's own path never saved as Windows' choice). `launch_audio.rs` accepted a
+  leftover -60 dB level as the game's own. `news_article/structured.rs` `meta_tags` could slice inside a character.
+
+## 94. Lookups that fail quietly, Steam's direct path, and page reads (Aster 1.0/1.2, Core 3.4.0)
+- **What / fix:** `art.rs` `resolve` stored a failed lookup (offline, rate limited) as "looked up, no art" for a week
+  (left out when Steam's search never answered); `cover_cache.rs` a square-cover miss during SteamGridDB's pause was a 7-day
+  miss (30 min now); `artwork_providers.rs` manual search hid every hit the score didn't rate (score only orders now);
+  `gamepass.rs` a failed batch made a short catalog count as whole (asked twice, else the old catalog stays);
+  `xbox_collection.rs` bought games the catalog didn't answer for left the Library (kept from before);
+  `metadata_sources.rs` background LaunchBox lookups and typed searches cancelled each other, and the game's own store page
+  had no time limit; `aurelia_steam.rs` direct installs polled Aurelia's deep futures on the caller's stack (own 16 MiB
+  thread) and a failed QR sign-in forgot a working one; `aurelia_library.rs` a second DLC choice dropped the waiting one,
+  later DLC downloaded while Steam was kept closed, a late Steam exit left it closed, and a stuck Steam was asked to close
+  every 5 s; `install.rs` an unanswered Store call waited forever (60 s now) and the Store CLI fallback installed only the
+  first of several; `game_presenter.rs` a driver reset left a frozen picture over the game; `diagnostics/stream.rs` merged
+  a relaunch into the earlier launch and different structured events with the same fields; `news_article.rs` a reread
+  could fail on the old window's label and the blank page counted as the article; `structured.rs` `embed` recursed
+  without limit; `panel_hold.rs` a panel closing mid-check could leave the game held; `spotify_web_player.rs` Play/Next did
+  nothing after the list ended; `ubisoft_direct/config.rs` list items level with `executables:` were dropped;
+  `lib.rs` `local_details` ran the progress callback with the cache locked.
+
+## 95. A settings file that fails to write says nothing (Aster 1.2, Core 3.4.0, code check N0899)
+- **What:** `store.rs` `write_json`/`write_bytes` ignore a failed write or rename, and `save_user` records the store switch as if
+  the file had been written. A busy file (antivirus, a backup tool) leaves the old settings on disk with no trace in the log.
+- **Fix (Core 3.4.0):** both return whether the file was written, try the rename three times 40 ms apart, remove the temp file on
+  a failed write and log the file's name; the switch is noted only after a real write.
+- **Where:** src-tauri/src/store.rs.
+
+## 96. A picture that failed once never loads again (Aster 1.2, Core 3.4.0, N0964)
+- **What:** `artLoader.ts` keeps a failed entry for the whole session, so art that was briefly unreachable (network not up at
+  start) stays blank; `artworkAccent.ts` caches a failed colour read the same way.
+- **Fix (Core 3.4.0):** a failed picture is asked for again 30 s after it failed (`RETRY_FAILED_MS`); a failed accent isn't cached.
+- **Where:** src/artLoader.ts, src/artworkAccent.ts.
+
+## 97. Setup steps that lose or misreport the player's answer (Aster 1.2, Core 3.4.0, N1015 N1041-N1043 N1050 N1131)
+- **What:** a retried console finishes guided setup while another selected one still failed; a cancelled music scan still adds
+  the folder, and a cancel that didn't reach the scan can't be pressed again; the emulation offer is read again mid-step; typing
+  from an earlier prompt lands in a later one; a failed read of "open with Windows" shows the switch as off.
+- **Fix (Core 3.4.0):** finish only when no other console failed; check the cancel before and after the scan and reset it when it
+  didn't go through; take the offer once per step; keep the prompt that owns the typing; say the read failed and wait for it.
+- **Where:** src/components/GuidedEmulationSetup.tsx, SetupExtras.tsx, SetupEmulation.tsx, SetupGuide.tsx, src/views/Setup.tsx.
+
+## 98. Emulator pages that drop what was typed (Aster 1.2, Core 3.4.0, N0995 N0996 N1002 N1004)
+- **What:** a rejected Gecko code closes its prompt and loses the code; a texture download failing after the page closed is
+  silent; a failed save on B leaves the page stuck; opening a detected emulator forgets a saved profile's ROM folder.
+- **Fix (Core 3.4.0):** reopen the prompt with what was typed; a notice for a failed download (a cancel stays quiet); save
+  reports success and the next B leaves; the saved folder is kept.
+- **Where:** src/components/EmulationEnhancements.tsx, EmulationEnhancementsSettings.tsx, EmulatorProfiles.tsx.
+
+## 99. Players and readers that hang or lose their place (Aster 1.2, Core 3.4.0, N1028 N1029 N1061 N1062 N1083 N1093 N1101)
+- **What:** a trailer that never plays leaves a black viewer; YouTube's close waits forever on a page that never answers; text
+  captions vanish after a retry at the same offset (`<video key={attempt}>` makes a new track); a backdrop trailer stays hidden
+  after the focus leaves and returns within the fade; the news reader keeps music held and misses lazy pictures while loading;
+  a local song's `.lrc` is shadowed by a cached online answer.
+- **Fix (Core 3.4.0):** an error listener and a 15 s give-up with a line; capped waits; `attempt` in the caption effects' deps;
+  the trailer's on-screen flag is a ref reset with each change; release on source change and watch while loading; the sidecar is
+  read first and never cached.
+- **Where:** src/components/YouTubeTrailerViewer.tsx, YouTubeSite.tsx, NewsReader.tsx, src/views/CinemaPlayer.tsx, CinemaExtras.tsx, src/lyrics.ts.
+
+## 100. Control Center panels that show another game's data or stop refreshing (Aster 1.2, Core 3.4.0, N0985 N1034 N1049 N1055 N1063 N1069 N1072 N1086)
+- **What:** session achievements show a cached list for another game; Quick Menu's focus jumps to another row when its items
+  change; a new popup panel binds input while the old one is still bound; headlines never refresh; the popup window doesn't see
+  notification history changed in the main window; Friends history goes blank on one failed read; a Spotify action error
+  replaces the account error; Windows Update's failed check throws into the next step.
+- **Fix (Core 3.4.0):** keep the cache key with its list; remap the focus to the same item id; dispose the previous panel first;
+  a 60 s refresh and one on "online"; a `storage` listener; keep the last good history; a separate action error; catch first.
+- **Where:** src/components/ControlCenterSession.tsx, QuickMenu.tsx, src/controlCenterWindow.ts, controlCenterNews.ts,
+  src/notifications.ts, SteamFriendsWidget.tsx, SpotifyProfileAccount.tsx, WindowsUpdate.tsx.
+
+## 101. Downloads and picks that are lost on a partial failure (Aster 1.2, Core 3.4.0, N0972 N0976 N1009 N1010 N1051 N1068 N1077 N1090)
+- **What:** one failed soundbite throws away the ones that arrived; a theme that should start when a call ends never does;
+  a language answer for an earlier game lands on the next; an incomplete Spotify catalog is used as whole; a percent-encoded
+  article path isn't decoded; Reset in the art filters without a key closes the picker; Retry on a failed update doesn't wait
+  for the game; a failed automatic Steam save answer leaves the dialog with nothing to choose.
+- **Fix (Core 3.4.0):** each item on its own with the first that arrives assigned; the early return is gone; answers are dropped
+  when the game changed; only a complete catalog counts; one `decodedPath` helper; Reset clears the filters (LaunchBox from Store
+  or local files); Retry waits like Update; a failed answer reopens the chooser.
+- **Where:** src/components/GameThemeBatch.tsx, GameTheme.tsx, src/gameLanguages.ts, src/spotifyCatalog.ts, newsArticleBlocks.ts,
+  ArtPicker.tsx, AsterUpdates.tsx, SteamDialogFrame.tsx.
+
+## 102. A failed settings save cancels shutdown, sleep and restart (Aster 1.2, Core 3.4.0, N1085)
+- **What:** `shellPower.ts` awaits `flushSettings()` with no catch before `api.powerAction`, so a full disk stops a shutdown,
+  sleep, restart, quit or mode switch with only a warning.
+- **Fix (Core 3.4.0):** the failure is said and logged, and the action still runs.
+- **Where:** src/shellPower.ts.
+
+## 103. Stremio playback faults from the 3.4.0 code check (Aster code, Core 3.4.0)
+- **What:** found in Aster's Stremio code by Core's code check (notes N0677, N0679, N0682, N0912, N0970, N1122, N1134 to N1139):
+  a download copy cut off by a 12 s write timeout; `cinema_torrent_telemetry` doing file work on the main thread; a fixed
+  subtitle extraction deadline too short for big files; a removed account entry coming back without its place; a full
+  MediaSource buffer throwing instead of waiting; subtitles marked decided before the added ones landed; and in
+  StreamingTab a resume position lost when a torrent is picked, the player left open behind another title, a failed
+  add-on load never retried, metadata applied to the wrong title, subtitles arriving late ignored, and menus left open
+  across pages.
+- **Fix (Core 3.4.0):** each one small, in the same files: timeout removed, async + `spawn_blocking`, a deadline that grows
+  with the file (`subtitle_deadline`), the entry kept as temp, a retry on QuotaExceededError, `Promise.allSettled` before
+  deciding, and the StreamingTab ones as listed in Core's notes/medium-stremio.md.
+- **Where:** src-tauri/src/cinema_transcode.rs, cinema_torrent.rs, stremio_account.rs; src/cinemaTranscode.ts;
+  src/views/MpvPlayback.tsx, src/views/StreamingTab.tsx.
+
+## 104. A failed request is kept as an artist's or album's answer for days (Aster 1.2, Core 3.4.0)
+- **What:** `music_artist_bio` stores an empty biography for 3 days when MusicBrainz answered "no match" and the Wikipedia and
+  TheAudioDB requests then failed; `fetch_artist_descriptions` falls back to Wikidata's one-line description after a failed
+  Wikipedia request and stores it for 30 days; `album_article` returns `Ok(None)` after a failed article request.
+- **Fix (Core 3.4.0):** each step says whether any request failed (`fetch_artist_descriptions` returns whether its answer is
+  whole, `audiodb_bio` returns `Err` on a failed request, `album_article` returns `Err(())` when nothing was found and a request
+  failed); an empty or fallback answer is kept only when nothing failed (`bio_worth_keeping`). Test: a_failed_request_is_not_kept_as_an_answer.
+- **Where:** src-tauri/src/music_portraits.rs.
+
+## 105. Answering a Discord call can skip opening the conversation (Aster 1.2, Core 3.4.0)
+- **What:** in `DiscordIncomingCall.tsx` `answer`, Discord's ring-ended event can arrive before the reply to `call-accept`; the
+  ticket check then returns before `queueDiscordConversation`, `openDiscordTab` and the voice listeners run.
+- **Fix (Core 3.4.0):** when the accept is applied, those three run first; the ticket check guards only the banner and its error.
+- **Where:** src/components/DiscordIncomingCall.tsx.
+
+## 106. Game folder import: Retry forgets the linked games, a failed scan at Continue is silent (Aster 1.2, Core 3.4.0)
+- **What:** the Retry button scanned without `members`, so every game was ticked again and manual matches could be replaced by
+  automatic ones; `linkWhenScanned` turned a scan error into `null` after the screen had closed, so nothing said why.
+- **Fix (Core 3.4.0):** Retry passes `draft.members` as the mount effect does; a scan error in `linkWhenScanned` is shown as a toast.
+- **Where:** src/components/GameFolderImport.tsx.
+
+## 107. Music import: Cancel can be lost, a failed scan says nothing (Aster 1.2, Core 3.4.0)
+- **What:** Cancel before the scan had started asked Rust once and gave up; a scan error was swallowed.
+- **Fix (Core 3.4.0):** Cancel asks again every 100 ms until the scan stops or ends; the library isn't read after a cancel; a scan
+  error that isn't a cancel is shown as a toast.
+- **Where:** src/components/MusicImport.tsx.
+
+## 108. The main display and game HDR are forgotten too early (Aster 1.2, Core 3.4.0)
+- **What:** display_modes.rs `sync_main` clears the saved original main display before making it the main again, so a failed
+  switch loses it for good; `restore_game_hdr` drops the change when the screen is off or renumbered, so HDR stays as the game
+  left it.
+- **Fix (Core 3.4.0, code check N0710, N0711):** the original is cleared only once it is the main again; the screen is found by
+  its id, and a missing one is retried every 5 s for 3 minutes before the change is let go with a warning.
+- **Where:** src-tauri/src/display_modes.rs.
+
+## 109. The keyboard's lock is held across window checks (Aster 1.2, Core 3.4.0)
+- **What:** external_keyboard.rs holds the SESSION lock while it asks Windows who owns a window, and the main thread takes the
+  same lock, so the two can wait on each other.
+- **Fix (Core 3.4.0, code check N0768):** the checks run on a copy of the session; the token is checked again under the lock
+  right before a key is sent.
+- **Where:** src-tauri/src/external_keyboard.rs (`present_for`, `Request::Key`).
+
+## 110. Waiting achievement notices are lost (Aster 1.2, Core 3.4.0)
+- **What:** notice_overlay.rs takes every waiting notice at once and drops them if showing the first fails;
+  `notice_overlay_rendered` moves and shows a window from a sync command.
+- **Fix (Core 3.4.0, code check N0842, N0844):** one notice per pass, put back at the front with its time when showing fails;
+  the command is async and does the window work on the main thread.
+- **Where:** src-tauri/src/notice_overlay.rs.
+
+## 111. Pages slice of Core 3.4.0: small faults found in Aster's code (Aster 1.2, Core 3.4.0)
+Numbered from 57 in this slice; renumber when slices join. Each one was found by Core's code check and fixed in Core 3.4.0.
+- **Discord replies go out as plain messages:** `answer()` stores a `done` callback whose `act` comes from the render before
+  `replyTo` was set. Fix: pass the message to `act` explicitly. src/views/DiscordTab.tsx.
+- **Discord pad goes dead:** a dropdown left open when Settings unmounts (DiscordSettings never clears `dropdownRef`); an empty
+  GIF or Add friends sheet with nothing to focus (B now closes any sheet); a sheet whose message was deleted keeps the shoulders
+  off (it now closes); the sign-in page appearing while the keyboard was up (the prompt is cleared on sign-in).
+  src/views/DiscordSettings.tsx, src/views/DiscordTab.tsx.
+- **Discord "Enlarge image" in Options does nothing:** `showPicture` checked `menu` from the render where the sheet was open.
+  src/views/DiscordTab.tsx.
+- **Discord "Start voice call" rings much later, or not at all:** the waiting call never expired, and for a friend without a
+  known DM it was never remembered. src/views/DiscordTab.tsx.
+- **A failed Discord send throws away the text:** kept now as the next Write's starting text. src/views/DiscordTab.tsx.
+- **Discord markup crashes:** a failed custom emoji swapped its own `<img>` out from under React (now a small component with a
+  failed state); a `<t:...>` past the last JavaScript date threw in `toISOString()`. src/components/DiscordMarkup.tsx.
+- **Discord refresh and the hidden call page:** a hung or crashed page made the refresh fail instead of navigating; a null
+  answer from the call page didn't count as a failed poll, so an error page was never reloaded.
+  src-tauri/src/discord_account.rs, src-tauri/src/discord_calls.rs.
+- **Unrecognised emulated game identified every 3 s:** the miss is now cached for the run. src-tauri/src/achievement_links.rs.
+- **Settings:** the artistSearch flow had no panel (inert Settings); a choice list whose row vanished held the pad;
+  `useCinemaEngine` and the pad-light effect ran after `if (!settings) return null`; Update emulator could be pressed again
+  while running. src/views/Settings.tsx.
+- **Game graphics:** Starting disc unreachable when the emulator's graphics aren't managed. src/components/EmulationGraphicsSettings.tsx.
+- **Quick Settings pins in the popup window:** checked the main window's `document.activeElement`.
+  src/components/QuickSettingsControls.tsx.
+- **Activities:** a confirmation id stayed set after its row was gone. src/components/Activities.tsx.
+- **Notices:** the volume entry could show an old value when the notice window opened (stale entries are skipped).
+  src/components/NoticeOverlay.tsx.
+- **Trailers:** a trailer known to be silent was still picked for background play. src/trailerPreference.ts (Core's rule file
+  src/eternal/game/trailerSound.ts).
+- **Section icons:** the icon box counted only `path` elements, so circle-only icons sized wrong. src/components/SectionNavigation.tsx.
+
+## 112. Three Aster 1.3 Windows tests that fail on a clean runner (Aster 1.3, Core 3.5.0)
+Found by Core's build check after merging Aster 1.3.0 (313c8fd). The code under test is unchanged from Aster's in the first two.
+- **in_game `the_own_screen_of_a_game_is_remembered_until_it_goes_wrong`:** checks that the written book has no `own` key with
+  `contains("own")`, but the book always has `"known"`, which holds those letters, so it can never pass. Fix: look for `"\"own\""`.
+  src-tauri/src/in_game.rs.
+- **launch_curtain bench `private_desktop_keeps_controls_reachable_behind_live_host`:** 1.3's `make_room` makes the host taller
+  for a picture enlarged more than twice (180 to 450 here), so the host is 800x638, while the test still expects the screen's
+  800x600. Fix: expect `reach(75, 525, 180)` for the bottom. src-tauri/src/launch_curtain/presentation/bench.rs.
+- **gaming_mode `borderless_fills_the_monitor_and_restores_only_the_owned_fixture`:** every frame check passes, but the last line,
+  `SetThreadDesktop(before)`, is refused, which Windows does while the thread still holds a window or a hook. The cause isn't
+  found, and it isn't known yet whether Core's own changes play a part (Core asks the anti-cheat check before 1.3's
+  `fixed_picture::look`, which then isn't called in the test). Core now prints the thread's windows there instead of failing.
+  src-tauri/src/gaming_mode.rs.
+
+## 113. English shows a translator's note until the language is set (Aster 1.3, Core 3.5.0)
+Found from his 3.4.0 tour (the Library's tab read "Installed (collection)"). Aster 1.3 maps that key to "Installed" in its
+English catalog, but `catalog` starts as an empty object, so anything drawn before `setLanguage` runs (or in a window that never
+calls it) shows the key with its note. Fix: start `catalog` as `CATALOGS.en`. src/i18n.ts.
+
+## 114. Background music silent for good after a call, and a muted-only background trailer (Core 3.5.0, media slice)
+- **Interface music after a call:** `SoundtrackPlayer` keeps only whether the player was paused when the call began. If a game
+  was running then (music already quiet), the game closes during the call, and the call ends, the `alreadyQuiet && play`
+  early return skips the restart, its retries and the keep-alive, so Home stays silent until another hold comes and goes.
+  Fix: drop the early return; `play` already says whether music is wanted. src/components/InterfaceMusic.tsx.
+- **Trailer sound:** `streamTrailer` feeds the picture only, so unmuting the background trailer (Core does it after a few idle
+  seconds on a game page) plays nothing. Core now feeds the DASH sound track too, both tracks in "segments" mode with each pass
+  of the loop placed at the same offset and cut to the same append window, so they stay together however long it loops.
+  src/trailer.ts.
+
+## 115. GameCube and Wii games in .ciso or .gcz files have no disc ID (Aster 1.3, Core 3.5.0, emu slice)
+- **What:** emulation_catalog.rs lists .ciso and .gcz for GameCube and Wii, but rom_signatures.rs `dolphin_disc_header` reads
+  the header only from plain images, WBFS, WIA and RVZ, so those games never get their ID: no texture packs, Gecko codes or
+  patches match them.
+- **Fix (Core 3.5.0):** CISO keeps the disc's first block as it is at 0x8000 (after its block map); GCZ's first block is
+  zlib-compressed unless the top bit of its offset is set. Both are read for the first 32 bytes only (eternal/disc_ids.rs),
+  then checked with the same `disc_magic`.
+- **Where:** src-tauri/src/rom_signatures.rs (`dolphin_disc_header`), src-tauri/src/eternal/disc_ids.rs.
+
+## 116. Low notes from Core's 27 Dec code check (Aster 1.3, Core 3.5.0)
+Core's low-severity notes checked against the merged Aster 1.3 code; these are the faults that were in Aster's own files and
+are fixed in Core 3.5.0 (branch build/3.5-lows). Six notes were already fixed by Aster 1.3 (N0900, N0749, N0647, N0635,
+N0757, N1011). Each fix is marked in the code with its note number. Rust can't be run on Core's side outside the build check.
+- **N0901** src-tauri/src/store.rs: save_cache after close takes CACHE_WRITE with try_lock; busy marks it changed; flush repeats while closing.
+- **N0750** src-tauri/src/emulator_portable.rs: build_contents writes .aster-audio-xaudio for a new RetroArch.
+- **N0752** src-tauri/src/emulator_portable.rs: a refused Zone.Identifier mark is logged and the install goes on; RetroArch cores copy to a temp name and rename where hard links aren't supported.
+- **N0644** src-tauri/src/apps.rs: unquoted values end at a space, a self-closing slash is dropped; ASCII lowercase keeps offsets; Rust test core_lows_unquoted_icon_links_and_game_folders.
+- **N0645** src-tauri/src/apps.rs: site icon written through store::write_whole.
+- **N0648** src-tauri/src/apps.rs: best_logo skips contrast-* pictures.
+- **N0649** src-tauri/src/apps.rs: game folders compared at a folder boundary, empty entries ignored; same Rust test.
+- **N0646** src-tauri/src/art_shrink.rs: shrink temp name carries the process id and a serial; Aster 1.3 already joins requests for one address.
+- **N0676** src-tauri/src/bios_folder.rs: leftover .aster-firmware-<hex>.stage folders are removed before a new install; Rust test core_lows_only_asters_own_staging_folders_are_cleared.
+- **N0908** src-tauri/src/store_game_move.rs: old folder set aside under its removal name before deletion in all three moves, so a leftover never blocks moving back; the existing sweep clears owned leftovers.
+- **N0909** src-tauri/src/store_game_move.rs: remember_root before the registry write; when the old row can't be restored the copied folder is kept.
+- **N0860** src-tauri/src/replaced_media.rs: after two minutes the cleanup keeps waiting every 5 s until downloads finish instead of dropping the list.
+- **N0607** src-tauri/src/lib.rs: add_custom_game makes the id under the user lock with a collision loop and checks the path again there.
+- **N0608** src-tauri/src/lib.rs: add_custom_game, add_app, add_app_file use save_user_checked and undo the add on failure; Xbox sign-out stays cleared in memory and returns an error saying it couldn't be saved.
+- **N0632** src-tauri/src/achievement_links.rs: a hand-removed folder sets rpcs3AutoLinkOff in user.json; auto_link_rpcs3 skips while set; choosing a folder clears it.
+- **N0941** src-tauri/src/xbased_game_improvements.rs: toggle drops a mod=* line; the patches it kept on are written by name.
+- **N0868** src-tauri/src/rpcs3_patches.rs: safe_text accepts a missing file or folder like the write helper; a missing patch_config.yml reads as none.
+- **N0713** src-tauri/src/dolphin_pads.rs: with no controller found, a keyboard port is left as it is; Rust test core_lows_a_keyboard_port_stays_when_no_controller_is_found). Saving keyboard bindings before a real pad takes the port is left out: that changes how ports are given out, needs his call.
+- **N0805** src-tauri/src/linked_folders.rs: apply_choices returns an error when a ticked game is still inside an excluded folder, instead of a silent success.
+- **N0758** src-tauri/src/emulators.rs: pointing a game at another game's file clears its cached artwork and schedules new pictures, as a corrected match does.
+- **N0760** src-tauri/src/emulators.rs: mame_provider_chosen: only a joystickprovider line with a value other than auto counts; Rust test core_lows_mame_default_provider_is_no_choice.
+- **N0929** src-tauri/src/ubisoft_installs.rs: a static mutex holds the whole of ask, so two record requests never share the request/reply files at once.
+- **N0787** src-tauri/src/gog_move.rs: on timeout point_keys writes a cancel file naming the request; the elevated rewrite_keys checks it after check_move and before the first write.
+- **N0693** src-tauri/src/cover_cache.rs: a batch search cut short by Cancel returns before record, so the game is not marked missing.
+- **N0910** src-tauri/src/store_game_operations.rs: cancel checks the same token is still registered after setting it; if the download paused meanwhile, it goes on to discard the paused download.
+- **N0726** src-tauri/src/emulation_review_artwork.rs: when the first 128 KB give no size, the file is read again up to MAX_IMAGE before the cover is dropped.
+- **N0727** src-tauri/src/emulation_review_artwork.rs: callers pass the file's own region; prepared_record now prefers boxart::preferred_region, the one region the scan uses.
+- **N0863** src-tauri/src/rom_discovery.rs: inspect_file checks ps4_folder for a picked eboot.bin before the Vita checks, and accepts that PS4 candidate in the platform filter.
+- **N1006** src/components/GameFolderImport.tsx: the onboarding drafts are not kept while loadError is set, so returning loads the folders again.
+- **N1007** src/components/GameFolderImport.tsx: each successful unlink is taken out of removed.
+- **N1044** src/components/SetupEmulation.tsx: a corrected match's loading record is kept in a ref; Continue awaits it and saves the loaded pictures; a failed load says so once, then the next Continue saves without them.
+- **N1045** src/components/SetupEmulation.tsx: the texture lookup after the picture step races a 6 s timeout that moves on as with no packs.
+- **N0627** src/store.ts: the installs and store games the last run left are read once at load; followInstalls uses those, so an install started before the first scan ends can't erase them.
+- **N0628** src/store.ts: emulationRefreshCovers: a request the running refresh doesn't cover (spoken, pruning or more consoles) runs after it instead of being swallowed.
+- **N0629** src/store.ts: a music folder that couldn't be read leaves the one-time artist search for the next start instead of marking it done.
+- **N0642** src-tauri/src/app_hints.rs: app_hints_state is #[tauri::command(async)], so its lock waits are off the main thread.
+- **N0601** src-tauri/src/launcher.rs: an activation with no ticket waits at most 30 s; that error goes straight back, never to the shell fallback or the retry loop.
+- **N0588** src-tauri/src/launch_curtain.rs: move_game_to_display lets go of OUTPUT_GAME before position_window, which already moves with SWP_ASYNCWINDOWPOS.
+- **N0804** src-tauri/src/library/steam.rs: silent_updates stops collecting after 20 s overall and returns what it has.
+- **N0806** src-tauri/src/library/watch.rs: with no sources, wait blocks on the auto-reset wake event for the timeout instead of sleeping, so turning a store on takes effect at once.
+- **N0619** src/input.ts: a button in the View chord stays out of the screen's buttons while Start ends the chording.
+- **N0620** src/input.ts: a panel binding's cleanup always aborts its own listeners, and hands input back only when its window and ticket are still current.
+- **N0621** src/input.ts: a loop generation raised on bind and release; a poll that started before then doesn't reschedule.
+- **N0718** src-tauri/src/dualsense_xbox.rs: the Xbox 360 pad returns before noting a report when its input is unchanged, as the Xbox One pad does.
+- **N0721** src-tauri/src/eden_setup.rs: a motion binding that is exactly the text Aster writes for the Sony pad it names counts as Aster's even without the [Aster] section; Rust test core_lows_motion_follows_the_slot_after_eden_drops_asters_section.
+- **N0723** src-tauri/src/eden_setup.rs: pads_for uses empty_binding, so a button A saved as [empty] is not taken as a manual mapping.
+- **N0830** src-tauri/src/native_cursor.rs: watch_mouse runs on every surface but the panel, so MOUSE_IN_USE runs out during a game; its result still only counts on the main page.
+- **N0580** src-tauri/src/guide.rs: StripHide is always sent to the page; only StripShow is held back during gameplay.
+- **N0584** src-tauri/src/guide.rs: the delayed always-on-top clean-up also waits for open panels to close before its one attempt.
+- **N0781** src-tauri/src/gaming_mode.rs: a failed write to the taskbar helper reaps it, starts a new helper and tells it every taskbar handed over so far, then this one.
+- **N0587** src-tauri/src/launch_curtain.rs: resume_game_window keeps waiting through a null foreground window instead of reporting failure at once.
+- **N0591** src-tauri/src/launch_curtain.rs: the overall handoff limit is paused while the previous pass saw a transfer, a licence agreement or a Steam question waiting.
+- **N0602** src-tauri/src/launcher.rs: the store-window watcher cancels the swipe only while its ticket is still current.
+- **N0597** src-tauri/src/launcher.rs: close marks for a game this pass still saw running are put back for the next pass instead of being dropped.
+- **N0598** src-tauri/src/launcher.rs: close_session: a game whose processes are all gone (still in its relaunch grace) is marked closed instead of 'could not identify the running game'.
+- **N0637** src-tauri/src/amazon_games.rs: read_collection: a token Amazon refuses before its stored expiry gets one refresh, then the login, instead of a sign-in prompt with no page.
+- **N0638** src-tauri/src/amazon_games.rs: read_collection: only a missing or refused sign-in opens the login or says Sign in; an outage or a failed save passes through as itself.
+- **N0639** src-tauri/src/amazon_games.rs: install: the 300 ms progress loop checks Cancel, drops the download and removes its .aster-part files, so Cancel works on a silent connection.
+- **N0640** src-tauri/src/amazon_games.rs: disconnect: deregisters with a refreshed token and logs a refused status (status only, never the token).
+- **N0657** src-tauri/src/audio_devices.rs: exclusive_state returns an error when Windows audio can't be read; audio_control_apply saves his choice and reports it instead of 'success'.
+- **N0666** src-tauri/src/aurelia_library.rs: verify_with_steam: Cancel stops following Steam's check and shows canceled; the flag is cleared when the thread ends.
+- **N0667** src-tauri/src/aurelia_library.rs: change_language and steam_verify_game say 'Steam is busy with this game' when another job holds it, as install_dlc does.
+- **N0668** src-tauri/src/aurelia_library.rs: leave_waiting: a game's shared waiting entry goes only when no update, language or DLC still waits; settle_language's SteamHasIt clears it too.
+- **N0669** src-tauri/src/aurelia_library.rs: steam_must_stay also keeps Steam for LAUNCH_SETTLE after a launch went out, as busy_reason does.
+- **N0670** src-tauri/src/aurelia_library.rs: run_pass: SteamConfigMismatch is 'nothing to do' only for an update; a language or DLC change reads as declined.
+- **N0743** src-tauri/src/emulator_maintenance.rs: package_versions: winget's approximate '> 1.21.0' takes the version after the sign; Rust test added to the existing one.
+- **N0796** src-tauri/src/launcher_signals.rs: check_hang: a freeze due while Aster can't come forward stays unraised, so Close game is offered once it can; the warning is logged only when raised.
+- **N0810** src-tauri/src/local_metadata.rs: clean_title: only clear technical tags (win64, x64, dx12, setup...) go from the start; 'Final', 'Epic', 'Test', 'Game' stay; tests added.
+- **N0845** src-tauri/src/notice_overlay.rs: present: a notice the overlay can't create, place or show goes to the main window's waiting notices (not the volume popups).
+- **N0889** src-tauri/src/steam_account_web.rs: read: a background read queued behind the hidden-window turn stops if the Steam sign-in changed while it waited.
+- **N0939** src-tauri/src/window_maximizer.rs: settle: a refit skipped for a moment is tried again; one skipped because the window wasn't in front waits for it to come back to the front.
+- **N0955** src-tauri/src/youtube_music.rs: tick: a failed or stalled song skips without repeat-one choosing it again; with nothing after it, playback stops with a notice instead of retrying forever.
+- **N0613** src/App.tsx: Orbit hidden by an update offer or licence sheet closes for real (effect on orbitAvailable).
+- **N0965** src/aster.ts: saveStartupMode: a startup entry that can't be removed puts the shell mode back before the error.
+- **N0969** src/asterApi.ts: mediaSession: a YouTube Music control he pressed that fails rejects (callers toast it); only the background look reads a failure as no player.
+- **N0973** src/components/AchievementList.tsx: AchievementList: an earned secret achievement shows its name and description.
+- **N0974** src/components/ArtPicker.tsx: ArtPicker: the lit tab is the kind resolved, so an app opens with Square cover lit and RB goes to Background.
+- **N0977** src/components/ControlCenterCarousel.tsx: carousel: picture decode has a 15 s timeout; a page that left the list keeps the clock; choosing the shown page doesn't cancel the waiting turn.
+- **N0979** src/components/Background.tsx: Background: a trailer stopped by idling restarts when the screensaver opens on the same game.
+- **N0980** src/components/Background.tsx: Background: the idle stop also stops a YouTube trailer.
+- **N0982** src/components/AsterCredits.tsx: AsterCredits: Up/Down keeps the remembered column through a shorter row.
+- **N0986** src/components/ControlCenterMusicLibrary.tsx: music library: only a cover read that worked is remembered; the refresh clears covers.
+- **N0988** src/components/ControlCenterMusicLibrary.tsx: music library: Down reaches a list that failed, so Try again works.
+- **N0987** src/components/ControlCenterMusic.tsx: music widget: an open queue closes when a podcast takes over.
+- **N1012** src/components/GameQuickMenu.tsx: Steam launch way: a failed save toasts.
+- **N1013** src/components/GameTheme.tsx: GameTheme: a start autoplay refused, retried on his next press, fades in instead of playing at volume 0.
+- **N1019** src/components/InterfaceMusic.tsx: InterfaceMusic: after a stream error the chosen online track is asked for again later (5 tries, 30 s apart and growing).
+- **N1030** src/components/NewsReader.tsx: NewsReader: a file that won't play falls back to the publisher's player (toast when there is none); a failed lookup leaves the loader.
+- **N1031** src/components/NewsReader.tsx: NewsReader: Play in Options starts a video that hasn't started, as A does.
+- **N1033** src/components/NoticeOverlay.tsx: NoticeOverlay: the Home glow plays once per Home press.
+- **N1037** src/components/QuickMenu.tsx: QuickMenu: reordering finds the held widget again in the new pages (restoreWidget) after a swap.
+- **N1057** src/components/SteamFriendsWidget.tsx: Steam friends: one shared check every 20 s clears a call that ended outside Core.
+- **N1058** src/components/SystemMonitor.tsx: System monitor: a process that had already ended leaves the list.
+- **N1059** src/components/SystemMonitor.tsx: System monitor: 'System monitor unavailable' also shows when sampling fails after data was shown.
+- **N1060** src/components/WeatherWidget.tsx: Weather: 'mp/h' counts as miles per hour.
+- **N1064** src/components/WindowDashboard.tsx: Window dashboard: A during the panel's close opens the highlighted linked window.
+- **N1065** src/components/WindowDashboard.tsx: Window dashboard: a poll's error goes once a later poll works; errors from his actions stay.
+- **N1066** src/components/WindowDashboard.tsx: Window dashboard: a failed icon read is forgotten so it is asked again.
+- **N1074** src/discord.ts: discord.ts: a banner both sources reported is kept for the burst count (marked matched), not removed.
+- **N1075** src/discord.ts: discord.ts: a client message the settings turn down drops the WebView copy that follows it.
+- **N1076** src/discord.ts: discord.ts: signed in but the tab couldn't be shown again: 'Could not save changes', and it returns true.
+- **N1084** src/lyrics.ts: lyrics: a failure placeholder gives way to lyrics found since.
+- **N1089** src/notifications.ts: notifications: the duplicate guard compares with the last notice shown, kept in history or not.
+- **N1091** src/storeUpdates.ts: storeUpdates: a finished Battle.net or EA update leaves the list at once.
+- **N1119** src/views/MediaTab.tsx: MediaTab: Show more's page count is saved with each page and put back on Back; a new page starts at 0.
+- **N1127** src/views/Settings.tsx: Settings: clicking a category during a search leaves the search.
+- **N1130** src/views/Settings.tsx: Settings: opening graphics from the emulator list clears the card flag, so Back goes to the list.
+- **N1133** src/views/Setup.tsx: Setup: a quick second A waits until the accent stage has appeared.
+- **N1140** src/views/StreamingTab.tsx: StreamingTab: the folder picker opened from a tile goes back to that tile's sheet; title Options never open by themselves later.
+- **N1141** src/views/StreamingTab.tsx: StreamingTab: leaving a title or opening another drops a waiting Play and an armed autoplay.
+- **N1142** src/views/StreamingTab.tsx: StreamingTab: leaving Streaming while a torrent loads also stops the next-episode chain.
+- **N1143** src/views/StreamingTab.tsx: StreamingTab: Retry from the player keeps the sources page and the add-on subtitles.

@@ -576,6 +576,19 @@ impl SpotifyConnect {
                             let want = match step { Step::Play => Some(true), Step::Pause => Some(false), _ => None };
                             let command = match want { Some(want) => serde_json::json!({"do": "toggle", "want": want}), None => serde_json::json!({"do": "toggle"}) };
                             let _ = ask(window, command).await;
+                        } else if !matches!(step, Step::Pause) && !ORDER.lock().unwrap().items.is_empty() {
+                            // Core 3.4.0: after the list ended or a track failed nothing is playing; Play starts the
+                            // list's current track again instead of doing nothing.
+                            start = Some(None);
+                        },
+                        Some(Step::Next) if last.is_none() => {
+                            // Core 3.4.0: the same after the list ended: Next moves on and starts.
+                            let more = { let mut order = ORDER.lock().unwrap(); if order.at + 1 < order.items.len() { order.at += 1; true } else { !order.items.is_empty() } };
+                            if more { start = Some(None); }
+                        },
+                        Some(Step::Previous) if last.is_none() => {
+                            let any = { let mut order = ORDER.lock().unwrap(); order.at = order.at.saturating_sub(1); !order.items.is_empty() };
+                            if any { start = Some(None); }
                         },
                         Some(Step::Next) => if last.is_some() {
                             let more = { let mut order = ORDER.lock().unwrap(); if order.at + 1 < order.items.len() { order.at += 1; true } else if !order.items.is_empty() { order.at = 0; true } else { false } };

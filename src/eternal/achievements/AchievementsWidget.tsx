@@ -148,7 +148,7 @@ function WidgetBody({ game, list, active, expand }: { game: Game | null; list: A
     ...(focused ? [{ id: "list", title: t("Open {game}'s list", { game: focused.game.name }), press: () => openList(focused.game) }] : []),
     ...(game && !focused ? [{ id: "game", title: t("Open {game}'s list", { game: game.name }), press: () => openList(game) }] : []),
     { id: "page", title: t("Open the Achievements page"), press: expand },
-    { id: "read", title: t("Read the lists again"), sub: t("Steam, Xbox and RetroAchievements"), press: () => void refreshAchievements() },
+    { id: "read", title: t("Read the lists again"), sub: t("Steam, Xbox and RetroAchievements"), press: () => void refreshAchievements(true) },
   ];
 
   const titles = [game ? game.name : t("Latest"), t("Closest to 100%"), t("Rarest and Mastery")];

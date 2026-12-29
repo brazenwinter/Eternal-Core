@@ -29,8 +29,8 @@ import "./activities.css";
 
 const priority = Layer.overlay + 2;
 const duration = 0.24;
-const ease = [0.2, 0.78, 0.26, 1] as const;
-const MORPH_SECONDS = .285;
+export const ease = [0.2, 0.78, 0.26, 1] as const;
+export const MORPH_SECONDS = .285;
 const stateLabels = {
   queued: "Queued", running: "In progress", processing: "In progress", paused: "Paused", stopping: "Canceling…",
 };
@@ -159,7 +159,11 @@ function ActivityRowContents({ entry }: { entry: PanelControl }) {
   </>;
 }
 
-function ActivityPanelSurface({ summary, reduced }: { summary: RefObject<HTMLButtonElement | null>; reduced: boolean }) {
+/** The panel's face, grown out of the button that opened it. `upwards`: the panel stands over its button.
+ *  `place` puts the panel where it belongs before it is measured. */
+export function ActivityPanelSurface({ summary, reduced, upwards, place }: {
+  summary: RefObject<HTMLButtonElement | null>; reduced: boolean; upwards?: boolean; place?: (panel: HTMLElement, source: HTMLElement) => void;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const animation = useRef<Animation | undefined>(undefined);
   const present = useIsPresent();
@@ -169,11 +173,12 @@ function ActivityPanelSurface({ summary, reduced }: { summary: RefObject<HTMLBut
     const source = summary.current;
     if (!surface || !panel || !source) return;
     panel.toggleAttribute("data-collapsing", !present);
+    place?.(panel, source);
     if (reduced) return;
     const to = panel.getBoundingClientRect();
     const from = source.getBoundingClientRect();
     if (!to.width || !to.height || !from.width || !from.height) return;
-    const compact = `translate(${from.left + from.width / 2 - to.left - to.width / 2}px, ${from.top - to.top}px)`
+    const compact = `translate(${from.left + from.width / 2 - to.left - to.width / 2}px, ${upwards ? from.bottom - to.bottom : from.top - to.top}px)`
       + ` scale(${from.width / to.width}, ${from.height / to.height})`;
     const current = animation.current && animation.current.playState !== "idle"
       ? getComputedStyle(surface).transform : present ? compact : "none";
@@ -181,7 +186,7 @@ function ActivityPanelSurface({ summary, reduced }: { summary: RefObject<HTMLBut
     animation.current = surface.animate([{ transform: current }, { transform: present ? "none" : compact }], {
       duration: MORPH_SECONDS * 1000, easing: "cubic-bezier(.2,.78,.26,1)", fill: "both",
     });
-  }, [present, reduced, summary]);
+  }, [present, reduced, summary, upwards, place]);
   useEffect(() => () => {
     animation.current?.cancel();
     animation.current = undefined;
@@ -226,11 +231,15 @@ function ActivityRing({ percent }: { percent: number }) {
   </svg>;
 }
 
-export function Activities({ active }: { active: boolean }) {
+export function Activities({ active, center }: {
+  active: boolean;
+  /** In the Control Center: its own input level, and how a row leaves it for a page of Aster. */
+  center?: { priority: number; leave: (action: () => void) => void };
+}) {
   const rows = useActivityRows();
   const portableDownload = usePortableEmulatorDownload();
   const view = useStore(state => state.view);
-  const updates = useStoreUpdates(active);
+  const updates = useStoreUpdates((state) => state.list);
   const installs = useStore(state => state.installs);
   const version = useSyncExternalStore(subscribeActivityOrigins, activityOriginVersion);
   const [opened, setOpened] = useState(false);
@@ -279,7 +288,7 @@ export function Activities({ active }: { active: boolean }) {
   const selected = controls[selectedIndex];
   const selectedActivity = selected?.kind === "activity" ? selected.row : undefined;
   const steamId = opened && active && selectedActivity?.kind === "install" ? selectedActivity.gameId : undefined;
-  const steamCancel = useSteamInstallCancel(steamId ? gameById(steamId) : undefined, steamId ? installs[steamId] : undefined);
+  const steamCancel = useSteamInstallCancel(steamId ? gameById(steamId) : undefined, steamId ? installs[steamId] : undefined, center && center.priority + 2);
   const confirming = !!confirmation || !!steamCancel.dialog;
   const startingUpdate = (entry: PanelControl) => entry.kind === "activity"
     && entry.id.startsWith("update:game:") && entry.row.state === "queued";
@@ -297,7 +306,7 @@ export function Activities({ active }: { active: boolean }) {
   const hasItems = controls.length > 0;
   const canOpen = active && hasItems;
   const installingEmulator = portableDownload && view === "settings";
-  const inputPriority = openedOverEmulator ? Layer.modal - .25 : priority;
+  const inputPriority = center ? center.priority + 1.25 : openedOverEmulator ? Layer.modal - .25 : priority;
   const updatesOnly = !latest && updates.length > 0;
   const summaryId = summary?.id ?? (updatesOnly ? "updates" : undefined);
   const summaryTitle = summary?.title ?? (updatesOnly ? t("Your game updates") : undefined);
@@ -306,15 +315,21 @@ export function Activities({ active }: { active: boolean }) {
     setOpened(false);
     setConfirmation(undefined);
   };
+  // Closed in the Control Center, the focus goes back to the widget it was on.
+  const before = useRef<HTMLElement | null>(null);
+  const giveBack = () => (before.current?.isConnected ? before.current : pressable.current)?.focus({ preventScroll: true });
   const toggle = () => {
-    if (opened) { close(); pressable.current?.focus({ preventScroll: true }); }
-    else if (canOpen) { sound.activitiesOpen(); setOpenedOverEmulator(installingEmulator); setOpened(true); }
+    if (opened) { close(); giveBack(); }
+    else if (canOpen) {
+      const owner = pressable.current?.ownerDocument;
+      before.current = center && owner && owner.activeElement !== owner.body ? owner.activeElement as HTMLElement : null;
+      sound.activitiesOpen(); setOpenedOverEmulator(!center && installingEmulator); setOpened(true); }
   };
 
   useLayoutEffect(() => {
     const button = pressable.current;
     const cluster = button?.parentElement;
-    const bar = cluster?.closest<HTMLElement>(".topbar");
+    const bar = cluster?.closest<HTMLElement>(".topbar, .cc-top");
     if (!button || !cluster || !bar) return;
     const fit = () => {
       const pill = button.getBoundingClientRect();
@@ -349,7 +364,7 @@ export function Activities({ active }: { active: boolean }) {
 
   useLayoutEffect(() => {
     const end = pressable.current?.getBoundingClientRect();
-    if (!end?.width) return;
+    if (!end?.width || center) return;
     const incoming = rows.flatMap(item => {
       const from = takeActivityOrigin(item.id);
       if (!from || reduced) return [];
@@ -378,23 +393,26 @@ export function Activities({ active }: { active: boolean }) {
     }
   }, [active, installingEmulator, opened, openedOverEmulator]);
   useEffect(() => {
-    if (confirmation && !pending) setConfirmation(undefined);
+    if (confirmation && pending?.action?.kind !== "cancel") setConfirmation(undefined); // Core 3.4.0 (code check N0971): also once it can no longer be cancelled
   }, [confirmation, pending]);
 
   useEffect(() => {
     if (!active || !opened || confirming) return;
+    const owner = pressable.current?.ownerDocument ?? document;
     const dismiss = (event: MouseEvent) => {
-      if (!event.detail || !(event.target instanceof Node)) return;
-      if (panel.current?.contains(event.target) || pressable.current?.contains(event.target)) return;
-      if (event.target instanceof Element && event.target.closest(".hintbar [data-hint-action]")) return;
+      // The Control Center can be in a window of its own, whose elements are not this one's «Element».
+      const target = event.target as Element | null;
+      if (!event.detail || !target?.closest) return;
+      if (panel.current?.contains(target) || pressable.current?.contains(target)) return;
+      if (target.closest(".hintbar [data-hint-action]")) return;
       event.preventDefault();
       event.stopPropagation();
       sound.activitiesClose();
       setOpened(false);
-      pressable.current?.focus({ preventScroll: true });
+      giveBack();
     };
-    document.addEventListener("click", dismiss, true);
-    return () => document.removeEventListener("click", dismiss, true);
+    owner.addEventListener("click", dismiss, true);
+    return () => owner.removeEventListener("click", dismiss, true);
   }, [active, confirming, opened]);
 
   useLayoutEffect(() => {
@@ -423,7 +441,8 @@ export function Activities({ active }: { active: boolean }) {
       return "silent" as const;
     }
     close();
-    entry.row.open();
+    if (center) center.leave(entry.row.open);
+    else entry.row.open();
   };
   // R3 is a shortcut over every screen, not a screen: it lets every other press through, so the
   // page underneath keeps the pad (held repeats, the right stick that leans its cover).
@@ -431,7 +450,7 @@ export function Activities({ active }: { active: boolean }) {
     if (action !== "r3") return false;
     if (!repeat) toggle();
     return "silent";
-  }, installingEmulator ? Layer.modal - .25 : Layer.overlay - 1, canOpen && !opened, undefined, undefined, true);
+  }, center ? center.priority + 1.25 : installingEmulator ? Layer.modal - .25 : Layer.overlay - 1, canOpen && !opened, undefined, undefined, true);
   useInput((action, repeat) => {
     if (confirming) return false;
     if (!repeat && (action === "r3" || action === "b" || action === "view")) { toggle(); return "silent"; }
@@ -497,7 +516,7 @@ export function Activities({ active }: { active: boolean }) {
         <motion.header initial={{ opacity: 0 }} animate={{ opacity: 1 }}
           transition={{ delay: reduced ? .055 : MORPH_SECONDS, duration: .15 }}><h2>{label}</h2></motion.header>
         <SetupScroll viewportRef={list} label={label} className="activity-list" frameClassName="is-panel-list">
-          <AnimatePresence onExitComplete={() => { if (!hasItems) close(); }}>
+          <AnimatePresence onExitComplete={() => { if (!hasItems) { close(); if (center && opened) giveBack(); } }}>
             {panelEntries.map((entry, index) => <motion.div key={entry.id}
               className={entry.kind === "heading" ? "activity-group-heading" : "activity-row-frame"} layout={reduced ? false : "position"}
               initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .94, y: 6 }}
@@ -518,11 +537,11 @@ export function Activities({ active }: { active: boolean }) {
         </SetupScroll>
       </motion.section>}</AnimatePresence>
     </motion.div>}</AnimatePresence>
-    {host && flights.length > 0 && createPortal(flights.map(flight => <FlyingActivity key={flight.key} flight={flight} onLand={() => finishFlight(flight)} />), host)}
+    {host && !center && flights.length > 0 && createPortal(flights.map(flight => <FlyingActivity key={flight.key} flight={flight} onLand={() => finishFlight(flight)} />), host)}
     <AnimatePresence>{steamCancel.dialog}</AnimatePresence>
     <AnimatePresence>{opened && pending?.action?.kind === "cancel" && <ActionConfirmation key={pending.id} showCancel cancelLabel={t("No")}
       title={pending.action.confirmation?.title ?? t("Cancel this activity?")}
-      description={pending.action.confirmation?.description ?? pending.title} confirmLabel={t("Yes")} priority={Layer.modal + 1}
+      description={pending.action.confirmation?.description ?? pending.title} confirmLabel={t("Yes")} priority={center ? center.priority + 2 : Layer.modal + 1}
       close={() => setConfirmation(undefined)} confirm={() => { setConfirmation(undefined); run(pending.action!.run); }} />}</AnimatePresence>
   </>;
 }

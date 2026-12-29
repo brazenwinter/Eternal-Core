@@ -1,4 +1,4 @@
-import { discordContacts } from "../discordContacts";
+import { discordContacts, discordPinOwner } from "../discordContacts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useIsPresent, useReducedMotion } from "motion/react";
 import { isVoiceKind, discordChannels, discordSnapshot, discordVoice, joinDiscordVoice, openDiscordLogin, openDiscordTab, openDiscordWeb,
@@ -28,7 +28,7 @@ import { useCoreMarks } from "../eternal/shell/marks"; // Core 3.2.0
    The board scrolls only in Aster's own scroller, and only when a card is longer than the frame. */
 
 type Stop = { key: string; hint?: string; run?: () => void; side?: (direction: -1 | 1) => void }; // Core 3.2.0: side, left/right on a friend's volume
-type LeaveCenter = (action: () => void, restore?: boolean) => void;
+type LeaveCenter = (action: () => void, restore?: boolean, showMain?: boolean) => void;
 const NO_LINKS: import("../discord").DiscordLink[] = [];
 const VOICE: Record<VoiceControl, { icon: [DiscordIconName, DiscordIconName]; label: string }> = {
   mic: { icon: ["mic", "mic-off"], label: "Microphone" }, sound: { icon: ["headphones", "headphones-off"], label: "Audio" }, leave: { icon: ["hangup", "hangup"], label: "Leave" },
@@ -80,12 +80,8 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
   const visible = visibleDiscordPins(pins, state, connected);
   const known = new Map((state?.friends ?? []).map((friend) => [friend.id, friend]));
   const profiles = state?.friendsAll?.length ? state.friendsAll : state?.people ?? [];
-  const pinsWithData = visible.map(pin => {
-    const entry: DiscordFriend = { ...pin, ...known.get(pin.id) };
-    const owner = state?.dmOwners?.[pin.id];
-    return !entry.recipientId && owner && owner !== state?.accountId ? { ...entry, recipientId: owner } : entry;
-  });
-  const contacts = discordContacts([...pinsWithData, ...known.values()], profiles, state?.dmOwners);
+  const pinsWithData = visible.map(pin => discordPinOwner({ ...pin, ...known.get(pin.id) }, state));
+  const contacts = discordContacts([...pinsWithData, ...[...known.values()].filter(friend => !visible.some(pin => pin.id === friend.id))], profiles, state?.dmOwners, state?.friendsAll ?? state?.friendLists?.all ?? profiles, state?.dmOthers);
   const pinned = pinsWithData.map(dm => ({ ...contacts.enrich(dm), pinned: true }));
   const rest = (state?.friends ?? []).filter((friend) => !friend.bot && !visible.some((pin) => pin.id === friend.id))
     .sort((a, b) => Number(!!b.unread) - Number(!!a.unread));
@@ -120,10 +116,10 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
       setJoining(undefined);
     });
   };
-  const openConversation = (id: string) => leave(() => { queueDiscordConversation(id); openDiscordTab(); }, false);
+  const openConversation = (id: string) => leave(() => { queueDiscordConversation(id); openDiscordTab(); }, false, true);
   const writeTo = (person: DiscordEntry) => {
     const dm = contacts.match(person)?.id;
-    leave(() => { if (dm) queueDiscordConversation(dm); else queueDiscordPerson(person.id); openDiscordTab(); }, false);
+    leave(() => { if (dm) queueDiscordConversation(dm); else queueDiscordPerson(person.id); openDiscordTab(); }, false, true);
   };
 
   // ---- Focus stops, in three columns ----
@@ -239,7 +235,7 @@ export function DiscordWidget({ back, leave, priority }: { back: () => void; lea
   // ---- Board ----
   let body;
   if (signedOut) {
-    const key = stop("signin", "Sign in to Discord", () => leave(connected ? () => void openDiscordWeb() : openDiscordLogin, false));
+    const key = stop("signin", "Sign in to Discord", () => leave(connected ? () => void openDiscordWeb() : openDiscordLogin, false, !connected));
     body = <div className="cc-dx-signin">
       <Panel className="cc-dx-card is-signin" aria-label="Discord">
         <AsterState kind="empty" title={t(connected ? "Discord session expired" : "Discord isn’t connected")}

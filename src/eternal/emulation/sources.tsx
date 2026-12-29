@@ -300,6 +300,7 @@ export async function startSourceDownload(entry: SourceEntry, romm: boolean): Pr
     { source: entry.source, path: entry.path, romm: romm && rommReady() ? eternalSettings().rommUrl : null });
   if (answer.missing) { toast(missingLine(answer.missing), "warn"); return null; }
   log(`${answer.id}: started (${entry.console ?? "?"})`);
+  settled.delete(answer.id); // a second try of the same file settles again
   if (!tracked.has(answer.id)) tracked.set(answer.id, trackActivityTransfer({
     id: `core:sources:${answer.id}`, kind: "install", state: "queued", title: entry.name, icon: "install-start",
     secondary: t("Waiting to download…"), open: () => useStore.setState({ overlay: null }),
@@ -334,13 +335,17 @@ async function settle(job: Job) {
   if (settled.has(job.id)) return;
   settled.add(job.id);
   const row = tracked.get(job.id);
-  const done = () => { row?.finish(); tracked.delete(job.id); window.setTimeout(() => settled.delete(job.id), 5000); };
+  // 3.4.0 (code check 49): only this job leaves Rust's list, once it's handled; another that finished meanwhile stays
+  // until its own turn here.
+  const done = () => {
+    row?.finish(); tracked.delete(job.id); window.setTimeout(() => settled.delete(job.id), 5000);
+    void core("sources_clear_finished", { id: job.id }).catch(quiet("sources", "a finished download from My sources wasn't cleared"));
+  };
   if (job.state === "canceled") { done(); return; }
   if (job.state === "error") { done(); return toast(job.error ?? t("Couldn't get {name}", { name: job.name }), "warn"); }
   row?.update({ state: "processing", secondary: t("Adding to your library…") });
   const added = await scanConsoleQuietly(job.console).catch(() => 0);
   done();
-  void core("sources_clear_finished").catch(quiet("sources", "My sources' finished downloads weren't cleared"));
   log(`${job.id}: placed, ${added} added by the scan${job.romm ? `, RomM ${job.romm}` : ""}`);
   if (job.romm === "failed") toast(t("{name} is in your library, but RomM didn't take it", { name: job.name }), "warn");
   else toast(added ? t("{name} is ready to play", { name: job.name }) : t("{name} is in place. If it doesn't show, check Settings › Emulation", { name: job.name }), added ? "good" : "warn");
@@ -351,6 +356,7 @@ export function watchSources() {
   if (!isTauri) return;
   window.setTimeout(() => {
     void refreshSources();
-    void core<Job[]>("sources_jobs").then((list) => { if (list.some((job) => !["done", "error", "canceled"].includes(job.state))) pollJobs(); }).catch(() => {});
+    // N0377: finished jobs left from before a restart of the window are settled too.
+    void core<Job[]>("sources_jobs").then((list) => { if (list.length) pollJobs(); }).catch(() => {});
   }, 4000);
 }

@@ -100,6 +100,12 @@ fn cleanup(work: &Path, archive: &Path) {
 /// Queues an install. Its id is the job's.
 pub fn start(request: Request) -> Result<String, String> {
     if request.game.id.is_empty() { return Err("Which game?".into()); }
+    // Core 3.4.0 (code check 13, note N1272): one update of a mod at a time.
+    if let Some(of) = request.update_of.as_deref() {
+        let live: HashSet<String> = jobs().into_iter().filter(|job| !matches!(job.state.as_str(), "done" | "error") && job.state != CANCELED).map(|job| job.id).collect();
+        let busy = REQUESTS.lock().ok().is_some_and(|map| map.iter().any(|(id, other)| live.contains(id) && other.game.id == request.game.id && other.update_of.as_deref() == Some(of)));
+        if busy { return Err("That mod is already updating".into()); }
+    }
     let id = format!("forge-{}-{}", places::now(), places::new_id(&request.name).rsplit('-').next().unwrap_or("0"));
     let job = Job { id: id.clone(), game_id: request.game.id.clone(), game_name: request.game.name.clone(), name: request.name.clone(),
         source: request.source.clone(), state: "queued".into(), at: places::now(), ..Default::default() };
@@ -206,24 +212,46 @@ async fn download(id: &str, url: &str, part: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Core 3.4.0 (code check 43): Thunderstore's BepInEx pack is what loads every BepInEx mod. It's left out only where
+/// BepInEx is already in the game or Forge installs it itself (the game's framework entry); otherwise it installs first.
+fn skip_dependency(request: &Request, need: &str) -> bool {
+    if !need.to_lowercase().starts_with("bepinex-bepinexpack") { return false; }
+    let has_framework = rules::curated(request.game.appid).is_some_and(|game| game.frameworks.iter().any(|fw| fw.id == "bepinex"));
+    let installed = request.game.folder().is_some_and(|folder| folder.join("BepInEx").join("core").join("BepInEx.dll").is_file());
+    has_framework || installed
+}
+
+fn installed_packages(game_id: &str) -> HashSet<String> {
+    store::read(|db| db.games.get(game_id).map(|game| game.mods.iter().filter_map(|entry| entry.source_ref.package.clone()).collect()).unwrap_or_default()).unwrap_or_default()
+}
+
 async fn step(id: &str, request: &Request) -> Result<Option<String>, String> {
+    let mut visited = HashSet::new();
+    step_with(id, request, &mut visited).await
+}
+
+async fn step_with(id: &str, request: &Request, visited: &mut HashSet<String>) -> Result<Option<String>, String> {
     // Thunderstore lists what a mod needs: those install first.
     if request.source == "thunderstore" {
+        visited.insert(request.id.to_lowercase());
         let (_, _, needs) = sources::thunderstore_package(&request.id).await?;
-        let installed: HashSet<String> = store::read(|db| db.games.get(&request.game.id).map(|game| game.mods.iter()
-            .filter_map(|entry| entry.source_ref.package.clone()).collect()).unwrap_or_default()).unwrap_or_default();
-        for need in needs.into_iter().filter(|need| !installed.contains(need)).take(20) {
+        for need in needs.into_iter().take(20) {
+            // Core 3.4.0 (code check notes N0072, N1284): read again before each, since one dependency can bring
+            // another; and never the same package twice in one install (two that need each other).
+            if skip_dependency(request, &need) || installed_packages(&request.game.id).contains(&need) || !visited.insert(need.to_lowercase()) { continue; }
             let mut dependency = request.clone();
             dependency.id = need.clone();
             dependency.name = need.split_once('-').map(|(_, name)| name.replace('_', " ")).unwrap_or(need.clone());
             dependency.update_of = None;
             update(id, |job| job.note = Some(format!("Installing {} first, which it needs", dependency.name)));
-            Box::pin(step(id, &dependency)).await?;
+            Box::pin(step_with(id, &dependency, visited)).await?;
         }
     }
     let Some((url, file_name, version)) = resolve(id, request).await? else { return Ok(None) };
     let archive = if let Some(local) = request.local.as_deref() { PathBuf::from(local) } else {
-        let ext = Path::new(&file_name).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_else(|| "bin".into());
+        // Core 3.4.0 (code check note N0077): only a short plain extension; a mod name like "Overhaul 2.0: Reborn" isn't one.
+        let ext = Path::new(&file_name).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase())
+            .filter(|e| (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or_else(|| "bin".into());
         let part = places::downloads().join(format!("{id}.{ext}.part"));
         download(id, &url, &part).await?;
         let done = part.with_extension("");
@@ -231,7 +259,10 @@ async fn step(id: &str, request: &Request) -> Result<Option<String>, String> {
         done
     };
     let id_owned = id.to_owned();
-    let request_owned = Request { version: if version.is_empty() { request.version.clone() } else { version }, ..request.clone() };
+    // Core 3.4.0 (code check 13): the update check compares the mod page's version, so a Nexus mod keeps the version it
+    // was offered at (the page's), not the file's, or the badge never clears and the same version is offered again.
+    let keep_offered = request.source == "nexus" && !request.version.trim().is_empty();
+    let request_owned = Request { version: if version.is_empty() || keep_offered { request.version.clone() } else { version }, ..request.clone() };
     let name_hint = file_name.clone();
     tauri::async_runtime::spawn_blocking(move || unpack_and_install(&id_owned, &request_owned, &archive, &name_hint))
         .await.map_err(|error| error.to_string())?
@@ -243,6 +274,11 @@ fn unpack_and_install(id: &str, request: &Request, archive: &Path, name_hint: &s
     let work = staging.join("_work").join(id);
     update(id, |job| job.state = "unpacking".into());
     let _ = std::fs::remove_dir_all(&work);
+    // Core 3.4.0 (code check notes N0080, N1283): room for the unpacked files is checked before unpacking, not after.
+    if let (Some(size), Some(free)) = (super::archive::unpacked_size(archive), free_space(&staging)) {
+        let need = size + 200 * 1024 * 1024;
+        if free < need { cleanup(&work, archive); return Err(format!("Not enough space on the game's drive: it needs {} MB more.", (need - free) / 1_048_576)); }
+    }
     if let Err(error) = super::archive::unpack(archive, &work, name_hint) { cleanup(&work, archive); return Err(error); }
     if canceled(id) { cleanup(&work, archive); return Err(CANCELED.into()); }
     if request.game.kind == "rom" {
@@ -338,17 +374,32 @@ fn finish(id: &str, request: &Request, plan: layout::Plan, fomod_picks: Option<s
         }
     };
     let warning = super::anticheat::allowed(&verdict, kind, offline_only).ok().flatten();
-    let bytes: u64 = plan.iter().map(|(from, _)| std::fs::metadata(from).map(|meta| meta.len()).unwrap_or(0)).sum();
     let staging = places::staging_root(&folder, &request.game.name);
-    if let Some(free) = free_space(&staging) { if free < bytes + 200 * 1024 * 1024 { return Err(format!("Not enough space on the game's drive: it needs {} MB more.", (bytes + 200 * 1024 * 1024 - free) / 1_048_576)); } }
+    // The unpacked files are on the same drive (staging's _work) and are moved, not copied: only a margin is needed
+    // here (notes N0080, N1283); the room for the files was checked before unpacking.
+    if let Some(free) = free_space(&staging) { if free < 50 * 1024 * 1024 { return Err("Not enough space on the game's drive to finish the install.".into()); } }
     let existing = request.update_of.clone();
     let mod_id = existing.clone().unwrap_or_else(|| places::new_id(&request.name));
-    let staged_name = if existing.is_some() { format!("{mod_id}-{}", places::safe_name(&request.version).replace(' ', "_")) } else { mod_id.clone() };
+    // Core 3.4.0 (code check 13): every update gets a folder of its own, so it can never be the live one.
+    let staged_name = if existing.is_some() { format!("{mod_id}-{}-{}", places::safe_name(&request.version).replace(' ', "_"), places::now()) } else { mod_id.clone() };
     let staged_dir = staging.join(&staged_name);
     let mut files: Vec<ModFile> = Vec::new();
+    // Core 3.4.0 (code check notes N0071, N1289): an installer can use one file in two places: it's copied for every use
+    // but the last, which moves it. The same file to the same place twice goes once.
+    let mut plan = plan;
+    let mut seen_pairs = HashSet::new();
+    plan.retain(|(from, rel)| seen_pairs.insert((from.clone(), places::key(rel))));
+    let mut uses: HashMap<PathBuf, usize> = HashMap::new();
+    for (from, _) in &plan { *uses.entry(from.clone()).or_default() += 1; }
     for (from, rel) in &plan {
         let to = places::join(&staged_dir, rel);
-        move_into(from, &to)?;
+        let left = uses.get_mut(from).map(|left| { *left -= 1; *left }).unwrap_or(0);
+        if left > 0 {
+            if let Some(parent) = to.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
+            std::fs::copy(from, &to).map_err(|error| format!("{rel}: {error}"))?;
+        } else {
+            move_into(from, &to)?;
+        }
         let size = std::fs::metadata(&to).map(|meta| meta.len()).unwrap_or(0);
         files.push(ModFile { rel: rel.clone(), size, hash: places::small_hash(&to) });
     }
@@ -364,13 +415,19 @@ fn finish(id: &str, request: &Request, plan: layout::Plan, fomod_picks: Option<s
         kind: kind.into(), place: "files".into(), staged: staged_name, size: files.iter().map(|file| file.size).sum(), files,
         fomod: fomod_picks, added_at: places::now(), warning: warning.clone(), ..Default::default()
     };
+    let mut between: Option<PathBuf> = None;
     let (note, notes) = game::change(&request.game, if existing.is_some() { "a mod updated" } else { "a mod installed" }, |game| {
         if let Some(old_id) = existing.as_deref() {
             let Some(index) = game.mods.iter().position(|entry| entry.id == old_id) else { return Err("The mod being updated isn't here any more".into()) };
             let old = game.mods[index].clone();
             let mut replacement = record.clone();
             replacement.added_at = old.added_at;
-            replacement.previous = Some(Previous { version: old.version.clone(), staged: old.staged.clone(), files: old.files.clone() });
+            // Core 3.4.0 (code check note N1287): with no clean session since the last update, the version kept for going
+            // back is still the one that last worked; the version in between goes to the Recycle Bin once this is placed.
+            match old.previous.clone().filter(|kept| !kept.staged.is_empty() && kept.staged != old.staged) {
+                Some(kept) => { replacement.previous = Some(kept); if old.staged != replacement.staged { between = Some(game.staging().join(&old.staged)); } }
+                None => replacement.previous = Some(Previous { version: old.version.clone(), staged: old.staged.clone(), files: old.files.clone() }),
+            }
             game.mods[index] = replacement;
             game.changed_since_good = true;
             return Ok(format!("{} is updated to {}. The old version stays until a clean session.", record.name, record.version));
@@ -384,6 +441,7 @@ fn finish(id: &str, request: &Request, plan: layout::Plan, fomod_picks: Option<s
            else { format!("{} is on.", record.name) })
     })?;
     update(id, |job| job.mod_id = Some(mod_id.clone()));
+    if let Some(folder) = between.filter(|_| !notes.iter().any(|n| n == "waiting")) { let _ = places::to_recycle_bin(&[folder]); }
     log(&format!("staged {} for {} ({} files)", request.name, request.game.name, plan.len()));
     let mut note = note;
     if notes.iter().any(|n| n == "waiting") { note = format!("{} It goes in when the game closes.", note); update(id, |job| job.state = "waiting".into()); }
@@ -432,7 +490,16 @@ pub fn waiting_page(id: &str) -> Option<String> { jobs().into_iter().find(|job| 
 
 // ——— Updates ———
 
-fn same_version(a: &str, b: &str) -> bool { a.trim().trim_start_matches(['v', 'V']) == b.trim().trim_start_matches(['v', 'V']) }
+/// Core 3.4.0 (code check 13): "v1.2", "1.2" and "1.2.0" are one version.
+fn same_version(a: &str, b: &str) -> bool {
+    fn plain(text: &str) -> String {
+        let text = text.trim().trim_start_matches(['v', 'V']).to_lowercase();
+        let mut parts: Vec<&str> = text.split('.').collect();
+        while parts.len() > 1 && parts.last().is_some_and(|part| part.chars().all(|c| c == '0')) { parts.pop(); }
+        parts.join(".")
+    }
+    plain(a) == plain(b)
+}
 
 /// Checks every source for newer versions of installed mods (never installs). Game id → mods with an update.
 pub async fn check_updates() -> HashMap<String, usize> {

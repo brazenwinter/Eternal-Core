@@ -52,23 +52,36 @@ const SHOP_HOMES: &[(&str, &str, &str, &str)] = &[
     ("gamesplanet", "GamesPlanet", "gamesplanet.com", "https://us.gamesplanet.com/search?query={q}"),
     ("wingamestore", "WinGameStore", "wingamestore.com", "https://www.wingamestore.com/search/?SearchWord={q}"),
     ("indiegala", "IndieGala", "indiegala.com", "https://www.indiegala.com/search/{q}"),
-    // Core 2.1.0: home pages only (no search address checked yet).
-    ("allyouplay", "AllYouPlay", "allyouplay.com", "https://www.allyouplay.com/"),
-    ("gamersgate", "GamersGate", "gamersgate.com", "https://www.gamersgate.com/"),
-    ("dreamgame", "Dreamgame", "dreamgame.com", "https://www.dreamgame.com/"),
-    ("gamebillet", "GameBillet", "gamebillet.com", "https://www.gamebillet.com/"),
-    ("joybuggy", "JoyBuggy", "joybuggy.com", "https://www.joybuggy.com/"),
-    ("newegg", "Newegg", "newegg.com", "https://www.newegg.com/"),
-    ("nuuvem", "Nuuvem", "nuuvem.com", "https://www.nuuvem.com/"),
-    ("planetplay", "PlanetPlay", "planetplay.com", "https://www.planetplay.com/"),
-    ("dlgamer", "DLGamer", "dlgamer.com", "https://www.dlgamer.com/"),
-    ("macgamestore", "MacGameStore", "macgamestore.com", "https://www.macgamestore.com/"),
+    // Core 3.5.0 (3.4.0 tour, item 16: "gamebillet didn't pull up specific game"): every shop has its own search address
+    // now. The first is the one its own home page links to where that was read (GameBillet, Dreamgame, DLGamer); the
+    // rest, and the alternates below, are tried in order by the shop check (shop_check.rs), which keeps one only when its
+    // page lists the probe game. A shop where none works opens its home page with a line in Core.
+    ("allyouplay", "AllYouPlay", "allyouplay.com", "https://www.allyouplay.com/en/search?q={q}"),
+    ("gamersgate", "GamersGate", "gamersgate.com", "https://www.gamersgate.com/games/?query={q}"),
+    ("dreamgame", "Dreamgame", "dreamgame.com", "https://www.dreamgame.com/search?Box=true&q={q}"),
+    ("gamebillet", "GameBillet", "gamebillet.com", "https://www.gamebillet.com/search?q={q}"),
+    ("joybuggy", "JoyBuggy", "joybuggy.com", "https://www.joybuggy.com/products?search={q}"),
+    ("newegg", "Newegg", "newegg.com", "https://www.newegg.com/p/pl?d={q}"),
+    ("nuuvem", "Nuuvem", "nuuvem.com", "https://www.nuuvem.com/us-en/catalog/search/{q}"),
+    ("planetplay", "PlanetPlay", "planetplay.com", "https://www.planetplay.com/us/store/?search={q}"),
+    ("dlgamer", "DLGamer", "dlgamer.com", "https://www.dlgamer.com/marketplace?q={q}"),
+    ("macgamestore", "MacGameStore", "macgamestore.com", "https://www.macgamestore.com/find/?q={q}"),
 ];
 
 /// Core 3.2.0 (T1): more search addresses a shop has used, tried in order after the one above when the shop check
 /// (shop_check.rs) finds that one refused. Green Man Gaming answered 406 to `/search?query=` on the 3.1.0 tour.
 const SEARCH_ALTERNATES: &[(&str, &[&str])] = &[
     ("greenmangaming", &["https://www.greenmangaming.com/search/?query={q}", "https://www.greenmangaming.com/search/{q}/"]),
+    // Core 3.5.0 (item 16): the other forms these shops have used; the check keeps the first whose page lists the game.
+    ("allyouplay", &["https://www.allyouplay.com/en/catalog?search={q}", "https://www.allyouplay.com/search?query={q}"]),
+    ("gamersgate", &["https://www.gamersgate.com/search/?query={q}"]),
+    ("dreamgame", &["https://www.dreamgame.com/search?q={q}"]),
+    ("gamebillet", &["https://www.gamebillet.com/search?adv=true&q={q}"]),
+    ("joybuggy", &["https://www.joybuggy.com/search?q={q}"]),
+    ("nuuvem", &["https://www.nuuvem.com/us-en/catalog/platforms/pc/search/{q}"]),
+    ("planetplay", &["https://www.planetplay.com/us/store/?q={q}"]),
+    ("dlgamer", &["https://www.dlgamer.com/en/marketplace?q={q}"]),
+    ("macgamestore", &["https://www.macgamestore.com/find/?s={q}", "https://www.macgamestore.com/find/{q}/"]),
 ];
 
 /// Core 3.2.0: the table's key for a shop ("Green Man Gaming" → "greenmangaming").
@@ -196,7 +209,8 @@ mod tests {
         assert!(!shop_page("https://gamersgate.evil.example/", "GamersGate"));
         assert_eq!(shop_search("Green Man Gaming", Some("Portal 2")).as_deref(), Some("https://www.greenmangaming.com/search?query=Portal+2"));
         assert_eq!(shop_search("IndieGala", Some("A & B")).as_deref(), Some("https://www.indiegala.com/search/A%20%26%20B"));
-        assert_eq!(shop_search("Newegg", Some("x")).as_deref(), Some("https://www.newegg.com/"));
+        assert_eq!(shop_search("Newegg", Some("Portal 2")).as_deref(), Some("https://www.newegg.com/p/pl?d=Portal+2"));
+        assert_eq!(shop_search("Newegg", None).as_deref(), Some("https://www.newegg.com/"));
         assert_eq!(shop_search("Unknown Shop", Some("x")), None);
     }
 
@@ -206,9 +220,16 @@ mod tests {
         assert_eq!(searches, vec!["https://www.greenmangaming.com/search?query=Portal+2", "https://www.greenmangaming.com/search/?query=Portal+2",
             "https://www.greenmangaming.com/search/Portal%202/"]);
         assert_eq!(home, "https://www.greenmangaming.com/");
-        let (searches, home) = check_addresses("newegg", "Portal 2").unwrap();
-        assert!(searches.is_empty());
-        assert_eq!(home, "https://www.newegg.com/");
+        // Core 3.5.0 (item 16): the ten shops that only had a home page each have a search address now.
+        let (searches, home) = check_addresses("gamebillet", "Portal 2").unwrap();
+        assert_eq!(searches, vec!["https://www.gamebillet.com/search?q=Portal+2", "https://www.gamebillet.com/search?adv=true&q=Portal+2"]);
+        assert_eq!(home, "https://www.gamebillet.com/");
+        for key in all_keys() {
+            let (searches, _) = check_addresses(key, "Portal 2").unwrap();
+            assert!(!searches.is_empty(), "{key} has no search address");
+            assert!(searches.iter().all(|url| url.starts_with("https://") && url.contains("Portal")), "{key}: {searches:?}");
+        }
+        assert_eq!(shop_search("Nuuvem", Some("Portal 2")).as_deref(), Some("https://www.nuuvem.com/us-en/catalog/search/Portal%202"));
         assert_eq!(search_at("Green Man Gaming", 1, Some("Portal 2")).as_deref(), Some("https://www.greenmangaming.com/search/?query=Portal+2"));
         assert_eq!(search_at("Green Man Gaming", 9, Some("Portal 2")), None);
         assert_eq!(home_page("Green Man Gaming").as_deref(), Some("https://www.greenmangaming.com/"));

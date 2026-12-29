@@ -98,30 +98,9 @@ pub fn modified(path: &Path) -> i64 {
 }
 
 /// Moves files or folders Forge made to the Recycle Bin (never an outright delete), so a mistake can be undone.
-#[cfg(windows)]
-pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
-    let existing: Vec<&PathBuf> = paths.iter().filter(|path| path.exists()).collect();
-    if existing.is_empty() { return Ok(()); }
-    let mut from: Vec<u16> = Vec::new();
-    for path in existing {
-        from.extend(path.as_os_str().encode_wide());
-        from.push(0);
-    }
-    from.push(0);
-    let mut operation: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
-    operation.wFunc = FO_DELETE as _;
-    operation.pFrom = from.as_ptr();
-    operation.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as _;
-    let result = unsafe { SHFileOperationW(&mut operation) };
-    if result != 0 { return Err(format!("Windows couldn't move it to the Recycle Bin (code {result})")); }
-    if operation.fAnyOperationsAborted != 0 { return Err("Windows stopped moving it to the Recycle Bin".into()); }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn to_recycle_bin(_paths: &[PathBuf]) -> Result<(), String> { Err("Only on Windows".into()) }
+/// Core 3.4.0 (code check 7): through the one shared check, so nothing on a drive without a bin, or too big for it,
+/// is erased instead.
+pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<(), String> { crate::eternal::rom_files::to_recycle_bin(paths) }
 
 /// FNV-1a of a small file (Forge's records keep a hash for files under 8 MB; size and date cover the rest).
 pub fn small_hash(path: &Path) -> Option<String> {

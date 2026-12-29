@@ -260,10 +260,19 @@ fn preserve_files(from: &Path, to: &Path, generated_config: Option<&str>, cancel
                     fs::remove_file(&target).map_err(|_| WRITE)?;
                     fs::copy(&path, &target).map_err(|_| WRITE)?;
                 } else {
-                    let mut kept = target.into_os_string();
-                    kept.push(".before-update");
-                    let kept = PathBuf::from(kept);
-                    if !kept.try_exists().map_err(|_| WRITE)? { fs::copy(&path, &kept).map_err(|_| WRITE)?; }
+                    // Core 3.4.0: a name free in both the new copy and the installed one, so a second update that changes
+                    // the same file neither fails on the first backup (copied over later) nor drops the newer copy.
+                    let mut kept = None;
+                    for n in 1..100u32 {
+                        let suffix = if n == 1 { ".before-update".to_owned() } else { format!(".before-update-{n}") };
+                        let (mut staged, mut installed) = (target.clone().into_os_string(), path.clone().into_os_string());
+                        staged.push(&suffix);
+                        installed.push(&suffix);
+                        let (staged, installed) = (PathBuf::from(staged), PathBuf::from(installed));
+                        if !staged.try_exists().map_err(|_| WRITE)? && !installed.try_exists().map_err(|_| WRITE)? { kept = Some(staged); break; }
+                    }
+                    let kept = kept.ok_or(LOCAL_FILES)?;
+                    fs::copy(&path, &kept).map_err(|_| WRITE)?;
                 }
                 continue;
             }
@@ -891,6 +900,9 @@ async fn download_update(app: &AppHandle, game: &Game, expected: &str, change: O
     if restored_local { row["generated_config"] = Value::Null; }
     row["managed_generation"] = Value::String(generation.clone());
     if checked_path(&root, game, &row).as_ref() != Some(&stage.dir) { return Err(BAD.into()); }
+    // Core 3.4.0: checked again here, since preserving the files can take minutes: a game opened from the old folder in
+    // that time would lose the saves it writes there when the old copy goes.
+    if game_running(app, game, &current) { return Err(RUNNING.into()); }
     transfers::step(&game.id, Step::Registry);
     save_update(app, game, store, &old_row, row, &generation)?;
     stage.committed = true;

@@ -27,11 +27,13 @@ import { updateArtSources } from "./updateArt"; // 3.0.0 (review L6)
 import { dayKey, dayLabel, rowWhen, type ClockFormat } from "./timeRules";
 import { runCoreNotice } from "../storefront/afterBuy";
 import { runProblemAction } from "../notices/problem"; // Core 3.0.0: A on a problem notice runs its fix
+import { liveNoticeAction, runLiveNotice } from "../livetv/gameNotice"; // Core 3.5.0 (tour 32): A on a game notice plays its channel
 import { openHealthPage } from "../system/health";
 import { asNumber, asNumberRecord, readChoice, writeChoice } from "../system/pageChoices"; // Core 2.4.0
 import { ServiceMark } from "../friends/icon"; // Core 3.3.0 (T25FriendsChat): the small mark says where a message came from
 import { noticeService, openFriendsFor, opensFriends } from "../friends/noticeOpen"; // Core 3.3.0
 import { usePlayingDiscs } from "../emulation/discs"; // Core 3.1.0 (board M31Disc)
+import { needsYou } from "./sortRules"; // Core 3.4.0 (tour 20, board M34Activities)
 
 export const NOTICE_LIMIT = 40;
 /** Notices that stand for an update (Core's own, the Steam client, the Radeon driver): holding X keeps them. */
@@ -220,7 +222,9 @@ export function NoticeRow({ notice, count, fresh, twoLine, focused, now }: { not
       <ActivityTitle title={title} still={!focused} />
       <span className="activity-row-detail">{detail}{count > 1 ? ` · ${t("{n} times", { n: count })}` : ""}</span>
     </span>
-    {now ? noticeService(notice) ? <ServiceMark service={noticeService(notice)!} /> : <span className="core-activity-when">{t("Now")}</span> : <RowWhen at={notice.at} focused={focused} />}
+    {liveNoticeAction(notice) ? <span className="core-activity-when is-action">{t(liveNoticeAction(notice)!)}</span>
+      : notice.media?.kind === "invite" && !now ? <span className="core-activity-when is-action">{t("Answer")}</span>
+      : now ? noticeService(notice) ? <ServiceMark service={noticeService(notice)!} /> : <span className="core-activity-when">{t("Now")}</span> : <RowWhen at={notice.at} focused={focused} />}
   </>;
   return <>
     {icon}
@@ -249,11 +253,11 @@ export function rowLabel(entry: Entry) {
 }
 
 /** Everything in Activities, in order (Now, then Today, then Earlier), and what each button does on a row. */
-export function useActivityModel(active: boolean, close: () => void) {
+export function useActivityModel(_active: boolean, close: () => void) {
   const playing = usePlayingDiscs(close); // Core 3.1.0 (board M31Disc): the game you're playing, with its discs
   const transfers = useQueueRows(useActivityRows()); // 3.3.0: downloads first, in the queue's order
   const rows = playing.length ? [...playing, ...transfers] : transfers;
-  const updates = useStoreUpdates(active);
+  const updates = useStoreUpdates((state) => state.list); // 3.5.0: Aster 1.3 scans in the top bar (useStoreUpdateScan)
   const installs = useStore((state) => state.installs);
   const history = useNotifications((state) => state.history);
   const [confirmation, setConfirmation] = useState<string>();
@@ -273,13 +277,20 @@ export function useActivityModel(active: boolean, close: () => void) {
     .map(({ notice, count, ids }): Extract<Entry, { kind: "notice" }> => ({ kind: "notice", id: `notice:${notice.id}`, notice, count, ids, at: notice.at }));
   const pinned: Entry[] = rows.map((row) => ({ kind: "activity", id: row.id, row }));
   const entries: Entry[] = [...pinned, ...updateEntries, ...noticeEntries];
-  const clearable = noticeEntries.filter((entry) => !updateNotice(entry.notice));
+  // 3.5.0 (his 3.4.0 tour 7, board T34Activities "Everything can be cleared, also health, backup and driver notices. The
+  // problem itself stays in Health."): every notice can be cleared, Needs you and Core's own kept ones too (3.4.0 left them).
+  const clearable = noticeEntries;
   const pending = rows.find((row) => row.id === confirmation);
+  // 3.4.0 (code check N0291, N0971): the question closes, and the page answers the controller again, once that download
+  // can no longer be cancelled (it finished, failed or moved on) while "Cancel?" was open.
+  useEffect(() => {
+    if (confirmation && pending?.action?.kind !== "cancel") setConfirmation(undefined);
+  }, [confirmation, pending?.action?.kind]);
 
   const run = (action: NonNullable<ActivityRow["action"]>["run"]) => {
     void Promise.resolve().then(action).catch((error) => toast(errorText(error), "warn"));
   };
-  const opensNotice = (notice: Notice) => opensFriends(notice) || notice.media?.open === "aster-update" || notice.media?.open === "core-health" || !!(notice.media?.gameId && gameById(notice.media.gameId));
+  const opensNotice = (notice: Notice) => !!liveNoticeAction(notice) || opensFriends(notice) || notice.media?.open === "aster-update" || notice.media?.open === "core-health" || !!(notice.media?.gameId && gameById(notice.media.gameId));
   const activate = (entry: Entry) => {
     if (entry.kind === "update") {
       const game = gameById(entry.game.id);
@@ -289,7 +300,10 @@ export function useActivityModel(active: boolean, close: () => void) {
       return;
     }
     if (entry.kind === "notice") {
+      // 3.4.0 (M34Activities): a Needs you notice is answered by this press, so it leaves the list.
+      if (needsYou(entry.notice)) window.setTimeout(() => entry.ids.forEach(removeNotification), 0);
       if (runCoreNotice(entry.notice) || runProblemAction(entry.notice)) return "silent" as const;
+      if (runLiveNotice(entry.notice, close)) return; // 3.5.0 (tour 32)
       if (entry.notice.media?.open === "aster-update") { close(); openAsterUpdates(); return; }
       if (entry.notice.media?.open === "core-health") { close(); openHealthPage(); return; }
       if (opensFriends(entry.notice)) { close(); openFriendsFor(entry.notice); return; } // 3.3.0
@@ -333,8 +347,7 @@ export function useActivityModel(active: boolean, close: () => void) {
     const targets = only ? clearable.filter(only) : clearable;
     if (!targets.length) { sound.edge(); return false; }
     sound.success();
-    if (!only && clearable.length === noticeEntries.length && history.every((notice) => !updateNotice(notice))) clearNotificationHistory();
-    else if (!only) history.filter((notice) => !updateNotice(notice)).forEach((notice) => removeNotification(notice.id));
+    if (!only) clearNotificationHistory();
     else targets.forEach((entry) => entry.ids.forEach(removeNotification));
     return true;
   };

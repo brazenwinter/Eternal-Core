@@ -35,6 +35,7 @@ import { DealCarousel, StorePills, useDealTurn, type Slide } from "./StoreChrome
 import { DEAL_SOURCE_LINES, DLC_LOOKUP_WAIT_MS, fillShelves, onScreen, shelfProbe, showingLine, stepSlide, steamDealPicks, type DealSource, type SectionId } from "./storeRules";
 import { steamLanguage } from "../../i18n";
 import "./storefront.css";
+import { shelfOverhead } from "../look/shelfFit"; // 3.5.0 (tour note 15)
 
 type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "categories";
 const MODES: { id: ModeId; label: string; list?: string; sort?: SortId }[] = [
@@ -404,9 +405,26 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
   }, [active, mode.id, hasDeal, shelves]); // eslint-disable-line react-hooks/exhaustive-deps
   // 3.3.0 (T1): the tiles are sized by the shelves really drawn under the deal (one or two whole ones), not a fixed count.
   const shownShelves = Math.max(1, Math.min(2, shelves.length));
+  // 3.5.0 (tour note 15): the shelves are sized with their headings: what a shelf takes besides its tiles is measured once drawn.
+  const [overhead, setOverhead] = useState<number | null>(null);
+  useEffect(() => {
+    const page = body.current;
+    if (!active || mode.id !== "featured" || !hasDeal || !page) return;
+    const frame = requestAnimationFrame(() => {
+      const deal = page.querySelector<HTMLElement>(".core-deal-stage");
+      const tile = page.querySelector<HTMLElement>(".core-store-rail > .core-store-cap");
+      const drawn = [...page.querySelectorAll<HTMLElement>(".core-store-shelf")].slice(0, shownShelves);
+      const last = drawn[drawn.length - 1];
+      if (!deal || !tile || !last) return;
+      const next = shelfOverhead({ dealTop: deal.getBoundingClientRect().top, dealHeight: deal.offsetHeight,
+        lastBottom: last.getBoundingClientRect().bottom, tileHeight: tile.offsetHeight, shelves: drawn.length });
+      if (next !== null) setOverhead((now) => (now !== null && Math.abs(now - next) < 2 ? now : next));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, mode.id, hasDeal, shelves, shownShelves]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <main className={`core-store${panel ? " has-panel" : ""}${mode.id === "featured" ? " is-featured" : ""}`} aria-label={t("Steam Store")}
-      style={{ "--core-store-shelves": String(shownShelves) } as CSSProperties}>
+      style={{ "--core-store-shelves": String(shownShelves), ...(overhead !== null ? { "--core-store-shelf-extra": `${overhead}px` } : {}) } as CSSProperties}>
       <StorePills items={modes.map((entry) => ({ id: entry.id, label: entry.label }))} value={mode.id} onSelect={(id) => toMode(id as ModeId)} />
       <div className="core-store-body" ref={body}>
         {mode.id === "featured" && <>

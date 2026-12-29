@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { useHomeIntro } from "../homeIntro";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, isTauri, toSrc } from "../api";
-import { artEdge, demote, hasFailed, isDecoded, isThumbSrc, loadImage, Priority, thumbSrc } from "../artLoader";
+import { artEdge, demote, hasFailed, isDecoded, isLocalArt, isThumbSrc, loadImage, Priority, thumbSrc } from "../artLoader";
 import { cachedGameInfo, fetchGameInfo } from "../gameInfo";
 import { usePageHidden } from "../hooks";
 import { heroCrop, knownHeroCrop } from "../heroArtwork";
@@ -63,7 +63,8 @@ function heroFallback(game: Game, path: string) {
   const scaled = thumbSrc(path, artEdge.hero());
   if (!isThumbSrc(scaled)) return [scaled];
   const original = toSrc(path);
-  return game.source === "custom" ? [original, scaled] : [scaled, original];
+  // Its own file only: a web picture chosen for it was fetched again from the web at every start.
+  return game.source === "custom" && isLocalArt(path) ? [original, scaled] : [scaled, original];
 }
 const softSources = (game: Game) => candidates(game.art.cover, artEdge.soft());
 const revisionFor = (id: string) => useStore.getState().gameAssociationRevisions[id] ?? 0;
@@ -237,10 +238,17 @@ function TrailerPlayback({ focusId, revision, leaving = false, held = false, pri
   // The Home composing itself after setup shows the game's art first: the trailer waits for it to end.
   const intro = useHomeIntro((s) => s.playing);
   const live = enabled && onStage && !running && !hidden && !intro && (!leaving || held);
+  // Core 3.5.0 (code check N0979): a trailer stopped by idling starts again when the screensaver opens on the same game.
+  const idled = useRef(false);
+  const [idleRestart, setIdleRestart] = useState(0);
+  useEffect(() => {
+    if (showcase && idled.current) { idled.current = false; setIdleRestart((n) => n + 1); }
+  }, [showcase]);
 
   useEffect(() => {
     const game = gameById(focusId);
     const el = video.current;
+    idled.current = false;
     if (!live || !game || !isGame(game) || !el) return;
     const stream = new AbortController();
     let retired = false;
@@ -324,6 +332,8 @@ function TrailerPlayback({ focusId, revision, leaving = false, held = false, pri
       // The screensaver is made of trailers: there they play for as long as it is up.
       if (useStore.getState().showcaseOn || idleFor() < IDLE_STOP) return;
       clearInterval(idle);
+      idled.current = true;
+      setYoutube(undefined); // Core 3.5.0 (code check N0980): a YouTube trailer gives way to still art too
       retire();
     }, 5000);
     const watchdog = setInterval(() => {
@@ -362,7 +372,7 @@ function TrailerPlayback({ focusId, revision, leaving = false, held = false, pri
       setYoutube(undefined);
       retire();
     };
-  }, [focusId, live, preference, revision]);
+  }, [focusId, live, preference, revision, idleRestart]);
 
   useEffect(() => {
     const el = video.current;
@@ -474,7 +484,6 @@ export function Background({ mode, ambient = false, hideArtwork = false }: {
         {!appScene && <Trailer pageId={pageId} />}
         <div className="bg-light" />
         <div className="bg-shade" />
-        <div className="bg-grain" />
       </>}
     </div>
   );
@@ -551,6 +560,11 @@ function Layers({ layer, revisions, mode, pageId, appScene, layout, mark, markId
     {visible.map(({ key, layer, leaving }, index) => {
       const newest = index === visible.length - 1 && !leaving;
       const plain = mode === "dim" || layout === "fit" || layer.cropped;
+      const picture = {
+        backgroundImage: layer.src
+          ? `url("${layer.src}")`
+          : `radial-gradient(60% 70% at 72% 28%, hsl(${(layer.hue + 42) % 360} 70% 45% / 0.75), transparent 70%), linear-gradient(160deg, hsl(${layer.hue} 50% 22%), hsl(${(layer.hue + 42) % 360} 60% 7%))`,
+      };
       return (
         <motion.div
           key={key}
@@ -570,13 +584,10 @@ function Layers({ layer, revisions, mode, pageId, appScene, layout, mark, markId
               <img className="aster-hero-image" style={layer.centered ? { aspectRatio: "16 / 9" } : undefined} src={layer.src} alt="" draggable={false} />
               {newest && layer.id === markId && mark}
             </div>
-          ) : <><div className="bg-image"
-            style={{
-              backgroundImage: layer.src
-                ? `url("${layer.src}")`
-                : `radial-gradient(60% 70% at 72% 28%, hsl(${(layer.hue + 42) % 360} 70% 45% / 0.75), transparent 70%), linear-gradient(160deg, hsl(${layer.hue} 50% 22%), hsl(${(layer.hue + 42) % 360} 60% 7%))`,
-            }}
-          />{newest && layer.id === markId && mark}</>}
+          ) : <><div className="bg-image" style={layer.soft ? undefined : picture}>
+            {/* What drifts and what is blurred are two elements, or the blur is worked out again at every step. */}
+            {layer.soft && <div className="bg-soft" style={picture} />}
+          </div>{newest && layer.id === markId && mark}</>}
         </motion.div>
       );
     })}

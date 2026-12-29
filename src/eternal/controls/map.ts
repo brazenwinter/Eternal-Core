@@ -365,6 +365,8 @@ export const HOME_PRESSES = [
   { press: "Hold Home, then let go", does: "Your open windows" },
   // Core 3.3.0 (tour32 F-screencontrols, his "Lock in both"): the same double press, while the monitor is on.
   { press: "Tap Home twice", does: "Move the controller to the other screen (with the monitor on)" },
+  // Core 3.4.0 (board M34Keys): fixed, over a game only (src-tauri/src/eternal/shortcuts.rs GAME_KEYBOARD).
+  { press: "Hold Home + Y over a game", does: "Core's keyboard over the game" },
 ] as const;
 
 /** What Steam does with Home while its "Enable Guide Button Chords for controllers" is on (the plan's table, from Steam's

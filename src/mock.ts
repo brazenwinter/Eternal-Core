@@ -1063,6 +1063,7 @@ export const mockApi: Api = {
   async openUrl(url) {
     window.open(url, "_blank");
   },
+  async clipboardHasText() { return false; },
   async readClipboard() {
     return navigator.clipboard?.readText?.().catch(() => "") ?? "";
   },

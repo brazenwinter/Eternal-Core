@@ -12,6 +12,7 @@ import type { MusicItem } from "./item";
 import { useFileLists, useLibraryStore, loadLibrary, libraryMore, type LibraryListId, type YtmListId } from "./libraryStore";
 import { prefetchItem } from "./playerEngine";
 import { collectionPage, homePage, searchPage, type CollectionPage, type HomePage, type SearchPage } from "./ytmCollections";
+import { useYouTubeHome } from "./ytm";
 
 export type { LibraryListId } from "./libraryStore";
 export type { CollectionPage, HomePage, HomeShelf, SearchPage } from "./ytmCollections";
@@ -109,15 +110,23 @@ export function useHome(active = true) {
   const linked = useServiceLinks((links) => links.youtubeMusic);
   const [state, setState] = useState<{ home: HomePage | null; loading: boolean; error: string | null }>({ home: homeKept, loading: false, error: null });
   const [ask, setAsk] = useState(0);
+  // 3.4.0 (code check N0478): Home follows the shared Home store: a newer answer (the warm-up's, or a retry a minute
+  // after a failure) shows when it comes, and the store's error shows instead of an empty Home.
+  const storeAt = useYouTubeHome((home) => home.at);
+  const storeError = useYouTubeHome((home) => home.error);
   useEffect(() => {
     if (!active || !linked || !isTauri) return;
     let live = true;
     setState((old) => ({ ...old, loading: true }));
-    homePage(ask > 0).then((home) => { if (live) { homeKept = home ?? homeKept; setState({ home: homeKept, loading: false, error: null }); } },
-      (error) => { if (live) setState((old) => ({ ...old, loading: false, error: String(error ?? "failed") })); });
+    homePage(ask > 0).then((home) => {
+      if (!live) return;
+      homeKept = home ?? homeKept;
+      setState({ home: homeKept, loading: false, error: null });
+    }, (error) => { if (live) setState((old) => ({ ...old, loading: false, error: String(error ?? "failed") })); });
     return () => { live = false; };
-  }, [active, linked, ask]);
-  return { ...state, speedDial: state.home?.speedDial ?? [], shelves: state.home?.shelves ?? [], signedIn: linked, refresh: () => setAsk((n) => n + 1) };
+  }, [active, linked, ask, storeAt]);
+  const error = state.error ?? (!state.home?.shelves.length && !state.home?.speedDial.length && storeError ? storeError : null);
+  return { ...state, error, speedDial: state.home?.speedDial ?? [], shelves: state.home?.shelves ?? [], signedIn: linked, refresh: () => setAsk((n) => n + 1) };
 }
 let homeKept: HomePage | null = null;
 

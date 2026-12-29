@@ -89,7 +89,7 @@ function Artwork({ cover, artworkRef, portrait = false, frame = false }: { cover
     data-art-ready={(!!cover && ready === cover) || undefined} aria-hidden="true">
     <AsterIcon name={portrait ? "artist" : "music"} />
     {cover && <span className="music-bp-skeleton" />}
-    {cover && <Img className="music-bp-art-image" srcs={[cover]} lazy={portrait && !frame} onLoad={reveal}
+    {cover && <Img className="music-bp-art-image" srcs={[cover]} cacheLocalCover={isLocalImage(cover)} tilePreview lazy={portrait && !frame} onLoad={reveal}
       fallback={<span className="music-bp-art-missing" />} />}
     {frame && <><span className="cover-gloss" /><span className="cover-shine" /></>}
   </span>;
@@ -206,9 +206,10 @@ const warmScanMs = 30_000;
 // How long the first opening of the Home waits for the hero's picture before coming in without it.
 const revealLimit = 1_200;
 
-function startMusicScan(path: string, autoImages: boolean, force: boolean) {
+function startMusicScan(path: string, autoImages: boolean, force: boolean, previous: Track[] = []) {
   let current = true;
-  let snapshot: MusicScanSnapshot = { ...emptyScan, loading: true };
+  // Core 3.4.0 (code check N1117): a reading asked for again keeps the songs on screen until it has new ones.
+  let snapshot: MusicScanSnapshot = { ...emptyScan, tracks: previous, loading: true };
   const listeners = new Set<(state: MusicScanSnapshot) => void>();
   const publish = (update: Partial<MusicScanSnapshot>) => {
     snapshot = { ...snapshot, ...update };
@@ -341,7 +342,7 @@ function startMusicScan(path: string, autoImages: boolean, force: boolean) {
     requestAnimationFrame(() => void api.log("info", `music: first render, ${items.length} tracks, library answered in ${Math.round(answered - asked)} ms, on screen ${Math.round(performance.now() - answered)} ms later`));
     // A reading the user asked for has just listed the folder itself.
     if (!force) void checkFolder();
-  }, () => { if (current) { publish({ failed: true, progress: undefined }); } })
+  }, () => { if (current) { publish(snapshot.tracks.length ? { progress: undefined } : { failed: true, progress: undefined }); } })
     .finally(() => { if (current) publish({ loading: false }); });
   const dispose = () => { current = false; cancelAnimationFrame(portraitFrame); disposers.forEach((unlisten) => unlisten?.()); };
   return { path, autoImages, listeners, dispose, snapshot: () => snapshot, startedAt: Date.now() };
@@ -358,9 +359,10 @@ function forgetScan() {
 window.addEventListener("aster:music-library-refreshed", forgetScan);
 function subscribeMusicScan(path: string, autoImages: boolean, force: boolean, receive: (value: MusicScanSnapshot) => void) {
   clearTimeout(releaseScan);
+  const previous = force && warmScan?.path === path ? warmScan.snapshot().tracks : [];
   if (warmScan && (force || warmScan.path !== path || warmScan.autoImages !== autoImages ||
       warmScan.snapshot().failed || Date.now() - warmScan.startedAt >= warmScanMs)) forgetScan();
-  const scan = warmScan ??= startMusicScan(path, autoImages, force);
+  const scan = warmScan ??= startMusicScan(path, autoImages, force, previous);
   let restored = false;
   const onChange = (snapshot: MusicScanSnapshot) => {
     if (!restored && snapshot.tracks.length) {
@@ -418,6 +420,9 @@ export function LocalMusicBigPicture({ active, selectedFolderId, setHomeWaiting 
   const [searchTyping, setSearchTyping] = useState(false);
   const customImages = useArtistImages();
   const [editImages, setEditImages] = useState(false);
+  // The tab stays mounted while another one is on screen: the dialog would keep the pad there.
+  const shownView = useStore((state) => state.view);
+  useEffect(() => setEditImages(false), [shownView]);
   const [artist, setArtist] = useState("");
   const [albumId, setAlbumId] = useState("");
   const [playlistId, setPlaylistId] = useState("");
@@ -439,6 +444,8 @@ export function LocalMusicBigPicture({ active, selectedFolderId, setHomeWaiting 
   const track = useMusic((s) => s.queue[s.index]);
 
   useEffect(() => {
+    // Core 3.4.0: the keyboard and the artist images dialog never outlive the tab (their flags kept the controller off).
+    if (!active) { setSearchTyping(false); setEditImages(false); }
     if (!active || selectedFolderId) return;
     setTab("home");
     setArtist("");

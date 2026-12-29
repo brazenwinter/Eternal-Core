@@ -170,11 +170,19 @@ async fn check(title: &str, itad_id: Option<&str>) -> Option<Verdict> {
 
 /// Keeps the games Steam doesn't sell, in order, up to SHOWN (four checks at a time).
 pub(crate) async fn only_exclusives(items: Vec<(Item, Option<String>)>) -> Vec<Item> {
+    only_exclusives_counted(items).await.0
+}
+
+/// Core 3.4.0: the same, with how many games Core couldn't check (Steam's search down or limiting), so a section
+/// with gaps isn't kept as a good list for hours.
+async fn only_exclusives_counted(items: Vec<(Item, Option<String>)>) -> (Vec<Item>, usize) {
     let verdicts: Vec<(Item, Option<Verdict>)> = stream::iter(items.into_iter().take(LOOKED_AT))
         .map(|(item, itad)| async move { let verdict = check(&item.title, itad.as_deref()).await; (item, verdict) })
         .buffered(4).collect().await;
     save_checks();
-    verdicts.into_iter().filter(|(_, verdict)| *verdict == Some(Verdict::NotOnSteam)).map(|(item, _)| item).take(SHOWN).collect()
+    let unsure = verdicts.iter().filter(|(_, verdict)| verdict.is_none()).count();
+    let kept = verdicts.into_iter().filter(|(_, verdict)| *verdict == Some(Verdict::NotOnSteam)).map(|(item, _)| item).take(SHOWN).collect();
+    (kept, unsure)
 }
 
 /// For the frontend's lists (PC Game Pass): true for each title Steam doesn't sell, false when it does or Core isn't sure.
@@ -383,7 +391,18 @@ pub async fn sections(country: &str) -> Vec<Section> {
     for (id, found) in [("epic", epic), ("ea", ea), ("battlenet", battlenet), ("gog", gog)] {
         if id == "ea" && !ea_on { continue; }
         out.push(match found {
-            Ok(items) => { let items = only_exclusives(items).await; keep_good(&cache, id, &items); Section { id, items, failed: false } }
+            Ok(items) => {
+                let (items, unsure) = only_exclusives_counted(items).await;
+                if unsure == 0 {
+                    keep_good(&cache, id, &items);
+                    Section { id, items, failed: false }
+                } else {
+                    // Core 3.4.0: some games couldn't be checked against Steam, so this list may be short. It isn't
+                    // kept (asked again next visit), and an empty one shows the last good list.
+                    crate::log::info(&format!("[core] exclusives: {id} has {unsure} games Steam's search couldn't check"));
+                    if items.is_empty() { last_good(&cache, id) } else { Section { id, items, failed: true } }
+                }
+            }
             Err(error) => { crate::log::info(&format!("[core] exclusives: {id} didn't load ({error})")); last_good(&cache, id) }
         });
     }

@@ -26,6 +26,11 @@ const MANIFEST: &str = "CoreOptiScaler.json";
 const PROXY: &str = "dxgi.dll";
 const BACKUP: &str = ".core-backup";
 const INI: &str = "OptiScaler.ini";
+/// Core 3.5.0 (Aster 1.3's layout, gate file category 2): OptiScaler's own folder beside the game's program. Only the DLL the
+/// game loads and the settings files stay beside the program; the rest goes in here, found through `[Libraries]
+/// OptiDllPath`, and only with a release whose own ini has that key (older ones keep the flat layout).
+const OWN: &str = "core-optiscaler";
+const BESIDE: [&str; 2] = ["optiscaler.ini", "fakenvapi.ini"];
 /// One change to a game's ini at a time (the settings page and the one-time correction).
 static WRITING: Mutex<()> = Mutex::new(());
 
@@ -49,6 +54,12 @@ pub struct State {
     /// The anti-cheat found in the game's folder, which keeps OptiScaler off.
     pub anti_cheat: Option<String>,
     pub gpu: Gpu,
+    /// Core 3.4.0 (tour 13, board M34FrameGen): the game's program loads DirectX 12 (its import or delay-load table names
+    /// d3d12.dll). OptiScaler's frame generation is offered only then. None: the program couldn't be read.
+    pub dx12: Option<bool>,
+    /// Core 3.4.0 (4K 120): the upscalers the game ships beside its program ("dlss", "fsr", "xess"), not OptiScaler's own files.
+    /// OptiScaler's FSR 4 and its frame generation need one of them.
+    pub upscalers: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default)]
@@ -65,7 +76,14 @@ pub struct Choice {
 }
 
 #[derive(Deserialize, Serialize, Default)]
-struct Manifest { version: String, files: Vec<String>, backups: Vec<String> }
+struct Manifest {
+    version: String,
+    files: Vec<String>,
+    backups: Vec<String>,
+    /// Core 3.5.0 (from Aster 1.3): the game has had a good session with it, so one crash alone doesn't take it out.
+    #[serde(default)]
+    proven: bool,
+}
 
 fn tools() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("Tools").join("OptiScaler"))
@@ -97,15 +115,23 @@ const ANTI_CHEATS: &[(&str, &str)] = &[
     ("faceit", "FACEIT"), ("anticheatexpert", "Anti-Cheat Expert"), ("denuvo-anticheat", "Denuvo Anti-Cheat"), ("equ8", "EQU8"),
 ];
 
-fn anti_cheat(folder: &Path) -> Option<String> {
-    let mut found = None;
-    walk(folder, 4, 30_000, |path, _| {
-        let name = lower_name(path);
-        if let Some((_, label)) = ANTI_CHEATS.iter().find(|(needle, _)| name.contains(needle)) { found = Some(label.to_string()); return false; }
-        true
-    });
-    found
+/// Core 3.5.0: OptiScaler's words for anti-cheat files, which match anywhere in a name, are part of the shared anti-cheat
+/// check's folder scan (eternal/anticheat.rs).
+pub(crate) fn anti_cheat_word(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase();
+    ANTI_CHEATS.iter().find(|(needle, _)| name.contains(needle)).map(|(_, label)| *label)
 }
+
+/// Core 3.5.0: the anti-cheat that keeps OptiScaler off, from the shared check. OptiScaler stays off where the check says
+/// no (as before, on any anti-cheat Core finds; now also on Quick Resume's online list and Steam's VAC mark). A game the
+/// check is unsure about is treated as before.
+fn anti_cheat(app: &tauri::AppHandle, game: &str) -> Option<String> {
+    let answer = crate::eternal::anticheat::check_id(app, game);
+    answer.no().then(|| answer.product.unwrap_or_else(|| "anti-cheat".into()))
+}
+
+/// Core 3.4.0: the same program for 4K 120 (four_k.rs).
+pub(crate) fn game_exe_in(folder: &Path) -> Option<PathBuf> { game_exe(folder) }
 
 /// The game's own program: Unreal's "-Win64-Shipping.exe" first, otherwise the largest program that isn't
 /// a launcher, installer or crash reporter.
@@ -170,15 +196,93 @@ pub(crate) fn program_of(app: &tauri::AppHandle, game: &str) -> Option<PathBuf> 
 pub fn state(app: &tauri::AppHandle, game: &str) -> State {
     let gpu = gpu();
     let Some(root) = game_folder(app, game) else { return State { gpu, ..State::default() } };
-    let target = game_exe(&root).and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let exe = game_exe(&root);
+    let target = exe.as_ref().and_then(|exe| exe.parent().map(Path::to_path_buf));
     let manifest = target.as_deref().and_then(read_manifest);
     State {
         supported: target.is_some(),
         installed: manifest.is_some(),
         version: manifest.map(|m| m.version),
-        anti_cheat: anti_cheat(&root),
+        anti_cheat: anti_cheat(app, game),
         gpu,
+        dx12: exe.as_deref().and_then(exe_imports_d3d12),
+        upscalers: target.as_deref().map(|folder| {
+            let ours: Vec<String> = read_manifest(folder).map(|manifest| manifest.files.iter().map(|file| file.to_lowercase()).collect()).unwrap_or_default();
+            let names: Vec<String> = fs::read_dir(folder).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+                .filter(|name| !ours.contains(name)).collect()).unwrap_or_default();
+            game_upscalers(&names)
+        }).unwrap_or_default(),
     }
+}
+
+/// Pure: the upscalers a game's own files name (lower-case file names beside its program).
+pub fn game_upscalers(names: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    if names.iter().any(|name| name.starts_with("nvngx_dlss")) { found.push("dlss".to_string()); }
+    if names.iter().any(|name| name.starts_with("ffx_fsr2") || name.starts_with("ffx_fsr3") || name.starts_with("amd_fidelityfx")) { found.push("fsr".to_string()); }
+    if names.iter().any(|name| name.starts_with("libxess")) { found.push("xess".to_string()); }
+    found
+}
+
+/// Core 3.4.0: whether a Windows program names d3d12.dll in its import or delay-load table. Only the PE headers and the two
+/// tables are read (never the whole program, which can be hundreds of MB); None when it isn't a program Core can read.
+pub fn exe_imports_d3d12(exe: &Path) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let file = std::cell::RefCell::new(fs::File::open(exe).ok()?);
+    imports_d3d12_with(|at, len| {
+        let mut file = file.borrow_mut();
+        file.seek(SeekFrom::Start(at as u64)).ok()?;
+        let mut buffer = vec![0u8; len];
+        file.read_exact(&mut buffer).ok()?;
+        Some(buffer)
+    })
+}
+
+/// The same for a program already in memory (tests; join of 3.4.0: test-only, so no unused-function warning).
+#[cfg(test)]
+pub fn imports_d3d12(bytes: &[u8]) -> Option<bool> {
+    imports_d3d12_with(|at, len| bytes.get(at..at.checked_add(len)?).map(<[u8]>::to_vec))
+}
+
+fn imports_d3d12_with(read: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Option<bool> {
+    let u16_at = |at: usize| read(at, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |at: usize| read(at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if read(0, 2)? != b"MZ" { return None; }
+    let pe = u32_at(0x3c)? as usize;
+    if read(pe, 4)? != b"PE\0\0" { return None; }
+    let sections = u16_at(pe + 6)? as usize;
+    let optional_size = u16_at(pe + 20)? as usize;
+    let optional = pe + 24;
+    let directories = match u16_at(optional)? { 0x10b => optional + 96, 0x20b => optional + 112, _ => return None };
+    let table = optional + optional_size;
+    let to_offset = |rva: u32| -> Option<usize> {
+        (0..sections.min(96)).find_map(|index| {
+            let at = table + index * 40;
+            let size = u32_at(at + 8)?.max(u32_at(at + 16)?);
+            let start = u32_at(at + 12)?;
+            let raw = u32_at(at + 20)?;
+            (rva >= start && rva < start.saturating_add(size)).then(|| (rva - start + raw) as usize)
+        })
+    };
+    let is_d3d12 = |rva: u32| -> bool {
+        let Some(at) = to_offset(rva) else { return false };
+        read(at, 10).is_some_and(|name| name.eq_ignore_ascii_case(b"d3d12.dll\0"))
+    };
+    let mut read_any = false;
+    // Directory 1: imports (20-byte entries, name at +12). Directory 13: delay-loaded imports (32-byte entries, name at +4).
+    for (directory, entry, name_field) in [(1usize, 20usize, 12usize), (13, 32, 4)] {
+        let rva = u32_at(directories + directory * 8)?;
+        if rva == 0 { continue; }
+        let Some(mut at) = to_offset(rva) else { continue };
+        read_any = true;
+        for _ in 0..512 {
+            let Some(name) = u32_at(at + name_field) else { break };
+            if name == 0 { break; }
+            if is_d3d12(name) { return Some(true); }
+            at += entry;
+        }
+    }
+    read_any.then_some(false)
 }
 
 fn safe(path: &Path) -> bool {
@@ -250,8 +354,9 @@ fn unpack(archive: &Path, out: &Path) -> Result<(), String> {
 }
 
 /// The release's files that go beside the game: its DLLs (OptiScaler.dll as dxgi.dll), its ini, and the
-/// folders of runtimes it ships; never its scripts, readmes or licences.
-fn release_files(release: &Path) -> Vec<(PathBuf, PathBuf)> {
+/// folders of runtimes it ships; never its scripts, readmes or licences. Core 3.5.0: with `own`, all but the DLL the game
+/// loads and the settings files go in OptiScaler's own folder (`target`).
+fn release_files(release: &Path, own: bool) -> Vec<(PathBuf, PathBuf)> {
     let mut files = Vec::new();
     walk(release, 4, 5000, |path, is_dir| {
         if is_dir { return true; }
@@ -260,22 +365,50 @@ fn release_files(release: &Path) -> Vec<(PathBuf, PathBuf)> {
         if lower.starts_with("licenses/") || lower.starts_with("licences/") { return true; }
         let keep = [".dll", ".ini", ".json", ".dat", ".bin"].iter().any(|ext| lower.ends_with(ext));
         if !keep || lower == MANIFEST.to_lowercase() { return true; }
-        let target = if lower == "optiscaler.dll" { PathBuf::from(PROXY) } else { relative.to_path_buf() };
-        files.push((path.to_path_buf(), target));
+        files.push((path.to_path_buf(), target(relative, &lower, own)));
         true
     });
     files
 }
 
+/// Pure: where one of the release's files goes, relative to the game's program.
+fn target(relative: &Path, lower: &str, own: bool) -> PathBuf {
+    if lower == "optiscaler.dll" { return PathBuf::from(PROXY); }
+    if !own || BESIDE.contains(&lower) { return relative.to_path_buf(); }
+    Path::new(OWN).join(relative)
+}
+
+/// Core 3.5.0: the release's ini knows where to find its libraries, so its own folder can be used.
+fn knows_own_folder(release: &Path) -> bool {
+    fs::read_to_string(release.join(INI)).is_ok_and(|text| ini::Reference::read(&text).has("Libraries", "OptiDllPath"))
+}
+
+/// Folders OptiScaler's own folder left empty, deepest first; one with anything else in it stays.
+fn remove_empty_own(folder: &Path) {
+    let own = folder.join(OWN);
+    let mut dirs = Vec::new();
+    walk(&own, 6, 5000, |path, is_dir| { if is_dir { dirs.push(path.to_path_buf()); } true });
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in dirs { let _ = fs::remove_dir(dir); }
+    let _ = fs::remove_dir(&own);
+}
+
 pub async fn install(app: &tauri::AppHandle, game: &str) -> Result<State, String> {
     let root = game_folder(app, game).ok_or("Core can't find this game's folder")?;
-    if let Some(found) = anti_cheat(&root) { return Err(format!("This game uses {found}, so OptiScaler stays off")); }
+    if let Some(found) = anti_cheat(app, game) { return Err(format!("This game uses {found}, so OptiScaler stays off")); }
     let folder = game_exe(&root).and_then(|exe| exe.parent().map(Path::to_path_buf)).ok_or("Core can't find this game's program")?;
     if read_manifest(&folder).is_some() { return Ok(state(app, game)); }
     let (release, version) = release().await?;
-    let mut manifest = Manifest { version, files: Vec::new(), backups: Vec::new() };
+    let own = knows_own_folder(&release);
+    let mut manifest = Manifest { version, files: Vec::new(), backups: Vec::new(), proven: false };
+    // Core 3.4.0 (code check note N0153): the record is written before each step, with the step's file already listed,
+    // so an install cut off half way (Core closed, the power went) can still be undone from it.
+    let save = |manifest: &Manifest| -> Result<(), String> {
+        let text = serde_json::to_string_pretty(manifest).map_err(|error| error.to_string())?;
+        super::safe_files::write_replace(&folder.join(MANIFEST), text.as_bytes()).map_err(|error| error.to_string())
+    };
     let result = (|| -> Result<(), String> {
-        for (source, relative) in release_files(&release) {
+        for (source, relative) in release_files(&release, own) {
             let target = folder.join(&relative);
             let name = relative.to_string_lossy().replace('\\', "/");
             if target.exists() {
@@ -283,23 +416,27 @@ pub async fn install(app: &tauri::AppHandle, game: &str) -> Result<State, String
                 if name.eq_ignore_ascii_case(INI) { continue; }
                 let backup = PathBuf::from(format!("{}{BACKUP}", target.display()));
                 if backup.exists() { return Err(format!("{name} already has a backup beside it; Core leaves this game alone")); }
-                fs::rename(&target, &backup).map_err(|_| format!("{name} is in use; close the game and try again"))?;
                 manifest.backups.push(name.clone());
+                manifest.files.push(name.clone());
+                save(&manifest)?;
+                fs::rename(&target, &backup).map_err(|_| format!("{name} is in use; close the game and try again"))?;
+            } else {
+                manifest.files.push(name.clone());
+                save(&manifest)?;
             }
             if let Some(parent) = target.parent() { fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
-            fs::copy(&source, &target).map_err(|error| format!("Couldn't copy {name} ({error})"))?;
-            manifest.files.push(name);
+            fs::copy(&source, &target).map_err(|error| { let _ = fs::remove_file(&target); format!("Couldn't copy {name} ({error})") })?;
         }
-        Ok(())
+        // Core 3.5.0: OptiScaler finds the rest of itself in its own folder (the player's own ini gets only this key).
+        if own { write_ini(&folder, &ini::set(&read_ini(&folder)?, "Libraries", "OptiDllPath", OWN))?; }
+        save(&manifest)
     })();
-    let written = serde_json::to_string_pretty(&manifest).map_err(|error| error.to_string())
-        .and_then(|text| fs::write(folder.join(MANIFEST), text).map_err(|error| error.to_string()));
-    if let Err(error) = result.and(written) {
-        let _ = undo(&folder, &manifest);
-        let _ = fs::remove_file(folder.join(MANIFEST));
+    if let Err(error) = result {
+        // The record goes only once everything is back as it was; otherwise it stays, so turning it off can finish.
+        if undo(&folder, &manifest).is_ok() { let _ = fs::remove_file(folder.join(MANIFEST)); remove_empty_own(&folder); }
         return Err(error);
     }
-    crate::log::info(&format!("[core] optiscaler: added to {} ({} files)", folder.display(), manifest.files.len()));
+    crate::log::info(&format!("[core] optiscaler: added to {} ({} files{})", folder.display(), manifest.files.len(), if own { ", its own folder" } else { "" }));
     Ok(state(app, game))
 }
 
@@ -309,7 +446,11 @@ fn undo(folder: &Path, manifest: &Manifest) -> Result<(), String> {
     for name in &manifest.files {
         let relative = PathBuf::from(name);
         if !safe(&relative) { continue; }
-        if let Err(error) = fs::remove_file(folder.join(&relative)) {
+        // Core 3.4.0 (code check 3): a file Core set aside whose backup is gone is already the game's own file again
+        // (an earlier try put it back): it stays. Without this, a second try deleted the game's restored DLLs.
+        let target = folder.join(&relative);
+        if manifest.backups.iter().any(|backed| backed.eq_ignore_ascii_case(name)) && !PathBuf::from(format!("{}{BACKUP}", target.display())).exists() { continue; }
+        if let Err(error) = fs::remove_file(&target) {
             if error.kind() != io::ErrorKind::NotFound { failed = Some(format!("{name} is in use; close the game and try again")); }
         }
     }
@@ -318,18 +459,25 @@ fn undo(folder: &Path, manifest: &Manifest) -> Result<(), String> {
         if !safe(&relative) { continue; }
         let target = folder.join(&relative);
         let backup = PathBuf::from(format!("{}{BACKUP}", target.display()));
-        if backup.exists() && !target.exists() { let _ = fs::rename(&backup, &target); }
+        if backup.exists() && !target.exists() && fs::rename(&backup, &target).is_err() {
+            failed = Some(format!("{name} couldn't be put back; close the game and try again"));
+        }
     }
     failed.map_or(Ok(()), Err)
 }
 
 pub fn remove(app: &tauri::AppHandle, game: &str) -> Result<State, String> {
     let root = game_folder(app, game).ok_or("Core can't find this game's folder")?;
+    // Core 3.4.0 (code check 3): never while the game runs or waits suspended; its DLLs are loaded.
+    if super::resume::in_use(app, game) || super::forge::running::running_in(&root) {
+        return Err("Close the game first; OptiScaler comes out once it's closed.".into());
+    }
     let folder = game_exe(&root).and_then(|exe| exe.parent().map(Path::to_path_buf)).ok_or("Core can't find this game's program")?;
     let Some(manifest) = read_manifest(&folder) else { return Ok(state(app, game)) };
     undo(&folder, &manifest)?;
     // The ini Core added goes with it; one the player had before stays (it isn't in the list).
     fs::remove_file(folder.join(MANIFEST)).map_err(|error| error.to_string())?;
+    remove_empty_own(&folder); // Core 3.5.0: its own folder goes once it's empty
     crate::log::info(&format!("[core] optiscaler: taken out of {}", folder.display()));
     Ok(state(app, game))
 }
@@ -435,9 +583,146 @@ pub fn start(app: &tauri::AppHandle) {
     });
 }
 
+// ---- Core 3.5.0, from Aster 1.3 (src-tauri/src/optiscaler.rs `after_session`, `not_started`): taken out after a crash.
+
+/// A session shorter than this that failed is laid at OptiScaler's door.
+const TOO_SOON: u64 = 60;
+/// A session this long proves the game gets along with it.
+const LONG_ENOUGH: u64 = 300;
+
+/// Pure: whether a session ended as a failed start. Only a crash status of Windows counts for certain (many games answer 1
+/// to a normal close), or a launch from Core that ended before any window of the game was seen.
+pub(crate) fn failed(from_core: bool, seen: bool, code: Option<u32>) -> bool {
+    let crash = code.is_some_and(|code| code == 0x8000_0003 || (0xC000_0000..0xF000_0000).contains(&code) && code != 0xC000_013A);
+    crash || from_core && !seen && code != Some(0)
+}
+
+/// Pure: what a session's end does to OptiScaler in a game: None, it stays; Some(true), out; Some(false), on trial again.
+pub(crate) fn after_crash(proven: bool, seconds: u64, closed_by_core: bool, from_core: bool, seen: bool, code: Option<u32>) -> Option<bool> {
+    (!closed_by_core && seconds < TOO_SOON && failed(from_core, seen, code)).then_some(!proven)
+}
+
+fn save_manifest(folder: &Path, manifest: &Manifest) {
+    if let Ok(text) = serde_json::to_string_pretty(manifest) { let _ = super::safe_files::write_replace(&folder.join(MANIFEST), text.as_bytes()); }
+}
+
+/// After every session of a game (launcher.rs). A game that crashed, or never showed its window, in its first minute with
+/// OptiScaler, before any good session with it, has it taken out, so the next start is a clean one; a game that had good
+/// sessions is put back on trial instead, and the next such crash takes it out. A long session proves it.
+pub fn after_session(app: &tauri::AppHandle, game: &str, seconds: u64, closed_by_core: bool, from_core: bool, seen: bool, code: Option<u32>) {
+    if seconds >= TOO_SOON && seconds < LONG_ENOUGH { return; }
+    // A launch cut by the PC's sleep says nothing about it.
+    if crate::system::woke_lately() { return; }
+    let (app, game) = (app.clone(), game.to_owned());
+    // Off the launcher's thread: it reads the game's folder.
+    std::thread::spawn(move || {
+        let Some(folder) = game_folder(&app, &game).and_then(|root| game_exe(&root)).and_then(|exe| exe.parent().map(Path::to_path_buf)) else { return };
+        let Some(mut manifest) = read_manifest(&folder) else { return };
+        if seconds >= LONG_ENOUGH {
+            if !manifest.proven { manifest.proven = true; save_manifest(&folder, &manifest); }
+            return;
+        }
+        match after_crash(manifest.proven, seconds, closed_by_core, from_core, seen, code) {
+            None => {}
+            Some(false) => {
+                manifest.proven = false;
+                save_manifest(&folder, &manifest);
+                crate::log::info(&format!("[core] optiscaler: {game} crashed with it, on trial again"));
+            }
+            Some(true) => {
+                // The program may need a moment to be gone.
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_secs(2));
+                    match remove(&app, &game) {
+                        Ok(_) => {
+                            crate::log::warn(&format!("[core] optiscaler: {game} ended at once with it (code={code:?}), taken out"));
+                            return;
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                crate::log::warn(&format!("[core] optiscaler: {game} ended at once with it, could not take it out yet"));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crash_in_the_first_minute_takes_it_out_unless_the_game_did_well_with_it() {
+        let crash = Some(0xC000_0005);
+        assert_eq!(after_crash(false, 20, false, true, true, crash), Some(true));
+        assert_eq!(after_crash(true, 20, false, true, true, crash), Some(false));
+        // A normal close, a close by Core, or a later crash never counts.
+        assert_eq!(after_crash(false, 20, false, true, true, Some(1)), None);
+        assert_eq!(after_crash(false, 20, true, true, true, crash), None);
+        assert_eq!(after_crash(false, 90, false, true, true, crash), None);
+        // Ctrl+C is no crash; a launch from Core that never showed a window is a failed start.
+        assert!(!failed(false, true, Some(0xC000_013A)));
+        assert!(failed(true, false, Some(1)));
+        assert!(!failed(true, false, Some(0)));
+        assert!(!failed(false, false, None));
+    }
+
+    /// A smallest PE32+ with one section and an import table naming `dll`.
+    fn program(dll: &str, delay: bool) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x400];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x86..0x88].copy_from_slice(&1u16.to_le_bytes()); // one section
+        bytes[0x94..0x96].copy_from_slice(&240u16.to_le_bytes()); // optional header size
+        let optional = 0x98;
+        bytes[optional..optional + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        let directories = optional + 112;
+        let (slot, name_field) = if delay { (13, 4) } else { (1, 12) };
+        bytes[directories + slot * 8..directories + slot * 8 + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        let section = optional + 240;
+        bytes[section + 8..section + 12].copy_from_slice(&0x200u32.to_le_bytes()); // virtual size
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // virtual address
+        bytes[section + 16..section + 20].copy_from_slice(&0x200u32.to_le_bytes()); // raw size
+        bytes[section + 20..section + 24].copy_from_slice(&0x200u32.to_le_bytes()); // raw offset
+        bytes[0x200 + name_field..0x200 + name_field + 4].copy_from_slice(&0x1100u32.to_le_bytes());
+        bytes[0x300..0x300 + dll.len()].copy_from_slice(dll.as_bytes());
+        bytes
+    }
+
+    #[test]
+    fn names_the_games_own_upscalers() {
+        let names = ["nvngx_dlss.dll", "libxess.dll", "game.exe"].map(String::from);
+        assert_eq!(game_upscalers(&names), ["dlss", "xess"]);
+        assert!(game_upscalers(&["game.exe".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn finds_directx_12_in_imports_and_delay_loads() {
+        assert_eq!(imports_d3d12(&program("D3D12.dll", false)), Some(true));
+        assert_eq!(imports_d3d12(&program("d3d12.dll", true)), Some(true));
+        assert_eq!(imports_d3d12(&program("d3d11.dll", false)), Some(false));
+        assert_eq!(imports_d3d12(b"not a program"), None);
+    }
+
+    #[test]
+    fn a_second_try_at_turning_it_off_leaves_the_games_own_files() {
+        let dir = std::env::temp_dir().join(format!("core-optiscaler-undo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // dxgi.dll was the game's, set aside and already put back; nvngx.dll is still OptiScaler's with its backup.
+        fs::write(dir.join("dxgi.dll"), b"game").unwrap();
+        fs::write(dir.join("nvngx.dll"), b"opti").unwrap();
+        fs::write(dir.join(format!("nvngx.dll{BACKUP}")), b"game nvngx").unwrap();
+        fs::write(dir.join("OptiScaler.dll"), b"opti").unwrap();
+        let manifest = Manifest { version: "v".into(), files: vec!["dxgi.dll".into(), "nvngx.dll".into(), "OptiScaler.dll".into()],
+            backups: vec!["dxgi.dll".into(), "nvngx.dll".into()], proven: false };
+        undo(&dir, &manifest).unwrap();
+        assert_eq!(fs::read(dir.join("dxgi.dll")).unwrap(), b"game");
+        assert_eq!(fs::read(dir.join("nvngx.dll")).unwrap(), b"game nvngx");
+        assert!(!dir.join("OptiScaler.dll").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn paths_stay_inside() {
@@ -457,9 +742,14 @@ mod tests {
             fs::create_dir_all(release.join(name).parent().unwrap()).unwrap();
             fs::write(release.join(name), "x").unwrap();
         }
-        let mut found: Vec<String> = release_files(&release).into_iter().map(|(_, target)| target.to_string_lossy().replace('\\', "/")).collect();
+        let mut found: Vec<String> = release_files(&release, false).into_iter().map(|(_, target)| target.to_string_lossy().replace('\\', "/")).collect();
         found.sort();
+        // Core 3.5.0: in its own folder, only the DLL the game loads and the settings stay beside the program.
+        let mut own: Vec<String> = release_files(&release, true).into_iter().map(|(_, target)| target.to_string_lossy().replace('\\', "/")).collect();
+        own.sort();
         fs::remove_dir_all(&release).unwrap();
+        assert_eq!(own, ["OptiScaler.ini", "core-optiscaler/OptiScaler/D3D12_OptiScaler/D3D12Core.dll", "core-optiscaler/OptiScaler/libxell.dll",
+            "core-optiscaler/amd_fidelityfx_dx12.dll", "core-optiscaler/amd_fidelityfx_framegeneration_dx12.dll", "core-optiscaler/libxess_fg.dll", "dxgi.dll"]);
         assert_eq!(found, ["OptiScaler.ini", "OptiScaler/D3D12_OptiScaler/D3D12Core.dll", "OptiScaler/libxell.dll", "amd_fidelityfx_dx12.dll",
             "amd_fidelityfx_framegeneration_dx12.dll", "dxgi.dll", "libxess_fg.dll"]);
     }

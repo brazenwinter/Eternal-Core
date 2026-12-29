@@ -14,6 +14,19 @@ let stop: (() => void) | undefined;
 
 const log = (line: string) => { void import("../../../api").then(({ api }) => api.log("info", `[core:jarvis] ${line}`)).catch(() => {}); };
 
+let busy = false;
+let waiting: JarvisView | null = null;
+async function drain() {
+  busy = true;
+  try {
+    while (waiting) {
+      const view = waiting;
+      waiting = null;
+      await hudJarvis(view).catch((error) => log(`panel over the game not shown: ${String(error)}`));
+    }
+  } finally { busy = false; }
+}
+
 async function mirror() {
   const [{ useTalk }, { useParty }, { useReply }, { hudExtra }] = await Promise.all([import("../../controls/VoicePanel"),
     import("../../party/party"), import("../../party/reply"), import("../../party/hudView")]);
@@ -32,7 +45,9 @@ async function mirror() {
     const key = JSON.stringify(view);
     if (key === sent) return;
     sent = key;
-    hudJarvis(view).catch((error) => log(`panel over the game not shown: ${String(error)}`));
+    // Core 3.4.0 (code check 33): one call at a time, in order; a view that changes meanwhile goes next (the newest only).
+    waiting = view;
+    if (!busy) void drain();
     if (phase === "idle") { stop?.(); stop = undefined; }
   };
   send();

@@ -9,9 +9,11 @@ import { coreHeldMs, Layer, useInput, useInputDevice, usePadFamily } from "../..
 import { padButtonLabel } from "../../padProfiles";
 import { CONFIRM_MS, TAP_LIMIT_MS } from "../controls/map";
 import { usePipState } from "./pip";
-import { pipBigButton, setPipPadLabels } from "./pipPlayer";
+import { pipBigButton, pipBigSeek, setPipPadLabels } from "./pipPlayer";
 
 const MOVES = new Set(["left", "right", "up", "down", "lb", "rb", "lt", "rt"]);
+/** 3.5.0: the buttons whose letting go the big view hears (the time line jumps then). */
+const SEEKS = new Set(["lb", "rb", "lt", "rt"]);
 
 export function PipBigInput() {
   const pip = usePipState();
@@ -23,10 +25,15 @@ export function PipBigInput() {
     setPipPadLabels(device === "keys" ? { a: "Enter", b: "Esc", lb: "1", rb: "2" }
       : { a: padButtonLabel(family, "a"), b: padButtonLabel(family, "b"), lb: padButtonLabel(family, "lb"), rb: padButtonLabel(family, "rb") });
   }, [device, family]);
-  useInput((action, repeat) => {
+  useInput((action, repeat, phase) => {
     if (repeat && !MOVES.has(action)) return "silent";
     switch (action) {
-      case "a": case "x": case "left": case "right": case "up": case "down": case "lb": case "rb": case "lt": case "rt":
+      // 3.5.0 (tour 20, drawing 62): LB/RB move the time line: 10 s a tap, held 30 then 60, one jump when let go.
+      case "lb": case "lt": case "rb": case "rt":
+        pipBigSeek(action === "lb" || action === "lt" ? -1 : 1, repeat, phase === "release");
+        return "silent";
+      case "a": case "x": case "left": case "right": case "up": case "down":
+        if (phase === "release") return "silent";
         pipBigButton(action);
         return "silent";
       case "b": { // meaning: back (tap) / closeThis (hold 1 s with a ring)
@@ -47,6 +54,6 @@ export function PipBigInput() {
       case "view": case "menu": case "home": return false;
       default: return "silent";
     }
-  }, Layer.update + 40, !!pip.active && !!pip.big);
+  }, Layer.update + 40, !!pip.active && !!pip.big, (action) => SEEKS.has(action));
   return null;
 }

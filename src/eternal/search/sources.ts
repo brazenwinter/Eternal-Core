@@ -132,3 +132,10 @@ export function settings(query: string): Found[] {
     .map(([label, category, row]): Found => ({ group: "settings", key: `${category}:${row ?? ""}:${label}`, label: t(label), category, row,
       detail: t("Settings") }));
 }
+
+/** Core 3.5.0 (drawing 54 T34Search): the Settings tab before typing, the rows named in `labels`, in that order. */
+export function settingsByLabel(labels: readonly string[]): Found[] {
+  return labels.flatMap((wanted) => SETTINGS.filter(([label]) => label === wanted).slice(0, 1))
+    .map(([label, category, row]): Found => ({ group: "settings", key: `first:${category}:${row ?? ""}:${label}`, label: t(label), category, row,
+      detail: t("Settings") }));
+}

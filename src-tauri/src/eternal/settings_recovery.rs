@@ -50,8 +50,23 @@ fn settings_of_file(path: &Path) -> Option<Value> {
     value.get("settings").cloned()
 }
 
+/// Core 3.4.0: when he last chose "Start fresh" (ms), kept beside user.json. Copies from before it are no measure
+/// of the new settings, so they no longer hold saves or keep the copies from moving on; they stay on disk for a
+/// manual restore.
+const FRESH_MARK: &str = "settings-fresh-start.txt";
+static SETTINGS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn fresh_mark_path() -> PathBuf {
+    SETTINGS_DIR.lock().ok().and_then(|dir| dir.clone()).unwrap_or_else(|| crate::paths::get().data().to_path_buf()).join(FRESH_MARK)
+}
+
+fn fresh_since() -> i64 {
+    std::fs::read_to_string(fresh_mark_path()).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0)
+}
+
 /// Whether the file at `new` would replace a better copy at `old` (store.rs keep_user_copies asks before it copies).
 pub(crate) fn file_worse_than(new: &Path, old: &Path) -> bool {
+    if modified_ms(old) < fresh_since() { return false; }
     match (settings_of_file(new), settings_of_file(old)) {
         (Some(new), Some(old)) => worse_than(&new, &old),
         (None, Some(old)) => configured(&old),
@@ -157,7 +172,12 @@ pub(crate) enum Found {
 enum State { Missing, Unreadable(&'static str), Settings(Value) }
 
 fn state_of(path: &Path) -> State {
-    let Ok(bytes) = std::fs::read(path) else { return State::Missing };
+    // Core 3.4.0 (code check 10): only "not there" is missing; a file another program holds for a moment is tried again.
+    let bytes = match crate::store::read_retrying(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return State::Missing,
+        Err(_) => return State::Unreadable("couldn't be opened"),
+    };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return State::Unreadable("not JSON") };
     if serde_json::from_slice::<crate::store::UserData>(&bytes).is_err() { return State::Unreadable("doesn't fit Core's settings"); }
     match value.get("settings") {
@@ -238,15 +258,20 @@ fn restored_bytes(copy: &Copy, current_file: Option<&Value>) -> Option<Vec<u8>> 
 /// At start, before Aster reads user.json. Puts a good copy back on its own for a missing or unreadable file; holds
 /// saves and asks for a blank or emptied one.
 pub fn on_start(dir: &Path) -> Found {
+    if let Ok(mut known) = SETTINGS_DIR.lock() { *known = Some(dir.to_path_buf()); }
     let user = dir.join("user.json");
     let state = state_of(&user);
     let quick = matches!(&state, State::Settings(settings) if configured(settings));
     let mut copies = if quick { quick_copies(dir) } else { copies(dir) };
-    let mut found = decide(&state, &copies);
+    // Core 3.4.0: copies from before "Start fresh" don't count against the settings he has now.
+    let since = fresh_since();
+    let counted = |copies: &[Copy]| -> Vec<Copy> { copies.iter().filter(|copy| copy.at >= since).cloned().collect() };
+    let judged = |copies: &[Copy]| if matches!(state, State::Settings(_)) { decide(&state, &counted(copies)) } else { decide(&state, copies) };
+    let mut found = judged(&copies);
     if quick && matches!(found, Found::Held(_)) {
         // Something looks wrong: look at every copy before asking.
         copies = self::copies(dir);
-        found = decide(&state, &copies);
+        found = judged(&copies);
     }
     match &found {
         Found::Fine | Found::FirstRun => {}
@@ -386,6 +411,12 @@ fn carry_over(live: &crate::store::UserData, data: &mut crate::store::UserData) 
 /// He chose to start fresh: saves go on, the older copies stay where they are.
 pub fn start_fresh() {
     if HELD.lock().unwrap().take().is_some() {
+        // Core 3.4.0: remembered, so the next start doesn't hold his new settings against the old copies again.
+        let path = fresh_mark_path();
+        let tmp = path.with_extension("txt.tmp");
+        if std::fs::write(&tmp, now_ms().to_string()).and_then(|()| std::fs::rename(&tmp, &path)).is_err() {
+            warn("couldn't note the fresh start; the next start may ask again");
+        }
         log("he chose to start fresh; saves go on, and the older copies stay where they were");
     }
 }

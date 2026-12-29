@@ -15,13 +15,18 @@
    It changes no transition (motion is look/motion.css's), only where things end and what fills them.
    Pages drawn from a newer signed-off board keep that board's bottom: Apps (Tour25Apps: the shelf 100 px up) and the Jarvis
    hub (Tour25Jarvis), whose pages already follow this rule in their own CSS.
+   Core 3.4.0 (his 3.3.0 tour 15: "many pages are still drawn with footer in mind, we need to maximize content on each
+   page"): one rule for every list that scrolls. It runs to the bottom edge; a short 24 px fade shows only while there is
+   more below (a scroll-driven animation sets --core-more from 1 to 0 over the last few pixels of the scroll, and a list
+   that doesn't scroll has none), and its end rests 24 px up. The 64 px fade and the 48 px end that the gone footer left
+   are gone. No button hints at the foot.
    New pages: use .core-page (+ .core-page-scroll for the list that scrolls) and .core-group for a group; don't draw a frame
    of your own. Sizes are rem: 1rem = 16 px at 1920x1080 and 10.67 CSS px at 1280x720. */
 
 :root:not(.core-aster-mode) {
   --core-page-gap: 2.25rem;                    /* where a fixed page ends: 36 px at 1080p */
-  --core-page-end: 3rem;                       /* where a scrolled list rests at its end: 48 px */
-  --core-page-fade: 4rem;                      /* the fade at the foot of a scrolling list */
+  --core-page-end: 1.5rem;                     /* 3.4.0 (tour 15): where a scrolled list rests at its end: 24 px (was 48) */
+  --core-page-fade: 1.5rem;                    /* 3.4.0 (tour 15): the short fade, only while more is below (was 64 px) */
   --core-page-strip: 0rem;                     /* 3.2.0 (P1): the music player sits in the top bar; pages keep their foot */
   --core-page-bottom: max(var(--core-page-gap), var(--core-page-strip));
   --core-page-mask: linear-gradient(180deg, #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
@@ -37,6 +42,19 @@
 }
 /* Setup still shows Aster's full footer (Hints.tsx keeps it while setupStep is set), so its pages keep their room for it. */
 :root.core-in-setup:not(.core-aster-mode) { --ui-hintbar-height: 5.5rem; }
+
+/* ===== 3.4.0 (tour 15): the fade at the foot only while there's more below ===== */
+/* --core-more is 1 while the list can still scroll down and 0 at its end; a list that doesn't scroll gets the initial 0. It
+   is set on the list itself by a scroll-driven animation (no script, nothing on the main thread), and the mask is declared
+   on the same element so the var resolves there. */
+@property --core-more { syntax: "<number>"; inherits: false; initial-value: 0; }
+@keyframes core-more-below { 0%, 97% { --core-more: 1; } 100% { --core-more: 0; } }
+:root:not(.core-aster-mode) :is(.core-page-scroll, .aster-tab-page.core-music14:not(.has-playerbar, .is-player) .cm-scroll,
+  .core-club-past-grid, .core-club-lb-table, .core-store-body, .core-forge-list, .core-forge-grid, .core-ap-list, .core-qr-grid,
+  .core-cz-scroll, .library-viewport, .grid-scroll:not(.library-windowed-scroll), .core-more-fade) {
+  --core-page-mask: linear-gradient(180deg, #000 calc(100% - var(--core-page-fade) * var(--core-more)), transparent 100%);
+  animation: core-more-below linear both; animation-timeline: scroll(self block);
+}
 
 /* ===== The frame for new pages ===== */
 :root:not(.core-aster-mode) .core-page {
@@ -82,18 +100,18 @@
 :root:not(.core-aster-mode):not(.core-home-cw) .home { --home-shelf-bottom: calc(var(--core-page-bottom) + .5rem); }
 :root:not(.core-aster-mode):not(.core-home-cw) .home:not(.has-square-shelf) .hero { bottom: calc(var(--home-shelf-bottom) + 22.2rem); }
 
-/* Library and Emulation: the cards run to the edge and fade over the last 4rem only (was 8rem up to 4.5rem). */
+/* Library and Emulation: the cards run to the edge and fade over the last 24 px, only while more is below (3.4.0). */
 :root:not(.core-aster-mode) .library-viewport {
   mask-image: linear-gradient(to bottom, var(--library-scroll-leading, #000) .9rem, #000 1.85rem,
-    #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
+    #000 calc(100% - var(--core-page-fade) * var(--core-more)), transparent 100%);
 }
 :root:not(.core-aster-mode) .grid-scroll:not(.library-windowed-scroll) {
   mask-image: linear-gradient(180deg, transparent 0, #000 1.4rem,
-    #000 calc(100% - var(--core-page-fade) - var(--core-page-strip)), transparent calc(100% - var(--core-page-strip)));
+    #000 calc(100% - var(--core-page-fade) * var(--core-more)), transparent 100%);
 }
 
 /* Settings and its categories: the page ran 5.2rem short of the bottom (its padding) and the list faded inside that. Now
-   the list runs to the edge and fades over the last 4rem while there's more below; its end rests 48 px up. */
+   the list runs to the edge and fades over the last 24 px while there is more below (3.4.0); its end rests 24 px up. */
 :root:not(.core-aster-mode) .settings.aster-settings { padding-bottom: 0; }
 :root:not(.core-aster-mode) .aster-settings .aster-settings-panel > .setup-scroll-viewport {
   padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
@@ -112,10 +130,11 @@
 }
 
 /* The Store: the shelves run to the edge (was 8.5rem up) so the third one peeks in; the focused game's line sits at the
-   foot on the left, clear of the hints on the right; the sort panel ends at the frame (was 6.875rem). */
+   foot on the left; the sort panel ends at the frame (was 6.875rem). 3.4.0 (tour 28, "bottom of page empty"): the room kept
+   under the last shelf for the hints (2.5rem) goes, so the shelves fill the page to the edge. */
 :root:not(.core-aster-mode) .core-store-body {
-  bottom: 0; padding-bottom: calc(var(--core-page-end) + 2.5rem + var(--core-page-strip));
-  scroll-padding-bottom: calc(var(--core-page-fade) + 2.5rem + var(--core-page-strip)); mask-image: var(--core-page-mask);
+  bottom: 0; padding-bottom: calc(var(--core-page-end) + var(--core-page-strip));
+  scroll-padding-bottom: calc(var(--core-page-fade) + var(--core-page-strip)); mask-image: var(--core-page-mask);
 }
 :root:not(.core-aster-mode) .core-store-focus {
   bottom: 1.125rem; right: calc(var(--ui-gutter-end, 4.5rem) + 30rem); z-index: 2;

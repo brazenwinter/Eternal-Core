@@ -50,13 +50,70 @@ pub(crate) async fn power_settings_set_profile(expected_plan: String, source: St
     run(move || windows_power::set_profile(&expected_plan, &source, &mode)).await
 }
 
+/// A power mode put in place of the person's own, and what each power source had before.
+pub(crate) struct Swapped { mode: &'static str, before: Vec<(&'static str, &'static str)> }
+
+impl Swapped {
+    pub(crate) fn mode(&self) -> &'static str { self.mode }
+    pub(crate) fn changed(&self) -> bool { !self.before.is_empty() }
+
+    /// Back to what was there. True when the person picked another mode meanwhile: that one stays.
+    pub(crate) fn undo(&self) -> bool { windows_power::undo_mode(self) }
+
+    /// True while a power source still has the mode put there: Windows did not take the old one back.
+    pub(crate) fn left(&self) -> bool { windows_power::mode_left(self) }
+
+    fn text(&self) -> String {
+        self.before.iter().fold(self.mode.to_owned(), |text, (source, mode)| format!("{text} {source}={mode}"))
+    }
+
+    pub(crate) fn read(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        let mode = mode_named(words.next()?)?;
+        let before = words.map(|word| {
+            let (source, mode) = word.split_once('=')?;
+            Some((SOURCES.into_iter().find(|known| *known == source)?, mode_named(mode)?))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(Self { mode, before })
+    }
+}
+
+const SOURCES: [&str; 2] = ["ac", "battery"];
+
+pub(crate) fn mode_named(mode: &str) -> Option<&'static str> {
+    ["efficiency", "balanced", "performance"].into_iter().find(|known| *known == mode)
+}
+
+/// Both on mains and on battery: a console PC may change source while the game runs. `note` gets what was there
+/// before anything changes.
+pub(crate) fn swap_mode(mode: &'static str, note: impl FnOnce(&str)) -> Swapped { windows_power::swap_mode(mode, note) }
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+
+    #[test]
+    fn a_mode_left_behind_is_read_back_whole_or_not_at_all() {
+        let swapped = Swapped { mode: "performance", before: vec![("ac", "balanced"), ("battery", "efficiency")] };
+        assert_eq!(swapped.text(), "performance ac=balanced battery=efficiency");
+        let again = Swapped::read(&swapped.text()).unwrap();
+        assert_eq!((again.mode, again.before), (swapped.mode, swapped.before));
+        for text in ["", "turbo ac=balanced", "performance wall=balanced", "performance ac=turbo", "performance ac"] {
+            assert!(Swapped::read(text).is_none(), "{text}");
+        }
+    }
+}
+
 async fn run(action: impl FnOnce() -> Result<Status, String> + Send + 'static) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(action).await.map_err(|_| "Power settings unavailable")?
 }
 
 #[cfg(not(windows))]
 mod windows_power {
-    use super::Status;
+    use super::{Status, Swapped};
+    pub(super) fn swap_mode(mode: &'static str, _: impl FnOnce(&str)) -> Swapped { Swapped { mode, before: Vec::new() } }
+    pub(super) fn undo_mode(_: &Swapped) -> bool { false }
+    pub(super) fn mode_left(_: &Swapped) -> bool { false }
     pub(super) fn status() -> Result<Status, String> { Err("Power settings unavailable".into()) }
     pub(super) fn set_plan(_: &str, _: &str) -> Result<Status, String> { status() }
     pub(super) fn set_boost(_: &str, _: &str, _: u32) -> Result<Status, String> { status() }
@@ -65,7 +122,7 @@ mod windows_power {
 
 #[cfg(windows)]
 mod windows_power {
-    use super::{Boost, Plan, PowerProfile, Status};
+    use super::{Boost, Plan, PowerProfile, Status, Swapped, SOURCES};
     use std::ptr::{null, null_mut};
     use std::sync::Mutex;
     use windows_sys::core::GUID;
@@ -264,6 +321,42 @@ mod windows_power {
         if id(&active()?) != expected || source() != Some(expected_source) { return Err(CHANGED.into()); }
         if unsafe { writer(&selected) } != 0 || profile_mode(reader) != Some(mode) { return Err(WRITE_FAILED.into()); }
         snapshot()
+    }
+
+    fn write_mode(source: &str, mode: &str) -> bool {
+        let Some((reader, writer)) = profile_api(source) else { return false };
+        let Some((_, guid)) = MODERN_MODES.iter().find(|(key, _)| *key == mode) else { return false };
+        unsafe { writer(guid) == 0 && profile_mode(reader) == Some(mode_key(mode)) }
+    }
+
+    fn mode_key(mode: &str) -> &'static str { super::mode_named(mode).unwrap_or("balanced") }
+
+    fn read_mode(source: &str) -> Option<&'static str> { profile_mode(profile_api(source)?.0) }
+
+    pub(super) fn swap_mode(mode: &'static str, note: impl FnOnce(&str)) -> Swapped {
+        let _lock = ACCESS.lock().unwrap_or_else(|error| error.into_inner());
+        let mut swapped = Swapped { mode, before: SOURCES.into_iter()
+            .filter_map(|source| Some((source, read_mode(source)?))).filter(|(_, before)| *before != mode).collect() };
+        if swapped.changed() { note(&swapped.text()); }
+        // A source Windows refuses keeps its own mode, and nothing is put back there later. One that changed all the
+        // same, without Windows confirming it, is put back like the others.
+        swapped.before.retain(|(source, before)| write_mode(source, mode) || read_mode(source) != Some(*before));
+        swapped
+    }
+
+    pub(super) fn mode_left(swapped: &Swapped) -> bool {
+        let _lock = ACCESS.lock().unwrap_or_else(|error| error.into_inner());
+        swapped.before.iter().any(|(source, _)| read_mode(source) == Some(swapped.mode))
+    }
+
+    pub(super) fn undo_mode(swapped: &Swapped) -> bool {
+        let _lock = ACCESS.lock().unwrap_or_else(|error| error.into_inner());
+        let mut kept = false;
+        for (source, before) in &swapped.before {
+            if read_mode(source) != Some(swapped.mode) { kept = true; continue; }
+            if !write_mode(source, before) { crate::log::warn(&format!("power mode: Windows did not take {before} back on {source}")); }
+        }
+        kept
     }
 
     #[cfg(test)]

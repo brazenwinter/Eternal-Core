@@ -1,0 +1,25 @@
+/* Core 3.4.0 (drawing 24, board M34Skip): the film waits, dimmed, under the strip. 1080p drawing sizes in rem (×2/3/16). */
+.core-skip { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.25rem;
+  padding: 0 4rem 5.5rem; background: linear-gradient(to top, rgb(0 0 0 / .9), rgb(0 0 0 / .55) 55%, rgb(0 0 0 / .45));
+  animation: core-skip-in var(--core-dur-med, 220ms) var(--core-ease-out, ease-out) both; }
+@keyframes core-skip-in { from { opacity: 0; } to { opacity: 1; } }
+.core-skip-strip { display: flex; justify-content: center; gap: 1rem; }
+.core-skip-cell { display: flex; flex-direction: column; align-items: center; gap: .5rem; opacity: .72;
+  transition: opacity var(--core-dur-fast, 140ms) var(--core-ease-out, ease-out), transform var(--core-dur-fast, 140ms) var(--core-ease-out, ease-out); }
+.core-skip-cell.is-here { opacity: 1; transform: scale(1.08); }
+.core-skip-pic { width: 12.5rem; aspect-ratio: 16 / 9; overflow: hidden; border-radius: .5rem; background: rgb(255 255 255 / .07);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
+.core-skip-cell.is-here .core-skip-pic { box-shadow: 0 0 0 .1875rem var(--accent, #E0314A); }
+.core-skip-pic img { display: block; width: 100%; height: 100%; object-fit: cover; animation: core-skip-in var(--core-dur-med, 220ms) var(--core-ease-out, ease-out) both; }
+.core-skip-cell span { font-size: .875rem; font-weight: 650; font-variant-numeric: tabular-nums; color: rgb(244 244 241 / .8); }
+.core-skip-bar { display: flex; align-items: center; gap: 1rem; }
+.core-skip-bar b { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.core-skip-bar small { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; color: rgb(244 244 241 / .7); }
+.core-skip-track { position: relative; flex: 1; height: .25rem; border-radius: 1rem; background: rgb(255 255 255 / .22); }
+.core-skip-fill { position: absolute; inset: 0; transform-origin: left; border-radius: inherit; background: rgb(255 255 255 / .85); }
+.core-skip-was, .core-skip-land { position: absolute; top: 50%; width: .25rem; height: 1rem; margin-left: -.125rem; border-radius: .125rem; translate: 0 -50%; }
+.core-skip-was { background: #E0314A; }
+.core-skip-land { width: .875rem; height: .875rem; margin-left: -.4375rem; border-radius: 50%; background: #fff; }
+@media (prefers-reduced-motion: reduce) { .core-skip, .core-skip-pic img { animation: none; } .core-skip-cell { transition: none; } }
+/* Core 3.5.0 (tour 27): a nearby picture shown at once while the cell's own is on its way: dimmed, and its own fades in over it. */
+.core-skip-pic.is-near img { opacity: .45; animation: none; transition: opacity var(--core-dur-2, 200ms) var(--core-ease-out, ease-out); }

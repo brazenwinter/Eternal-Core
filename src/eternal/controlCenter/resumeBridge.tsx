@@ -13,7 +13,7 @@
 // match is simply no module); every caller here falls back to plain launch and close when it is missing.
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { t } from "../../i18n";
+import { errorText, t } from "../../i18n";
 import { closeRunning, launchFromDetails, resumeGameWindow, toast, useStore } from "../../store";
 import type { Game } from "../../types";
 import { settingNotSaved } from "../notices/problem";
@@ -29,6 +29,8 @@ type ResumeApi = {
   setNeverSuspend: (id: string, on: boolean) => unknown;
   /** Optional, where the engine keeps the choice itself (build/2.1-resume does). */
   useNeverSuspend?: (id: string | null | undefined) => boolean;
+  /** The engine's own suspended list, which is current even when no SuspendedFeed is mounted (3.4.0, N1258). */
+  isSuspended?: (id: string) => boolean;
 };
 
 const modules = import.meta.glob("../resume/api.ts");
@@ -116,13 +118,19 @@ export function useCanSuspend(id: string | null | undefined): Verdict | undefine
 
 /** Plays a game from the Control Center: wakes it when suspended, brings it forward when running, else starts it. */
 export async function playOrResume(game: Game) {
-  const state = useStore.getState();
-  const api = await loadApi();
-  const suspended = useSuspendedStore.getState().list.some((entry) => entry.id === game.id);
-  if (api && suspended) { await Promise.resolve(api.resumeGame(game.id)); return; }
-  if (state.running.some((entry) => entry.id === game.id)) { await resumeGameWindow(game.id); return; }
-  useStore.setState({ detailsId: game.id, selectedId: game.id });
-  await launchFromDetails(game);
+  // 3.4.0 (N1258, N0341): a failed wake, switch or start says so; callers drop the promise with void.
+  try {
+    const state = useStore.getState();
+    const api = await loadApi();
+    const suspended = api?.isSuspended ? api.isSuspended(game.id) : useSuspendedStore.getState().list.some((entry) => entry.id === game.id);
+    if (api && suspended) { await Promise.resolve(api.resumeGame(game.id)); return; }
+    if (state.running.some((entry) => entry.id === game.id)) { await resumeGameWindow(game.id); return; }
+    useStore.setState({ detailsId: game.id, selectedId: game.id });
+    await launchFromDetails(game);
+  } catch (error) {
+    console.warn("[core:resume] play or resume failed", error);
+    toast(t("{game} didn't come back: {reason}", { game: game.name, reason: errorText(error) }), "warn", "system", game.id);
+  }
 }
 
 // build/2.1-warp's early close cover (src/eternal/motion/warp.tsx, cancelWarpClose): QuickMenu.tsx starts Warp's cover
@@ -168,9 +176,15 @@ export async function suspendNow(game: Game) {
 
 /** Close fully, suspended or running (Quick Resume's Close game fully). */
 export async function closeFully(game: Game) {
-  const api = await loadApi();
-  if (api) { await Promise.resolve(api.closeGame(game.id, { fully: true })); return; }
-  await closeRunning(game.id);
+  try {
+    const api = await loadApi();
+    if (api) { await Promise.resolve(api.closeGame(game.id, { fully: true })); return; }
+    await closeRunning(game.id);
+  } catch (error) {
+    // 3.4.0 (N1258): said, not only lost in a void promise.
+    console.warn("[core:resume] close fully failed", error);
+    toast(t("{game} didn't close: {reason}", { game: game.name, reason: errorText(error) }), "warn", "system", game.id);
+  }
 }
 
 export const useNeverSuspend = (id: string) => useNever((state) => !!state.ids[id]);

@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } f
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { curtainLogoPlacement, type CurtainSettings } from "../gameMedia";
 import { t } from "../i18n";
+import { holdTrace } from "../holdSpring";
 import { ease, screenEntryDuration, screenEntryScale } from "../motion";
 import { sourceLabel } from "../store";
 import type { Game } from "../types";
@@ -15,25 +16,13 @@ import "../game-media.css";
 import { CoreWarpLaunch } from "../eternal/motion/warp"; // Core
 
 export const HIDE_HOLD_MS = 1000; // Core 2.3.0: the controls map's hold to confirm (1 s, with its ring); launch_curtain/hold.rs matches
-// Same critically damped curve as the native launch timer.
-export const HIDE_RETURN_MS = 320;
-export function hideResidual(ms: number) {
-  if (ms >= HIDE_RETURN_MS) return 0;
-  const t = Math.max(0, ms) * .026;
-  return (1 + t) * Math.exp(-t);
-}
-const retract = (progress: number) => 1 - hideResidual(progress * HIDE_RETURN_MS);
 export type HideHold = { device: Device; started: number };
 
 function HoldHint({ hold }: { hold: HideHold }) {
   const reduced = useReducedMotion();
   const keys = hold.device === "keys";
   const offset = useMemo(() => Math.min(1, (performance.now() - hold.started) / HIDE_HOLD_MS), [hold.started]);
-  const trace = {
-    pathLength: 1, strokeDasharray: "1 1", initial: { strokeDashoffset: 1 - offset },
-    animate: { strokeDashoffset: 0 }, transition: { duration: (1 - offset) * HIDE_HOLD_MS / 1000, ease: "linear" as const },
-    exit: { strokeDashoffset: 1, transition: { duration: HIDE_RETURN_MS / 1000, ease: retract } },
-  };
+  const trace = holdTrace(offset, HIDE_HOLD_MS);
   return <motion.div className="launch-title launch-hide" role="status"
     initial={{ opacity: 0, y: reduced ? 0 : 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .12 }}
     exit={{ opacity: 0, y: reduced ? 0 : 3, transition: { duration: .28, delay: .12 } }}>
@@ -71,7 +60,7 @@ export function LaunchScene({ game, settings, phase = "starting", message, trans
   const background = settings?.background || game.art.launchBackground;
   const automatic = !settings?.background && !!game.art.launchBackground;
   const art = background ? [background, ...game.art.hero] : game.art.hero;
-  const placement = curtainLogoPlacement(settings, automatic);
+  const placement = curtainLogoPlacement(settings, automatic, !!game.emulationPlatform); // Core 3.4.0: centred on emulated games
   const zoom = (settings?.zoom ?? 100) / 100;
   const [offset] = useState(() => transition ? Math.max(0, performance.now() - transition.started) : 0);
   const delay = transition ? (transition.flightMs - offset) / 1000 : 0;

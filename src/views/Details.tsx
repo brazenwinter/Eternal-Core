@@ -11,6 +11,8 @@ import { useLeftOffPicture } from "../eternal/resume/lastShot"; // Core 2.5.0: Q
 import { downIntoLastRow } from "../eternal/game/pageRules"; // Core 3.0.0 (review B1): Down always reaches the trailers row
 import { gamePageOwnsInput } from "../eternal/shell/overPage"; import { useCoreOverPage } from "../eternal/shell/overPageHook"; // Core 2.2.0
 import { coreStoreActions, CoreStoreStats, isSteamStoreGame, useStorePage } from "../eternal/storefront/details"; import { buyOnXbox } from "../eternal/storefront/data"; // Core 2.5.0
+import { useGameUpdate } from "../storeUpdates";
+import { startStoreUpdate } from "../store";
 import { ScrollingDescription } from "../components/ScrollingDescription";
 import { isEmulatedGame } from "./libraryView";
 import { rommPageActions, useRommInstall } from "../eternal/romm/rommLibrary";
@@ -22,7 +24,7 @@ import { AnimatePresence, motion, useIsPresent, usePresence, useReducedMotion } 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, isTauri, toSrc } from "../api";
 import { invoke } from "@tauri-apps/api/core";
-import { artEdge } from "../artLoader";
+import { artEdge, previewSrc } from "../artLoader";
 import { YouTubeTrailerViewer } from "../components/YouTubeTrailerViewer";
 import { youtubeVideoId } from "../gameMedia";
 import { patchAster } from "../aster";
@@ -55,7 +57,7 @@ import { SteamFamily, SteamFriends } from "../components/SteamFamily";
 import { gamePassPartner } from "../gamePassPartners";
 import { askCancel, askStoreAccount, pauseSteamTransfer, resumeSteamTransfer, checkAccess, isPassTitle, closeGameDetails, closeRunning, gameById, installEdition, isCatalog, isStoreItem, launchFromDetails, openGameMenu, removeCustomGameFromAster, sourceLabel, startInstall, steamAchievementSession, toast, uninstall, useStore } from "../store";
 import { watchTrailer } from "../trailer";
-import { claimTrailerAudio } from "../gameThemePreviewAudio";
+import { followTrailerSound, otherSoundNow } from "../eternal/game/trailerSoundFollow"; import { pipActiveNow } from "../eternal/media/pip"; // Core 3.5.0 (tour 8)
 import { gameTrailers, preferredTrailer, trailerIdentity } from "../trailerPreference";
 import { featureLabel } from "../featureLabel";
 import { fetchGameInfo, markAchievementsAsked, readAchievementList, readSavedAchievements, rememberAchievements, useCachedGameInfo, type AchievementRead } from "../gameInfo";
@@ -114,6 +116,11 @@ function ShotPicture({ item, gameId, title, present, focused, screenshot, fallba
   const provider = item.kind === "image" ? item.url : item.thumb;
   const source = provider && !providerFailed ? provider : extracted?.path;
   const resolved = !!source && source === ready;
+  // Up to ten screenshots, 1920 px wide or more, in tiles of 256 (512 in 4K).
+  const [whole, setWhole] = useState(false);
+  const small = item.kind === "image" && source && !whole ? previewSrc(source, 576) : "";
+  // The one in focus is the one that may be opened: its original is on its way before A is pressed.
+  useEffect(() => { if (small && focused && present && source) new Image().src = toSrc(source); }, [small, focused, present, source]);
   const canExtract = item.kind === "video" && ignVideoUrl.test(item.url);
   const language = steamLanguage();
   useEffect(() => {
@@ -154,10 +161,11 @@ function ShotPicture({ item, gameId, title, present, focused, screenshot, fallba
       data-loading={source && !resolved ? "" : undefined /* Core 3.0.0: the small ring while the picture loads (leftOff.css) */}
       data-poster-origin={resolved ? (source === extracted?.path ? "video" : "provider") : undefined}>
       {screenshot && <span className="shot-screenshot-fallback" aria-hidden="true">
-        <Img srcs={[screenshot]} />
+        <Img srcs={[screenshot]} preview={576} />
       </span>}
-      {source && <img key={source} src={toSrc(source)} alt="" loading="lazy" draggable={false}
+      {source && <img key={source} src={small || toSrc(source)} alt="" loading="lazy" draggable={false}
         onLoad={() => setReady(source)} onError={() => {
+          if (small) { setWhole(true); return; }
           if (source === extracted?.path) { setReady(undefined); return; }
           setProviderFailed(true);
         }} />}
@@ -179,10 +187,9 @@ function TrailerPlayer({ video, paused, onEnd }: { video: Video; paused: boolean
     useStore.setState({ watching: true });
     // Its sound only when no music is playing (Andrea: with music on, trailers stay silent); it goes silent
     // if music starts meanwhile. Until that is known it plays muted.
+    // Core 3.5.0 (tour 8): and its sound comes in once that other sound stops (eternal/game/trailerSoundFollow.ts).
     const player = el.current;
-    player.muted = true;
-    const focus = claimTrailerAudio(() => { player.muted = true; focus.release(); });
-    void focus.ready.then((ready) => { if (ready && focus.isCurrent()) player.muted = false; }, () => {});
+    const stopSound = followTrailerSound(player, { others: () => otherSoundNow(player, pipActiveNow, true), fadeMs: 0, where: "trailer opened to watch" });
     const stream = new AbortController();
     watchTrailer(el.current, video.url, Math.round(innerHeight * devicePixelRatio), stream.signal).catch((e) => {
       if (stream.signal.aborted) return;
@@ -192,7 +199,7 @@ function TrailerPlayer({ video, paused, onEnd }: { video: Video; paused: boolean
     });
     return () => {
       stream.abort();
-      focus.release();
+      stopSound();
       useStore.setState({ watching: false });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,6 +300,8 @@ function dlcChoice(game: Game, dlcs: GameDlc[]): PickerUse {
 /** Two editions stacked: distinct from the game options' lines. */
 const EDITIONS_ICON = <><rect x="8" y="3.5" width="12.5" height="13" rx="2.4" /><path d="M5 7.5v10.6a2.4 2.4 0 0 0 2.4 2.4H16" /></>;
 const PLAY_ICON = <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />;
+/** Tabler «refresh», the mark updates have in the activities and on the covers. */
+const UPDATE_ICON = <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4 M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />;
 const PAUSE_ICON = <path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" stroke="none" />;
 
 /**
@@ -528,6 +537,7 @@ export function Details() {
   const storeGame = useStoreGame(game && game.source === "xbox" && !game.installed && !isCatalog(game) && !game.tags?.includes("external") ? game.id : null);
   const install = useStore((s) => (detailsId ? s.installs[detailsId] : undefined));
   const move = useGameMove(detailsId);
+  const update = useGameUpdate(detailsId);
   useCountdown(install?.phase === "retrying" ? install.retryAt : undefined);
   const supportsAchievements = game && !isCatalog(game) && !isStoreItem(game) && achievementSource(game);
   const hasAchievements = !!supportsAchievements && (achRead?.list?.length ?? game?.achievements?.total ?? 0) > 0;
@@ -689,11 +699,19 @@ export function Details() {
     if (coreFive) coreIconRow(game, actions); // Core 2.1.0: Play, Achievements, Options, Forge, Controller
     if (coreFive) coreSuspendedActions(game, actions, coreSuspendedAt, () => closeGameDetails()); // Core 2.3.0: Resume through Quick Resume
   }
+  // An update waiting: «Update» stands before «Play». The page still opens on «Play».
+  if (game?.installed && update?.actionable && !install && !move && !uninstalling && !failedEmulator && !running.some((r) => r.id === game.id)) {
+    // Core 3.5.0 (drawing 51): beside Play, after it; Update all stays in Activities. Aster mode keeps Aster's place.
+    const play = coreMarksOn() ? actions.findIndex((action) => action.id === "play") : -1;
+    const updateAction = { id: "update", label: t("Update"), primary: play < 0, icon: UPDATE_ICON, run: () => startStoreUpdate(update) };
+    if (play >= 0) actions.splice(play + 1, 0, updateAction); else actions.unshift(updateAction);
+  }
+  const homeAction = Math.max(0, actions.findIndex((action) => action.id === "play"));
   // The focus follows the action, not its place: when the game starts or stops, the list changes («Close
   // game» comes and goes) and the same place could hold «Uninstall». An action that disappears hands the
-  // focus back to the first one, never to its neighbour.
+  // focus back to «Play», never to its neighbour.
   const byId = actionId ? actions.findIndex((action) => action.id === actionId) : -1;
-  const actionIndex = byId >= 0 ? byId : actionId ? 0 : Math.min(ai, Math.max(0, actions.length - 1));
+  const actionIndex = byId >= 0 ? byId : actionId || !ai ? homeAction : Math.min(ai, Math.max(0, actions.length - 1));
   const focusAction = (n: number) => { setAi(n); setActionId(actions[n]?.id); };
   useEffect(() => { if (actionId && byId < 0) { setArmed(false); setActionId(undefined); setAi(0); } }, [actionId, byId]);
   const focusedAction = zone === "actions" ? actionIndex : null;

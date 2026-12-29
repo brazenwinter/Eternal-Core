@@ -190,6 +190,8 @@ export interface Api {
   xboxStoreHome(language: string): Promise<StoreShelf[]>;
   xboxStorePage(list: string, genre: string | null, page: number, language: string): Promise<StorePage>;
   readClipboard(): Promise<string>;
+  /** Whether some text is copied. Nothing is read. */
+  clipboardHasText(): Promise<boolean>;
   appVersion(): Promise<string>;
   /** The version of a newer release, or null when up to date. */
   checkUpdate(): Promise<string | null>;
@@ -205,7 +207,7 @@ export interface Api {
   updateInProgress(): Promise<string | null>;
 }
 
-export type GameEvent = "aster-pad-elsewhere" | "aster-pad-power-off-failed" | "aster-pad-control-toggle" | "game-started" | "game-achievement-unlocked" | "game-message-closed" | "notice-overlay-deferred" | "discord-notification" | "steam-license-error" | "game-launch-client" | "game-curtain-released" | "game-window-ready" | "game-stopped" | "game-launch-timeout" | "game-not-responding" | "steam-sign-in-lost" | "ubisoft-sign-in-lost" | "xbox-sign-in-lost" | "ubisoft-connect-unavailable" | "ubisoft-files-checked" | "steam-update-ready" | "steam-dlc-ready" | "game-dlcs" | "steam-files-checked" |"emulator-startup-failed" | "emulator-startup-released" | "install-progress" | "game-uninstalled" | "linked-library-refreshed" | "cover-cache-updated" | "cloud-saves" | "front-app" | "app-focus-returned" | "aster-bluetooth-found" | "aster-bluetooth-lost" | "aster-bluetooth-scan" | "aster-bluetooth-pin";
+export type GameEvent = "aster-pad-elsewhere" | "aster-optiscaler-list" | "aster-pad-power-off-failed" | "aster-pad-control-toggle" | "game-started" | "aster-slept" | "game-achievement-unlocked" | "game-message-closed" | "notice-overlay-deferred" | "performance-overlay-covered" | "discord-notification" | "steam-license-error" | "game-launch-client" | "game-curtain-released" | "game-window-ready" | "game-stopped" | "game-launch-timeout" | "game-not-responding" | "aster-optiscaler" | "steam-sign-in-lost" | "ubisoft-sign-in-lost" | "xbox-sign-in-lost" | "ubisoft-connect-unavailable" | "ubisoft-files-checked" | "steam-update-ready" | "steam-dlc-ready" | "game-dlcs" | "steam-files-checked" |"emulator-startup-failed" | "emulator-startup-released" | "install-progress" | "game-uninstalled" | "linked-library-refreshed" | "cover-cache-updated" | "cloud-saves" | "front-app" | "app-focus-returned" | "aster-bluetooth-found" | "aster-bluetooth-lost" | "aster-bluetooth-scan" | "aster-bluetooth-pin";
 
 export interface InstalledDrive { root: string; name: string; freeBytes: number | null; totalBytes: number | null }
 /** A place a game can move to; `path` is what moveInstalledGame takes. */
@@ -393,6 +395,7 @@ const tauriApi: Api = {
   metadataSourceSearch: (source, query, language) => call("metadata_source_search", { source, query, language }),
   xboxStoreHome: (language) => call("xbox_store_home", { language }),
   xboxStorePage: (list, genre, page, language) => call("xbox_store_page", { list, genre, page, language }),
+  clipboardHasText: () => call("clipboard_has_text"),
   async readClipboard() {
     const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
     return (await readText()) ?? "";

@@ -10,6 +10,7 @@
 //   short result and the line Jarvis says on the phone.
 // - A game already running: the TV isn't touched; the answer is a question, and only a yes that comes back acts.
 // - Logged: `[core:anywhere] <kind>: <result>`, never the game, the words or where he was.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61): the phone hears "a game", never an adult game's name
 import { api } from "../../api";
 import { notify } from "../../notifications";
 import { gamesRunning, isGame, launch, launchFromDetails, openGameDetails, useStore } from "../../store";
@@ -99,13 +100,13 @@ function openInput(command: HomeCommand, resume: boolean) {
   const running = [...gamesRunning(state)].sort((a, b) => a.startedAt - b.startedAt).map((entry) => {
     const verdict = canSuspend(entry.id);
     const game = state.games.find((item) => item.id === entry.id);
-    return { id: entry.id, name: game?.name ?? "The game", canSuspend: verdict.ok || verdict.reason === "Core is still checking this game." };
+    return { id: entry.id, name: game && !isAdult(game) ? game.name : "The game", canSuspend: verdict.ok || verdict.reason === "Core is still checking this game." };
   });
   return {
     wanted: command.game ?? null, resume,
-    games: state.games.filter((game) => !game.hidden).map((game) => ({ id: game.id, name: game.name, installed: game.installed,
+    games: state.games.filter((game) => !game.hidden && !isAdult(game)).map((game) => ({ id: game.id, name: game.name, installed: game.installed,
       lastPlayed: game.lastPlayed ?? null, app: !isGame(game) })),
-    suspended: [...suspendedGames()].sort((a, b) => b.suspendedAt - a.suspendedAt).map((game) => ({ id: game.id, title: game.title })),
+    suspended: [...suspendedGames()].filter((game) => !isAdult(game.id)).sort((a, b) => b.suspendedAt - a.suspendedAt).map((game) => ({ id: game.id, title: game.title })),
     running, video: videoInFront(),
   };
 }

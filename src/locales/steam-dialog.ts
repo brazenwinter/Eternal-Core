@@ -101,6 +101,7 @@ const rows = [
   ["Installing DLC…", "Installazione del DLC in corso…", "Installation du DLC…", "DLC wird installiert…", "Instalando DLC…", "Установка DLC…"],
   ["DLC installed", "DLC installato", "DLC installé", "DLC installiert", "DLC instalado", "DLC установлено"],
   ["The DLC for {name} is downloaded. It goes in as soon as Steam is free", "Il DLC di {name} è scaricato. Verrà installato appena Steam è libero", "Le DLC de {name} est téléchargé. Il sera installé dès que Steam sera libre", "Der DLC für {name} ist heruntergeladen. Er wird installiert, sobald Steam frei ist", "El DLC de {name} ya está descargado. Se instalará en cuanto Steam esté libre", "DLC для {name} загружено. Оно установится, как только Steam освободится"],
+  ["Open Steam to use voice chat", "Apri Steam per usare la chat vocale", "Ouvrez Steam pour utiliser le chat vocal", "Öffne Steam, um den Sprachchat zu nutzen", "Abre Steam para usar el chat de voz", "Откройте Steam, чтобы пользоваться голосовым чатом"],
 ] as const;
 
 export const steamDialogStrings: Record<string, Catalog> = Object.fromEntries(

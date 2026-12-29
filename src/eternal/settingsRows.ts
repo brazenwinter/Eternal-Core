@@ -3,6 +3,7 @@
 import { errorText, t } from "../i18n";
 import { toast, useStore } from "../store";
 import { xboxAgainRows } from "./accounts/xboxAgain"; // Core 3.3.0
+import { xboxMessageRows } from "./friends/xboxRows"; // Core 3.5.0
 import { directRows } from "./devices/directStores"; // Core 3.3.0
 import { storeHidden } from "./storeSwitchRules"; // Core 3.3.0
 import { eternalSettings, setEternal, type EternalSettings } from "./settings";
@@ -36,9 +37,13 @@ import { emuFixRows } from "./emulation/emuFixes"; // Core 3.0.0: the small emul
 import { pairRows, ps2Rows, saveRows } from "./saves/rows";
 import { useSaves } from "./saves/api";
 import { VERSIONS_FLOW } from "./emulation/emulatorVersions";
+import { FOUR_K_FLOW } from "./perf/fourKRules"; // Core 3.4.0
+import { ytPictureRows } from "./perf/ytPicture"; // Core 3.4.0 (M34Sharper): the YouTube trial
 import { versionState } from "./emulation/consoleModel"; // Core 3.1.0: saves, pairing, versions, PS2 card
 import { readinessRows } from "./emulation/readiness"; // Core 3.1.0: Consoles, ready or what each lacks
 import { lightsRows } from "./lights/lightsRows"; // Core 3.2.0 (board M32Lights)
+import { adultSettingsRows } from "./adult/settingsRows"; // Core 3.5.0 (drawing 61)
+import { SIMKL_FLOW, useSimkl } from "./streams/simkl"; // Core 3.4.0
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -51,6 +56,7 @@ type AnyRow = { kind: string; id?: string; label?: string };
 type CoreChoices = { selected: string; options: { id: string; label: string; disabled?: boolean }[]; choose: (value: string) => void;
   selectedOptions?: string[]; display?: string; keepOpen?: boolean };
 
+import { seriesRows } from "./newgames/Series";
 import { SPOTIFY_HIDDEN } from "./services";
 export { SPOTIFY_HIDDEN };
 const SPOTIFY_ROW = /^(acc-spotify|spotify-)/;
@@ -154,6 +160,16 @@ function stremioNextRows(setFlow: (flow: string) => void): CoreRow[] {
       detail: prefs.streamSourceOrder.length ? t("The add-on tried first, for Ways to watch and the next episode")
         : t("Every add-on alike, FlixStreams last. Pick the one tried first."),
       value: preferredSourceLabel(prefs.streamSourceOrder) || undefined, run: () => setFlow("core:stremio-sources") },
+    // Core 3.4.0 (drawing 24, board M34Skip): While you skip, Preview pictures.
+    { kind: "toggle", id: "core-skip-previews", label: t("Preview pictures"),
+      detail: t("A strip while you hold left or right. Pictures near you load first, and only while the film waits."),
+      value: prefs.skipPreviews, set: (skipPreviews) => void setEternal({ skipPreviews }) },
+    // Core 3.4.0 (Simkl, his yes 27 Dec): off until connected by a code on his phone (streams/SimklSheet.tsx); hidden
+    // until Core has its own Simkl client_id (the build's CORE_SIMKL_CLIENT_ID or Credential Manager).
+    ...(useSimkl.getState().configured ? [{ kind: "button" as const, id: "core-simkl", label: t("Simkl"),
+      detail: useSimkl.getState().connected ? t("What you watch here shows in Nuvio, and Nuvio's saved places show here. The newer one wins.")
+        : t("Connect with a code on your phone, so Core and Nuvio share what you've watched and where you stopped."),
+      value: useSimkl.getState().connected ? t("Connected") : t("Off"), run: () => setFlow(SIMKL_FLOW) }] : []),
   ];
 }
 
@@ -245,6 +261,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   if (category === "homeAssistant") out = [...out, ...(homeAssistantRows(setFlow) as unknown as R[])];
   if (category === "homeAssistant") insert("core-ha-how", lightsRows(setFlow) as unknown as CoreRow[]); // Core 3.2.0: lights that follow the game, its own group
   if (category === "mcp") out = [...out, ...(mcpRows() as unknown as R[])]; // Core 1.4.0 (Eternal): Settings › MCP
+  if (category === "homeAssistant") insert("core-ha-jarvis-tiles", seriesRows(setFlow) as unknown as CoreRow[]); // Core 3.4.0 (board M33Series): Series you play
   // Core 1.4.0: the Library's tabs in any order (libraryTabs.tsx).
   if (category === "library") out = [...out, ...([{ kind: "button", id: "core-library-tabs", label: t("Library tabs"),
     detail: t("Put Steam, Favorites, VR, Complete, Installed and Other Stores in any order"),
@@ -264,6 +281,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     }
   }
   if (category === "library") out = [...out, ...(gameLibraryRows() as unknown as R[])]; // 1.4.0: skip launchers
+  if (category === "library") out = [...out, ...(adultSettingsRows(setFlow) as unknown as R[])]; // 3.5.0 (drawing 61): adult games, under Skip launchers
   if (category === "library") out = [...out, ...(directRows((error) => toast(errorText(error), "warn"), !storeHidden(useStore.getState().settings?.sources, "ubisoft")) as unknown as R[])]; // 3.3.0: Aster's direct downloads, a switch per store
   if (category === "library") out = [...out, ...(forgeLegacyRows() as unknown as R[])]; // 3.0.0: Forge Legacy's mods again (forge/legacyImport.ts)
   if (category === "emulation") {
@@ -289,11 +307,14 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   if (category === "cinema") insert("shoulder-seek", stremioNextRows(setFlow)); // Core 2.0.0: next episode, preferred source
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
   if (category === "video" && coreMarksOn()) insert("hdr", hdrRows()); // 2.1.0: Keep HDR on; 3.3.0: right under HDR
+  if (category === "video") out = [...out, ...([{ kind: "button", id: "core-four-k", label: t("4K 120"), detail: t("The games you play most: what Core fills in, and what stays yours"), run: () => setFlow(FOUR_K_FLOW) }] satisfies CoreRow[] as unknown as R[])]; // Core 3.4.0 (board M34FourKGames)
+  if (category === "video") out = [...out, ...(ytPictureRows() satisfies CoreRow[] as unknown as R[])]; // Core 3.4.0 (M34Sharper): YouTube HDR and Sharper, a trial
   if (category === "center" && coreMarksOn()) out = [...out, ...([{ kind: "group", label: t("Games") }, { kind: "toggle", id: "core-pause-under-panel",
     label: t("Pause the game under the Control Center"), detail: t("The game stops while the Control Center is open, and goes on when it closes. Never with an anti-cheat."),
     value: eternalSettings().pauseUnderPanel === true, set: (pauseUnderPanel) => void setEternal({ pauseUnderPanel }) }] satisfies CoreRow[] as unknown as R[])]; // 3.3.0
   if (category === "audio") insert("system-microphone-volume", micRows(setFlow)); // 2.5.0: the controller's mic; 3.2.0: Microphones
   if (category === "accounts" && coreMarksOn()) insert("acc-xbox", xboxAgainRows() as unknown as CoreRow[]); // 3.3.0: every game bought
+  if (category === "accounts" && coreMarksOn()) insert(out.some((row) => row.id === "core-xbox-again") ? "core-xbox-again" : "acc-xbox", xboxMessageRows() as unknown as CoreRow[]); // 3.5.0 (tour 14, T34Xbox): Xbox messages, off at first
   if (category === "accounts") {
     const itad = useCoreSecrets.getState().set.includes("itad-key");
     const ggdeals = useCoreSecrets.getState().set.includes("ggdeals-key"); // Core 1.3.0: key-site prices

@@ -88,6 +88,9 @@ export function DiscordSettings({ active, state, page, setPage, voice, focusLate
   const [dropdown, setDropdown] = useState<{ id: string; focus: number } | null>(null);
   const [context, setContext] = useState<{ id: string; label: string; description?: string; icon?: string } | null>(null);
   useEffect(() => { setDropdown(null); setContext(null); }, [active, page]);
+  // Core 3.4.0 (code check X4): when Settings goes away with a list open, the tab must not keep a dead list that takes
+  // every press.
+  useEffect(() => () => { dropdownRef.current = null; adjustRef.current = null; }, [dropdownRef, adjustRef]);
 
   // ---- Choices: presence, devices and Aster's notifications open a list of options ----
   const presenceNow = presenceOf(state?.accountStatus);
@@ -124,6 +127,8 @@ export function DiscordSettings({ active, state, page, setPage, voice, focusLate
     focusLater("pane", "set:" + dropdown.id);
     choice?.pick(index);
   }
+  // Clear the parent's view of this pane when it goes away, so a dropdown left open can't swallow the pad.
+  useEffect(() => () => { dropdownRef.current = null; adjustRef.current = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   dropdownRef.current = dropdown ? {
     open: true,
     move: (step) => setDropdown((current) => current && { ...current, focus: Math.max(0, Math.min((choices[current.id]?.options.length ?? 1) - 1, current.focus + step)) }),

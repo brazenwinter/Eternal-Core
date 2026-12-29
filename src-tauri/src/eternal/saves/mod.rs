@@ -131,10 +131,20 @@ impl Drop for Syncing {
 }
 
 impl Disk {
-    fn kept_folder(title: &str) -> PathBuf {
+    /// Core 3.4.0 (code check 59): the game's id is part of the name, so two games with one title (the same game on two
+    /// consoles) never share their kept saves.
+    fn kept_folder(id: &str, title: &str) -> PathBuf {
+        let tag: String = id.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') { ch } else { '_' }).take(40).collect();
+        Self::title_folder(title).with_file_name(format!("{} [{tag}]", Self::title_name(title)))
+    }
+    fn title_name(title: &str) -> String {
         let name: String = title.chars().map(|ch| if ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.') { ch } else { '_' })
             .collect::<String>().trim().trim_matches('.').chars().take(80).collect();
-        memory::folder().unwrap_or_else(std::env::temp_dir).join("kept").join(if name.is_empty() { "game".into() } else { name })
+        if name.is_empty() { "game".into() } else { name }
+    }
+    /// The folder before 3.4.0 (title only): still read, but only when no other game has that title.
+    fn title_folder(title: &str) -> PathBuf {
+        memory::folder().unwrap_or_else(std::env::temp_dir).join("kept").join(Self::title_name(title))
     }
 }
 
@@ -299,7 +309,12 @@ fn run_locked(app: &AppHandle, id: &str, phase: Phase, pick: Option<Pick>, late:
     let point_kept = memory_now.backup_point.as_deref().is_some_and(|point| super::backup::point_exists(&prefs.backup_folder, point));
     if !point_kept {
         warn("not syncing: the restore point made before the first sync is missing; turn syncing off and on to make it again");
-        return answer(id, "skip", "", "the restore point before the first sync is missing");
+        // Core 3.4.0 (code check note): said, not skipped quietly; syncing stays stopped until the point is made again.
+        return answer(id, "failed", "", "the restore point before the first sync is missing; turn save syncing off and on to make it again");
+    }
+    // Core 3.5.0 (N0192 + N1322): a new RomM server starts fresh; the old game and device ids go to a backup first.
+    if !memory::follow_server(&prefs.address) {
+        return answer(id, "failed", "", "the RomM server changed and the old record couldn't be backed up, so nothing was synced");
     }
     let target = match target(app, id, &prefs.address) {
         Ok(target) => target,
@@ -340,8 +355,8 @@ fn run_locked(app: &AppHandle, id: &str, phase: Phase, pick: Option<Pick>, late:
     }
     remote.file_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     remote.size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    let mut disk = Disk { path: path.clone(), kept: Disk::kept_folder(&target.title), late, locked: false };
-    let mut known = rules::Known { baseline: record.baseline.clone(), baseline_at: record.baseline_at, chosen: record.chosen };
+    let mut disk = Disk { path: path.clone(), kept: Disk::kept_folder(id, &target.title), late, locked: false };
+    let mut known = rules::Known { baseline: record.baseline.clone(), baseline_at: record.baseline_at, chosen: record.chosen, unconfirmed: record.unconfirmed };
     let outcome = match pick {
         Some(pick) => rules::apply(pick, &mut known, &mut remote, &mut disk),
         None => rules::step(phase, &mut known, &mut remote, &mut disk),
@@ -376,6 +391,8 @@ fn run_locked(app: &AppHandle, id: &str, phase: Phase, pick: Option<Pick>, late:
         game.baseline = known.baseline.clone();
         game.baseline_at = known.baseline_at;
         game.chosen = known.chosen;
+        if known.unconfirmed && !game.unconfirmed { warn(&format!("{title}: RomM's save came down but wasn't written; nothing goes up by itself until they agree")); }
+        game.unconfirmed = known.unconfirmed;
         match question {
             Some(question) => { game.pending = Some(question.id().to_owned()); game.pending_at = now; }
             None if state == "done" => game.pending = None,
@@ -505,6 +522,12 @@ pub async fn saves_before_resume(app: AppHandle, id: String) -> Answer { run_off
 #[tauri::command]
 pub async fn saves_choose(app: AppHandle, id: String, pick: String) -> Result<Answer, String> {
     let pick = Pick::parse(&pick).ok_or("Unknown choice")?;
+    // Core 3.4.0 (code check, new item): a question raised after a suspend (after_suspend) can be answered while the game
+    // still waits suspended or runs: RomM's save would be written under it, and the game would write its own back over it.
+    if pick == Pick::UseServer && crate::eternal::resume::in_use(&app, &id) {
+        log(&format!("{id}: RomM's save not brought down: the game is still open or suspended"));
+        return Err("Close the game first, then choose RomM's save.".into());
+    }
     if pick == Pick::Later {
         log(&format!("{}: he'll decide later; nothing changed on either side", memory::get().games.get(&id).map(|game| game.title.clone()).unwrap_or_default()));
         return Ok(answer(&id, "done", "", "decided later"));
@@ -520,7 +543,11 @@ fn place_of(app: &AppHandle, id: &str, address: &str) -> Result<history::Place, 
     let record = memory::get().games.get(id).cloned().unwrap_or_default();
     let learned = places::remembered(target.kind, &target.program, &target.rom, record.file.as_deref()); // Core 3.3.0
     let file = places::save_file(target.kind, &target.program, &target.rom, target.core.as_deref(), learned.as_deref(), None);
-    Ok(history::Place { kept: Disk::kept_folder(&target.title), title: target.title, rom_id: target.rom_id, file })
+    // The old title-only folder counts only when this is the one game with that title (code check 59).
+    let shared = memory::get().games.iter().any(|(other, game)| other != id && Disk::title_name(&game.title) == Disk::title_name(&target.title));
+    let old = Disk::title_folder(&target.title);
+    let also = (!shared && old.is_dir()).then_some(old);
+    Ok(history::Place { kept: Disk::kept_folder(id, &target.title), also, title: target.title, rom_id: target.rom_id, file })
 }
 
 /// Works on a game's save file with the same rules (and the same one-at-a-time lock) as a sync.

@@ -2,9 +2,12 @@
 // chosen control lit where it really sits (the measured spots), and the back or top edge shown when the chosen control is
 // only there. The Check page adds green for what's ticked off and red for what's next. Lights are the accent (his teal) with
 // a soft glow; a control that's pressed shows a white ring. Only opacity and transform move (the motion tokens).
+// Core 3.5.0 (tour note 30, board T34Highlight): the lights are the buttons' own traced outlines (pads/outlines.ts) placed
+// on the picture: crimson where you are, white on a button you changed, crimson filled with a white edge while pressed.
+// A part no traced drawing covers (a top or back picture) keeps a ring on its measured spot, in the same three colours.
 import { useMemo } from "react";
 import { t } from "../../../i18n";
-import { offPicture, spotsFor, viewFor, type Picture, type Spot, type View } from "./photoModel";
+import { offPicture, photoLights, spotsFor, viewFor, type Picture, type Spot, type View } from "./photoModel";
 import "./photos.css";
 
 type Callout = { id: string; key: string; text: string; on?: boolean };
@@ -12,7 +15,7 @@ type Placed = Spot & Callout & { side: "l" | "r"; at: number };
 
 const VIEW_WORDS: Record<View, string> = { front: "", back: "The back, as you hold it", top: "The top edge" };
 
-export function PhotoArt({ kind, pictures, focused, lit, ok, now, labels, width, height, view: forced, names, className, extraLit }: {
+export function PhotoArt({ kind, pictures, focused, lit, ok, now, labels, width, height, view: forced, names, className, extraLit, art }: {
   kind: string;
   pictures: Partial<Record<View, Picture>>;
   focused?: string | null;
@@ -30,22 +33,17 @@ export function PhotoArt({ kind, pictures, focused, lit, ok, now, labels, width,
   className?: string;
   /** Spots lit with a control (the DualSense's paddles light with the button they copy). */
   extraLit?: Set<string>;
+  /** 3.5.0: the traced drawing made from each picture (same part names), for exact outlines. */
+  art?: Partial<Record<View, { markup: string } | null | undefined>>;
 }) {
   const available = (["front", "back", "top"] as View[]).filter((name) => pictures[name]);
   const view = forced && pictures[forced] ? forced : viewFor(kind, now ?? focused, available);
   const picture = pictures[view] ?? pictures.front!;
   const litAll = useMemo(() => new Set([...(lit ?? []), ...(extraLit ?? [])]), [lit, extraLit]);
-  const marks = useMemo(() => {
-    const out: { spot: Spot; state: "now" | "focus" | "lit" | "ok" }[] = [];
-    const add = (ids: Iterable<string>, state: "now" | "focus" | "lit" | "ok") => {
-      for (const spot of spotsFor(kind, picture, view, ids)) out.push({ spot, state });
-    };
-    if (ok) add(ok, "ok");
-    add(litAll, "lit");
-    if (focused) add([focused], "focus");
-    if (now) add([now], "now");
-    return out;
-  }, [kind, picture, view, ok, litAll, focused, now]);
+  const changedKey = labels?.map((label) => label.id).join(" ") ?? "";
+  const lights = useMemo(() => photoLights(kind, picture, view, art?.[view], {
+    focused, changed: labels?.map((label) => label.id), pressed: litAll, ok, now,
+  }), [kind, picture, view, art, focused, changedKey, litAll, ok, now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Callouts in the side gutters, never on top of each other (as the traced drawings do).
   const placed = useMemo(() => {
@@ -76,8 +74,15 @@ export function PhotoArt({ kind, pictures, focused, lit, ok, now, labels, width,
       {(["front", "back", "top"] as View[]).filter((name) => pictures[name]).map((name) =>
         <img key={name} className={`core-photo-img${name === view ? " is-shown" : ""}`} src={pictures[name]!.path} alt={name === view ? t(VIEW_WORDS[name] || "Your controller") : ""}
           draggable={false} decoding="async" style={name === view ? undefined : { aspectRatio: `${pictures[name]!.w} / ${pictures[name]!.h}` }} />)}
-      {marks.map(({ spot, state }, n) => <i key={`${spot.id}-${state}-${n}`} className={`core-photo-spot is-${state}${spot.round ? " is-round" : ""}`}
-        style={{ left: `${spot.x}%`, top: `${spot.y}%`, width: `${spot.w}%`, height: `${spot.h}%` }} />)}
+      {lights.some((light) => light.kind === "outline") && <svg className="core-photo-light" viewBox={`0 0 ${picture.w} ${picture.h}`}
+        preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+        {lights.map((light) => light.kind === "outline" && <g key={light.key} className={`core-light is-${light.state}`} transform={light.transform}>
+          <path className="core-light-under" d={light.d} vectorEffect="non-scaling-stroke" />
+          <path className="core-light-edge" d={light.d} vectorEffect="non-scaling-stroke" />
+        </g>)}
+      </svg>}
+      {lights.map((light) => light.kind === "spot" && <i key={light.key} className={`core-photo-spot is-${light.state}${light.spot.round ? " is-round" : ""}`}
+        style={{ left: `${light.spot.x}%`, top: `${light.spot.y}%`, width: `${light.spot.w}%`, height: `${light.spot.h}%` }} />)}
       {placed.length ? <svg className="core-photo-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         {placed.map((entry) => <polyline key={entry.key + entry.id} className={entry.on ? "is-on" : undefined} vectorEffect="non-scaling-stroke"
           points={`${entry.x},${entry.y} ${entry.side === "l" ? -2 : 102},${entry.at}`} />)}

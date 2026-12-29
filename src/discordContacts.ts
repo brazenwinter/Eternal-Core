@@ -39,13 +39,38 @@ export function discordSpotlight(face: GameActivity, profile?: FriendActivityRep
     icon: playing ? gameIconOf(live?.gameIcon) : recent?.icon };
 }
 
+/** Rows read without a user ID take the one of the only friend with that name, when that friend is not drawn already. */
+function namedFriends(people: DiscordEntry[], directory: readonly DiscordEntry[]) {
+  const nameless = people.filter(person => !SNOWFLAKE.test(person.id));
+  if (!nameless.length) return people;
+  const only = (list: DiscordEntry[]) => {
+    const names = new Map<string, DiscordEntry | null>();
+    for (const entry of new Map(list.map(person => [person.id, person])).values()) {
+      const name = plainName(entry.name);
+      names.set(name, names.has(name) ? null : entry);
+    }
+    return names;
+  };
+  const rows = only(nameless), friends = only(directory.filter(person => SNOWFLAKE.test(person.id)));
+  const listed = new Set(people.map(person => person.id));
+  return people.map(person => {
+    const name = plainName(person.name);
+    const friend = name && rows.get(name) === person && !person.bot && !person.blocked && !person.request ? friends.get(name) : undefined;
+    if (!friend || listed.has(friend.id) || friend.bot || friend.blocked || friend.request) return person;
+    return { ...person, id: friend.id, dm: person.dm ?? friend.dm, status: person.status ?? friend.status, messageable: friend.messageable,
+      ...(person.gameName ? undefined : { gameName: friend.gameName, gameSince: friend.gameSince, gamePlatform: friend.gamePlatform, gameIcon: friend.gameIcon }),
+      recentGame: person.recentGame ?? friend.recentGame };
+  });
+}
+
 export function discordWidgetPeople(state: DiscordWidgetState | null) {
-  const online = state?.people ?? [];
-  if (!state?.accountId || state.requiresLogin) return online;
+  if (!state?.accountId || state.requiresLogin) return state?.people ?? [];
+  const directory = state.friendsAll ?? state.friendLists?.all ?? [];
+  const online = namedFriends(state.people ?? [], directory);
   // The "online" tab deliberately excludes offline contacts. Restore only roster
   // entries with shared activity, preserving the existing order and DM matches.
   const listed = new Set(online.map(person => person.id));
-  const extra = (state.friendsAll ?? state.friendLists?.all ?? []).filter(person =>
+  const extra = directory.filter(person =>
     !listed.has(person.id) && person.id !== state.accountId && SNOWFLAKE.test(person.id) &&
     !person.bot && !person.blocked && !person.request && !!discordSpotlight(person).title);
   return extra.length ? [...online, ...extra] : online;
@@ -61,20 +86,38 @@ function avatarOwner(avatar?: string) {
 const genericAvatar = (avatar?: string) => !avatar || /\/embed\/avatars\//.test(avatar);
 const betterAvatar = (first?: string, second?: string) => genericAvatar(first) && !genericAvatar(second) ? second : first ?? second;
 
-/** `owners` are the client's own conversation → friend pairs; a pinned conversation Discord has not drawn still has its friend. */
-export function discordContacts(conversations: DiscordFriend[], people: DiscordEntry[], owners?: Record<string, string>) {
-  const ownerOf = (dm?: DiscordFriend) => {
-    if (!dm) return;
+/** The friend a saved pin is with: what this read says, or what was kept with the pin when it was last known.
+    A conversation Discord has not drawn has no status of its own: its friend's is the pin's. */
+export function discordPinOwner(pin: DiscordFriend, state: Pick<DiscordWidgetState, "dmOwners" | "accountId" | "friendActivity"> | null): DiscordFriend {
+  const owner = pin.recipientId ?? state?.dmOwners?.[pin.id] ?? pin.person;
+  if (!owner || owner === state?.accountId) return pin;
+  const live = pin.status ? undefined : state?.friendActivity?.[owner];
+  return live || !pin.recipientId ? { ...pin, ...live, recipientId: owner } : pin;
+}
+
+const plainName = (name?: string) => (name ?? "").normalize("NFC").trim().toLowerCase();
+
+/** `owners` are the client's own conversation → friend pairs; a pinned conversation Discord has not drawn still has its friend.
+    `directory` is every friend, also the ones not shown: a name counts only when a single friend has it.
+    `others` are the conversations Discord says are not with a friend: a friend's name on one proves nothing. */
+export function discordContacts(conversations: DiscordFriend[], people: DiscordEntry[], owners?: Record<string, string>,
+  directory: readonly DiscordEntry[] = people, others: readonly string[] = []) {
+  const known = (dm: DiscordFriend) => {
     const listed = owners?.[dm.id];
-    return dm.recipientId ?? (listed && SNOWFLAKE.test(listed) ? listed : undefined) ?? avatarOwner(dm.avatar);
+    return dm.recipientId ?? (listed && SNOWFLAKE.test(listed) ? listed : undefined);
   };
+  const ownerOf = (dm?: DiscordFriend) => dm && (known(dm) ?? avatarOwner(dm.avatar));
   const byDM = new Map(conversations.map(dm => [dm.id, dm]));
   const byOwner = new Map<string, DiscordFriend | null>();
-  for (const dm of conversations) {
-    const owner = ownerOf(dm);
-    if (!owner) continue;
-    if (!byOwner.has(owner)) byOwner.set(owner, dm);
-    else if (byOwner.get(owner)?.id !== dm.id) byOwner.set(owner, null);
+  // A group without a picture of its own shows a member's: what Discord says outranks what a picture suggests.
+  for (const sure of [true, false]) {
+    const claims = new Map<string, DiscordFriend | null>();
+    for (const dm of conversations) {
+      const owner = sure ? known(dm) : known(dm) ? undefined : avatarOwner(dm.avatar);
+      if (!owner || byOwner.has(owner)) continue;
+      claims.set(owner, claims.has(owner) && claims.get(owner)?.id !== dm.id ? null : dm);
+    }
+    for (const [owner, dm] of claims) byOwner.set(owner, dm);
   }
   const peers = new Map<string, DiscordEntry | null>();
   const matches = new Map<string, DiscordFriend>();
@@ -92,10 +135,42 @@ export function discordContacts(conversations: DiscordFriend[], people: DiscordE
       matches.set(person.id, match);
     }
   }
+  // Andrea, 27 Dec: a pinned friend was still shown twice when Discord had not said yet whose conversation it is
+  // and the pin had no picture. One friend and one such conversation with the same name are the same person.
+  const same = new Map<string, number>();
+  for (const id of new Map(directory.map(person => [person.id, plainName(person.name)])).values()) same.set(id, (same.get(id) ?? 0) + 1);
+  // That was not enough: his pin did have its friend, and it was the friend's row that had no user ID, because Discord's
+  // default picture has none in its address. Such a row may also be the friend of a conversation that has one.
+  const unowned = new Map<string, DiscordFriend | null>(), owned = new Map<string, DiscordFriend | null>();
+  for (const dm of byDM.values()) {
+    const name = plainName(dm.name);
+    if (!name || dm.bot || peers.has(dm.id) || others.includes(dm.id)) continue;
+    const list = ownerOf(dm) ? owned : unowned;
+    list.set(name, list.has(name) ? null : dm);
+  }
+  const drawn = new Map<string, number>();
+  for (const person of unique.values()) drawn.set(plainName(person.name), (drawn.get(plainName(person.name)) ?? 0) + 1);
+  const ownedBy = (person: DiscordEntry, name: string) => {
+    if (SNOWFLAKE.test(person.id) || avatarOwner(person.avatar)) return;
+    const dm = owned.get(name), owner = ownerOf(dm ?? undefined);
+    // Never when that friend has a row of their own, or when the name is known to be another friend's.
+    return dm && owner && !unique.has(owner) && !directory.some(friend => SNOWFLAKE.test(friend.id) && friend.id !== owner && plainName(friend.name) === name)
+      ? dm : undefined;
+  };
+  const elsewhere = new Set(Object.values(owners ?? {}));
+  for (const person of unique.values()) {
+    const name = plainName(person.name);
+    const dm = unowned.has(name) ? unowned.get(name) : ownedBy(person, name);
+    // Two people on the page with this name: it is not known which of them the conversation is with.
+    if ((drawn.get(name) ?? 0) > 1) continue;
+    if (!dm || matches.has(person.id) || elsewhere.has(person.id) || (same.get(name) ?? 1) > 1 || peers.has(dm.id)) continue;
+    peers.set(dm.id, person);
+    matches.set(person.id, dm);
+  }
   const enrich = (dm: DiscordFriend): DiscordFriend => {
     const peer = peers.get(dm.id);
     const owner = ownerOf(dm);
-    const recipientId = dm.recipientId ?? peer?.id ?? (!dm.bot && owner && byOwner.get(owner) === dm ? owner : undefined);
+    const recipientId = dm.recipientId ?? (peer && SNOWFLAKE.test(peer.id) ? peer.id : undefined) ?? (!dm.bot && owner && byOwner.get(owner) === dm ? owner : undefined);
     if (!peer) return recipientId && !dm.recipientId ? { ...dm, recipientId } : dm;
     const game = dm.gameName ? dm : peer.gameName ? peer : undefined;
     return { ...dm, recipientId, status: peer.status ?? dm.status, avatar: betterAvatar(peer.avatar, dm.avatar),

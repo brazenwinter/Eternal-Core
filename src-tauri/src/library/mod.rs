@@ -35,6 +35,8 @@ pub struct Scan {
     /// Stores where some records could not be read. The games read are used; an installed game
     /// missing from them keeps its last known entry while its folder is still there.
     pub(crate) partial: Vec<&'static str>,
+    /// Stores whose time played could not be read whole: their games keep the time they had.
+    pub(crate) unread_playtime: Vec<&'static str>,
 }
 
 impl Scan {
@@ -42,6 +44,12 @@ impl Scan {
     pub(crate) fn skip_record(&mut self, store: &'static str, what: &str) {
         if !self.partial.contains(&store) { self.partial.push(store); }
         crate::failure::warn(crate::failure::Code::LibraryRecordSkipped, &format!("{store}: record skipped, {what}"));
+    }
+
+    /// The time played in `store`'s games could not be read whole: the last known one stays.
+    pub(crate) fn playtime_unread(&mut self, store: &'static str, what: &str) {
+        if !self.unread_playtime.contains(&store) { self.unread_playtime.push(store); }
+        crate::failure::warn(crate::failure::Code::LibraryRecordSkipped, &format!("{store}: last known playtime kept, {what}"));
     }
 
     /// `store` could not be read at all: its games stay as they were.
@@ -61,10 +69,16 @@ pub(crate) fn read_failed(error: &std::io::Error) -> bool {
 /// or in part (`partial`, only installed games missing from the fresh read). A game whose folder
 /// is gone is not put back: it was really removed. Apps and hand-added games are never touched.
 pub(crate) fn keep_last_known(last: &[Game], fresh: &mut Vec<Game>, unreadable: &[&str], partial: &[&str]) -> usize {
+    keep_last_known_in(last, fresh, unreadable, partial, |dir| Path::new(dir).is_dir())
+}
+
+/// The same with the folders asked for beforehand, for a caller that holds the library.
+pub(crate) fn keep_last_known_in(last: &[Game], fresh: &mut Vec<Game>, unreadable: &[&str], partial: &[&str],
+    there: impl Fn(&str) -> bool) -> usize {
     let store_game = |game: &Game| !game.is_app() && !game.id.starts_with("app:") && !game.id.starts_with("custom:");
     fresh.retain(|game| !(unreadable.contains(&game.source.as_str()) && store_game(game)));
     let present: std::collections::HashSet<String> = fresh.iter().map(|game| game.id.clone()).collect();
-    let folder_there = |game: &Game| game.install_dir.as_deref().is_none_or(|dir| Path::new(dir).is_dir());
+    let folder_there = |game: &Game| game.install_dir.as_deref().is_none_or(&there);
     let kept: Vec<Game> = last.iter().filter(|game| store_game(game) && !present.contains(&game.id) && (
         unreadable.contains(&game.source.as_str())
         || (partial.contains(&game.source.as_str()) && game.installed && folder_there(game))
@@ -72,6 +86,17 @@ pub(crate) fn keep_last_known(last: &[Game], fresh: &mut Vec<Game>, unreadable: 
     let count = kept.len();
     fresh.extend(kept);
     count
+}
+
+/// Games of `stores`, whose time played could not be read, keep at least the time they had.
+pub(crate) fn keep_last_playtime(last: &[Game], fresh: &mut [Game], stores: &[&str]) {
+    if stores.is_empty() { return; }
+    let known: HashMap<&str, &Game> = last.iter().map(|game| (game.id.as_str(), game)).collect();
+    for game in fresh.iter_mut().filter(|game| stores.contains(&game.source.as_str())) {
+        let Some(last) = known.get(game.id.as_str()) else { continue };
+        game.playtime_minutes = game.playtime_minutes.max(last.playtime_minutes);
+        game.last_played = game.last_played.max(last.last_played);
+    }
 }
 
 #[cfg(windows)]
@@ -111,6 +136,7 @@ impl Scan {
         self.asset_dirs.extend(other.asset_dirs);
         self.unreadable.extend(other.unreadable);
         self.partial.extend(other.partial);
+        self.unread_playtime.extend(other.unread_playtime);
     }
 }
 
@@ -199,6 +225,13 @@ fn scan_stores(settings: &Settings, steam_profile: Option<u64>, wanted: &(dyn Fn
 }
 
 pub fn custom_game(c: &CustomGame) -> Game {
+    let size = c.rom_path.as_deref().and_then(|path| std::fs::metadata(path).ok())
+        .filter(|entry| entry.is_file()).map(|entry| entry.len());
+    custom_game_of_size(c, size)
+}
+
+/// The same row when the size of its game file is already known: nothing is asked of the drive.
+pub(crate) fn custom_game_of_size(c: &CustomGame, size: Option<u64>) -> Game {
     let path = Path::new(&c.path);
     let parent = path.parent().map(|p| p.to_string_lossy().to_string());
     let is_exe = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
@@ -216,11 +249,9 @@ pub fn custom_game(c: &CustomGame) -> Game {
     }
     if let Some(path) = &c.rom_path {
         game.emulated_title_path = Some(path.clone());
-        let rom = std::fs::metadata(path).ok().filter(|entry| entry.is_file());
-        let executable = Path::new(&c.path);
-        game.installed = if rom.is_some() { executable.is_file() }
-            else { crate::vita3k_launch::stored_game_installed(executable, &c.args) };
-        game.size_bytes = rom.map(|entry| entry.len());
+        // Andrea, 27 Dec: «I giochi emulati non sono dei download». A drive that is not connected or an emulator
+        // being updated never turns one into something to install: what is missing is said when it starts.
+        game.size_bytes = size;
         if crate::rpcs3_trophies::is_rpcs3(&game) { game.tags.push("rpcs3".into()); }
     }
     game.emulator_achievements = crate::emulator_achievements::Provider::for_game(&game);
@@ -512,6 +543,20 @@ mod tests {
         keep_last_known(&last, &mut fresh, &["gog"], &[]);
         assert_eq!(fresh.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["gog:g"]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unread_playtime_never_goes_down() {
+        let game = |source: &str, minutes: u64, last: Option<i64>| {
+            let mut game = Game::new(source, "1", "Game", Launch::Uri { uri: String::new() });
+            (game.playtime_minutes, game.last_played) = (minutes, last);
+            game
+        };
+        let last = [game("steam", 90, Some(5)), game("epic", 40, Some(5))];
+        let mut fresh = [game("steam", 0, None), game("epic", 0, None)];
+        keep_last_playtime(&last, &mut fresh, &["steam"]);
+        assert_eq!((fresh[0].playtime_minutes, fresh[0].last_played), (90, Some(5)));
+        assert_eq!((fresh[1].playtime_minutes, fresh[1].last_played), (0, None));
     }
 
     #[test]

@@ -134,14 +134,17 @@ pub(crate) async fn check_absence(appid: u32, owner: Pid) -> AbsenceCheck {
 pub(crate) async fn request_uninstall(appid: u32) -> UninstallRequest {
     if appid == 0 { return UninstallRequest::Unsupported; }
     let Some(owner) = steam_owner() else { return UninstallRequest::Unsupported };
-    let ask = async {
-        let socket = connect(owner).await?;
-        evaluate_value(socket, &uninstall_expression(appid)).await
+    // Core 3.4.0 (code check N0895): connected first, as cancel_paused does: no UI connection (or none in time) means
+    // nothing was sent (Unsupported); only once the request is on its way is a lost answer "maybe started".
+    use tokio::time::{timeout_at, Instant};
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let socket = match timeout_at(deadline, connect(owner)).await {
+        Ok(Some(socket)) => socket,
+        Ok(None) | Err(_) => return UninstallRequest::Unsupported,
     };
-    match tokio::time::timeout(Duration::from_secs(6), ask).await {
+    match timeout_at(deadline, evaluate_value(socket, &uninstall_expression(appid))).await {
         Ok(Some(value)) => uninstall_outcome(&value),
-        Ok(None) => UninstallRequest::Lost,
-        Err(_) => UninstallRequest::Lost,
+        Ok(None) | Err(_) => UninstallRequest::Lost,
     }
 }
 

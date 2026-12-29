@@ -14,9 +14,15 @@ import {
 } from "./state";
 import { patchAster } from "../../aster";
 import { useStore } from "../../store";
-import { quiet, settingNotSaved } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { quiet, settingNotSaved } from "../notices/problem";
+import { removalWaits, removalsDue } from "./frameGenRules";
+import { overlayShown } from "./overlayRules"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
-export type OptiState = { supported: boolean; installed: boolean; version?: string | null; antiCheat?: string | null; gpu: { vendor: string; name: string; fsr4: boolean } };
+export type OptiState = { supported: boolean; installed: boolean; version?: string | null; antiCheat?: string | null; gpu: { vendor: string; name: string; fsr4: boolean };
+  /** Core 3.4.0: the game's program loads DirectX 12 (null: it couldn't be read). OptiScaler's frame generation needs it. */
+  dx12?: boolean | null;
+  /** Core 3.4.0: the upscalers the game ships ("dlss", "fsr", "xess"), for 4K 120. */
+  upscalers?: string[] };
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -75,6 +81,48 @@ export async function removeOptiScaler(game: Game) {
   return next;
 }
 
+/** Core 3.4.0 (his 3.3.0 tour, item 14): going back to the game's own upscaler. OptiScaler's files can't leave a game that is
+ *  open, which failed six times on his tour with a notice each time. While the game is open (playing or suspended) the choice
+ *  is kept and done when it closes, said once. Returns the new state, or null when it waits. */
+export async function removeOptiScalerWhenClosed(game: Game): Promise<OptiState | null> {
+  const state = useStore.getState();
+  const open = state.running.map((entry) => entry.id);
+  if (!removalWaits(game.id, open)) return removeOptiScaler(game);
+  const waiting = state.settings?.aster?.coreOptiAfterClose ?? [];
+  if (!waiting.includes(game.id)) {
+    await patchAster({ coreOptiAfterClose: [...waiting, game.id] });
+    toast(t("Back to {game}'s own upscaler when you close the game", { game: game.name }), "info");
+  }
+  return null;
+}
+
+/** Whether OptiScaler is waiting to come out of this game when it closes. */
+export const optiLeavesAfterClose = (game: string) => (useStore.getState().settings?.aster?.coreOptiAfterClose ?? []).includes(game);
+
+const removing = new Set<string>();
+/** Runs the waiting removals of games that have closed (watchPerfOverlay subscribes it to the store). One try each: a
+ *  failure is said once and the game leaves the list, so it never repeats on every store change. */
+export function runWaitingOptiRemovals() {
+  const state = useStore.getState();
+  const waiting = state.settings?.aster?.coreOptiAfterClose ?? [];
+  if (!waiting.length) return;
+  const due = removalsDue(waiting, state.running.map((entry) => entry.id)).filter((id) => !removing.has(id));
+  for (const id of due) {
+    removing.add(id);
+    const game = state.games.find((entry) => entry.id === id);
+    const done = () => {
+      removing.delete(id);
+      const now = useStore.getState().settings?.aster?.coreOptiAfterClose ?? [];
+      void patchAster({ coreOptiAfterClose: now.filter((other) => other !== id) }).catch(quiet("perf", "the waiting OptiScaler list wasn't saved"));
+    };
+    if (!game) { done(); continue; }
+    void removeOptiScaler(game).catch((error) => {
+      quiet("perf", `OptiScaler didn't come out of ${game.name} after it closed`)(error);
+      toast(t("OptiScaler didn't come out of {game}: {why}", { game: game.name, why: errorText(error) }), "warn");
+    }).finally(done);
+  }
+}
+
 /** One line for the widget's OptiScaler row. */
 export function optiRowText(state: OptiState | null, choice: OptiChoice) {
   if (!state) return { detail: t("Looking at the game's folder…"), value: "" };
@@ -86,6 +134,14 @@ export function optiRowText(state: OptiState | null, choice: OptiChoice) {
   return { detail: `${names[choice.upscaler]} · ${t(quality[choice.quality])} · ${t("Sharpness {n}", { n: choice.sharpness })}`, value: t("On") };
 }
 
+/** Core 3.4.0 (N0496): a write still waiting on its timer runs now instead of being dropped. */
+export function flushPending(timer: { current: number | undefined }, write: { current: (() => void) | null }) {
+  window.clearTimeout(timer.current);
+  const waiting = write.current;
+  write.current = null;
+  waiting?.();
+}
+
 export function OptiMenu({ game, back, priority }: { game: Game; back: () => void; priority: number }) {
   const { state, setState } = useOptiState(game);
   const choice = useOptiChoice(game.id);
@@ -93,6 +149,7 @@ export function OptiMenu({ game, back, priority }: { game: Game; back: () => voi
   const [busy, setBusy] = useState(false);
   const losslessGames = useEternal("losslessGames");
   const pending = useRef<number | undefined>(undefined);
+  const pendingWrite = useRef<(() => void) | null>(null);
   const save = (next: OptiChoice) => {
     const keep = (): Promise<unknown> => saveOptiChoice(game.id, next).catch((error) => settingNotSaved(t("OptiScaler"), keep, error, "perf"));
     void keep();
@@ -102,11 +159,12 @@ export function OptiMenu({ game, back, priority }: { game: Game; back: () => voi
       toast(t("Lossless Scaling's frame generation is off for {game} now", { game: game.name }), "info");
     }
     window.clearTimeout(pending.current);
-    pending.current = window.setTimeout(() => {
-      void configureOpti(game, next).catch(optiNotWritten);
-    }, 400);
+    const write = () => { pending.current = undefined; pendingWrite.current = null; void configureOpti(game, next).catch(optiNotWritten); };
+    pendingWrite.current = write;
+    pending.current = window.setTimeout(write, 400);
   };
-  useEffect(() => () => window.clearTimeout(pending.current), []);
+  // Core 3.4.0 (code check N0496): leaving the menu within the wait still writes the last change to OptiScaler.ini.
+  useEffect(() => () => flushPending(pending, pendingWrite), []);
   const install = async () => {
     setBusy(true);
     try {
@@ -117,7 +175,9 @@ export function OptiMenu({ game, back, priority }: { game: Game; back: () => voi
   const remove = async () => {
     setBusy(true);
     try {
-      setState(await removeOptiScaler(game));
+      // Core 3.4.0 (tour 14): while the game is open this waits for it to close, said once.
+      const next = await removeOptiScalerWhenClosed(game);
+      if (next) setState(next);
     } catch (error) { toast(errorText(error), "warn"); }
     finally { setBusy(false); }
   };
@@ -185,7 +245,11 @@ function saveWhenClosed(game: Game, choice: LosslessChoice) {
 
 export async function writeProfile(game: Game, choice: LosslessChoice, quiet = false) { // Core 2.1.0: exported for Now Playing's value buttons
   try {
-    const saved = await core<{ waiting: boolean; applied: string[]; playersProfile: boolean }>("lossless_profile_save", { game: game.id, name: game.name, choice });
+    // Core 3.4.0: while Core's own overlay is on for the game it shows Lossless Scaling's frames ("60 → 120"), so Lossless
+    // Scaling's own counter is turned off in Core's profile for it.
+    const aster = useStore.getState().settings?.aster;
+    const hideCounter = overlayShown(aster?.corePerfOverlay, !!aster?.corePerformancePinned, game.id).on;
+    const saved = await core<{ waiting: boolean; applied: string[]; playersProfile: boolean }>("lossless_profile_save", { game: game.id, name: game.name, choice: { ...choice, hideCounter } });
     if (saved.waiting) { saveWhenClosed(game, choice); return "waiting" as const; }
     if (saved.playersProfile) { if (!quiet) toast(t("Lossless Scaling already has your own profile for {game}; Core leaves it alone", { game: game.name }), "info"); return "yours" as const; }
     if (!quiet && saved.applied.length < 4) console.info("[core] lossless scaling profile: set", saved.applied);
@@ -211,7 +275,9 @@ export function LosslessMenu({ game, back, priority }: { game: Game; back: () =>
   const choice = useLosslessChoice(game.id);
   const [status, setStatus] = useState<"saved" | "waiting" | "yours" | "failed" | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(pending.current), []);
+  const pendingWrite = useRef<(() => void) | null>(null);
+  // Core 3.4.0 (code check N0496): leaving the menu within the wait still writes the last change to the profile.
+  useEffect(() => () => flushPending(pending, pendingWrite), []);
   const on = games.includes(game.id);
   const set = (patch: Partial<LosslessChoice>) => {
     const next = { ...LOSSLESS_DEFAULT, ...choice, ...patch };
@@ -219,7 +285,9 @@ export function LosslessMenu({ game, back, priority }: { game: Game; back: () =>
     void keep();
     stopOptiFrames(game);
     window.clearTimeout(pending.current);
-    pending.current = window.setTimeout(() => void writeProfile(game, next).then(setStatus), 500);
+    const write = () => { pending.current = undefined; pendingWrite.current = null; void writeProfile(game, next).then(setStatus); };
+    pendingWrite.current = write;
+    pending.current = window.setTimeout(write, 500);
   };
   const rows: PanelRow[] = [
     { id: "framegen", kind: "choice", label: t("Frame generation"), selected: choice.framegen, choose: (id) => set({ framegen: id as LosslessChoice["framegen"] }),

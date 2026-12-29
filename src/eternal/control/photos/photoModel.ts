@@ -6,6 +6,8 @@
 // The pictures themselves never come from here: they're in the one packed file he picks in Settings › Controllers
 // (src-tauri/src/eternal/pad_pictures.rs). Without it, Core draws its plain drawings.
 
+import { lightsFor, outlineFor, outlinesOf, placeOn, transformFor, type LightState } from "../pads/outlines.ts";
+
 export type View = "front" | "back" | "top";
 /** One picture as Rust hands it over: its file, its size, and the measured spots (name → [x, y] in its pixels). */
 export type Picture = { name: string; path: string; w: number; h: number; parts: Record<string, [number, number]> };
@@ -184,4 +186,37 @@ export function spotsFor(kind: string, picture: Picture, view: View, controls: I
 /** Controls that sit on none of this pad's pictures (a DualSense's L1 and L2: no top edge picture), shown as chips. */
 export function offPicture(kind: string, controls: readonly string[], available: readonly View[]): string[] {
   return controls.filter((control) => !placesOf(kind, control).some(([view]) => available.includes(view)));
+}
+
+/** Core 3.5.0 (tour note 30, board T34Highlight): one light on a picture, as the traced outline of the button (in the
+ *  picture's pixels, through `transform`), or, where no traced drawing covers that part, a ring on the measured spot. */
+export type PhotoLight =
+  | { key: string; control: string; state: LightState; kind: "outline"; d: string; transform: string }
+  | { key: string; control: string; state: LightState; kind: "spot"; spot: Spot };
+
+/** The lights for one picture. `art` is the traced drawing made from this picture (same part names), when there is one. */
+export function photoLights(kind: string, picture: Picture, view: View, art: { markup: string } | null | undefined, states: {
+  focused?: string | null; changed?: Iterable<string>; pressed?: Iterable<string>; ok?: Iterable<string>; now?: string | null;
+}): PhotoLight[] {
+  const partsOf = (control: string) => placesOf(kind, control).filter(([where]) => where === view).map(([, part]) => part);
+  const lights = lightsFor(partsOf, states);
+  const outlines = art ? outlinesOf(art) : {};
+  const spots: Record<string, [number, number]> = {};
+  for (const part of Object.keys(outlines)) { const at = spotAt(picture, part); if (at) spots[part] = at; }
+  const placement = art ? placeOn(outlines, spots, Math.max(picture.w, picture.h)) : null;
+  const out: PhotoLight[] = [];
+  for (const light of lights) {
+    const key = `${light.part}:${light.arm ?? ""}:${light.state}`;
+    const outline = placement ? outlineFor(outlines, light) : null;
+    if (placement && outline) {
+      out.push({ key, control: light.control, state: light.state, kind: "outline", d: outline.d,
+        transform: transformFor(placement, outlines[light.part] ?? outline, spots[light.part]) });
+      continue;
+    }
+    const at = spotAt(picture, light.part);
+    if (!at) continue;
+    out.push({ key, control: light.control, state: light.state, kind: "spot",
+      spot: { id: light.control, x: at[0] / picture.w * 100, y: at[1] / picture.h * 100, ...spotSize(picture, light.part) } });
+  }
+  return out;
 }

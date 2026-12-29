@@ -112,11 +112,7 @@ impl SteamFocus {
 const DIALOG_BURST: Duration = Duration::from_millis(480);
 const DIALOG_LIMIT: u8 = 5;
 
-fn last_input() -> Option<u32> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-    let mut input = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    (unsafe { GetLastInputInfo(&mut input) } != 0).then_some(input.dwTime)
-}
+fn last_input() -> Option<u32> { crate::person_input::tick() }
 
 #[derive(Default)]
 struct DialogFocus {

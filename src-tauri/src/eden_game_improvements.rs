@@ -371,6 +371,8 @@ async fn catalog(id: &Identity, index: &str) -> Option<String> {
     let main = format!("{base}/cheats/{}.json", id.title);
     let graphics = format!("{base}/cheats_gfx/{}.json", id.title);
     let (main, graphics) = tokio::join!(download(&main), download(&graphics));
+    // N0720 (Core 3.4.0): a failed request (not a 404) never lets an empty answer replace the catalog kept before.
+    let failed = main.is_none() || graphics.is_none();
     let mut data = serde_json::json!({});
     let mut answered = false;
     for text in [main, graphics].into_iter().flatten() {
@@ -404,7 +406,7 @@ async fn catalog(id: &Identity, index: &str) -> Option<String> {
         }
     }
     let text = data.to_string();
-    (text.len() <= MAX_CATALOG && (answered || text != "{}")).then_some(text)
+    (text.len() <= MAX_CATALOG && (text != "{}" || (answered && !failed))).then_some(text)
 }
 
 async fn download(url: &str) -> Option<String> {

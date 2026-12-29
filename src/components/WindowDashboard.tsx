@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { Channel } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import { api, isTauri } from "../api";
+import { artEdge } from "../artLoader";
 import { invoke, restoreGuide } from "../asterApi";
 import { errorText, t } from "../i18n";
 import { useInput } from "../input";
@@ -188,7 +189,8 @@ function useWindowIcon(entry: WindowEntry | undefined, wanted: boolean) {
     let live = true;
     let request = icons.get(key);
     if (!request) {
-      request = invoke<string | null>("dashboard_window_icon", { handle: entry.handle, pid: entry.pid }).catch(() => null);
+      // Core 3.5.0 (code check N1066): a failed read (a program still starting) is forgotten, so a later visit asks again.
+      request = invoke<string | null>("dashboard_window_icon", { handle: entry.handle, pid: entry.pid }).catch(() => { icons.delete(key); return null; });
       icons.set(key, request);
     }
     void request.then(image => { if (live) setIcon({ key, image }); });
@@ -206,7 +208,7 @@ function WindowArt({ entry, near }: { entry: WindowEntry; near: boolean }) {
   const fallback = icon ? <img src={icon} alt="" className="window-card-icon" /> :
     <span aria-hidden="true" className="window-card-monogram">{Array.from(entry.title.trim())[0]?.toLocaleUpperCase() || "◻"}</span>;
   return <span className="window-card-art" style={{"--window-hue":placeholderHue(entry.title)} as CSSProperties}>
-    {art && near ? <Img srcs={[...art.hero,...art.cover,...art.icon]} className="window-card-image" fallback={fallback} /> : fallback}
+    {art && near ? <Img srcs={[...art.hero,...art.cover,...art.icon]} className="window-card-image" cacheLocalCover edge={artEdge.hero()} fallback={fallback} /> : fallback}
   </span>;
 }
 
@@ -356,6 +358,8 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   }, [onYouTubePreview, youtubeFrame, size.width]);
   useLayoutEffect(() => () => onYouTubePreview?.(null), [onYouTubePreview]);
 
+  // Core 3.5.0 (code check N1065): an error from a window poll goes once a later poll works; errors from his own actions stay.
+  const pollError = useRef("");
   useEffect(() => {
     let alive = true;
     let timer: number;
@@ -376,7 +380,14 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
           }
           return [...stable,...remaining.values()];
         });
-      } catch (cause) { if (alive) setError(errorText(cause)); }
+        if (pollError.current) {
+          const stale = pollError.current;
+          pollError.current = "";
+          setError((now) => now === stale ? "" : now);
+        }
+      } catch (cause) {
+        if (alive) { const text = errorText(cause); pollError.current = text; setError(text); }
+      }
       if (alive) timer = window.setTimeout(poll, 1200);
     }
     void poll();
@@ -896,7 +907,8 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   });
   useInput((action, repeat) => {
     if (!repeat && !pendingChoice.current && !busy.current && !menu) {
-      if (action === "a") pendingChoice.current = { key: currentKey };
+      // Core 3.5.0 (code check N1064): the highlighted linked window, when one is, not its parent card.
+      if (action === "a") pendingChoice.current = { key: chosenLinked ? keyOf(chosenLinked) : currentKey };
       if (action === "b") pendingChoice.current = "back";
     }
     return "silent";
@@ -927,14 +939,14 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
       if (cancelled || returning.current || busy.current || leaving.current) return;
       pendingChoice.current = null;
       if (!returnAfterPanel && choice && choice !== "back") {
-        if (choice.key === currentKey) void switchNow.current(current);
+        if (choice.key === (chosenLinked ? keyOf(chosenLinked) : currentKey)) void switchNow.current(chosenLinked ?? current);
         return;
       }
       returning.current = true;
       void leaveNow.current().finally(() => returnDone.current?.());
     });
     return () => { cancelled = true; };
-  }, [returnAfterPanel, currentKey, current, ready, present, obscured, awaitingList, boxes.length, items, error, placed, revision, size.scale]);
+  }, [returnAfterPanel, currentKey, current, chosenLinked, ready, present, obscured, awaitingList, boxes.length, items, error, placed, revision, size.scale]);
   useEffect(() => {
     const again = () => {
       if (panelClosing) pendingChoice.current = "back";

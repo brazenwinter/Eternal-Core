@@ -99,6 +99,9 @@ pub struct ModRec {
     /// ROM patches: the format and the checksum the patch wants.
     pub patch: Option<RomPatch>,
     pub warning: Option<String>,
+    /// Core 3.4.0 (code check note N1267): removed while the game ran; the record and its staged files go once the
+    /// game has closed and the change is placed.
+    pub removing: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -146,6 +149,10 @@ pub struct Placed {
     pub how: String,
     pub size: u64,
     pub modified: i64,
+    /// Core 3.4.0 (code check 14): the mod's staged folder this file came from. An update changes the folder but keeps
+    /// the mod id, so both must match before a placed file counts as current. Empty (records from before 3.4.0) never
+    /// matches, so files an earlier update left behind are put right on the next placement.
+    pub staged: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

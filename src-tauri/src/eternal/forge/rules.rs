@@ -64,6 +64,8 @@ const ARCHIVEXL: Framework = Framework { id: "archivexl", name: "ArchiveXL", det
 const TWEAKXL: Framework = Framework { id: "tweakxl", name: "TweakXL", detect: "red4ext/plugins/TweakXL/TweakXL.dll", from: FrameworkFrom::GitHub("psiberx/cp2077-tweak-xl"), pick: "", into: "" };
 const REDSCRIPT: Framework = Framework { id: "redscript", name: "redscript", detect: "engine/config/base/scripts.ini", from: FrameworkFrom::GitHub("jac3km4/redscript"), pick: "", into: "" };
 const REFRAMEWORK: Framework = Framework { id: "reframework", name: "REFramework", detect: "dinput8.dll", from: FrameworkFrom::GitHub("praydog/REFramework"), pick: "RE4", into: "" };
+/// Core 3.4.0 (code check notes N0102, N1279): Monster Hunter Wilds has its own REFramework build.
+const REFRAMEWORK_WILDS: Framework = Framework { id: "reframework", name: "REFramework", detect: "dinput8.dll", from: FrameworkFrom::GitHub("praydog/REFramework"), pick: "MHWILDS", into: "" };
 const BEPINEX: Framework = Framework { id: "bepinex", name: "BepInEx", detect: "BepInEx/core/BepInEx.dll", from: FrameworkFrom::GitHub("BepInEx/BepInEx"), pick: "win_x64", into: "" };
 const UE4SS: Framework = Framework { id: "ue4ss", name: "UE4SS", detect: "ue4ss/UE4SS.dll", from: FrameworkFrom::GitHub("UE4SS-RE/RE-UE4SS"), pick: "UE4SS_v", into: "" };
 
@@ -105,7 +107,7 @@ pub static CURATED: &[Curated] = &[
     Curated { appid: 1145350, domain: "hades2", engine: Engine::Root, mods_dir: "", plugins_folder: None, loot: None, base_plugins: &[], frameworks: &[] },
     Curated { appid: 2420110, domain: "horizonforbiddenwest", engine: Engine::Root, mods_dir: "", plugins_folder: None, loot: None, base_plugins: &[], frameworks: &[] },
     Curated { appid: 1888930, domain: "thelastofuspart1", engine: Engine::Root, mods_dir: "", plugins_folder: None, loot: None, base_plugins: &[], frameworks: &[] },
-    Curated { appid: 2246340, domain: "monsterhunterwilds", engine: Engine::Root, mods_dir: "", plugins_folder: None, loot: None, base_plugins: &[], frameworks: &[REFRAMEWORK] },
+    Curated { appid: 2246340, domain: "monsterhunterwilds", engine: Engine::Root, mods_dir: "", plugins_folder: None, loot: None, base_plugins: &[], frameworks: &[REFRAMEWORK_WILDS] },
 ];
 
 pub fn curated(appid: Option<u32>) -> Option<&'static Curated> {

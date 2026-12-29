@@ -43,7 +43,15 @@ export function YouTubeSite({ suspended, preview }: { suspended: boolean; previe
         if (active) closeYouTubeSite();
       });
     }
-    const opened = lastClose.then(async () => {
+    // Core 3.4.0 (code check N1062): the 20 s limit starts now, not after the last close, and the last close is waited
+    // for at most 5 s, so one call that never answers can't leave the loader up for good.
+    timeout = window.setTimeout(() => {
+      if (!active) return;
+      void invoke("set_youtube_site_visible", { visible: false }).catch(() => {});
+      setFailure(t("Could not open YouTube"));
+    }, 20_000);
+    const previousClose = Promise.race([lastClose, new Promise<void>((resolve) => window.setTimeout(resolve, 5000))]);
+    const opened = previousClose.then(async () => {
       if (!active) return;
       for (const [event, handler] of [
         ["youtube-viewer-ready", () => {
@@ -64,11 +72,6 @@ export function YouTubeSite({ suspended, preview }: { suspended: boolean; previe
         cleanup.push(unlisten);
       }
       if (!active) return;
-      timeout = window.setTimeout(() => {
-        if (!active) return;
-        void invoke("set_youtube_site_visible", { visible: false }).catch(() => {});
-        setFailure(t("Could not open YouTube"));
-      }, 20_000);
       created = true;
       await invoke("open_youtube_site", { videoId });
     }).catch((error) => {

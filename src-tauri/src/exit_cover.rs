@@ -261,7 +261,8 @@ mod native {
             let mut rect = RECT::default();
             if monitor.is_null() || GetMonitorInfoW(monitor, &mut info.monitorInfo) == 0 || GetWindowRect(hwnd, &mut rect) == 0 { return None; }
             let m = info.monitorInfo.rcMonitor;
-            (rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom).then_some(m)
+            (rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
+                || crate::in_game::kept_window(hwnd)).then_some(m)
         }
     }
 

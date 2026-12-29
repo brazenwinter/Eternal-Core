@@ -544,7 +544,7 @@ mod win {
                     !monitor.is_null() && GetCursorPos(&mut p) != 0
                         && MonitorFromPoint(p, MONITOR_DEFAULTTONULL) == monitor
                 })) { Front::Transition }
-            else if VISIBLE_PROJECTION.load(Ordering::Acquire) != 0 && crate::launch_curtain::projected_pointer(front) {
+            else if VISIBLE_PROJECTION.load(Ordering::Acquire) != 0 && (crate::launch_curtain::projected_pointer(front) || crate::in_game::kept_window(front)) {
                 // The projected sprite already owns this point, even when
                 // controller input is briefly gated during a focus change.
                 Front::Projection(true)
@@ -571,9 +571,15 @@ mod win {
             }
             let rest = if surface == Surface::Panel { MOUSE_REST } else { Duration::from_millis(900) };
             let active = state.moved.is_some_and(|moved| now - moved < rest);
-            if surface == Surface::Panel { MOUSE_IN_USE.store(active, Ordering::Release); }
+            // Core 3.5.0 (code check N0830): during a game with a controller the mouse watch still runs, so "mouse in use"
+            // runs out and a panel opened with the controller doesn't show the pointer.
+            if surface == Surface::Panel { MOUSE_IN_USE.store(active, Ordering::Release); } else { watch_mouse(false); }
             active
-        } else { surface == Surface::Main && watch_mouse(false) };
+        } else {
+            // N0830: on every other surface too (the curtain, a game), so the flag expires; it only counts on Core's own page.
+            let active = watch_mouse(false);
+            surface == Surface::Main && active
+        };
         let moved = moved || (external && crate::eternal::mouse_mode::on()); // Core: in mouse mode the pointer stays in view (T25MouseMode)
         let desired = scheme_for(surface, gaming, pad, moved);
         drop(track);

@@ -133,7 +133,9 @@ fn private_desktop_keeps_controls_reachable_behind_live_host() {
         assert_eq!((alpha, mask & LWA_ALPHA), (255, LWA_ALPHA));
         let mut bounds = RECT::default();
         assert_ne!(GetWindowRect(handle, &mut bounds), 0);
-        assert_eq!([bounds.left, bounds.top, bounds.right, bounds.bottom], [0, 0, 800, 600]);
+        // Core 3.5.0: Aster 1.3's make_room makes the host taller for a picture enlarged more than twice (180 to 450
+        // here), so the bottom is reach(75, 525, 180) = 638, not the screen's 600. The test was left at 1.2's size.
+        assert_eq!([bounds.left, bounds.top, bounds.right, bounds.bottom], [0, 0, 800, super::reach(75, 525, 180)]);
         assert_ne!(IsWindowVisible(handle), 0);
         assert!(std::iter::successors(Some(source.0), |w| {
             let above = GetWindow(*w, GW_HWNDPREV);

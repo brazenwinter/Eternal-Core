@@ -18,9 +18,26 @@ export function PerfOverlay() {
     return () => { void stop.then((unlisten) => unlisten()); };
   }, []);
   // The window is placed in physical pixels; 16 board pixels at 1080p are 16 × scale of them.
+  // Core 3.4.0 (his 26 Dec photo: the FPS number three times too big and cut in half on the TV at 300%): the ratio was read
+  // once, when the scale came, and could still be the first screen's (1) before the window reached the TV. It is read again
+  // whenever the window's pixel ratio changes (moved to another screen, or the screen's scale changed).
+  const [ratio, setRatio] = useState(() => window.devicePixelRatio || 1);
   useEffect(() => {
-    if (frame?.scale) document.documentElement.style.fontSize = `${16 * frame.scale / (window.devicePixelRatio || 1)}px`;
-  }, [frame?.scale]);
+    let query: MediaQueryList | null = null;
+    const watch = () => {
+      const now = window.devicePixelRatio || 1;
+      setRatio(now);
+      query?.removeEventListener("change", watch);
+      query = window.matchMedia(`(resolution: ${now}dppx)`);
+      query.addEventListener("change", watch);
+    };
+    watch();
+    window.addEventListener("resize", watch);
+    return () => { window.removeEventListener("resize", watch); query?.removeEventListener("change", watch); };
+  }, []);
+  useEffect(() => {
+    if (frame?.scale) document.documentElement.style.fontSize = `${16 * frame.scale / ratio}px`;
+  }, [frame?.scale, ratio]);
   if (!frame) return null;
   return <OverlayFigures frame={frame} />;
 }

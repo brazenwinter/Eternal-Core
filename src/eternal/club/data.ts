@@ -260,11 +260,18 @@ export function initials(title: string) {
 
 export type LibraryMatch = { game: Game; romm: boolean };
 
+// One answer per library and pick: the fuzzy match ran again for every cover on each press (Past picks).
+const matchCache = new WeakMap<Game[], WeakMap<object, LibraryMatch | null>>();
 /** The game in Vonn's library for a pick (his emulation library, which holds his RomM downloads), if any. */
 export function libraryGame(games: Game[], pick: { title: string; console?: Maybe<string> }): LibraryMatch | null {
+  let kept = matchCache.get(games);
+  if (!kept) { kept = new WeakMap(); matchCache.set(games, kept); }
+  const known = kept.get(pick);
+  if (known !== undefined) return known;
   const game = matchGame(games, pick.title, pick.console);
-  if (!game) return null;
-  return { game, romm: /[\\/]Core[\\/]RomM[\\/]/i.test(game.installDir ?? "") || game.id.toLowerCase().includes("\\core\\romm\\") };
+  const found = game ? { game, romm: /[\\/]Core[\\/]RomM[\\/]/i.test(game.installDir ?? "") || game.id.toLowerCase().includes("\\core\\romm\\") } : null;
+  kept.set(pick, found);
+  return found;
 }
 
 export function useLibraryGames() {
@@ -289,6 +296,8 @@ export function showInLibrary(match: LibraryMatch | null) {
 
 // ---- Links ---------------------------------------------------------------------------------
 
+import { isClubDiscord } from "./voteRank"; // 3.4.0 (tour 35)
+
 export function openLink(url: Maybe<string>) {
   if (!url?.startsWith("https://")) return;
   void api.openUrl(url).catch((error) => reportProblem({ area: "club", what: t("The club's page didn't open"), why: t("Windows didn't hand the link to a browser"),
@@ -312,8 +321,16 @@ export function logCompletion(pick: ClubPick | null) {
   openLink(pick?.page ?? CLUB_SITE);
 }
 
-export function voteInDiscord() {
-  openLink(discordLink() ?? forumLink() ?? `${CLUB_SITE}/nominations/`);
+export function voteInDiscord(ranking?: string) {
+  // 3.4.0 (tour 35): the club's own Discord, recognised by its address; his ranking, when he made one, is copied ready to
+  // paste. Nothing is posted and no one is told: he pastes it himself.
+  const discord = discordLink();
+  if (ranking) {
+    void navigator.clipboard?.writeText(ranking).catch(() => {});
+    toast(t("Your ranking is copied, ready to paste in the club's Discord"), "info");
+  }
+  if (isClubDiscord(discord)) return openLink(discord);
+  openLink(forumLink() ?? `${CLUB_SITE}/nominations/`);
 }
 
 export const memberPage = (slug: Maybe<string>) => slug ? `${CLUB_SITE}/members/${slug}/` : CLUB_SITE + "/leaderboards/";

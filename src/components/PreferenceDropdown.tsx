@@ -62,19 +62,24 @@ export function PreferenceDropdown({ id, label, detail, leading, selected, optio
 
   useEffect(() => {
     if (!open || !onDismiss) return;
+    // The Control Center can be drawn in the document of another window, which has a `Node` of its own too.
+    const page = root.current?.ownerDocument ?? document;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target) && !popover.current?.contains(event.target)) onDismiss();
+      const target = event.target as Node | null;
+      if (target && !root.current?.contains(target) && !popover.current?.contains(target)) onDismiss();
     };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    page.addEventListener("pointerdown", outside);
+    return () => page.removeEventListener("pointerdown", outside);
   }, [open, onDismiss]);
 
   useLayoutEffect(() => {
     const anchor = field.current;
     if (!open || !anchor) return;
+    const page = anchor.ownerDocument;
+    const view = page.defaultView ?? window;
     const clips: { element: HTMLElement; x: boolean; y: boolean }[] = [];
-    for (let parent = anchor.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-      const { overflowX, overflowY } = getComputedStyle(parent);
+    for (let parent = anchor.parentElement; parent && parent !== page.body; parent = parent.parentElement) {
+      const { overflowX, overflowY } = view.getComputedStyle(parent);
       const x = !layer && /auto|scroll|hidden|clip/.test(overflowX);
       const y = /auto|scroll|hidden|clip/.test(overflowY);
       if (x || y) clips.push({ element: parent, x, y });
@@ -82,9 +87,9 @@ export function PreferenceDropdown({ id, label, detail, leading, selected, optio
     const measure = () => {
       const bounds = anchor.getBoundingClientRect();
       let top = 0;
-      let bottom = innerHeight;
+      let bottom = view.innerHeight;
       let inlineStart = 0;
-      let inlineEnd = innerWidth;
+      let inlineEnd = view.innerWidth;
       for (const clip of clips) {
         const rect = clip.element.getBoundingClientRect();
         if (clip.y) {
@@ -96,18 +101,18 @@ export function PreferenceDropdown({ id, label, detail, leading, selected, optio
           inlineEnd = Math.min(inlineEnd, rect.right);
         }
       }
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const rem = parseFloat(view.getComputedStyle(page.documentElement).fontSize);
       const below = bottom - bounds.top - 4;
       const above = bounds.bottom - top - 4;
       const content = list.current?.scrollHeight ?? options.length * Math.max(32, 3.35 * rem);
-      const needed = Math.min(content, .4 * innerHeight, Math.max(150, 22 * rem)) + 1.2 * rem + 2;
+      const needed = Math.min(content, .4 * view.innerHeight, Math.max(150, 22 * rem)) + 1.2 * rem + 2;
       const opensUp = below < needed && above > below;
       const space = Math.max(0, Math.floor(opensUp ? above : below));
       const maxWidth = Math.max(0, inlineEnd - inlineStart - 24);
       const width = Math.min(maxWidth, Math.max(bounds.width, 220));
       const viewportLeft = Math.min(Math.max(inlineStart + 12, bounds.left), inlineEnd - width - 12);
       const left = layer ? viewportLeft : viewportLeft - bounds.left;
-      const edge = opensUp ? innerHeight - bounds.bottom : bounds.top;
+      const edge = opensUp ? view.innerHeight - bounds.bottom : bounds.top;
       setPosition((previous) => previous?.top === opensUp && previous.space === space &&
         previous.left === left && previous.edge === edge && previous.width === width
         ? previous : { top: opensUp, space, left, edge, width });
@@ -116,28 +121,28 @@ export function PreferenceDropdown({ id, label, detail, leading, selected, optio
     const observer = new ResizeObserver(measure);
     observer.observe(anchor);
     clips.forEach((clip) => observer.observe(clip.element));
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
+    view.addEventListener("resize", measure);
+    view.addEventListener("scroll", measure, true);
     // Andrea, 22 Dec: while the RS menu changes width the open list follows its row, frame by frame. A row
     // that only moves (the menu around it growing or shrinking) is reported by none of the observers above.
     let at = anchor.getBoundingClientRect();
-    let frame = requestAnimationFrame(function follow() {
+    let frame = view.requestAnimationFrame(function follow() {
       const now = anchor.getBoundingClientRect();
       if (now.left !== at.left || now.top !== at.top || now.width !== at.width || now.height !== at.height) { at = now; measure(); }
-      frame = requestAnimationFrame(follow);
+      frame = view.requestAnimationFrame(follow);
     });
     return () => {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       observer.disconnect();
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
+      view.removeEventListener("resize", measure);
+      view.removeEventListener("scroll", measure, true);
     };
   }, [open, options.length, layer]);
 
   useLayoutEffect(() => {
     if (!list.current) return;
     if (!open) {
-      if (list.current.contains(document.activeElement)) field.current?.querySelector("button")?.focus({ preventScroll: true });
+      if (list.current.contains(list.current.ownerDocument.activeElement)) field.current?.querySelector("button")?.focus({ preventScroll: true });
       return;
     }
     const target = [...list.current.querySelectorAll<HTMLButtonElement>("[data-preference-option]")].find((item) => item.dataset.preferenceOption === optionFocus);

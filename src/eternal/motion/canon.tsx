@@ -3,6 +3,7 @@
 // orb wears a snow cap, a countdown sits on Home ("Christmas in 5 days · New Year in 11") and Holiday picks from
 // the library wait one press down from the shelf. What it never changes: black stays black, crimson stays Core's
 // colour, nothing moves and focus looks the same; everything rests while a game or video is in front.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61)
 import { coreContinueDown } from "../home/continueWatching";
 import { garlandBox, type GarlandBox } from "./garlandRules"; // 3.0.0 (review L6): the garland on the bar, out of every drop's path
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
@@ -112,7 +113,7 @@ const COUCH = /it takes two|split fiction|overcooked|mario kart|mario party|supe
 const CLASSIC = new Set(["snes", "n64", "gamecube", "wii", "nes", "genesis", "megadrive", "ps1", "psx", "ps2"]);
 
 export function holidayPicks(games: Game[]): { game: Game; reason: string }[] {
-  const pool = games.filter((game) => isGame(game) && !game.hidden && !isSteamUtility(game));
+  const pool = games.filter((game) => isGame(game) && !game.hidden && !isSteamUtility(game) && !isAdult(game)); // 3.5.0: never an adult game
   const picks: { game: Game; reason: string }[] = [];
   const add = (game: Game, reason: string) => { if (picks.length < 5 && !picks.some((pick) => pick.game.id === game.id)) picks.push({ game, reason }); };
   for (const [pattern, reason] of SEASONAL) pool.filter((game) => pattern.test(game.name)).forEach((game) => add(game, t(reason)));
@@ -209,19 +210,15 @@ function useClockBox(on: boolean, garland = false) {
   return box;
 }
 
-/** The season right under the time and date (2.1.0, Vonn's Option A, board T20Header): a garland at Christmas, a snow line
- *  the rest of the winter, exactly as wide as the time and date block and 6 px under it. Nothing at the bar's edge. */
+/** The season right under the time and date (2.1.0, Vonn's Option A, board T20Header): a garland at Christmas, exactly as wide
+ *  as the time and date block. Core 3.5.0 (his 3.4.0 tour 5, "snow line under clock can be removed, I don't like it"): the snow
+ *  line that hung there the rest of the winter is gone from every page; the falling snow and the garland stay. */
 function CanonStrip({ look }: { look?: "christmas" }) {
-  const events = useEternal("canonEvents");
-  const month = new Date().getMonth();
-  const winter = events && (month === 11 || month <= 1);
-  const kind = look === "christmas" ? "christmas" : winter ? "snow" : null;
-  const box = useClockBox(!!kind, kind === "christmas");
-  if (!kind || !box) return null;
+  const box = useClockBox(look === "christmas", true);
+  if (look !== "christmas" || !box) return null;
   const style = { left: box.left, width: box.width, "--core-canon-top": `${box.top}px` } as CSSProperties;
   // 3.0.0 (review L6, board Tour25Small (b)): on the bar, left of the clock, never where the drop unrolls.
-  if (kind === "christmas") return <div className="core-canon-strip is-garland" style={style} aria-hidden="true"><Garland width={box.width} /></div>;
-  return <div className="core-canon-strip is-snow" style={style} aria-hidden="true"><SnowLine /></div>;
+  return <div className="core-canon-strip is-garland" style={style} aria-hidden="true"><Garland width={box.width} /></div>;
 }
 
 /** Canon Events' countdowns, the first row of the Activities drop-down ("Christmas in 4 days · New Year in 11"). */
@@ -305,26 +302,4 @@ function Garland({ width: drawn }: { width: number }) {
   </svg>;
 }
 
-/** Snow settled on the bar's edge, a few flakes under it (drawn once, the same every time). */
-const SNOW_LINE = (() => {
-  let seed = 5;
-  const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-  const width = 1920;
-  let d = "M0 0 L0 3 ";
-  for (let x = 0; x < width;) {
-    const step = 18 + random() * 28, depth = 3 + random() * 5;
-    d += `Q${(x + step / 2).toFixed(1)} ${(3 + depth * 1.6).toFixed(1)} ${Math.min(width, x + step).toFixed(1)} 3 `;
-    x += step;
-  }
-  d += `L${width} 0 Z`;
-  const flakes = Array.from({ length: 32 }, () => ({ x: random() * width, y: 16 + random() * 24, r: [1.2, 1.6, 2][Math.floor(random() * 3)], o: .35 + random() * .4 }));
-  return { d, flakes };
-})();
-function SnowLine() {
-  return <svg className="core-canon-snowline" viewBox="0 0 1920 44" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
-    <path d={SNOW_LINE.d} fill="#f4f8ff" opacity=".92" />
-    <path d={SNOW_LINE.d} fill="none" stroke="#cfe3ff" strokeWidth="1" opacity=".5" vectorEffect="non-scaling-stroke" />
-    {SNOW_LINE.flakes.map((flake, i) => <circle key={i} className={`core-canon-flakefall f${i % 4}`} cx={flake.x} cy={flake.y} r={flake.r} fill="#fff" opacity={flake.o} />)}
-  </svg>;
-}
 

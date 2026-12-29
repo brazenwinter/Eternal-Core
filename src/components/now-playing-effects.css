@@ -5,14 +5,21 @@
   height: 58.8vw;
   min-width: 588px;
   min-height: 588px;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(185,119,0,0.36) 0%, rgba(185,119,0,0.16) 28%, rgba(185,119,0,0) 67%);
-  filter: blur(40px);
   opacity: 0.94;
   animation:
     npFullscreenGlowDrift 18.5s ease-in-out infinite alternate,
     npFullscreenGlowHueWarm 58s linear infinite alternate;
   will-change: transform, filter;
+}
+
+/* What moves and what is blurred are two elements, as for the cover below: the blur is painted once and only the
+   colour turns at every frame. */
+.np-original-glow > i {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(185,119,0,0.36) 0%, rgba(185,119,0,0.16) 28%, rgba(185,119,0,0) 67%);
+  filter: blur(40px);
 }
 
 .np-original-glow:nth-child(1) {
@@ -25,11 +32,14 @@
   top: 13vh;
   width: 49vw;
   height: 49vw;
-  background: radial-gradient(circle, rgba(25,119,202,0.36) 0%, rgba(25,119,202,0.16) 28%, rgba(25,119,202,0) 67%);
   animation:
     npFullscreenGlowDrift 23.8s ease-in-out infinite alternate-reverse,
     npFullscreenGlowHueCool 64s linear infinite alternate;
   opacity: 0.74;
+}
+
+.np-original-glow:nth-child(2) > i {
+  background: radial-gradient(circle, rgba(25,119,202,0.36) 0%, rgba(25,119,202,0.16) 28%, rgba(25,119,202,0) 67%);
 }
 
 .np-effect-glow, .np-effect-coverBlur {
@@ -50,23 +60,30 @@
 }
 
 
-.np-original-cover-blur {
+/* What turns and what is blurred are two elements: the blur and the mask are painted once, on a picture that does
+   not move, and only the finished picture turns. On one element they were worked out again at every frame. */
+.np-original-cover-spin {
   position: absolute;
   left: 50%;
   top: 50%;
   width: 126vmax;
   height: 126vmax;
-  max-width: none;
-  object-fit: cover;
-  border-radius: 999px;
   opacity: 0.78;
-  filter: blur(70px) saturate(1.68) brightness(0.72);
   transform: translate3d(-50%, -50%, 0) rotate(0deg) scale(1.13);
   animation: npCoverBlurSpin 118s linear infinite;
   will-change: transform;
   backface-visibility: hidden;
   transform-origin: 50% 50%;
-  -webkit-transform-style: preserve-3d;
+}
+.np-original-cover-blur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  border-radius: 999px;
+  filter: blur(70px) saturate(1.68) brightness(0.72);
   -webkit-mask-image: radial-gradient(circle, black 0%, black 48%, rgba(0,0,0,0.74) 62%, transparent 78%);
   mask-image: radial-gradient(circle, black 0%, black 48%, rgba(0,0,0,0.74) 62%, transparent 78%);
 }
@@ -76,15 +93,15 @@
 }
 
 @keyframes npFullscreenGlowHueWarm {
-  from { filter: blur(40px) hue-rotate(0deg) saturate(1); }
-  50% { filter: blur(40px) hue-rotate(34deg) saturate(1.12); }
-  to { filter: blur(40px) hue-rotate(-18deg) saturate(1.08); }
+  from { filter: hue-rotate(0deg) saturate(1); }
+  50% { filter: hue-rotate(34deg) saturate(1.12); }
+  to { filter: hue-rotate(-18deg) saturate(1.08); }
 }
 
 @keyframes npFullscreenGlowHueCool {
-  from { filter: blur(40px) hue-rotate(0deg) saturate(1); }
-  50% { filter: blur(40px) hue-rotate(-58deg) saturate(1.18); }
-  to { filter: blur(40px) hue-rotate(38deg) saturate(1.1); }
+  from { filter: hue-rotate(0deg) saturate(1); }
+  50% { filter: hue-rotate(-58deg) saturate(1.18); }
+  to { filter: hue-rotate(38deg) saturate(1.1); }
 }
 
 @keyframes npCoverBlurSpin {
@@ -94,5 +111,5 @@
 
 
 @media (prefers-reduced-motion: reduce) {
-  .np-original-glow, .np-original-cover-blur { animation: none; }
+  .np-original-glow, .np-original-cover-spin { animation: none; }
 }

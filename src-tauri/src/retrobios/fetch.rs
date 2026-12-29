@@ -156,11 +156,15 @@ pub(super) async fn download(
     let hash = sha256.to_owned();
     match fs::symlink_metadata(target) {
         Ok(_) => {
-            return tokio::task::spawn_blocking(move || verified(&path, size, &hash))
-                .await
-                .map_err(|_| SAVE)?
-                .then_some(())
-                .ok_or(INVALID)
+            // Core 3.4.0 (N0858): a damaged copy in this private cache goes, and the firmware comes again.
+            let (path, hash) = (path.clone(), hash.clone());
+            let good = tokio::task::spawn_blocking(move || {
+                if verified(&path, size, &hash) { return true; }
+                if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) && plain_path(&path) { let _ = fs::remove_file(&path); }
+                false
+            }).await.map_err(|_| SAVE)?;
+            if good { return Ok(()); }
+            if fs::symlink_metadata(target).is_ok() { return Err(INVALID); }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(SAVE),

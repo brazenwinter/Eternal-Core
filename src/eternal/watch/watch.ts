@@ -125,15 +125,16 @@ export function useDiscoverPreset(filter: DiscoverFilter, find: (type: string, i
   const [loading, setLoading] = useState(false);
   const sources = filter === "all" ? [] : PRESET[filter].map(([type, id]) => find(type, id)).filter((source): source is Source => !!source);
   const key = filter + "|" + sources.map((source) => source.url + source.catalog.type + source.catalog.id).join(",");
-  const busy = useRef(false);
+  // 3.4.0 (N0573): which filter is loading, so a filter picked mid-load starts its own load instead of waiting forever.
+  const busy = useRef<string | null>(null);
   const current = state?.key === key ? state : undefined;
   const live = useRef(key);
   live.current = key;
   const load = useCallback(() => {
-    if (!active || !sources.length || busy.current) return;
+    if (!active || !sources.length || busy.current === key) return;
     const offsets = current?.offsets ?? sources.map(() => 0);
     if (current && offsets.every((offset) => offset === null)) return;
-    busy.current = true;
+    busy.current = key;
     setLoading(true);
     const asked = key;
     void Promise.allSettled(sources.map((source, index) => offsets[index] === null ? Promise.resolve({ items: [] as Meta[], nextOffset: null })
@@ -151,7 +152,10 @@ export function useDiscoverPreset(filter: DiscoverFilter, find: (type: string, i
         return { key: asked, failed: failed && !before.length, items: [...before, ...mixed.filter((item) => !seen.has(item.meta.type + item.meta.id))],
           offsets: pages.map((page, index) => page.status === "fulfilled" ? page.value.nextOffset : offsets[index]) };
       });
-    }).finally(() => { busy.current = false; if (live.current === asked) setLoading(false); });
+    }).finally(() => {
+      if (busy.current === asked) busy.current = null;
+      if (live.current === asked || busy.current === null) setLoading(false);
+    });
   }, [active, key, current]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!current) load(); }, [current, load]);
   return {

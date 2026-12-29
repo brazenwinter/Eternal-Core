@@ -61,27 +61,44 @@ pub fn space() -> Space {
 }
 
 /// Frees what the player said yes to: only items `space()` lists right now; moved to the Recycle Bin.
+/// Core 3.4.0 (code check notes N0091, N1299): the records change only for items still listed, and they change first
+/// (a full disk can refuse the records write, so nothing moves then); a folder the Recycle Bin didn't take gets its
+/// record back.
 pub fn free(chosen: &[Spare]) -> Result<u64, String> {
     let _guard = super::game::ops();
     let now = space();
-    let mut paths: Vec<PathBuf> = Vec::new();
-    let mut freed = 0;
+    let mut listed: Vec<Spare> = Vec::new();
     for item in chosen {
-        let Some(listed) = now.spare.iter().find(|spare| spare.path == item.path && spare.kind == item.kind) else { continue };
-        paths.push(PathBuf::from(&listed.path));
-        freed += listed.bytes;
+        if let Some(found) = now.spare.iter().find(|spare| spare.path == item.path && spare.kind == item.kind) {
+            if !listed.iter().any(|kept| kept.path == found.path) { listed.push(found.clone()); }
+        }
     }
-    if paths.is_empty() { return Ok(0); }
-    places::to_recycle_bin(&paths)?;
-    let kinds: Vec<(String, String, String)> = chosen.iter().filter_map(|item| Some((item.game_id.clone(), item.mod_id.clone()?, item.kind.clone()))).collect();
+    if listed.is_empty() { return Ok(0); }
+    let before = store::read(|db| db.games.clone())?;
     store::allow_shrink();
     store::change(|db| {
-        for (game_id, mod_id, kind) in &kinds {
-            let Some(game) = db.games.get_mut(game_id) else { continue };
-            if kind == "off-mod" { game.mods.retain(|entry| &entry.id != mod_id); }
-            if kind == "old-version" { if let Some(entry) = game.mods.iter_mut().find(|entry| &entry.id == mod_id) { entry.previous = None; } }
+        for item in &listed {
+            let (Some(game), Some(mod_id)) = (db.games.get_mut(&item.game_id), item.mod_id.as_ref()) else { continue };
+            if item.kind == "off-mod" { game.mods.retain(|entry| &entry.id != mod_id); }
+            if item.kind == "old-version" { if let Some(entry) = game.mods.iter_mut().find(|entry| &entry.id == mod_id) { entry.previous = None; } }
         }
         Ok(())
     })?;
-    Ok(freed)
+    let paths: Vec<PathBuf> = listed.iter().map(|item| PathBuf::from(&item.path)).collect();
+    let moved = places::to_recycle_bin(&paths);
+    let left: Vec<&Spare> = listed.iter().filter(|item| PathBuf::from(&item.path).exists() && item.mod_id.is_some()).collect();
+    if !left.is_empty() {
+        let _ = store::change(|db| {
+            for item in &left {
+                let (Some(old), Some(mod_id)) = (before.get(&item.game_id), item.mod_id.as_ref()) else { continue };
+                let Some(game) = db.games.get_mut(&item.game_id) else { continue };
+                let Some(was) = old.mods.iter().find(|entry| &entry.id == mod_id) else { continue };
+                if item.kind == "off-mod" && !game.mods.iter().any(|entry| &entry.id == mod_id) { game.mods.push(was.clone()); }
+                if item.kind == "old-version" { if let Some(entry) = game.mods.iter_mut().find(|entry| &entry.id == mod_id) { entry.previous = was.previous.clone(); } }
+            }
+            Ok(())
+        });
+    }
+    moved?;
+    Ok(listed.iter().filter(|item| !PathBuf::from(&item.path).exists()).map(|item| item.bytes).sum())
 }

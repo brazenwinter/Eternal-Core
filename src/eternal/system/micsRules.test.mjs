@@ -2,7 +2,7 @@
 // Core 3.2.0 (board M32Mics): the Microphones page's words and choices (micsRules.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inUseLine, loudness, movedOrder, pcmSamples, pickAfter, rowLine, shortName, stateWord } from "./micsRules.ts";
+import { inUseLine, loudness, mergedMicOrder, movedOrder, pcmSamples, pickAfter, rowLine, shortName, stateWord } from "./micsRules.ts";
 
 const row = (over) => ({ id: "x", name: "Microphone (USB Audio)", kind: "other", live: false, silent: false, muted: false, picked: false, entry: "id:x", ...over });
 
@@ -41,4 +41,12 @@ test("three seconds of him, played once", () => {
   assert.equal(samples[0], 0);
   assert.ok(Math.abs(samples[1] - 32767 / 32768) < 1e-6);
   assert.equal(samples[2], -1);
+});
+
+test("Core 3.4.0 (N0566): a move keeps mics that aren't plugged in at their place", () => {
+  // The clip-on (b) is unplugged; a and c swap on screen.
+  assert.deepEqual(mergedMicOrder(["a", "b", "c"], ["c", "a"]), ["c", "b", "a"]);
+  assert.deepEqual(mergedMicOrder([], ["c", "a"]), ["c", "a"], "nothing saved yet");
+  assert.deepEqual(mergedMicOrder(["a", "b"], ["d", "a"]), ["d", "b", "a"], "a new mic moved up takes the shown place");
+  assert.deepEqual(mergedMicOrder(["a", "b"], ["a", "d"]), ["a", "b", "d"], "one never saved goes at the end");
 });

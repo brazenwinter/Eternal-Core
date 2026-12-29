@@ -113,12 +113,17 @@ pub fn set(order: Vec<String>, picked: Option<String>) {
     let picked = picked.filter(|id| !id.is_empty() && id.len() <= 1024);
     let changed = with(|state| {
         let changed = state.order != order || state.picked != picked;
+        if state.picked != picked && picked.is_some() { PICK_CHANGED.store(true, std::sync::atomic::Ordering::Release); }
         state.order = order;
         state.picked = picked;
         changed
     });
     if changed { crate::log::info("[core:mic] the order or the hand-picked mic changed on the Microphones page"); }
 }
+
+/// Core 3.4.0: a new hand-picked mic since the last look (read once).
+static PICK_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn pick_changed() -> bool { PICK_CHANGED.swap(false, std::sync::atomic::Ordering::AcqRel) }
 
 pub fn order() -> Vec<String> { with(|state| state.order.clone()) }
 pub fn picked() -> Option<String> { with(|state| state.picked.clone()) }
@@ -150,7 +155,9 @@ const PROBE_FOR: Duration = Duration::from_millis(400);
 
 /// Listens to each clip-on receiver for a moment (every 4 s, only while one is plugged in) and keeps its quiet count. Runs on
 /// mic.rs's own thread. Returns the clip-ons whose state changed: (name, now switched off).
-pub fn probe(devices: &[(String, String, bool)]) -> Vec<(String, bool)> {
+pub fn probe(devices: &[(String, String, bool)], muted: bool) -> Vec<(String, bool)> {
+    // Core 3.4.0: muted mics send all-zero samples; the quiet counts wait until the mute is off.
+    if muted { return Vec::new(); }
     let clip_ons: Vec<&(String, String, bool)> = devices.iter().filter(|(_, name, pad)| rules::kind_of(name, *pad) == Kind::Dji).collect();
     if clip_ons.is_empty() {
         with(|state| state.quiet.clear());

@@ -39,7 +39,9 @@ export async function tryScreen(display: string) {
 
 /** "Go back", or nobody answered (Rust is back already then, and this only tidies up). */
 export async function screenBack() {
-  if (!useScreens.getState().trying) return;
+  // 3.4.0 (N1405): not while "Keep it" saves; the keep ends the trial itself, kept or not.
+  const { trying, busy } = useScreens.getState();
+  if (!trying || busy) return;
   useScreens.setState({ trying: null });
   const status = await run(() => core<ScreenStatus>("core_screen_done", { kept: false }));
   if (status) useScreens.setState({ status });

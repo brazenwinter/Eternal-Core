@@ -161,7 +161,12 @@ fn configure_motion(text: &mut String, player: usize, guid: &str, port: usize) -
     for (side, stock_key) in [("left", "code:55"), ("right", "code:56")] {
         let key = format!("player_{player}_motion{side}");
         let previous = value(text, "Controls", &key);
-        let managed = value(text, "Aster", &key).is_some_and(|owned| Some(owned) == previous);
+        // Core 3.5.0 (code check N0721): Eden drops the [Aster] section when it saves, so a binding that is exactly the text
+        // Aster writes for the Sony pad it names counts as Aster's too, and follows the slot to the next pad.
+        let ours = |value: &str| sdl_device(value).is_some_and(|(guid, port)| sony_motion(guid)
+            && value == format!("\"engine:sdl,guid:{guid},port:{port},pad:0,motion:0\""));
+        let managed = value(text, "Aster", &key).is_some_and(|owned| Some(owned) == previous)
+            || previous.is_some_and(ours);
         let default = value(text, "Controls", &format!("{key}\\default"));
         // Eden saves an empty binding as [empty] and drops Aster's own section when it saves its settings.
         if !managed && previous.is_some_and(|value| !stock_motion(value, stock_key) && !empty_binding(value))
@@ -241,7 +246,8 @@ fn pads_for(original: &str, connected: &[[u8; 16]], sdl3: bool) -> Option<String
         let default_keyboard = binding.contains("engine:keyboard") &&
             (value(text, "Controls", &format!("{button_key}\\default")) != Some("false")
                 || binding.trim_matches('"') == "engine:keyboard,code:67,toggle:0");
-        if owned_by_aster || binding.trim_matches('"').is_empty() || default_keyboard {
+        // Core 3.5.0 (code check N0723): Eden saves a cleared button as [empty], which is no manual mapping either.
+        if owned_by_aster || empty_binding(binding) || default_keyboard {
             automatic.push((player, owned_by_aster, connected_key));
         } else if value(text, "Controls", &connected_key) != Some("false") {
             if let Some((guid, port)) = sdl {
@@ -287,9 +293,16 @@ pub(crate) fn defaults(user: &Path) -> Result<bool, String> {
     if config.join(MARKER).exists() { return Ok(false); }
     fs::create_dir_all(&config).map_err(|error| error.to_string())?;
     let file = config.join("qt-config.ini");
-    let mut text = read(&file)?.replace("\r\n", "\n");
+    let original = read(&file)?;
+    let mut text = original.replace("\r\n", "\n");
     for (section, key, value) in DEFAULTS { set(&mut text, section, key, value); }
-    fs::write(&file, text).map_err(|error| error.to_string())?;
+    // N0719 (Core 3.4.0, emu slice): his existing settings are kept beside it first. Code check 60 (saves slice): the new
+    // text goes in through a temporary file and a rename, so a failed write never leaves an emptied qt-config.ini.
+    if !original.trim().is_empty() {
+        let kept = config.join("qt-config.ini.core-before-defaults");
+        if !kept.exists() { fs::write(&kept, &original).map_err(|error| error.to_string())?; }
+    }
+    crate::eternal::safe_files::write_replace(&file, text.as_bytes()).map_err(|error| error.to_string())?;
     fs::write(config.join(MARKER), "").map_err(|error| error.to_string())?;
     Ok(true)
 }
@@ -299,7 +312,7 @@ pub(crate) fn prepare(user: &Path) -> Result<String, String> {
     let wrote_defaults = defaults(user)?;
     let file = user.join("config").join("qt-config.ini");
     let current = read(&file)?;
-    let connected = crate::guide::connected_pad_guids();
+    let connected = crate::eternal::steam_controller::pad_guids_for_emulators(); // Core 3.4.0: a Steam Controller as its virtual pad
     let mut launch_config = current.clone();
     // Eden's ConfirmStop enum is Always=0, BasedOnGame=1, Never=2.
     if value(&launch_config, "UI", "confirmStop") != Some("2")
@@ -340,6 +353,14 @@ mod tests {
         let switched = pads(&motion, &[BITDO]).unwrap();
         assert_eq!(value(&switched, "Controls", "player_0_motionleft"), Some("\"\""));
         assert_eq!(value(&switched, "Controls", "player_0_motionright"), value(original, "Controls", "player_0_motionright"));
+    }
+
+    #[test]
+    fn core_lows_motion_follows_the_slot_after_eden_drops_asters_section() {
+        let motion = pads("", &[SONY]).unwrap();
+        let saved = motion.split("\n[Aster]").next().unwrap().to_owned();
+        let switched = pads(&saved, &[BITDO]).unwrap();
+        assert_eq!(value(&switched, "Controls", "player_0_motionleft"), Some("\"\""));
     }
 
     #[test]

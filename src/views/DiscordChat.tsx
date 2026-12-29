@@ -85,7 +85,7 @@ export function ActionSheet({ sheet }: { sheet: Sheet }) {
     </div>}
     {sheet.gifs !== undefined && <SetupScroll label="GIF" frameClassName="is-panel-list dc-sheet-frame" className="dc-gif-grid">
       {sheet.gifs === null ? <div className="dc-gif-wait" tabIndex={-1} data-dc-item data-dc-key="gif-wait" data-dc-entry=""><AsterLoader variant="block" delay={150} /></div>
-        : !sheet.gifs.length ? <AsterState kind="empty" compact title={t("No GIFs")} />
+        : !sheet.gifs.length ? <div className="dc-sheet-wait" tabIndex={-1} data-dc-item data-dc-key="gif-empty" data-dc-entry=""><AsterState kind="empty" compact title={t("No GIFs")} /></div>
         : sheet.gifs.map((gif, index) => <button key={gif.id} type="button" className="dc-gif" role="menuitem" data-dc-item data-dc-key={"gif:" + gif.id}
           data-dc-entry={index === 0 ? "" : undefined} data-dc-hint="Send" aria-label={gif.label ?? "GIF"} onClick={() => sheet.onGif?.(gif.id)}>
           <AwaitedPicture candidates={[gif.src]} fallback={<span className="dc-shot-missing"><Icon name="image" /></span>} />
@@ -94,6 +94,9 @@ export function ActionSheet({ sheet }: { sheet: Sheet }) {
     {sheet.loading && <div className="dc-sheet-wait" tabIndex={-1} data-dc-item data-dc-key="sheet-wait" data-dc-entry=""><AsterLoader variant="block" delay={150} /></div>}
     {sheet.error && <div className="dc-sheet-wait"><AsterState kind="error" compact title={t(sheet.error)} actions={sheet.onRetry && <SetupAction compact data-dc-item
       data-dc-key="sheet-retry" data-dc-entry="" data-dc-hint="Try again" onClick={sheet.onRetry}>{t("Try again")}</SetupAction>} /></div>}
+    {/* Core 3.4.0 (code check 26): an empty sheet still holds the focus, so the pad keeps working and B closes it. */}
+    {!sheet.rows.length && !sheet.emoji && sheet.gifs === undefined && !sheet.loading && !sheet.error &&
+      <div className="dc-sheet-wait" tabIndex={-1} data-dc-item data-dc-key="sheet-empty" data-dc-entry=""><AsterState kind="empty" compact title={t("Nothing here")} /></div>}
     {!!sheet.rows.length && <SetupScroll label={sheet.title} frameClassName="is-panel-list dc-sheet-frame" className="dc-msg-menu-rows">
       {sheet.rows.map((row, index) => <PanelRowButton key={row.key} role={row.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={row.checked}
         className={(row.danger ? "is-danger " : "") + (row.checked ? "is-checked" : "")} row={{ label: row.label, detail: row.detail, value: row.checked ? <Icon name="check" /> : undefined }}

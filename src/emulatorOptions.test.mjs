@@ -200,6 +200,7 @@ test("per-console browser clears setup and leaves text input in front", () => {
 test("an idle game viewer hides the whole footer and disables both interactive groups", () => {
   const styles = read("./styles.css");
   const hints = read("./components/Hints.tsx");
+  // Core 3.5.0: without Aster 1.3's hold Back for Home there is no "holding" here.
   assert.ok(hints.includes("singleLine || tutorial ? undefined : top?.viewer"));
   assert.ok(hints.includes('inert={viewer === "idle" || undefined}'));
   const active = styles.split(".app > .hintbar[data-viewer] {")[1].split("}")[0];

@@ -125,6 +125,20 @@ fn cemu_managed_pad(player: usize, profile: &str) -> Option<CemuPad> {
     profile.lines().eq(cemu_profile_for(player, &pad).lines()).then_some(pad)
 }
 
+/// Core 3.4.0: a profile (anyone's) whose controller is an SDL or XInput pad that none of the connected pads is. Keyboard,
+/// DSU and other kinds are never stale: they don't name a pad.
+fn cemu_stale(profile: &str, pads: &[CemuPad]) -> bool {
+    let field = |tag: &str| profile.split_once(&format!("<{tag}>"))
+        .and_then(|(_, rest)| rest.split_once(&format!("</{tag}>"))).map(|(value, _)| value.trim());
+    match field("api") {
+        Some("SDLController") => field("uuid").is_some_and(|uuid|
+            !pads.iter().any(|pad| matches!(pad, CemuPad::Sdl(own) if own.eq_ignore_ascii_case(uuid)))),
+        Some("XInput") => field("uuid").and_then(|uuid| uuid.parse::<u32>().ok())
+            .is_some_and(|slot| !pads.contains(&CemuPad::XInput(slot))),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 fn cemu_managed_guid(profile: &str) -> Option<String> {
     match cemu_managed_pad(0, profile)? {
@@ -136,7 +150,7 @@ fn cemu_managed_guid(profile: &str) -> Option<String> {
 /// The connected pads Cemu can be told about, in connection order (Andrea, 17 Dec: the first pad connected is
 /// player 1, the next player 2, and the others move up when one goes). Each pad by the way that suits it.
 fn cemu_pads(sdl3: bool) -> Vec<CemuPad> {
-    cemu_pads_for(crate::guide::connected_pads().into_iter().map(|pad| (pad.guid, pad.xinput_slot)), sdl3)
+    cemu_pads_for(crate::eternal::steam_controller::pads_for_emulators().into_iter().map(|pad| (pad.guid, pad.xinput_slot)), sdl3)
 }
 
 /// Andrea, 23 Dec: «Sistemali tutti». A pad that is neither Sony's nor on XInput (a Switch Pro Controller)
@@ -170,10 +184,20 @@ pub(super) fn prepare_cemu(portable: &Path, sdl3: bool) -> Result<bool, &'static
     for player in 0..4 {
         let path = folder.join(format!("controller{player}.xml"));
         let original = read_firmware_config(&path, CEMU_ERROR)?;
-        // A profile made in Cemu stays; only an absent one or exactly Aster's layout is replaced.
+        // A profile made in Cemu stays; only an absent one or exactly Aster's layout is replaced. Core 3.4.0 (his 26 Dec
+        // "Nothing works on cemu"): also one someone else made (an old EmuDeck one) for a pad that isn't connected, when a
+        // connected pad can take that player; the old file is kept beside it first.
         let owned = match original.as_deref() {
             None => true,
-            Some(profile) => cemu_managed_pad(player, profile).is_some(),
+            Some(profile) if cemu_managed_pad(player, profile).is_some() => true,
+            Some(profile) if pads.get(player).is_some() && cemu_stale(profile, &pads) => {
+                let backup = folder.join(format!("controller{player}.xml.core-before"));
+                if fs::symlink_metadata(&backup).is_err() { fs::copy(&path, &backup).map_err(|_| CEMU_ERROR)?; }
+                crate::log::info(&format!("[core:emu] Cemu: player {} had a layout for a controller that isn't connected; replaced (old one kept as {})",
+                    player + 1, backup.display()));
+                true
+            }
+            Some(_) => false,
         };
         if !owned { continue; }
         match pads.get(player) {
@@ -210,6 +234,17 @@ mod tests {
         assert_eq!(field("uuid"), Some("0_0300e19e4c050000e60c000000006800"));
         assert_eq!(field("motion"), Some("true"));
         assert_eq!(controller.descendants().filter(|node| node.has_tag_name("entry")).count(), 24);
+    }
+
+    #[test]
+    fn a_layout_for_a_controller_that_is_gone_is_stale_but_a_keyboard_one_never() {
+        let theirs = "<emulated_controller><type>Wii U GamePad</type><controller><api>SDLController</api><uuid>0_03000000de2800000413000000006800</uuid></controller></emulated_controller>";
+        assert!(cemu_stale(theirs, &[CemuPad::XInput(0)]));
+        assert!(!cemu_stale(theirs, &[CemuPad::Sdl("0_03000000de2800000413000000006800".into())]));
+        let xinput = "<controller><api>XInput</api><uuid>2</uuid></controller>";
+        assert!(cemu_stale(xinput, &[CemuPad::XInput(0)]));
+        assert!(!cemu_stale(xinput, &[CemuPad::XInput(2)]));
+        assert!(!cemu_stale("<controller><api>Keyboard</api><uuid>keyboard</uuid></controller>", &[CemuPad::XInput(0)]));
     }
 
     #[test]

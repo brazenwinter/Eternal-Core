@@ -31,6 +31,19 @@ fn skip_welcome(root: &Path, document: &mut DocumentMut) -> bool {
     true
 }
 
+/// Core 3.4.0 ("emulator update prompts", his 26 Dec "Yes, add both"): Core's own xemu never asks to update itself; Core
+/// keeps it up to date. The key is xemu's own (config_spec.yml: general.updates.check, a bool, true by default).
+fn quiet_updates(document: &mut DocumentMut) -> bool {
+    let now = document.get("general").and_then(Item::as_table_like).and_then(|general| general.get("updates"))
+        .and_then(Item::as_table_like).and_then(|updates| updates.get("check")).and_then(Item::as_bool);
+    if now == Some(false) { return false; }
+    let Some(general) = table_at(document.as_table_mut(), "general") else { return false };
+    let Some(updates) = table_at(general, "updates") else { return false };
+    updates.insert("check", toml_edit::value(false));
+    crate::log::info("[core:emu] xemu: its own update check is off (Core keeps it up to date)");
+    true
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct VideoSettings {
     scale: Option<i64>,
@@ -148,7 +161,7 @@ fn update_profile(root: &Path, preference: Option<GraphicsPreference>, monitor: 
     if !plain_path(&config) || !missing(&backup) && (!plain_path(&backup) || !backup.is_file()) { return Err(CONFIG_ERROR); }
     let original = read_firmware_config(&config, CONFIG_ERROR)?.ok_or(CONFIG_ERROR)?;
     let mut document = original.parse::<DocumentMut>().map_err(|_| CONFIG_ERROR)?;
-    let welcome_changed = skip_welcome(root, &mut document);
+    let welcome_changed = skip_welcome(root, &mut document) | quiet_updates(&mut document); // 3.4.0: and no update prompt
     let before = read_video(&document)?;
     let mut applied = before.clone();
     if before.exclusive == Some(true) { applied.exclusive = Some(false); }
@@ -243,4 +256,20 @@ fn restore_profile(root: &Path) -> Result<(), &'static str> {
         write_emulator_config(&config, Some(&original), &document.to_string(), CONFIG_ERROR)?;
     }
     fs::remove_file(journal).map_err(|_| CONFIG_ERROR)
+}
+
+#[cfg(test)]
+mod core_update_tests {
+    use super::*;
+
+    #[test]
+    fn core_s_xemu_never_asks_to_update_itself() {
+        let mut document = "[general]\nshow_welcome = false\n".parse::<DocumentMut>().unwrap();
+        assert!(quiet_updates(&mut document));
+        assert_eq!(document["general"]["updates"]["check"].as_bool(), Some(false));
+        assert!(!quiet_updates(&mut document), "already off: nothing changes");
+        let mut on = "[general.updates]\ncheck = true\n".parse::<DocumentMut>().unwrap();
+        assert!(quiet_updates(&mut on));
+        assert_eq!(on["general"]["updates"]["check"].as_bool(), Some(false));
+    }
 }

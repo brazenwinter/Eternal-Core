@@ -12,8 +12,7 @@ import { isCatalog, isGame, isStoreItem, openSignIn, steamAchievementSession, us
 import type { Game, Running } from "../types";
 import { AchievementList, TROPHY } from "./AchievementList";
 import { useHints } from "./Hints";
-import { Img } from "./Img";
-import { CarouselPicture, carouselMotion, decodePicture, pictureSources, readyPicture, useCarousel } from "./ControlCenterCarousel";
+import { cardPictureSources, CarouselPicture, carouselMotion, decodePicture, nextPicture, readyPicture, useCarousel } from "./ControlCenterCarousel";
 import "./control-center-session.css";
 import { isTool } from "../eternal/utilities"; // Core: tools live in the Tools widget
 import { isParked } from "../eternal/resume/parked"; // Core 2.2.0: a suspended game is not the one being played
@@ -73,25 +72,27 @@ export function useSessionAchievements(game: Game, requested = false) { // Core:
   const cacheKey = allowPublicCatalog ? `${game.id}|catalog` : game.id;
   const [revision, setRevision] = useState(0);
   const session = useStore(() => game.source === "steam" ? steamAchievementSession() : 0);
+  // Core 3.4.0 (code check N0985): the list is kept with the game it belongs to, so a card that stays up while the
+  // game changes never shows the last game's achievements.
   const [state, setState] = useState(() => ({
-    session, result: (canLoad ? achievementCache.get(cacheKey)?.result : undefined) ?? emptyAchievements,
+    session, key: cacheKey, result: (canLoad ? achievementCache.get(cacheKey)?.result : undefined) ?? emptyAchievements,
   }));
   useEffect(() => {
-    if (!canLoad) { setState({ session, result: emptyAchievements }); return; }
+    if (!canLoad) { setState({ session, key: cacheKey, result: emptyAchievements }); return; }
     let active = true;
     const current = () => active && (game.source !== "steam" || session === steamAchievementSession());
     const refresh = () => {
       if (!current()) return;
       const cached = achievementCache.get(cacheKey);
       if (cached?.expires && cached.expires > Date.now()) {
-        setState({ session, result: cached.result });
+        setState({ session, key: cacheKey, result: cached.result });
         return;
       }
       void loadAchievements(game.id, game.source, cacheKey, allowPublicCatalog).then(result => {
         if (!current()) return;
         setState(previous => ({
-          session,
-          result: !result.list && game.source !== "epic" && previous.session === session
+          session, key: cacheKey,
+          result: !result.list && game.source !== "epic" && previous.session === session && previous.key === cacheKey
             ? { ...previous.result, error: result.error } : result,
         }));
         if (result.list && !result.catalogOnly) rememberAchievements(game.id, result.list);
@@ -102,15 +103,15 @@ export function useSessionAchievements(game: Game, requested = false) { // Core:
     if (!achievementCache.get(cacheKey)) {
       void readSavedAchievements(game.id, game.source).then((list) => {
         if (!list || !current()) return;
-        setState((previous) => previous.session === session && previous.result.list
-          ? previous : { session, result: { list, error: null, catalogOnly: false } });
+        setState((previous) => previous.session === session && previous.key === cacheKey && previous.result.list
+          ? previous : { session, key: cacheKey, result: { list, error: null, catalogOnly: false } });
       });
     }
     refresh();
     const timer = window.setInterval(refresh, expiry);
     return () => { active = false; window.clearInterval(timer); };
   }, [canLoad, credentials, game.id, game.source, cacheKey, allowPublicCatalog, revision, session]);
-  const visible = state.session === session && canLoad ? state.result : emptyAchievements;
+  const visible = state.session === session && state.key === cacheKey && canLoad ? state.result : emptyAchievements;
   return { ...visible, supported, refresh: () => {
     if (game.source === "steam" && session !== steamAchievementSession()) return;
     // The list on screen stays while it is read again.
@@ -119,7 +120,7 @@ export function useSessionAchievements(game: Game, requested = false) { // Core:
   } };
 }
 
-function useElapsed(start: number) {
+function useElapsed(start: number, asleep = 0) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!Number.isFinite(start) || start <= 0) return;
@@ -127,16 +128,31 @@ function useElapsed(start: number) {
     return () => window.clearInterval(timer);
   }, [start]);
   if (!Number.isFinite(start) || start <= 0 || start > now / 1000 + 2) return null;
-  const seconds = Math.max(0, Math.floor(now / 1000 - start));
+  const seconds = Math.max(0, Math.floor(now / 1000 - start - asleep));
   const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
   const two = new Intl.NumberFormat(locale(), { minimumIntegerDigits: 2, useGrouping: false });
   return (parts[0] ? [parts[0].toLocaleString(locale()), two.format(parts[1])] : [parts[1].toLocaleString(locale())]).concat(two.format(parts[2])).join(":");
 }
 
+const gamePicture = (game: Game) => cardPictureSources([...game.art.hero, ...game.art.cover]);
+
 function SessionPreview({ session }: { session: ActiveSession }) {
   const { game, running } = session;
+  // The copy the recently played games turn through: scaled, decoded once and kept for the next opening.
+  const sources = gamePicture(game);
+  const [, setPrepared] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void decodePicture(sources).then(() => { if (active) setPrepared((value) => value + 1); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sources.join("|")]);
+  const picture = readyPicture(sources);
   return <div className="cc-session-preview">
-    <span className="cc-session-backdrop" aria-hidden="true"><Img srcs={game.art.hero} /></span>
+    <span className="cc-session-backdrop" aria-hidden="true">
+      {picture && <img key={picture} src={picture} alt="" decoding="sync" draggable={false} className="is-loaded"
+        onError={(event) => nextPicture(event.currentTarget, sources)} />}
+    </span>
     <b>{game.name}<ScalingBadge game={game.id} />{/* Core: Lossless Scaling */}</b>
     {running.detected ? <SessionStats session={session} /> :
       <span className="cc-session-time"><span className="live-dot" />{t("Running")}</span>}
@@ -145,7 +161,7 @@ function SessionPreview({ session }: { session: ActiveSession }) {
 }
 
 function SessionStats({ session: { game, running } }: { session: ActiveSession }) {
-  const elapsed = useElapsed(running.startedAt);
+  const elapsed = useElapsed(running.startedAt, running.asleep);
   const achievements = useSessionAchievements(game);
   const unlocked = achievements.list?.filter((item) =>
     item.unlocked && item.unlockedAt != null && item.unlockedAt >= running.startedAt
@@ -186,8 +202,6 @@ export function GameSessionPreview({ selected, select, open, inside, onPaged }: 
   return <RecentGames games={recent} selected={selected} select={select} open={open} inside={inside} />;
 }
 
-const gamePicture = (game: Game) => pictureSources([...game.art.hero, ...game.art.cover]);
-
 /** The recently played games, one page each, turning like the News widget. */
 function RecentGames({ games, selected, select, open, inside }: {
   games: Game[]; selected?: string | null; select: (id: string) => void; open: (id: string) => void; inside: boolean;
@@ -199,12 +213,13 @@ function RecentGames({ games, selected, select, open, inside }: {
     paused: inside || hovered, reduced, initialKey: selected, onShow: (game) => select(game.id),
   });
   const game = shown ?? games[0];
-  const picture = readyPicture(gamePicture(game));
+  const sources = gamePicture(game);
+  const picture = readyPicture(sources);
   return <div className="cc-session-preview is-paged" data-cc-pages={games.length}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
     <span className="cc-session-backdrop" aria-hidden="true">
       <AnimatePresence initial={false} custom={{ covered: !!picture }}>
-        <CarouselPicture key={game.id} src={picture} reduced={reduced} />
+        <CarouselPicture key={game.id} src={picture} sources={sources} reduced={reduced} />
       </AnimatePresence>
     </span>
     <div className="cc-session-captions">

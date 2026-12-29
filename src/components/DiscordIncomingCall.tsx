@@ -150,18 +150,20 @@ export function DiscordIncomingCall({ inControlCenter, host, onIncoming, onPrese
       if (applied && response === "accept") {
         setConfirmingVoice(ticket);
         void refreshDiscordState(false).finally(() => setConfirmingVoice(id => id === ticket ? undefined : id));
-      }
-      if ((visibleRing.current?.id ?? 0) !== ticket) return;
-      if (!applied) throw new DiscordApiFailure("failed");
-      api.log("info", `discord call: ${response} confirmed`);
-      setRinging(items => items.filter(item => item.channel !== channel));
-      if (response === "accept") {
+        // Core 3.4.0 (code check N0991): Discord may end its ring while the answer is on its way, which clears the
+        // visible ring before this reply lands. The call is connected either way, so the conversation, the tab and
+        // the voice listeners follow the answer before the ring check; only the banner state below waits on it.
+        api.log("info", "discord call: accept confirmed");
         const latest = currentCall.current;
         const conversation = (latest?.channel === channel ? latest.conversation : undefined) ?? call?.conversation ?? channel;
         if (discordChannel.test(conversation)) queueDiscordConversation(conversation);
         if (!fromGame && !inControlCenter) openDiscordTab();
         voiceListeners.forEach(listener => listener());
       }
+      if ((visibleRing.current?.id ?? 0) !== ticket) return;
+      if (!applied) throw new DiscordApiFailure("failed");
+      if (response !== "accept") api.log("info", `discord call: ${response} confirmed`);
+      setRinging(items => items.filter(item => item.channel !== channel));
     } catch (failure) {
       if ((visibleRing.current?.id ?? 0) !== ticket) return;
       const reason = discordErrorCode(failure);

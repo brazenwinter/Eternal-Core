@@ -365,8 +365,13 @@ pub async fn start(address: &str, choice: &Choice, kind: &str, only_dark: bool, 
         }
     };
     if let Err(error) = result {
-        crate::log::warn(&format!("[core:home] lights: {kind} scene \"{name}\" didn't run: {error}"));
-        return Err(error);
+        // Core 3.4.0: no answer in time doesn't mean the scene didn't run (a slow bulb); the read-back below still
+        // notes the room so the end can put it back. Only Home Assistant's own refusal stops here.
+        if error != "Home Assistant didn't answer" {
+            crate::log::warn(&format!("[core:home] lights: {kind} scene \"{name}\" didn't run: {error}"));
+            return Err(error);
+        }
+        crate::log::warn(&format!("[core:home] lights: {kind} scene \"{name}\" got no answer in time; noting the room anyway so it can go back"));
     }
     tokio::time::sleep(std::time::Duration::from_millis(SETTLE_MS)).await;
     // The reading after the change, tried three times: without it the end wouldn't know which lights to put back.
@@ -422,15 +427,26 @@ pub async fn end(address: &str, restore: bool) -> Result<Outcome, String> {
         (was.before.iter().filter(|light| now.iter().any(|current| current.id == light.id)).map(|light| light.id.clone()).collect(), Vec::new())
     };
     let mut restored = 0;
+    let mut failed: Vec<String> = Vec::new();
     for id in &back {
         let Some(before) = was.before.iter().find(|light| &light.id == id) else { continue };
         let (service, data) = restore_call(before);
         match call(address, "light", service, data).await {
             Ok(()) => restored += 1,
-            Err(error) => crate::log::warn(&format!("[core:home] lights: a light didn't go back: {error}")),
+            Err(error) => { crate::log::warn(&format!("[core:home] lights: a light didn't go back: {error}")); failed.push(id.clone()); }
         }
     }
     let ms = started.elapsed().as_millis() as u64;
+    if !failed.is_empty() {
+        // Core 3.4.0: the lights that didn't go back are kept, so the next end still puts them back, and the page hears
+        // "failed" rather than "restored".
+        let mut keep = was.clone();
+        keep.before.retain(|light| failed.contains(&light.id));
+        keep.checked = false;
+        crate::log::warn(&format!("[core:home] lights: {} ended; {} light(s) didn't go back and are kept for the next try", was.kind, failed.len()));
+        *slot = Some(keep);
+        return Ok(Outcome { done: "failed".into(), name: Some(was.name), changed: restored, left: left.len(), ms });
+    }
     crate::log::info(&format!("[core:home] lights: {} ended, room back as it was ({restored} restored, {} left alone: changed by hand) in {ms} ms",
         was.kind, left.len()));
     let done = if restored == 0 && !left.is_empty() { "left" } else { "restored" };

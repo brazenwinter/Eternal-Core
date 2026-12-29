@@ -99,6 +99,7 @@ export function fetchWeatherForecast(place: string, language: string, imperial: 
   return request;
 }
 
+/** Open-Meteo's WMO codes. 1 is a sky up to half covered, 96 and 99 a storm with hail. */
 export function weatherConditionName(code: number) {
   if (code === 0) return "Clear";
   if (code <= 2) return "Partly cloudy";
@@ -106,5 +107,7 @@ export function weatherConditionName(code: number) {
   if (code <= 48) return "Fog";
   if (code >= 95) return "Thunderstorms";
   if ((code >= 71 && code <= 77) || code >= 85) return "Snow";
+  if (code === 56 || code === 57 || code === 66 || code === 67) return "Freezing rain";
+  if (code >= 51 && code <= 55) return "Drizzle";
   return "Rain";
 }

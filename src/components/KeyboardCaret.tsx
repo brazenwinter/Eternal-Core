@@ -18,6 +18,7 @@ export function KeyboardCaret({ field, value, active }: {
     const cursor = mark.current;
     if (!show || !input || !scene || !measure || !cursor) return;
     const doc = input.ownerDocument;
+    const view = doc.defaultView ?? window;
     const range = doc.createRange();
     let frame = 0;
     const hide = () => {
@@ -63,7 +64,7 @@ export function KeyboardCaret({ field, value, active }: {
       input.dataset.asterPadCaret = "";
     };
     const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(sync);
+      if (!frame) frame = view.requestAnimationFrame(sync);
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(input);
@@ -74,7 +75,7 @@ export function KeyboardCaret({ field, value, active }: {
     sync();
     schedule();
     return () => {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       resize.disconnect();
       for (const event of ["input", "focus", "scroll"]) input.removeEventListener(event, schedule);
       input.removeEventListener("blur", hide);

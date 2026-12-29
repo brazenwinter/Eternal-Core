@@ -12,6 +12,7 @@
 // T13RomOptions and T13Dlc: Game settings and DLC first; Mark as complete, and on a ROM a red Uninstall that takes
 // a second press like every other game's (Vonn: "the same word as other games"), last. Install stays the main
 // button on a ROM's page until the ROM is here.
+import { useAdultOptionItems } from "../adult/optionRows"; // Core 3.5.0
 import { offersDlc } from "../../gameLanguages"; // Core 3.3.0
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { emulatedGameSettings } from "../../emulator";
@@ -32,7 +33,7 @@ import { forgeOptionItems } from "../forge/tile";
 import { pickedRommArt, setPickedRommArt } from "./rommArt";
 import { size as sizeText } from "../../util";
 import { sheetBox } from "./sheetBox";
-import { useIsSuspended } from "../resume/api";
+import { isSuspended, useIsSuspended } from "../resume/api";
 import { openQuickResumePage } from "../resume/open";
 import { useWalkthroughRow } from "./leftOff"; // 3.0.0: Walkthrough left the page for this sheet
 import { useSecondScreenItem } from "../screens/openSecond"; // 3.3.0 (S2): Open on the second screen
@@ -41,17 +42,25 @@ import { askUninstall } from "./uninstallAsk"; // 3.1.0 (L2): Core's own confirm
 import { openSavesFor } from "../saves/screens"; // 3.1.0 (board M31Saves): Options › Saves on an emulated game's page
 import { arcadeItems } from "../emulation/arcade"; // 3.3.0 (board T25Systems)
 import { useLightsOptionItem } from "../lights/lightsRows"; // 3.2.0 (board M32Lights)
+import { setEternal, useEternal } from "../settings"; import { finishKey } from "../jarvis/todayRules"; // 3.4.0 (tour 22)
+import { usePlayTogetherRows } from "../parsec/playTogether"; // 3.4.0 (tour 37)
 import "./options.css";
+import { useNewGameOptionItems } from "../newgames/Ports";
 import { CURVE, SEC } from "../look/motion";
+import { orderOptionSheet, type OrderGroups } from "./optionOrder"; // 3.4.0 (code check 23)
 
 type Item = { id: string; label?: string; icon?: ReactNode; checked?: boolean; busy?: boolean; note?: string; run: () => void;
   /** 2.0.0 sheet: a second line under the label, and a chevron for a row that opens a page. */
   sub?: string; chevron?: boolean;
   /** 2.1.0: a row that leaves for another place (Settings): the outward arrow instead of the chevron. */
-  external?: boolean };
+  external?: boolean;
+  /** 3.5.0 (drawing 61): a short value at the row's end ("Yes"). */
+  value?: string };
 
 const SETTINGS = <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>;
 const DLC = <path d="M9 4h4a1 1 0 0 1 1 1v1.5a1.5 1.5 0 0 0 3 0V5a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v4h-1.5a1.5 1.5 0 0 0 0 3H20v4a1 1 0 0 1-1 1h-4v-1.5a1.5 1.5 0 0 0-3 0V17H8a1 1 0 0 1-1-1v-3.5H5.5a1.5 1.5 0 0 1 0-3H7V5a1 1 0 0 1 1-1z" />;
+const PEOPLE = <><circle cx="9" cy="8" r="3.2" /><path d="M3 20c.6-3.4 3-5.4 6-5.4s5.4 2 6 5.4" /><circle cx="17" cy="9" r="2.6" /><path d="M16.5 14.6c2.4.3 4 2 4.5 4.6" /></>; // 3.4.0
+const FLAG = <><path d="M5 21V4" /><path d="M5 4h11l-2 4 2 4H5" /></>; // 3.4.0
 const CHECK = <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></>;
 const TRASH = <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />;
 const MOON = <path d="M17 3.5A8.5 8.5 0 1 0 20.5 15 7 7 0 0 1 17 3.5z" />;
@@ -62,6 +71,8 @@ const GONE = ["{name} is in the Recycle Bin. Install brings it back from RomM.",
 let goneLine = 0;
 
 async function uninstallRom(game: Game) {
+  // Core 3.4.0 (code check N1270): never under a running or suspended emulator.
+  if (useStore.getState().running.some((entry) => entry.id === game.id) || isSuspended(game.id)) throw new Error(t("Close the game first"));
   const saved = await emulatedGameSettings(game.id).catch(() => null);
   const paths = [saved?.romPath, ...(saved?.discs ?? []).map((disc) => disc.path)].filter((path): path is string => !!path);
   if (!paths.length) throw new Error(t("The game's file isn't on this PC"));
@@ -102,6 +113,8 @@ const STORE_UNINSTALL = ["itch", "battlenet", "gog", "ea", "ubisoft"];
 export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => void): { first: Item[]; last: Item[]; top: Item[]; mods: Item[]; end: Item[]; sheet: boolean; customize?: Item } {
   const faceLabel = useFaceLabels();
   const completed = useCompletedOn(game.id);
+  const nearEnd = useEternal("jarvisNearEnd") ?? []; // 3.4.0 (tour 22)
+  const playTogether = usePlayTogetherRows(!isEmulatedGame(game) && inLibrary, useStore((state) => state.running.some((entry) => entry.id === game.id)), PEOPLE); // 3.4.0 (tour 37)
   const { armed, arm, clear } = useArmed();
   const [busy, setBusy] = useState(false);
   // A RomM server title (not in the library yet) gets the sheet too: its Cancel left the page with the five tiles.
@@ -111,6 +124,8 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   const walkthrough = useWalkthroughRow(inLibrary ? game : null); // 3.0.0 (review L2)
   const lights = useLightsOptionItem(inLibrary ? game : null); // 3.2.0 (board M32Lights): the game's own scene
   const second = useSecondScreenItem(inLibrary ? game : null, close); // 3.3.0 (S2): only while the monitor is on
+  const newGames = useNewGameOptionItems(inLibrary ? game : null, close); // 3.4.0: Launch with, Not today, VR or TV
+  const adultItems = useAdultOptionItems(inLibrary || isRommServerGame(game) ? game : null); // 3.5.0 (drawing 61)
   const none = { first: [], last: [], top: [], mods: [], end: [], sheet: false };
   if (game.kind === "app" || game.site || isSteamUtility(game)) return none;
   const rom = isEmulatedGame(game);
@@ -120,6 +135,7 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   // Core 2.0.0: Forge's Mods profile (and Play patched/original), src/eternal/forge/tile.tsx; in the sheet, `mods`.
   const forgeRows = inLibrary ? forgeOptionItems(game) : [];
   const first: Item[] = [
+    ...newGames,
     ...arcadeItems(game, close), // Core 3.3.0: a game MAME and FinalBurn Neo both have: which one plays it
     ...rommVersionItems(game), // Core 2.4.0: a RomM game's other regions and revisions (one tile per game)
     ...(inLibrary ? [{ id: "core-game-settings", label: t("Game settings"), icon: SETTINGS, sub: t("Performance, launch options, controls"), chevron: true,
@@ -142,9 +158,14 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   ];
   const last: Item[] = inLibrary ? [
     { id: "core-mark-complete", label: t("Mark as complete"), icon: CHECK, checked: !!completed, sub: t("Moves it to the Complete tab"), run: () => void toggleComplete(game) },
+    // 3.4.0 (his 3.3.0 tour 22): his own answer, so Jarvis says "close to finishing" only when he or the story achievements say so.
+    ...(!completed ? [{ id: "core-near-end", label: t("Near the end"), icon: FLAG, checked: nearEnd.includes(finishKey(game)),
+      sub: t("Jarvis brings it up as close to finishing"), run: () => void setEternal({ jarvisNearEnd: nearEnd.includes(finishKey(game))
+        ? nearEnd.filter((key) => key !== finishKey(game)) : [...nearEnd.filter((key) => key !== finishKey(game)), finishKey(game)].slice(-300) }) }] : []),
+    ...playTogether,
   ] : [];
   const end: Item[] = [];
-  if (rom && inLibrary && game.installed && !isRommServerGame(game)) {
+  if (rom && inLibrary && game.installed && !isRommServerGame(game) && !running && !suspended) {
     const item: Item = {
       id: "core-rom-uninstall", icon: TRASH, busy,
       label: busy ? t("Uninstalling…") : armed === "rom" ? again : t("Uninstall"),
@@ -166,7 +187,7 @@ export function useCoreOptionItems(game: Game, inLibrary: boolean, close: () => 
   }
   if (!sheet) return { first, last, top: [], mods: [], end: [], sheet: false };
   // 2.1.0: Close game, Cancel and Manage in Steam are back on the page's row (GameTiles.tsx), so the sheet has no `top`.
-  const top: Item[] = [];
+  const top: Item[] = [...adultItems]; // Core 3.5.0 (drawing 61): Adult game first, and Leave Discord open for one
   const mods: Item[] = forgeRows;
   const storeGame = game.managedInstall || game.source === "xbox" || game.source === "steam" || STORE_UNINSTALL.includes(game.source);
   if (!rom && game.installed && storeGame && !running) {
@@ -211,19 +232,10 @@ const ASTER_SUBS: Record<string, string> = {
 /** The sheet's order (2.0.0, board T15Game); Aster mode and apps keep Aster's list as it is. */
 export function coreOptionOrder<I extends Item>(core: ReturnType<typeof useCoreOptionItems>, list: I[], openLook: () => void): I[] {
   if (!core.sheet) return list;
-  const by = new Map(list.map((item) => [item.id, item]));
-  const pick = (id: string) => { const item = by.get(id); if (item) by.delete(id); return item ? [{ ...item, sub: item.sub ?? (ASTER_SUBS[id] ? t(ASTER_SUBS[id]) : undefined) }] : []; };
-  const lookIds = ["artwork", "theme", "curtain"].filter((id) => by.has(id));
-  lookIds.forEach((id) => by.delete(id));
-  const look = lookIds.length ? [(core.customize ?? { id: "core-look", label: t("Customization"), icon: IMAGE, chevron: true, run: openLook }) as I] : [];
-  const coreIds = new Set([...core.first, ...core.last, ...core.top, ...core.mods, ...core.end].map((item) => item.id));
-  for (const id of coreIds) by.delete(id);
-  const settings = core.first.filter((item) => item.id === "core-game-settings") as I[];
-  const dlc = core.first.filter((item) => item.id === "core-dlc") as I[];
-  const walkthrough = core.first.filter((item) => item.id === "core-walkthrough") as I[]; // 3.0.0
-  const rest = [...pick("favorite"), ...pick("home-pin"), ...pick("emulator"), ...pick("enhancements"), ...pick("properties")];
-  return [...core.top as I[], ...settings, ...look, ...dlc, ...core.mods as I[], ...walkthrough, ...rest, ...[...by.values()],
-    ...core.last as I[], ...core.end as I[]];
+  // 3.4.0 (code check 23): optionOrder.ts keeps every row Core built; before, most of `first` was dropped.
+  return orderOptionSheet(core as unknown as OrderGroups<I>, list,
+    () => (core.customize ?? { id: "core-look", label: t("Customization"), icon: IMAGE, chevron: true, run: openLook }) as I,
+    (id) => (ASTER_SUBS[id] ? t(ASTER_SUBS[id]) : undefined));
 }
 
 /** The Artwork and theme page in the sheet: Aster's three rows, each opening its own page. */
@@ -240,7 +252,8 @@ export function CoreOptionSub({ item }: { item: object }) {
   return sub ? <span className="core-option-sub">{sub}</span> : null;
 }
 export function CoreOptionChevron({ item }: { item: object }) {
-  const { chevron, checked, external } = item as { chevron?: boolean; checked?: boolean; external?: boolean };
+  const { chevron, checked, external, value } = item as { chevron?: boolean; checked?: boolean; external?: boolean; value?: string };
+  if (value) return <span className="core-option-value">{value}</span>; // Core 3.5.0 (drawing 61)
   if (external) return <svg className="core-option-chevron is-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>;
   return chevron && checked === undefined
     ? <svg className="core-option-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
@@ -278,6 +291,7 @@ function useSheetBesideText(anchor: React.RefObject<HTMLElement | null>) {
       const text = Math.max(0, ...parts.map((part) => part.getBoundingClientRect()).filter((box) => box.width > 0 && box.top < window.innerHeight).map((box) => box.right));
       if (!text && !row) {
         ["--core-sheet-left", "--core-sheet-right", "--core-sheet-bottom"].forEach((name) => overlay.style.removeProperty(name));
+        overlay.removeAttribute("data-core-sheet-narrow");
         return;
       }
       const box = sheetBox(text, row, { width: window.innerWidth, height: window.innerHeight }, rem);
@@ -285,6 +299,7 @@ function useSheetBesideText(anchor: React.RefObject<HTMLElement | null>) {
       overlay.style.setProperty("--core-sheet-right", `${box.right}px`);
       if (box.bottom != null) overlay.style.setProperty("--core-sheet-bottom", `${box.bottom}px`);
       else overlay.style.removeProperty("--core-sheet-bottom");
+      overlay.toggleAttribute("data-core-sheet-narrow", box.narrow); // 3.5.0 (tour note 34): one column when space is short
     };
     place();
     const watch = new ResizeObserver(place);

@@ -34,6 +34,14 @@ const cap = (text: string) => text ? text.charAt(0).toUpperCase() + text.slice(1
 const round = (value: number) => Math.round(value * 10) / 10;
 const degrees = (value: number) => `${round(value)}°`;
 
+/** Core 3.4.0 (code check N0417, Vonn's yes 27 Dec 3:38 PM ET): the house stopped answering after it had been read. Every
+ *  tile (security ones too) then reads "Not answering" through tileValue, and the weather and the car leave Today, so no old
+ *  state such as "Locked" or "Closed" is ever shown as live. The next read that comes back replaces all of it by itself. */
+export function quietHub(hub: Hub): Hub {
+  return { ...hub, weather: null,
+    entities: hub.entities.map((entity) => ({ ...entity, state: "unavailable", level: null, current: null, source: null, action: null })) };
+}
+
 /** Whether a tile reads as on (lit, playing, open, unlocked or armed draw the eye the same way). */
 export function isOn(entity: HubEntity): boolean {
   return ["on", "playing", "paused", "idle", "open", "opening", "heat", "cool", "heat_cool", "auto", "unlocked"].includes(entity.state);

@@ -8,9 +8,12 @@ export type CoreGameSettings = {
   // OptiScaler and the performance overlay aren't kept here: the Control Center's own settings are the one
   // place for both (settings.aster.coreOptiGames and corePerfOverlay.games, src/eternal/perf/state.ts), since
   // it applies them; the Game settings page reads and writes those.
-  /** Frame limit in frames per second; 0 or missing: no limit. Kept only: Core has nothing yet that caps a game's
-   *  frame rate (no RTSS, and Lossless Scaling's profile has no cap). */
+  /** Frame limit in frames per second; 0 or missing: no limit. Core 3.4.0: applied through Radeon Chill while the game is in
+   *  front, put back when it closes (perf/frameLimit.ts). */
   frameLimit?: number;
+  /** Core 3.4.0 (board M34Frames): leave room for Lossless Scaling: while it makes frames for this game, Core lowers the limit
+   *  a little at a time while the card is full, then stops. His switch, off at first. */
+  frameRoom?: boolean;
   /** Windows HDR while this game runs: on, off, or as Windows has it. */
   hdr?: "on" | "off";
   /** Skip a launcher that is only a menu, where Core knows how (src-tauri/src/eternal/launch_skip.rs). Missing: on. */

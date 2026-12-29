@@ -94,7 +94,7 @@ export async function speakHome(text: string): Promise<boolean> {
       if (playing?.audio !== audio) return;
       duck(true);
       audio.play().then(() => { started = true; log(`speaking in home's voice (ready in ${spoken!.ms} ms)`); },
-        (error) => { log(`home's audio didn't play: ${String(error).slice(0, 80)}`, "warn"); stopSpeaking(); });
+        (error) => { if (playing?.audio !== audio) return; log(`home's audio didn't play: ${String(error).slice(0, 80)}`, "warn"); stopSpeaking(); }); // a newer answer stopped it
     });
   });
 }

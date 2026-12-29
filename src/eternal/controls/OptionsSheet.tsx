@@ -32,8 +32,10 @@ export function sharedRows(rows: readonly SheetRow[], close: () => void): Shared
   }));
 }
 
-export function OptionsSheet({ open, title, subject, rows, priority, onClose }: {
+export function OptionsSheet({ open, title, subject, rows, priority, onClose, fit }: {
   open: boolean;
+  /** 3.5.0 (T34Activities): only as tall as its choices. */
+  fit?: boolean;
   title?: string;
   /** What the options are for (the notice's or game's name), beside the title. */
   subject?: string;
@@ -42,7 +44,7 @@ export function OptionsSheet({ open, title, subject, rows, priority, onClose }: 
   onClose: () => void;
 }) {
   return <Sheet open={open && rows.length > 0} title={t(title ?? "Options")} context={subject}
-    sections={[{ rows: sharedRows(rows, onClose) }]} priority={priority} onClose={onClose} />;
+    sections={[{ rows: sharedRows(rows, onClose) }]} priority={priority} onClose={onClose} fit={fit} />;
 }
 
 const CHEVRON = <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>;

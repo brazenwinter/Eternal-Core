@@ -6,8 +6,13 @@ import { BIG_IDLE_MS, BIG_ROW, bigMayFade, bigRowEnabled, pressActsWhileFaded, s
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-test("the row has the nine controls of the board, in order", () => {
-  assert.deepEqual([...BIG_ROW], ["back", "play", "forward", "subtitles", "audio", "next", "corner", "full", "close"]);
+test("the row has the nine controls of the board, in order, and 3.4.0's Second screen after Corner", () => {
+  assert.deepEqual([...BIG_ROW], ["back", "play", "forward", "subtitles", "audio", "next", "corner", "screen", "full", "close"]);
+});
+
+test("3.4.0: Second screen can be pressed only while the monitor is on", () => {
+  assert.equal(bigRowEnabled("screen", {}), false);
+  assert.equal(bigRowEnabled("screen", { monitor: true }), true);
 });
 
 test("left and right skip what can't be pressed and stop at the ends", () => {

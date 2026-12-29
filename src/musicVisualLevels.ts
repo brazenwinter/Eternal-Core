@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef } from "react";
 import { isTauri } from "./api";
+import { outOfSight } from "./store";
 import type { VisualLevels } from "./components/nowPlayingVisualInput";
 
 const quiet: VisualLevels = { energy: 0, bass: 0, mid: 0, treble: 0 };
@@ -17,7 +18,7 @@ export function useProviderVisualLevels(provider: Meter | undefined, active: boo
     let alive = true;
     let pending = false;
     const update = async () => {
-      if (pending || document.hidden) return;
+      if (pending || outOfSight()) return;
       pending = true;
       try {
         const levels = provider === "spotifyConnect"

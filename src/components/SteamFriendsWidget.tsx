@@ -34,6 +34,8 @@ type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void
 export type History = { // Core 3.3.0: exported, for the Friends page (eternal/friends)
   messages: { text: string; mine: boolean; timestamp: number; invite?: number }[];
   elsewhere?: boolean;
+  /** Steam is closed: calls need it open, messages don't. */
+  openSteam?: boolean;
   voiceActive: boolean;
   canVoice: boolean;
   canSend: boolean;
@@ -53,7 +55,27 @@ function publish(next: Call) {
   call = next;
   observers.forEach(notify => notify());
 }
+// Core 3.5.0 (code check N1057): a call that ended outside Core (Steam restarting) while that friend's chat isn't open is
+// noticed by one shared check while any surface shows the call, instead of "Leave voice chat" staying for ever.
+let callWatchers = 0;
+let callWatch = 0;
+function watchCall() {
+  if (callWatchers++ > 0) return;
+  callWatch = window.setInterval(() => {
+    const key = call.active;
+    if (!key || call.pending) return;
+    const before = call;
+    void invoke<History>("steam_chat_history", { key }).then((history) => {
+      if (call === before && !history.voiceActive) publish({});
+    }, () => {});
+  }, 20_000);
+}
+function unwatchCall() {
+  if (--callWatchers > 0) return;
+  window.clearInterval(callWatch);
+}
 export function useCall() { // Core 3.3.0: exported
+  useEffect(() => { watchCall(); return unwatchCall; }, []);
   return useSyncExternalStore(subscribe, () => call);
 }
 export const steamCall = () => call; // Core 3.3.0
@@ -225,11 +247,13 @@ export function useChat(key: string, active: boolean, host: RefObject<HTMLElemen
           if (!history.voiceActive && call.active === key) publish({});
         }
       } catch {
-        if (live) setResult({ key });
+        // Core 3.4.0 (code check N1055): one failed refresh keeps the last good chat, so the keyboard and the message
+        // being typed stay; only a first read that fails shows the chat as unavailable.
+        if (live) setResult((old) => old?.key === key && old.history ? old : { key });
       } finally { pending = false; }
     }
     void read();
-    const timer = window.setInterval(read, 20_000);
+    const timer = window.setInterval(read, 8_000);
     view.addEventListener("visibilitychange", read);
     return () => {
       live = false;
@@ -281,7 +305,7 @@ function Composer({ contact, refresh, priority }: { contact: FriendView; refresh
       </button>}
     </div>
     {editing && <TextPrompt title={contact.name} hint={t("Write a message…")} initial={draft} maxLength={500}
-      inputPriority={priority + 1} passHome onDone={value => {
+      inputPriority={priority + 1} passHome page={write.current?.ownerDocument} onDone={value => {
         if (value !== null) { setDraft(value); setFailed(false); }
         returning.current = true;
         setEditing(false);
@@ -449,7 +473,7 @@ export function SteamFriendsWidget({ back, leave, priority }: { back: () => void
         <strong>{t(voice.active ? "In voice chat" : "Voice chat")}</strong>
         {voice.active && <span dir="auto">{people.find(p => p.key === voice.active)?.name}</span>}
         {voice.failed && (voice.failed === voice.active || voice.failed === selected?.key) && <small role="alert">{t("Voice chat failed")}</small>}
-        {!voice.active && chat && !chat.history?.canVoice && <small>{chat.history?.elsewhere ? t("Already in another voice chat") : t("Voice chat unavailable")}</small>}
+        {!voice.active && chat && !chat.history?.canVoice && <small>{chat.history?.elsewhere ? t("Already in another voice chat") : t(chat.history?.openSteam ? "Open Steam to use voice chat" : "Voice chat unavailable")}</small>}
       </div>
       {voice.active ? <HangUp /> : selected && chat?.history?.canVoice &&
         <button type="button" className="sf-action" data-sf="voice" aria-disabled={!!voice.pending}

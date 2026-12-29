@@ -163,6 +163,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
   const liveDraft = useRef(draft);
   liveDraft.current = draft;
   const editOrigin = useRef<"presets" | "discover" | "profile">("presets");
+  const exitSaveFailed = useRef(false);
   const firstEditStep = useRef(0);
   const presetsOrigin = useRef<"profiles" | "discover">("profiles");
   const presetFocus = useRef<string | undefined>(undefined);
@@ -187,6 +188,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
   const open = (next: Screen) => { if (entry && next === "profiles") return onClose(); setScreen(next); setIssue(""); };
   const edit = (value: SavedEmulatorProfile, origin: typeof editOrigin.current, folders: string[] = [], initialStep = 0) => {
     editOrigin.current = origin;
+    exitSaveFailed.current = false;
     firstEditStep.current = initialStep;
     setSuggestions(folders);
     setDraft(value);
@@ -355,7 +357,9 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     const saved = profiles.find((entry) => entry.preset === preset.id &&
       pathKey(entry.executable) === pathKey(emulator.executable));
     const initial = saved ?? createEmulatorProfile(preset);
-    const value = withDetectedExecutable({ ...initial, folder: onboardingFolder ?? (scannedRoot ? undefined : initial.folder) }, emulator);
+    // Core 3.4.0 (code check N1004): a profile that already has a ROM folder keeps it; the page saves on exit and
+    // shows no folder row, so a scan must never swap or clear it unseen.
+    const value = withDetectedExecutable({ ...initial, folder: onboardingFolder ?? saved?.folder ?? (scannedRoot ? undefined : initial.folder) }, emulator);
     const startAtFirmware = onboarding && preset.id !== "retroarch"
       && emuPath(value.executable, "exe");
     edit(value, "discover", emulator.romFolders, startAtFirmware ? 1 : 0);
@@ -389,9 +393,9 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     if (action !== "lb" && action !== "rb") return false;
     return goToStep(step + (action === "lb" ? -1 : 1));
   }, Layer.modal + 1, screen === "edit" && onboarding && !browse && !prompt && !working);
-  const save = async (importAfter = false) => {
-    if (!draft || committing.current) return;
-    if (!validateDraft()) { setStep(0); return; }
+  const save = async (importAfter = false): Promise<boolean> => {
+    if (!draft || committing.current) return false;
+    if (!validateDraft()) { setStep(0); return false; }
     committing.current = true;
     setWorking("save");
     let saved = false;
@@ -407,6 +411,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     } catch (error) { setIssue(errorText(error)); }
     finally { committing.current = false; setWorking(null); }
     if (saved && importAfter && draft.folder) void scan(draft.folder, draft);
+    return saved;
   };
   const remove = async () => {
     if (!profile || committing.current) return;
@@ -460,7 +465,16 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     if (screen === "edit") {
       if (advanced) return setAdvanced(false);
       if (flatEdit && draft) {
-        if (validateDraft()) return void save();
+        // Core 3.4.0 (code check N1002): when saving on the way out failed, the next B leaves without it instead of
+        // trying the same save again and again.
+        if (exitSaveFailed.current) {
+          exitSaveFailed.current = false;
+          toast(t("Changes not saved"), "warn");
+          setDraft(null);
+          if (entry === "custom") return onClose();
+          return setScreen(editOrigin.current);
+        }
+        if (validateDraft()) return void save().then((ok) => { exitSaveFailed.current = !ok; });
         toast(t("Enter a profile name, emulator executable and ROM formats."), "warn");
         setDraft(null);
         return setScreen(editOrigin.current);

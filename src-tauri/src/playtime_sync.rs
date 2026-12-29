@@ -150,7 +150,7 @@ impl Queue {
                 item.sent = true;
                 item.uncertain = false;
             }
-            Outcome::Retry => item.uncertain = false,
+            Outcome::Retry | Outcome::Rejected => item.uncertain = false,
             Outcome::Unknown => return Ok(()),
             Outcome::EpicDenied => {
                 item.uncertain = false;
@@ -297,6 +297,7 @@ async fn run(app: &AppHandle, path: &Path) -> io::Result<()> {
         with_queue(&worker, path, |mut stored| stored.finish(path, index, outcome))?;
         match outcome {
             Outcome::Retry => { unavailable.insert(session.store); }
+            Outcome::Rejected => crate::log::warn("Store refused one playtime session; kept queued, the others still go"),
             Outcome::EpicDenied => {
                 unavailable.insert(Store::Epic);
                 crate::log::warn("Epic refused playtime uploads for Aster's application; queued sessions retained");
@@ -359,13 +360,17 @@ fn gog_contains_session(history: &serde_json::Value, session: &Session) -> bool 
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Outcome { Sent, Retry, Unknown, EpicDenied }
+enum Outcome { Sent, Retry, Unknown, EpicDenied,
+    /// Core 3.4.0 (code check note): this one session was refused (a 4xx other than 401, 408 and 429). It stays queued,
+    /// but the store's other sessions still go, instead of one bad entry holding them all back.
+    Rejected }
 
 fn classify(store: Store, result: Result<reqwest::Response, reqwest::Error>) -> Outcome {
     match result {
         Ok(reply) if reply.status().is_success() => Outcome::Sent,
         Ok(reply) if store == Store::Epic && matches!(reply.status().as_u16(), 401 | 403 | 404 | 405) => Outcome::EpicDenied,
-        Ok(reply) if reply.status().is_client_error() && reply.status() != StatusCode::REQUEST_TIMEOUT => Outcome::Retry,
+        Ok(reply) if matches!(reply.status().as_u16(), 401 | 429) => Outcome::Retry,
+        Ok(reply) if reply.status().is_client_error() && reply.status() != StatusCode::REQUEST_TIMEOUT => Outcome::Rejected,
         Err(error) if error.is_connect() => Outcome::Retry,
         _ => Outcome::Unknown,
     }

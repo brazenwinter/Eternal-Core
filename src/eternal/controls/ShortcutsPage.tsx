@@ -168,7 +168,8 @@ export function ShortcutsPage({ onClose }: { onClose: () => void }) {
     }),
     { id: "pick:gesture", label: picking.gesture ? t("Make it a tap") : t("Make it a hold"),
       detail: picking.gesture ? t("A press of the two") : t("Held for a moment, beside the tap on the same button"),
-      run: () => setPicking({ ...picking, gesture: picking.gesture ? undefined : "hold" }) },
+      // Core 3.4.0 (code check N0352, N1202): the sheet closes before a row runs, so the row opens it again.
+      run: () => pick({ ...picking, gesture: picking.gesture ? undefined : "hold" }) },
   ] : [];
 
   const rowSheet: SheetRow[] = focused && focusedEntry ? [

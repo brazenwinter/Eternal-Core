@@ -380,7 +380,9 @@ pub(super) fn toggle(target: &Target, key: &str, enabled: bool) -> Result<(), St
     let any_enabled = all_cheat_markers(&cheat)
         .iter()
         .any(|marker| cheat.as_bytes()[marker.start] != b'0');
-    let mut game = files.game_original.clone().unwrap_or_default();
+    // Core 3.4.0 (N0847): a per-game file made from nothing also resets the game's controls and shaders in PPSSPP,
+    // so a game without one is left for PPSSPP's own "Create game config" first. Nothing has been written yet here.
+    let mut game = files.game_original.clone().ok_or("Create a game config for it in PPSSPP first")?;
     emulator_ini::set_or_add_windows(
         &mut game,
         SECTION,

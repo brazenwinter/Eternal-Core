@@ -48,6 +48,7 @@ test("every rule is Core's look only, so Aster mode brings Aster's look back", (
   assert.ok(all.length > 40);
   for (const [list] of all) {
     for (const sel of selectors(list)) {
+      if (/^(from|to|\d+%)$/.test(sel)) continue; // 3.4.0: the steps of @keyframes core-more-below
       assert.match(sel, /^:root(\.core-[a-z-]+)?:not\(\.core-aster-mode\)/, sel);
     }
   }
@@ -58,8 +59,8 @@ test("Aster's footer band and catalogue fade are taken back; setup keeps its foo
   assert.match(root, /--ui-hintbar-height:\s*2\.25rem/);
   assert.match(root, /--aster-catalog-fade-height:\s*4rem/);
   assert.match(root, /--core-page-gap:\s*2\.25rem/);
-  assert.match(root, /--core-page-end:\s*3rem/);
-  assert.match(root, /--core-page-fade:\s*4rem/);
+  assert.match(root, /--core-page-end:\s*1\.5rem/, '3.4.0 tour 15: the end rests 24 px up');
+  assert.match(root, /--core-page-fade:\s*1\.5rem/, '3.4.0 tour 15: a short 24 px fade');
   assert.match(root, /--core-page-bottom:\s*max\(var\(--core-page-gap\), var\(--core-page-strip\)\)/);
   assert.match(root, /--core-page-strip:\s*0rem;/); // 3.2.0 (P1): the music player is in the top bar
   assert.match(body(".core-in-setup"), /--ui-hintbar-height:\s*5\.5rem/);
@@ -108,6 +109,21 @@ test("scrolling lists run to the edge and fade only in the last 4rem, above the 
     assert.match(b, /mask-image: var\(--core-page-mask\)/, list);
     assert.match(b, /scroll-padding-bottom/, list);
   }
+});
+
+test("3.4.0 tour 15: one rule, the fade shows only while there's more below, set on the list by a scroll-driven animation", () => {
+  assert.match(css, /@property --core-more \{ syntax: "<number>"; inherits: false; initial-value: 0; \}/, "a list that doesn't scroll has no fade");
+  assert.match(css, /@keyframes core-more-below \{ 0%, 97% \{ --core-more: 1; \} 100% \{ --core-more: 0; \} \}/);
+  const start = css.indexOf("@keyframes core-more-below");
+  const rule = css.slice(css.indexOf(":root:not(.core-aster-mode) :is(.core-page-scroll", start), css.indexOf("}", css.indexOf("animation-timeline", start)));
+  for (const list of [".core-page-scroll", ".cm-scroll", ".core-club-past-grid", ".core-club-lb-table", ".core-store-body", ".core-forge-list",
+    ".core-forge-grid", ".core-ap-list", ".core-qr-grid", ".core-cz-scroll", ".library-viewport", ".grid-scroll"]) assert.ok(rule.includes(list), list);
+  assert.match(rule, /--core-page-mask: linear-gradient\(180deg, #000 calc\(100% - var\(--core-page-fade\) \* var\(--core-more\)\), transparent 100%\)/);
+  assert.match(rule, /animation: core-more-below linear both; animation-timeline: scroll\(self block\);/);
+  assert.match(body(".library-viewport"), /var\(--core-page-fade\) \* var\(--core-more\)/);
+  assert.doesNotMatch(body(".core-store-body"), /2\.5rem/, "tour 28: no room under the Store's last shelf");
+  // No button hints at the foot.
+  assert.match(read("../footer/SlimHint.tsx"), /export function CoreSlimHint[^]*?return null;/);
 });
 
 test("no grey fill comes from the frame, and it adds no transition and no :has()", () => {
@@ -173,10 +189,33 @@ test("Club Past picks: one cover height per row, the ring on the picture", () =>
 });
 
 test("the frame's stylesheet is kept last and mounted once from index.ts", () => {
-  assert.match(ts, /import frameCss from "\.\/frame\.css\?inline"/);
+  // Core 3.5.0: a bundled file of the app's own, linked; never a <style> filled at run time (the CSP refuses it).
+  assert.match(ts, /import frameHref from "\.\/frame\.css\?url"/);
+  assert.match(ts, /createElement\("link"\)/);
+  assert.match(ts, /\.rel = "stylesheet"/);
+  assert.ok(!/createElement\("style"\)|textContent|\?inline/.test(ts), "no inline style for the frame");
   assert.match(ts, /MutationObserver/);
   assert.match(ts, /appendChild\(own\)/);
   assert.match(ts, /core-in-setup/);
   assert.match(index, /import \{ mountFrame \} from "\.\/look\/frame";\nmountFrame\(\);/);
   assert.ok(!/import "\.\/look\/frame\.css"/.test(index), "not a plain import (it would land before lazily loaded pages)");
+});
+
+test("no page builds a <style> at run time: Tauri's nonce in style-src refuses it (Core 3.5.0, tour item 1)", async () => {
+  const { readdirSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  // A file path on every system (a URL's pathname reads /D:/... on Windows).
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const found = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) { if (name !== "node_modules") walk(path); continue; }
+      if (!/\.(ts|tsx)$/.test(name)) continue;
+      if (/createElement\(\s*["']style["']\s*\)/.test(readFileSync(path, "utf8"))) found.push(path.slice(root.length));
+    }
+  };
+  walk(root);
+  assert.deepEqual(found, []);
 });

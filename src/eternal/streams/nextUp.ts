@@ -8,6 +8,7 @@
 import type { Stream, Video } from "../../stremio";
 import { bestMatch, orderStreams, qualityDistance, speedRank, streamInfo, type StreamInfo } from "./streamInfo";
 import { wayFailed } from "./failedWays";
+import { serverBusyUntil } from "./busyServers";
 
 export const NEXT_TRIES = 4;
 /** How long a direct link may take to show its first picture before the next one is tried (the owner's ~15 s). A
@@ -22,19 +23,36 @@ export function bingeGroupOf(stream: Stream | undefined): string | undefined {
   return typeof hints?.bingeGroup === "string" && hints.bingeGroup.trim() ? hints.bingeGroup : undefined;
 }
 
-/** The sources to try for the next episode, best first. `previous` is the source the last episode played from. */
+/** 3.5.0 (his 3.4.0 tour, note 24): how a source stands for this show (showSources.ts): it failed on an earlier episode
+ *  (an error clip, no picture), or it is the one that then played. */
+export type ShowJudge = (stream: Stream) => { failed: boolean; worked: boolean; workedService: boolean };
+
+/** The sources to try for the next episode, best first. `previous` is the source the last episode played from. `show`
+ *  (3.5.0): the show's memory: the source that worked goes first, one that failed for the show goes last, even when it
+ *  is the same add-on and release as the last episode's (33 of 36 starts in his log began on the same dead source). */
 export function nextCandidates(streams: Stream[], previous: Stream | undefined, playable: (stream: Stream) => boolean,
-  rank: (provider: string | undefined) => number, locale: string): Stream[] {
-  const usable = streams.filter(playable);
+  rank: (provider: string | undefined) => number, locale: string, show?: ShowJudge): Stream[] {
+  // 3.4.0 (code check N1309): a torrent shared by people is never started by itself, unless the last one he chose was one.
+  const sharing = !!previous && streamInfo(previous, locale).p2p;
+  const usable = streams.filter((stream) => playable(stream) && (sharing || !streamInfo(stream, locale).p2p));
   if (!usable.length) return [];
   const infos = usable.map((stream) => streamInfo(stream, locale));
   const ranks = usable.map((stream) => rank(stream.provider));
   // 3.3.0 (V3): a way that played an error clip within the day is tried last.
-  const failed = infos.map((info) => wayFailed(info.identity));
+  // 3.4.0 (drawing 25): a way whose server is busy goes last too.
+  const judged = usable.map((stream) => show?.(stream));
+  const failed = infos.map((info, index) => wayFailed(info.identity) || serverBusyUntil(usable[index].url) !== undefined || !!judged[index]?.failed);
   const best = bestMatch(infos, usable.map(() => true), ranks, failed);
   const ranked = orderStreams(infos, "best", best, ranks, failed);
   const picked: number[] = [];
   const add = (index: number) => { if (index >= 0 && !picked.includes(index)) picked.push(index); };
+  // 3.5.0 (note 24): the source that played this show last time first (its closest quality to the last episode's), then
+  // the same add-on and service.
+  const before = previous ? streamInfo(previous, locale) : undefined;
+  const near = (list: number[]) => before ? [...list].sort((a, b) => qualityDistance(infos[a], before) - qualityDistance(infos[b], before)
+    || ranked.indexOf(a) - ranked.indexOf(b)) : list;
+  near(ranked.filter((index) => judged[index]?.worked && !failed[index])).forEach(add);
+  near(ranked.filter((index) => judged[index]?.workedService && !failed[index])).forEach(add);
   if (previous?.provider) {
     const group = bingeGroupOf(previous);
     const before: StreamInfo = streamInfo(previous, locale);

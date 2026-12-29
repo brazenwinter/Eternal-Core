@@ -144,7 +144,7 @@
 .aster-toast[data-theme="glass"] [data-part="art"] { left:78px; top:37px; border-radius:24px; corner-shape:round; background:var(--ui-surface-3); color:var(--ui-ink-1); }
 .aster-toast[data-theme="glass"] [data-part="copy"] { width:410px; }
 .aster-toast[data-theme="glass"] small { color: var(--ui-ink-2); opacity: 1; }
-.aster-toast[data-theme="glass"] strong { font-weight: 620; letter-spacing: -.01em; }
+.aster-toast[data-theme="glass"] strong { font-weight: 620; letter-spacing: -.01em; padding-inline-end: .04em; }
 /* Short surfaces keep a two-line title plus one detail line inside the pill. */
 .aster-toast:is([data-theme="epic"],[data-theme="android16"]) small { -webkit-line-clamp: 1; }
 @media(max-width:720px) { .aster-notifications .aster-toast { zoom:.72; } }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { languageNames, setGameLanguage, type GameLanguages } from "../gameLanguages";
@@ -17,6 +17,8 @@ export function GameLanguageField({ game, languages, selected, open, onOpen, onC
   onOpen: () => void; onClose: () => void; onSelect: () => void;
 }) {
   const [focus, setFocus] = useState(languages.current);
+  // With the pad the page opens it, not show(): either way it opens on the choice in use, not on the last one looked at.
+  useLayoutEffect(() => { if (open) setFocus(languages.current); }, [open]);
   const name = languageNames(languages.options.map((option) => option.code));
   const options = languages.options.map((option) => ({ id: option.id, label: name(option.code) }));
   const current = languages.options.find((option) => option.id === languages.current);
@@ -26,7 +28,6 @@ export function GameLanguageField({ game, languages, selected, open, onOpen, onC
     void setGameLanguage(game, id).catch((error) => toast(errorText(error), "warn", "system", game.id));
   };
   const show = () => {
-    setFocus(languages.current);
     onSelect();
     onOpen();
   };

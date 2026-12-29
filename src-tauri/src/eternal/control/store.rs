@@ -47,9 +47,10 @@ fn load(store: &mut Store) {
                 }
             }
         }
-        store.choices = std::fs::read_to_string(dir.join("choices.json")).ok()
-            .or_else(|| std::fs::read_to_string(dir.join("choices.json.prev")).ok())
-            .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        // Core 3.4.0 (N1169): each copy is parsed on its own, so a damaged choices.json falls back to its previous copy
+        // (before, only a file that couldn't be read did, and every game's choice was lost).
+        let parse = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|text| serde_json::from_str::<Choices>(&text).ok());
+        store.choices = parse("choices.json").or_else(|| parse("choices.json.prev")).unwrap_or_default();
     }
     store.loaded = true;
 }
@@ -60,7 +61,9 @@ fn write(name: &str, text: &str) -> Result<(), String> {
     let path = dir.join(name);
     let temporary = dir.join(format!("{name}.tmp"));
     std::fs::write(&temporary, text).map_err(|error| error.to_string())?;
-    if path.is_file() { let _ = std::fs::copy(&path, dir.join(format!("{name}.prev"))); }
+    // Core 3.4.0 (N1169): a damaged file never replaces the good previous copy.
+    let parses = std::fs::read_to_string(&path).ok().is_some_and(|old| serde_json::from_str::<serde_json::Value>(&old).is_ok());
+    if path.is_file() && parses { let _ = std::fs::copy(&path, dir.join(format!("{name}.prev"))); }
     std::fs::rename(&temporary, &path).map_err(|error| error.to_string())
 }
 

@@ -197,15 +197,32 @@ fn refresh_feed_behind(app: &tauri::AppHandle, force: bool) {
     });
 }
 
+/// Core 3.4.0 (N1449): a read asked for while one runs (his corrected club name) waits here and runs right after.
+static SITE_NEXT: std::sync::Mutex<Option<(Option<String>, bool)>> = std::sync::Mutex::new(None);
+
 fn refresh_site_behind(app: &tauri::AppHandle, name: Option<String>, force: bool) {
     use std::sync::atomic::Ordering;
-    if SITE_BUSY.swap(true, Ordering::AcqRel) { return; }
+    if SITE_BUSY.swap(true, Ordering::AcqRel) {
+        if let Ok(mut next) = SITE_NEXT.lock() { *next = Some((name, force)); }
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let asked = name.as_deref().map(str::trim).unwrap_or_default().to_owned();
-        let site = site(name, force).await;
+        let (mut name, mut force) = (name, force);
+        loop {
+            let asked = name.as_deref().map(str::trim).unwrap_or_default().to_owned();
+            let site = site(name, force).await;
+            tell(&app, serde_json::json!({ "site": site, "name": asked }));
+            let next = SITE_NEXT.lock().ok().and_then(|mut next| next.take());
+            match next {
+                Some((next_name, next_force)) if next_name.as_deref().map(str::trim).unwrap_or_default() != asked || next_force => {
+                    name = next_name;
+                    force = next_force;
+                }
+                _ => break,
+            }
+        }
         SITE_BUSY.store(false, Ordering::Release);
-        tell(&app, serde_json::json!({ "site": site, "name": asked }));
     });
 }
 

@@ -23,6 +23,8 @@ enum Stage {
 struct Request {
     player: NonZeroU32,
     serial: u64,
+    /// Core 3.4.0 (code check N0896): the serial of the press that made the ticket; a resume keeps it.
+    origin: u64,
 }
 
 #[derive(Default)]
@@ -37,9 +39,21 @@ struct Queue {
 }
 
 impl Queue {
-    fn issue(&mut self, appid: u32, player: NonZeroU32) {
+    fn issue(&mut self, appid: u32, player: NonZeroU32) -> u64 {
         self.serial = self.serial.wrapping_add(1);
-        self.tickets.insert(appid, Request { player, serial: self.serial });
+        self.tickets.insert(appid, Request { player, serial: self.serial, origin: self.serial });
+        self.serial
+    }
+
+    /// A resume of the same ticket: a new serial, the same origin.
+    fn reissue(&mut self, appid: u32, player: NonZeroU32, origin: u64) {
+        self.serial = self.serial.wrapping_add(1);
+        self.tickets.insert(appid, Request { player, serial: self.serial, origin });
+    }
+
+    /// The game's request is still the one this ticket made (not a newer press for the same game).
+    fn owned_by(&self, appid: u32, origin: u64) -> bool {
+        self.tickets.get(&appid).is_some_and(|request| request.origin == origin)
     }
 
     fn append(&mut self, appid: u32, stage: Stage) -> usize {
@@ -192,11 +206,14 @@ pub(super) struct Ticket {
     // The local player verified at the time of the request, even on a cold start.
     player: NonZeroU32,
     queued_behind: bool,
+    origin: u64,
 }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
         let mut q = QUEUE.lock().unwrap();
+        // Core 3.4.0 (code check N0896): a withdrawn ticket whose worker ends late leaves a newer press alone.
+        if !q.owned_by(self.appid, self.origin) { return; }
         q.tickets.remove(&self.appid);
         if q.stages.contains_key(&self.appid) { q.release(&self.app, self.appid); }
     }
@@ -274,11 +291,11 @@ impl Ticket {
 
     pub(super) fn enqueue(app: &AppHandle, appid: u32, id: &str, player: NonZeroU32) -> Self {
         let mut q = QUEUE.lock().unwrap();
-        q.issue(appid, player);
+        let origin = q.issue(appid, player);
         let ahead = q.append(appid, Stage::Waiting);
         install::queued(app, id, None, q.position(ahead));
         if ahead > 0 { transfers::step(id, Step::SteamQueue); }
-        Self { app: app.clone(), appid, player, queued_behind: ahead > 0 }
+        Self { app: app.clone(), appid, player, queued_behind: ahead > 0, origin }
     }
 
     fn verify(&self, id: &str) -> Result<(), Failure> {
@@ -299,10 +316,10 @@ impl Ticket {
         let mut reported_closed = false;
         loop {
             let mut q = QUEUE.lock().unwrap();
-            while q.waiting(self.appid) && !q.head(self.appid) && !job.detach_pending() {
+            while q.waiting(self.appid) && q.owned_by(self.appid, self.origin) && !q.head(self.appid) && !job.detach_pending() {
                 q = CHANGED.wait_timeout(q, TICK).unwrap().0;
             }
-            if !q.waiting(self.appid) || job.detach_pending() { return Ok(Submission::Canceled); }
+            if !q.waiting(self.appid) || !q.owned_by(self.appid, self.origin) || job.detach_pending() { return Ok(Submission::Canceled); }
             drop(q);
             // No second update queue: let Steam finish previously accepted
             // transfers, including disk staging, before opening a new wizard.
@@ -321,7 +338,7 @@ impl Ticket {
             let surface = ready && present();
             let slot = if surface { slot } else { Ok(None) };
             let mut q = QUEUE.lock().unwrap();
-            if !q.waiting(self.appid) || job.detach_pending() { return Ok(Submission::Canceled); }
+            if !q.waiting(self.appid) || !q.owned_by(self.appid, self.origin) || job.detach_pending() { return Ok(Submission::Canceled); }
             let mut waiting = if !surface { Step::SteamSurface } else if slot.is_err() { Step::SteamClient } else { Step::SteamBusy };
             let slot = match slot {
                 Ok(slot) => { established |= surface; unavailable = None; slot }
@@ -466,8 +483,8 @@ pub(super) fn resume(appid: u32, id: &str) -> Result<Option<oneshot::Receiver<Re
     };
     let (send, receive) = oneshot::channel();
     // A withdrawn resume can be requested again on the same paused ticket.
-    let player = q.tickets.get(&appid).ok_or_else(|| text(Code::SteamBusy))?.player;
-    q.issue(appid, player);
+    let Request { player, origin, .. } = *q.tickets.get(&appid).ok_or_else(|| text(Code::SteamBusy))?;
+    q.reissue(appid, player, origin);
     let ahead = q.append(appid, Stage::Resume(send, None));
     install::queued(&app, id, None, q.position(ahead));
     Ok(Some(receive))

@@ -12,7 +12,7 @@ import { registerOpenNewsReader } from "../newsReaderPresence";
 import { FailedArticlePicture, useArticlePicture, type Headline } from "./controlCenterNews";
 import { ScopedHintBar, useHints, type Hint } from "./Hints";
 import { Img } from "./Img";
-import { artEdge } from "../artLoader";
+import { artEdge, previewSrc } from "../artLoader";
 import { SetupAction } from "./SetupAction";
 import { SetupScroll } from "./SetupScroll";
 import { MusicTransportIcon } from "./MusicTransportIcon";
@@ -176,15 +176,20 @@ function NewsPlayer({ post, active, onStart, onState }: {
   const [loaded, setLoaded] = useState(false);
   // A player whose page lists its video file (IGN) plays as a plain <video>: undefined while asking, null if not.
   const [file, setFile] = useState<string | null | undefined>(post.videoUrl ?? undefined);
-  const source = post.videoUrl ?? file ?? undefined;
+  // Core 3.5.0 (code check N1030): a file that won't play falls back to the publisher's own player.
+  const [broken, setBroken] = useState(false);
+  const source = broken ? undefined : post.videoUrl ?? file ?? undefined;
   const report = useRef(onState);
   report.current = onState;
   // A file player that goes away (B, another article) no longer holds Aster's music down.
   useEffect(() => () => report.current(false), []);
+  // Core 3.4.0 (code check N1028): B stops a file player without unmounting this one, and the removed <video> never
+  // reports its pause, so the music is let go when playback itself ends.
+  useEffect(() => { if (active && source) return () => report.current(false); }, [active, source]);
   useEffect(() => {
     if (!active || post.videoUrl || file !== undefined) return;
     let current = true;
-    void resolveNewsVideoFile(post).then((found) => { if (current) setFile(found ?? null); });
+    void resolveNewsVideoFile(post).then((found) => { if (current) setFile(found ?? null); }, () => { if (current) setFile(null); });
     return () => { current = false; };
   }, [active, file, post]);
   useEffect(() => {
@@ -225,7 +230,12 @@ function NewsPlayer({ post, active, onStart, onState }: {
     {/* No browser controls: X plays and pauses, B closes; a click toggles too. */}
     <video ref={video} src={source} poster={post.poster} playsInline preload="metadata"
       onClick={(event) => { const element = event.currentTarget; if (element.paused) void element.play().catch(() => {}); else element.pause(); }}
-      onPlay={() => onState(true)} onPause={() => onState(false)} onEnded={() => onState(false)} />
+      onPlay={() => onState(true)} onPause={() => onState(false)} onEnded={() => onState(false)}
+      onError={() => {
+        onState(false);
+        setBroken(true);
+        if (!post.embedUrl) toast(t("This video couldn't be played"), "warn");
+      }} />
   </div>;
   if (active && post.embedUrl) return <div className="news-player-slot">
     {!loaded && <AsterLoader variant="block" />}
@@ -397,7 +407,7 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
     }, { root: viewport, rootMargin: "160px 0px" });
     posts.forEach((post) => observer.observe(post));
     return () => observer.disconnect();
-  }, [content, shell]);
+  }, [content, shell, loading]); // Core 3.4.0 (code check N1029): again once the posts are drawn after the cover
   const failSocial = useCallback((url: string) => {
     setFailedSocial((previous) => previous.has(url) ? previous : new Set([...previous, url]));
   }, []);
@@ -523,7 +533,8 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
 
   function closeFullscreen() {
     setFullscreen(null);
-    requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-news-embed="${focused}"]`)?.focus({ preventScroll: true }));
+    const view = body.current?.ownerDocument.defaultView ?? window;
+    view.requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-news-embed="${focused}"]`)?.focus({ preventScroll: true }));
   }
 
   function bringMediaIntoView(index: number) {
@@ -672,7 +683,13 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
             return <List key={index} className="news-reader-list">{block.items.map((item, position) => <li key={position}>{item}</li>)}</List>;
           }
           if (block.kind === "image") return index === repeatedImage ? null : <figure className="news-reader-image" key={index}>
-            <img src={block.url} alt={block.alt ?? ""} loading="lazy" decoding="async" />
+            <img src={previewSrc(block.url, artEdge.large()) || block.url} alt={block.alt ?? ""} loading="lazy" decoding="async"
+              onError={(event) => {
+                const image = event.currentTarget;
+                if (image.dataset.original || image.getAttribute("src") === block.url) return;
+                image.dataset.original = "1";
+                image.src = block.url;
+              }} />
             {block.caption && <figcaption>{block.caption}</figcaption>}
           </figure>;
           const place = ++mediaIndex;
@@ -713,6 +730,6 @@ export function NewsReader({ article, priority, onBack }: { article: Headline; p
   return <><span hidden ref={placeReader} />{shell && createPortal(reader, shell)}
     {coreMarksOn() && <NewsOptions open={sheet && present} title={article.title} priority={priority + 6} media={focused >= 0 && !!media[focused]}
       fullScreen={fullscreenIndex >= 0} step={fontStep} steps={FONT_STEPS} onClose={() => setSheet(false)}
-      onPlay={() => controlVideo(focused, "toggle")} onFullScreen={() => showFullscreen(fullscreenIndex)} onOriginal={() => openUrl(article.url)}
+      onPlay={() => selectedPlayer && !playerRunning ? startPlayer(focused) : controlVideo(focused, "toggle") /* Core 3.5.0 (code check N1031) */} onFullScreen={() => showFullscreen(fullscreenIndex)} onOriginal={() => openUrl(article.url)}
       onText={(by) => setFontStep((value) => Math.max(0, Math.min(FONT_STEPS, value + by)))} />}</>;
 }

@@ -3,6 +3,7 @@
   flex: none;
   align-items: center;
   gap: inherit;
+  position: relative;
   width: max-content;
   white-space: nowrap;
 }
@@ -84,6 +85,35 @@
     animation-timing-function: steps(3, end);
   }
 }
+/* Back held: the same ring as the launch window's, around the button that is already there. */
+.hint-hold-key { position: relative; flex: none; display: inline-grid; place-items: center; }
+.hint-hold-ring {
+  position: absolute;
+  inset: -.36rem;
+  width: calc(100% + .72rem);
+  height: calc(100% + .72rem);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.hint-hold-ring[data-keyboard] { stroke-width: max(1.5px, .14rem); }
+.hint-hold-ring rect { x: 1px; y: 1px; width: calc(100% - 2px); height: calc(100% - 2px); rx: .62rem; }
+/* While Back is held it is the only hint: the others leave at once and come back as fast. */
+.hintbar .hint.is-pressable { transition: background var(--ui-dur-fast), color var(--ui-dur-fast), opacity .12s linear; }
+.hintbar[data-home-hold] .hint.is-pressable { opacity: 0; pointer-events: none; }
+.hint-home-hold {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: max-content;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.hint-hold-words { animation: fadeIn .12s linear both; }
+.hint-home-hold[data-leaving] { opacity: 0; transition: opacity .1s linear .22s; }
+.hint-home-hold[data-leaving] .hint-hold-words { animation: none; opacity: 0; transition: opacity .1s linear; }
 .hint-part { display: inline-flex; align-items: center; padding: 0; }
 .hint-direction { display: grid; position: relative; }
 .hint-direction > [aria-hidden] { display: flex; }

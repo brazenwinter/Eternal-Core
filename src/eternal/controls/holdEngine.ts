@@ -24,6 +24,9 @@ export const RING_SHOWS_MS = 280;
 export const SILENCE_MS = 2000;
 /** How often the button is read. */
 export const READ_EVERY_MS = 20;
+/** Core 3.4.0 (code check N1205): two reads further apart than this mean the interface stalled; that gap isn't
+ *  counted as held, since nobody read the button meanwhile. */
+export const STALL_MS = 200;
 
 /** What the controller says about the held button right now. "pointer": the mouse took over mid-hold. */
 export type PadReading = "down" | "up" | "unknown" | "pointer";
@@ -76,31 +79,42 @@ export function runHold({ ms, clock, read, tapMs = TAP_WINDOW_MS, silenceMs = SI
   let lastSeen = started;
   let ended = false;
   let stop: (() => void) | undefined;
+  // Core 3.4.0 (code check N1205): the hold is timed from `base`, which a stall moves on, so a tap read late after the
+  // interface froze never counts as a full hold.
+  let base = started;
+  let lastTick = started;
   const finish = (outcome: HoldOutcome) => {
     if (ended) return;
     ended = true;
     stop?.();
     onEnd(outcome, clock.now() - started);
   };
-  const elapsed = () => clock.now() - started;
-  const release = () => {
-    if (ended) return;
-    const held = elapsed();
-    finish(held >= ms ? { result: "done" } : held < tapMs ? { result: "tap" } : { result: "cancel", reason: "early" });
-  };
+  const elapsed = () => clock.now() - base;
   // A press the controllers never showed as down (one sent by an external keyboard standing in for a pad) can't be read:
   // its "up" says nothing, so it ends on its release (or SILENCE_MS).
   let seenDown = read?.() === "down";
+  let lastDown: number | undefined = seenDown ? started : undefined;
+  const release = () => {
+    if (ended) return;
+    const now = clock.now();
+    // Let go after a stall: judged by when the button was last seen down, not by the late clock.
+    const held = read && seenDown && lastDown !== undefined && now - lastTick > STALL_MS ? lastDown - base : now - base;
+    finish(held >= ms ? { result: "done" } : held < tapMs ? { result: "tap" } : { result: "cancel", reason: "early" });
+  };
   const tick = () => {
     if (ended) return;
     const now = clock.now();
+    if (now - lastTick > STALL_MS) base += now - lastTick - READ_EVERY_MS;
+    lastTick = now;
     let reading = read ? read() : "down";
     if (reading === "up" && !seenDown) reading = "unknown";
     if (reading === "pointer") { finish({ result: "cancel", reason: "pointer" }); return; }
     if (reading === "up") { release(); return; }
-    if (reading === "down") { lastSeen = now; seenDown = true; }
+    if (reading === "down") { lastSeen = now; lastDown = now; seenDown = true; }
     else if (now - lastSeen > silenceMs) { finish({ result: "cancel", reason: "silence" }); return; }
-    if (now - started >= ms) finish({ result: "done" });
+    // Core 3.4.0 (code check N0349): once the pad has shown the button down, the hold finishes only on a "down"
+    // reading, so a controller that drops out mid-hold never confirms Close or Sleep (it ends on SILENCE_MS).
+    if (now - base >= ms && (reading === "down" || !seenDown)) finish({ result: "done" });
   };
   stop = clock.every(READ_EVERY_MS, tick);
   return {

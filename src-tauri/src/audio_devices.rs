@@ -286,9 +286,18 @@ fn audio_control_apply(preference: Option<bool>) -> Result<bool, String> {
         std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
         crate::emulator_bios::publish_file(&temp, &file, true).map_err(|error| error.to_string())
     };
-    let state = windows_audio::exclusive_state();
     let mut failed = false;
     saved.opted_out = !on;
+    // Core 3.5.0 (code check N0657): Windows audio that can't be read is an error now, not "no outputs"; his choice is
+    // still kept, so the next start applies it.
+    let state = match windows_audio::exclusive_state() {
+        Ok(state) => state,
+        Err(error) => {
+            save(&saved)?;
+            crate::log::warn(&format!("[core:audio] audio control {}: {error}", if on { "on" } else { "off" }));
+            return Err(error.into());
+        }
+    };
     if on {
         for (id, values) in &state {
             saved.originals.entry(id.clone()).or_insert(*values);
@@ -328,6 +337,18 @@ pub async fn set_audio_control(on: bool) -> Result<bool, String> {
     { tauri::async_runtime::spawn_blocking(move || audio_control_apply(Some(on))).await.map_err(|error| error.to_string())? }
     #[cfg(not(windows))]
     { let _ = on; Err(NO_DEVICE.into()) }
+}
+
+/// Aster is being uninstalled: every output lets a program take it for itself again, as Windows had it. The choice stays
+/// in the file, for an Aster installed again over kept data.
+#[cfg(windows)]
+pub(crate) fn leave(data: &std::path::Path) {
+    let file = data.join("audio-control.json");
+    let Ok(mut saved) = read_audio_control(&file) else { return };
+    if saved.originals.is_empty() { return; }
+    // Those that are not connected now too: no Aster will be there when they come back.
+    saved.originals.retain(|id, original| windows_audio::exclusive_set(id, [original[0].or(Some(1)), original[1].or(Some(1))]).is_err());
+    if let Ok(bytes) = serde_json::to_vec(&saved) { let _ = crate::store::write_whole(&file, &bytes); }
 }
 
 /// At start: with the control on, outputs plugged in since last time get it too.
@@ -423,14 +444,15 @@ mod windows_audio {
     }
 
     /// Every active output and its two exclusive-mode values (None when Windows does not say).
-    pub fn exclusive_state() -> Vec<(String, [Option<u32>; 2])> {
+    pub fn exclusive_state() -> Result<Vec<(String, [Option<u32>; 2])>, &'static str> {
+        const UNREADABLE: &str = "Windows audio couldn't be read, so nothing changed yet";
         let _com = Com::join();
-        let Ok(list) = enumerator() else { return Vec::new() };
-        let Ok(policy) = (unsafe { CoCreateInstance::<_, PolicyConfig>(&POLICY_CLASS, None, CLSCTX_ALL) }) else { return Vec::new() };
-        devices(&list, eRender).into_iter().map(|endpoint| {
+        let Ok(list) = enumerator() else { return Err(UNREADABLE) };
+        let Ok(policy) = (unsafe { CoCreateInstance::<_, PolicyConfig>(&POLICY_CLASS, None, CLSCTX_ALL) }) else { return Err(UNREADABLE) };
+        Ok(devices(&list, eRender).into_iter().map(|endpoint| {
             let values = [exclusive_read(&policy, &endpoint.id, &EXCLUSIVE_KEYS[0]), exclusive_read(&policy, &endpoint.id, &EXCLUSIVE_KEYS[1])];
             (endpoint.id, values)
-        }).collect()
+        }).collect())
     }
 
     /// Writes the two values on one output; `values[i] = None` leaves that one as it is.

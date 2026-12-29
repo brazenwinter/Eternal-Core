@@ -11,6 +11,7 @@ import { t } from "../../i18n";
 import { useStore } from "../../store";
 import { core } from "../coreApi";
 import { eternalSettings, setEternal } from "../settings";
+import { useResume } from "../resume/api";
 import { coreGameSettings } from "./prefs";
 
 type Modes = { selectedDisplay: string; displays: { id: string; name: string; hdr: boolean | null }[] };
@@ -41,11 +42,18 @@ async function setHdr(display: string, expected: boolean, enabled: boolean, why:
     .catch((error) => api.log("warn", `[core] hdr: couldn't switch ${enabled ? "on" : "off"} (${why}): ${String(error)}`));
 }
 
+/** 3.4.0 (N0397): starts and stops run one after another, so a game that ends while Core is still switching for it is
+ *  put back once that switch has landed, never skipped. */
+let turn: Promise<void> = Promise.resolve();
+function inTurn(work: () => Promise<void>) {
+  turn = turn.then(work).catch((error) => api.log("warn", `[core] hdr: ${String(error)}`));
+}
+
 async function started(id: string) {
   const want = coreGameSettings(id).hdr;
   if (!want || applied) return;
   const now = await hdrState();
-  if (!now) return;
+  if (!now || !known.has(id)) return; // it ended while Core was looking
   const enabled = want === "on";
   if (now.on === enabled) return;
   applied = { game: id, display: now.display, before: now.on };
@@ -119,11 +127,18 @@ export function watchGameHdr() {
       wanted = now;
     }
     if (state.running === previous.running) return;
-    const running = new Set(state.running.filter((entry) => entry.detected).map((entry) => entry.id));
-    for (const id of running) if (!known.has(id)) void started(id);
-    for (const id of known) if (!running.has(id)) void stopped(id);
-    known = running;
+    follow();
   });
+  // 3.4.0 (N1268): a suspended game is no longer playing, so its HDR choice comes off (and goes on again as it resumes).
+  useResume.subscribe((state, previous) => { if (state.suspended !== previous.suspended) follow(); });
+}
+
+function follow() {
+  const suspended = new Set(useResume.getState().suspended.map((entry) => entry.id));
+  const running = new Set(useStore.getState().running.filter((entry) => entry.detected && !suspended.has(entry.id)).map((entry) => entry.id));
+  for (const id of running) if (!known.has(id)) inTurn(() => started(id));
+  for (const id of known) if (!running.has(id)) inTurn(() => stopped(id));
+  known = running;
 }
 
 /** Settings › Video: Keep HDR on. */

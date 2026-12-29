@@ -22,7 +22,7 @@ import { Starfield } from "../Starfield";
 import { OptionsSheet, type SheetRow } from "../ui/OptionsSheet";
 import { haConfigured } from "./homeAssistant";
 import { hearYourself, micList, micMeter, type MicList } from "./mics";
-import { inUseLine, loudness, movedOrder, pickAfter, rowLine, shortName, stateWord, type MicRow } from "./micsRules";
+import { inUseLine, loudness, mergedMicOrder, movedOrder, pickAfter, rowLine, shortName, stateWord, type MicRow } from "./micsRules";
 import "./mics-page.css";
 
 const icon = (path: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>;
@@ -70,17 +70,29 @@ export function MicsPage({ onClose }: { onClose: () => void }) {
   const levels = useMicLevel();
   const reduced = useReducedMotionSetting();
   const refreshRun = useRef(0);
-  const refresh = () => { const run = ++refreshRun.current; void micList().then((next) => { if (run === refreshRun.current) setList(next); }); };
+  // Core 3.4.0 (code check N1383): no list read lands while a mic is picked up, and a move makes any read already on
+  // its way stale, so the order on screen never jumps back under the highlight.
+  const movingNow = useRef(false);
+  movingNow.current = moving !== null;
+  const refresh = () => {
+    if (movingNow.current) return;
+    const run = ++refreshRun.current;
+    void micList().then((next) => { if (run === refreshRun.current && !movingNow.current) setList(next); });
+  };
   useEffect(() => { refresh(); const timer = window.setInterval(refresh, 2500); return () => window.clearInterval(timer); }, []);
   const rows = list?.rows ?? [];
   const at = Math.min(focus, Math.max(0, rows.length - 1));
   const live = rows.find((row) => row.live) ?? null;
 
-  const saveOrder = (next: string[]) => { void setEternal({ micOrder: next }).then(refresh); };
+  const saveOrder = (next: string[]) => {
+    // Core 3.4.0 (code check N0566): mics not plugged in keep their place in the saved order.
+    void setEternal({ micOrder: mergedMicOrder(eternalSettings().micOrder ?? [], next) }).then(refresh);
+  };
   const move = (index: number, up: boolean) => {
     const next = movedOrder(rows.map((row) => row.entry), index, up);
     const to = up ? index - 1 : index + 1;
     if (to < 0 || to >= rows.length) return;
+    refreshRun.current++;
     setList((now) => now ? { ...now, rows: next.map((entry) => now.rows.find((row) => row.entry === entry)!).filter(Boolean) } : now);
     setFocus(to);
     if (moving !== null) setMoving(to);
@@ -97,7 +109,7 @@ export function MicsPage({ onClose }: { onClose: () => void }) {
     const meaning = meaningOf(action, "tap", "item");
     if (moving !== null) {
       if ((action === "up" || action === "down") && !repeat) { move(moving, action === "up"); return; }
-      if (meaning === "select" || meaning === "back") { setMoving(null); return; }
+      if (meaning === "select" || meaning === "back") { setMoving(null); movingNow.current = false; refresh(); return; }
       return "silent";
     }
     if (action === "up" || action === "down") {
@@ -117,11 +129,13 @@ export function MicsPage({ onClose }: { onClose: () => void }) {
     return "silent";
   }, Layer.modal + 1, !sheet);
 
+  const sheetAt = sheet ? rows.findIndex((row) => row.id === sheet.id) : -1;
   const sheetRows: SheetRow[] = !sheet ? [] : [
     { id: "pick", label: sheet.picked ? t("Let the order decide") : t("Always use this one"), sub: sheet.picked ? t("Your pick wins until you say so") : t("Even when another is ready"),
       icon: ICONS.check, run: () => pick(sheet) },
-    { id: "up", label: t("Move up"), icon: ICONS.sort, disabled: rows.indexOf(sheet) <= 0, run: () => { move(rows.findIndex((row) => row.id === sheet.id), true); return "stay"; } },
-    { id: "down", label: t("Move down"), icon: ICONS.sort, disabled: rows.indexOf(sheet) >= rows.length - 1, run: () => { move(rows.findIndex((row) => row.id === sheet.id), false); return "stay"; } },
+    // Core 3.4.0 (code check N1382): found by id, since the list's rows are new objects after every read.
+    { id: "up", label: t("Move up"), icon: ICONS.sort, disabled: sheetAt <= 0, run: () => { move(rows.findIndex((row) => row.id === sheet.id), true); return "stay"; } },
+    { id: "down", label: t("Move down"), icon: ICONS.sort, disabled: sheetAt < 0 || sheetAt >= rows.length - 1, run: () => { move(rows.findIndex((row) => row.id === sheet.id), false); return "stay"; } },
     { id: "hear", label: t("Hear yourself"), sub: t("Says back three seconds of you"), icon: ICONS.play, run: () => hear() },
   ];
   const muted = !!list?.muted;

@@ -65,6 +65,10 @@ pub struct Known {
     pub baseline_at: i64,
     /// He has chosen for this game (or the two sides matched): Core may send its save up from now on.
     pub chosen: bool,
+    /// Core 3.4.0 (code check 29): RomM sent a save that was never written here (the write or read-back failed, or the
+    /// launch had stopped waiting). RomM counts this PC as having it from the moment it's asked for, so until both sides
+    /// agree again nothing goes up by itself: an upload asks first.
+    pub unconfirmed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +154,7 @@ pub fn decide(phase: Phase, local: Option<&LocalView>, server: &ServerView, know
             },
             Some(_) if phase == Phase::BeforePlay && server.says == Says::Nothing =>
                 Decision::Wait("nothing on RomM yet; the save goes up after you play"),
+            Some(_) if known.unconfirmed => Decision::Ask(Question::BothChanged),
             Some(_) => Decision::Upload(if phase == Phase::BeforePlay { "an earlier send didn't finish" } else { "this PC's save is newer" }),
         },
         Says::Download | Says::Conflict => match local {
@@ -250,16 +255,20 @@ pub enum Outcome {
 fn agreed(known: &mut Known, hash: &str, now: i64) {
     known.baseline = Some(hash.to_owned());
     known.baseline_at = now;
+    known.unconfirmed = false;
 }
 
 fn download_into(local: &mut dyn Local, remote: &mut dyn Remote, known: &mut Known, save_id: u64, keep_local: bool) -> Result<(), String> {
     let bytes = remote.download(save_id)?;
+    // From here RomM counts this PC as having its save; it's only so once written and read back (code check 29).
+    known.unconfirmed = true;
     if bytes.is_empty() { return Err("RomM sent an empty save".into()); }
     if keep_local {
         if let Some((current, _)) = local.read() { local.keep(&current, "pc")?; }
     }
     local.write(&bytes)?;
     let hash = local.read().map(|(_, view)| view.hash).ok_or("the new save couldn't be read back")?;
+    if hash != super::md5::hex(&bytes) { return Err("the new save didn't read back as RomM sent it".into()); }
     agreed(known, &hash, local.now());
     Ok(())
 }
@@ -565,7 +574,7 @@ mod tests {
     #[test]
     fn an_older_romm_save_never_replaces_a_newer_one_without_asking() {
         let server = ServerView { says: Says::Download, save_id: Some(1), hash: Some("romm".into()), updated_at: Some(1_000), file_name: None };
-        let known = Known { baseline: Some("pc".into()), baseline_at: 900, chosen: true };
+        let known = Known { baseline: Some("pc".into()), baseline_at: 900, chosen: true, ..Known::default() };
         // This PC's save is unchanged since the last sync but was written well after RomM's copy: ask.
         let pc = LocalView { hash: "pc".into(), modified: 1_000 + CLOCK_SLACK + 1 };
         assert_eq!(decide(Phase::BeforePlay, Some(&pc), &server, &known), Decision::Ask(Question::ServerOlder));
@@ -581,6 +590,17 @@ mod tests {
     }
 
     #[test]
+    fn a_save_romm_sent_that_was_never_written_stops_any_send_by_itself() {
+        // Code check 29: RomM counts this PC as synced; its "upload" must not send the old save over the handheld's.
+        let server = ServerView { says: Says::Upload, ..ServerView::nothing() };
+        let pc = LocalView { hash: "pc changed".into(), modified: 10 };
+        let mut known = Known { baseline: Some("pc".into()), baseline_at: 1, chosen: true, unconfirmed: true };
+        assert_eq!(decide(Phase::AfterPlay, Some(&pc), &server, &known), Decision::Ask(Question::BothChanged));
+        known.unconfirmed = false;
+        assert!(matches!(decide(Phase::AfterPlay, Some(&pc), &server, &known), Decision::Upload(_)));
+    }
+
+    #[test]
     fn romm_emptying_a_save_never_deletes_this_pcs() {
         let server = ServerView { says: Says::Delete, ..ServerView::nothing() };
         let pc = LocalView { hash: "pc".into(), modified: 1 };
@@ -591,7 +611,7 @@ mod tests {
     fn a_suspended_game_older_than_romm_is_a_question() {
         let server = ServerView { says: Says::Download, save_id: Some(2), hash: Some("thor".into()), updated_at: Some(5), file_name: None };
         let pc = LocalView { hash: "pc".into(), modified: 1 };
-        let known = Known { baseline: Some("pc".into()), baseline_at: 1, chosen: true };
+        let known = Known { baseline: Some("pc".into()), baseline_at: 1, chosen: true, ..Known::default() };
         assert_eq!(decide(Phase::BeforeResume, Some(&pc), &server, &known), Decision::Ask(Question::NewerThanSuspended));
         let same = ServerView { says: Says::NoOp, ..server };
         assert!(matches!(decide(Phase::BeforeResume, Some(&pc), &same, &known), Decision::Wait(_)));

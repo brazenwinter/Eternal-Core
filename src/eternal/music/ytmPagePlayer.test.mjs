@@ -408,7 +408,13 @@ test("3.2.0 (M1): where Next and Previous go", () => {
   // More than 3 s in, Previous starts the song again.
   assert.equal(map.stepPlan({ items, playingId: B, direction: -1, repeat: "off", time: 12, before: 0 }).kind, "restart");
   const last = [renderer(A), renderer(B), renderer(C, { selected: true })];
-  assert.equal(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "off", time: 1, before: 0 }).kind, "api");
+  // 3.4.0 (tour 8): at the end of YouTube Music's queue Next follows Core's Up next, then the radio; never the
+  // player's own next button (which started the same song again).
+  assert.equal(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "off", time: 1, before: 0, tail: 3 }).kind, "tail");
+  assert.equal(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "off", time: 1, before: 0, tail: 0 }).kind, "radio");
+  // A song YouTube Music's queue doesn't hold goes the same way.
+  assert.equal(map.stepPlan({ items: last, playingId: D, direction: 1, repeat: "off", time: 1, before: 0, tail: 2 }).kind, "tail");
+  assert.equal(map.stepPlan({ items: [], playingId: null, direction: 1, repeat: "off", time: 1, before: 0, tail: 0 }).kind, "api");
   assert.deepEqual(plain(map.stepPlan({ items: last, playingId: C, direction: 1, repeat: "all", time: 1, before: 0 })), { kind: "queue", at: 0, target: A });
   const first = [renderer(A, { selected: true }), renderer(B)];
   assert.equal(map.stepPlan({ items: first, playingId: A, direction: -1, repeat: "off", time: 1, before: 2 }).kind, "list");

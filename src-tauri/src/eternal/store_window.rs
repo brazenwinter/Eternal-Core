@@ -203,10 +203,13 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
             Some(Err(error)) => log(&format!("the open window didn't take the page ({error}); opening a new one")),
             None => log("the last window is closing; opening a new one"),
         }
-        let _ = window.destroy();
     }
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let label = format!("{LABEL}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    // Core 3.4.0 (code check N0250): the new label is current before the old window goes, so the old one's teardown
+    // neither wipes the key waiting for the new page nor says the store closed.
+    if let Ok(mut current) = CURRENT.lock() { *current = Some(label.clone()); }
+    if let Some(window) = current.as_deref().and_then(|label| app.get_webview_window(label)) { let _ = window.destroy(); }
     if crate::login_window::browser_args(app).is_none() { log("the main window's browser arguments weren't found; WebView2 may refuse the shared profile"); }
     if crate::eternal::window_lookup::main_window(app).is_none() { log("no main window to own the store window"); }
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
@@ -252,7 +255,12 @@ fn open_inner(app: &AppHandle, url: Url) -> Result<(), String> {
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            if let Ok(mut current) = CURRENT.lock() { if current.as_deref() == Some(closed.as_str()) { *current = None; } }
+            let was_current = CURRENT.lock().is_ok_and(|mut current| {
+                let was = current.as_deref() == Some(closed.as_str());
+                if was { *current = None; }
+                was
+            });
+            if !was_current { buy_log("an earlier steam window closed"); return; }
             if let Ok(mut pending) = PENDING_KEY.lock() { *pending = None; } // Core 3.2.0 (B2): a key never outlives its window
             buy_log("steam window closed");
             // Core has the screen back (Buy keeps checking what he owns, offers to activate a key, re-reads the wishlist).
@@ -275,11 +283,11 @@ pub fn open_xbox(app: &AppHandle, product: &str) -> Result<(), String> {
     let product = xbox_product(product).ok_or("Not a Microsoft Store product")?;
     let url = Url::parse(&format!("https://www.xbox.com/games/store/_/{product}")).map_err(|error| error.to_string())?;
     buy_log(&format!("xbox window open for {product}"));
-    if let Some(window) = CURRENT_XBOX.lock().ok().and_then(|label| label.clone()).and_then(|label| app.get_webview_window(&label)) {
-        let _ = window.destroy();
-    }
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let label = format!("{XBOX_LABEL}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    // Core 3.4.0 (code check N0250): as for Steam, the new label is current before the old window goes.
+    let previous = CURRENT_XBOX.lock().ok().and_then(|mut current| current.replace(label.clone()));
+    if let Some(window) = previous.and_then(|label| app.get_webview_window(&label)) { let _ = window.destroy(); }
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::XBOX));
     let window = crate::login_window::configure(app, builder)
@@ -302,7 +310,12 @@ pub fn open_xbox(app: &AppHandle, product: &str) -> Result<(), String> {
     let closed = label.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            if let Ok(mut current) = CURRENT_XBOX.lock() { if current.as_deref() == Some(closed.as_str()) { *current = None; } }
+            let was_current = CURRENT_XBOX.lock().is_ok_and(|mut current| {
+                let was = current.as_deref() == Some(closed.as_str());
+                if was { *current = None; }
+                was
+            });
+            if !was_current { return; }
             buy_log("xbox window closed");
             let _ = handle.emit("core-store-window-closed", "xbox");
         }

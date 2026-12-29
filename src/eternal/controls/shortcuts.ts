@@ -127,6 +127,12 @@ export async function runShortcut(id: ShortcutId, where: "core" | "game" = "core
         if (id === "playPause") { const { musicPlayPause } = await import("../music/player"); if (musicPlayPause()) return; }
         // 2.5.0: an episode in picture in picture takes Next (the next episode) before the music does.
         if (id === "nextTrack") { const { pipTakesNextTrack } = await import("../media/pipPlayer"); if (pipTakesNextTrack()) return; }
+        // 3.4.0 (N1212): whatever the shared player has (YouTube Music too) takes Next and Previous, like the player bar's
+        // buttons; a paused podcast or file left behind no longer wins over the song playing. The guess below is for nothing loaded.
+        if (id !== "playPause") {
+          const [{ player }, { playerHasSomething }] = await Promise.all([import("../music/player"), import("../music/playerEngine")]);
+          if (playerHasSomething()) { if (id === "nextTrack") player.next(); else player.previous(); return; }
+        }
         const [{ playerControl }, { useMusic }, { usePodcastPlayer }] = await Promise.all([import("../music/source"), import("../../music"),
           import("../music/podcastPlayer")]);
         const podcast = usePodcastPlayer.getState(), music = useMusic.getState();

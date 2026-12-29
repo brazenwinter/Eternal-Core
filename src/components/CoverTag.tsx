@@ -262,7 +262,7 @@ function TagPreviewPanel({ game, text, anchor }: { game: Game; text: string; anc
     <div className="cover-tag-preview-stage">
       <div className={`cover-tag${sample ? "" : " is-sample"}`}><TagText text={sample || t("Your note")} /></div>
       <div className={"cover-tag-preview-cover" + (game.emulationPlatform ? " is-fitted" : "")} style={{ aspectRatio: String(aspect) }}>
-        <Img srcs={sources} className="cover-img" fallback={<CoverPlaceholder game={game} />}
+        <Img srcs={sources} className="cover-img" cacheLocalCover edge={512} fallback={<CoverPlaceholder game={game} />}
           onLoad={(_, { width, height }) => { if (width && height) setBox(Math.min(2.5, Math.max(.4, width / height))); }} />
       </div>
     </div>

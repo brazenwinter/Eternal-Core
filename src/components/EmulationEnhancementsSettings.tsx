@@ -23,6 +23,9 @@ export function EmulationEnhancementsSettings({ onClose }: { onClose: () => void
   const [saving, setSaving] = useState(false);
   const stopped = useRef(false);
   const job = useTextureJob((state) => state.job);
+  // Core 3.4.0 (code check N0996): a download that fails after the page closed still says why.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const load = () => emulationTextureLibrary().then(setLibrary, (error) => { setLibrary([]); setIssue(errorText(error)); });
   useEffect(() => { void load(); }, []);
@@ -49,6 +52,7 @@ export function EmulationEnhancementsSettings({ onClose }: { onClose: () => void
         installed += 1;
       } catch (error) {
         setIssue(errorText(error));
+        if (!mounted.current && errorText(error) !== t("Operation cancelled")) toast(t("Texture Pack for {name}: {error}", { name: pack.name, error: errorText(error) }), "warn");
         break;
       }
     }

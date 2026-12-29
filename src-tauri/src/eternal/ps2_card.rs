@@ -117,6 +117,9 @@ impl Card {
     }
 
     fn read_chain(&self, start: u32, length: usize) -> Result<Vec<u8>, String> {
+        // Core 3.4.0: an empty file has no cluster (its start is usually 0xFFFFFFFF); following it would stop
+        // the whole card's conversion.
+        if length == 0 { return Ok(Vec::new()); }
         let mut out = Vec::with_capacity(length);
         for cluster in self.chain(start)? {
             out.extend_from_slice(self.cluster_bytes(self.alloc_offset + cluster).ok_or("a cluster lies past the card's end")?);
@@ -184,6 +187,11 @@ fn folder_out(card: &Card, dir: &Entry, base: &Path, out: &mut Vec<Out>, depth: 
 }
 
 /// Every file of the folder card made from `card`: the superblock and each save folder.
+/// A card file PCSX2 made but never formatted: all one byte (0xFF or 0x00). It holds no saves.
+fn unformatted(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && !bytes.starts_with(MAGIC) && (bytes.iter().all(|byte| *byte == 0xFF) || bytes.iter().all(|byte| *byte == 0))
+}
+
 pub fn convert(card_bytes: &[u8]) -> Result<Vec<Out>, String> {
     let card = Card::open(card_bytes)?;
     let mut out = vec![Out { path: PathBuf::from("_pcsx2_superblock"), bytes: card.superblock().to_vec() }];
@@ -299,6 +307,9 @@ pub fn switch(app: &tauri::AppHandle) -> Result<State, String> {
     let config = std::fs::read_to_string(root.join("inis").join("PCSX2.ini")).map_err(|_| "PCSX2 hasn't made its settings yet; start it once".to_owned())?;
     let folder = memcards(&root, &config);
     let mut list = record();
+    // 3.4.0 (code check 18): every card is read and converted before anything moves, so a bad slot 2 can't leave slot 1
+    // switched with no record; a blank (never formatted) card has nothing to copy and is left alone.
+    let mut ready = Vec::new();
     for slot in [1u8, 2] {
         let enabled = crate::emulators::emulator_ini::optional_windows_value(&config, "MemoryCards", &format!("Slot{slot}_Enable")).flatten()
             .is_none_or(|value| value.eq_ignore_ascii_case("true"));
@@ -307,7 +318,11 @@ pub fn switch(app: &tauri::AppHandle) -> Result<State, String> {
         let card = folder.join(&name);
         if !enabled || !card.is_file() { continue; }
         let bytes = std::fs::read(&card).map_err(|error| format!("Couldn't read {name} ({error})"))?;
-        let files = convert(&bytes).map_err(|why| { log(&format!("slot {slot}: {name} not copied: {why}")); format!("{name} couldn't be read: {why}") })?;
+        if unformatted(&bytes) { log(&format!("slot {slot}: {name} is blank (never formatted); nothing to copy, left as it is")); continue; }
+        let files = convert(&bytes).map_err(|why| { log(&format!("slot {slot}: {name} not copied: {why}; nothing was changed")); format!("{name} couldn't be read: {why}") })?;
+        ready.push((slot, name, files));
+    }
+    for (slot, name, files) in ready {
         let stem = Path::new(&name).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "Mcd".into());
         let target_name = format!("{stem} folder.ps2");
         let target = folder.join(&target_name);
@@ -316,6 +331,7 @@ pub fn switch(app: &tauri::AppHandle) -> Result<State, String> {
             set_slot(&root, slot, &target_name)?;
             log(&format!("slot {slot}: {target_name} was already there; PCSX2 uses it again, {name} stays untouched"));
             if let Some(entry) = list.iter_mut().find(|entry| entry.slot == slot) { entry.active = true; }
+            let _ = keep_record(&list);
             continue;
         }
         let staging = folder.join(format!(".{target_name}.core-new"));
@@ -345,8 +361,9 @@ pub fn switch(app: &tauri::AppHandle) -> Result<State, String> {
         log(&format!("slot {slot}: {saves} save folders copied from {name} into {target_name}; {name} is kept untouched; PCSX2 now uses the folder card"));
         list.retain(|entry| entry.slot != slot);
         list.push(Switched { slot, original: name, folder: target_name, at: crate::model::now(), saves, active: true });
+        // Recorded as soon as it's done, so "go back" knows about it even if the next slot fails.
+        if !keep_record(&list) { crate::log::warn("[core:ps2-card] the record of the switch couldn't be written; the cards themselves are fine"); }
     }
-    if !keep_record(&list) { crate::log::warn("[core:ps2-card] the record of the switch couldn't be written; the cards themselves are fine"); }
     Ok(state(app))
 }
 
@@ -419,6 +436,14 @@ mod tests {
         data[cluster(20)..cluster(20) + file_a.len()].copy_from_slice(file_a);
         data[cluster(22)..cluster(22) + file_b.len()].copy_from_slice(file_b);
         data
+    }
+
+    #[test]
+    fn a_blank_card_has_nothing_to_copy() {
+        assert!(unformatted(&vec![0xFF; 8 * 1024 * 1024 + 16]));
+        assert!(unformatted(&vec![0u8; 1024]));
+        assert!(!unformatted(b""));
+        assert!(!unformatted(&card(b"save", b"icon")));
     }
 
     #[test]

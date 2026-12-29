@@ -37,6 +37,8 @@ export type ServerGame = {
   matchId?: string | null; regions?: string[]; revision?: string | null;
   /** 3.1.0 (emulation item 3): RomM keeps it as several files (discs, tracks, a PS3 folder, updates, DLC), and how many. */
   multi?: boolean; files?: number | null;
+  /** 3.5.0 (adult games, drawing 61): RomM's answer says adult (IGDB's "Erotic" theme or an ESRB "AO"), romm.rs. */
+  adult?: boolean;
 };
 type Install = { id: number; console: string; state: "queued" | "downloading" | "done" | "error" | "canceled";
   received: number; total: number | null; error: string | null; file: string | null;
@@ -233,15 +235,23 @@ export function useRommServerTiles(enabled: boolean, active: boolean, emulated: 
     // Core 3.2.0 (tour P6): one search over every launch line at once, and the server's games by id, in place of a pass
     // over every library game for every tile (tiles × games each time the page drew). The lines are joined with a
     // newline, which a JSON-escaped file name can't hold, so a match never spans two lines: the answers are the same.
-    const launches = ready.map(launchText).join("\n");
-    const launched = (name: string) => ready.length > 0 && launches.includes(JSON.stringify(name.toLowerCase()).slice(1, -1));
+    // Core 3.4.0 (N0505): one block of launch lines per console, and a name counts only where a path starts or a folder
+    // ends just before it, so "Ms. Pac-Man.nes" no longer hides "Pac-Man.nes", nor one console's Tetris.zip another's.
+    const launches = new Map<string, string>();
+    for (const game of ready) launches.set(game.emulationPlatform ?? "", (launches.get(game.emulationPlatform ?? "") ?? "") + "\n" + launchText(game));
+    const launched = (name: string, console: string | null | undefined) => {
+      const text = launches.get(console ?? "");
+      if (!text) return false;
+      const wanted = JSON.stringify(name.toLowerCase()).slice(1, -1);
+      return ["\\\\", "/", "\""].some((before) => text.includes(before + wanted));
+    };
     const byId = new Map(games.map((game) => [PREFIX + game.id, game]));
     const onPc = (file: ServerGame) => local.has(file.console + "|" + titleKey(file.name)) || local.has(file.console + "|" + titleKey(file.fileName))
       || local.has(file.console + "|" + sameGameKey(file.name)) || local.has(file.console + "|" + sameGameKey(file.fileName))
-      || launched(file.fileName);
+      || launched(file.fileName, file.console);
     return tiles.filter((tile) => {
       const file = placed[romOf(tile)];
-      if (file && launched(file)) return false;
+      if (file && launched(file, tile.emulationPlatform)) return false;
       const own = byId.get(tile.id);
       const all = versions[tile.id]?.files ?? (own ? [own] : []);
       return !all.some(onPc) && !local.has(tile.emulationPlatform + "|" + titleKey(tile.name));
@@ -262,8 +272,9 @@ export function missingLine(missing: Missing) {
   const name = missing.name || emulatorName(missing.emulator);
   if (missing.kind === "format")
     return t("{emulator} doesn't open .{ext} files: pick one that does in Settings › Emulation", { emulator: name, ext: missing.extension });
+  // Core 3.4.0: the choice this pointed to is gone (upstream removed it); Core makes the folder when the console is set up.
   if (missing.kind === "folder")
-    return t("{emulator} has no game folder yet: choose one in Settings › Emulation", { emulator: name });
+    return t("{emulator} has no game folder yet, and Core couldn't tell where your games are kept: set up {console} in Settings › Emulation", { emulator: name, console: shortConsole(missing.console) });
   // Core 2.4.0: no emulator for the console at all. "RetroArch isn't ready" read as if RetroArch were broken.
   return t("No {console} emulator set up yet: pick one in Settings › Emulation", { console: shortConsole(missing.console) });
 }
@@ -289,7 +300,16 @@ export async function installRommGame(game: Game) {
       rommLog(`install ${rom}: emulation isn't set up`);
       return toast(t("Set up emulation in Settings › Emulation first, then install from RomM"), "warn");
     }
-    const missing = await core<Missing | null>("romm_install", { address: eternalSettings().rommUrl, rom });
+    let missing = await core<Missing | null>("romm_install", { address: eternalSettings().rommUrl, rom });
+    // Core 3.4.0 (his "Retroarch has no game folder yet for SNES install"): the console's game folder is made and linked, then
+    // the install is asked once more.
+    if (missing?.kind === "folder" && game.emulationPlatform) {
+      const { linkConsoleFolder } = await import("../emulation/coreSetup");
+      if (await linkConsoleFolder(game.emulationPlatform)) {
+        rommLog(`install ${rom}: game folder made for ${game.emulationPlatform}, asking again`);
+        missing = await core<Missing | null>("romm_install", { address: eternalSettings().rommUrl, rom });
+      }
+    }
     if (missing) {
       rommLog(`install ${rom}: not started, ${missing.kind} missing (${missing.emulator || "emulator"})`);
       return toast(missingLine(missing), "warn");
@@ -314,12 +334,22 @@ export function cancelRommGame(game: Pick<Game, "id">) {
   void core("romm_cancel", { rom: romOf(game) }).catch(quiet("romm", "a RomM download wasn't cancelled"));
 }
 
+// Core 3.4.0 (N0506): an install started while a tick is waiting asks for one more look, and a failed read tries again.
+let pollAgain = false;
 function poll() {
+  pollAgain = true;
   if (polling) return;
   polling = true;
+  let misses = 0;
   const tick = async () => {
+    pollAgain = false;
     const list = await core<Install[]>("romm_installs").catch(() => null);
-    if (!list) { polling = false; return; }
+    if (!list) {
+      if (++misses <= 5) { window.setTimeout(() => void tick(), 2000); return; }
+      polling = false;
+      return;
+    }
+    misses = 0;
     const finished: Install[] = [];
     useRommLibrary.setState({ installs: Object.fromEntries(list.map((install) => [install.id, install])) });
     for (const install of list) {
@@ -332,8 +362,8 @@ function poll() {
       finished.push(install);
     }
     for (const install of finished) void settle(install);
-    if (finished.length) await core("romm_clear_finished").catch(quiet("romm", "RomM's finished downloads weren't cleared"));
-    if (list.some((install) => install.state === "queued" || install.state === "downloading")) window.setTimeout(() => void tick(), 1000);
+    if (finished.length) await core("romm_clear_finished", { ids: finished.map((install) => install.id) }).catch(quiet("romm", "RomM's finished downloads weren't cleared"));
+    if (pollAgain || list.some((install) => install.state === "queued" || install.state === "downloading")) window.setTimeout(() => void tick(), 1000);
     else polling = false;
   };
   void tick();

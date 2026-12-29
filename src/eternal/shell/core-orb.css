@@ -11,7 +11,14 @@
   --co-morph: cubic-bezier(.6, 0, .2, 1);
 }
 /* In Aster's places the orb wears Aster's class (.aster-eye), so their sizes apply as they did to the eye. */
-.core-orb:not(.aster-eye) { height: var(--core-orb-size, 1em); }
+.core-orb:not(.aster-eye) {
+  height: var(--core-orb-size, 1em);
+  /* 3.4.0 ("Lighter and quicker"): a layout boundary. Its moving parts are SVG shapes, and a change to one asked the
+     whole page for a new layout every frame (about 6% of a core on Home at rest). Sized by its height and the box's
+     shape (aspect-ratio, set by CoreOrb.tsx), so nothing outside it depends on its content; no paint containment, so
+     the glow may still reach past its box. */
+  contain: size layout style;
+}
 /* Parts that move turn and scale round their own centre (never an element with a transform attribute: the
    origin would shift its rotation; those sit inside a plain group that moves instead). */
 .core-orb :is(.co-aura, .co-halo, .co-glow, .co-heart, .co-heart-scale, .co-frame, .co-orbit, .co-world, .co-bezel, .co-key-swing,

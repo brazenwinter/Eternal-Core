@@ -1,8 +1,9 @@
 //! Core 3.3.0 (boards T25Friends, T25FriendsServices): the Xbox page of Friends. Friends, who's on and what they play, read
 //! with the Xbox sign-in Core already has (accounts.rs), and Game Bar opened the way Win + G does.
 //!
-//! - READ ONLY. Nothing here writes to Xbox Live: no message, no invite, no friend request. Messages aren't read either:
-//!   Microsoft documents no way for another app, so the page has no Messages tab (docs/eternal/LAYOUT.md, Friends).
+//! - READ ONLY. Nothing here writes to Xbox Live: no message, no invite, no friend request. Core 3.5.0 (tour note 14):
+//!   messages live in xbox_messages.rs, behind their own switch (off at first); this file only tells it which friend a
+//!   page key is (`xuid_of`), in memory, never to the page or the log.
 //! - Two ways to the same list. The people hub answers everything in one call (it's what the Xbox app and xbox.com ask).
 //!   If it changes, the three services Microsoft documents (social, presence, profile) answer in its place.
 //! - Asked only while the page or the card is on screen, at most once every 45 seconds, and never before the time Xbox Live
@@ -40,6 +41,9 @@ pub struct XboxFriend {
     game: Option<String>,
     /// What Xbox says under it ("In the menus", "Last seen 2 h ago: Forza Horizon 5").
     detail: Option<String>,
+    /// Core 3.5.0 (board T34Xbox): the last game an offline friend played, and when they were last on (ms since 1970).
+    last_game: Option<String>,
+    seen_at: Option<i64>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -101,7 +105,23 @@ fn note(line: String) {
     *last = line;
 }
 
-fn friend_key(owner: &str, id: &str) -> String {
+/// Core 3.5.0: which friend each page key is, for the signed-in account only (messages need the Xbox id; the page never
+/// gets it). Filled by every list that's read, emptied when the account changes.
+static XUIDS: std::sync::Mutex<Option<(String, HashMap<String, String>)>> = std::sync::Mutex::new(None);
+
+fn remember(owner: &str, ids: impl Iterator<Item = (String, String)>) {
+    let mut kept = XUIDS.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.as_ref().is_none_or(|(who, _)| who != owner) { *kept = Some((owner.to_owned(), HashMap::new())); }
+    if let Some((_, map)) = kept.as_mut() { map.extend(ids); }
+}
+
+/// The Xbox id behind a page key, when the list read for this account has it.
+pub(crate) fn xuid_of(owner: &str, key: &str) -> Option<String> {
+    let kept = XUIDS.lock().unwrap_or_else(|e| e.into_inner());
+    kept.as_ref().filter(|(who, _)| who == owner).and_then(|(_, map)| map.get(key).cloned())
+}
+
+pub(crate) fn friend_key(owner: &str, id: &str) -> String {
     let digest = Sha256::digest(format!("core-xbox-friend:{owner}:{id}"));
     digest[..9].iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -193,10 +213,11 @@ async fn documented(http: &reqwest::Client, auth: &str, owner: &str) -> Result<V
             Err(_) => {}
         }
     }
+    remember(owner, ids.iter().map(|id| (friend_key(owner, id), id.clone())));
     let mut friends: Vec<XboxFriend> = ids.iter().filter_map(|id| {
         let (name, avatar) = names.remove(id)?;
-        let (status, game, detail) = presence.remove(id).unwrap_or(("offline", None, None));
-        Some(XboxFriend { key: friend_key(owner, id), name, avatar, status, game, detail })
+        let (status, game, detail, last_game, seen_at) = presence.remove(id).unwrap_or(("offline", None, None, None, None));
+        Some(XboxFriend { key: friend_key(owner, id), name, avatar, status, game, detail, last_game, seen_at })
     }).collect();
     sort(&mut friends);
     Ok(friends)
@@ -248,8 +269,11 @@ fn hub_people(body: &Value, owner: &str) -> Option<Vec<XboxFriend>> {
     // The list is "people you follow"; where Xbox says who is a friend, only friends stay.
     let marked = rows.iter().any(|row| row.get("isFriend").is_some_and(Value::is_boolean));
     let mut seen = std::collections::HashSet::new();
-    let mut friends: Vec<XboxFriend> = rows.iter().take(MOST)
-        .filter(|row| !marked || row.get("isFriend").and_then(Value::as_bool) == Some(true))
+    let chosen: Vec<&Value> = rows.iter().take(MOST)
+        .filter(|row| !marked || row.get("isFriend").and_then(Value::as_bool) == Some(true)).collect();
+    remember(owner, chosen.iter().filter_map(|row| row.get("xuid")?.as_str().filter(|id| valid_id(id, owner)))
+        .map(|id| (friend_key(owner, id), id.to_owned())));
+    let mut friends: Vec<XboxFriend> = chosen.into_iter()
         .filter_map(|row| hub_person(row, owner))
         .filter(|friend| seen.insert(friend.key.clone()))
         .collect();
@@ -275,7 +299,20 @@ fn hub_person(row: &Value, owner: &str) -> Option<XboxFriend> {
         (None, "offline") => plain(row.get("presenceText"), 120).filter(|text| !text.eq_ignore_ascii_case("offline")),
         _ => None,
     };
-    Some(XboxFriend { key: friend_key(owner, id), name, avatar: picture(row.get("displayPicRaw")), status, game, detail })
+    let (last_game, seen_at) = if status == "offline" {
+        (last_seen_game(row.get("presenceText").and_then(Value::as_str)), seen_ms(row.get("lastSeenDateTimeUtc")))
+    } else { (None, None) };
+    Some(XboxFriend { key: friend_key(owner, id), name, avatar: picture(row.get("displayPicRaw")), status, game, detail, last_game, seen_at })
+}
+
+/// "Last seen 5h ago: Halo Infinite" → "Halo Infinite"; the console's own screens are no game.
+fn last_seen_game(text: Option<&str>) -> Option<String> {
+    let (_, title) = text?.split_once(": ")?;
+    plain(Some(&Value::String(title.to_owned())), 80).filter(|title| !is_shell(title))
+}
+
+fn seen_ms(value: Option<&Value>) -> Option<i64> {
+    crate::accounts::parse_iso(value?.as_str()?).filter(|seconds| *seconds > 0).map(|seconds| seconds * 1000)
 }
 
 fn social_ids(body: &Value, owner: &str) -> Option<Vec<String>> {
@@ -301,7 +338,7 @@ fn is_shell(title: &str) -> bool {
         .contains(&title.to_ascii_lowercase().as_str())
 }
 
-type Presence = (&'static str, Option<String>, Option<String>);
+type Presence = (&'static str, Option<String>, Option<String>, Option<String>, Option<i64>);
 
 fn presence_rows(body: &Value) -> Vec<(String, Presence)> {
     body.as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(|row| {
@@ -309,14 +346,15 @@ fn presence_rows(body: &Value) -> Vec<(String, Presence)> {
         let status = status_of(row.get("state").and_then(Value::as_str));
         if status == "offline" {
             let last = plain(row.pointer("/lastSeen/titleName"), 80).filter(|title| !is_shell(title));
-            return Some((id, (status, None, last.map(|title| format!("Last seen in {title}")))));
+            let seen = seen_ms(row.pointer("/lastSeen/timestamp"));
+            return Some((id, (status, None, last.clone().map(|title| format!("Last seen in {title}")), last, seen)));
         }
         let title = row.get("devices").and_then(Value::as_array).into_iter().flatten()
             .filter_map(|device| device.get("titles")?.as_array()).flatten()
             .filter(|title| title.get("state").and_then(Value::as_str).is_none_or(|state| state.eq_ignore_ascii_case("active")))
             .filter(|title| title.get("placement").and_then(Value::as_str).is_none_or(|place| !place.eq_ignore_ascii_case("background")))
             .find(|title| plain(title.get("name"), 80).is_some_and(|name| !is_shell(&name)));
-        Some((id, (status, title.and_then(|title| plain(title.get("name"), 80)), title.and_then(|title| plain(title.pointer("/activity/richPresence"), 120)))))
+        Some((id, (status, title.and_then(|title| plain(title.get("name"), 80)), title.and_then(|title| plain(title.pointer("/activity/richPresence"), 120)), None, None)))
     }).collect()
 }
 
@@ -367,7 +405,7 @@ mod tests {
     #[test]
     fn the_people_hub_gives_names_games_and_when_they_were_last_on() {
         let body = json!({ "people": [
-            { "xuid": "2533274790000002", "displayName": "Zed", "presenceState": "Offline", "presenceText": "Last seen 5h ago: Halo Infinite" },
+            { "xuid": "2533274790000002", "displayName": "Zed", "presenceState": "Offline", "presenceText": "Last seen 5h ago: Halo Infinite", "lastSeenDateTimeUtc": "2026-12-28T20:00:00Z" },
             { "xuid": "2533274790000003", "displayName": "Kai", "presenceState": "Online", "presenceText": "Forza Horizon 5",
               "displayPicRaw": "http://images-eds.xboxlive.com/image?url=abc&format=png",
               "presenceDetails": [
@@ -385,6 +423,12 @@ mod tests {
         assert_eq!((friends[1].status, friends[1].game.as_deref(), friends[1].detail.as_deref()), ("online", None, None));
         assert_eq!(friends[2].status, "idle");
         assert_eq!((friends[3].status, friends[3].detail.as_deref()), ("offline", Some("Last seen 5h ago: Halo Infinite")));
+        // Core 3.5.0 (board T34Xbox): the last game played, and the page key leads back to the friend in memory only.
+        assert_eq!(friends[3].last_game.as_deref(), Some("Halo Infinite"));
+        assert_eq!(friends[3].seen_at, crate::accounts::parse_iso("2026-12-28T20:00:00Z").map(|seconds| seconds * 1000));
+        assert_eq!(last_seen_game(Some("Last seen 2h ago: Home")), None);
+        assert_eq!(xuid_of(ME, &friends[3].key).as_deref(), Some("2533274790000002"));
+        assert_eq!(xuid_of("another", &friends[3].key), None);
         let page = serde_json::to_string(&friends).unwrap();
         assert!(!page.contains("25332747"), "the page never sees an Xbox user id");
     }
@@ -411,9 +455,9 @@ mod tests {
                 { "name": "Halo Infinite", "placement": "Full", "state": "Active", "activity": { "richPresence": "In the menus" } }] }] },
             { "xuid": "22", "state": "Offline", "lastSeen": { "titleName": "Halo Infinite" } },
             { "xuid": "23", "state": "Online", "devices": [{ "titles": [{ "name": "Xbox App", "state": "Active" }] }] }]));
-        assert_eq!(rows[0].1, ("online", Some("Halo Infinite".into()), Some("In the menus".into())));
-        assert_eq!(rows[1].1, ("offline", None, Some("Last seen in Halo Infinite".into())));
-        assert_eq!(rows[2].1, ("online", None, None));
+        assert_eq!(rows[0].1, ("online", Some("Halo Infinite".into()), Some("In the menus".into()), None, None));
+        assert_eq!(rows[1].1, ("offline", None, Some("Last seen in Halo Infinite".into()), Some("Halo Infinite".into()), None));
+        assert_eq!(rows[2].1, ("online", None, None, None, None));
     }
 
     #[test]

@@ -243,7 +243,9 @@ async fn checked_api_response(answer: Response, account: &str, limit: usize) -> 
 }
 
 fn api_status(status: StatusCode, account: &str) -> Result<(), Error> {
-    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+    // 401 is usually a token that ran out and is refreshed on the next sign-in check, so it must not latch
+    // the account off for the rest of the session; only a real refusal (403) does.
+    if status == StatusCode::FORBIDDEN {
         DENIED.lock().unwrap_or_else(|error| error.into_inner()).insert(account.to_owned());
         return Err(Error::PermissionDenied);
     }
@@ -546,7 +548,9 @@ mod tests {
 
     #[test]
     fn a_denied_account_does_not_disable_another_account() {
-        assert_eq!(api_status(StatusCode::UNAUTHORIZED, "test-epic-A"), Err(Error::PermissionDenied));
+        assert_eq!(api_status(StatusCode::UNAUTHORIZED, "test-epic-A"), Err(Error::Unavailable));
+        assert_eq!(check_account("test-epic-A"), Ok(()));
+        assert_eq!(api_status(StatusCode::FORBIDDEN, "test-epic-A"), Err(Error::PermissionDenied));
         assert_eq!(check_account("test-epic-A"), Err(Error::Disabled));
         assert_eq!(check_account("test-epic-B"), Ok(()));
         Transport::clear_permission_latch("test-epic-A");

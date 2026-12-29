@@ -111,7 +111,10 @@ export async function loadSpotifyPage(request: SpotifyRequest, isLive: () => boo
       ? (catalog: SpotifyCatalog) => { if (live()) onProgress({ value: libraryOnly(catalog), more: false, partial: false, loading: true }); }
       : undefined;
     const kept = libraryList && filter === "tracks" ? rememberedSpotifyPage(spotifyPageKey(request)) : undefined;
-    const known = kept?.value.tracks.map((track) => track.uri);
+    // Core 3.4.0 (code check N1090): only a list read to its end is offered as known; a part-read one kept for a
+    // quick start is read again from the top, so its missing songs come back.
+    const whole = kept && !kept.incomplete ? kept : undefined;
+    const known = whole?.value.tracks.map((track) => track.uri);
     const webKind = group?.kind ?? tab;
     const webId = group?.remote.id ?? (tab === "search" ? query : tab === "library" ? (filter === "tracks" ? "tracks" : "all") : "");
     let web = await spotifyWebCatalog(webKind, webId, progress, known);
@@ -127,7 +130,7 @@ export async function loadSpotifyPage(request: SpotifyRequest, isLive: () => boo
     const { incomplete: _, continuesKnown, ...catalog } = web;
     value = libraryList ? libraryOnly(catalog) : catalog;
     // Read down to the saved tracks already kept: the rest of the list is those, unchanged.
-    if (continuesKnown && kept) value = withKnownRest(value, kept.value.tracks);
+    if (continuesKnown && whole) value = withKnownRest(value, whole.value.tracks);
     else if (continuesKnown) incomplete = true;
     // A Library list read empty while Aster knows it full: the page had not drawn it. Shown with
     // the rows known, never kept in their place (Andrea, 17 Dec: the lists came up empty).

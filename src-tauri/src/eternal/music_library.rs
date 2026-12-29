@@ -179,6 +179,9 @@ async fn read_list(app: &AppHandle, name: &'static str) -> (usize, u32, bool) {
         items.extend(page);
         if done { break; }
     }
+    // Core 3.4.0: only a real end (no next page) is complete. A repeated page token or the page limit stops the read too, but
+    // that list is partial and must not replace a longer saved one.
+    if error.is_none() && token.is_some() { error = Some(format!("stopped early at page {pages} (a repeated page or the page limit)")); }
     let complete = error.is_none();
     if !complete {
         let _ = app.emit(EVENT, PageEvent { list: name, items: &[], page: pages, done: true, fresh: pages == 0, error: error.clone() });

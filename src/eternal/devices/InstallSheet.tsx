@@ -7,7 +7,7 @@
 //   - The licence row is there only when Core can read the whole text (Steam's). Agreeing is his press, never Core's.
 //   - The board's "Install next in the queue" isn't here: Core has no queue of its own to put it in yet, so no button for it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { activityOrigin } from "../../activityFlights";
 import { api, isTauri } from "../../api";
 import { FolderPicker } from "../../components/FolderPicker";
@@ -115,6 +115,10 @@ function Sheet({ game, ask }: { game: Game; ask: { packages?: string[]; anyway: 
   const [reading, setReading] = useState<false | "row" | "install">(false);
   const [options, setOptions] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  // Core 3.4.0 (code check N1366): a folder just chosen is still being measured; Install waits for it.
+  const [checkingFolder, setCheckingFolder] = useState(false);
+  // Core 3.4.0 (code check N1365): a sheet sliding out takes no presses.
+  const present = useIsPresent();
   const [language, setLanguage] = useState<string | null>(null);
   const button = useRef<HTMLSpanElement>(null);
   const sent = useRef(false);
@@ -153,10 +157,12 @@ function Sheet({ game, ask }: { game: Game; ask: { packages?: string[]; anyway: 
   const installAt = rows - 1;
   const licenceAt = licence ? places.length : -1;
   const place = places[picked];
-  const ready = !!loaded && !!place && lineOf(place).fits;
+  const ready = !!loaded && !!place && lineOf(place).fits && !checkingFolder;
+  // Core 3.4.0 (code check N1365): this sheet's request is still the open one (B, or another game, closes it).
+  const stillAsked = () => useStore.getState().installAsk === ask;
 
   const send = async (client: boolean, has = agreed) => {
-    if (sent.current || !loaded || !place) return;
+    if (sent.current || !loaded || !place || checkingFolder || !stillAsked()) return;
     if (!client && licence && !has) { setReading("install"); return; }
     sent.current = true;
     const origin = activityOrigin(button.current ?? undefined);
@@ -165,10 +171,13 @@ function Sheet({ game, ask }: { game: Game; ask: { packages?: string[]; anyway: 
       if (steam) void setEternal({ installSteamLibrary: place.location });
       else if (game.source !== "xbox" && !(client && game.source === "ubisoft")) {
         await core("install_place_ready", { location: place.location });
+        if (!stillAsked()) { sent.current = false; return; }
         const settings = useStore.getState().settings;
         if (settings && settings.aster?.installFolder !== place.location) void saveSettings({ aster: { ...settings.aster, installFolder: place.location } });
       }
-      if (licence && has) void core("steam_licence_agree", { appid: appidOf(game) }).catch(() => {});
+      // Core 3.4.0 (code check N0359): the agreement is recorded before the install starts; a failure says so.
+      if (licence && has) await core("steam_licence_agree", { appid: appidOf(game) });
+      if (!stillAsked()) { sent.current = false; return; }
     } catch (error) {
       sent.current = false;
       toast(errorText(error), "warn", "installs", game.id);
@@ -200,7 +209,7 @@ function Sheet({ game, ask }: { game: Game; ask: { packages?: string[]; anyway: 
       run: () => { setLanguage(languages[(languages.indexOf(language) + 1) % languages.length]); return "stay" as const; } }] : []),
   ];
 
-  const active = !reading && !options && !browsing;
+  const active = !reading && !options && !browsing && present;
   useInput((action: Action, repeat, phase) => {
     if (phase === "release") return "silent";
     if (action === "up" || action === "down") {
@@ -258,11 +267,12 @@ function Sheet({ game, ask }: { game: Game; ask: { packages?: string[]; anyway: 
       footerNote={t("{store} games go in a folder of their own inside the one you choose.", { store: storeName(game) })} onDone={(path) => {
         setBrowsing(false);
         if (!path) return;
+        setCheckingFolder(true);
         void api.installLocationSpace(path).catch(() => null).then((free) => {
           setExtra({ location: path, label: path, freeBytes: free, isDefault: false });
           setPicked(loaded?.places.length ?? 0);
           setFocus(loaded?.places.length ?? 0);
-        });
+        }).finally(() => setCheckingFolder(false));
       }} />}
   </motion.div>;
 }

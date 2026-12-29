@@ -67,6 +67,12 @@ impl Call {
         })
     }
 
+    /// The signed-in player's own time in every game they have started, borrowed ones included.
+    /// CPlayer_GetLastPlayedTimes_Request: min_last_played = 1, and no account field.
+    pub(super) fn played() -> Result<Self, String> {
+        Self::new("ClientGetLastPlayedTimes", false, false, |out| out.write_uint32(1, 0))
+    }
+
     pub(super) fn family() -> Result<Self, String> {
         Self::new("GetFamilyGroupForUser", true, false, |out| out.write_bool(2, true))
     }
@@ -243,6 +249,14 @@ pub(super) async fn read(
     calls: Vec<Call>,
 ) -> Result<(u64, Vec<Result<Vec<u8>, String>>), String> {
     let _hidden = if login { None } else { Some(hidden_turn().await) };
+    // Core 3.5.0 (code check N0889): a read queued behind the turn opens no window once he has signed out meanwhile.
+    if let (false, Some(expected)) = (login, account) {
+        let now = super::steam_account_flow::identity(&app.state::<crate::store::AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).accounts);
+        if now != (true, Some(expected)) {
+            crate::log::info("[core:steam] a queued background read stopped: the Steam sign-in changed while it waited");
+            return Err(super::STEAM_NOT_SIGNED_IN.into());
+        }
+    }
     let (label, origin, url) = site.location(login);
     let surface = match label { LOGIN => "login", STORE_READ => "store", _ => "community" };
     let record = |event: &'static str| crate::log::info(&format!("Steam reader {surface}: {event}"));

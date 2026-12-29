@@ -234,6 +234,9 @@ function videoRows(pip: PipMore, flash: (what: "corner" | "size") => void): Shee
   return [
     { id: "corner", title: t("Corner"), icon: ICONS.pip, value: t(CORNER_NAMES[pip.corner ?? "bottom-right"]), press: () => { sendPipCommand("corner"); flash("corner"); } },
     { id: "size", title: t("Size"), icon: ICONS.scale, value: t(SIZE_NAMES[pip.size ?? "medium"]), press: () => { sendPipCommand("size"); flash("size"); } },
+    // 3.4.0 (his 26 Dec words: "in PIP options second screen should be a choice"): only while the monitor is on.
+    ...(pip.onMonitor ? [{ id: "screen", title: t("Move to the TV"), icon: ICONS.pip, sub: t("It's on the monitor now"), press: () => sendPipCommand("tv") }]
+      : pip.monitor ? [{ id: "screen", title: t("Second screen"), icon: ICONS.pip, sub: t("Fills the monitor; the controller stays on the TV"), press: () => sendPipCommand("monitor") }] : []),
     { id: "subtitles", title: t("Subtitles"), icon: ICONS.subtitles, value: pip.subtitles ?? t("Off"), press: () => sendMore("subtitles") },
     { id: "audio", title: t("Audio"), icon: ICONS.speaker, value: pip.audio ?? t("Default"), press: () => sendMore("audio") },
     ...(pip.hasNext ? [{ id: "next", title: t("Next episode"), icon: ICONS.next, press: () => sendMore("next") }] : []),

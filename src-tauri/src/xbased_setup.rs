@@ -243,7 +243,13 @@ pub(crate) async fn xbox_saves_note_read() {
 
 /// Adds a `gamedir=` line for each folder that holds Xbox games, so xbased's own game list knows them too.
 fn add_game_folders(settings: &Path, folders: &[String]) -> io::Result<()> {
-    let mut text = fs::read_to_string(settings).unwrap_or_default();
+    // Core 3.4.0 (N0936): only a missing file starts empty; one that can't be read is never written over.
+    let original = match fs::read_to_string(settings) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut text = original.clone().unwrap_or_default();
     let known: Vec<String> = text.lines().filter_map(|line| line.trim().strip_prefix("gamedir"))
         .filter_map(|rest| rest.trim_start().strip_prefix('=')).map(|path| path.trim().to_ascii_lowercase()).collect();
     let mut changed = false;
@@ -253,7 +259,11 @@ fn add_game_folders(settings: &Path, folders: &[String]) -> io::Result<()> {
         text.push_str(&format!("gamedir={folder}\n"));
         changed = true;
     }
-    if changed { fs::write(settings, text)?; }
+    // N0936: written beside it and renamed over it, so a full disk can't leave xbased.ini cut short.
+    if changed {
+        crate::emulator_bios::write_emulator_config(settings, original.as_deref(), &text, "Could not save xbased's settings")
+            .map_err(io::Error::other)?;
+    }
     Ok(())
 }
 

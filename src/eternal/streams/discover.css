@@ -1,0 +1,7 @@
+/* Core 3.4.0 (drawing 38, board M34Discover, sizes at 1080p): the search box tops Discover; nothing found says so, centred,
+   with "Did you mean" and a white button. */
+.core-discover-search { margin-bottom: 1rem; }
+.core-discover-none { display: grid; justify-items: center; gap: .9rem; padding: 6rem 1rem 2rem; text-align: center; }
+.core-discover-none h2 { margin: 0; font-size: 1.83rem; font-weight: 700; color: #f4f4f1; }
+.core-discover-none p { margin: 0; font-size: 1.17rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-discover-none .cinema-button { min-width: 15.8rem; min-height: 3.25rem; justify-content: center; border-radius: .67rem; background: #f4f4f1; color: #0b0b0c; font-size: 1.12rem; font-weight: 600; }

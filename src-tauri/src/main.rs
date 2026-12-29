@@ -15,7 +15,14 @@ fn main() {
         #[cfg(windows)]
         Some("--launch-audio") => aster_lib::watch_launch_audio(),
         #[cfg(windows)]
+        Some("--breath-audio") => aster_lib::watch_breath_audio(),
+        #[cfg(windows)]
+        Some("--lossless-host") => aster_lib::run_lossless_host(),
+        #[cfg(windows)]
         Some("--setup-pad") => aster_lib::run_setup_pad(),
+        // Started elevated by the task below: tells an ordinary Aster when a game's frames are presented (frame_meter.rs).
+        #[cfg(windows)]
+        Some("--frame-meter") => aster_lib::run_frame_meter(),
         // Started elevated by the task the setup registers where he ticked it (Core; Setup.cs PadTask), or by Windows asking (gog_move.rs).
         // The same task also points GOG's keys at a game Aster has moved (gog_move.rs).
         #[cfg(windows)]
@@ -42,6 +49,10 @@ fn main() {
         Some("--install-controller-drivers") => aster_lib::install_controller_drivers(),
         // Started elevated from Settings for one change to a network (network.rs).
         Some("--change-network") => aster_lib::change_network(),
+        // Started elevated from Settings for Windows' automatic sign-in (console_logon.rs).
+        Some("--windows-autologon") => aster_lib::change_windows_sign_in(),
+        // Started by the setup while it uninstalls Aster (Setup.cs Traces).
+        Some("--leave") => aster_lib::leave(),
         // Started by an Aster that has just installed its update: waits for it to end and starts Aster again.
         Some("--relaunch-after") => aster_lib::relaunch_after_update(),
         // Started by Windows after sign-in, as this account's shell (shell_mode.rs).

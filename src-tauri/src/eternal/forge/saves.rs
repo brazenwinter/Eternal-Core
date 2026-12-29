@@ -73,11 +73,13 @@ fn templates(appid: u32, name: &str) -> Vec<String> {
     let Some(block) = found.or(by_name) else { return Vec::new() };
     let mut out = Vec::new();
     let mut in_files = false;
-    let mut current: Option<(String, bool, bool)> = None; // template, is save (or untagged), on windows
+    // template, is save (or untagged), an os was named, Windows was among them (Core 3.4.0, note N0101: a place listed for
+    // Linux and Windows is Windows's too)
+    let mut current: Option<(String, bool, bool, bool)> = None;
     let mut tags_seen = false;
     let mut section = "";
-    let push = |current: &mut Option<(String, bool, bool)>, tags_seen: bool, out: &mut Vec<String>| {
-        if let Some((template, save, windows)) = current.take() { if (save || !tags_seen) && windows { out.push(template); } }
+    let push = |current: &mut Option<(String, bool, bool, bool)>, tags_seen: bool, out: &mut Vec<String>| {
+        if let Some((template, save, os_seen, windows)) = current.take() { if (save || !tags_seen) && (!os_seen || windows) { out.push(template); } }
     };
     for line in block.iter().skip(1) {
         let indent = line.len() - line.trim_start().len();
@@ -86,7 +88,7 @@ fn templates(appid: u32, name: &str) -> Vec<String> {
         if !in_files { continue; }
         if indent == 4 && trimmed.ends_with(':') {
             push(&mut current, tags_seen, &mut out);
-            current = Some((unquote(trimmed), false, true));
+            current = Some((unquote(trimmed), false, false, false));
             tags_seen = false;
             continue;
         }
@@ -96,9 +98,9 @@ fn templates(appid: u32, name: &str) -> Vec<String> {
             continue;
         }
         if indent == 6 { section = if trimmed.starts_with("tags") { "tags" } else if trimmed.starts_with("when") { "when" } else { "" }; continue; }
-        if let Some((_, save, windows)) = current.as_mut() {
+        if let Some((_, save, os_seen, windows)) = current.as_mut() {
             if section == "tags" && trimmed.starts_with("- ") { tags_seen = true; if trimmed[2..].trim() == "save" { *save = true; } }
-            if section == "when" && trimmed.contains("os:") && !trimmed.contains("windows") { *windows = false; }
+            if section == "when" && trimmed.contains("os:") { *os_seen = true; if trimmed.contains("windows") { *windows = true; } }
         }
     }
     push(&mut current, tags_seen, &mut out);
@@ -195,19 +197,27 @@ pub fn locations(appid: Option<u32>, name: &str, game_dir: &Path) -> Vec<PathBuf
     out
 }
 
-fn copy_tree(from: &Path, to: &Path, count: &mut usize, bytes: &mut u64) -> std::io::Result<()> {
-    if from.is_file() {
+/// Copies a folder (or one file) into a save copy. Core 3.4.0 (code check 5): every file that can't be read or written
+/// is an error, so an incomplete copy is never recorded as good. `atomic`: each file goes through a temporary file and a
+/// rename (restores, so a copy that breaks off never cuts a live save short).
+fn copy_tree(from: &Path, to: &Path, count: &mut usize, bytes: &mut u64, atomic: bool) -> Result<(), String> {
+    let copy_file = |from: &Path, to: &Path| -> std::io::Result<u64> {
+        if atomic { return crate::eternal::safe_files::copy_replace(from, to); }
         if let Some(parent) = to.parent() { std::fs::create_dir_all(parent)?; }
-        *bytes += std::fs::copy(from, to)?;
+        std::fs::copy(from, to)
+    };
+    if from.is_file() {
+        *bytes += copy_file(from, to).map_err(|error| format!("{}: {error}", from.display()))?;
         *count += 1;
         return Ok(());
     }
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)?.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
+    std::fs::create_dir_all(to).map_err(|error| format!("{}: {error}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(|error| format!("{}: {error}", from.display()))? {
+        let entry = entry.map_err(|error| format!("{}: {error}", from.display()))?;
+        let kind = entry.file_type().map_err(|error| format!("{}: {error}", entry.path().display()))?;
         if kind.is_symlink() { continue; }
-        let _ = copy_tree(&entry.path(), &to.join(entry.file_name()), count, bytes);
-        if *bytes > 20 * 1024 * 1024 * 1024 { break; }
+        copy_tree(&entry.path(), &to.join(entry.file_name()), count, bytes, atomic)?;
+        if *bytes > 20 * 1024 * 1024 * 1024 { return Err("The saves are over 20 GB, more than Forge copies".into()); }
     }
     Ok(())
 }
@@ -222,46 +232,76 @@ pub fn list(game_id: &str) -> Vec<Copy> {
     copies
 }
 
-/// Copies the game's saves now. None when the manifest knows no save places for the game, or none exist.
-pub fn take(game_id: &str, appid: Option<u32>, name: &str, game_dir: &Path, why: &str) -> Option<Copy> {
+/// Only the newest ten are kept, never `keep` (a copy being restored). These are copies Forge made itself.
+fn prune(game_id: &str, keep: Option<&str>) {
+    for old in list(game_id).into_iter().skip(KEEP) {
+        if Some(old.id.as_str()) == keep { continue; }
+        let dir = game_folder(game_id).join(&old.id);
+        if dir.join("copy.json").is_file() { let _ = std::fs::remove_dir_all(&dir); }
+    }
+}
+
+/// Copies the game's saves now. Ok(None): the manifest knows no save places for the game, or none exist. Err: they
+/// exist and couldn't all be copied (nothing is kept then). Core 3.4.0 (code check 5).
+pub fn take_checked(game_id: &str, appid: Option<u32>, name: &str, game_dir: &Path, why: &str) -> Result<Option<Copy>, String> {
+    take_inner(game_id, appid, name, game_dir, why, true)
+}
+
+fn take_inner(game_id: &str, appid: Option<u32>, name: &str, game_dir: &Path, why: &str, prune_now: bool) -> Result<Option<Copy>, String> {
     let sources = locations(appid, name, game_dir);
-    if sources.is_empty() { return None; }
-    let id = format!("{}", places::now());
+    if sources.is_empty() { return Ok(None); }
+    // A second copy within the same second gets a name of its own.
+    let mut id = format!("{}", places::now());
+    let mut n = 1;
+    while game_folder(game_id).join(&id).exists() { n += 1; id = format!("{}-{n}", places::now()); }
     let folder = game_folder(game_id).join(&id);
     let mut copy = Copy { id, at: places::now(), why: why.into(), ..Default::default() };
     for (index, source) in sources.iter().enumerate() {
         let inside = format!("{index}");
         let (mut count, mut bytes) = (0usize, 0u64);
-        if copy_tree(source, &folder.join(&inside), &mut count, &mut bytes).is_ok() && count > 0 {
+        if let Err(error) = copy_tree(source, &folder.join(&inside), &mut count, &mut bytes, false) {
+            let _ = std::fs::remove_dir_all(&folder);
+            crate::log::warn(&format!("[core:forge] the save copy for {name} failed ({why}): {error}"));
+            return Err(error);
+        }
+        if count > 0 {
             copy.files += count;
             copy.bytes += bytes;
             copy.places.push((source.to_string_lossy().into_owned(), inside));
         }
     }
-    if copy.files == 0 { let _ = std::fs::remove_dir_all(&folder); return None; }
-    let _ = std::fs::write(folder.join("copy.json"), serde_json::to_vec_pretty(&copy).unwrap_or_default());
-    // Only the newest ten are kept. These are copies Forge made itself.
-    for old in list(game_id).into_iter().skip(KEEP) {
-        let dir = game_folder(game_id).join(&old.id);
-        if dir.join("copy.json").is_file() { let _ = std::fs::remove_dir_all(&dir); }
+    if copy.files == 0 { let _ = std::fs::remove_dir_all(&folder); return Ok(None); }
+    if let Err(error) = crate::eternal::safe_files::write_replace(&folder.join("copy.json"), &serde_json::to_vec_pretty(&copy).unwrap_or_default()) {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(format!("The save copy couldn't be finished: {error}"));
     }
+    if prune_now { prune(game_id, None); }
     crate::log::info(&format!("[core] forge: copied {} save file(s) for {name} ({why})", copy.files));
-    Some(copy)
+    Ok(Some(copy))
 }
 
 /// Puts a copy back, after taking a fresh copy of what's there now.
+/// Core 3.4.0 (code check 5, 6, 1): the fresh copy must succeed (unless there's nothing there now), each file goes back
+/// through a temporary file, and old copies are pruned only after the restore, never the one being restored.
 pub fn restore(game_id: &str, appid: Option<u32>, name: &str, game_dir: &Path, copy_id: &str) -> Result<usize, String> {
     if copy_id.contains(['\\', '/', '.']) { return Err("That copy isn't Forge's".into()); }
     let folder = game_folder(game_id).join(copy_id);
     let copy: Copy = std::fs::read(folder.join("copy.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).ok_or("That copy isn't there any more")?;
-    let _ = take(game_id, appid, name, game_dir, "before a restore");
+    take_inner(game_id, appid, name, game_dir, "before a restore", false)
+        .map_err(|error| format!("Forge couldn't keep the current saves first, so nothing changed: {error}"))?;
     let mut restored = 0;
+    let mut failed: Vec<String> = Vec::new();
     for (source, inside) in &copy.places {
         let (mut count, mut bytes) = (0usize, 0u64);
         let from = folder.join(inside);
         let to = PathBuf::from(source);
-        copy_tree(&from, &to, &mut count, &mut bytes).map_err(|error| error.to_string())?;
+        if let Err(error) = copy_tree(&from, &to, &mut count, &mut bytes, true) { failed.push(error); }
         restored += count;
+    }
+    prune(game_id, Some(copy_id));
+    if !failed.is_empty() {
+        crate::log::warn(&format!("[core:forge] restore of {name}'s saves left {} place(s) incomplete: {}", failed.len(), failed.join("; ")));
+        return Err(format!("Some saves didn't go back ({}). The copy taken just before is in the Saves tab.", failed[0]));
     }
     Ok(restored)
 }

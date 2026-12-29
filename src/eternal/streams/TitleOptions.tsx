@@ -47,6 +47,8 @@ export type TitleOptionsHost = {
   pickFolder: () => void;
   inLibrary: boolean;
   toggleLibrary: () => void;
+  /** 3.4.0: plays the Best match at once (Open on the second screen). */
+  playBest?: () => void;
 };
 
 const SUBS_KEY = "core.streamDownloadSubtitles";
@@ -122,7 +124,7 @@ export function TitleOptions({ open, host, onClose }: { open: boolean; host: Tit
   const more: SheetRow[] = [
     { id: "library", label: host.inLibrary ? t("Remove from Library") : t("Add to Library"), icon: SHEET_ICONS.star, danger: host.inLibrary,
       run: () => host.toggleLibrary() },
-    ...secondScreenFilmRows(host.name, onClose), // Core 3.3.0 (S2): Open on the second screen, while the monitor is on
+    ...secondScreenFilmRows(host.name, onClose, host.playBest), // Core 3.3.0 (S2): Open on the second screen, while the monitor is on; 3.4.0: best match at once
     { id: "autoplay", label: t("Play the best match by itself"), sub: t("After a short countdown"), icon: SHEET_ICONS.play, value: autoplay ? t("On") : t("Off"),
       run: () => { void setEternal({ autoPlayBest: !autoplay }); return "stay"; } },
   ];

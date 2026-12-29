@@ -206,6 +206,30 @@
     return items;
   }
 
+  // Core 3.4.0 (the dated log): the history page's sections ("Today", "Yesterday", …) with each song's video id, title and
+  // artist line, for the day's copy into Core's log. Days only: YouTube gives no times here.
+  async function historyDays() {
+    if (!signedIn()) return { signedIn: false, days: [] };
+    const answer = await api("/browse", { browseId: "FEmusic_history" });
+    const days = [];
+    for (const shelf of collect(answer, "musicShelfRenderer")) {
+      const title = clip(text(shelf.title));
+      const items = [];
+      for (const entry of shelf.contents ?? []) {
+        const row = entry?.musicResponsiveListItemRenderer;
+        if (!row) continue;
+        const columns = (row.flexColumns ?? []).map((column) => column?.musicResponsiveListItemFlexColumnRenderer?.text);
+        const video = row.playlistItemData?.videoId ?? row.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+        const name = clip(text(columns[0]));
+        if (ID.test(video ?? "") && name) items.push({ id: video, title: name, byline: clip(text(columns[1])) || null });
+        if (items.length >= 400) break;
+      }
+      if (title) days.push({ title, items });
+      if (days.length >= 8) break;
+    }
+    return { signedIn: true, days };
+  }
+
   async function speedDial() {
     if (!signedIn()) return { signedIn: false, source: "", items: [] };
     // What the page has drawn already, then the home feed as the page asks for it, then as the phone app asks,
@@ -639,7 +663,7 @@
 
   // 2.4.0: playing moved to YouTube Music's own player (ytm_player.js); the page's /player answer and the 2.3.0 upload
   // driver (pageLoad, pageState, pageControl) are gone.
-  const calls = { next, speedDial, home, explore, podcasts, show, info, lyrics, rate, save, playlists, addToPlaylist, credits,
+  const calls = { next, speedDial, historyDays, home, explore, podcasts, show, info, lyrics, rate, save, playlists, addToPlaylist, credits,
     libraryPage, collection, search,
     ready: () => ({ ready: !!app() && !!window.ytcfg, signedIn: signedIn() }) };
   window.__coreYtm = {

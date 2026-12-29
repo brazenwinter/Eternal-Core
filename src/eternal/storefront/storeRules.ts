@@ -4,21 +4,24 @@
 
 // ---- The stores and their sections -------------------------------------------------------------------------------------
 
-export type StoreId = "steam" | "xbox" | "epic" | "gog";
+export type StoreId = "coming" | "steam" | "xbox" | "epic" | "gog";
 
 /** L2/R2 turn Steam → Xbox (with Game Pass) → Epic → GOG. EA app, Battle.net and Ubisoft have no public list Core can
  *  read; Amazon and itch no store feed. Their games stay in Library › Other stores. */
-export const STORES: readonly StoreId[] = ["steam", "xbox", "epic", "gog"];
+export const STORES: readonly StoreId[] = ["coming", "steam", "xbox", "epic", "gog"];
+// Core 3.4.0 (board M33Coming): Coming up, every new game he cares about on one page, is its own stop before Steam.
 
-export const STORE_NAMES: Record<StoreId, string> = { steam: "Steam", xbox: "Xbox", epic: "Epic Games", gog: "GOG" };
+export const STORE_NAMES: Record<StoreId, string> = { coming: "Coming up", steam: "Steam", xbox: "Xbox", epic: "Epic Games", gog: "GOG" };
 
 export type SectionId =
   | "featured" | "deals" | "new" | "top" | "wishlist" | "categories"      // Steam
   | "gamepass"                                                             // Xbox (Featured and Deals shared)
   | "free" | "notOnSteam"                                                  // Epic (New and Deals shared)
-  | "best";                                                                // GOG
+  | "best"                                                                 // GOG
+  | "coming";                                                              // Coming up (3.4.0): one page
 
 export const SECTIONS: Record<StoreId, readonly { id: SectionId; label: string }[]> = {
+  coming: [{ id: "coming", label: "Coming up" }],
   steam: [
     { id: "featured", label: "Featured" }, { id: "deals", label: "Deals" }, { id: "new", label: "New and trending" },
     { id: "top", label: "Top sellers" }, { id: "wishlist", label: "Wishlist" }, { id: "categories", label: "Categories" },

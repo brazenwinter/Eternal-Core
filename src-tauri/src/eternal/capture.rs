@@ -101,12 +101,19 @@ static PRESSES: AtomicU64 = AtomicU64::new(0);
 /// Every tick of the controller loop: whether any pad holds its capture button now, and whether one of them is
 /// an Xbox pad (whose Share Game Bar hears too).
 pub(crate) fn pad(app: &AppHandle, down: bool, xbox: bool) {
+    SDL_DOWN.store(down, Ordering::Release);
+    let down = down || PAGE_DOWN.load(Ordering::Acquire);
     {
         let button = BUTTON.lock().unwrap_or_else(|e| e.into_inner());
         if button.down == down { return; }
     }
     edge(app, down, xbox);
 }
+
+/// Core 3.4.0 (code check N0015): the controller loop's view and the page's are kept apart, so the loop's "not held" on
+/// every tick doesn't end a hold that only the page can see; the button is held while either holds it.
+static SDL_DOWN: AtomicBool = AtomicBool::new(false);
+static PAGE_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// Core 2.5.0 (controls, shortcuts.rs `create_combination`): another button joined Create, the emulators' Select on a
 /// PlayStation pad. This press takes no screenshot and starts no clip. False when there was nothing left to skip (no press,
@@ -120,7 +127,10 @@ pub(crate) fn skip_press() -> bool {
 }
 
 /// The page's own report, for a pad it reads in the browser (rare: SDL reads nearly every pad).
-pub(crate) fn button(app: &AppHandle, down: bool) { edge(app, down, false); }
+pub(crate) fn button(app: &AppHandle, down: bool) {
+    PAGE_DOWN.store(down, Ordering::Release);
+    edge(app, down || SDL_DOWN.load(Ordering::Acquire), false);
+}
 
 fn edge(app: &AppHandle, down: bool, xbox: bool) {
     let mut button = BUTTON.lock().unwrap_or_else(|e| e.into_inner());
@@ -131,7 +141,8 @@ fn edge(app: &AppHandle, down: bool, xbox: bool) {
     if down { crate::log::info(&format!("capture: button down xbox={xbox} enabled={}", config(|c| c.enabled))); }
     if !config(|c| c.enabled) { return; }
     // 2.1.0: while a clip is being saved (and a moment after), a press does nothing at all: no new clip, no screenshot.
-    if down && busy_saving() {
+    // Core 3.4.0: the same while a clip's recorder is still starting.
+    if down && (busy_saving() || STARTING.load(Ordering::Acquire)) {
         button.press = PRESSES.fetch_add(1, Ordering::Relaxed) + 1;
         button.stopped = true;
         button.recorded = false;
@@ -362,9 +373,20 @@ pub(crate) fn recording() -> bool { RECORDING.lock().unwrap_or_else(|e| e.into_i
 /// The REC pill's start time, while a clip is recording.
 pub(crate) fn recording_since() -> Option<u64> { RECORDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.started_at) }
 
+/// Core 3.4.0: a clip's recorder is starting (up to several seconds). RECORDING is not held meanwhile, so the controller loop
+/// and the REC pill's readers never wait on Windows; presses in that time are ignored.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+struct Starting;
+impl Drop for Starting { fn drop(&mut self) { STARTING.store(false, Ordering::Release); } }
+
 fn start_clip(app: &AppHandle, xbox: bool) {
-    let mut slot = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_some() || busy_saving() { return; }
+    {
+        let slot = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() || busy_saving() { return; }
+        if STARTING.swap(true, Ordering::AcqRel) { return; }
+    }
+    let _starting = Starting;
     let target = target();
     // 2.1.0: one recorder at a time. Game Bar hears an Xbox pad's Share button too; its captures rest while Core records.
     let game_bar_was_on = game_bar::pause_for_clip();
@@ -373,12 +395,12 @@ fn start_clip(app: &AppHandle, xbox: bool) {
     let (path, session) = match started {
         Ok(started) => started,
         Err(message) => {
-            drop(slot);
             if game_bar_was_on { game_bar::resume_after_clip(); }
             return failed(app, target.over_game, &message);
         }
     };
     let started_at = unix_ms();
+    let mut slot = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     *slot = Some(Recording { session, path, game: target.game.clone(), started: Instant::now(), started_at, over_game: target.over_game });
     drop(slot);
     announce(app, CaptureEvent { kind: "recording", game: Some(target.game), started_at: Some(started_at), over_game: target.over_game,
@@ -389,11 +411,14 @@ fn start_clip(app: &AppHandle, xbox: bool) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
         if CLIP_SERIAL.load(Ordering::Relaxed) != serial { break; }
-        let long = RECORDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.started.elapsed() >= LONGEST_CLIP);
-        match long {
+        let state = RECORDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| (r.started.elapsed() >= LONGEST_CLIP, r.session.ended()));
+        match state {
             None => break,
-            Some(true) => { stop_clip(&app); break; }
-            Some(false) => overlay::follow(&app),
+            Some((true, _)) => { stop_clip(&app); break; }
+            // Core 3.4.0 (code check N0012): the recorder stopped by itself (a mode change it couldn't follow, a full disk):
+            // the clip is saved now, at the length it really has, instead of the REC pill counting on.
+            Some((_, true)) => { crate::log::warn("capture: the recorder stopped by itself; saving the clip as it is"); stop_clip(&app); break; }
+            Some((false, false)) => overlay::follow(&app),
         }
     });
 }
@@ -752,6 +777,10 @@ mod win {
             dxgi::Recorder::start(handle, pid, path).map(Session::Dxgi)
         }
 
+        /// Core 3.4.0 (code check N0012): Desktop Duplication's thread breaks off on an error; Windows Graphics Capture
+        /// keeps trying each picture, so it never counts as ended here.
+        pub(super) fn ended(&self) -> bool { matches!(self, Session::Dxgi(recorder) if recorder.ended()) }
+
         pub(super) fn finish(self) -> Result<Finished, String> {
             let (control, sound_stop, frames) = match self {
                 Session::Dxgi(recorder) => return recorder.finish(),
@@ -850,14 +879,21 @@ mod win {
             -> Result<(), DupError> {
             let mut buffer = frame.buffer()?;
             let pitch = buffer.row_pitch() as usize;
-            let (width, height) = (width.min(buffer.width()) as usize, height.min(buffer.height()) as usize);
-            let row = width * 4;
-            out.resize(row * height, 0);
+            // Core 3.4.0: rows keep the encoder's own stride, so a screen that dropped to a smaller mode mid-clip fills the
+            // top-left of the picture with black around it instead of packing short rows into long ones (garbled clip).
+            let stride = width as usize * 4;
+            let (full_height, copied_width, copied_height) =
+                (height as usize, width.min(buffer.width()) as usize, height.min(buffer.height()) as usize);
+            let row = copied_width * 4;
+            if out.len() != stride * full_height || copied_width < width as usize || copied_height < full_height {
+                out.clear();
+                out.resize(stride * full_height, 0);
+            }
             let raw = buffer.as_raw_buffer();
-            for y in 0..height {
+            for y in 0..copied_height {
                 let from = y * pitch;
                 if from + row > raw.len() { break; }
-                let to = (height - 1 - y) * row;
+                let to = (full_height - 1 - y) * stride;
                 out[to..to + row].copy_from_slice(&raw[from..from + row]);
             }
             Ok(())
@@ -882,6 +918,9 @@ mod win {
                     Err(_) => { stop.store(true, Ordering::Release); Err("Windows wouldn't record the screen".into()) }
                 }
             }
+
+            /// The recording thread ended without being asked (it broke off on an error).
+            pub(super) fn ended(&self) -> bool { self.thread.as_ref().is_some_and(|thread| thread.is_finished()) }
 
             pub(super) fn finish(mut self) -> Result<Finished, String> {
                 self.stop.store(true, Ordering::Release);
@@ -966,7 +1005,7 @@ mod win {
                     }
                 }
                 let at = (started.elapsed().as_nanos() / 100) as i64;
-                // The buffer must be the encoder's exact size (a mode change can shrink the copy): pad it back.
+                // The buffer must be the encoder's exact size (copy_into keeps it so; this only covers no picture yet).
                 let expected = width as usize * height as usize * 4;
                 if picture.len() != expected { picture.resize(expected, 0); }
                 if let Err(error) = encoder.send_frame_buffer(&picture, at) {
@@ -1028,6 +1067,7 @@ mod win {
     pub(in super::super) struct Finished { pub frames: u64, pub how: &'static str, pub problem: Option<String> }
     impl Session {
         pub(super) fn start(_: isize, _: u32, _: &Path) -> Result<Self, String> { Err("Capture needs Windows".into()) }
+        pub(super) fn ended(&self) -> bool { false }
         pub(super) fn finish(self) -> Result<Finished, String> { Ok(Finished { frames: 0, how: "none", problem: None }) }
     }
 }

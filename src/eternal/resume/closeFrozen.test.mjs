@@ -11,7 +11,8 @@ const quiet = read("../../../src-tauri/src/eternal/quiet_close.rs");
 test("a PC game ends frozen; an emulated one wakes and closes, so its save gets written", () => {
   assert.match(api, /const endsFrozen = [^\n]*!!game && !isEmulatedGame\(game\)/);
   assert.match(api, /if \(endsFrozen\(gameById\(id\)\)\) \{\n\s+await core\("resume_force_close", \{ id \}\);/);
-  assert.match(api, /\} else \{\n[^\n]*\n\s+await closeRunning\(id\);/);
+  // Core 3.4.0 (code check 36): the close's own refusal is kept (refused), so a failed close is never called closed.
+  assert.match(api, /\} else \{\n[^\n]*\n\s+refused = \(await closeRunning\(id\)\) === false;/);
 });
 
 test("a suspended game that isn't among the running ones is asked to close, not only woken", () => {
@@ -20,7 +21,7 @@ test("a suspended game that isn't among the running ones is asked to close, not 
   assert.ok(close.indexOf("resume::close_unlisted(app, id)") >= 0 && close.indexOf("resume::close_unlisted") < close.indexOf("resume::before_close"));
   const body = rust.slice(rust.indexOf("pub fn close_unlisted"), rust.indexOf("pub fn force_close"));
   assert.match(body, /thaw_entry\(app, &entry\);\n\s+platform::ask_to_close\(&entry\.processes\);/);
-  assert.match(api, /const failed = !forced && \(isSuspended\(id\) \|\|/, "suspended again: never said to be closed");
+  assert.match(api, /const failed = !forced && \(refused \|\| isSuspended\(id\) \|\|/, "suspended again: never said to be closed");
 });
 
 test("ended frozen: the mute goes first, and a game Windows won't end stays in Quick Resume", () => {

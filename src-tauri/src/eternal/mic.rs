@@ -127,7 +127,9 @@ pub mod rules {
                 (state.clone(), Step::Nothing)
             }
             Switching::HandsOff { pad: left } => {
-                if same(pad, Some(left.as_str())) { (state.clone(), Step::Nothing) } else { (Switching::Idle, Step::Forget) }
+                // Core 3.4.0: his choice holds while that mic is still plugged in, even when it's no longer first in the order (a
+                // clip-on that went quiet or came back); only unplugging it, or a new pick on the Microphones page, ends it.
+                if available.iter().any(|id| id.eq_ignore_ascii_case(left)) { (state.clone(), Step::Nothing) } else { (Switching::Idle, Step::Forget) }
             }
         }
     }
@@ -310,8 +312,11 @@ fn look(app: &AppHandle) {
     let Some(seen) = platform::snapshot() else { return };
     // 3.2.0: a clip-on's receiver is listened to for a moment (every 4 s, only while one is in), then the order decides.
     let named = seen.named();
-    let quiet_changes = super::mic_order::probe(&named);
+    // Core 3.4.0: while Core's mute is on every mic sends silence, so the clip-on isn't listened to (it would count as off).
+    let quiet_changes = super::mic_order::probe(&named, with_state(|state| state.muted));
     with_state(|state| {
+        // Core 3.4.0: a new hand-picked mic on the Microphones page ends "hands off", so the next step switches to it.
+        if super::mic_order::pick_changed() && matches!(state.switching, Switching::HandsOff { .. }) { state.switching = Switching::Idle; }
         let toggled_since = TOGGLES.load(Ordering::SeqCst) != toggles_before;
         let (preferred, picked) = super::mic_order::choose(&named, state.enabled == Some(true));
         let enabled = if picked { Some(true) } else { state.enabled };
@@ -360,7 +365,19 @@ fn look(app: &AppHandle) {
         }
         // The mute covers every recording device, and follows a mute made elsewhere on the default.
         let default = defaults[0].clone();
-        let states = seen.mutes();
+        let mut states = seen.mutes();
+        // Core 3.4.0: a mic Core muted that was unplugged when he unmuted comes back muted (Windows keeps it per device):
+        // unmute it first, so it isn't read as a mute made outside Core.
+        if !state.muted && !state.muted_ids.is_empty() {
+            let owed: Vec<String> = state.muted_ids.iter().filter(|id| seen.available.iter().any(|a| a.eq_ignore_ascii_case(id))).cloned().collect();
+            for id in owed {
+                if platform::set_mute(&id, false).is_ok() {
+                    state.muted_ids.retain(|known| !known.eq_ignore_ascii_case(&id));
+                    for (known, muted) in states.iter_mut() { if known.eq_ignore_ascii_case(&id) { *muted = Some(false); } }
+                    crate::log::info(&format!("[core:mic] {} came back still muted from before; unmuted it", seen.name_of(Some(&id))));
+                }
+            }
+        }
         let step = if toggled_since { MuteStep::Nothing } else { rules::mute_step(state.muted, state.before[0].as_deref(), default.as_deref(), &states) };
         match step {
             MuteStep::Nothing => {}
@@ -386,8 +403,10 @@ fn look(app: &AppHandle) {
             MuteStep::Adopt(false) => {
                 state.muted = false;
                 let others = rules::unmute_list(&state.muted_ids, &[None, None, None], &seen.available);
-                let back = others.iter().filter(|id| platform::set_mute(id, false).is_ok()).count();
-                state.muted_ids.clear();
+                let done: Vec<String> = others.iter().filter(|id| platform::set_mute(id, false).is_ok()).cloned().collect();
+                let back = done.len();
+                // Core 3.4.0: the ones not there (or not unmuted) are kept, and unmuted when they come back.
+                state.muted_ids.retain(|id| !done.iter().any(|known| known.eq_ignore_ascii_case(id)));
                 crate::log::info(&format!("[core:mic] {} was unmuted outside Core; following it: unmuted {back} other capture devices",
                     seen.name_of(default.as_deref())));
             }
@@ -412,9 +431,11 @@ fn toggle_now(app: &AppHandle) -> Result<MicStatus, String> {
         TOGGLES.fetch_add(1, Ordering::SeqCst);
         if state.muted {
             let ids = rules::unmute_list(&state.muted_ids, &seen.defaults, &seen.available);
-            let back = ids.iter().filter(|id| platform::set_mute(id, false).is_ok()).count();
+            let done: Vec<String> = ids.iter().filter(|id| platform::set_mute(id, false).is_ok()).cloned().collect();
+            let back = done.len();
             state.muted = false;
-            state.muted_ids.clear();
+            // Core 3.4.0: a mic Core muted that isn't plugged in now (or wouldn't unmute) is kept, and unmuted when it's back.
+            state.muted_ids.retain(|id| !done.iter().any(|known| known.eq_ignore_ascii_case(id)));
             crate::log::info(&format!("[core:mic] unmuted {back} capture devices (the default is {})", seen.name_of(Some(&default))));
         } else {
             // 2.5.0: every recording device, not only the defaults, so a mic that switches in stays quiet too.
@@ -455,11 +476,12 @@ pub async fn core_mic_mute_toggle(app: AppHandle) -> Result<MicStatus, String> {
     Ok(status)
 }
 
+/// Core 3.4.0 (code check 45): async, so a mic switch holding the lock never stalls the main thread.
 #[tauri::command]
-pub fn core_mic_state() -> MicStatus { status() }
+pub async fn core_mic_state() -> MicStatus { tauri::async_runtime::spawn_blocking(status).await.unwrap_or_default() }
 
 #[tauri::command]
-pub fn core_mic_auto(on: bool) { set_auto(on); }
+pub async fn core_mic_auto(on: bool) { let _ = tauri::async_runtime::spawn_blocking(move || set_auto(on)).await; }
 
 /// A recording device for the hold-Y panel's "Use the DualSense" (names and ids only).
 #[derive(Serialize, Clone, Debug)]
@@ -939,6 +961,19 @@ mod tests {
         let (_, step) = switch_step(&state, Some("ds"), &roles("headset", "headset", "headset"), &roles("headset", "headset", "headset"),
             &all(&["usb", "headset", "ds"]), Some(true));
         assert_eq!(step, Step::Switch { pad: "ds".into() });
+    }
+
+    #[test]
+    fn his_own_pick_holds_while_a_clip_on_goes_quiet_or_comes_back() {
+        let hands_off = Switching::HandsOff { pad: "dji".into() };
+        // The clip-on went quiet, so the DualSense is first now: his headset stays, nothing switches.
+        let (state, step) = switch_step(&hands_off, Some("ds"), &roles("headset", "headset", "headset"), &roles("headset", "headset", "headset"),
+            &all(&["dji", "headset", "ds"]), Some(true));
+        assert_eq!((state, step), (hands_off.clone(), Step::Nothing));
+        // Unplugged: hands off ends.
+        let (state, step) = switch_step(&hands_off, Some("ds"), &roles("headset", "headset", "headset"), &roles("headset", "headset", "headset"),
+            &all(&["headset", "ds"]), Some(true));
+        assert_eq!((state, step), (Switching::Idle, Step::Forget));
     }
 
     #[test]

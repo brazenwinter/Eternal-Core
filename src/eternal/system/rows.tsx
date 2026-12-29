@@ -1,5 +1,6 @@
 // Core 1.4.0, system rows in Settings (applied by settingsRows.ts): Health and the expanded Backup in System, and
 // Settings › Home Assistant. The pages they open are in SystemFlows.tsx.
+import { kindOn, type DatedKind } from "../datedLog/rules"; // 3.4.0
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { eternalSettings, setEternal, useEternal, type EternalSettings } from "../settings";
@@ -41,7 +42,7 @@ function PointsValue() {
 
 function BackUpValue() {
   const busy = useBackups((s) => s.busy);
-  return busy ? <>{t("Backing up…")}</> : null;
+  return busy ? <>{t(busy === "restore" ? "Putting saves back…" : "Backing up…")}</> : null;
 }
 
 function HaStatusValue() {
@@ -104,6 +105,8 @@ export function backupRows(setFlow: (flow: string) => void): SystemRow[] {
       value: prefs.backupSaves, set: (backupSaves) => void setEternal({ backupSaves }) },
     { kind: "toggle", id: "core-backup-artwork", label: t("Artwork and Launch Curtains"), detail: t("Preferences, artwork, Launch Curtains and media, as in Aster"),
       value: prefs.backupArtwork, set: (backupArtwork) => void setEternal({ backupArtwork }) },
+    // Core 3.4.0 (build notes): Core's dated log, a switch per kind. Kept on this PC and in each restore point, never OneDrive.
+    ...datedLogRows(prefs.datedLog),
     { kind: "button", id: "core-backup-where", label: t("Where backups go"),
       detail: listing?.folderUnreachable ? t("The folder can't be reached right now: backups stay on this PC until it can") : t("This PC, or a folder on the home server"),
       run: () => {}, choices: {
@@ -229,4 +232,20 @@ export function homeAssistantRows(setFlow: (flow: string) => void): SystemRow[] 
     ...HA_ENTITIES.map(([entity]): SystemRow => ({ kind: "button", id: `core-ha-entity-${entity}`, label: entity,
       value: <HaEntityValue entity={entity} />, run: () => {} })));
   return rows;
+}
+
+/** Core 3.4.0 (the dated log): one switch per kind of line. */
+function datedLogRows(switches: Partial<Record<DatedKind, boolean>> | undefined): SystemRow[] {
+  const row = (kind: DatedKind, label: string, detail: string): SystemRow => ({ kind: "toggle", id: `core-dated-${kind}`, label, detail,
+    value: kindOn(switches, kind), set: (value: boolean) => void setEternal({ datedLog: { ...eternalSettings().datedLog, [kind]: value } }) });
+  return [
+    { kind: "group", label: t("Dated log") },
+    row("games", t("Games you play"), t("Each session with its date and length, on this PC only")),
+    row("achievements", t("Achievements"), t("Each one with the day you got it")),
+    row("music", t("Songs played in Core"), t("With the time each one played")),
+    row("musicHistory", t("YouTube Music history"), t("Copied once a day, days only: your phone and car too")),
+    row("jarvis", t("Jarvis asks"), t("How many a day, never what you said")),
+    row("shows", t("Shows and films"), t("What you watch in Core, and when you finish one")),
+    row("sports", t("Sports games"), t("Games watched on Live TV, by team")),
+  ];
 }

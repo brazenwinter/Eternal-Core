@@ -117,7 +117,10 @@ export function CoreOrb({ mood = "rest", form: forcedForm, box: forcedBox, size,
   const box = BOXES[boxKind];
   const heartUnits = form === "orb" ? 34 * ORB.heartScale : 34;
   const isSmall = small ?? (height > 0 && 2 * heartUnits / box.height * height <= SMALL_HEART_PX);
-  const style = size ? { ...extra, "--core-orb-size": size } as CSSProperties : extra;
+  // 3.4.0 ("Lighter and quicker"): the box's own shape, so the mark can be its own layout boundary (core-orb.css
+  // `contain`): its breathing glow no longer makes Home redo its layout on every frame.
+  const aspect = (() => { const [, , w, h] = box.view.split(" ").map(Number); return w > 0 && h > 0 ? `${w} / ${h}` : undefined; })();
+  const style = { ...extra, ...(size ? { "--core-orb-size": size } : {}), ...(aspect ? { aspectRatio: aspect } : {}) } as CSSProperties;
   const flashKind = flash?.kind ?? (mood === "success" ? "done" : mood === "confirm" ? "notice" : undefined);
   const flashKey = flash ? `f${flash.id}` : mood;
   const filled = Math.max(0, Math.min(1, progress ?? 0)) * 100;

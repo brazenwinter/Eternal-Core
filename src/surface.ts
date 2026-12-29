@@ -6,7 +6,9 @@ export const useSurfaceSuspended = () => useContext(SuspendedSurface);
 
 // Page pop-ups travel with the Aster card and inherit its inert state. Standalone
 // WebViews (including the separate Control Center) don't have a scene.
-export function pagePopupHost() {
+export function pagePopupHost(page = document) {
+  // Over a game the Control Center is a window of its own: what it opens belongs there, not behind the game.
+  if (page !== document) return page.querySelector<HTMLElement>(".app") ?? page.body;
   return document.querySelector<HTMLElement>(".app > .aster-scene")
     ?? document.querySelector<HTMLElement>(".app") ?? document.body;
 }

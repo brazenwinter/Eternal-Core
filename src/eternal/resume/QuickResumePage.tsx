@@ -17,7 +17,7 @@ import { api } from "../../api";
 import { CoreStarfield } from "../Starfield";
 import { useMeanings } from "../controls/useMeanings";
 import { OptionsSheet, SHEET_ICONS } from "../ui/OptionsSheet";
-import { agoText, resumeGame, useSuspendedGames, type SuspendedGame } from "./api";
+import { agoText, isSuspended, resumeGame, useSuspendedGames, type SuspendedGame } from "./api";
 import { closeGameFully } from "./closeFully";
 import { useIsLeaving } from "./quietClose";
 import "./leaving.css";
@@ -69,7 +69,11 @@ export function QuickResumePage({ active }: { active: boolean }) {
     setClosing(true);
     const list = [...games];
     api.log("info", `[core:resume] Close all from the Quick Resume page: ${list.length} game(s)`);
-    for (const entry of list) await closeGameFully(gameById(entry.id) ?? entry.id, "Quick Resume › Close all");
+    // Core 3.4.0 (code check N1417): a game resumed while Close all works is no longer suspended and is left alone.
+    for (const entry of list) {
+      if (!isSuspended(entry.id)) { api.log("info", `[core:resume] Close all: ${entry.id} was resumed meanwhile; left running`); continue; }
+      await closeGameFully(gameById(entry.id) ?? entry.id, "Quick Resume › Close all");
+    }
     setClosing(false);
   };
   const press = () => {
@@ -82,7 +86,7 @@ export function QuickResumePage({ active }: { active: boolean }) {
   useMeanings("screen", {
     select: press,
     back: () => closeQuickResumePage(),
-    options: () => { if (current) setSheet(true); },
+    options: () => { if (current && !closing) setSheet(true); },
   }, PRIORITY, live);
   useInput((action) => {
     switch (action) {
@@ -106,7 +110,7 @@ export function QuickResumePage({ active }: { active: boolean }) {
       <p className="core-qr-sub">{!count ? t("Nothing is suspended right now.")
         : [count === 1 ? t("1 game waiting where you left it") : t("{n} games waiting where you left them", { n: count }), held ? t("{size} held", { size: heldText(held) }) : ""].filter(Boolean).join(" · ")}</p>
       {count > 0 && <div ref={grid} className="core-qr-grid">
-        {games.map((entry, index) => <Tile key={entry.id} entry={entry} focused={index === focus} onPress={() => { setAt(index); resume(entry); }} />)}
+        {games.map((entry, index) => <Tile key={entry.id} entry={entry} focused={index === focus} onPress={() => { if (closing) return; setAt(index); resume(entry); }} />)}
         <button type="button" className={`core-qr-tile core-qr-closeall${onCloseAll ? " is-focused" : ""}${closing ? " is-busy" : ""}`}
           onClick={() => { setAt(count); setAsking(true); }}>
           <span className="core-qr-art core-qr-closeall-art">

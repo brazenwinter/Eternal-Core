@@ -25,7 +25,7 @@
 .cc-room-line > time { flex: none; font-size: inherit; font-variant-numeric: tabular-nums; }
 .cc-room-line > time::before { content: "·"; margin-right: .45em; }
 .cc-room-title strong, .cc-room-line > span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.cc-room-title strong { font-weight: 690; letter-spacing: -.025em; font-size: max(16px, 1.77rem); line-height: 1.18; }
+.cc-room-title strong { font-weight: 690; letter-spacing: -.025em; padding-inline-end: .06em; font-size: max(16px, 1.77rem); line-height: 1.18; }
 .cc-room-members {
   position: relative; display: flex; justify-content: center; align-items: center;
   min-height: 0; gap: max(8px, .96rem); container-type: size;

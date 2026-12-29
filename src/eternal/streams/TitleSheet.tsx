@@ -6,6 +6,7 @@
 // episode's rows first, then "Whole show". Start stays the page's own menu (TitleOptions.tsx). The rows are chosen by
 // titleSheetRules.ts.
 import { useEffect, useMemo, useState } from "react";
+import { api } from "../../api";
 import type { CinemaDownload, CinemaDownloadRequest } from "../../cinemaState";
 import { language, t } from "../../i18n";
 import { toast } from "../../store";
@@ -16,10 +17,13 @@ import { useEternal } from "../settings";
 import { OptionsSheet, SHEET_ICONS, type SheetRow, type SheetSection } from "../ui/OptionsSheet";
 import { directOrder, nextChoice, notDirect } from "./downloadRules";
 import { queueBest, queueStream } from "./queueBest";
+import { wayFailed } from "./failedWays";
 import { directLink } from "../directDownload";
 import { streamInfo, type StreamInfo } from "./streamInfo";
 import { qualityWord } from "./WaysHero";
 import "./title-sheet25.css";
+import { useSimkl } from "./simkl"; // Core 3.4.0
+import { simklPageOf } from "./simklRules";
 import { setShowPrefs, useShowPrefs } from "./showPrefs";
 import { nextSource, showAutoplay } from "./showRules";
 import { loadStreamAddons, useSourceRanker, useStreamAddons } from "./sourcePrefs";
@@ -87,6 +91,7 @@ export function TitleSheet({ open, host, onClose }: { open: boolean; host: Title
   const season = resumeVideo?.season ?? host.season ?? episodes.find((video) => (video.season ?? 0) > 0)?.season;
   const facts = { type: host.meta.type, resume: host.resume, episodes, season, inLibrary: host.inLibrary, inHistory: host.inHistory };
   const rows = titleRows(facts);
+  const simklPage = useSimkl((state) => simklPageOf(state.places, host.meta.id)); // Core 3.4.0 (Simkl)
   const { list: seasonList, after: afterSeason } = seasonOf(facts);
   const mine = mediaLanguageTag(language(), language());
   const subChoices = useMemo(() => ["off", ...(mine ? [mine] : [])], [mine]);
@@ -140,11 +145,22 @@ export function TitleSheet({ open, host, onClose }: { open: boolean; host: Title
       default: return { id, label: id, run: () => undefined };
     }
   };
+  // Core 3.4.0 (code check N1310): under an episode, "Whole show" and "Pick a version" go back to the episode on B only.
+  // A row that does its job (Play, Details, a version) closes the whole sheet, so nothing is left over the player.
+  const finishing = (item: SheetRow): SheetRow => !host.episode ? item : { ...item, run: () => {
+    const result = item.run();
+    if (result === "stay") return "stay";
+    close();
+    return "stay";
+  } };
   const sections: SheetSection[] = [
-    { rows: rows.watch.map(row) },
-    { title: t("Download"), rows: rows.download.map(row) },
-    { title: t("Watching"), rows: rows.watching.map(row) },
-    { rows: rows.library.map(row) },
+    { rows: rows.watch.map(row).map(finishing) },
+    { title: t("Download"), rows: rows.download.map(row).map(finishing) },
+    { title: t("Watching"), rows: rows.watching.map(row).map(finishing) },
+    { rows: rows.library.map(row).map(finishing) },
+    // Core 3.4.0 (Simkl's rule): a title Core shows from Simkl's data links to its Simkl page.
+    ...(simklPage ? [{ rows: [{ id: "simkl", label: t("See it on Simkl"), sub: t("Its page at Simkl, where your Nuvio place came from"), icon: SHEET_ICONS.external,
+      run: () => { void api.openUrl(simklPage).catch(() => undefined); } }] }] : []),
   ];
   // 2.5.0 (his 2.4.0 tour, "options menu when clicking on just episode is half empty"): the episode's sheet is complete on its
   // own. Its picture, title and a two-line summary at the top, then Play, Play from the start, Download this episode, Pick a
@@ -164,11 +180,14 @@ export function TitleSheet({ open, host, onClose }: { open: boolean; host: Title
       .then((all) => { window.clearTimeout(cap); done(all.length ? all : latest); }, () => { window.clearTimeout(cap); done(latest); });
   };
   const wayFacts = useMemo(() => (ways?.streams ?? []).map((stream, index) => ({ direct: !!directLink(stream), height: ways!.infos[index]?.height,
-    sizeBytes: ways!.infos[index]?.sizeBytes, rank: ranker(stream.provider) })), [ways, ranker]);
+    sizeBytes: ways!.infos[index]?.sizeBytes, rank: ranker(stream.provider), failed: wayFailed(ways!.infos[index]?.identity) })), [ways, ranker]);
   const versionOrder = directOrder(wayFacts);
   const versionsValue = !ways || ways.id !== episode?.id ? undefined : ways.loading ? t("Looking…") : versionOrder.length ? String(versionOrder.length) : t("None");
   const resumeHere = !!episode && host.resume?.video?.id === episode.id;
-  const after = episode ? episodes[episodes.findIndex((video) => video.id === episode.id) + 1] : undefined;
+  // Core 3.4.0 (code check N0550, N1312): an episode missing from the ordered list (or a list not loaded yet) never
+  // sends Continue watching back to the first episode or marks the show finished: the row waits instead.
+  const episodeAt = episode ? episodes.findIndex((video) => video.id === episode.id) : -1;
+  const after = episodeAt >= 0 ? episodes[episodeAt + 1] : undefined;
   const episodeSections: SheetSection[] = episode ? [
     { rows: [
       { id: "ep-play", label: resumeHere ? t("Resume {code}", { code: code(episode) }) : t("Play {code}", { code: code(episode) }),
@@ -185,7 +204,7 @@ export function TitleSheet({ open, host, onClose }: { open: boolean; host: Title
     ] },
     { title: t("Watching"), rows: [
       { id: "ep-watched", label: t("Mark watched up to here"), sub: after ? t("Continue watching moves on to {code}", { code: code(after) }) : t("The last one out"),
-        icon: SHEET_ICONS.check, run: () => watched(after) },
+        icon: SHEET_ICONS.check, disabled: episodeAt < 0, run: () => watched(after) },
       { id: "ep-autoplay", label: t("Autoplay for this show"), sub: own?.autoplay === undefined ? t("As in Settings") : undefined, icon: SHEET_ICONS.play,
         value: autoplay ? t("On") : t("Off"), run: () => { void setShowPrefs(host.meta.id, { autoplay: !autoplay }); return "stay"; } },
       { id: "ep-source", label: t("Preferred source"), sub: own?.source ? t("For this show only") : t("As in Settings"), icon: SHEET_ICONS.sort,
@@ -204,14 +223,14 @@ export function TitleSheet({ open, host, onClose }: { open: boolean; host: Title
   </div> : null;
   const versionRows: SheetRow[] = versionOrder.map((index) => {
     const info = ways!.infos[index];
-    return { id: `v${index}`, label: [qualityWord(info), info.picture[0]].filter(Boolean).join(" · ") || t("A version"), sub: [info.provider, info.size].filter(Boolean).join(" · "),
+    return finishing({ id: `v${index}`, label: [qualityWord(info), info.picture[0]].filter(Boolean).join(" · ") || t("A version"), sub: [info.provider, info.size].filter(Boolean).join(" · "),
       icon: SHEET_ICONS.download, run: () => withFolder(() => {
         const stream = ways!.streams[index];
         if (!stream || !episode) return;
         void queueStream({ addons: host.addons, type: host.meta.type, id: host.meta.id, ranker, subtitles: subs,
           request: (way, video) => host.request(way, video, meta), add: host.add }, stream, episode, [])
           .catch(() => toast(t("That one can't be downloaded."), "warn", "stremio"));
-      }) };
+      }) });
   });
   const torrents = notDirect(wayFacts);
 

@@ -25,7 +25,7 @@ pub fn keep(app: &AppHandle) {
             Ok(true) => {}
             Ok(false) => {
                 crate::log::warn("[core] gaming mode: switched on, but Windows sign-in no longer starts Core (an uninstaller or another program removed the line); putting it back");
-                match crate::shell_mode::shell_mode_set(true) {
+                match crate::shell_mode::shell_mode_set_now(true) {
                     Ok(true) => crate::log::info("[core] gaming mode: Windows sign-in starts Core again"),
                     Ok(false) => crate::log::warn("[core] gaming mode: the line didn't stay"),
                     Err(error) => crate::log::warn(&format!("[core] gaming mode: not put back: {error}")),

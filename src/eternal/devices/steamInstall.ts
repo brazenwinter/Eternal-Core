@@ -163,9 +163,13 @@ async function begin(game: Game, place?: string): Promise<string> {
  * Steam's own window up. 2.0.0 (1.4.0 tour): Core no longer waits on Steam: it starts the download in its own task
  * and returns at once; the row keeps Core's words for each step. 2.1.0: see steamPhase.ts for the words.
  */
+/** Core 3.4.0 (code check N0367, N1373): the library picked on the install sheet, so Retry asks for the same drive. */
+const places = new Map<string, string | undefined>();
+
 export async function coreSteamInstall(game: Game, place?: string): Promise<"started" | "stop" | null> {
   if (!isTauri || game.source !== "steam" || game.installed) return null;
   said.delete(game.id);
+  places.set(game.id, place);
   let answer: string;
   try {
     answer = await begin(game, place); // 3.3.0: `place`, the Steam library picked on the install sheet
@@ -243,7 +247,7 @@ export function coreSteamCheckWhy(game: Pick<Game, "id" | "name">) {
 /** 2.3.0: Retry: the download starts again from the first route (Steam's queue is asked to resume a held one). */
 function coreSteamRetry(game: Pick<Game, "id" | "name">) {
   said.delete(game.id);
-  void begin(game as Game).then((answer) => {
+  void begin(game as Game, places.get(game.id)).then((answer) => {
     if (answer === "accepted") return;
     setSteamPhase(game.id, null);
     say(answer === "off" ? "off" : "failed", game.id, game.name, "", "warn");
@@ -291,6 +295,12 @@ export async function coreSteamCancel(game: Game): Promise<void> {
   }
   coreLog("info", "[core:downloads] cancel", game.id, state);
   const end = cancelEnd(state);
-  if (end.drop) { setSteamPhase(game.id, null); said.delete(game.id); void touchRow(game.id, true); }
+  // Core 3.4.0 (code check N1374): a direct download whose cancel failed isn't dropped as if it stopped, and says so;
+  // its own "canceled" comes only when it really stops.
+  if (own && state === "failed") {
+    downloadNotice(game, t("Couldn't stop the download just now. Try Cancel again"), "warn");
+    return;
+  }
+  if (end.drop) { setSteamPhase(game.id, null); said.delete(game.id); places.delete(game.id); void touchRow(game.id, true); }
   if (!own) sayCancel(end.say, game);
 }

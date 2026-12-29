@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri } from "../api";
+import { t } from "../i18n";
 import { useStore } from "../store";
 import { AsterLoader } from "./AsterLoader";
 
@@ -15,12 +16,17 @@ const PLAYER_CHROME = 5000;
 export function YouTubeTrailerViewer({ id, title }: { id: string; title: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [shown, setShown] = useState(false);
+  // Core 3.4.0 (code check N1061): a trailer YouTube won't play (removed, blocked, no network) says so instead of an
+  // endless loader, and lets the music come back.
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (failed) return;
     useStore.setState({ watching: true });
     return () => useStore.setState({ watching: false });
-  }, []);
+  }, [failed]);
   useEffect(() => {
     setShown(false);
+    setFailed(false);
     const player = frame.current?.contentWindow;
     if (!player) return;
     const tell = (func: string, args: unknown[] = []) => player.postMessage(JSON.stringify({ event: "command", func, args }), YOUTUBE);
@@ -40,14 +46,21 @@ export function YouTubeTrailerViewer({ id, title }: { id: string; title: string 
       const info = data?.info;
       if (data?.event === "onReady") {
         tell("addEventListener", ["onStateChange"]);
+        tell("addEventListener", ["onError"]);
         tell("mute");
         quiet();
+      }
+      if (data?.event === "onError") {
+        if (isTauri) void api.log("warn", `game trailer: YouTube refused to play it (${String(info)})`);
+        window.clearTimeout(giveUp);
+        setFailed(true);
+        return;
       }
       const before = state;
       if (data?.event === "onStateChange" && typeof info === "number") state = info;
       if (typeof info?.playerState === "number") state = info.playerState;
       if (state !== before) {
-        if (state === 1 && !playingSince) { playingSince = performance.now(); quiet(); }
+        if (state === 1 && !playingSince) { playingSince = performance.now(); quiet(); window.clearTimeout(giveUp); }
         if (isTauri) void api.log("info", `game trailer: player state ${before} -> ${state}`);
       }
       if (!revealed && playingSince && performance.now() - playingSince > PLAYER_CHROME) {
@@ -59,12 +72,18 @@ export function YouTubeTrailerViewer({ id, title }: { id: string; title: string 
         setShown(true);
       }
     };
+    const giveUp = window.setTimeout(() => {
+      if (playingSince) return;
+      if (isTauri) void api.log("warn", "game trailer: still not playing after 15 s");
+      setFailed(true);
+    }, 15_000);
     window.addEventListener("message", listen);
     const ping = window.setInterval(() => player.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YOUTUBE), 400);
-    return () => { window.removeEventListener("message", listen); window.clearInterval(ping); };
+    return () => { window.removeEventListener("message", listen); window.clearInterval(ping); window.clearTimeout(giveUp); };
   }, [id]);
   return <div className="viewer-youtube" data-shown={shown || undefined}>
-    {!shown && <AsterLoader variant="inline" decorative />}
+    {!shown && !failed && <AsterLoader variant="inline" decorative />}
+    {failed && <p role="status">{t("This trailer won't play here.")}</p>}
     <iframe ref={frame} key={id} title={title} tabIndex={-1} allow="autoplay; encrypted-media" referrerPolicy="strict-origin-when-cross-origin"
       src={`${YOUTUBE}/embed/${id}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1&rel=0&iv_load_policy=3&cc_load_policy=0&disablekb=1&fs=0&vq=hd2160&origin=${encodeURIComponent(location.origin)}`} />
   </div>;

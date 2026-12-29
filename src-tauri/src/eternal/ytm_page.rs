@@ -48,7 +48,7 @@ fn on_service(window: &WebviewWindow) -> bool {
 /// The page, made when first needed and kept while Core runs. Waits up to 25 s for YouTube Music to start in it.
 fn page(app: &AppHandle) -> Option<WebviewWindow> {
     crate::eternal::window_lookup::main_window(app)?;
-    let _one = BUILDING.lock().ok()?;
+    let one = BUILDING.lock().ok()?;
     // 3.3.0 (M1): how long a page made now takes to answer (the first open of Music waited on it on his PC).
     let began = Instant::now();
     let mut built = false;
@@ -88,6 +88,9 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
             window
         }
     };
+    // Core 3.4.0: only making the window is one at a time; waiting for it to answer isn't, so a song press
+    // doesn't queue behind another request's whole wait.
+    drop(one);
     let until = Instant::now() + Duration::from_secs(25);
     while Instant::now() < until {
         if on_service(&window) {
@@ -99,7 +102,9 @@ fn page(app: &AppHandle) -> Option<WebviewWindow> {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    crate::log::warn("[core:music] YouTube Music page didn't start in 25 s");
+    crate::log::warn("[core:music] YouTube Music page didn't start in 25 s; loading it again");
+    // Core 3.4.0: a page that failed to load or crashed is loaded again, so the next call can find it working.
+    if let Ok(home) = HOME.parse() { let _ = window.navigate(home); }
     None
 }
 
@@ -205,6 +210,13 @@ pub(crate) async fn ytm_speed_dial(app: AppHandle) -> Result<Value, String> {
     let answer = logged(&app, "speedDial", json!({}), Duration::from_secs(25)).await?;
     note_uploads(&answer);
     Ok(answer)
+}
+
+/// Core 3.4.0 (the dated log): YouTube Music's listening history by day ("Today", "Yesterday", …), as the page shows it.
+/// Titles and video ids only; read through Core's own signed-in page, never logged.
+#[tauri::command]
+pub(crate) async fn ytm_history_days(app: AppHandle) -> Result<Value, String> {
+    logged(&app, "historyDays", json!({}), Duration::from_secs(25)).await
 }
 
 /// Core 2.1.0: YouTube Music's home as it lays it out: its mood chips and its shelves (`params`: a chip's).

@@ -37,15 +37,19 @@ type HomeIntroState = {
   navigationStage: "icons" | "impact" | null;
   /** Fade (ms) for the music that starts first after the composition; 0 otherwise. */
   musicFade: number;
+  /** The opening shown again after a sleep has the screen (WakeIntro.tsx), from its cover to its last frame. */
+  waking: boolean;
 };
 
 export const useHomeIntro = create<HomeIntroState>()(() => ({
-  playing: false, startedAt: 0, origin: null, smile: 0, gaze: null,
+  playing: false, startedAt: 0, origin: null, smile: 0, gaze: null, waking: false,
   navigationStage: null, musicFade: 0,
 }));
 
 export const useHomeIntroPlaying = () => useHomeIntro((state) => state.playing);
-export const homeIntroPlaying = () => useHomeIntro.getState().playing;
+/** Either opening has the screen: Home, the right stick and the mouse do nothing under it. Home pressed during
+ *  the opening after a sleep opened the Control Center out of sight, under the animation. */
+export const homeIntroPlaying = () => { const { playing, waking } = useHomeIntro.getState(); return playing || waking; };
 
 /** How long the first music after it takes to come in. */
 export const HOME_INTRO_MUSIC_FADE_MS = 1800;

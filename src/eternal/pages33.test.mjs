@@ -101,7 +101,8 @@ test("E1 E3: Core mode's mixed tabs keep even rows, and the grid leaves the scro
   assert.match(rows, /export function evenRows\(/);
   assert.match(rows, /if \(!follow\) return;/);
   const library = read("../views/Library.tsx");
-  assert.match(library, /const evenTab = emulation && !custom && !filter\.console && filter\.id in FRAMED_TABS && coreMarksOn\(\);/);
+  // 3.4.0 ("Cover sizes stay still"): console pages keep one height too.
+  assert.match(library, /const evenTab = emulation && !custom && \(!!filter\.console \|\| filter\.id in FRAMED_TABS\) && coreMarksOn\(\);/);
   assert.match(library, /useJustifiedRows\(tileAspects, i, page, active, !!reduced, evenTab, !headFocused\)/);
   const page = read("./emulation/consolePage.tsx");
   assert.match(page, /scroll kept at the top as the head became/);

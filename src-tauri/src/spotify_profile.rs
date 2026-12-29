@@ -254,6 +254,9 @@ fn wait_for_code(listener: TcpListener, state: &str, redirect: &str, open: impl 
     while Instant::now() < until && open() {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // Core 3.4.0: an accepted socket inherits the listener's non-blocking mode on Windows, which made the
+                // 2 s read timeout do nothing and dropped a reply that arrived a moment after the connection.
+                let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
                 let mut data = [0; 8192];
@@ -283,7 +286,7 @@ fn wait_for_code(listener: TcpListener, state: &str, redirect: &str, open: impl 
     Err("spotify-profile-authorization")
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 pub fn spotify_profile_status(profile: tauri::State<'_, SpotifyProfile>) -> ProfileStatus {
     profile.status()
 }
@@ -351,7 +354,7 @@ pub async fn spotify_profile_link(app: tauri::AppHandle, profile: tauri::State<'
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 pub fn spotify_profile_unlink(profile: tauri::State<'_, SpotifyProfile>) -> Result<(), &'static str> {
     let mut account = profile.account.lock().unwrap();
     if account.pending || !SPOTIFY_RUNS { return Err("spotify-profile-authorization"); } // Core 3.3.0: his file stays

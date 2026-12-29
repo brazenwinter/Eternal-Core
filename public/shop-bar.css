@@ -1,0 +1,22 @@
+/* Core 3.4.0 (Tour31Shop): AMOLED black, gunmetal at rest, crimson for the step he is on. Sizes in vh so the line is the
+   drawing's 56 px at 1080p on any screen. Transform and opacity only for motion. */
+html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; cursor: none;
+  font-family: "Google Sans Flex", "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+.bar { box-sizing: border-box; height: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0 2.2vh; gap: 2vh; border-bottom: .1vh solid #23282E; }
+.what { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.what strong { font-size: 2vh; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.what span { font-size: 1.45vh; color: rgba(255,255,255,.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.steps { display: flex; gap: 2.6vh; list-style: none; margin: 0; padding: 0; font-size: 1.6vh; color: rgba(255,255,255,.5); }
+.steps li { display: flex; align-items: center; gap: .8vh; position: relative; transition: color 200ms cubic-bezier(.2,0,0,1); }
+.steps .n { display: inline-grid; place-items: center; width: 2.4vh; height: 2.4vh; border-radius: 50%; border: .12vh solid #23282E;
+  font-size: 1.3vh; transition: transform 200ms cubic-bezier(.2,0,0,1); }
+.steps li.done { color: rgba(255,255,255,.78); }
+.steps li.done .n { background: #23282E; }
+.steps li.now { color: #fff; }
+.steps li.now .n { background: var(--accent, #E0314A); border-color: transparent; transform: scale(1.08); }
+.steps li.now::after { content: ""; position: absolute; left: 0; right: 0; bottom: -.9vh; height: .2vh; background: #fff;
+  transform-origin: left; animation: line 240ms cubic-bezier(.2,0,0,1) both; }
+@keyframes line { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
+time { justify-self: end; font-size: 1.7vh; color: rgba(255,255,255,.78); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .steps li, .steps .n { transition: none; } .steps li.now::after { animation: none; } }

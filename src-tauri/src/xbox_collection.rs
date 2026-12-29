@@ -199,6 +199,17 @@ pub(super) async fn complete(app: &AppHandle, http: &reqwest::Client, titles: &m
     }
     let facts = xbox_product_facts(http, &ids).await;
     let mut done = join(titles, &ids, &facts);
+    // Core 3.4.0: a bought game the catalog didn't answer for keeps its place from before, instead of leaving the
+    // Library until the catalog answers again.
+    if done.silent > 0 {
+        let state = app.state::<AppState>();
+        let known = state.cache.lock().unwrap().owned_xbox.clone();
+        for title in known.iter().filter(|title| title.from_purchases) {
+            let Some(id) = title.product_id.as_deref() else { continue };
+            if facts.contains_key(id) || !ids.iter().any(|own| own.eq_ignore_ascii_case(id)) { continue; }
+            if !titles.iter().any(|own| own.pfn.eq_ignore_ascii_case(&title.pfn)) { titles.push(title.clone()); }
+        }
+    }
     crate::log::info(&format!("xbox purchases: {} games of the history confirmed, {} added; left out: {} console only, {} the catalog didn't answer for, {} without a package name",
         done.confirmed, done.added.len(), done.console.len(), done.silent, done.unpackaged));
     if !done.added.is_empty() { crate::log::info(&format!("xbox purchases added: {}", names(&mut done.added))); }

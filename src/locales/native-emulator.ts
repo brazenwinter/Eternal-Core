@@ -98,7 +98,7 @@ const entries: Record<string, readonly [string, string, string, string, string]>
   "9× native (~2160p)": ["9× nativa (~2160p)","9× native (~2160p)","9× nativ (~2160p)","9× nativa (~2160p)","9× от исходного (~2160p)"],
   "9× native (~3240p)": ["9× nativa (~3240p)","9× native (~3240p)","9× nativ (~3240p)","9× nativa (~3240p)","9× от исходного (~3240p)"],
   "Accurate vibration": ["Vibrazione precisa","Vibrations précises","Präzise Vibration","Vibración precisa","Точная вибрация"],
-  "Adaptive": ["Adattivo","Adaptatif","Adaptiv","Adaptativo","Адаптивно"],
+  "Adaptive": ["Adattivo","Adaptatif","Adaptiv","Adaptativo","Адаптивный"],
   "Adjust timing and the work the emulator does while running the game.": ["Regola la velocità e il carico dell’emulatore durante il gioco.","Réglez la vitesse et la charge de l’émulateur en jeu.","Tempo und Auslastung des Emulators im Spiel einstellen.","Ajusta la velocidad y la carga del emulador durante el juego.","Настройте скорость и нагрузку эмулятора во время игры."],
   "Analog stick sensitivity": ["Sensibilità delle levette analogiche","Sensibilité des sticks analogiques","Empfindlichkeit der Analogsticks","Sensibilidad de los sticks analógicos","Чувствительность стиков"],
   "Anisotropic filtering": ["Filtro anisotropico","Filtrage anisotrope","Anisotrope Filterung","Filtrado anisotrópico","Анизотропная фильтрация"],

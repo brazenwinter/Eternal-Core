@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
@@ -29,6 +30,7 @@ const UNKNOWN: &str = "That source isn't in My sources any more";
 const CANCELED: &str = "Canceled";
 const INTERRUPTED: &str = "The download stopped. Try it again to carry on where it left off";
 const DAMAGED: &str = "The file didn't arrive whole. Try it again";
+const DISK_FULL: &str = "The drive is full. Make some room and try it again";
 /// Archives Core opens; everything else is placed as it is.
 const ARCHIVES: [&str; 2] = ["zip", "7z"];
 const MAX_PAGE: usize = 4 * 1024 * 1024;
@@ -289,9 +291,19 @@ async fn crawl(source: &Source) -> Result<Vec<Entry>, String> {
 
 async fn read(source: &Source) -> Result<Vec<Entry>, String> {
     if source.kind == "web" { return crawl(source).await; }
-    let root = folder_path(&source.address)?;
+    // Core 3.4.0: even the folder check runs off the async workers; an asleep network share can block it for as
+    // long as Windows waits, and no timeout can stop a call that blocks.
     let source = source.clone();
-    tauri::async_runtime::spawn_blocking(move || walk(&source, &root)).await.map_err(|_| NO_FOLDER.to_owned())
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = folder_path(&source.address)?;
+        Ok(walk(&source, &root))
+    }).await.map_err(|_| NO_FOLDER.to_owned())?
+}
+
+/// The folder check for an address, off the async workers (see `read`).
+async fn folder_checked(address: &str) -> Result<PathBuf, String> {
+    let address = address.to_owned();
+    tauri::async_runtime::spawn_blocking(move || folder_path(&address)).await.map_err(|_| NO_FOLDER.to_owned())?
 }
 
 async fn entries(source: &Source, fresh: bool) -> Result<Vec<Entry>, String> {
@@ -311,20 +323,20 @@ async fn entries(source: &Source, fresh: bool) -> Result<Vec<Entry>, String> {
 pub async fn test(address: &str) -> Result<Tested, String> {
     let kind = kind_of(address);
     let source = Source { id: "test".into(), kind: kind.into(), name: String::new(), address: address.trim().into() };
-    if kind == "web" { web_url(address)?; } else { folder_path(address)?; }
+    if kind == "web" { web_url(address)?; } else { folder_checked(address).await?; }
     let found = read(&source).await?;
     let consoles = found.iter().filter_map(|entry| entry.console.as_deref()).collect::<HashSet<_>>().len();
     log(&format!("test: a {kind} source, {} files", found.len()));
     Ok(Tested { files: found.len(), consoles })
 }
 
-pub fn add(name: &str, address: &str) -> Result<Source, String> {
+pub async fn add(name: &str, address: &str) -> Result<Source, String> {
     let kind = kind_of(address);
     let address = address.trim().to_owned();
     let fallback = if kind == "web" {
         web_url(&address)?.host_str().unwrap_or_default().to_owned()
     } else {
-        folder_path(&address)?.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| address.clone())
+        folder_checked(&address).await?.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| address.clone())
     };
     let name: String = name.trim().chars().filter(|ch| !ch.is_control()).take(40).collect();
     let mut list = SOURCES.lock().map_err(|_| "busy")?;
@@ -346,14 +358,61 @@ fn fold(text: &str) -> String {
     text.chars().map(|ch| if ch.is_alphanumeric() { ch.to_ascii_lowercase() } else { ' ' }).collect()
 }
 
+/// Sources being read for search right now, one read each.
+static READING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// A source's files when its list is fresh enough to use.
+fn indexed(id: &str) -> Option<Vec<Entry>> {
+    let index = INDEX.lock().ok()?;
+    let (at, list) = index.get(id)?;
+    (at.elapsed() < INDEX_AGE).then(|| list.clone())
+}
+
+fn reading(id: &str) -> bool { READING.lock().map(|set| set.contains(id)).unwrap_or(false) }
+
+/// Core 3.4.0: reads a source in its own task, one at a time per source. The task fills the index when it ends,
+/// so a big or slow source that takes longer than a search waits still answers the next search, and a search
+/// never starts a second read of the same share.
+fn start_read(source: &Source) {
+    match READING.lock() {
+        Ok(mut set) => { if !set.insert(source.id.clone()) { return; } }
+        Err(_) => return,
+    }
+    let source = source.clone();
+    tauri::async_runtime::spawn(async move {
+        let started = Instant::now();
+        match entries(&source, true).await {
+            Ok(list) => log(&format!("search: read a {} source, {} files in {} ms", source.kind, list.len(), started.elapsed().as_millis())),
+            Err(error) => log(&format!("search: a {} source couldn't be read: {error}", source.kind)),
+        }
+        if let Ok(mut set) = READING.lock() { set.remove(&source.id); }
+    });
+}
+
 /// The files of every source whose name holds every word typed, best first (fewest extra words).
 pub async fn search(query: &str) -> Vec<Entry> {
     let words: Vec<String> = fold(query).split_whitespace().map(str::to_owned).collect();
     if words.is_empty() || words.iter().all(|word| word.len() < 2) { return Vec::new(); }
     let mut hits = Vec::new();
     for source in list() {
-        let found = tokio::time::timeout(Duration::from_secs(8), entries(&source, false)).await;
-        let Ok(Ok(found)) = found else { continue };
+        let found = match indexed(&source.id) {
+            Some(found) => Some(found),
+            None => {
+                start_read(&source);
+                let id = source.id.clone();
+                tokio::time::timeout(Duration::from_secs(8), async move {
+                    loop {
+                        if let Some(found) = indexed(&id) { return Some(found); }
+                        if !reading(&id) { return indexed(&id); }
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
+                }).await.ok().flatten()
+            }
+        };
+        let Some(found) = found else {
+            if reading(&source.id) { log(&format!("search: a {} source is still being read; its games show once it's done", source.kind)); }
+            continue;
+        };
         hits.extend(found.into_iter().filter(|entry| {
             let name = fold(&entry.name);
             words.iter().all(|word| name.split_whitespace().any(|part| part.starts_with(word.as_str())) || name.contains(word.as_str()))
@@ -382,6 +441,16 @@ pub struct Job {
     pub file: Option<String>,
     /// sent | failed, when it was also sent to RomM.
     pub romm: Option<&'static str>,
+    /// Core 3.4.0: which try this row belongs to. A task still waiting its turn from a try that was canceled and
+    /// picked again sees a newer number and steps aside, so the game isn't fetched twice.
+    #[serde(skip)]
+    attempt: u64,
+}
+
+static ATTEMPTS: AtomicU64 = AtomicU64::new(1);
+
+fn current(id: &str, attempt: u64) -> bool {
+    JOBS.lock().map(|jobs| jobs.iter().any(|job| job.id == id && job.attempt == attempt)).unwrap_or(false)
 }
 
 static JOBS: LazyLock<Mutex<Vec<Job>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -401,8 +470,12 @@ pub fn cancel(id: &str) {
     update(id, |job| if job.state == "queued" { job.state = "canceled"; });
 }
 
-pub fn clear_finished() {
-    if let Ok(mut jobs) = JOBS.lock() { jobs.retain(|job| !matches!(job.state, "done" | "error" | "canceled")); }
+/// Finished jobs leave the list. 3.4.0 (code check 49): with `id`, only that job, the one Core just handled; clearing
+/// them all dropped a second download that finished meanwhile before Core had handled it.
+pub fn clear_finished(id: Option<&str>) {
+    if let Ok(mut jobs) = JOBS.lock() {
+        jobs.retain(|job| !(matches!(job.state, "done" | "error" | "canceled") && id.is_none_or(|id| job.id == id)));
+    }
 }
 
 /// A stable name for a file's download, so a second try continues the first.
@@ -412,8 +485,9 @@ fn key(source: &str, path: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// The source's own file for `path`: inside its folder, or on its host under its path.
-fn locate(source: &Source, path: &str) -> Result<(), String> {
+/// The source's own file for `path`: inside its folder, or on its host under its path. A folder's checks run off
+/// the async workers (Core 3.4.0): an asleep network share blocks them.
+async fn locate(source: &Source, path: &str) -> Result<(), String> {
     if source.kind == "web" {
         let base = web_url(&source.address)?;
         let url = web_url(path)?;
@@ -421,10 +495,13 @@ fn locate(source: &Source, path: &str) -> Result<(), String> {
         if host_key(&url) != host_key(&base) || !url.path().starts_with(prefix) { return Err(UNKNOWN.into()); }
         return Ok(());
     }
-    let root = folder_path(&source.address)?.canonicalize().map_err(|_| NO_FOLDER)?;
-    let file = Path::new(path).canonicalize().map_err(|_| NO_FOLDER)?;
-    if !file.starts_with(&root) || !file.is_file() { return Err(UNKNOWN.into()); }
-    Ok(())
+    let (address, path) = (source.address.clone(), path.to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = folder_path(&address)?.canonicalize().map_err(|_| NO_FOLDER)?;
+        let file = Path::new(&path).canonicalize().map_err(|_| NO_FOLDER)?;
+        if !file.starts_with(&root) || !file.is_file() { return Err(UNKNOWN.to_owned()); }
+        Ok(())
+    }).await.map_err(|_| NO_FOLDER.to_owned())?
 }
 
 /// Downloads `url` into `part`, from where an earlier try stopped when the server allows it. The bytes it holds.
@@ -432,8 +509,19 @@ async fn download_web(id: &str, url: &str, part: &Path) -> Result<u64, String> {
     let url = web_url(url)?;
     let client = client(allowed_hosts(None))?;
     let mut have = tokio::fs::metadata(part).await.map(|meta| meta.len()).unwrap_or(0);
+    let stamp_file = stamp_path(part);
+    let validator = tokio::fs::read_to_string(&stamp_file).await.ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+    if have > 0 && validator.is_none() {
+        // Nothing says which version of the file the earlier bytes came from: start again rather than join two.
+        tokio::fs::remove_file(part).await.ok();
+        have = 0;
+    }
     let mut request = client.get(url.clone());
-    if have > 0 { request = request.header(reqwest::header::RANGE, format!("bytes={have}-")); }
+    if have > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        // The server sends the rest only while the file is unchanged, else all of it again.
+        if let Some(validator) = &validator { request = request.header(reqwest::header::IF_RANGE, validator.as_str()); }
+    }
     let mut response = tokio::time::timeout(Duration::from_secs(60), request.send()).await.map_err(|_| UNREACHABLE)?.map_err(|_| UNREACHABLE)?;
     let status = response.status().as_u16();
     if status == 416 && have > 0 {
@@ -443,6 +531,13 @@ async fn download_web(id: &str, url: &str, part: &Path) -> Result<u64, String> {
         response = tokio::time::timeout(Duration::from_secs(60), client.get(url).send()).await.map_err(|_| UNREACHABLE)?.map_err(|_| UNREACHABLE)?;
     } else if matches!(status, 401 | 403 | 407) { return Err(SIGN_IN.into()); }
     if !response.status().is_success() { return Err(UNREACHABLE.into()); }
+    let headers = response.headers();
+    let tag = headers.get(reqwest::header::ETAG).and_then(|value| value.to_str().ok()).filter(|value| !value.starts_with("W/"))
+        .or_else(|| headers.get(reqwest::header::LAST_MODIFIED).and_then(|value| value.to_str().ok())).map(str::to_owned);
+    match tag {
+        Some(tag) => { let _ = tokio::fs::write(&stamp_file, tag).await; }
+        None => { let _ = tokio::fs::remove_file(&stamp_file).await; }
+    }
     let resumed = have > 0 && response.status().as_u16() == 206;
     if !resumed { have = 0; }
     let total = response.content_length().map(|length| length + have);
@@ -468,12 +563,29 @@ async fn download_web(id: &str, url: &str, part: &Path) -> Result<u64, String> {
     Ok(received)
 }
 
+/// What a `.part` was taken from, kept beside it (Core 3.4.0): the source file's size and time for a folder, its
+/// ETag or Last-Modified for a web address. A later try carries on only from the same version of the file, so an
+/// old start is never joined to a new end.
+fn stamp_path(part: &Path) -> PathBuf {
+    let mut name = part.as_os_str().to_owned();
+    name.push(".from");
+    PathBuf::from(name)
+}
+
 /// Copies a file from a folder source into `part`, carrying on from an earlier try. The bytes it holds.
 fn copy_folder(id: &str, from: &Path, part: &Path) -> Result<u64, String> {
-    let total = std::fs::metadata(from).map_err(|_| NO_FOLDER)?.len();
+    let meta = std::fs::metadata(from).map_err(|_| NO_FOLDER)?;
+    let total = meta.len();
+    let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_nanos());
+    let stamp = format!("{total} {modified}");
+    let stamp_file = stamp_path(part);
     let mut input = std::fs::File::open(from).map_err(|_| NO_FOLDER)?;
     let mut have = std::fs::metadata(part).map(|meta| meta.len()).unwrap_or(0);
-    if have > total { have = 0; }
+    if have > total || (have > 0 && std::fs::read_to_string(&stamp_file).ok().as_deref() != Some(stamp.as_str())) {
+        if have > 0 { log(&format!("{id}: the source file changed since the last try; starting again")); }
+        have = 0;
+    }
+    let _ = std::fs::write(&stamp_file, &stamp);
     let mut output = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(part).map_err(|error| error.to_string())?;
     output.set_len(have).map_err(|error| error.to_string())?;
     output.seek(std::io::SeekFrom::Start(have)).map_err(|error| error.to_string())?;
@@ -495,16 +607,23 @@ fn copy_folder(id: &str, from: &Path, part: &Path) -> Result<u64, String> {
     Ok(have)
 }
 
+/// Core 3.4.0: a write that failed because the drive is full, told apart from a damaged archive.
+fn disk_full(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(112 | 39)) || error.kind() == std::io::ErrorKind::StorageFull
+}
+
 fn safe_member(path: &Path) -> bool {
     path.components().all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 /// Unpacks a .zip or .7z into `into`; each member's checksum is checked as it's read. Only plain files.
-fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
+/// `kind` is the real file type ("zip" or "7z"): the download itself always ends in `.part`, so its own name can't say.
+fn unpack(archive: &Path, kind: &str, into: &Path) -> Result<(), String> {
     const BROKEN: &str = "The archive is damaged or isn't one Core can open";
     let mut budget: u64 = 256 * 1024 * 1024 * 1024;
     std::fs::create_dir_all(into).map_err(|error| error.to_string())?;
-    if extension(&archive.to_string_lossy()) == "zip" {
+    log::info!("[core:sources] unpacking a .{kind} archive");
+    if kind == "zip" {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).map_err(|_| BROKEN)?).map_err(|_| BROKEN)?;
         if zip.len() > 4096 { return Err(BROKEN.into()); }
         for index in 0..zip.len() {
@@ -516,7 +635,7 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
             if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
             let mut file = std::fs::File::create(&target).map_err(|error| error.to_string())?;
             // Reading to the end checks the member's CRC; a mismatch is an error here.
-            std::io::copy(&mut entry, &mut file).map_err(|_| DAMAGED)?;
+            std::io::copy(&mut entry, &mut file).map_err(|error| if disk_full(&error) { DISK_FULL } else { DAMAGED })?;
         }
         return Ok(());
     }
@@ -525,6 +644,7 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     reader.set_thread_count(1);
     let files = &reader.archive().files;
     if files.len() > 4096 || files.iter().try_fold(budget, |left, entry| left.checked_sub(entry.size())).is_none() { return Err(BROKEN.into()); }
+    let out_of_room = std::cell::Cell::new(false);
     reader.for_each_entries(|entry, input| {
         let path = PathBuf::from(entry.name());
         if entry.is_directory() || entry.is_anti_item() { return Ok(true); }
@@ -532,9 +652,12 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
         let target = into.join(&path);
         if let Some(parent) = target.parent() { std::fs::create_dir_all(parent)?; }
         let mut file = std::fs::File::create(&target)?;
-        std::io::copy(input, &mut file)?;
+        if let Err(error) = std::io::copy(input, &mut file) {
+            if disk_full(&error) { out_of_room.set(true); }
+            return Err(error.into());
+        }
         Ok(true)
-    }).map_err(|_| DAMAGED.to_owned())
+    }).map_err(|_| if out_of_room.get() { DISK_FULL.to_owned() } else { DAMAGED.to_owned() })
 }
 
 /// The game files an unpacked archive holds, the one to open first leading (a .cue, .m3u or .gdi before its tracks).
@@ -592,7 +715,7 @@ fn mark(folder: &Path, files: &[PathBuf], source_name: &str) {
 /// for it yet, what it lacks (nothing is downloaded then). `romm`: also send it to this RomM server.
 pub async fn fetch(app: tauri::AppHandle, source_id: String, path: String, romm: Option<String>) -> Result<(String, Option<crate::eternal::romm::Missing>), String> {
     let source = list().into_iter().find(|source| source.id == source_id).ok_or(UNKNOWN)?;
-    locate(&source, &path)?;
+    locate(&source, &path).await?;
     let entry = entries(&source, false).await.ok().and_then(|list| list.into_iter().find(|entry| entry.path == path));
     let name = entry.as_ref().map(|entry| entry.name.clone()).or_else(|| {
         let last = path.rsplit(['/', '\\']).next()?;
@@ -615,18 +738,20 @@ pub async fn fetch(app: tauri::AppHandle, source_id: String, path: String, romm:
         Err(missing) => return Ok((String::new(), Some(missing))),
     };
     let id = key(&source.id, &path);
+    let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
     {
         let mut jobs = JOBS.lock().map_err(|_| "busy")?;
         if jobs.iter().any(|job| job.id == id && !matches!(job.state, "done" | "error" | "canceled")) { return Ok((id, None)); }
         jobs.retain(|job| job.id != id);
         jobs.push(Job { id: id.clone(), name: name.clone(), console: console.clone(), source_name: source.name.clone(), state: "queued",
-            received: 0, total: entry_size(&source, &path), error: None, file: None, romm: None });
+            received: 0, total: entry_size(&source, &path), error: None, file: None, romm: None, attempt });
     }
     if let Ok(mut set) = CANCELS.lock() { set.remove(&id); }
     log(&format!("{id}: queued for {console}"));
     let job = id.clone();
     tauri::async_runtime::spawn(async move {
         let Ok(_turn) = QUEUE.acquire().await else { return };
+        if !current(&job, attempt) { log(&format!("{job}: an earlier try steps aside for the newer one")); return; }
         if canceled(&job) { update(&job, |entry| entry.state = "canceled"); return; }
         let result = run(&app, &job, &source, &path, &name, &console, target, archive).await;
         match result {
@@ -650,12 +775,61 @@ fn entry_size(source: &Source, path: &str) -> Option<u64> {
     INDEX.lock().ok()?.get(&source.id)?.1.iter().find(|entry| entry.path == path)?.size
 }
 
+/// The text `unpack` gives for an archive it can't open.
+const ARCHIVE_BROKEN: &str = "The archive is damaged or isn't one Core can open";
+
+/// A file of the same name with a different size already in `folder`: found before anything moves.
+fn clash_in(file: &Path, folder: &Path) -> Result<(), String> {
+    let name = file.file_name().and_then(|name| name.to_str()).ok_or(DAMAGED)?;
+    let target = folder.join(name);
+    if !target.exists() { return Ok(()); }
+    let size = |path: &Path| std::fs::metadata(path).map(|meta| meta.len()).ok();
+    if size(&target) == size(file) { return Ok(()); }
+    Err(format!("There's already a different {name} in that folder; Core left it alone"))
+}
+
+/// One file from a source, start to end. Core 3.4.0: whatever a failed try leaves that a new try can't use is
+/// taken away (Core's own unpacking folder, a download that can't be placed, a `.part` that turned out damaged),
+/// so a full or failed job never keeps hidden copies on the drive. A download that only stopped is kept to resume.
 #[allow(clippy::too_many_arguments)]
 async fn run(app: &tauri::AppHandle, id: &str, source: &Source, path: &str, name: &str, console: &str, target: PathBuf, archive: bool) -> Result<PathBuf, String> {
+    let work = if archive { data_dir().map(|dir| dir.join("sources-work")) } else { Some(target.join(".core-download")) };
+    let result = run_steps(app, id, source, path, name, console, target, archive).await;
+    let error = match &result {
+        Err(error) if error != CANCELED && error != INTERRUPTED => error.clone(),
+        _ => return result,
+    };
+    let Some(work) = work else { return result };
+    let part = work.join(format!("{id}.{}.part", extension(name)));
+    if archive {
+        let _ = std::fs::remove_dir_all(work.join(id)); // only Core's own unpacking folder for this download
+    } else {
+        let _ = std::fs::remove_file(work.join(name)); // the finished download, renamed, that couldn't be placed
+    }
+    if error == DAMAGED || error == ARCHIVE_BROKEN {
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(stamp_path(&part));
+        log(&format!("{id}: removed the damaged download so the next try fetches it whole"));
+    }
+    if !archive { let _ = std::fs::remove_dir(&work); } // only when empty
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_steps(app: &tauri::AppHandle, id: &str, source: &Source, path: &str, name: &str, console: &str, target: PathBuf, archive: bool) -> Result<PathBuf, String> {
     // The download sits beside where it goes (same disk, so placing it is a rename); an archive in Core's own folder.
     let work = if archive { data_dir().ok_or(NO_FOLDER)?.join("sources-work") } else { target.join(".core-download") };
     tokio::fs::create_dir_all(&work).await.map_err(|error| error.to_string())?;
     let part = work.join(format!("{id}.{}.part", extension(name)));
+    if !archive {
+        // Core 3.4.0: a different file already under that name is found before the download, not after it.
+        if let (Some(size), Ok(settings)) = (entry_size(source, path), crate::eternal::romm::settings_of(app)) {
+            let folder = crate::eternal::romm::place(&settings, console, name).unwrap_or_else(|_| target.clone());
+            if std::fs::metadata(folder.join(name)).is_ok_and(|meta| meta.len() != size) {
+                return Err(format!("There's already a different {name} in that folder; Core left it alone"));
+            }
+        }
+    }
     if source.kind == "web" {
         download_web(id, path, &part).await?;
     } else {
@@ -667,8 +841,8 @@ async fn run(app: &tauri::AppHandle, id: &str, source: &Source, path: &str, name
         update(id, |job| job.state = "unpacking");
         let unpacked = work.join(id);
         let _ = std::fs::remove_dir_all(&unpacked); // only Core's own unpacking folder for this download
-        let (from, into) = (part.clone(), unpacked.clone());
-        tauri::async_runtime::spawn_blocking(move || unpack(&from, &into)).await.map_err(|_| INTERRUPTED.to_owned())??;
+        let (from, into, kind) = (part.clone(), unpacked.clone(), extension(name));
+        tauri::async_runtime::spawn_blocking(move || unpack(&from, &kind, &into)).await.map_err(|_| INTERRUPTED.to_owned())??;
         let files = game_files(&unpacked);
         let first = files.first().and_then(|file| file.file_name()).map(|name| name.to_string_lossy().into_owned())
             .ok_or("There's no game in that archive Core knows how to open")?;
@@ -685,11 +859,25 @@ async fn run(app: &tauri::AppHandle, id: &str, source: &Source, path: &str, name
     };
     update(id, |job| job.state = "placing");
     tokio::fs::create_dir_all(&folder).await.map_err(|error| error.to_string())?;
-    let mut placed = Vec::new();
-    for file in &files {
-        placed.push(place_file(file, &folder)?);
+    // Core 3.4.0: every clash is found before anything moves, the file that opens the game goes in last, and a
+    // failure takes back only the files this job put there, so a half-placed game never shows in the library.
+    for file in &files { clash_in(file, &folder)?; }
+    let mut placed: Vec<(PathBuf, bool)> = Vec::new();
+    for file in files.iter().rev() {
+        let fresh = file.file_name().is_some_and(|name| !folder.join(name).exists());
+        match place_file(file, &folder) {
+            Ok(path) => placed.push((path, fresh)),
+            Err(error) => {
+                for (path, fresh) in &placed { if *fresh { let _ = std::fs::remove_file(path); } }
+                log(&format!("{id}: placing stopped; took back the {} files placed so far", placed.iter().filter(|(_, fresh)| *fresh).count()));
+                return Err(error);
+            }
+        }
     }
+    placed.reverse();
+    let placed: Vec<PathBuf> = placed.into_iter().map(|(path, _)| path).collect();
     mark(&folder, &placed, &source.name);
+    let _ = std::fs::remove_file(stamp_path(&part));
     if archive {
         let _ = std::fs::remove_file(&part);
         let _ = std::fs::remove_dir_all(work.join(id));
@@ -714,6 +902,46 @@ mod tests {
         assert_eq!(console_for(&["roms".into(), "ps2".into()], "Game.chd").as_deref(), Some("ps2"));
         assert_eq!(console_for(&[], "Game.chd"), None);
         assert!(known_extension("zip") && known_extension("chd") && !known_extension("exe"));
+    }
+
+    #[test]
+    fn a_zip_download_unpacks_although_its_file_ends_in_part() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("core-sources-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("job.zip.part");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&part).unwrap());
+        zip.start_file("Game (USA).chd", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"game data").unwrap();
+        zip.finish().unwrap();
+        let into = dir.join("out");
+        unpack(&part, &extension("Game (USA).zip"), &into).unwrap();
+        assert_eq!(std::fs::read(into.join("Game (USA).chd")).unwrap(), b"game data");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_keeps_its_stamp_beside_it_and_a_full_drive_is_told_apart() {
+        assert_eq!(stamp_path(Path::new(r"C:\w\abc.zip.part")), PathBuf::from(r"C:\w\abc.zip.part.from"));
+        assert!(disk_full(&std::io::Error::from_raw_os_error(112)));
+        assert!(!disk_full(&std::io::Error::new(std::io::ErrorKind::InvalidData, "bad crc")));
+    }
+
+    #[test]
+    fn a_clash_is_found_before_anything_moves() {
+        let root = std::env::temp_dir().join(format!("core-sources-clash-{}", std::process::id()));
+        let (work, folder) = (root.join("work"), root.join("folder"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(work.join("Game.bin"), b"new bytes").unwrap();
+        std::fs::write(work.join("Game.cue"), b"cue").unwrap();
+        assert!(clash_in(&work.join("Game.bin"), &folder).is_ok());
+        std::fs::write(folder.join("Game.bin"), b"other").unwrap();
+        assert!(clash_in(&work.join("Game.bin"), &folder).is_err());
+        std::fs::write(folder.join("Game.cue"), b"cue").unwrap();
+        assert!(clash_in(&work.join("Game.cue"), &folder).is_ok(), "the same file already there is no clash");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

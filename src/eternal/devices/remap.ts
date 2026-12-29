@@ -7,6 +7,7 @@ import type { NativePad } from "../../padProfiles";
 import { useStore } from "../../store";
 import { eternalSettings, setEternal } from "../settings";
 import { identify } from "../pads/identify.ts";
+import { planButton } from "./remapPlan.ts";
 
 /** The physical buttons that can be remapped (standard mapping index) and what they do by default. */
 export const REMAPPABLE: readonly (readonly [number, Action])[] = [
@@ -81,12 +82,14 @@ export function buttonMap(key: string | null): Record<number, Action | "none"> {
   }));
 }
 
-/** Sets what one physical button does; the default is not stored. */
+/** Sets what one physical button does; the default is not stored. Core 3.4.0: never leaves a pad without Select or
+ *  Back (answers false then, and nothing changes). */
 export function setButton(key: string, button: number, action: Action | "none") {
+  const planned = planButton(buttonMap(key), button, action);
+  if (!planned) return Promise.resolve(false);
   const all = { ...eternalSettings().buttonMaps };
-  const map = { ...all[key] ?? {} };
-  const fallback = REMAPPABLE.find(([index]) => index === button)?.[1];
-  if (action === fallback) delete map[String(button)]; else map[String(button)] = action;
+  const map: Record<string, string> = {};
+  for (const [index, fallback] of REMAPPABLE) if (planned[index] !== fallback) map[String(index)] = planned[index];
   if (Object.keys(map).length) all[key] = map; else delete all[key];
   return setEternal({ buttonMaps: all });
 }

@@ -2,6 +2,7 @@ import { backdropDismiss } from "./backdropDismiss";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isLocalArt } from "../artLoader";
 import { useScrollFocus } from "../hooks";
 import { t } from "../i18n";
 import { Layer, useInput } from "../input";
@@ -39,7 +40,7 @@ function QueueArtwork({ cover, path }: { cover?: string | null; path?: string })
   }, [cover, path, visible]);
   const image = cover || (resolved?.path === path ? resolved?.cover : null);
   return <span ref={tile} className="cc-music-art" aria-hidden="true">
-    <AsterIcon name="music" />{image && <Img srcs={[image]} lazy />}
+    <AsterIcon name="music" />{image && <Img srcs={[image]} lazy cacheLocalCover={isLocalArt(image)} edge={192} />}
   </span>;
 }
 

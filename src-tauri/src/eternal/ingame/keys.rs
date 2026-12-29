@@ -24,8 +24,26 @@ pub fn elevated_above_core(pid: u32) -> Option<bool> {
     };
     let core = elevated(unsafe { GetCurrentProcess() }, true).unwrap_or(false);
     if core { return Some(false); }
-    let game = elevated(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }, false);
-    game
+    // 3.4.0 (N1436): a normal Core is usually refused a look at an administrator program's token at all; that refusal is
+    // itself the answer (3.3.0 read it as "not administrator", sent the key Windows then dropped, and said "Saved").
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return (GetLastError() == ERROR_ACCESS_DENIED).then_some(true); }
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            let denied = GetLastError() == ERROR_ACCESS_DENIED;
+            CloseHandle(process);
+            return denied.then_some(true);
+        }
+        CloseHandle(process);
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut size = 0u32;
+        let ok = GetTokenInformation(token, TokenElevation, (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut size) != 0;
+        CloseHandle(token);
+        ok.then_some(elevation.TokenIsElevated != 0)
+    }
 }
 #[cfg(not(windows))]
 pub fn elevated_above_core(_pid: u32) -> Option<bool> { Some(false) }

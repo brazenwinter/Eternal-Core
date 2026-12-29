@@ -33,7 +33,8 @@ const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 86;
 /// The disk cache is trimmed to this size, oldest files first.
 // 768 MB was nearly full with the PC and emulated libraries together (699 MB): copies got pruned and made again.
-pub const CACHE_BUDGET: u64 = 1536 * 1024 * 1024;
+// 27 Dec: 1392 MB in use; copies not asked for in two weeks go anyway (prune_unused).
+pub const CACHE_BUDGET: u64 = 2048 * 1024 * 1024;
 /// At most this many pictures are decoded at once: the rest wait. Cache hits never wait (see `handle`).
 const PARALLEL_DECODES: usize = 3;
 
@@ -181,21 +182,45 @@ pub fn make_thumbnail(bytes: &[u8], max: u32) -> Result<Option<Thumb>, String> {
     encode_thumbnail(bytes, max, false)
 }
 
+/// Ready to decode, with a limit on what a broken or hostile file may ask.
+pub(crate) fn reader(bytes: &[u8]) -> Result<ImageReader<std::io::Cursor<&[u8]>>, String> {
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+    Ok(reader)
+}
+
+/// Worth encoding again even when it is shown at its own size.
+pub(crate) fn heavy(bytes: &[u8]) -> bool { bytes.len() as u64 > KEEP_ORIGINAL_BYTES }
+
+/// JPEG for opaque art, PNG where it has transparency.
+pub(crate) fn encode(image: &DynamicImage) -> Result<Thumb, String> {
+    let (w, h) = (image.width(), image.height());
+    let mut out = Vec::with_capacity((w * h) as usize / 4);
+    if has_transparency(image) {
+        let rgba = image.to_rgba8();
+        PngEncoder::new_with_quality(&mut out, CompressionType::Fast, PngFilter::Adaptive)
+            .write_image(rgba.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+            .map_err(|e| e.to_string())?;
+        Ok(Thumb { bytes: out, mime: "image/png" })
+    } else {
+        let rgb = image.to_rgb8();
+        JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
+            .write_image(rgb.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| e.to_string())?;
+        Ok(Thumb { bytes: out, mime: "image/jpeg" })
+    }
+}
+
 fn encode_thumbnail(bytes: &[u8], max: u32, portrait: bool) -> Result<Option<Thumb>, String> {
     if is_animated(bytes) {
         return Ok(None);
     }
-    let reader = || -> Result<ImageReader<std::io::Cursor<&[u8]>>, String> {
-        let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(16384);
-        limits.max_image_height = Some(16384);
-        limits.max_alloc = Some(512 * 1024 * 1024);
-        reader.limits(limits);
-        Ok(reader)
-    };
     // The header first: a picture that fits already is never decoded here.
-    let (width, height) = reader()?.into_dimensions().map_err(|e| e.to_string())?;
+    let (width, height) = reader(bytes)?.into_dimensions().map_err(|e| e.to_string())?;
     // Epic returns 675×900 for a 600×900 request. Crop the centre of portrait
     // art only, keeping square icons and landscape fallbacks intact.
     let crop = portrait && width < height && (width, height) != (600, 900);
@@ -203,28 +228,16 @@ fn encode_thumbnail(bytes: &[u8], max: u32, portrait: bool) -> Result<Option<Thu
         _ if crop => (600, 900),
         Some(size) => size,
         // Fits, but a heavy file (a 2.5 MB PNG background): the same pixels as a JPEG decode far faster.
-        None if bytes.len() as u64 > KEEP_ORIGINAL_BYTES => (width, height),
+        None if heavy(bytes) => (width, height),
         None => return Ok(None),
     };
-    let image = reader()?.decode().map_err(|e| e.to_string())?;
+    let image = reader(bytes)?.decode().map_err(|e| e.to_string())?;
     // `thumbnail_exact` averages every source pixel under each output pixel (an area filter): no
     // aliasing when shrinking, and 2–3× faster than a Triangle resize of a 3840 px background.
     let resized = (w, h) != (width, height);
     let scaled = if crop || resized { scale(image, w, h, crop) } else { image };
-    let mut out = Vec::with_capacity((w * h) as usize / 4);
-    if has_transparency(&scaled) {
-        let rgba = scaled.to_rgba8();
-        PngEncoder::new_with_quality(&mut out, CompressionType::Fast, PngFilter::Adaptive)
-            .write_image(rgba.as_raw(), w, h, image::ExtendedColorType::Rgba8)
-            .map_err(|e| e.to_string())?;
-        Ok((resized || out.len() < bytes.len()).then_some(Thumb { bytes: out, mime: "image/png" }))
-    } else {
-        let rgb = scaled.to_rgb8();
-        JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
-            .write_image(rgb.as_raw(), w, h, image::ExtendedColorType::Rgb8)
-            .map_err(|e| e.to_string())?;
-        Ok((resized || out.len() < bytes.len()).then_some(Thumb { bytes: out, mime: "image/jpeg" }))
-    }
+    let thumb = encode(&scaled)?;
+    Ok((resized || thumb.bytes.len() < bytes.len()).then_some(thumb))
 }
 
 /// The file and the cache name for this picture at this size.
@@ -411,7 +424,7 @@ pub(crate) fn maybe_prune(cache_dir: &Path) {
     }
 }
 
-fn decode_slots() -> Arc<tokio::sync::Semaphore> {
+pub(crate) fn decode_slots() -> Arc<tokio::sync::Semaphore> {
     static SLOTS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(PARALLEL_DECODES))).clone()
 }
@@ -425,6 +438,12 @@ pub async fn prepare(items: Vec<(PathBuf, u32)>, cache_dir: PathBuf) -> usize {
     if RUNNING.swap(true, Ordering::AcqRel) {
         return 0;
     }
+    let ready = make_copies(items, cache_dir).await;
+    RUNNING.store(false, Ordering::Release);
+    ready
+}
+
+pub(crate) async fn make_copies(items: Vec<(PathBuf, u32)>, cache_dir: PathBuf) -> usize {
     let mut ready = 0;
     for (path, max) in items {
         let max = clamp_edge(max);
@@ -442,11 +461,10 @@ pub async fn prepare(items: Vec<(PathBuf, u32)>, cache_dir: PathBuf) -> usize {
             ready += 1;
         }
     }
-    RUNNING.store(false, Ordering::Release);
     ready
 }
 
-fn response(status: u16, thumb: Option<Thumb>) -> tauri::http::Response<Vec<u8>> {
+pub(crate) fn response(status: u16, thumb: Option<Thumb>) -> tauri::http::Response<Vec<u8>> {
     let builder = tauri::http::Response::builder()
         .status(status)
         // The accent colour reads these pixels through a canvas: same rule as the asset protocol.
@@ -466,7 +484,9 @@ fn response(status: u16, thumb: Option<Thumb>) -> tauri::http::Response<Vec<u8>>
 /// 6096×8579 (52 million pixels), decoded whole by the page at every showing, and on his profile 664 chosen pictures
 /// are web addresses. `/remote?url=<address>&max=<px>` fetches such a picture once into `Cache\remote-art` and
 /// serves it scaled like a local one. The page keeps the address itself as the fallback (artLoader.ts).
-pub const REMOTE_BUDGET: u64 = 1024 * 1024 * 1024;
+// The pictures of the library are fetched ahead of time (art_warm.rs), and art_cleanup.rs removes those no game
+// uses: this is only a ceiling. At 1 GB it would have removed pictures still in use.
+pub const REMOTE_BUDGET: u64 = 3 * 1024 * 1024 * 1024;
 
 pub fn remote_dir() -> PathBuf {
     crate::paths::get().cache().join("remote-art")
@@ -508,21 +528,15 @@ pub(crate) fn remote_stem(url: &str) -> String {
 }
 
 pub(crate) fn remote_cached(dir: &Path, url: &str) -> Option<PathBuf> {
-    let stem = remote_name(url, None);
-    let stem = stem.split('.').next().unwrap_or_default().to_owned();
-    fs::read_dir(dir).ok()?.flatten().map(|entry| entry.path())
-        .find(|path| path.file_stem().and_then(|s| s.to_str()) == Some(stem.as_str())
-            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e != "tmp")
-            && fs::metadata(path).is_ok_and(|meta| meta.len() > 0))
+    // By name, one of the endings remote_name gives: listing the folder (over a thousand files) at every picture was slow.
+    let stem = remote_stem(url);
+    ["jpg", "png", "webp", "gif", "jpeg"].iter().map(|kind| dir.join(format!("{stem}.{kind}")))
+        .find(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0))
 }
 
-/// The address's picture on disk, fetched now if it isn't there.
-async fn remote_file(url: &str) -> Result<PathBuf, String> {
-    let dir = remote_dir();
-    if let Some(path) = remote_cached(&dir, url) {
-        return Ok(path);
-    }
-    let response = crate::art::client().get(url).send().await.map_err(|e| e.to_string())?;
+/// A picture from the web, with the kind its server says it is.
+pub(crate) async fn download(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    let response = crate::art::client().get(url).timeout(std::time::Duration::from_secs(40)).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
@@ -537,6 +551,23 @@ async fn remote_file(url: &str) -> Result<PathBuf, String> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_SOURCE_BYTES {
         return Err("not a usable picture".into());
     }
+    Ok((bytes.into(), kind))
+}
+
+/// The address's picture on disk, fetched now if it isn't there.
+pub(crate) async fn remote_file(url: &str) -> Result<PathBuf, String> {
+    let dir = remote_dir();
+    if let Some(path) = remote_cached(&dir, url) {
+        return Ok(path);
+    }
+    // The background asks for its picture twice at once (its composition and its copy): fetched once.
+    static FETCHING: OnceLock<[tokio::sync::Mutex<()>; 64]> = OnceLock::new();
+    let slots = FETCHING.get_or_init(|| std::array::from_fn(|_| tokio::sync::Mutex::new(())));
+    let _slot = slots[(fnv1a(&[url.as_bytes()]) % slots.len() as u64) as usize].lock().await;
+    if let Some(path) = remote_cached(&dir, url) {
+        return Ok(path);
+    }
+    let (bytes, kind) = download(url).await?;
     let target = dir.join(remote_name(url, kind.as_deref()));
     let temp_dir = dir.clone();
     let written = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
@@ -568,6 +599,18 @@ fn maybe_prune_remote(dir: &Path) {
     }
 }
 
+/// Whether the interface may read `path`. The answer asks the drive where the file really is, and waits while
+/// another thread opens a folder on a drive that is waking up: never on the window's own thread. A picture asked
+/// while the start is still opening the stores' folders waits for them, it is not refused.
+pub(crate) async fn allowed(scope: tauri::scope::fs::Scope, path: PathBuf) -> bool {
+    for opened in [false, true] {
+        if opened { drop(crate::STORE_PICTURES.lock().await); }
+        let (scope, path) = (scope.clone(), path.clone());
+        if tauri::async_runtime::spawn_blocking(move || scope.is_allowed(&path)).await.unwrap_or(false) { return true; }
+    }
+    false
+}
+
 /// The `aster-thumb` protocol. Registered with `register_asynchronous_uri_scheme_protocol`.
 pub fn handle<R: tauri::Runtime>(
     context: tauri::UriSchemeContext<'_, R>,
@@ -575,10 +618,13 @@ pub fn handle<R: tauri::Runtime>(
     responder: tauri::UriSchemeResponder,
 ) {
     use tauri::Manager;
-    if context.webview_label() != "main" {
+    // The Control Center over a game and the notices above it are windows of their own, showing Aster's own pages.
+    // Refused, they fell back to the originals: 3840 px backgrounds decoded while a game was running.
+    if !matches!(context.webview_label(), "main" | "control-center" | "notice-overlay") {
         return responder.respond(response(403, None));
     }
     let app = context.app_handle().clone();
+    if request.uri().path() == "/preview" { return crate::art_preview::handle(app, request.uri().query(), responder); }
     let portrait = request.uri().query().is_some_and(|q| q.split('&').any(|p| p == "portrait=1"));
     if request.uri().path() == "/remote" {
         let Some((url, max)) = parse_remote(request.uri().query()) else {
@@ -609,12 +655,16 @@ pub fn handle<R: tauri::Runtime>(
     let Some((path, max)) = parse_request(request.uri().path(), request.uri().query()) else {
         return responder.respond(response(400, None));
     };
-    // Same files as the asset protocol, no others.
-    if mime_for(&path).is_none() || !app.asset_protocol_scope().is_allowed(&path) {
+    if mime_for(&path).is_none() {
         return responder.respond(response(403, None));
     }
+    let scope = app.asset_protocol_scope();
     let cache_dir = crate::paths::get().cache().join("art-thumbs");
     tauri::async_runtime::spawn(async move {
+        // Same files as the asset protocol, no others.
+        if !allowed(scope, path.clone()).await {
+            return responder.respond(response(403, None));
+        }
         // A copy made already is a file read: it never waits behind pictures being decoded, so the
         // covers seen before come back at once even while new ones are being made.
         let (probe_path, probe_cache) = (path.clone(), cache_dir.clone());

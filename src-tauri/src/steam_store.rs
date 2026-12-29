@@ -31,6 +31,8 @@ pub struct AppFacts {
     pub at: i64,
     pub genres: Vec<u32>,
     pub art: Art,
+    /// Core 3.5.0 (adult games): content descriptors, tags and title (src-tauri/src/eternal/adult.rs).
+    pub adult: crate::eternal::adult::SteamSigns,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -54,7 +56,7 @@ impl Facts {
     /// Of these Steam apps, the ones Steam hasn't been asked about lately.
     pub fn missing(&self, ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
         let t = now();
-        let mut todo: Vec<u32> = ids.into_iter().filter(|id| self.apps.get(id).is_none_or(|a| t - a.at > FRESH_SECS)).collect();
+        let mut todo: Vec<u32> = ids.into_iter().filter(|id| self.apps.get(id).is_none_or(|a| t - a.at > FRESH_SECS || !a.adult.read)).collect(); // Core 3.5.0: facts from before the adult check are asked again once
         todo.sort_unstable();
         todo.dedup();
         todo
@@ -94,7 +96,7 @@ async fn items(ids: &[u32], language: &str) -> Option<Vec<Value>> {
             "ids": batch.iter().map(|appid| json!({ "appid": appid })).collect::<Vec<_>>(),
             // Required, and nothing here depends on it.
             "context": { "language": language, "country_code": "US" },
-            "data_request": { "include_assets": true, "include_tag_count": 20, "include_release": true, "include_reviews": true, "include_platforms": true }, // Core: release dates, reviews, Steam Deck
+            "data_request": { "include_assets": true, "include_tag_count": 20, "include_release": true, "include_reviews": true, "include_platforms": true, "include_ratings": true }, // Core: release dates, reviews, Steam Deck; 3.5.0: ratings (adult games)
         });
         let answer = get_json(client().get(ITEMS).query(&[("input_json", query.to_string())])).await?;
         let list = answer.pointer("/response/store_items")?.as_array()?;
@@ -192,10 +194,10 @@ fn genres_of(item: &Value) -> Vec<u32> {
 /// on every start. None if Steam couldn't be reached.
 pub async fn facts(ids: &[u32], language: &str) -> Option<HashMap<u32, AppFacts>> {
     let at = now();
-    let mut out: HashMap<u32, AppFacts> = ids.iter().map(|id| (*id, AppFacts { at, ..Default::default() })).collect();
+    let mut out: HashMap<u32, AppFacts> = ids.iter().map(|id| (*id, AppFacts { at, adult: crate::eternal::adult::SteamSigns { read: true, ..Default::default() }, ..Default::default() })).collect();
     for item in items(ids, language).await? {
         if let Some(id) = appid_of(&item) {
-            out.insert(id, AppFacts { at, genres: genres_of(&item), art: art_of(&item) });
+            out.insert(id, AppFacts { at, genres: genres_of(&item), art: art_of(&item), adult: crate::eternal::adult::steam_signs(&item) });
         }
     }
     Some(out)
@@ -249,6 +251,7 @@ fn game_of(item: &Value, names: &HashMap<u32, String>, prices: &HashMap<u32, (St
     game.release_date = release_date;
     if let Some(label) = coming { game.tags.push(format!("coming:{label}")); }
     crate::eternal::store::tag_extras(item, appid, &mut game.tags); // Core: reviews, Steam Deck, price before the discount
+    if crate::eternal::adult::store_item_adult(item) { game.tags.push("adult".to_string()); } // Core 3.5.0: the Store's rows leave it out
     game.genres = genres_of(item).iter().filter_map(|tag| names.get(tag).cloned()).collect();
     if let Some((price, discount)) = prices.get(&appid) {
         game.price = Some(price.clone());
@@ -387,7 +390,8 @@ mod tests {
         use crate::model::Launch;
         let hashed = format!("{ASSETS}steam/apps/7/abc/library_capsule.jpg?t=9");
         let mut facts = Facts { names: HashMap::from([(19, "Action".to_string())]), ..Default::default() };
-        facts.apps.insert(7, AppFacts { at: now(), genres: vec![19], art: Art { cover: vec![hashed.clone()], ..Default::default() } });
+        facts.apps.insert(7, AppFacts { at: now(), genres: vec![19], art: Art { cover: vec![hashed.clone()], ..Default::default() },
+            adult: crate::eternal::adult::SteamSigns { read: true, ..Default::default() } });
 
         let mut xbox = Game::new("xbox", "Studio.Game", "Game", Launch::Uri { uri: String::new() });
         xbox.steam_app_id = Some(7);

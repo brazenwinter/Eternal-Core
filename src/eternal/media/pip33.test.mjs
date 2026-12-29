@@ -56,3 +56,15 @@ test("W2: Home + a stick outside a game moves and sizes it, and the place is kep
   assert.match(read("./media.css"), /\.core-pip\.is-moving::after \{ opacity: 1; \}/);
   assert.match(read("./PipWindow.tsx"), /"core-pip-moving"/);
 });
+
+// Core 3.4.0: bars found with bbox (the LGPL mpv has no cropdetect), and a series' shape kept by its name.
+import { cropFromBbox as cropFromBbox34, showKeyOf as showKeyOf34 } from "./pipShape.ts";
+test("3.4.0: bbox finds letterbox bars", () => {
+  const crop = cropFromBbox34({ "lavfi.bbox.x1": "0", "lavfi.bbox.x2": "1919", "lavfi.bbox.y1": "138", "lavfi.bbox.y2": "941" }, 1920, 1080);
+  assert.ok(crop && Math.abs(crop.top - 138 / 1080) < .01 && Math.abs(crop.bottom - 138 / 1080) < .01 && crop.left === 0 && crop.right === 0);
+  assert.equal(cropFromBbox34({}, 1920, 1080), null);
+});
+test("3.4.0: a series' shape is kept by its name", () => {
+  assert.equal(showKeyOf34("The Long Signal · S2 E3"), "the long signal");
+  assert.equal(showKeyOf34("A Film"), null);
+});

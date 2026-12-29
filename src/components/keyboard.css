@@ -100,7 +100,7 @@
 }
 @keyframes osk-variants-in { from { opacity: 0; translate: 0 .6rem; scale: .9; } }
 @media (prefers-reduced-motion: reduce) { .aster-osk .osk-cursor { transition: opacity var(--ui-dur-base); } }
-.aster-osk .osk-key.shift svg {
+.aster-osk .osk-key:is(.shift, .paste) svg {
   width: clamp(16px, 1.8rem, 26px);
   height: clamp(16px, 1.8rem, 26px);
   vertical-align: middle;

@@ -14,7 +14,7 @@ test("every settings icon is one of Tabler's", () => {
 
 test("no settings row is left with the generic icon", () => {
   // Rows that show a mark of their own.
-  const own = new Set(["iidb-key", "gaming-switch", "retro-achievements", "rpcs3-trophies"]);
+  const own = new Set(["iidb-key", "gaming-switch", "retro-achievements", "rpcs3-trophies", "in-game"]);
   const missing = [];
   for (const row of settings.matchAll(/(?:kind: "(?:toggle|button|slider)", id: |choice\(|displayChoices\(|deviceLevel\()"([\w:-]+)"(.*)/g)) {
     // An id that ends in «-» is completed by what follows it: its prefix has the icon.

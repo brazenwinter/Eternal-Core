@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toSrc } from "../api";
-import { artEdge, hasFailed, isDecoded, isLocalArt, loadImage, Priority, thumbSrc } from "../artLoader";
+import { hasFailed, isDecoded, isLocalArt, loadImage, Priority, thumbSrc } from "../artLoader";
 import { carriesFailure } from "../failureCodes";
 import { useScrollFocus } from "../hooks";
 import { musicFolders } from "../homeMedia";
@@ -65,8 +65,10 @@ function artOf(item: MusicItem): string | null | undefined {
   const path = item.kind !== "artist" ? item.local?.path : undefined;
   return path ? localCovers.get(path) : null;
 }
-/** The address the row's <Img> asks for (a tile-sized copy of local art, as Img.tsx makes it). */
-const artSrc = (art: string) => isLocalArt(art) ? thumbSrc(art, artEdge.cover()) : toSrc(art);
+/** A row's picture is 54 px, twice that in 4K. */
+const ROW_ART = 192;
+/** The address the row's <Img> asks for (a copy of local art, as Img.tsx makes it; a service's comes sized already). */
+const artSrc = (art: string) => isLocalArt(art) ? thumbSrc(art, ROW_ART) : toSrc(art);
 
 function artReady(items: MusicItem[]) {
   return items.every((item) => {
@@ -80,8 +82,9 @@ function prepareArt(items: MusicItem[], priority: Priority) {
   return Promise.all(items.map(async (item) => {
     let art = artOf(item);
     if (art === undefined && item.local) {
-      art = await requestLocalTrackCover(item.local.path).catch(() => null);
-      localCovers.set(item.local.path, art);
+      // Core 3.5.0 (code check N0986): only a read that worked is remembered; a failed one (a drive waking) is asked again.
+      const path = item.local.path;
+      art = await requestLocalTrackCover(path).then((cover) => { localCovers.set(path, cover); return cover; }, () => null);
     }
     if (art) await loadImage(artSrc(art), priority);
   }));
@@ -160,7 +163,7 @@ function RowArtwork({ item }: { item: Row }) {
     {item.action ? <MusicTransportIcon name={item.action === "play" ? "play" : "shuffle"} />
       : <AsterIcon name={item.kind === "artist" ? "artist" : "music"} />}
     {/* Shown once: decoded and kept (artLoader), so the next list that shows it paints it at once. */}
-    {image && <Img srcs={[image]} lazy cacheLocalCover tilePreview onLoad={(src) => { void loadImage(src, Priority.preload); }} />}
+    {image && <Img srcs={[image]} lazy cacheLocalCover={isLocalArt(image)} edge={ROW_ART} onLoad={(src) => { void loadImage(src, Priority.preload); }} />}
   </span>;
 }
 
@@ -244,6 +247,8 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
   const [limit, setLimit] = useState(STEP);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selection, setSelection] = useState<string>();
+  // Core 3.4.0 (code check N0983): where the selection is, as well as what: a song listed twice keeps its own place.
+  const [selectedAt, setSelectedAt] = useState<number>();
   const [zone, setZone] = useState<"list" | "sources">("list");
   const [tab, setTab] = useState(0);
   const request = useRef(0);
@@ -256,7 +261,7 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
   const card = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement | null>(null);
   const rows = view?.rows ?? [];
-  const found = rows.findIndex((item) => item.id === selection);
+  const found = selectedAt !== undefined && rows[selectedAt]?.id === selection ? selectedAt : rows.findIndex((item) => item.id === selection);
   const i = Math.max(0, found);
   const current = rows[i];
   const shown = Math.min(rows.length, Math.max(limit, i + 1));
@@ -288,6 +293,7 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
   useLayoutEffect(() => {
     const refresh = () => {
       local.current = null;
+      localCovers.clear(); // Core 3.5.0 (code check N0986): covers changed on disk show after a refresh
       for (const key of pages.current.keys()) if (key.startsWith("local|")) pages.current.delete(key);
       // A local trail holds the previous scan's tracks and artist portraits.
       setTrails(old => old.local.length ? { ...old, local: [] } : old);
@@ -326,6 +332,7 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
       window.clearTimeout(loader);
       setView({ key: levelKey, page, rows: rowsOf(page, item), scroll: back?.scroll });
       setSelection(back?.selection);
+      setSelectedAt(undefined);
       setLimit(back?.limit ?? STEP);
       setLoadingMore(false);
     };
@@ -415,11 +422,11 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
       card.current?.querySelectorAll<HTMLElement>("[data-music-source-tab]")[tab]?.focus({ preventScroll: true });
       return;
     }
-    const row = current && viewport.current?.querySelector<HTMLElement>(`[data-music-row="${CSS.escape(current.id)}"]`);
+    const row = current && viewport.current?.querySelector<HTMLElement>(`[data-music-row="${CSS.escape(current.id)}"][data-music-at="${i}"]`);
     if (row && document.activeElement === row) return;
     if (row) row.focus({ preventScroll: true });
     else if (!card.current?.contains(document.activeElement) || document.activeElement?.closest("[inert]")) card.current?.focus({ preventScroll: true });
-  }, [live, view?.key, zone, tab, current?.id]);
+  }, [live, view?.key, zone, tab, current?.id, i]);
 
   async function more() {
     const page = view?.page;
@@ -499,6 +506,7 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
     if (!id) return;
     if (index >= shown - 8) void more();
     setSelection(id);
+    setSelectedAt(index);
     setZone("list");
   }
 
@@ -527,7 +535,8 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
         return;
       }
       if (action === "down") {
-        if (!current) return "edge";
+        // Core 3.5.0 (code check N0988): a list that failed is reachable, so its Try again works.
+        if (!current && !failed) return "edge";
         setZone("list");
         return;
       }
@@ -581,12 +590,12 @@ export function ControlCenterMusicLibrary({ sources, source, selectSource, back,
               : rows.length > 0 ? <ListScroll viewport={viewport} scroll={view?.scroll} label={opened?.title ?? title} more={() => void more()}
                 hasMore={rows.length > shown || !!page.more || !!page.loading} loadingMore={loadingMore || (!!page.loading && shown >= rows.length)}>
                 {rows.slice(0, shown).map((item, position) => <div key={item.id + ":" + position} className="cc-music-queue-entry">
-                  <PanelRowButton data-music-row={item.id} tabIndex={zone === "list" && position === i ? 0 : -1}
+                  <PanelRowButton data-music-row={item.id} data-music-at={position} tabIndex={zone === "list" && position === i ? 0 : -1}
                     row={{ label: item.action ? t(item.action === "play" ? "Play all" : "Shuffle play") : item.title,
                       detail: item.action ? <TrackCount text={rowDetail(item)} loading={loadingMore || !!page.loading} /> : rowDetail(item) }}
                     focused={zone === "list" && position === i}
                     leading={<RowArtwork item={item} />}
-                    onFocus={() => { setSelection(item.id); setZone("list"); }} onClick={() => activate(item)} />
+                    onFocus={() => { setSelection(item.id); setSelectedAt(position); setZone("list"); }} onClick={() => activate(item)} />
                 </div>)}
               </ListScroll>
               : <p className="cc-music-queue-status" role={failed ? "alert" : "status"}>{t(status ?? "No music in this category")}</p>}

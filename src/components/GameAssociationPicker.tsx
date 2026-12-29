@@ -62,7 +62,7 @@ function EditionRow({ hit, active, current, disabled, onFocus, onSelect }: {
     onFocus={onFocus} onClick={onSelect}>
     <span className="game-edition-cover" aria-hidden="true">
       <SourceMark source={association.source} />
-      <Img srcs={hit.covers} lazy />
+      <Img srcs={hit.covers} lazy preview={192} />
     </span>
     <span className="setting-text">
       <span className="setting-label">{association.title}</span>
@@ -212,7 +212,7 @@ export function GameAssociationPicker({ game, onClose, onSaved, onPick, associat
     else if (focus === "search") setEdit(true);
     else if (focus === "reset") void save(null);
     else {
-      const hit = results[index - 1];
+      const hit = results.find((item) => hitKey(item.association) === focus);
       if (hit) void save(hit.association, hit.covers);
     }
   };

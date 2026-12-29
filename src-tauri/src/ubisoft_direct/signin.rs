@@ -13,6 +13,8 @@ use crate::store::AppState;
 
 /// Ubisoft's sign-in page, for the application Aster's session belongs to. The overlay page used before
 /// is no sign-in page any more: on 23 Dec it only answered «Ubisoft services are temporarily unavailable».
+/// `AFTER_LOGIN` is no page at all (it answers 404): the login page only leaves for it once the account is
+/// signed in, so Aster stops there and never shows it.
 const LOGIN_PAGE: &str = "https://connect.ubisoft.com/login";
 const AFTER_LOGIN: &str = "https://connect.ubisoft.com/ready";
 
@@ -36,6 +38,8 @@ fn login_page(language: &str) -> Option<Url> {
 const HANDOFF_HOST: &str = "ubisoft-session.aster.invalid";
 const LABEL: &str = "ubisoft-authorization";
 const CLOSED: &str = "Sign-in was closed before it finished";
+/// The page said it was done and kept no session Aster can use.
+const NOT_READ: &str = "Ubisoft's servers didn't answer. Try again in a moment.";
 
 /// Watches the login page's session request. `rememberMe` is forced on so the answer carries
 /// the long-lived token; a two-step login's intermediate answer is skipped.
@@ -153,6 +157,48 @@ const WATCH_SCRIPT: &str = r#"
 })();
 "#;
 
+/// What the login page keeps on its own address once the account is signed in, two-step or not: the session,
+/// the long-lived token beside it and the account's name. Lutris and the Galaxy plugin read the same three.
+const SAVED_SCRIPT: &str = r#"
+(function () {
+  if (location.hostname !== "connect.ubisoft.com") return null;
+  function saved(key) {
+    try { return JSON.parse(localStorage.getItem("PROD" + key)) || {}; } catch (e) { return {}; }
+  }
+  var login = saved("loginData");
+  if (!login.ticket || !login.sessionId) return null;
+  return {
+    ticket: login.ticket,
+    sessionId: login.sessionId,
+    userId: login.userId || login.profileId || "",
+    nameOnPlatform: login.nameOnPlatform || saved("lastProfile").nameOnPlatform || "",
+    rememberMeTicket: saved("rememberMe").rememberMeTicket || ""
+  };
+})()
+"#;
+
+/// What the sign-in window reports while it is open.
+enum Step {
+    Session(Session),
+    /// The page is leaving for `AFTER_LOGIN`: the account is signed in.
+    Finished,
+}
+
+fn is_after_login(url: &Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("connect.ubisoft.com") && url.path().trim_end_matches('/') == "/ready"
+}
+
+fn saved_from(json: &str) -> Option<Session> {
+    serde_json::from_str::<Session>(json).ok().filter(Session::usable)
+}
+
+/// The session the login page saved, read from the page itself: it is still open, its next address was refused.
+async fn saved_session(window: &tauri::WebviewWindow) -> Option<Session> {
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    window.eval_with_callback(SAVED_SCRIPT, move |json| { let _ = send.try_send(saved_from(&json)); }).ok()?;
+    tokio::time::timeout(Duration::from_secs(5), receive.recv()).await.ok()??
+}
+
 fn session_from(url: &Url) -> Option<Session> {
     if url.scheme() != "https" || url.host_str() != Some(HANDOFF_HOST) { return None; }
     let raw = base64::engine::general_purpose::STANDARD.decode(url.fragment()?.trim()).ok()?;
@@ -168,7 +214,7 @@ pub(crate) async fn sign_in(app: &AppHandle) -> Result<Session, String> {
     super::init(app);
     let language = app.state::<AppState>().user.lock().unwrap().settings.language.clone();
     let login = login_page(&language).ok_or("Account linking unavailable")?;
-    let (send, mut receive) = tokio::sync::mpsc::channel::<Session>(1);
+    let (send, mut receive) = tokio::sync::mpsc::channel::<Step>(4);
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(login))
         .incognito(true).title("Ubisoft · Aster")
         .data_directory(crate::eternal::web_profiles::profile(crate::eternal::web_profiles::UBISOFT)) // Core 3.3.0
@@ -176,7 +222,11 @@ pub(crate) async fn sign_in(app: &AppHandle) -> Result<Session, String> {
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_navigation(move |url| {
             if url.host_str() == Some(HANDOFF_HOST) {
-                if let Some(session) = session_from(url) { let _ = send.try_send(session); }
+                if let Some(session) = session_from(url) { let _ = send.try_send(Step::Session(session)); }
+                return false;
+            }
+            if is_after_login(url) {
+                let _ = send.try_send(Step::Finished);
                 return false;
             }
             url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
@@ -186,7 +236,19 @@ pub(crate) async fn sign_in(app: &AppHandle) -> Result<Session, String> {
     let result = tokio::time::timeout(Duration::from_secs(600), async {
         loop {
             match tokio::time::timeout(Duration::from_millis(250), receive.recv()).await {
-                Ok(Some(session)) => return Ok(session),
+                Ok(Some(Step::Session(session))) => return Ok(session),
+                Ok(Some(Step::Finished)) => {
+                    let saved = match saved_session(&window).await {
+                        Some(session) => Some(session),
+                        // The page can hand the account over a moment after it moved on.
+                        None => match tokio::time::timeout(Duration::from_secs(2), receive.recv()).await {
+                            Ok(Some(Step::Session(session))) => Some(session),
+                            _ => None,
+                        },
+                    };
+                    crate::log::info(&format!("ubisoft sign-in: the page finished by itself, account read from it={}", saved.is_some()));
+                    return saved.ok_or(NOT_READ);
+                }
                 Ok(None) => return Err(CLOSED),
                 Err(_) if app.get_webview_window(LABEL).is_none() => return Err(CLOSED),
                 Err(_) => {}
@@ -215,6 +277,23 @@ mod tests {
         assert_eq!(asked["nextUrl"], "https://connect.ubisoft.com/ready");
         assert_eq!(page_language("pt-BR"), "pt-BR");
         assert_eq!(page_language("xx"), "en-US");
+    }
+
+    #[test]
+    fn the_address_after_the_sign_in_is_recognised_and_never_opened() {
+        for address in [AFTER_LOGIN, "https://connect.ubisoft.com/ready?connectSsoId=x", "https://connect.ubisoft.com/ready/"] {
+            assert!(is_after_login(&Url::parse(address).unwrap()), "{address}");
+        }
+        assert!(!is_after_login(&login_page("en").unwrap()), "the login page only names it");
+        assert!(!is_after_login(&Url::parse("https://example.com/ready").unwrap()));
+    }
+
+    #[test]
+    fn the_session_the_page_saved_is_read_only_when_complete() {
+        let session = saved_from(r#"{"ticket":"t","sessionId":"s","userId":"u","nameOnPlatform":"n","rememberMeTicket":"r"}"#).unwrap();
+        assert_eq!((session.ticket.as_str(), session.remember.as_str()), ("t", "r"));
+        assert!(saved_from("null").is_none());
+        assert!(saved_from(r#"{"ticket":"t"}"#).is_none());
     }
 
     #[test]

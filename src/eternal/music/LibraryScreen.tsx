@@ -91,15 +91,22 @@ function usePodcastShows(active: boolean): Shows {
   ], [ytShows, followed]);
 }
 
-export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
+/** Core 3.4.0 (code check N1215): the order chosen for each list, kept while a page is open over the Library. */
+let keptOrder: Record<LibraryFilter, Order> | null = null;
+export function resetLibraryOrder() { keptOrder = null; }
+
+export function MusicLibrary({ filter, setFilter, active = true, openShow, toBar }: {
   filter: LibraryFilter; setFilter: (filter: LibraryFilter) => void; linked?: boolean; active?: boolean; openShow: (show: PodcastShow) => void;
+  /** Core 3.4.0 (code check N0468): Down past the end goes to the player bar (false when there is none). */
+  toBar?: () => boolean;
 }) {
   const { focused, focus } = useMusicFocus();
   const lists = {
     uploads: useList("uploads"), songs: useList("songs"), albums: useList("albums"), artists: useList("artists"), playlists: useList("playlists"),
   };
   const shows = usePodcastShows(active);
-  const [order, setOrder] = useState<Record<LibraryFilter, Order>>({ uploads: "title", songs: "title", albums: "title", artists: "title", playlists: "recent", podcasts: "title" });
+  const [order, setOrder] = useState<Record<LibraryFilter, Order>>(() => keptOrder ?? { uploads: "title", songs: "title", albums: "title", artists: "title", playlists: "recent", podcasts: "title" });
+  useEffect(() => { keptOrder = order; }, [order]);
   const view = filter === "podcasts" ? null : lists[filter];
   const items = useMemo(() => !view ? [] : order[filter] === "title" ? sortByTitle(view.items) : view.items, [view, order, filter]);
   const songs = SONG_SECTIONS.has(filter);
@@ -115,7 +122,10 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
   const linePx = useRemPx() * (songs ? SONG_LINE : TILE_LINE);
 
   // Opening the Library: focus starts on the chosen section.
-  useEffect(() => { if (active && !zone) focus(`sec:${filter}`); }, [active, zone, filter, focus]);
+  // Core 3.4.0 (code check N0468): the player bar under the Library is the Music shell's; while it has focus, the Library
+  // neither takes it back nor reads the D-pad.
+  const onBar = focused.startsWith("bar:");
+  useEffect(() => { if (active && !zone && !onBar) focus(`sec:${filter}`); }, [active, zone, onBar, filter, focus]);
   // A section that shrank under the focus (a refresh) keeps it on the list's last item.
   useEffect(() => { if (zone === "list" && index >= count) focus(count ? `li:${count - 1}` : `sec:${filter}`); }, [zone, index, count, filter, focus]);
   useEffect(() => { if (zone === "list" && index >= 0) at.current[filter] = index; }, [zone, index, filter]);
@@ -161,7 +171,7 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
       : { zone: "sections", index: sectionIndex };
     const next = libraryStep(pos, action, { sections: SECTIONS.length, count, perLine, head: hasHead,
       entry: typeof kept === "number" && kept < count && visibleIndex(kept) ? kept : kept === undefined && zone === "sections" ? 0 : firstVisible() });
-    if (!next) return "edge";
+    if (!next) return action === "down" && toBar?.() ? undefined : "edge";
     if (next.zone === "sections") {
       const section = SECTIONS[next.index < 0 ? sectionIndex : next.index];
       if (section.id !== filter) choose(section.id);
@@ -169,7 +179,7 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
       return;
     }
     focus(next.zone === "head" ? (next.index ? "libhead:playall" : "libhead:shuffle") : `li:${next.index}`);
-  }, Layer.view + 2, active);
+  }, Layer.view + 2, active && !onBar);
 
   // L2/R2: the list's top and end. The right stick scrolls the list.
   const stick = useStickScrollHandler(box);
@@ -180,6 +190,8 @@ export function MusicLibrary({ filter, setFilter, active = true, openShow }: {
 
   // X adds the order and Jump to letter (A to Z only) to the focused item's own rows.
   const [letters, setLetters] = useState(false);
+  // Core 3.4.0 (code check N1220): the letter sheet doesn't keep the controller once Music isn't in front.
+  useEffect(() => { if (!active) setLetters(false); }, [active]);
   const extra: SheetRow[] = filter === "podcasts" ? [] : [
     ...(order[filter] === "title" && count > 20 ? [{ id: "letter", label: t("Jump to letter"), icon: SHEET_ICONS.sort, chevron: true, run: () => { setLetters(true); } }] : []),
     { id: "order", label: t("Order"), icon: SHEET_ICONS.list, value: order[filter] === "title" ? t("A to Z") : t("Recently added"),

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { toSrc } from "../api";
+import { outOfSight } from "../store";
 import { OceanLayer, ParticleVisualizerLayer } from "./NowPlayingCanvasEffects";
 import type { ParticleMode } from "./NowPlayingParticles";
 import { readVisualLevels, visualResponse, type VisualInput } from "./nowPlayingVisualInput";
@@ -35,7 +36,7 @@ function Atmosphere({ mode, coverUrl, playing, readLevels }: Pick<VisualInput, "
     const draw = (now: number) => {
       const delta = Math.min(.05, Math.max(0, (now - last) / 1000));
       last = now;
-      if (!document.hidden) {
+      if (!outOfSight()) {
         const next = readVisualLevels(input.current, reducedMotion.matches);
         energy += (next.energy - energy) * visualResponse(.3, delta);
         const value = energy < .001 ? "" : energy.toFixed(4);
@@ -51,8 +52,8 @@ function Atmosphere({ mode, coverUrl, playing, readLevels }: Pick<VisualInput, "
     return () => cancelAnimationFrame(frame);
   }, []);
   return <div className={"np-effect np-effect-" + mode} aria-hidden="true" ref={host}>
-    {mode === "glow" ? <><span className="np-original-glow" /><span className="np-original-glow" /></>
-      : coverUrl ? <img src={coverUrl} className="np-original-cover-blur" alt="" /> : null}
+    {mode === "glow" ? <><span className="np-original-glow"><i /></span><span className="np-original-glow"><i /></span></>
+      : coverUrl ? <span className="np-original-cover-spin"><img src={coverUrl} className="np-original-cover-blur" alt="" /></span> : null}
   </div>;
 }
 

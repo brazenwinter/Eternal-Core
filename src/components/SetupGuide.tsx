@@ -183,9 +183,15 @@ function useSlotPlace(key: string, slot: GuideSlot | null, root: React.RefObject
 export function SetupGuide({ sceneKey, slot, lines, bubbleKey, lang, scene, back, reduced, dot, children, leaving = false, hush = false, skipTypingWithConfirm = true }: GuideProps) {
   const rem = useRem();
   // While Aster is still saying its line, A finishes it; then A goes back to the step.
-  const typing = useRef(false);
+  // Core 3.4.0 (code check N1050): typing is owned by one line at a time, so the old line fading out under the new one
+  // can't switch it off for the new one.
+  const typingOwner = useRef<object | null>(null);
+  const typing = { get current() { return typingOwner.current !== null; } };
   const [skip, setSkip] = useState(0);
-  const onTyping = useCallback((value: boolean) => { typing.current = value; }, []);
+  const onTyping = useCallback((value: boolean, owner: object) => {
+    if (value) typingOwner.current = owner;
+    else if (typingOwner.current === owner) typingOwner.current = null;
+  }, []);
   const finishLine = () => setSkip((value) => value + 1);
   useInput((action) => {
     if (action !== "a" || !typing.current) return false;
@@ -324,7 +330,7 @@ export function SetupGuide({ sceneKey, slot, lines, bubbleKey, lang, scene, back
 
 /** Every line is typed out, the first of a screen and each new one on it alike (another colour,
  *  another language): the old line fades away and the new one types in, in a bubble that keeps its size. */
-function BubbleText({ lines, reduced, skip, onTyping }: { lines: string[]; reduced: boolean; skip: number; onTyping?: (typing: boolean) => void }) {
+function BubbleText({ lines, reduced, skip, onTyping }: { lines: string[]; reduced: boolean; skip: number; onTyping?: (typing: boolean, owner: object) => void }) {
   const key = lines.join("\n");
   const first = useRef(key);
   const opening = key === first.current;
@@ -366,15 +372,16 @@ function BubbleText({ lines, reduced, skip, onTyping }: { lines: string[]; reduc
 }
 
 /** The bubble's text, typed out a character at a time; the rest is there but transparent, so the bubble never resizes. */
-function Typed({ lines, reduced, skip, onTyping, start }: { lines: string[]; reduced: boolean; skip: number; onTyping?: (typing: boolean) => void; start: number }) {
+function Typed({ lines, reduced, skip, onTyping, start }: { lines: string[]; reduced: boolean; skip: number; onTyping?: (typing: boolean, owner: object) => void; start: number }) {
+  const owner = useRef({}).current;
   const total = lines.reduce((sum, line) => sum + line.length, 0);
   const [count, setCount] = useState(reduced ? Number.MAX_SAFE_INTEGER : 0);
   const skipAt = useRef(skip);
   // A line that is fading away stops where it is: its voice never runs on under the next one.
   const present = useIsPresent();
   const typing = count < total && present;
-  useEffect(() => { onTyping?.(typing); }, [typing, onTyping]);
-  useEffect(() => () => onTyping?.(false), [onTyping]);
+  useEffect(() => { onTyping?.(typing, owner); }, [typing, onTyping, owner]);
+  useEffect(() => () => onTyping?.(false, owner), [onTyping, owner]);
   useEffect(() => {
     if (skip !== skipAt.current) { skipAt.current = skip; setCount(Number.MAX_SAFE_INTEGER); }
   }, [skip]);

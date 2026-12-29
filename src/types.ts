@@ -286,7 +286,7 @@ export interface MusicFolder {
   icon?: string;
   onHome?: boolean;
 }
-export type WidgetId = "activity" | "weather" | "news" | "music" | "audio" | "apps" | "notifications" | "discord" | "steamFriends"
+export type WidgetId = "activity" | "weather" | "news" | "music" | "audio" | "apps" | "notifications" | "discord" | "steamFriends" | "lossless"
   | import("./eternal/controlCenter/ids").CoreWidgetId; // Core: Core's own widgets (src/eternal/controlCenter)
 export type GuideId = "navigation" | "control-center-widgets" | "control-center" | "window-dashboard" | "game-music" | "launch-window" | "artwork" | "settings" | "library" | "keyboard";
 export interface EmulationGraphicsPreferences {
@@ -343,17 +343,29 @@ export interface AsterSettings {
   /** The pad a game sees while the option above is on; absent means Xbox One. */
   gameXboxPadType?: Record<string, "xbox360">;
   gameHdr?: Record<string, boolean>;
+  /** The Windows power mode used while a game runs; absent means the one Windows has. */
+  gamePowerMode?: Record<string, string>;
   outputDisplay?: string;
   /** While Gaming Mode is on, `outputDisplay` is Windows' main display; the one before comes back on leaving. */
   outputMainInGaming?: boolean;
   /** Games whose window Aster leaves untouched (anti-cheat or compatibility). Off by default. */
   gameCompositorOff?: Record<string, boolean>;
+  /** The performance overlay over the games (performance_overlay.rs). Absent: off. */
+  performanceOverlay?: "off" | "full" | "usage" | "graph" | "fps";
+  /** The style it opens with, how dark its background is (0-100, absent: 100) and the colour of its text (absent: white). */
+  performanceOverlayStyle?: "full" | "usage" | "graph" | "fps";
+  performanceOverlayBackground?: number;
+  performanceOverlayColor?: "white" | "yellow" | "green" | "cyan";
+  /** Games started without their publisher's launcher. Off by default. */
+  gameSkipLauncher?: Record<string, boolean>;
   /** Apps that receive the controller as it is, without Aster's pointer and keyboard. */
   appPadControlOff?: Record<string, boolean>;
   gameLaunchOptions?: Record<string, string>;
   /** For a Steam game with more than one way to start: the ways Steam offered last, and the one always used. */
   steamLaunchWays?: Record<string, { options: string[]; always?: string }>;
   gamingModeDefault?: boolean;
+  /** Ask for the Windows sign-in on leaving Gaming Mode for the desktop. */
+  gamingLockOnExit?: boolean;
   gamingModeHideShell?: boolean;
   gamingInputServices?: boolean;
   gamingStreamServices?: boolean;
@@ -456,6 +468,8 @@ export interface Running {
   id: string;
   startedAt: number;
   detected: boolean;
+  /** Seconds the PC has slept since then. */
+  asleep?: number;
 }
 
 /** Control center state; whatever the device lacks is left out. */

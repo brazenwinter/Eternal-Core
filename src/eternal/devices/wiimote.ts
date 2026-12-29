@@ -22,7 +22,25 @@ export const useWiimote = create<{ status: WiimoteStatus; remotes: WiimoteRemote
 function applyState(next: WiimoteState) {
   const now = useWiimote.getState();
   if (now.status === next.status && JSON.stringify(now.remotes) === JSON.stringify(next.remotes)) return;
+  // Core 3.4.0 (N0366, N1375): a remote that went away (battery, switched off, passed to Dolphin) lets go of every button.
+  const left = now.status === "connected" && next.status !== "connected";
+  const dropped = now.remotes.some((remote) => !(next.remotes ?? []).some((other) => other.slot === remote.slot));
+  if (left || dropped) releaseAll();
   useWiimote.setState({ status: next.status, remotes: next.remotes ?? [] });
+}
+
+/** N0366, N1375: every held button let go at once, with nothing sent to the screen (no repeat, no shortcut, no Jarvis). */
+function releaseAll() {
+  for (const timer of timers.values()) window.clearTimeout(timer);
+  timers.clear();
+  if (minus) window.clearTimeout(minus.timer);
+  if (two) window.clearTimeout(two.timer);
+  if (homeDown) window.clearTimeout(homeDown.timer);
+  minus = null;
+  two = null;
+  homeDown = null;
+  chordKeep.clear();
+  if (useWiimote.getState().pressed.length) useWiimote.setState({ pressed: [] });
 }
 
 const REPEATS = new Set<Action>(["up", "down", "left", "right"]);
@@ -124,6 +142,7 @@ function follow() {
   const next = prefs.wiimote;
   if (next === enabled) return;
   enabled = next;
+  if (!next) releaseAll(); // N1375: switched off in Settings
   void core("wiimote_enable", { enabled: next }).catch((error) => console.warn("[core] wii remote", error));
 }
 

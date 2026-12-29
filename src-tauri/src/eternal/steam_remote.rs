@@ -837,7 +837,12 @@ static STARTED: std::sync::Mutex<Vec<(u32, Started)>> = std::sync::Mutex::new(Ve
 type Live = (std::time::Instant, &'static str, f32, u64, u64);
 static LIVE: std::sync::Mutex<Vec<(u32, Live)>> = std::sync::Mutex::new(Vec::new());
 
+/// Core 3.4.0 (code check N0243): games whose remote watcher stopped (12 hours awake, Steam leaving it out, no account)
+/// while their entry stays for Cancel: the in-client queue watch looks after them again.
+static WATCHER_GONE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
 pub(crate) fn note_started(appid: u32, started: Started) {
+    if let Ok(mut gone) = WATCHER_GONE.lock() { gone.retain(|id| *id != appid); }
     if let Ok(mut list) = STARTED.lock() { list.retain(|(id, _)| *id != appid); list.push((appid, started)); }
     if let Ok(mut done) = DONE.lock() { done.retain(|id| *id != appid); }
 }
@@ -914,6 +919,11 @@ pub(crate) fn live(appid: u32) -> Option<crate::steam_update_client::LiveTransfe
 
 /// The remote watcher follows this game (the in-client queue watch stays out of its way).
 pub(crate) fn watching(appid: u32) -> bool { started(appid).is_some_and(|started| started.route == "remote") }
+
+/// `watching`, and its watcher hasn't stopped: what the in-client queue watch keeps away from.
+pub(crate) fn followed(appid: u32) -> bool {
+    watching(appid) && !WATCHER_GONE.lock().is_ok_and(|gone| gone.contains(&appid))
+}
 
 // ---- The real transport, the token and this PC (Windows) ------------------------------------------------------------
 
@@ -1052,6 +1062,25 @@ mod real {
     }
 
     pub(crate) struct Web { pub app: AppHandle, pub account: u64 }
+
+    /// Core 3.5.0 (adult games, Keep from friends): one call to another Steam account service
+    /// ("IAccountPrivateAppsService/ToggleAppPrivacy") through the same passes, in the same order. Answers the body; never
+    /// logs or returns the address or the pass. `input` is the call's input_json.
+    pub(crate) async fn account_service(app: &AppHandle, method: &str, input: String, post: bool) -> Result<String, String> {
+        let account = match who(app) {
+            Who::Use(account) => account,
+            Who::NoAccount => return Err("Core isn't signed in to Steam".into()),
+            Who::Other { .. } => return Err("Steam on this PC is signed in to another account than Core's".into()),
+        };
+        let web = Web { app: app.clone(), account };
+        let url = format!("https://api.steampowered.com/{method}/v1/");
+        let reply = if post {
+            web.call(|token| client().post(&url).query(&[("access_token", token)]).form(&[("input_json", input.as_str())])).await
+        } else {
+            web.call(|token| client().get(&url).query(&[("access_token", token), ("input_json", input.as_str())])).await
+        };
+        if reply.status == Status::Ok { Ok(reply.body.unwrap_or_default()) } else { Err(reply.detail) }
+    }
 
     fn client() -> reqwest::Client {
         reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent("Core (Steam downloads)").build().unwrap_or_default()
@@ -1290,7 +1319,15 @@ mod real {
         let start = Instant::now();
         let mut said_longer = false;
         loop {
-            if cancelled(appid) { return Asked::Cancelled; }
+            if cancelled(appid) {
+                // Core 3.4.0 (code check N0241): a Cancel whose removal reached Steam before this install did; a download
+                // Core started fresh is taken out again (one that was there before only leaves the queue).
+                if fresh {
+                    crate::log::info(&format!("{LOG} {id}: cancelled while Steam took the install on; removing the fresh download"));
+                    remove(app, id, appid, instance).await;
+                }
+                return Asked::Cancelled;
+            }
             let list = remote.app_list(instance, appid).await;
             let mine = list.as_ref().ok().and_then(|list| list.apps.iter().find(|app| app.appid == appid).cloned());
             let has_it = steam_has_it(record_text(appid).as_deref(), at_install.as_deref(), appid, mine.as_ref());
@@ -1408,15 +1445,22 @@ mod real {
             if list.contains(&appid) { return; }
             list.push(appid);
         }
+        if let Ok(mut gone) = WATCHER_GONE.lock() { gone.retain(|id| *id != appid); }
         struct Leave(u32);
-        impl Drop for Leave { fn drop(&mut self) { if let Ok(mut list) = WATCHERS.lock() { list.retain(|id| *id != self.0); } } }
+        impl Drop for Leave {
+            fn drop(&mut self) {
+                if let Ok(mut list) = WATCHERS.lock() { list.retain(|id| *id != self.0); }
+                if let Ok(mut gone) = WATCHER_GONE.lock() { if !gone.contains(&self.0) { gone.push(self.0); } }
+            }
+        }
         tauri::async_runtime::spawn(async move {
             let _leave = Leave(appid);
             let account = match who(&app) { Who::Use(account) => account, _ => return };
             let remote = Remote { transport: Web { app: app.clone(), account } };
             let mut instance = instance;
             let clock = Instant::now();
-            let end = clock + Duration::from_secs(12 * 60 * 60);
+            // Core 3.4.0 (code check N0243): 12 hours of the loop's own waits (Windows' clock also counts time asleep).
+            let mut awake = 0u64;
             let (mut said, mut missing, mut failures, mut every) = (None::<String>, 0u32, 0u32, 3u64);
             let mut told = false;
             let mut logged_at = Instant::now();
@@ -1428,8 +1472,9 @@ mod real {
             let mut started_steam: Option<Instant> = None;
             let mut no_session = false;
             let mut total = 0u64;
-            while Instant::now() < end && watching(appid) && !cancelled(appid) {
+            while awake < 12 * 60 * 60 && watching(appid) && !cancelled(appid) {
                 tokio::time::sleep(Duration::from_secs(every)).await;
+                awake += every;
                 if !watching(appid) || cancelled(appid) { break; }
                 // Steam's own record, once a minute, whatever its remote figures say (and while Steam doesn't answer).
                 if files_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
@@ -1440,7 +1485,10 @@ mod real {
                         break;
                     }
                 }
-                let list = match remote.app_list(instance, appid).await {
+                let answer = remote.app_list(instance, appid).await;
+                // Core 3.4.0: Cancel can land while Steam's figures are on their way; an old answer must not bring the row back.
+                if !watching(appid) || cancelled(appid) { break; }
+                let list = match answer {
                     Ok(list) => {
                         if failures > 0 { crate::log::info(&format!("{LOG} {id}: Steam answers again after {failures} failed read{}", if failures == 1 { "" } else { "s" })); }
                         failures = 0;
@@ -1458,6 +1506,7 @@ mod real {
                             lookup_at = Some(Instant::now());
                             // This PC's Steam may have restarted with a new session: looked up again.
                             let (status, sessions, _) = remote.sessions().await;
+                            if !watching(appid) || cancelled(appid) { break; }
                             let found = sessions.as_deref().and_then(|sessions| match_pc(sessions, &machine()).0);
                             if !no_session || found.is_some_and(|found| found != instance) {
                                 crate::log::info(&format!("{LOG} {id}: this PC's Steam has no session (result 21, NotLoggedOn); steam.exe running {}; looking the session up again -> {}",

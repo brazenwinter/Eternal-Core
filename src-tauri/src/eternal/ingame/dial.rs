@@ -88,9 +88,34 @@ fn others() -> Vec<(i32, i32, i32, i32)> {
 
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
+/// Core 3.4.0 (tour 2): builds the dial's window once, hidden, while a game first comes up, so the first Home + stick
+/// only shows it (building a WebView2 window took the main thread for a moment, mid-game). Once per run of Core.
+pub fn warm(app: &AppHandle) {
+    static WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WARMED.swap(true, Ordering::AcqRel) { return; }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || { let _ = window(&handle); });
+}
+
+/// The dial's window, built hidden the first time.
+fn window(handle: &AppHandle) -> Option<tauri::WebviewWindow> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    handle.get_webview_window(LABEL).or_else(|| {
+        let mut builder = WebviewWindowBuilder::new(handle, LABEL, WebviewUrl::App("index.html?overlay=core-ingame".into()))
+            .title("Core").visible(false).focused(false).focusable(false).decorations(false)
+            .transparent(true).resizable(false).skip_taskbar(true).shadow(false)
+            .data_directory(crate::paths::get().main_webview().to_path_buf());
+        // Windows sharing a WebView2 profile need the same browser options (app_hints.rs).
+        if let Some(args) = handle.config().app.windows.iter().find(|window| window.label == "main")
+            .and_then(|window| window.additional_browser_args.as_deref()) {
+            builder = builder.additional_browser_args(args);
+        }
+        builder.build().map_err(|error| crate::log::warn(&format!("[core:ingame] dial window unavailable ({error})"))).ok()
+    })
+}
+
 #[cfg(windows)]
 fn show(app: &AppHandle, state: serde_json::Value) {
-    use tauri::{WebviewUrl, WebviewWindowBuilder};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
         HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT};
@@ -109,18 +134,7 @@ fn show(app: &AppHandle, state: serde_json::Value) {
     let (x, y, w, h) = spot(screen, &others());
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let window = handle.get_webview_window(LABEL).or_else(|| {
-            let mut builder = WebviewWindowBuilder::new(&handle, LABEL, WebviewUrl::App("index.html?overlay=core-ingame".into()))
-                .title("Core").visible(false).focused(false).focusable(false).decorations(false)
-                .transparent(true).resizable(false).skip_taskbar(true).shadow(false)
-                .data_directory(crate::paths::get().main_webview().to_path_buf());
-            // Windows sharing a WebView2 profile need the same browser options (app_hints.rs).
-            if let Some(args) = handle.config().app.windows.iter().find(|window| window.label == "main")
-                .and_then(|window| window.additional_browser_args.as_deref()) {
-                builder = builder.additional_browser_args(args);
-            }
-            builder.build().map_err(|error| crate::log::warn(&format!("[core:ingame] dial window unavailable ({error})"))).ok()
-        });
+        let window = window(&handle);
         let Some(window) = window else { VISIBLE.store(false, Ordering::Release); return };
         let _ = window.set_ignore_cursor_events(true);
         // Shown and hidden with Win32, as the FPS counter's window is (perf_overlay.rs): tao's own hide does nothing then.

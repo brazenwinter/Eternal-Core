@@ -11,7 +11,7 @@ import { missingLine, rommLog, scanConsoleQuietly } from "./romm/rommLibrary";
 import { eternalSettings } from "./settings";
 
 export type RommPlatform = { id: number; name: string; romCount: number; console?: string | null };
-type Progress = { running: boolean; console?: string | null; done: number; total: number; downloaded: number; skipped: number; current?: string | null; error?: string | null;
+type Progress = { running: boolean; console?: string | null; done: number; total: number; downloaded: number; skipped: number; current?: string | null; error?: string | null; failed?: number;
   missing?: Parameters<typeof missingLine>[0] | null };
 
 export const useRomm = create<{ platforms: RommPlatform[]; error: string | null; loading: boolean; progress: Progress | null }>(
@@ -59,8 +59,9 @@ export async function downloadRommPlatform(platform: RommPlatform) {
     }
     watching = false;
     job.finish();
-    if (progress?.error) toast(progress.error, "warn");
-    else if (progress) {
+    // Core 3.4.0 (N0187): a game that failed doesn't stop the rest, so the ones that came are still added.
+    if (progress?.error) toast(progress.failed ? t("{n} RomM games didn't download. {error}", { n: progress.failed, error: progress.error }) : progress.error, "warn");
+    if (progress && (!progress.error || progress.downloaded)) {
       // One notice: what's ready to play, else what the console's emulator lacks.
       const added = progress.console ? await scanConsoleQuietly(progress.console).catch(() => 0) : 0;
       if (added) toast(added === 1 ? t("1 game from RomM is ready to play") : t("{n} games from RomM are ready to play", { n: added }), "good");

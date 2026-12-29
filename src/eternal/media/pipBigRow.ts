@@ -3,7 +3,7 @@
 // (PipWindow.tsx draws it). Plain TypeScript with only erasable types and no imports.
 
 /** The row, left to right: 10 s back, Pause, 10 s on, Subtitles, Audio, Next, Corner, Full screen, Close. */
-export const BIG_ROW = ["back", "play", "forward", "subtitles", "audio", "next", "corner", "full", "close"] as const;
+export const BIG_ROW = ["back", "play", "forward", "subtitles", "audio", "next", "corner", "screen", "full", "close"] as const;
 export type BigButton = (typeof BIG_ROW)[number];
 
 /** The controls fade after this long without a press, leaving only the picture. */
@@ -11,7 +11,9 @@ export const BIG_IDLE_MS = 10_000;
 
 /** What the row can do now: subtitles and audio only when the video has them to switch, Next only with a next episode,
  *  Full screen only when a full-screen player is behind it. */
-export type BigRowState = { subtitles?: string | null; audio?: string; hasNext?: boolean; canFull?: boolean; audioTracks?: number };
+export type BigRowState = { subtitles?: string | null; audio?: string; hasNext?: boolean; canFull?: boolean; audioTracks?: number;
+  /** 3.4.0 (his 26 Dec words: "in PIP options second screen should be a choice"): the monitor is on, so "Second screen" (or
+   *  "Move to the TV" while it's there) can be pressed. */ monitor?: boolean };
 
 export function bigRowEnabled(button: BigButton, state: BigRowState): boolean {
   switch (button) {
@@ -19,6 +21,7 @@ export function bigRowEnabled(button: BigButton, state: BigRowState): boolean {
     case "audio": return state.audio !== undefined && (state.audioTracks ?? 2) > 1;
     case "next": return !!state.hasNext;
     case "full": return state.canFull !== false;
+    case "screen": return !!state.monitor;
     default: return true;
   }
 }

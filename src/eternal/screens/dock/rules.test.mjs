@@ -89,3 +89,86 @@ test("a TV notice leaves the dock after a minute", () => {
   assert.equal(troubleShows(1000, 1000 + 59_000), true);
   assert.equal(troubleShows(1000, 1000 + 60_000), false);
 });
+
+// Core 3.4.0 (tour 10 to 12, M34Dock): the dock in his hands, and the speed check by itself.
+test("dock stops: three cards, then each open window; moves stop at edges", async () => {
+  const { dockStops, dockMove } = await import("./rules.ts");
+  const rows = dockStops("game", { windows: [{ id: "game:1" }, { id: "film" }] });
+  assert.deepEqual(rows, [["music", "friends", "notices"], ["window:game:1", "window:film"]]);
+  assert.deepEqual(dockStops("game", { windows: [] }), [["music", "friends", "notices"]]);
+  assert.deepEqual(dockMove(rows, { row: 0, col: 0 }, "right"), { row: 0, col: 1 });
+  assert.equal(dockMove(rows, { row: 0, col: 0 }, "left"), null);
+  assert.equal(dockMove(rows, { row: 0, col: 0 }, "up"), null);
+  assert.deepEqual(dockMove(rows, { row: 0, col: 2 }, "down"), { row: 1, col: 1 });
+  assert.deepEqual(dockMove(rows, { row: 1, col: 0 }, "up"), { row: 0, col: 0 });
+});
+
+test("the speed check runs by itself once, beside a game that has drawn a while, never when measured", async () => {
+  const { autoCheckDue, AUTO_CHECK_AFTER_S } = await import("./rules.ts");
+  const base = { on: true, monitor: true, game: true, playedSeconds: AUTO_CHECK_AFTER_S, measured: false, tried: false, measuring: false };
+  assert.equal(autoCheckDue(base), true);
+  assert.equal(autoCheckDue({ ...base, playedSeconds: 10 }), false);
+  assert.equal(autoCheckDue({ ...base, measured: true }), false);
+  assert.equal(autoCheckDue({ ...base, tried: true }), false);
+  assert.equal(autoCheckDue({ ...base, measuring: true }), false);
+  assert.equal(autoCheckDue({ ...base, on: false }), false);
+});
+
+// Core 3.5.0 (tour 3, board T34Dock): the monitor answers with or without a game.
+test("every page a controller lands on has something selected", async () => {
+  const { dockStops } = await import("./rules.ts");
+  assert.deepEqual(dockStops("home", { windows: [], start: [{ id: "a" }, { id: "b" }] }), [["music", "friends", "notices"], ["start:a", "start:b"]]);
+  assert.deepEqual(dockStops("home", { windows: [] }), [["music", "friends", "notices"]]);
+  assert.deepEqual(dockStops("stremio", { windows: [] }), [["film"]]);
+  for (const page of ["home", "game", "stremio"]) assert.ok(dockStops(page, { windows: [] }).flat().length > 0, page);
+});
+
+test("with a controller here the page is one it can work, never lyrics or the idle clock", async () => {
+  const { pickPage, DIM_AFTER_MS } = await import("./rules.ts");
+  const base = { pin: "", game: false, film: false, song: true, quietMs: DIM_AFTER_MS * 4, hands: true };
+  assert.equal(pickPage(base), "home");
+  assert.equal(pickPage({ ...base, pin: "music" }), "home");
+  assert.equal(pickPage({ ...base, game: true }), "game");
+  assert.equal(pickPage({ ...base, film: true }), "stremio");
+  assert.equal(pickPage({ ...base, hands: false, quietMs: 0 }), "music", "without a controller nothing changes");
+});
+
+test("a controller shows the dock beside a game without waiting for the speed check", async () => {
+  const { dockShows, autoCheckDue, AUTO_CHECK_AFTER_S } = await import("./rules.ts");
+  assert.equal(dockShows({ on: true, monitor: true, game: true, gatePassed: false }), false);
+  assert.equal(dockShows({ on: true, monitor: true, game: true, gatePassed: false, hands: true }), true);
+  assert.equal(dockShows({ on: true, monitor: true, game: true, gatePassed: false, hands: true, taken: true }), false);
+  assert.equal(dockShows({ on: false, monitor: true, game: false, gatePassed: true, hands: true }), false);
+  const due = { on: true, monitor: true, game: true, playedSeconds: AUTO_CHECK_AFTER_S + 1, measured: false, tried: false, measuring: false };
+  assert.equal(autoCheckDue({ ...due, hands: true }), false, "the check never hides the dock under a controller");
+});
+
+test("the monitor says why it can't take a controller", async () => {
+  const { dockRefusal } = await import("./rules.ts");
+  assert.equal(dockRefusal({ on: true, twoScreens: false }), "");
+  assert.equal(dockRefusal({ on: false, twoScreens: false }), "dockOff");
+  assert.equal(dockRefusal({ on: true, twoScreens: true }), "twoScreens");
+});
+
+test("X offers only the choices of what's focused", async () => {
+  const { dockOptions } = await import("./rules.ts");
+  assert.deepEqual(dockOptions("music", true).map((o) => o.label), ["Pause", "Next song", "Previous song"]);
+  assert.deepEqual(dockOptions("start:42", false).map((o) => o.id), ["start:42", "page:42"]);
+  assert.equal(dockOptions("nothing", false).length, 0);
+});
+
+test("Start on the TV: Quick Resume first, then the last played, three at most", async () => {
+  const { startList, playedLine } = await import("./rules.ts");
+  const now = new Date(2027, 0, 9, 21, 41).getTime();
+  const day = 86_400;
+  const game = (id, lastPlayed, extra = {}) => ({ id, name: id, installed: true, hidden: false, lastPlayed, playtimeMinutes: 41 * 60, ...extra });
+  const games = [game("old", now / 1000 - 9 * day), game("yday", now / 1000 - day), game("app", now / 1000, { kind: "app" }),
+    game("hid", now / 1000, { hidden: true }), game("never", null), game("glass", now / 1000 - 30 * day), game("gone", now / 1000, { installed: false })];
+  const list = startList(games, ["glass"], now);
+  assert.deepEqual(list.map((item) => item.game.id), ["glass", "yday", "old"]);
+  assert.equal(list[0].line, "In Quick Resume");
+  assert.equal(list[1].line, "Yesterday, 41 h");
+  assert.equal(list[2].line, "Last week, 41 h");
+  assert.equal(playedLine(now / 1000 - 60, 25, now), "Today, 25 min");
+  assert.equal(playedLine(now / 1000 - 3 * day, 0, now), "3 days ago");
+});

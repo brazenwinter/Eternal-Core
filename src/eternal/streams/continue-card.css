@@ -1,0 +1,38 @@
+/* Core 3.5.0 (drawing 56 T34Stremio, measured at 1080p; 1rem = 16px there): a Continue watching card is the wide picture,
+   412 x 232 (1.856 times a 222 px poster, so it follows the row's own poster size), 16 px corners like the posters, the
+   title's logo in its lower left, a 5 px progress bar 14 px in from the sides and 13 px off the bottom, at most one mark
+   in the top right, and one line 16 px under the card (23 px, 72 % white; the focused card's in full white). */
+.cinema-page[data-core-watch] .cinema-rail .home-shelf-track > .cinema-card.core-scw-card { flex-basis: calc(var(--shelf-slot) * 1.856); }
+.cinema-page[data-core-watch] .cinema-rail .cinema-card.core-scw-card { flex-basis: calc(clamp(105px, 13.9rem, 228px) * 1.856); }
+.cinema-card.core-scw-card { display: grid; align-content: start; }
+.cinema-page[data-core-watch] .core-scw-pic { aspect-ratio: 16 / 9; border-radius: 1rem; background: #000; }
+.core-scw-pic > .core-scw-art { position: absolute; inset: 0; z-index: 0; }
+.core-scw-pic > .core-scw-art .cinema-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-scw-pic > .core-scw-art strong { display: block; padding: .8rem 1rem; font-size: 1.3rem; font-weight: 700; }
+.core-scw-shade {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(90deg, rgb(0 0 0 / .62), transparent 70%), linear-gradient(180deg, transparent 50%, rgb(0 0 0 / .6));
+}
+.core-scw-logo, .core-scw-name {
+  position: absolute; z-index: 2; left: 4.8%; bottom: 14%; max-width: 46%; max-height: 34%;
+  object-fit: contain; object-position: left bottom; pointer-events: none;
+  animation: core-fade-in var(--core-dur-2, 240ms) var(--core-ease-out, ease-out) both;
+}
+.core-scw-name { max-height: none; font-size: 1.6rem; font-weight: 800; line-height: 1; letter-spacing: -.03em; color: #fff;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.core-scw-bar {
+  position: absolute; z-index: 3; left: .875rem; right: .875rem; bottom: .8125rem; height: .3125rem;
+  border-radius: 3px; background: rgb(255 255 255 / .25); overflow: hidden; pointer-events: none;
+}
+.core-scw-bar > i { position: absolute; inset: 0; border-radius: inherit; background: var(--core-crimson, #E0314A); transform-origin: 0 50%; }
+.core-scw-line {
+  display: block; margin: 1rem 0 0 .125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 1.4375rem; font-weight: 600; line-height: 1.25; color: rgb(244 244 241 / .72); font-variant-numeric: tabular-nums;
+  transition: color var(--core-dur-1, 160ms) var(--core-ease-std, ease);
+}
+.cinema-card.core-scw-card:is(.is-focused, :focus-visible) .core-scw-line { color: #f4f4f1; }
+/* The mark on a wide card, at the drawing's size: 35 px tall, 20 px bold, 14 px in from the corner. */
+.core-scw-pic .core-left { top: .875rem; right: .875rem; height: 2.1875rem; padding: 0 .75rem; border-radius: .75rem;
+  font-size: 1.25rem; font-weight: 700; box-shadow: inset 0 0 0 1.4px rgb(255 255 255 / .2); }
+.core-scw-pic .core-left.is-new { box-shadow: none; }
+.core-scw-pic .core-left-out { padding: 0 .75rem; }

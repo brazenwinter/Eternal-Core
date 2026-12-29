@@ -11,7 +11,7 @@ import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { coreLog } from "../downloads/log";
 import { PIP_STATE_EVENT, type PipState } from "../media/pip";
-import { togglePip } from "../media/pipPlayer";
+import { setPipOnMonitor, togglePip } from "../media/pipPlayer";
 import { setMonitorBusy, useSecond } from "./second";
 
 export type SecondOpen = { game: string | null; armed: string | null; film: string | null };
@@ -65,7 +65,7 @@ let filmArmed: { title: string; at: number } | null = null;
 const FILM_ARM_MS = 5 * 60_000;
 
 /** Stremio's title Options (X): the row, while the monitor is on. */
-export function secondScreenFilmRows(title: string, close: () => void): { id: string; label: string; sub?: string; icon?: ReactNode; run: () => void }[] {
+export function secondScreenFilmRows(title: string, close: () => void, playBest?: () => void): { id: string; label: string; sub?: string; icon?: ReactNode; run: () => void }[] {
   const lower = useSecond.getState().layout?.lower;
   if (!lower) return [];
   if (useSecondOpen.getState().film) {
@@ -73,7 +73,9 @@ export function secondScreenFilmRows(title: string, close: () => void): { id: st
       run: () => { close(); void moveFilmToTv(); } }];
   }
   return [{ id: "second-film", label: t("Open on the second screen"), sub: t("Plays on the monitor; the controller stays on the TV"), icon: SECOND_ICON,
-    run: () => { filmArmed = { title, at: Date.now() }; close(); toast(t("Pick a way to watch: it plays on the monitor")); } }];
+    // 3.4.0 (his words, 26 Dec 1:47 AM: "it should pick the best option on its own when I select that"): the Best match starts
+    // at once (the next way if it's dead); only when none plays does Ways to watch show the list.
+    run: () => { filmArmed = { title, at: Date.now() }; close(); if (playBest) playBest(); else toast(t("Pick a way to watch: it plays on the monitor")); } }];
 }
 
 export async function moveFilmToTv() {
@@ -124,6 +126,9 @@ export function watchSecondOpen() {
   void import("@tauri-apps/api/event").then(({ listen }) => listen<{ kind: string; id?: string; on?: string; monitorOff?: boolean; game?: boolean; film?: boolean }>(
     "core-second-open", ({ payload }) => {
       void refreshSecondOpen();
+      // 3.4.0: picture in picture knows it's on the monitor, so nothing there moves it back to a corner on the TV.
+      if (payload?.kind === "film") setPipOnMonitor(payload.on === "monitor");
+      if (payload?.kind === "gone" && payload.film) setPipOnMonitor(false);
       if (payload?.kind === "game" && payload.monitorOff) {
         notify(t("The monitor is off"), "info", "system", false, { detail: t("{name} opened on the TV", { name: nameOf(payload.id) }), overGame: true });
       } else if (payload?.kind === "gone") {

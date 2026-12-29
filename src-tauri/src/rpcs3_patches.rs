@@ -188,19 +188,26 @@ pub(crate) fn enable(root: &Path) -> Result<String, &'static str> {
     let entries = wanted_entries(&list);
     let file = patch_config(root);
     if !crate::emulators::rom_discovery::plain_path(&root.join("portable/config")) { return Err(ERROR); }
-    let current = match fs::symlink_metadata(&file) {
-        Ok(meta) if meta.is_file() => fs::read_to_string(&file).map_err(|_| ERROR)?,
+    // Core 3.4.0 (N0865): only a missing file counts as an empty one.
+    let (current, existed) = match fs::symlink_metadata(&file) {
+        Ok(meta) if meta.is_file() => (fs::read_to_string(&file).map_err(|_| ERROR)?, true),
         Ok(_) => return Err(ERROR),
-        Err(_) => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+        Err(_) => return Err(ERROR),
     };
     let count: usize = entries.values().map(BTreeMap::len).sum();
     match merged(&current, &entries) {
         Some(text) => {
             if !current.is_empty() {
+                // N0865: no change without a whole copy of the player's patch choices kept first.
                 let backup = file.with_extension("yml.aster-original");
-                if !backup.exists() { let _ = fs::copy(&file, backup); }
+                if !backup.exists() && fs::copy(&file, &backup).ok() != Some(current.len() as u64) {
+                    let _ = fs::remove_file(&backup);
+                    return Err(ERROR);
+                }
             }
-            fs::write(&file, text).map_err(|_| ERROR)?;
+            // N0865: written beside it and renamed over it, so a full disk can't leave half a file.
+            crate::emulator_bios::write_emulator_config(&file, existed.then_some(current.as_str()), &text, ERROR)?;
             Ok(format!("{count} resolution patches available; missing ones enabled"))
         }
         None => Ok(format!("{count} resolution patches available; already set")),
@@ -275,7 +282,12 @@ fn key(serial: &str, name: &str) -> String {
 }
 
 fn safe_text(path: &Path, max: usize) -> Result<Option<String>, &'static str> {
-    if !path.ancestors().all(crate::emulators::rom_discovery::plain_path) { return Err(GAME_PATCH_ERROR); }
+    // Core 3.5.0 (code check N0868): a file (or folder) that isn't there yet is fine, so a first visit before RPCS3 made its
+    // patch config lists and saves; what is there must still be a plain folder or file.
+    if !path.ancestors().all(|part| match fs::symlink_metadata(part) {
+        Ok(_) => crate::emulators::rom_discovery::plain_path(part),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }) { return Err(GAME_PATCH_ERROR); }
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

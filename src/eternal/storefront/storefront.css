@@ -358,3 +358,9 @@
   --core-store-cap-h: clamp(8.75rem, calc((var(--core-store-room) - 5.4rem * var(--core-store-shelves, 2)) / (2.29 + var(--core-store-shelves, 2))), 13rem);
 }
 :root:not(.core-aster-mode) .core-shop .core-store.is-featured { --core-store-top: 17.375rem; }
+
+/* Core 3.5.0 (3.4.0 tour note 15): each shelf's room besides its tiles is measured (Storefront.tsx, look/shelfFit.ts), headings,
+   rail padding and gaps included, instead of the fixed 5.4rem that came up short and pushed the second shelf under the foot. */
+:root:not(.core-aster-mode) .core-store.is-featured {
+  --core-store-cap-h: clamp(8.75rem, calc((var(--core-store-room) - var(--core-store-shelf-extra, 5.4rem) * var(--core-store-shelves, 2)) / (2.29 + var(--core-store-shelves, 2))), 13rem);
+}

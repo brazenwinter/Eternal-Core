@@ -51,7 +51,7 @@ fn ea_library_target(client: bool) -> &'static str {
     if client { "origin2://library/open" } else { "https://www.ea.com/ea-app" }
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 pub fn open_ea_library(app: AppHandle) -> Result<(), String> {
     if protocol_available("origin2") && launcher::open_store_target(&app, ea_library_target(true)).is_ok() {
         return Ok(());
@@ -516,8 +516,8 @@ pub async fn ea_update(app: AppHandle, state: State<'_, AppState>, id: String) -
 }
 
 pub fn stop(app: &AppHandle, id: &str) {
-    let mut watching = WATCHING.lock().unwrap();
-    let removed = watching.remove(id).is_some();
+    // Core 3.4.0: the lock is let go before anything is published.
+    let removed = WATCHING.lock().unwrap().remove(id).is_some();
     let bounded_wait = id.split_once(':').is_some_and(|(source, _)| tracks_client_wait(source));
     if removed || !bounded_wait { progress(app, id, "untracked", None); }
 }
@@ -538,7 +538,7 @@ pub async fn open_install_client(app: AppHandle, state: State<'_, AppState>, id:
     tauri::async_runtime::spawn_blocking(move || open(&app, &game, false)).await.map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 pub fn resume_external_install(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let game = crate::find_game(&state, &id).ok_or("Game not found")?;
     start(&app, game, false)

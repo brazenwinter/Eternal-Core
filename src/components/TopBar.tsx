@@ -1,6 +1,7 @@
 import { useMusic } from "../music";
 import { useMusicBeat } from "../musicBeat";
 import { Activities } from "./Activities";
+import { useStoreUpdateScan } from "../storeUpdates";
 import { BatteryMeter } from "./BatteryMeter";
 import { useLayoutEffect, useRef } from "react";
 import { tabName, tabOptions, tabsFor } from "../aster";
@@ -13,7 +14,7 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
-import { gameById, gamesRunning, hasEmulatedGames, useStore, type View } from "../store";
+import { hasEmulatedGames, useStore, type View } from "../store";
 import { useServiceLinks } from "../serviceLinks";
 import type { Power } from "../types";
 import { TopBarWeather, type ShellWeather } from "./TopBarWeather";
@@ -25,6 +26,7 @@ import { CoreBrandButton } from "../eternal/shell/CoreBrand";
 import { useCoreMarks } from "../eternal/shell/marks";
 import { CoreClockProgress } from "../eternal/shell/ClockProgress"; // Core 2.2.0: the download bar under the time
 import { PlayerChip } from "../eternal/music/chip/PlayerChip"; // Core 3.2.0 (P1): the music player beside the clock
+import { ScoreChip } from "../eternal/livetv/ScoreChip"; // Core 3.4.0 (M34Score)
 
 export { timeText } from "../clock";
 
@@ -90,26 +92,6 @@ export function ShellHeaderStatus({ now, weather, power }: { now: Date; weather?
   );
 }
 
-/** The game started last, and how many more are running. Apps stay out of it. */
-function RunningPill() {
-  const running = useStore((s) => s.running);
-  const games = useStore((s) => s.games);
-  const now = useClock();
-  const list = gamesRunning({ running, games }).filter((r) => r.detected);
-  const latest = list[list.length - 1];
-  const game = gameById(latest?.id ?? null);
-  if (!latest || !game) return null;
-  const min = Math.max(0, Math.floor((now.getTime() / 1000 - latest.startedAt) / 60));
-  return (
-    <span className="running-pill">
-      <span className="live-dot" />
-      <span className="running-name">{game.name}</span>
-      <span className="running-time">{t("{n} min", { n: min })}</span>
-      {list.length > 1 && <span className="running-time">+{list.length - 1}</span>}
-    </span>
-  );
-}
-
 export function TopBar({ weather, navigationAvailable, navigationOpen, navigationClosing, selection, openNavigation, closeNavigation, selectSection, navigationExit, controlCenterShortcut }: {
   weather?: ShellWeather;
   navigationAvailable: boolean;
@@ -146,6 +128,8 @@ export function TopBar({ weather, navigationAvailable, navigationOpen, navigatio
     ? [{ id: "home" as const, icon: "home", label: "Home", visible: true, available: true }, ...tabs] : tabs;
   const now = useClock(settings?.aster?.showSeconds ? 1000 : 5000);
   const power = usePower();
+  const activitiesActive = navigationAvailable && !navigationOpen && !navigationClosing && !navigationStage;
+  useStoreUpdateScan(activitiesActive);
 
   useLayoutEffect(() => {
     const anchor = slot.current;
@@ -194,9 +178,9 @@ export function TopBar({ weather, navigationAvailable, navigationOpen, navigatio
         </AnimatePresence>
       </div>
       <div className="status aster-main-status">
-        {core ? <CoreActivities active={navigationAvailable && !navigationOpen && !navigationClosing && !navigationStage} />
-          : <Activities active={navigationAvailable && !navigationOpen && !navigationClosing && !navigationStage} />}
-        <RunningPill />
+        {core ? <CoreActivities active={activitiesActive} />
+          : <Activities active={activitiesActive} />}
+        {core && <ScoreChip />}{/* Core 3.4.0 (M34Score): the score sits left of the music */}
         {core && <PlayerChip />}
         <ShellHeaderStatus now={now} weather={weather} power={power} />
       </div>

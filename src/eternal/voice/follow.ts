@@ -53,7 +53,8 @@ export function ordinal(words: string, count: number): number | null {
   // Only short replies: "open the first one" yes, a sentence that happens to hold "one" no.
   if (text.split(" ").length > 6) return null;
   if (/\b(?:last|final|last one|bottom)\b/.test(text)) return count - 1;
-  for (const [test, index] of ORDINALS) if (test.test(text) && index < count) return index;
+  // Core 3.4.0: third, then second, then first, since "the second one" holds "one" too; a card past the count is none.
+  for (const [test, index] of [...ORDINALS].reverse()) if (test.test(text)) return index < count ? index : null;
   return null;
 }
 

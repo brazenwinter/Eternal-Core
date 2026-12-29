@@ -39,7 +39,8 @@ const STEP = 5;
 function cardOf(node: Element | null) { return node?.closest<HTMLElement>(".cc-widget-music") ?? null; }
 function entered(anchor: HTMLElement | null) {
   const card = cardOf(anchor);
-  return !!card && card.classList.contains("is-entered") && card.contains(document.activeElement);
+  // Core 3.4.0: the card's own document (over a game the Control Center is a window of its own).
+  return !!card && card.classList.contains("is-entered") && card.contains(card.ownerDocument.activeElement);
 }
 
 export function CoreMusicCard({ active, priority, children }: { active: boolean; priority: number; children: ReactNode }) {
@@ -76,7 +77,7 @@ function CoreMusicFaces({ active, priority }: { active: boolean; priority: numbe
     if (action !== "up" && action !== "down") return false;
     if (!entered(anchor.current)) return false;
     const card = cardOf(anchor.current);
-    const current = document.activeElement as HTMLElement | null;
+    const current = (card?.ownerDocument.activeElement ?? null) as HTMLElement | null;
     if (!card || !current) return false;
     const controls = Array.from(card.querySelectorAll<HTMLElement>("[data-cc-widget-control]")).filter((node) => node.getClientRects().length);
     const here = current.getBoundingClientRect();
@@ -124,8 +125,11 @@ function SpeedDialFace({ active, priority }: { active: boolean; priority: number
   const mine = !!target && pinned.some((pin) => pin.id === target.id);
   useHints([["a", "Enter"], ["r3", "Pages", true], ["menu", "Expand"]], priority + 2, active && !options.open && !focusedPin);
   useHints([["a", "Play"], ["x", "Options"], ["b", "Back"]], priority + 2, active && !options.open && !!focusedPin);
-  return <div className="core-sd23" aria-label={t("Speed dial")} onFocus={(event) => setFocusedPin(event.target instanceof HTMLElement ? event.target.dataset.pin ?? null : null)}
-    onBlur={() => setFocusedPin(null)}>
+  // Core 3.4.0: no instanceof (it fails for the Control Center's own window), and focus moves while the sheet is open
+  // (the sheet takes focus) leave the pin alone, so X's sheet stays up.
+  return <div className="core-sd23" aria-label={t("Speed dial")}
+    onFocus={(event) => { if (options.open) return; setFocusedPin((event.target as HTMLElement | null)?.dataset?.pin ?? null); }}
+    onBlur={() => { if (options.open) return; setFocusedPin(null); }}>
     <span ref={anchor} hidden />
     <span className="core-sd23-label">{t("Speed dial")}</span>
     {playing

@@ -9,6 +9,7 @@ import { mediaLanguageTag } from "../../views/cinemaStreamDetails";
 import { coreSubtitleAdd, directLink } from "../directDownload";
 import { downloadPick } from "./downloadRules";
 import { bestMatch, streamInfo } from "./streamInfo";
+import { wayFailed } from "./failedWays";
 
 export type QueueContext = {
   addons: { url: string; manifest: Manifest }[];
@@ -47,10 +48,15 @@ export async function queueBest(ctx: QueueContext, videos: (Video | undefined)[]
   for (const video of videos) {
     try {
       const id = video?.id ?? ctx.id;
-      const [streams, shared] = await Promise.all([getStreams(ctx.addons, ctx.type, id), getSubtitles(ctx.addons, ctx.type, id).catch(() => [])]);
+      // 3.4.0 (code check N0548): subtitles wait 3 s at most, so a slow add-on doesn't hold the download back.
+      const [streams, shared] = await Promise.all([getStreams(ctx.addons, ctx.type, id), Promise.race([getSubtitles(ctx.addons, ctx.type, id).catch((): Subtitle[] => []),
+        new Promise<Subtitle[]>((resolve) => window.setTimeout(() => resolve([]), 3_000))])]);
       const infos = streams.map((stream) => streamInfo(stream, language()));
-      const ways = streams.map((stream, index) => ({ direct: !!directLink(stream), height: infos[index].height, sizeBytes: infos[index].sizeBytes, rank: ctx.ranker(stream.provider) }));
-      const best = bestMatch(infos, ways.map((way) => way.direct), ways.map((way) => way.rank ?? 0));
+      // 3.4.0 (code check N1311): a way known to play an error clip is never saved as the video while another is there.
+      const failed = infos.map((info) => wayFailed(info.identity));
+      const ways = streams.map((stream, index) => ({ direct: !!directLink(stream), height: infos[index].height, sizeBytes: infos[index].sizeBytes,
+        rank: ctx.ranker(stream.provider), failed: failed[index] }));
+      const best = bestMatch(infos, ways.map((way) => way.direct), ways.map((way) => way.rank ?? 0), failed);
       const index = downloadPick(ways, best);
       if (index < 0) { missing += 1; continue; }
       await queueStream(ctx, streams[index], video, shared);

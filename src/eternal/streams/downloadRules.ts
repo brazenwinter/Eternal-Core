@@ -4,12 +4,14 @@
 
 /** What a way to watch needs to be judged here: whether it's a direct file link, its picture height, its size, and its
  *  add-on's place in Preferred source (lower first). */
-export type WayFacts = { direct: boolean; height?: number; sizeBytes?: number; rank?: number; instant?: boolean };
+export type WayFacts = { direct: boolean; height?: number; sizeBytes?: number; rank?: number; instant?: boolean;
+  /** 3.4.0 (code check N1311): it played an error clip within the day ("Didn't work last time"): it goes last. */
+  failed?: boolean };
 
 /** The direct links, best first: the preferred add-on, then the picture, then the smaller file. */
 export function directOrder(ways: readonly WayFacts[]): number[] {
   return ways.map((_, index) => index).filter((index) => ways[index].direct).sort((a, b) =>
-    (ways[a].rank ?? 0) - (ways[b].rank ?? 0) || (ways[b].height ?? 0) - (ways[a].height ?? 0)
+    Number(!!ways[a].failed) - Number(!!ways[b].failed) || (ways[a].rank ?? 0) - (ways[b].rank ?? 0) || (ways[b].height ?? 0) - (ways[a].height ?? 0)
     || (ways[a].sizeBytes ?? Infinity) - (ways[b].sizeBytes ?? Infinity) || a - b);
 }
 

@@ -360,6 +360,12 @@ const rows = [
   ["Set up another console", "Configura un’altra console", "Configurer une autre console", "Weitere Konsole einrichten", "Configura otra consola", "Настроить ещё одну консоль"],
   ["Emulator profile saved", "Profilo emulatore salvato", "Profil de l’émulateur enregistré", "Emulatorprofil gespeichert", "Perfil de emulador guardado", "Профиль эмулятора сохранён"],
   ["Waiting for data…", "In attesa dei dati…", "En attente de données…", "Warten auf Daten…", "Esperando datos…", "Ожидание данных…"],
+  // Core 3.4.0 (code check): a texture download that fails after its page closed, a failed save left on B, a trailer that
+  // won't play, and the Setup step that couldn't read whether Aster opens with Windows.
+  ["Texture Pack for {name}: {error}", "Texture Pack per {name}: {error}", "Pack de textures pour {name} : {error}", "Texturpaket für {name}: {error}", "Paquete de texturas para {name}: {error}", "Набор текстур для {name}: {error}"],
+  ["Changes not saved", "Modifiche non salvate", "Modifications non enregistrées", "Änderungen nicht gespeichert", "Cambios no guardados", "Изменения не сохранены"],
+  ["This trailer won't play here.", "Questo trailer non si può riprodurre qui.", "Cette bande-annonce ne peut pas être lue ici.", "Dieser Trailer lässt sich hier nicht abspielen.", "Este tráiler no se puede reproducir aquí.", "Этот трейлер здесь не воспроизводится."],
+  ["Couldn't read whether Aster opens with Windows. Set the switch yourself.", "Impossibile sapere se Aster si apre con Windows. Imposta tu l’interruttore.", "Impossible de savoir si Aster s’ouvre avec Windows. Réglez l’interrupteur vous-même.", "Konnte nicht lesen, ob Aster mit Windows startet. Stell den Schalter selbst ein.", "No se pudo saber si Aster se abre con Windows. Ajusta el interruptor tú mismo.", "Не удалось узнать, запускается ли Aster вместе с Windows. Установите переключатель сами."],
 ] as const;
 
 const italianSetup = {

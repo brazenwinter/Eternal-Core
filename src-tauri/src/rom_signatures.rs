@@ -129,6 +129,12 @@ fn detect_game_boy(rom: &mut RomFile, extension: &str) -> Option<&'static str> {
         return None;
     }
     let header = rom.read::<26>(0x134)?;
+    game_boy_header(&header, rom.len, extension)
+}
+
+/// Core 3.4.0: the Game Boy header check on its 26 bytes from 0x134, for a loose file or one inside an archive.
+fn game_boy_header(header: &[u8], len: u64, extension: &str) -> Option<&'static str> {
+    if len < 32 * 1024 || header.len() < 26 { return None; }
     let checksum = header[..25]
         .iter()
         .fold(0u8, |sum, byte| sum.wrapping_sub(*byte).wrapping_sub(1));
@@ -166,8 +172,9 @@ pub(crate) struct ZipCartridge {
 /// Read a cartridge header without unpacking the archive. One loadable member
 /// keeps the platform and title in Aster aligned with the file the emulator sees.
 pub(crate) fn zip_cartridge(path: &Path) -> Option<ZipCartridge> {
-    const MAX_ARCHIVE: u64 = 34 * 1024 * 1024;
-    const MAX_CARTRIDGE: u64 = 32 * 1024 * 1024;
+    // Core 3.4.0 (his 26 Dec "Retroarch doesn't open zip files n64", "melonds doesn't work with zip files"): a DS cartridge
+    // is up to 512 MB, so the archive may be that large; each cartridge keeps its own real limit (`cartridge_fits`).
+    const MAX_ARCHIVE: u64 = 520 * 1024 * 1024;
     let file = File::open(path).ok()?;
     if file.metadata().ok()?.len() > MAX_ARCHIVE { return None; }
     let mut archive = zip::ZipArchive::new(BufReader::new(file)).ok()?;
@@ -182,9 +189,9 @@ pub(crate) fn zip_cartridge(path: &Path) -> Option<ZipCartridge> {
         if !entry.is_file() || entry.encrypted() { return None; }
         let ext = name.extension()?.to_str()?.to_ascii_lowercase();
         if matches!(ext.as_str(), "txt" | "nfo" | "diz") { continue; }
-        if cartridge.is_some() || !matches!(ext.as_str(), "gba" | "sfc" | "smc")
+        if cartridge.is_some() || !ARCHIVE_MEMBERS.contains(&ext.as_str())
             || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated)
-            || entry.size() > MAX_CARTRIDGE || entry.compressed_size() == 0
+            || !cartridge_fits(&ext, entry.size()) || entry.compressed_size() == 0
         {
             return None;
         }
@@ -197,6 +204,16 @@ pub(crate) fn zip_cartridge(path: &Path) -> Option<ZipCartridge> {
     cartridge_header(&ext, name, size, &bytes)
 }
 
+/// Core 3.4.0: the cartridges Core reads inside a zip or 7z (it was GBA and SNES only).
+const ARCHIVE_MEMBERS: &[&str] = &["gba", "sfc", "smc", "nes", "gb", "gbc", "n64", "v64", "z64", "nds"];
+
+/// The largest real cartridge of each kind: GBA and SNES 32 MB, NES and Game Boy 8 MB, N64 64 MB, DS 512 MB.
+fn cartridge_fits(ext: &str, size: u64) -> bool {
+    const MB: u64 = 1024 * 1024;
+    let most = match ext { "nes" | "gb" | "gbc" => 8 * MB, "n64" | "v64" | "z64" => 64 * MB, "nds" => 512 * MB, _ => 32 * MB };
+    size > 0 && size <= most
+}
+
 fn cartridge_stem(name: &Path) -> Option<String> {
     let stem: String = name.file_stem()?.to_str()?.trim().chars().take(180).collect();
     (!stem.is_empty() && !stem.chars().any(char::is_control)).then_some(stem)
@@ -204,10 +221,20 @@ fn cartridge_stem(name: &Path) -> Option<String> {
 
 /// How much of the cartridge the header check needs: the GBA header, or both places a SNES header can be.
 fn cartridge_prefix(ext: &str) -> u64 {
-    if ext == "gba" { 0xc0 } else { 0x10200 }
+    match ext { "gba" => 0xc0, "nes" => 16, "gb" | "gbc" => 0x150, "n64" | "v64" | "z64" => 4, "nds" => 0x160, _ => 0x10200 }
 }
 
 fn cartridge_header(ext: &str, name: String, size: u64, bytes: &[u8]) -> Option<ZipCartridge> {
+    // Core 3.4.0: the same header checks as a loose file of each kind.
+    let platform = match ext {
+        "nes" => is_nes(bytes.get(..16)?, size).then_some("nes"),
+        "gb" | "gbc" => game_boy_header(bytes.get(0x134..0x14e)?, size, ext),
+        "n64" | "v64" | "z64" => is_n64(bytes.get(..4)?, size).then_some("n64"),
+        "nds" => ds_header(bytes.get(..0x160)?.try_into().ok()?, size).then_some("nds"),
+        _ => None,
+    };
+    if let Some(platform) = platform { return Some(ZipCartridge { platform, name, serial: None }); }
+    if matches!(ext, "nes" | "gb" | "gbc" | "n64" | "v64" | "z64" | "nds") { return None; }
     if ext == "gba" {
         let bytes = bytes.get(..0xc0)?;
         let header: &[u8; 0x1e] = bytes[0xa0..0xbe].try_into().ok()?;
@@ -234,9 +261,9 @@ fn cartridge_header(ext: &str, name: String, size: u64, bytes: &[u8]) -> Option<
 /// is capped as well as the file, and a clock ends the walk if decoding drags on.
 pub(crate) fn sevenz_cartridge(path: &Path) -> Option<ZipCartridge> {
     use sevenz_rust2::{ArchiveReader, EntryDecision, Password};
-    const MAX_ARCHIVE: u64 = 34 * 1024 * 1024;
-    const MAX_CARTRIDGE: u64 = 32 * 1024 * 1024;
-    // Enough for the dictionary of a 7z made at the highest setting from a 32 MB cartridge.
+    // Core 3.4.0: up to a DS cartridge (512 MB); each cartridge keeps its own limit (`cartridge_fits`).
+    const MAX_ARCHIVE: u64 = 520 * 1024 * 1024;
+    // Enough for the dictionary of a 7z made at the highest setting from a 32 MB cartridge (a larger one may refuse: skipped).
     const MEMORY_KIB: usize = 64 * 1024;
     const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
     let file = File::open(path).ok()?;
@@ -258,8 +285,8 @@ pub(crate) fn sevenz_cartridge(path: &Path) -> Option<ZipCartridge> {
             unpacked = unpacked.checked_add(entry.size())?;
             let ext = name.extension()?.to_str()?.to_ascii_lowercase();
             if matches!(ext.as_str(), "txt" | "nfo" | "diz") { continue; }
-            if cartridge.is_some() || !matches!(ext.as_str(), "gba" | "sfc" | "smc")
-                || !entry.has_stream() || entry.size() == 0 || entry.size() > MAX_CARTRIDGE { return None; }
+            if cartridge.is_some() || !ARCHIVE_MEMBERS.contains(&ext.as_str())
+                || !entry.has_stream() || !cartridge_fits(&ext, entry.size()) { return None; }
             cartridge = Some((index, cartridge_stem(name)?, ext, entry.size()));
         }
         let (index, stem, ext, size) = cartridge?;
@@ -298,6 +325,11 @@ fn is_ds(rom: &mut RomFile) -> bool {
     let Some(header) = rom.read::<0x160>(0) else {
         return false;
     };
+    ds_header(&header, rom.len)
+}
+
+/// Core 3.4.0: the DS header check on its first 0x160 bytes and the cartridge's size.
+fn ds_header(header: &[u8; 0x160], len: u64) -> bool {
     let checksum = header[..0x15e].iter().fold(0xffffu16, |sum, byte| {
         (0..8).fold(sum ^ u16::from(*byte), |crc, _| {
             (crc >> 1) ^ (if crc & 1 != 0 { 0xa001 } else { 0 })
@@ -310,7 +342,7 @@ fn is_ds(rom: &mut RomFile) -> bool {
         let size = u64::from(u32::from_le_bytes(
             header[offset + 12..offset + 16].try_into().unwrap(),
         ));
-        start >= 0x200 && start % 4 == 0 && size > 0 && start + size <= rom.len
+        start >= 0x200 && start % 4 == 0 && size > 0 && start + size <= len
     };
     checksum == u16::from_le_bytes([header[0x15e], header[0x15f]])
         && executable(0x20)
@@ -848,6 +880,12 @@ fn dolphin_disc_header(path: &Path, extension: &str) -> Option<(String, u8)> {
             if !matches!(&rom.read::<4>(0)?, b"RVZ\x01" | b"WIA\x01") { return None; }
             0x58
         }
+        // Core 3.5.0 (tour 29): CISO and GCZ, read by Core's own reader (eternal/disc_ids.rs).
+        "ciso" | "gcz" => {
+            let header = crate::eternal::disc_ids::dolphin_disc_head(path, extension)?;
+            disc_magic(&header)?;
+            return Some((code_text(&header[..6])?, header[7]));
+        }
         _ => 0,
     };
     let header = rom.read::<32>(offset)?;
@@ -860,14 +898,14 @@ fn dolphin_disc_header(path: &Path, extension: &str) -> Option<(String, u8)> {
 /// Core 3.3.0 (3.2.0 tour F2): a PS2 disc's serial from its SYSTEM.CNF, read with the reader the patches use, so
 /// compressed images (CHD, RomM's usual format, and CSO) give their serial for texture packs too.
 pub(crate) fn ps2_disc_serial(path: &Path) -> Option<String> {
-    Disc::open_image(path, true)
+    Disc::open_ps2(path)
         .and_then(|mut disc| disc.root_file(b"SYSTEM.CNF", MAX_SYSTEM_CNF))
         .and_then(|cnf| serial_from_cnf(&cnf))
 }
 
 pub(crate) fn verified_pcsx2_identity(path: &Path) -> Option<(String, u32)> {
     const MAX_BOOT_ELF: u32 = 32 * 1024 * 1024;
-    let mut disc = Disc::open_image(path, true)?;
+    let mut disc = Disc::open_ps2(path)?;
     let cnf = disc.root_file(b"SYSTEM.CNF", MAX_SYSTEM_CNF)?;
     let text = std::str::from_utf8(&cnf).ok()?;
     let mut boot = text.lines().filter_map(|line| line.split_once('='))
@@ -979,6 +1017,24 @@ impl Disc {
     const CHD_CD_SECTOR: u64 = 2448;
 
     fn open_ps1_chd(path: &Path) -> Option<Self> {
+        Self::open_cd_chd(path, ChdDisc::MAX_LOGICAL_SIZE, false)
+    }
+
+    /// Core 3.4.0 (his 3.3.0 tour, 33, Bully's CHD): a PS2 disc, compressed or not. A PS2 DVD is up to 8.5 GB, past the
+    /// 2 GB a PSP disc can be, and many PS2 CHDs were made with chdman's createcd (CD sectors, the data cooked to 2048
+    /// bytes), so both layouts are read, up to that size.
+    fn open_ps2(path: &Path) -> Option<Self> {
+        const MAX_PS2: u64 = 9 * 1024 * 1024 * 1024;
+        let mut rom = RomFile::open(path)?;
+        if !rom.read::<16>(0)?.starts_with(b"MComprHD") { return Self::open_image(path, true); }
+        if let Some(disc) = ChdDisc::open_layout_up_to(rom, ISO_SECTOR, MAX_PS2) { return Some(Self::Chd(disc)); }
+        let disc = Self::open_cd_chd(path, MAX_PS2 / ISO_SECTOR as u64 * Self::CHD_CD_SECTOR, true);
+        if disc.is_none() { crate::log::info("[core:emu] a PS2 CHD's layout wasn't one Core reads (neither createdvd nor createcd)"); }
+        disc
+    }
+
+    /// A CD-layout CHD's first data track. `cooked`: a MODE1 track (2048 bytes a sector, chdman createcd from an ISO) counts.
+    fn open_cd_chd(path: &Path, max_logical: u64, cooked: bool) -> Option<Self> {
         let mut rom = RomFile::open(path)?;
         let header = rom.read::<124>(0)?;
         if !header.starts_with(b"MComprHD") { return None; }
@@ -995,13 +1051,14 @@ impl Disc {
         let sector_offset = match fields.next()? {
             "TYPE:MODE1_RAW" => 16,
             "TYPE:MODE2_RAW" => 24,
+            "TYPE:MODE1" | "TYPE:MODE2_FORM1" if cooked => 0,
             _ => return None,
         };
         let frames: u64 = values.split_ascii_whitespace().find_map(|field| field.strip_prefix("FRAMES:"))?.parse().ok()?;
         if frames < 17 || !values.split_ascii_whitespace().any(|field| field == "PREGAP:0") {
             return None;
         }
-        let disc = ChdDisc::open_layout(rom, Self::CHD_CD_SECTOR as usize)?;
+        let disc = ChdDisc::open_layout_up_to(rom, Self::CHD_CD_SECTOR as usize, max_logical)?;
         if frames.checked_mul(Self::CHD_CD_SECTOR)? > disc.logical_size { return None; }
         Some(Self::ChdCd { disc, sector_offset, frames })
     }
@@ -1679,6 +1736,21 @@ mod tests {
         assert_eq!((found.platform, found.name.as_str(), found.serial.as_deref()), ("gba", "Advance Wars", Some("AXVE")));
         assert!(zip_cartridge(&fixture.put("fake-image", &zip(&[("a.gba", &rom[..0xbe])]))).is_none());
         assert!(zip_cartridge(&fixture.put("fake-image", &zip(&[("a.gba", &rom), ("b.gba", &rom)]))).is_none());
+        // Core 3.4.0: zipped NES, Game Boy and N64 cartridges are read by the same header checks as loose files.
+        let mut nes = vec![0u8; 16 + 16 * 1024 + 8 * 1024];
+        nes[..4].copy_from_slice(b"NES\x1a");
+        nes[4] = 1;
+        nes[5] = 1;
+        let found = zip_cartridge(&fixture.put("fake-image", &zip(&[("Super Mario Bros.nes", &nes)]))).unwrap();
+        assert_eq!((found.platform, found.name.as_str()), ("nes", "Super Mario Bros"));
+        let mut gb = vec![0u8; 32 * 1024];
+        gb[0x14d] = 0u8.wrapping_sub(25);
+        assert_eq!(zip_cartridge(&fixture.put("fake-image", &zip(&[("Tetris.gb", &gb)]))).unwrap().platform, "gb");
+        let mut n64 = vec![0u8; 1024];
+        n64[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        assert_eq!(zip_cartridge(&fixture.put("fake-image", &zip(&[("Mario 64.z64", &n64)]))).unwrap().platform, "n64");
+        nes[0] = b'X';
+        assert!(zip_cartridge(&fixture.put("fake-image", &zip(&[("Broken.nes", &nes)]))).is_none(), "a header that doesn't check out");
     }
 
     #[test]

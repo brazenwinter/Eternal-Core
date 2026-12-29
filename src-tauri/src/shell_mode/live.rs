@@ -245,14 +245,28 @@ pub fn recover_desktop_on_exit() {
     // The parent may have exited just after asking Explorer to depart. Allow for a late shell
     // exit, and do not start a new desktop while Windows is ending this sign-in session.
     let deadline = Instant::now() + Duration::from_secs(6);
+    let mut asked = false;
     loop {
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 { return; }
-        if !super::desktop_open() {
+        if super::desktop_open() {
+            if asked { super::lock_after_gaming_mode(); return; }
+        } else {
             crate::native_cursor::restore_system_pointer();
-            if super::open_desktop().is_ok() { return; }
+            if super::open_desktop().is_ok() {
+                super::lock_after_gaming_mode();
+                return;
+            }
+            asked = true;
         }
-        if Instant::now() >= deadline { return; }
+        if Instant::now() >= deadline { break; }
         thread::sleep(Duration::from_millis(150));
+    }
+    // The first desktop of a session can take Explorer minutes: it is still locked when it appears.
+    let late = Instant::now() + Duration::from_secs(180);
+    while asked && Instant::now() < late {
+        if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 { return; }
+        if super::desktop_open() { super::lock_after_gaming_mode(); return; }
+        thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -332,7 +346,7 @@ fn user_window_class(class: &str) -> bool {
 /// Andrea, 14 Dec: back to Desktop Mode the old Explorer was «still open with windows», was left alive, and
 /// the new one hung next to it again. Any visible window counted, also the ones Explorer keeps for itself
 /// with no desktop. Only the user's count now; every class seen goes to the log.
-fn shows_windows(pid: u32) -> bool {
+pub(super) fn shows_windows(pid: u32) -> bool {
     use windows_sys::Win32::{Foundation::LPARAM, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, IsWindowVisible}};
     unsafe extern "system" fn each(window: HWND, data: LPARAM) -> i32 {
@@ -349,7 +363,7 @@ fn shows_windows(pid: u32) -> bool {
     let mut found = (pid, Vec::<String>::new());
     unsafe { EnumWindows(Some(each), (&mut found as *mut (u32, Vec<String>)) as LPARAM) };
     if !found.1.is_empty() {
-        crate::log::info(&format!("mode: the Explorer that left for Gaming Mode (pid {pid}) shows: {}", found.1.join(", ")));
+        crate::log::info(&format!("mode: Explorer without a desktop (pid {pid}) shows: {}", found.1.join(", ")));
     }
     found.1.iter().any(|class| user_window_class(class))
 }
@@ -431,6 +445,11 @@ pub(crate) fn retire_game_desktop(process_exit: Option<Instant>) {
     match wait_for_departure(&explorer) {
         Ok(()) => {
             super::native::clear_desktop_request();
+            // Core 3.4.0: an Explorer that let go of the desktop but is still running is noted, as take_over_desktop
+            // does, so the next Desktop Mode settles it instead of starting a new one beside it.
+            if !explorer.exited() {
+                *LINGERING.lock().unwrap_or_else(|error| error.into_inner()) = Some((explorer.identity.dwProcessId, explorer.identity.ProcessStartTime));
+            }
             super::forget_game_desktop();
             crate::log::info("shell: temporary package desktop released, staying in Gaming Mode");
         }

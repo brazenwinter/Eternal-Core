@@ -35,8 +35,9 @@ export function CoreClockProgress() {
   // The drop under the clock moves to make room for the bar's line of words, and back.
   const shown = !!bar;
   useLayoutEffect(() => { if (marks && activitiesOpen) placeUnderClock(); }, [labelled, shown, marks, activitiesOpen]);
-  // 2.3.0 (T22Activities): with Activities open the bar runs along the drop's top edge instead (CoreActivities.tsx).
-  if (!bar || activitiesOpen) return null;
+  // 2.3.0 (T22Activities): with Activities open the bar ran along the drop's top edge instead. 3.5.0 (his 3.4.0 tour 7, board
+  // T34Activities "Nothing in the top bar moves or hides"): it stays here, on top of the box (core-activities.css).
+  if (!bar) return null;
   const percent = Math.round(bar.fraction * 100);
   const name = bar.count > 1 ? t("{n} downloads", { n: bar.count }) : bar.title;
   return <span className="core-clock-progress" data-paused={bar.paused || undefined} data-ending={!live || undefined}

@@ -7,11 +7,13 @@ import {
   steamDealPicks, stepSlide, slideDelta, DEAL_SOURCE_LINES, storeActionFor, storeOr, storeStatCells, turnStore, watchOver, xboxMark,
 } from "./storeRules.ts";
 
-test("L2/R2 turn Steam, Xbox, Epic, GOG and round again; EA, Battle.net and Ubisoft stay out", () => {
-  assert.deepEqual(STORES, ["steam", "xbox", "epic", "gog"]);
+test("L2/R2 turn Coming up, Steam, Xbox, Epic, GOG and round again; EA, Battle.net and Ubisoft stay out", () => {
+  // Core 3.4.0 (board M33Coming): Coming up is its own stop, first, beside the four stores.
+  assert.deepEqual(STORES, ["coming", "steam", "xbox", "epic", "gog"]);
   assert.equal(turnStore("steam", 1), "xbox");
-  assert.equal(turnStore("gog", 1), "steam");
-  assert.equal(turnStore("steam", -1), "gog");
+  assert.equal(turnStore("gog", 1), "coming");
+  assert.equal(turnStore("steam", -1), "coming");
+  assert.equal(storeOr("coming"), "coming");
   assert.equal(storeOr("ea"), "steam");
   assert.equal(storeOr("epic"), "epic");
 });

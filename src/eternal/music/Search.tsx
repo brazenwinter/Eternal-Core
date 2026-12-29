@@ -58,18 +58,24 @@ export function moodIcon(title: string): string | null {
  *  as the second way in when the page doesn't answer. */
 type Results = { query: string; local: MusicEntry[]; top: MusicItem | null; youtube: MusicItem[]; podcasts: PodcastShow[]; loading: boolean; playlistsFirst: boolean };
 
+/** Core 3.4.0 (code check N1215): what the search screen had, kept while a result's page is open over it (that page
+ *  unmounts the screen), so B comes back to the same query, results and Explore pages. Music forgets it on a tab change. */
+let kept: { draft: string; results: Results | null; pages: ExploreAt[] } | null = null;
+export function resetSearchScreen() { kept = null; }
+
 export function MusicSearch({ active, openShow, exit, podcasts }: { active: boolean; openShow: (show: PodcastShow) => void; exit: () => void; podcasts: () => void }) {
   const searches = useMusicMemory((state) => state.searches);
   const picks = useMusicMemory((state) => state.searchPicks);
   const games = useStore((state) => state.games);
   const { focused, focus } = useMusicFocus();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => kept?.draft ?? "");
   const [keyboard, setKeyboard] = useState(false);
-  const [results, setResults] = useState<Results | null>(null);
+  const [results, setResults] = useState<Results | null>(() => kept?.results ?? null);
   const field = useRef<HTMLInputElement>(null);
   const request = useRef(0);
   const linked = useServiceLinks((links) => links.youtubeMusic);
-  const [pages, setPages] = useState<ExploreAt[]>([]);
+  const [pages, setPages] = useState<ExploreAt[]>(() => kept?.pages ?? []);
+  useEffect(() => { kept = { draft, results, pages }; }, [draft, results, pages]);
   const at = pages[pages.length - 1];
   const [moodsPage, setMoodsPage] = useState<YtmExplorePage | null | undefined>();
   useEffect(() => {
@@ -107,6 +113,10 @@ export function MusicSearch({ active, openShow, exit, podcasts }: { active: bool
   }
 
   useEffect(() => { if (!active) setKeyboard(false); }, [active]);
+  // A search still on its way when a page covered the screen is asked again (its answer had nowhere to go).
+  useEffect(() => {
+    if (results?.loading) run(results.query, results.query, results.playlistsFirst);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Answers in: focus moves onto them (CoreMusic picks the first result).
   useEffect(() => { if (results && !results.loading) focus(""); }, [results?.loading]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -99,6 +99,28 @@ export function hereFirst<T extends PageGame>(games: readonly T[], onlyHere = fa
   return onlyHere ? here : [...here, ...games.filter((game) => game.server)];
 }
 
+/** Core 3.4.0 (tour 24, board M34Emulation): the grid's order on a console page. "played" (the default): the game played
+ *  last comes first, then the others he has played, newest first, then the rest of what's on this PC, then his server's;
+ *  "az": the games on this PC first, each group as it came (A to Z). Only on this PC keeps just this PC's games. */
+export type PageOrder = "played" | "az";
+export function pageOrder<T extends PageGame>(games: readonly T[], onlyHere = false, order: PageOrder = "played"): T[] {
+  const here = games.map((game, at) => ({ game, at })).filter(({ game }) => !game.server);
+  if (order === "played") here.sort((a, b) => (b.game.lastPlayed ?? 0) - (a.game.lastPlayed ?? 0) || a.at - b.at);
+  const first = here.map(({ game }) => game);
+  return onlyHere ? first : [...first, ...games.filter((game) => game.server)];
+}
+
+/** Core 3.4.0 (board M34Emulation): the tile that carries "Continue": the console's game on this PC played last. */
+export function continueTile<T extends PageGame>(games: readonly T[]): T | undefined {
+  return continueGames(games, 1)[0];
+}
+
+/** Core 3.4.0 (board M34Emulation, X sheet): the line under the sheet's title, "39 games, 3 on this PC". */
+export function sheetCount(total: number, here: number): string {
+  const games = total === 1 ? "1 game" : `${total} games`;
+  return here > 0 && here < total ? `${games}, ${here} on this PC` : here === total && total > 0 ? `${games}, all on this PC` : games;
+}
+
 /** Core 3.3.0 (E2): the "On this PC" row under the name: the console's installed games, most recently played first, then A to Z. */
 export function onThisPc<T extends PageGame>(games: readonly T[], limit = 8): T[] {
   return games.map((game, at) => ({ game, at })).filter(({ game }) => game.installed && !game.server)
@@ -124,7 +146,7 @@ export function gridCaption(total: number, here: number, onlyHere: boolean, coll
 }
 
 /** Where the focus can be on the page's top part, top to bottom. */
-export type HeadRow = "setup" | "continue" | "here" | "chips" | "empty";
+export type HeadRow = "setup" | "continue" | "here" | "chips" | "empty" | "name"; // "name": 3.4.0, see consolePage.tsx
 /** Core 3.2.0 (tour E3, board Tour31Cores): `setup`, a console that isn't ready gets its one button first, focused first.
  *  Core 3.3.0 (board Tour32Console): `here`, the On this PC row; `empty` only for a console with no games at all. */
 export function headRows(continueCount: number, chipCount: number, empty: boolean, setup = false, hereCount = 0): HeadRow[] {

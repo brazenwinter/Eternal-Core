@@ -28,6 +28,13 @@ html.aster-control-center-window, html.aster-control-center-window body,
    the moment the panel began to close; hidden this way it stays up to date and only needs painting. */
 .app:is([data-shows~="top-cc-fullscreen-data-covers-background"][data-shows~="top-cc-fullscreen-data-covers-background"], :has(> .game-veil.is-on):has(> .cc-fullscreen))
   > .aster-scene:not([data-dashboard-preview]) > :is(.bg, .view) { visibility: hidden; }
+/* Aster 1.3.0: under the sheet nothing of the scene can be seen for the whole game: its pictures leave the graphics
+   memory and nothing in it moves. (Core 3.5.0: behind a game only; the Control Center over Core keeps the rule above.) */
+.app:has(> .game-veil.is-on):not(:has(> .cc-fullscreen)) > .aster-scene:not([data-dashboard-preview]) > :is(.bg, .view),
+.app:has(> .game-veil.is-on) > .aster-scene:not([data-dashboard-preview]) > .topbar { content-visibility: hidden; }
+/* The full-screen player is above the sheet, so it stays drawn: it is what is seen beside a smaller window and in the
+   first frame on the way back. Behind a game it only stands still, and goes on from the same point. */
+.app:has(> .game-veil.is-on) > .np-stage :is(.np-original-glow, .np-original-cover-spin) { animation-play-state: paused; }
 
 /* Core 3.2.0 (tour P6): the shade's rise and sink, as CSS transform animations on the compositor (they were motion's
    JavaScript "y", which a busy main thread stuttered). Fill backwards on the way in, so no transform stays once it has
@@ -75,7 +82,6 @@ html.aster-control-center-window, html.aster-control-center-window body,
   margin-inline-start: calc((var(--cc-page-hit-size) - var(--cc-page-dot-size) * 1.2) / 2);
 }
 .cc-pages + .controller-batteries .controller-battery-slot:first-child .glyph.round { margin-inline-start: 0; }
-.cc-current-session { display: flex; align-items: center; gap: .7rem; font-size: 1rem; }
 .cc-fullscreen .cc-status { gap: .85rem; align-items: center; flex: none; }
 .cc-wifi { display: inline-flex; flex: none; color: var(--ink); }
 .cc-wifi svg { width: max(16px, 1.6rem); height: auto; }
@@ -183,7 +189,7 @@ html.aster-control-center-window, html.aster-control-center-window body,
 .cc-widgets.is-reordering { --cc-grid-padding: 1.25rem; padding: .55rem .4rem .7rem; }
 .cc-fullscreen:has(.cc-widgets.is-reordering) .cc-footer .cc-row { pointer-events: none; }
 .cc-card-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
-.cc-card-heading h2 { margin: 0; color: var(--ink); font-size: max(calc(15 * var(--shell-px)), 1.32rem); font-weight: 680; letter-spacing: -.024em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-card-heading h2 { margin: 0; color: var(--ink); font-size: max(calc(15 * var(--shell-px)), 1.32rem); font-weight: 680; letter-spacing: -.024em; padding-inline-end: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-widget-row:hover { background: var(--ui-surface-2); color: var(--ui-ink-1); }
 .cc-card-muted { margin: .8rem 0 0; color: var(--ink-3); font-size: max(11px, 1.01rem); line-height: 1.35; }
 .cc-weather-now { display: flex; align-items: center; gap: .67rem; margin-top: .15rem; }
@@ -317,6 +323,26 @@ html.aster-control-center-window, html.aster-control-center-window body,
 .cc-hint-reserve .hintbar { animation: none; }
 .aster-light .cc-footer .cc-item:not(.is-focused) .cc-icon { background: var(--ui-surface-2); }
 .aster-light .cc-footer .cc-item.is-armed .cc-icon { background: var(--ui-bad); color: #fff; }
+/* On: its colour stays under the focus, which adds its ring. */
+.cc-footer .cc-row .cc-item.is-on .cc-icon { background: var(--ui-accent); color: #0b0b0c; }
+.cc-footer .cc-row .cc-item.is-on.is-focused .cc-icon { box-shadow: 0 0 0 2px var(--ui-canvas), 0 0 0 4px var(--ui-ink-1), var(--ui-elev-1); }
+
+/* The options of the performance overlay open upwards from its button, over the widgets, as the RS menu does. */
+.cc-item-anchor { position: relative; display: flex; flex: 0 1 var(--cc-action-size); min-width: 36px; }
+.cc-item-anchor > .cc-item { flex: 1; }
+.cc-footer:has(.cc-overlay-options) { position: relative; z-index: 47; }
+.cc-footer:has(.cc-overlay-options) :is(.cc-item-anchor, .cc-hint-slot) { position: relative; z-index: 2; }
+.cc-footer[data-overlay-options] .cc-row .cc-item-anchor .cc-item.is-focused .cc-action-tooltip { opacity: 0; visibility: hidden; }
+.cc-overlay-options.activity-panel {
+  inset-block: auto calc(100% + .8rem);
+  translate: calc(-50% + var(--activity-panel-shift, 0px)) 0;
+  width: min(36rem, calc(100vw - 48px));
+  padding: .85rem .5rem;
+  gap: .3rem;
+}
+.cc-overlay-options > .aster-settings-rows > .setup-news-region-row.setup-input-row { grid-template-columns: minmax(0, 1fr) minmax(0, 56%); }
+.cc-overlay-options > .aster-settings-rows .aster-settings-volume { grid-template-columns: minmax(0, 1fr) minmax(0, calc(56% - 4ch - max(7px, 1.05rem))) 4ch; }
+.cc-overlay-options > .activity-panel-surface { transform-origin: bottom center; }
 
 @media (max-width: 840px), (max-height: 525px) {
   .cc-fullscreen .cc { padding-block-end: 2.15rem; gap: .7rem; }

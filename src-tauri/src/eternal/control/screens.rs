@@ -77,6 +77,9 @@ pub fn on_monitor(sdl_id: u32) -> bool {
     !set.is_empty() && set.contains_key(&sdl_id)
 }
 
+/// Core 3.5.0 (tour 3): any controller on the monitor now (the dock shows for it, beside a game too: dock.rs).
+pub fn any_on_monitor() -> bool { !lock(&ON_MONITOR).is_empty() }
+
 /// A controller on the monitor sends the game nothing: no keys, no pointer (Core's own actions still run).
 pub fn rest(extra: &mut Extra) {
     extra.keys.clear();
@@ -115,7 +118,14 @@ pub struct Moved {
     pub unplugged: bool,
     /// The game may still hear it (it couldn't be hidden).
     pub may_hear: bool,
+    /// Core 3.5.0 (tour 3, board T34Dock "If the monitor can't take it, Core says why"): why it stays on the TV: "kind" (a
+    /// guitar or a Wii Remote), "off" (the monitor is asleep and didn't wake), "dockOff", "twoScreens" (dock.rs `refusal`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<&'static str>,
 }
+
+/// Pure (3.5.0): the move that keeps a controller on the TV, and why.
+fn stays(number: usize, why: &'static str) -> Moved { Moved { player: number, screen: "tv", stays: true, unplugged: false, may_hear: false, why: Some(why) } }
 
 fn told(app: &AppHandle, moved: &Moved) { let _ = app.emit_to("main", "core-controller-screen", moved); }
 
@@ -127,7 +137,7 @@ pub fn move_pad(app: &AppHandle, pad: &HomePad) -> Option<Moved> {
     let number = player.map_or(pad.number.max(1), |index| index + 1);
     if !can_move(pad.kind) {
         crate::log::info(&format!("[core:screens] controller {number} ({}) stays on the TV", pad.kind));
-        let moved = Moved { player: number, screen: "tv", stays: true, unplugged: false, may_hear: false };
+        let moved = stays(number, "kind");
         told(app, &moved);
         return Some(moved);
     }
@@ -135,13 +145,26 @@ pub fn move_pad(app: &AppHandle, pad: &HomePad) -> Option<Moved> {
     if let Some(entry) = back {
         show_again(&entry);
         crate::log::info(&format!("[core:screens] controller {number} moved to the TV{}", if entry.hidden.is_empty() { "" } else { " (shown to games again)" }));
-        let moved = Moved { player: number, screen: "tv", stays: false, unplugged: false, may_hear: false };
+        let moved = Moved { player: number, screen: "tv", stays: false, unplugged: false, may_hear: false, why: None };
+        told(app, &moved);
+        return Some(moved);
+    }
+    // Core 3.5.0 (tour 3, T34Dock): a monitor that can't answer it never takes it. The controller stays on the TV and Core
+    // says why (the dock switched off, a game's lower screen there, or a monitor asleep that didn't wake).
+    if let Some(why) = crate::eternal::dock::refusal() {
+        crate::log::info(&format!("[core:screens] controller {number} stays on the TV: the monitor can't take it ({why})"));
+        let moved = stays(number, why);
         told(app, &moved);
         return Some(moved);
     }
     // To the monitor (awake: he looks there now). In a Core Control game its virtual pad rests; otherwise the real pad is
     // hidden from games.
-    crate::eternal::screen_controls::wake_if_asleep(app);
+    if !crate::eternal::screen_controls::woke_if_asleep(app) {
+        crate::log::warn(&format!("[core:screens] controller {number} stays on the TV: the monitor is asleep and didn't wake"));
+        let moved = stays(number, "off");
+        told(app, &moved);
+        return Some(moved);
+    }
     let session = player.is_some() && super::session_active();
     let shows_all = !session && super::shows_all();
     let hidden = if session || shows_all { None } else {
@@ -163,7 +186,7 @@ pub fn move_pad(app: &AppHandle, pad: &HomePad) -> Option<Moved> {
         Hearing::Unplugged => "hidden: a game reading it sees it unplugged",
         Hearing::MayHear => "a game reading it may still hear it",
     }));
-    let moved = Moved { player: number, screen: "monitor", stays: false, unplugged: how == Hearing::Unplugged, may_hear: how == Hearing::MayHear };
+    let moved = Moved { player: number, screen: "monitor", stays: false, unplugged: how == Hearing::Unplugged, may_hear: how == Hearing::MayHear, why: None };
     told(app, &moved);
     Some(moved)
 }
@@ -177,16 +200,32 @@ pub fn screen_of(on_monitor: bool) -> &'static str { if on_monitor { "monitor" }
 pub fn home_frame(app: &AppHandle, double: &mut DoubleHome, now: Instant, events: &mut Vec<HomeEvent>, open_allowed: bool,
     presses: &[HomePad], connected: impl Fn(u32) -> bool) {
     forget_gone(&connected);
-    let waits = open_allowed && crate::eternal::two_screens::present();
-    if !waits && !double.waiting() { return; } // the monitor off: every Home event passes untouched, as today
-    // Core 3.3.0 (review): a double is the same controller pressed twice. Two people's single presses move nobody.
+    // Core 3.4.0 (second screen 6): the pad that pressed Home is noted first, before any early return, so the page's own
+    // Home twice (with a panel open) moves that pad and never an older one; a pad that went is forgotten.
     let (lead, same) = {
         let mut last = lock(&LAST_HOME);
+        if last.as_ref().is_some_and(|pad| !connected(pad.sdl_id)) { *last = None; }
         let (lead, same) = lead_of(presses, last.as_ref().map(|pad| pad.sdl_id));
         if let Some(pad) = lead { *last = Some(pad.clone()); }
         (lead, same)
     };
+    // Core 3.5.0 (tour 3, T34Dock "Home twice goes there, one Home comes back"): a controller on the monitor holds its tap
+    // too, panel or not, and one Home brings it back to the TV instead of opening the Control Center there.
+    let away = lock(&LAST_HOME).as_ref().is_some_and(|pad| on_monitor(pad.sdl_id));
+    let waits = (open_allowed || away) && crate::eternal::two_screens::present();
+    if !waits && !double.waiting() { return; } // the monitor off: every Home event passes untouched, as today
     let out = double.step(now, events, waits, same);
+    if out.opened_after_ms.is_some() {
+        let back = lock(&LAST_HOME).clone().filter(|pad| on_monitor(pad.sdl_id));
+        if let Some(pad) = back {
+            if take_tap(events) {
+                crate::log::info("[core:screens] Home once on the monitor: the controller comes back to the TV");
+                let app = app.clone();
+                let _ = std::thread::Builder::new().name("Core controller back".into()).spawn(move || { move_pad(&app, &pad); });
+                return;
+            }
+        }
+    }
     if out.glow {
         let screen = screen_of(lead.is_some_and(|pad| on_monitor(pad.sdl_id)));
         let _ = app.emit_to("main", "core-home-glow", serde_json::json!({ "screen": screen }));
@@ -203,6 +242,13 @@ pub fn home_frame(app: &AppHandle, double: &mut DoubleHome, now: Instant, events
             let _ = std::thread::Builder::new().name("Core controller screen".into()).spawn(move || { move_pad(&app, &pad); });
         }
     }
+}
+
+/// Pure (3.5.0): takes the Control Center's tap out of this frame's events. Whether there was one.
+fn take_tap(events: &mut Vec<HomeEvent>) -> bool {
+    let before = events.len();
+    events.retain(|event| !matches!(event, HomeEvent::Tap { .. }));
+    events.len() != before
 }
 
 /// Pure: whose Home this press is, and whether it's the same controller as the press before. With two pressed together the
@@ -268,6 +314,23 @@ pub fn monitor_changed(app: &AppHandle, here: bool) {
     let _ = app.emit_to("main", "core-controller-screen", serde_json::json!({ "player": 0, "screen": "tv", "all": true }));
 }
 
+/// Core 3.4.0 (his 26 Dec log: "controller 1 moved to the monitor (a game reading it may still hear it)" before an emulated
+/// game with dead controls): an emulated game started on the TV brings every controller back to the TV, so the game hears
+/// them. Core 3.5.0 (tour 3, T34Dock "Starting any game gives every controller back to the TV"): every game now, PC games too
+/// (launcher.rs). Off the caller's thread (HidHide takes a moment).
+pub fn back_to_tv_for_game(app: &AppHandle, game: &str) {
+    if lock(&ON_MONITOR).is_empty() { return; }
+    let (app, game) = (app.clone(), game.to_owned());
+    std::thread::Builder::new().name("Core screens back to TV".into()).spawn(move || {
+        let _one = lock(&MOVING);
+        let had = std::mem::take(&mut *lock(&ON_MONITOR));
+        if had.is_empty() { return; }
+        crate::log::info(&format!("[core:screens] {game} started on the TV: {} controller(s) back on the TV", had.len()));
+        for entry in had.values() { show_again(entry); }
+        let _ = app.emit_to("main", "core-controller-screen", serde_json::json!({ "player": 0, "screen": "tv", "all": true }));
+    }).ok();
+}
+
 pub fn report() -> serde_json::Value {
     let set = lock(&ON_MONITOR);
     serde_json::json!({
@@ -288,6 +351,16 @@ pub async fn core_controller_move(app: AppHandle) -> Option<Moved> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_home_on_the_monitor_takes_the_tap_away() {
+        let mut events = vec![HomeEvent::Down, HomeEvent::Tap { held_ms: 80 }];
+        assert!(take_tap(&mut events));
+        assert_eq!(events, vec![HomeEvent::Down], "the Control Center doesn't open on the TV");
+        assert!(!take_tap(&mut events));
+        let kept = stays(2, "dockOff");
+        assert!(kept.stays && kept.screen == "tv" && kept.why == Some("dockOff"));
+    }
 
     #[test]
     fn the_guitar_and_wii_remotes_stay_on_the_tv() {

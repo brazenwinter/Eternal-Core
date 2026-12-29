@@ -58,11 +58,15 @@ const HISTORY = 30;
 const EVERY = 2000;
 const useFeed = create<Feed>(() => ({ cpu: null, gpu: null, history: [], failed: false }));
 let watchers = 0;
+/** Core 3.4.0 (code check N0340, N1249): watchers drawn in the Control Center, which over a game is a popup window of this
+ *  same page: Core's own document is hidden then, while the figures are on screen. Only the pinned header readout, which lives
+ *  on Core's page, still waits while the page is hidden. */
+let awake = 0;
 let timer: number | undefined;
 let reading = false;
 
 async function readOnce() {
-  if (reading || document.hidden) return;
+  if (reading || (document.hidden && awake === 0)) return;
   reading = true;
   try {
     const [sample, vram] = await Promise.all([
@@ -81,20 +85,21 @@ async function readOnce() {
   } finally { reading = false; }
 }
 
-/** Reads while something on screen shows the figures (the widget, its page or the pinned readout). */
-export function usePerformanceFeed(on: boolean) {
+/** Reads while something on screen shows the figures (the widget, its page or the pinned readout). `onCorePage`: drawn on
+ *  Core's own page (the pinned readout), so it needs no reading while that page is hidden. */
+export function usePerformanceFeed(on: boolean, onCorePage = false) {
   useEffect(() => {
     if (!on || !isTauri) return;
     watchers++;
-    if (watchers === 1) {
-      void readOnce();
-      timer = window.setInterval(() => void readOnce(), EVERY);
-    }
+    if (!onCorePage) awake++;
+    if (watchers === 1) timer = window.setInterval(() => void readOnce(), EVERY);
+    void readOnce();
     return () => {
       watchers--;
+      if (!onCorePage) awake--;
       if (!watchers) { window.clearInterval(timer); timer = undefined; }
     };
-  }, [on]);
+  }, [on, onCorePage]);
   return useFeed();
 }
 
@@ -300,7 +305,7 @@ export function usePerformanceHints(focused: boolean): Hint[] {
 /** The pinned readout in Core's header: CPU, GPU and RAM, and Lossless Scaling while it scales. */
 export function PinnedPerformance() {
   const pinned = usePerformancePinned();
-  const feed = usePerformanceFeed(pinned);
+  const feed = usePerformanceFeed(pinned, true);
   const lossless = useLosslessScaling();
   if (!pinned) return null;
   const ram = feed.ram ? Math.round(100 * feed.ram.used / feed.ram.total) : null;

@@ -59,16 +59,46 @@ export function offersMove(answer: EnhancementsAnswer | null | undefined): boole
   return !!texture.profile && texture.coresCopy === false && !!texture.emulator && CHECKED.has(texture.emulator) && texture.reason !== "no-profile";
 }
 
-/** The row's one line, in his words: the real reason, or what there is. Each is plain and short. */
-export function enhancementsWhy(answer: EnhancementsAnswer): string {
+/** Core 3.5.0 (his 3.4.0 tour item 29, "still not finding texture pack codes and patches"): for some consoles Core has no
+ *  source at all, for others it couldn't read the game file, and both said "nothing found". Where Core looks, per console
+ *  (the tour review's table): codes and patches, texture packs. A console that isn't listed has no source yet. */
+export const CONSOLE_SOURCES: Readonly<Record<string, { codes: boolean; packs: boolean }>> = {
+  nes: { codes: true, packs: false }, snes: { codes: true, packs: false }, gb: { codes: true, packs: false }, gbc: { codes: true, packs: false },
+  gba: { codes: true, packs: false }, n64: { codes: true, packs: false }, "master-system": { codes: true, packs: false },
+  "mega-drive": { codes: true, packs: false }, fds: { codes: true, packs: false },
+  gc: { codes: true, packs: true }, wii: { codes: true, packs: true }, wiiu: { codes: true, packs: false }, "3ds": { codes: true, packs: true },
+  switch: { codes: true, packs: false }, ps1: { codes: true, packs: true }, ps2: { codes: true, packs: true }, ps3: { codes: true, packs: false },
+  psp: { codes: true, packs: true }, xbox: { codes: true, packs: false }, xbox360: { codes: true, packs: false }, dreamcast: { codes: true, packs: false },
+};
+
+/** Which of the three it is when nothing shows: found nothing, can't read this file, or no source yet. */
+export type NothingKind = "found-nothing" | "unreadable" | "no-source";
+export function nothingKind(answer: EnhancementsAnswer, console?: string | null): NothingKind | null {
+  const state = enhancementsState(answer);
+  if (state === "unidentified") return "unreadable";
+  if (state === "none" || (state === "unsupported" && answer.texture?.reason === "no-packs")) {
+    return console && !CONSOLE_SOURCES[console] ? "no-source" : "found-nothing";
+  }
+  return null;
+}
+
+/** The row's one line, in his words: the real reason, or what there is. Each is plain and short. Core 3.5.0 (tour 29):
+ *  with the console known, "nothing" says which of the three it is. */
+export function enhancementsWhy(answer: EnhancementsAnswer, console?: string | null, consoleName?: string): string {
   const state = enhancementsState(answer);
   const texture = answer.texture;
   const name = texture?.emulator ? emulatorLabel(texture.emulator) : "This emulator";
   if (state === "some") return countsLine(answer);
-  if (state === "none") return "No texture pack yet, and no codes or patches for this game.";
+  const kind = nothingKind(answer, console);
+  if (kind === "no-source") return `No source yet: Core doesn't have codes, patches or texture packs for ${consoleName || "this console"} games.`;
+  if (state === "none") {
+    const sources = console ? CONSOLE_SOURCES[console] : undefined;
+    if (sources && !sources.packs) return `Found nothing: no codes or patches turned up for this game, and ${consoleName || "this console"} has no texture packs in Core yet.`;
+    return "Found nothing: no texture pack yet, and no codes or patches for this game.";
+  }
   if (state === "unidentified") {
     const kind = texture?.fileType ? ` (a .${texture.fileType} file)` : "";
-    return `Core couldn't read this game's ID from its file${kind}, so packs and codes can't be matched to it.`;
+    return `Can't read this file${kind}: Core couldn't find the game's ID in it, so packs and codes can't be matched to it.`;
   }
   if (state !== "unsupported") return "";
   const reason = texture?.reason;

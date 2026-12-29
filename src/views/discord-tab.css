@@ -275,7 +275,7 @@ html[data-pointer-navigation] .dc-guild:hover .dc-avatar-face { box-shadow: var(
   border-bottom: 1px solid var(--ui-line);
 }
 .dc-chat-title { display: grid; min-width: 0; flex: 1 1 auto; }
-.dc-chat-title > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-text-title-3); font-weight: var(--ui-w-title-3); letter-spacing: var(--ui-track-title-3); line-height: var(--ui-lh-title-3); }
+.dc-chat-title > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-text-title-3); font-weight: var(--ui-w-title-3); letter-spacing: var(--ui-track-title-3); padding-inline-end: .06em; line-height: var(--ui-lh-title-3); }
 .dc-chat-title > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-ink-3); font-size: var(--ui-text-caption); font-weight: var(--ui-w-caption); }
 .dc-hash.is-title { width: auto; font-size: var(--ui-text-title-2); padding-inline: .2rem; }
 .dc-chat-tools { flex: none; display: flex; gap: max(6px, .55rem); }
@@ -466,7 +466,7 @@ html[data-pointer-navigation] .dc-guild:hover .dc-avatar-face { box-shadow: var(
 .dc-profile-who .dc-avatar-face { box-shadow: 0 0 0 max(4px, .4rem) var(--ui-surface-2); }
 .dc-profile-who .dc-presence { box-shadow: 0 0 0 max(3px, .3rem) var(--ui-surface-2); width: 26%; height: 26%; right: 3%; bottom: 3%; }
 .dc-profile-copy { display: grid; min-width: 0; padding-bottom: max(4px, .35rem); }
-.dc-profile-copy > strong { font-size: var(--ui-text-title-2); font-weight: var(--ui-w-title-2); letter-spacing: var(--ui-track-title-2); line-height: var(--ui-lh-title-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-profile-copy > strong { font-size: var(--ui-text-title-2); font-weight: var(--ui-w-title-2); letter-spacing: var(--ui-track-title-2); padding-inline-end: .08em; line-height: var(--ui-lh-title-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-profile-copy > small { color: var(--ui-ink-3); font-size: var(--ui-text-caption); font-weight: var(--ui-w-caption); }
 /* Settings use Aster's panel rows (PanelRowButton); focus is the shared ring on the raised surface. */
 .discord-tab .aster-row:is(:focus, :focus-visible) { outline: none; background: var(--ui-surface-2); box-shadow: var(--ui-focus); }

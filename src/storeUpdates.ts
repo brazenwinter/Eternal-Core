@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { create } from "zustand";
 import { api, isTauri } from "./api";
 import { useStore } from "./store";
 import type { InstallProgress } from "./types";
@@ -32,7 +33,12 @@ interface ManagedUpdate {
 
 const scanInterval = 45_000;
 
-export function useStoreUpdates(active = true) {
+/** The updates found: read by the covers, a game's page and the activities, over a game too. */
+export const useStoreUpdates = create<{ list: StoreUpdate[] }>(() => ({ list: [] }));
+export const useGameUpdate = (id: string | null | undefined) => useStoreUpdates((state) => id ? state.list.find((update) => update.id === id) : undefined);
+
+/** Looks for updates. Only the top bar runs it: everything else reads what it found. */
+export function useStoreUpdateScan(active = true) {
   const [steamUpdates, setSteamUpdates] = useState<SteamUpdate[]>([]);
   const [xboxUpdates, setXboxUpdates] = useState<string[]>([]);
   const [managedUpdates, setManagedUpdates] = useState<ManagedUpdate[]>([]);
@@ -49,6 +55,8 @@ export function useStoreUpdates(active = true) {
   const amazonEnabled = useStore(s => s.settings?.sources.amazon === true);
   const amazonInstalled = amazonEnabled && games.some(game => game.installed && game.managedInstall && game.source === "amazon");
   const paused = useStore(s => Boolean(s.running.length || s.launching));
+  // A game being played is not offered for update: its files are in use.
+  const playing = useStore(s => s.running.map(entry => entry.id).join("\n"));
   // Games installed by the store's own client: Aster only tells where to update them.
   const [launcherUpdates, setLauncherUpdates] = useState<ManagedUpdate[]>([]);
   const battlenetEnabled = useStore(s => s.settings?.sources.battlenet === true);
@@ -56,6 +64,22 @@ export function useStoreUpdates(active = true) {
   const launcherSources = ([["battlenet", battlenetEnabled], ["gog", gogEnabled], ["epic", epicEnabled], ["ea", eaEnabled]] as const)
     .filter(([source, enabled]) => enabled && games.some(game => game.installed && !game.managedInstall && game.source === source))
     .map(([source]) => source).join(",");
+
+  // The scans rest while a game runs, but an update started from the Control Center can end over it:
+  // the game leaves the list at once, instead of asking to be updated again.
+  useEffect(() => {
+    if (!isTauri) return;
+    return api.on("install-progress", payload => {
+      const progress = payload as InstallProgress;
+      const handed = progress.id.startsWith("steam:") && progress.state === "untracked" && progress.updateSource === "steam" && !progress.error;
+      if (progress.state !== "done" && !handed) return;
+      const others = (items: ManagedUpdate[]) => items.some(item => item.id === progress.id) ? items.filter(item => item.id !== progress.id) : items;
+      setSteamUpdates(items => items.some(item => `steam:${item.appId}` === progress.id) ? items.filter(item => `steam:${item.appId}` !== progress.id) : items);
+      setXboxUpdates(ids => ids.includes(progress.id) ? ids.filter(id => id !== progress.id) : ids);
+      setManagedUpdates(others);
+      setLauncherUpdates(others);
+    });
+  }, []);
 
   useEffect(() => {
     if (!isTauri || !active || paused || !steamEnabled) return;
@@ -172,23 +196,33 @@ export function useStoreUpdates(active = true) {
     if (!isTauri || !active || paused || !launcherSources) return;
     let disposed = false;
     let scanning = false;
+    const completed = new Set<string>();
     const scan = async () => {
       if (disposed || scanning || document.hidden) return;
       scanning = true;
+      completed.clear();
       try {
         const found = await invoke<ManagedUpdate[]>("launcher_available_updates", { sources: launcherSources.split(",") });
-        if (!disposed) setLauncherUpdates(found);
+        if (!disposed) setLauncherUpdates(found.filter(item => !completed.has(item.id)));
       } catch (reason) {
         console.warn("Launcher update scan failed", reason);
       } finally {
         scanning = false;
       }
     };
+    const off = api.on("install-progress", payload => {
+      const progress = payload as InstallProgress;
+      if (progress.state !== "done") return;
+      completed.add(progress.id);
+      // Core 3.5.0 (code check N1091): a Battle.net or EA update that finished leaves the list now, not at the next scan.
+      setLauncherUpdates(items => items.filter(item => item.id !== progress.id));
+    });
     void scan();
     const timer = window.setInterval(scan, 180_000);
     document.addEventListener("visibilitychange", scan);
     return () => {
       disposed = true;
+      off();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", scan);
     };
@@ -226,5 +260,8 @@ export function useStoreUpdates(active = true) {
     return [{ id: game.id, title: game.name, source: game.source, actionable: handedToClient && found?.actionable === true, version,
       coverUrl: game.art.squareCover?.[0] ?? game.art.cover[0] }];
   });
-  return [...steam, ...managed, ...launcher, ...xbox];
+  const inUse = new Set(playing.split("\n"));
+  const list = [...steam, ...managed, ...launcher, ...xbox].filter(update => !inUse.has(update.id));
+  const key = JSON.stringify(list);
+  useEffect(() => useStoreUpdates.setState({ list }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }

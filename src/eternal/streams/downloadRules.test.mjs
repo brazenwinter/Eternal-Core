@@ -34,3 +34,9 @@ test("subtitle choices start with Off and name each language once; values go rou
   assert.equal(nextChoice(["off", "en", "es"], "es"), "off");
   assert.equal(nextChoice(["off", "en"], "missing"), "off");
 });
+
+test("3.4.0 (N1311): a way that played an error clip today goes last", () => {
+  const marked = ways.map((way, index) => index === 2 ? { ...way, failed: true } : way);
+  assert.deepEqual(directOrder(marked), [3, 1, 4, 2]);
+  assert.equal(downloadPick(marked, -1), 3);
+});

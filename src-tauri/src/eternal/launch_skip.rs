@@ -84,8 +84,10 @@ fn program(game: &Game) -> Option<&'static str> {
 }
 
 /// How Core skips this game's launcher, if it can: its switch, or "its own program" (Game settings shows the row then).
+/// Core 3.5.0: also Aster 1.3's GOG and Epic copies of the same games (launch_arguments.rs `launcher_skip`).
 pub fn known(game: &Game) -> Option<&'static str> {
     switch(game).or_else(|| program(game).map(|_| "its own program"))
+        .or_else(|| crate::launch_arguments::launcher_skip(game).map(|(_, argument)| argument))
 }
 
 /// 2.0.0: the game's own program when Core starts it instead of Steam's entry. Checked each launch: the setting (all
@@ -123,6 +125,9 @@ fn on(settings: &crate::store::Settings, id: &str) -> bool {
     let this = eternal.and_then(|core| core.get("gameSettings")?.get(id)?.get("skipLauncher")).and_then(serde_json::Value::as_bool).unwrap_or(true);
     all && this
 }
+
+/// Core 3.5.0: the same setting, for Aster 1.3's GOG and Epic copies (launch_arguments.rs).
+pub fn wanted(settings: &crate::store::Settings, id: &str) -> bool { on(settings, id) }
 
 /// What to add to the game's launch (launch_arguments.rs): the skip switch when it's on and not typed already.
 pub fn extra(settings: &crate::store::Settings, game: &Game, typed: &[OsString]) -> Vec<OsString> {

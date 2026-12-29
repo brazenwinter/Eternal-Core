@@ -107,6 +107,8 @@ export type EmulationRom = {
   discs: string[];
   discNumber?: number;
   missingParts?: boolean;
+  /** Core 3.4.0: a zipped game its console's emulator can't open; the review says "Unzip first". */
+  needsUnzip?: boolean;
   region: string | null;
   serial?: string;
   metadata?: {

@@ -720,8 +720,10 @@ fn biography_excerpt(extract: &str) -> Option<String> {
     Some(format!("{}…", short.rsplit_once(' ').map(|(part, _)| part).unwrap_or(&short)))
 }
 
-async fn fetch_artist_descriptions(artist: &ArtistLookup, requested: &str) -> Result<Option<ArtistDescriptions>, ()> {
-    let Some(id) = linked_wikidata_artist(artist).await? else { return Ok(None); };
+/// The descriptions, and whether every request along the way answered (false: a Wikipedia article request failed,
+/// so a short Wikidata line may stand in for the real biography and must not be kept for long).
+async fn fetch_artist_descriptions(artist: &ArtistLookup, requested: &str) -> Result<(Option<ArtistDescriptions>, bool), ()> {
+    let Some(id) = linked_wikidata_artist(artist).await? else { return Ok((None, true)); };
     let mut url = Url::parse("https://www.wikidata.org/w/api.php").map_err(|_| ())?;
     url.query_pairs_mut().append_pair("action", "wbgetentities").append_pair("ids", &id)
         .append_pair("props", "descriptions|sitelinks").append_pair("sitefilter", &BIO_LANGUAGES.map(|lang| format!("{lang}wiki")).join("|")).append_pair("languages", &BIO_LANGUAGES.join("|"))
@@ -729,6 +731,7 @@ async fn fetch_artist_descriptions(artist: &ArtistLookup, requested: &str) -> Re
     let data = json(url).await?;
     if data.get("error").is_some() { return Err(()); }
     let requested = BIO_LANGUAGES.iter().copied().find(|lang| *lang == requested).unwrap_or("en");
+    let mut whole = true;
     for lang in [requested, "en"] {
         let Some(title) = data["entities"][&id]["sitelinks"][format!("{lang}wiki")]["title"].as_str() else { continue };
         let host = format!("{lang}.wikipedia.org");
@@ -737,16 +740,19 @@ async fn fetch_artist_descriptions(artist: &ArtistLookup, requested: &str) -> Re
             .append_pair("formatversion", "2").append_pair("prop", "extracts|info")
             .append_pair("inprop", "url").append_pair("explaintext", "1")
             .append_pair("exchars", "1200").append_pair("titles", title);
-        if let Ok(page) = json(url).await {
-            let page = &page["query"]["pages"][0];
-            let Some(source) = page["fullurl"].as_str().filter(|url| commons_url(url, &host).is_some()) else { continue; };
-            if let Some(text) = page["extract"].as_str().and_then(biography_excerpt) {
-                return Ok(Some(ArtistDescriptions { source: source.to_owned(), localized: [(lang, text)].into() }));
+        match json(url).await {
+            Ok(page) => {
+                let page = &page["query"]["pages"][0];
+                let Some(source) = page["fullurl"].as_str().filter(|url| commons_url(url, &host).is_some()) else { continue; };
+                if let Some(text) = page["extract"].as_str().and_then(biography_excerpt) {
+                    return Ok((Some(ArtistDescriptions { source: source.to_owned(), localized: [(lang, text)].into() }), true));
+                }
             }
+            Err(()) => whole = false,
         }
         if requested == "en" { break; }
     }
-    Ok(ArtistDescriptions::from_wikidata(&data, &id))
+    Ok((ArtistDescriptions::from_wikidata(&data, &id), whole))
 }
 
 async fn named_artist_bio(name: &str, requested: &str) -> Option<ArtistDescriptions> {
@@ -806,12 +812,17 @@ fn store_bio(app: &AppHandle, key: String, bio: Option<ArtistBio>) {
     }
 }
 
-/// TheAudioDB biography (public project key), in the requested language or English.
-async fn audiodb_bio(artist: &ArtistLookup, language: &str) -> Option<ArtistBio> {
-    let mut url = Url::parse("https://www.theaudiodb.com/api/v1/json/123/search.php").ok()?;
+/// TheAudioDB biography (public project key), in the requested language or English. Err when TheAudioDB
+/// couldn't be reached (not the same as "no biography there").
+async fn audiodb_bio(artist: &ArtistLookup, language: &str) -> Result<Option<ArtistBio>, ()> {
+    let mut url = Url::parse("https://www.theaudiodb.com/api/v1/json/123/search.php").map_err(|_| ())?;
     url.query_pairs_mut().append_pair("s", &artist.name);
-    let data = json(url).await.ok()?;
-    let row = artist_artwork::selected_artist(&data, artist.name.trim())?;
+    let data = json(url).await?;
+    Ok(audiodb_pick(&data, artist, language))
+}
+
+fn audiodb_pick(data: &Value, artist: &ArtistLookup, language: &str) -> Option<ArtistBio> {
+    let row = artist_artwork::selected_artist(data, artist.name.trim())?;
     if let (Some(expected), Some(found)) = (&artist.mbid, row["strMusicBrainzID"].as_str().filter(|id| !id.is_empty())) {
         if !expected.eq_ignore_ascii_case(found) { return None; }
     }
@@ -820,6 +831,14 @@ async fn audiodb_bio(artist: &ArtistLookup, language: &str) -> Option<ArtistBio>
         let text = row[format!("strBiography{}", lang.to_ascii_uppercase())].as_str()?;
         Some(ArtistBio { description: biography_excerpt(text)?, source: format!("https://www.theaudiodb.com/artist/{id}"), language: lang.into() })
     })
+}
+
+/// 3.4.0 (code check N0829): what goes on disk after a look-up. An answer is kept only when no request on its way
+/// failed: a short network drop must not be saved as "no biography" for 3 days, or as a one-line Wikidata
+/// description (the stand-in when the Wikipedia article request failed) for 30 days.
+fn bio_worth_keeping(found: bool, reached: bool, linked_whole: bool, from_linked: bool, audiodb_failed: bool) -> bool {
+    if found { return !from_linked || linked_whole; }
+    reached && linked_whole && !audiodb_failed
 }
 
 #[tauri::command]
@@ -854,10 +873,18 @@ pub(crate) async fn music_artist_bio(app: AppHandle, artist: String, language: S
     let direct = tokio::time::timeout(Duration::from_secs(8), named_artist_bio(name, &language));
     let (linked, direct) = tokio::join!(linked, direct);
     let reached = matches!(linked, Ok(Ok(_)));
-    let descriptions = linked.ok().and_then(Result::ok).flatten().or_else(|| direct.ok().flatten());
+    let (linked, linked_whole) = match linked { Ok(Ok((found, whole))) => (found, whole), _ => (None, false) };
+    let linked_found = linked.is_some();
+    let descriptions = linked.or_else(|| direct.ok().flatten());
     let mut current = descriptions.as_ref().and_then(|all| all.in_language(&language));
+    // The answer came through MusicBrainz/Wikidata (and so may be the short stand-in when that path wasn't whole).
+    let from_linked = linked_found && current.is_some();
+    let mut audiodb_failed = false;
     if current.is_none() {
-        current = tokio::time::timeout(Duration::from_secs(8), audiodb_bio(&artist, &language)).await.ok().flatten();
+        match tokio::time::timeout(Duration::from_secs(8), audiodb_bio(&artist, &language)).await {
+            Ok(Ok(found)) => current = found,
+            _ => audiodb_failed = true,
+        }
     }
     let mut cache = CACHE.get_or_init(Default::default).lock().await;
     if cache.len() >= MAX_BIO_CACHE {
@@ -865,10 +892,11 @@ pub(crate) async fn music_artist_bio(app: AppHandle, artist: String, language: S
             cache.remove(&oldest);
         }
     }
-    cache.insert(key, (Instant::now(), descriptions));
+    // A stand-in line from a path that wasn't whole is asked for again next time, not kept for a day.
+    if !(linked_found && !linked_whole) { cache.insert(key, (Instant::now(), descriptions)); }
     drop(cache);
-    // A network failure is not "no biography": only answers are kept on disk.
-    if reached || current.is_some() { store_bio(&app, disk_key, current.clone()); }
+    // A network failure is not "no biography": only whole answers are kept on disk.
+    if bio_worth_keeping(current.is_some(), reached, linked_whole, from_linked, audiodb_failed) { store_bio(&app, disk_key, current.clone()); }
     current
 }
 
@@ -920,12 +948,14 @@ async fn album_article(album: &str, artist: &str, requested: &str) -> Result<Opt
     let (wanted, by) = (folded(&plain), folded(artist));
     if wanted.is_empty() || by.is_empty() { return Ok(None); }
     let mut reached = false;
+    // 3.4.0 (code check N0829): a failed request on the way means "don't know", never a kept "no article".
+    let mut failed = false;
     for lang in [requested, "en"] {
         let host = format!("{lang}.wikipedia.org");
         let Ok(mut search) = Url::parse(&format!("https://{host}/w/api.php")) else { continue };
         search.query_pairs_mut().append_pair("action", "query").append_pair("format", "json").append_pair("formatversion", "2")
             .append_pair("list", "search").append_pair("srlimit", "5").append_pair("srsearch", &format!("{plain} {artist}"));
-        let Ok(hits) = json(search).await else { if lang == "en" { break; } continue };
+        let Ok(hits) = json(search).await else { failed = true; if lang == "en" { break; } continue };
         reached = true;
         let titles: Vec<String> = hits["query"]["search"].as_array().into_iter().flatten()
             .filter_map(|hit| hit["title"].as_str()).filter(|title| folded(title).contains(&wanted) && folded(title) != by)
@@ -935,7 +965,7 @@ async fn album_article(album: &str, artist: &str, requested: &str) -> Result<Opt
             url.query_pairs_mut().append_pair("action", "query").append_pair("format", "json").append_pair("formatversion", "2")
                 .append_pair("prop", "extracts|info|pageprops").append_pair("inprop", "url").append_pair("explaintext", "1")
                 .append_pair("exintro", "1").append_pair("redirects", "1").append_pair("titles", &title);
-            let Ok(page) = json(url).await else { continue };
+            let Ok(page) = json(url).await else { failed = true; continue };
             let page = &page["query"]["pages"][0];
             if page["pageprops"].get("disambiguation").is_some() { continue; }
             let Some(extract) = page["extract"].as_str() else { continue };
@@ -948,7 +978,7 @@ async fn album_article(album: &str, artist: &str, requested: &str) -> Result<Opt
         }
         if lang == "en" { break; }
     }
-    if reached { Ok(None) } else { Err(()) }
+    if reached && !failed { Ok(None) } else { Err(()) }
 }
 
 /// What a record is, in the interface language where its article exists, in English otherwise: shown on the
@@ -1347,6 +1377,18 @@ fn start_worker(app: AppHandle, file: std::path::PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_request_is_not_kept_as_an_answer() {
+        // found, reached, linked whole, from linked, TheAudioDB failed
+        assert!(bio_worth_keeping(true, true, true, true, false));
+        assert!(!bio_worth_keeping(true, true, false, true, false), "a Wikidata stand-in after a failed article request");
+        assert!(bio_worth_keeping(true, false, false, false, false), "found elsewhere");
+        assert!(bio_worth_keeping(false, true, true, false, false), "a real no");
+        assert!(!bio_worth_keeping(false, true, true, false, true), "TheAudioDB couldn't be reached");
+        assert!(!bio_worth_keeping(false, true, false, false, false), "an article request failed");
+        assert!(!bio_worth_keeping(false, false, false, false, false), "MusicBrainz couldn't be reached");
+    }
     use serde_json::json;
 
     #[test]

@@ -199,6 +199,21 @@ mod native {
         fit((aspect, 1.0), surface)
     }
 
+    /// Core 3.4.0 (N0938): what each window's preview needs from guide.rs and launch_curtain.rs (each takes a lock of its own),
+    /// read before this module's STATE is taken, so no thread ever holds STATE while it waits for theirs (a thread holding
+    /// theirs and asking for STATE, such as the main thread's window code, would wait for ever).
+    #[derive(Clone, Copy)]
+    struct Facts { hosted: Option<Rect>, origin: Option<(i32, i32)> }
+    fn facts_of(sources: impl IntoIterator<Item = isize>) -> Vec<(isize, Facts)> {
+        sources.into_iter().map(|source| (source, Facts { hosted: hosted_crop(source), origin: configuration_origin(source) })).collect()
+    }
+    fn fact(facts: &[(isize, Facts)], source: isize) -> Facts {
+        facts.iter().find(|(handle, _)| *handle == source).map(|(_, facts)| *facts).unwrap_or(Facts { hosted: None, origin: None })
+    }
+    fn listed_sources() -> Vec<isize> {
+        STATE.lock().unwrap().as_ref().map(|state| state.previews.iter().map(|card| card.source).collect()).unwrap_or_default()
+    }
+
     fn hosted_crop(source: isize) -> Option<Rect> {
         let (aspect, pid) = crate::guide::hosted_preview(source)?;
         hosted_crop_for_aspect(source, aspect, Some(pid))
@@ -386,17 +401,18 @@ mod native {
     /// The live picture of `source` enters from the right until it covers Aster's window, as the
     /// next screen does on a tablet. Returns whether there was a picture to show.
     pub fn enter(destination: isize, source: isize, duration: Duration) -> bool {
+        let known = fact(&facts_of([source]), source);
         let mut guard = STATE.lock().unwrap();
         *guard = None;
         let Some(screen) = whole(destination) else { return false };
         let Some(thumbnail) = register(destination, source) else { return false };
         let state = state_for(&mut guard, destination, screen);
-        let hosted = hosted_crop(source);
+        let hosted = known.hosted;
         let to = placed(source, screen, hosted);
         let mut motion = Motion::still(to, 1.0);
         if !duration.is_zero() { motion.from.x += screen.w; }
         state.previews.push(Preview { thumbnail, source, explicit_source: needs_source(source),
-            configuration_origin: configuration_origin(source), hosted,
+            configuration_origin: known.origin, hosted,
             bounds: screen, client_size: None, motion, leaving: false });
         run(state, duration);
         !state.previews.is_empty()
@@ -405,6 +421,7 @@ mod native {
     /// Moves every preview to its place; new ones fade in there, the ones no longer listed fade
     /// out. Returns the windows that have a live preview.
     pub fn layout(destination: isize, targets: &[Target], duration: Duration, lost: Option<Lost>, fade_neighbours: bool) -> Vec<isize> {
+        let known = facts_of(targets.iter().map(|target| target.handle));
         let mut guard = STATE.lock().unwrap();
         let Some(screen) = whole(destination) else { *guard = None; return Vec::new() };
         // After a resize the previous live cards have no usable starting pixels. Present
@@ -433,7 +450,7 @@ mod native {
         state.previews.retain_mut(|preview| {
             match targets.iter().find(|target| target.handle == preview.source) {
                 Some(target) => {
-                    let hosted = hosted_crop(preview.source);
+                    let hosted = fact(&known, preview.source).hosted;
                     // A thumbnail retains its last explicit source when the flag is dropped.
                     if preview.hosted.is_some() && hosted.is_none() { return false; }
                     preview.hosted = hosted;
@@ -453,12 +470,12 @@ mod native {
         for target in targets {
             if state.previews.iter().any(|preview| preview.source == target.handle) { continue; }
             let Some(thumbnail) = register(destination, target.handle) else { continue };
-            let hosted = hosted_crop(target.handle);
+            let hosted = fact(&known, target.handle).hosted;
             let at = placed(target.handle, target.area, hosted);
             let from = target.from.map_or(at, |bounds| placed(target.handle, bounds, hosted));
             let motion = Motion { from, to: at, opacity_from: 0.0, opacity_to: target.shown() };
             state.previews.push(Preview { thumbnail, source: target.handle, explicit_source: needs_source(target.handle),
-                configuration_origin: configuration_origin(target.handle), hosted,
+                configuration_origin: fact(&known, target.handle).origin, hosted,
                 bounds: target.area, client_size: None, motion, leaving: false });
         }
         run_from(state, duration, targets.iter().find_map(|target| target.started_ms));
@@ -468,6 +485,7 @@ mod native {
     // Reuse the dashboard window poll. DWM keeps an explicit crop after the client resizes,
     // even when the new client has the same aspect ratio and the card has not moved.
     pub fn refresh_clients() {
+        let known = facts_of(listed_sources());
         let notice = {
             let mut guard = STATE.lock().unwrap();
             let Some(state) = guard.as_mut() else { return };
@@ -477,10 +495,11 @@ mod native {
             state.previews.retain_mut(|card| {
                 let size = client(card.source as HWND);
                 if let Some(size) = size {
-                    let hosted = hosted_crop(card.source);
+                    let Some((_, facts)) = known.iter().find(|(handle, _)| *handle == card.source) else { return true }; // added since: next poll
+                    let hosted = facts.hosted;
                     let to = fit(hosted.map_or(size, |r| (r.w, r.h)), card.bounds);
                     let explicit_source = needs_source(card.source);
-                    let configuration_origin = configuration_origin(card.source);
+                    let configuration_origin = facts.origin;
                     // The poll runs before the window list is revalidated. Do not
                     // re-register an old hosted HWND as an ordinary window.
                     if card.hosted.is_some() && hosted.is_none() {
@@ -519,6 +538,7 @@ mod native {
     /// Grows one preview until it covers Aster's window. The receiver
     /// closes immediately on failure or replacement.
     pub fn expand(source: isize, duration: Duration) -> Option<oneshot::Receiver<()>> {
+        let crop = hosted_crop(source);
         let mut guard = STATE.lock().unwrap();
         let state = guard.as_mut()?;
         if whole(state.destination) != Some(state.screen) {
@@ -529,7 +549,7 @@ mod native {
         state.expanding = None;
         keep_selected(state, source);
         let Some(preview) = state.previews.first_mut() else { *guard = None; return None; };
-        if let Some(crop) = hosted_crop(source) { preview.hosted = Some(crop); }
+        if let Some(crop) = crop { preview.hosted = Some(crop); }
         preview.motion = preview.motion.retarget(now, placed(source, state.screen, preview.hosted), 1.0);
         let (cancel, wait) = oneshot::channel();
         state.expanding = Some((source, cancel));

@@ -5,9 +5,13 @@
 // 2.3.0 (board T22CoreControl): every pad he owns is traced from his photo (pads/art/), in its own colours; the input
 // you're on, or the one just pressed, lights in the accent like Steam Input's layout screen, and a changed button can
 // carry a label with its new job (callouts at the side). Pads without a trace (any other pad) keep the drawing below.
+// 3.5.0 (tour note 30, board T34Highlight): the light is the input's own traced outline (pads/outlines.ts), drawn over the
+// pad: crimson where you are, white on a button you changed (the callouts' buttons), crimson filled with a white edge
+// while pressed, and one arm of a D-pad by itself. His pictures get the very same outlines (photos/PhotoArt.tsx).
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Pad, Part } from "./controls";
 import type { ArtMap, PadArt } from "./pads/types";
+import { lightsFor, outlineFor, outlinesOf } from "./pads/outlines";
 import { litBackButtons } from "./backButtons";
 import { PhotoArt } from "./photos/PhotoArt";
 import { usePicturesFor } from "./photos/photos";
@@ -29,13 +33,22 @@ export function artOf(pad: Pad, view: "front" | "back", variant?: string | null)
   return { art: alt?.front ?? pad.art.front, map: alt?.map ?? pad.art.map };
 }
 
+/** 3.5.0: the traced drawings made from his pictures, by the picture they were traced from (photos/photoModel.ts SETS):
+ *  the front, and the back where a back was traced (the Steam Controller). His LEGO Wii Remote is the "lego" body. */
+export function photoArtOf(pad: Pad, variant?: string | null): { front?: PadArt; back?: PadArt } | undefined {
+  if (!pad.art) return undefined;
+  const alt = variant ? pad.art.variants?.find((entry) => entry.id === variant) : undefined;
+  if (pad.kind === "wiimote" && !alt) return undefined;
+  return { front: alt?.front ?? pad.art.front, back: alt ? undefined : pad.art.back };
+}
+
 type Callout = { id: string; text: string; key: string; on?: boolean };
 type Box = { x: number; y: number };
 
 /** One traced pad. The markup goes in once per drawing; lit, focused and the callouts are classes and an overlay. */
-function TracedDrawing({ pad, art, map, lit, focused, labels, width, height, className, back }: {
+function TracedDrawing({ pad, art, map, lit, focused, labels, width, height, className, back, ok }: {
   pad: Pad; art: PadArt; map: ArtMap; lit?: Set<string>; focused?: string | null; width: number; height?: number; className?: string;
-  labels?: Callout[]; back: Part[];
+  labels?: Callout[]; back: Part[]; ok?: Set<string>;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [, , vw, vh] = art.viewBox.split(/\s+/).map(Number);
@@ -92,6 +105,14 @@ function TracedDrawing({ pad, art, map, lit, focused, labels, width, height, cla
     return sides;
   }, [boxes, labels, width, height, vw, vh]);
 
+  const okKey = ok ? [...ok].sort().join(" ") : "";
+  const lights = useMemo(() => {
+    const outlines = outlinesOf(art);
+    return lightsFor((control) => artParts(map, control), { focused, changed: labels?.map((label) => label.id), pressed: lit, ok })
+      .map((light) => ({ light, outline: outlineFor(outlines, light) }))
+      .filter((entry): entry is { light: typeof entry.light; outline: NonNullable<typeof entry.outline> } => !!entry.outline);
+  }, [art, map, focused, labelKey, litKey, okKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const backOnly = back.filter((part) => !artParts(map, part.id).length);
   // As wide as asked, never taller than `height` (a Wii Remote stands up), never wider than the room (sizes in 1080p px).
   const limit = [`${width / 16}rem`, ...(height ? [`${(height * vw / vh / 16).toFixed(3)}rem`] : [])].join(", ");
@@ -99,6 +120,12 @@ function TracedDrawing({ pad, art, map, lit, focused, labels, width, height, cla
     <div className="core-pad-art-stage" style={{ aspectRatio: `${vw} / ${vh}`, width: `min(100%, ${limit})` }}>
       <svg ref={svg} className="pad" viewBox={art.viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label={pad.label}
         dangerouslySetInnerHTML={markup} />
+      {lights.length > 0 && <svg className="core-pad-light" viewBox={art.viewBox} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+        {lights.map(({ light, outline }) => <g key={`${light.part}:${light.arm ?? ""}:${light.state}`} className={`core-light is-${light.state}`}>
+          <path className="core-light-under" d={outline.d} vectorEffect="non-scaling-stroke" />
+          <path className="core-light-edge" d={outline.d} vectorEffect="non-scaling-stroke" />
+        </g>)}
+      </svg>}
       {labels?.length ? <svg className="core-pad-art-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         {(["l", "r"] as const).flatMap((side) => placed[side].map((entry) =>
           <polyline key={entry.key} className={entry.on ? "is-on" : undefined} vectorEffect="non-scaling-stroke"
@@ -116,9 +143,10 @@ function TracedDrawing({ pad, art, map, lit, focused, labels, width, height, cla
 }
 
 function PartShape({ part, lit, focused }: { part: Part; lit: boolean; focused: boolean }) {
-  const stroke = focused ? "#E0314A" : lit ? "#FF5C77" : "rgb(244 244 241 / .45)";
+  // 3.5.0 (board T34Highlight): crimson edge where you are, crimson fill with a white edge while pressed.
+  const stroke = lit ? "#fff" : focused ? "#E0314A" : "rgb(244 244 241 / .45)";
   const width = focused ? 4 : lit ? 3 : 2;
-  const fill = lit ? "rgb(224 49 74 / .55)" : part.tint ?? "#0c0c0f";
+  const fill = lit ? "rgb(224 49 74 / .72)" : part.tint ?? "#0c0c0f";
   const w = part.w ?? 24, h = part.h ?? w;
   const size = part.shape === "trigger" ? Math.max(9, Math.min(18, h * .85)) : Math.max(10, Math.min(18, w * .6));
   const text = part.label ? <text x={part.x} y={part.y + (part.shape === "trigger" ? size * .34 : size * .36)} fill="#f4f4f1" fontSize={size}
@@ -149,7 +177,7 @@ function PartShape({ part, lit, focused }: { part: Part; lit: boolean; focused: 
   }
 }
 
-export function ControllerDrawing({ pad, view = "front", lit, focused, width = 640, height, className, labels, variant }: {
+export function ControllerDrawing({ pad, view = "front", lit, focused, width = 640, height, className, labels, variant, ok }: {
   pad: Pad; view?: "front" | "back"; lit?: Set<string>; focused?: string | null; width?: number; className?: string;
   /** 2.3.0, traced drawings: the most height it may take (1080p px). */
   height?: number;
@@ -157,6 +185,8 @@ export function ControllerDrawing({ pad, view = "front", lit, focused, width = 6
   labels?: { id: string; key: string; text: string; on?: boolean }[];
   /** 2.3.0: another traced body for the same kind (the LEGO Wii Remote). */
   variant?: string | null;
+  /** 3.5.0: Check a controller's ticked-off controls (green). */
+  ok?: Set<string>;
 }) {
   // Core 3.0.0: his own picture of this controller, from the pack he picked (photos/), when there is one. It turns to the
   // back or the top edge by itself when the focused control is only there.
@@ -164,10 +194,10 @@ export function ControllerDrawing({ pad, view = "front", lit, focused, width = 6
   const backLabels = useEternal("padBackLabels");
   const extraLit = useMemo(() => pad.kind === "dualsense" && lit ? litBackButtons(lit, backLabels) : undefined, [pad.kind, lit, backLabels]);
   if (pictures) return <PhotoArt kind={pad.kind} pictures={pictures} focused={focused} lit={lit} labels={labels} width={width} height={height}
-    names={pad.names} className={className} extraLit={extraLit} />;
+    names={pad.names} className={className} extraLit={extraLit} art={photoArtOf(pad, variant)} ok={ok} />;
   const traced = artOf(pad, view, variant);
   if (traced) return <TracedDrawing pad={pad} art={traced.art} map={traced.map} lit={lit} focused={focused} width={width} height={height}
-    className={className} labels={labels} back={traced.art === pad.art?.back ? [] : pad.parts.filter((part) => part.view === "back")} />;
+    className={className} labels={labels} back={traced.art === pad.art?.back ? [] : pad.parts.filter((part) => part.view === "back")} ok={ok} />;
   const body = view === "back" ? pad.body.back ?? pad.body.front : pad.body.front;
   const detail = view === "back" ? pad.detail?.back : pad.detail?.front;
   const parts = pad.parts.filter((part) => part.view === view || (view === "back" && part.shape === "trigger" && part.view === "front"));

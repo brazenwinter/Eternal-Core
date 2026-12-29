@@ -332,3 +332,73 @@
 .core-club-pp-hero-hours { font-size: 1.375rem; font-weight: 600; color: var(--ui-ink-3); }
 .core-club-pp-hero-mine { display: inline-flex; align-items: center; gap: .75rem; margin-top: .5rem; font-size: 1.25rem; font-weight: 650; color: #7fe0a8; }
 @media (prefers-reduced-motion: reduce) { .core-club-pp-caption { animation: none; } }
+
+/* Core 3.4.0 (his 3.3.0 tour 25, board M34Club): Past picks by year. The focused pick large at the top over its own wide art
+   (top right, melting into black), the year with its months, then its covers in month order. No blurred copy of the cover:
+   with no wide art the cover stands on plain black. Motion (M34Motion4 and 5): the name slides across, the check ticks, the
+   covers follow in turn; month to month the marker moves, the covers slide one place and the picture melts over. */
+.core-club-past.is-by-year > .core-club-past-head { display: none; }
+.core-club-py { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.core-club-py-art { position: absolute; z-index: 0; top: -9rem; right: calc(-1 * var(--ui-gutter-end, 4.5rem)); width: 85rem; height: 38.75rem; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 38%), linear-gradient(180deg, #000 55%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 38%), linear-gradient(180deg, #000 55%, transparent 100%);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.core-club-py-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .62;
+  animation: core-club-py-melt var(--core-dur-4, 600ms) var(--core-ease-out) both; }
+@keyframes core-club-py-melt { from { opacity: 0; } }
+.core-club-py-hero { position: relative; z-index: 1; flex: none; display: flex; flex-direction: column; min-height: 19rem; }
+.core-club-py-kicker { font-size: 1.5rem; font-weight: 650; color: rgb(244 244 241 / .72); }
+.core-club-py-hero > strong { margin-top: .5rem; max-width: 62rem; font-size: 5.5rem; font-weight: 700; line-height: 1.25; letter-spacing: -.02em;
+  animation: core-club-py-name var(--core-dur-3) var(--core-ease-out) both; }
+@keyframes core-club-py-name { from { opacity: 0; transform: translateX(calc(-1.5rem * var(--core-travel, 1))); } }
+.core-club-py-facts { display: flex; align-items: baseline; gap: .5rem; margin-top: .25rem; font-size: 1.5625rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-club-py-facts > b { display: inline-flex; align-items: center; gap: .375rem; font-size: 1.75rem; font-weight: 700; color: #f4f4f1; }
+.core-club-py-facts > b svg { width: 1.5rem; height: 1.5rem; color: #f5b84b; }
+.core-club-py-line { margin-top: .5rem; font-size: 1.5625rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-club-py-mine { display: inline-flex; align-items: center; gap: .625rem; margin-top: .75rem; font-size: 1.625rem; font-weight: 650; color: #4fd58b; }
+.core-club-py-mine svg { width: 1.75rem; height: 1.75rem; stroke-dasharray: 24; animation: core-club-py-tick var(--core-dur-4, 600ms) var(--core-ease-out) both; animation-delay: var(--core-dur-2, 200ms); }
+@keyframes core-club-py-tick { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+.core-club-py-years { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 2.5rem;
+  padding: .5rem 0 2rem; }
+.core-club-py-year { flex: none; display: flex; flex-direction: column; gap: 1.25rem; }
+.core-club-py-months { position: relative; display: grid; grid-template-columns: 12.125rem repeat(12, 8rem); align-items: baseline; }
+.core-club-py-months > h3 { margin: 0; font-size: 2.125rem; font-weight: 700; color: #f4f4f1; }
+.core-club-py-months > span { position: relative; justify-self: start; font-size: 1.4375rem; font-weight: 650; color: rgb(244 244 241 / .72);
+  transition: color var(--core-dur-2) var(--core-ease-out); }
+.core-club-py-months > span.is-empty { color: rgb(244 244 241 / .4); }
+.core-club-py-months > span.is-now { color: #f4f4f1; }
+.core-club-py-months > span.is-focused::after { content: ""; position: absolute; inset: -.375rem -.75rem; border-radius: .625rem;
+  box-shadow: 0 0 0 3px var(--core-accent, #E0314A); animation: core-club-py-mark var(--core-dur-2) var(--core-ease-out) both; }
+@keyframes core-club-py-mark { from { opacity: 0; transform: scale(.9); } }
+.core-club-py-year:not(.is-here) .core-club-py-months > h3 { color: rgb(244 244 241 / .58); }
+.core-club-py-year:not(.is-here) .core-club-py-months > span { color: rgb(244 244 241 / .4); }
+/* 3.5.0 (tour note 12): no scroll-behavior here: Core's own glide moves the strip (hooks.ts glideScroll), and a smooth native
+   scroll under it stopped every glide after a few pixels, so the covers fell behind the selection. */
+.core-club-py-strip { display: flex; gap: 1.375rem; overflow: auto hidden; scrollbar-width: none; padding: 8px; margin: -8px; }
+.core-club-py-tile { flex: none; width: 15.625rem; display: flex; flex-direction: column; gap: .625rem; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; animation: core-club-py-cover var(--core-dur-3) var(--core-ease-out) both; }
+.core-club-py-tile:nth-child(2) { animation-delay: 40ms; } .core-club-py-tile:nth-child(3) { animation-delay: 80ms; }
+.core-club-py-tile:nth-child(4) { animation-delay: 120ms; } .core-club-py-tile:nth-child(n+5) { animation-delay: 160ms; }
+@keyframes core-club-py-cover { from { opacity: 0; transform: translateX(calc(1rem * var(--core-travel, 1))); } }
+.core-club-py-cover { position: relative; display: block; width: 15.625rem; height: 20.8125rem; border-radius: 1.125rem; overflow: visible; background: #000; }
+.core-club-py-cover .core-club-py-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
+.core-club-py-cover .core-club-py-img img { width: 100%; height: 100%; object-fit: cover; }
+.core-club-py-cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, transparent 58%, rgb(0 0 0 / .78) 100%); }
+.core-club-py-name { position: absolute; z-index: 1; left: 1.0625rem; right: 1.0625rem; bottom: 1rem; font-size: 1.5rem; font-weight: 700; line-height: 1.25;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.core-club-py-cover > .core-club-pp-system, .core-club-py-cover > .core-club-pp-beat { z-index: 1; }
+.core-club-py-cover > .core-club-pp-beat { position: absolute; right: .625rem; top: .625rem; }
+.core-club-py-tile.is-focused .core-club-py-cover { box-shadow: 0 0 0 .25rem #000, 0 0 0 calc(.25rem + 3px) var(--core-accent, #E0314A); }
+.core-club-py-under { display: flex; align-items: center; justify-content: space-between; padding: 0 .125rem; font-size: 1.3125rem; font-weight: 650; color: rgb(244 244 241 / .58); }
+.core-club-py-tile.is-picked .core-club-py-under > span:first-child { color: #f4f4f1; }
+.core-club-py-under .core-club-pp-rating { font-size: 1.25rem; color: rgb(244 244 241 / .72); }
+/* 3.4.0 (tour 35): his place for a nominee in his own ranking, kept in Core. */
+.core-club-vote-rank { flex: none; display: inline-grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 .5rem; border-radius: 999px;
+  background: var(--core-accent, #E0314A); color: #fff; font-size: 1.0625rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+
+/* Core 3.5.0 (3.4.0 tour note 12): the years' box makes room for the strip's 8px edge, so the first and last covers' outline
+   isn't cut, and the twelve months share the row's width (centred in equal columns, on one line with the year). */
+.core-club-py-years { padding-inline: 8px; margin-inline: -8px; }
+.core-club-py-months { grid-template-columns: 12.125rem repeat(12, minmax(0, 1fr)); align-items: center; }
+.core-club-py-months > span { justify-self: center; text-align: center; white-space: nowrap; }

@@ -23,7 +23,7 @@ static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 const READ: &str = r##"(() => {
   const title = document.title || "";
   const host = location.hostname;
-  const waiting = /^(just a moment|attention required|client challenge|un instant|verifying|please wait|checking your browser)/i.test(title)
+  const waiting = location.protocol === "about:" || /^(just a moment|attention required|client challenge|un instant|verifying|please wait|checking your browser)/i.test(title)
     || host === "news.google.com" || host === "consent.google.com" || !!document.querySelector("#challenge-form, #cf-challenge-running, .cf-turnstile");
   const ready = document.readyState === "complete" && !waiting;
   return { url: location.href, ready, size: document.documentElement.outerHTML.length,
@@ -39,8 +39,15 @@ fn web_page(url: &Url) -> bool {
 /// -32000, out of the taskbar, and on Windows a no-activate tool window, so it is not in Alt-Tab either.
 /// WebView2 still lays the page out: its controller is kept "visible" inside the hidden window, the
 /// way spotify_web.rs reads open.spotify.com.
-fn hidden_window(app: &AppHandle, url: Url) -> Result<tauri::WebviewWindow, String> {
-    if let Some(stale) = app.get_webview_window(LABEL) { let _ = stale.destroy(); }
+async fn hidden_window(app: &AppHandle, url: Url) -> Result<tauri::WebviewWindow, String> {
+    if let Some(stale) = app.get_webview_window(LABEL) {
+        let _ = stale.destroy();
+        // Core 3.4.0: destroying takes a moment; building again under the same label before it's gone fails.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.get_webview_window(LABEL).is_some() && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Aster").visible(false).focused(false).skip_taskbar(true).decorations(false).shadow(false)
         .resizable(false).minimizable(false).maximizable(false).closable(false).always_on_bottom(true)
@@ -116,7 +123,7 @@ pub async fn news_article_page(app: AppHandle, caller: Webview, url: String, pic
     READERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _gate = GATE.lock().await;
     READERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    let closing = Closing(hidden_window(&app, target)?);
+    let closing = Closing(hidden_window(&app, target).await?);
     let window = &closing.0;
     let started = tokio::time::Instant::now();
     let mut last_size = 0u64;
@@ -191,7 +198,7 @@ fn prune_captures(folder: &std::path::Path, keep: usize) {
 const READ_PICTURE: &str = r##"(() => {
   const title = document.title || "";
   const host = location.hostname;
-  const waiting = /^(just a moment|attention required|client challenge|un instant|verifying|please wait|checking your browser)/i.test(title)
+  const waiting = location.protocol === "about:" || /^(just a moment|attention required|client challenge|un instant|verifying|please wait|checking your browser)/i.test(title)
     || host === "news.google.com" || host === "consent.google.com" || !!document.querySelector("#challenge-form, #cf-challenge-running, .cf-turnstile");
   const meta = document.querySelector('meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"], meta[name="twitter:image:src"]');
   const ready = !waiting && (document.readyState === "complete" || !!meta);
@@ -240,7 +247,7 @@ async fn picture_from_browser(app: &AppHandle, target: Url) -> Result<(Option<St
         if queued.elapsed() > Duration::from_secs(45) { return Err(ERROR.into()); }
         tokio::time::sleep(Duration::from_millis(400)).await;
     };
-    let closing = Closing(hidden_window(app, target)?);
+    let closing = Closing(hidden_window(app, target).await?);
     let started = tokio::time::Instant::now();
     let found = loop {
         tokio::time::sleep(Duration::from_millis(350)).await;

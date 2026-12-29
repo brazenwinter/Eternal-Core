@@ -17,12 +17,27 @@ pub struct BeforePlay {
     /// The offline profile is on: Forge starts the game through its own launch without anti-cheat.
     pub offline: bool,
     pub notes: Vec<String>,
+    /// Core 3.4.0 (code check 15): a script extender's loader (skse64_loader.exe and the like) is in the game's folder and
+    /// a modded profile is on: Forge starts the game through it, or the mods that need it never load.
+    pub loader: bool,
+}
+
+/// Core 3.4.0 (code check 15): the script extender loader in a Bethesda game's folder, when a modded profile is on.
+pub fn loader_path(record: &store::GameRec) -> Option<PathBuf> {
+    if record.kind != "pc" || record.active == store::VANILLA || record.profile().is_some_and(|profile| profile.offline) { return None; }
+    let dir = Path::new(&record.dir);
+    if super::rules::mods_dir(record.appid, dir).0 != super::rules::Engine::Bethesda { return None; }
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path())
+        .find(|path| path.is_file() && path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy().to_lowercase();
+            name.ends_with("_loader.exe") && ["skse", "f4se", "sfse", "nvse", "obse", "fose"].iter().any(|prefix| name.starts_with(prefix))
+        }))
 }
 
 pub fn before_play(game: &GameRef) -> Result<BeforePlay, String> {
     let _guard = game::ops();
     let Some(mut record) = store::read(|db| db.games.get(&game.id).cloned())? else { return Ok(BeforePlay::default()) };
-    let mut answer = BeforePlay { offline: record.profile().is_some_and(|profile| profile.offline), ..Default::default() };
+    let mut answer = BeforePlay { offline: record.profile().is_some_and(|profile| profile.offline), loader: loader_path(&record).is_some(), ..Default::default() };
     if record.kind != "pc" || record.placed.is_empty() && !record.waiting { return Ok(answer); }
     let build = super::deploy::steam_build(Path::new(&record.dir), record.appid);
     if build.is_some() && record.build.is_some() && build != record.build {
@@ -32,9 +47,18 @@ pub fn before_play(game: &GameRef) -> Result<BeforePlay, String> {
         record.build = build;
         crate::log::info(&format!("[core] forge: {} updated; placing its mods again", record.name));
     }
-    answer.repaired = super::deploy::verify(&mut record)?;
-    if record.waiting || answer.updated { answer.notes = super::deploy::apply(&mut record)?; record.waiting = false; }
+    // Core 3.4.0 (code check 2): the record is saved whatever verify and apply did (they keep it matching the folder),
+    // then any error is returned. Code check 14: files an older version of a mod left in place are put right too.
+    let result = (|| -> Result<(), String> {
+        answer.repaired = super::deploy::verify(&mut record)?;
+        if record.waiting || answer.updated || super::deploy::stale(&record) {
+            answer.notes = super::deploy::apply(&mut record)?;
+            record.waiting = false;
+        }
+        Ok(())
+    })();
     store::change(|db| { db.games.insert(record.id.clone(), record); Ok(()) })?;
+    result?;
     Ok(answer)
 }
 
@@ -61,7 +85,11 @@ pub fn ended(game_id: &str, seconds: u64, normal: bool) -> Result<Ended, String>
         let Some(mut record) = store::read(|db| db.games.get(game_id).cloned())? else { return Ok(answer) };
         record.session_started = None;
         let mut gone = Vec::new();
-        if seconds >= 600 && normal && !record.mods.is_empty() {
+        // Core 3.4.0 (code check 42): changes kept waiting for this close were never played, so this session says
+        // nothing about them: no last known good, and the old versions stay.
+        if record.waiting {
+            crate::log::info(&format!("[core:forge] {}: changes made during the session aren't saved as last known good", record.name));
+        } else if seconds >= 600 && normal && !record.mods.is_empty() {
             record.last_good = Some(LastGood {
                 at: places::now(), profile: record.active.clone(), enabled: record.enabled(),
                 versions: record.mods.iter().map(|entry| (entry.id.clone(), entry.version.clone())).collect(),
@@ -69,8 +97,14 @@ pub fn ended(game_id: &str, seconds: u64, normal: bool) -> Result<Ended, String>
             record.changed_since_good = false;
             // A clean session: old versions kept for going back are no longer needed.
             let staging = record.staging();
+            // Core 3.4.0 (code check 13): never a folder a mod still uses (an update to the same version once made a
+            // mod its own previous version).
+            let live: Vec<String> = record.mods.iter().map(|entry| entry.staged.to_lowercase()).collect();
             for entry in record.mods.iter_mut() {
-                if let Some(previous) = entry.previous.take() { gone.push(staging.join(previous.staged)); }
+                if let Some(previous) = entry.previous.take() {
+                    if previous.staged.is_empty() || live.contains(&previous.staged.to_lowercase()) { continue; }
+                    gone.push(staging.join(previous.staged));
+                }
             }
             answer.saved_last_good = true;
         } else if seconds < 60 && record.changed_since_good && record.last_good.is_some() {
@@ -107,8 +141,23 @@ pub fn restore_last_good(game: &GameRef) -> Result<Vec<String>, String> {
             }
         }
         record.changed_since_good = false;
-        Ok(())
-    }).map(|(_, notes)| notes)
+        // Core 3.4.0 (code check note N1287): a version that isn't kept any more is said, not passed over.
+        let missing: Vec<String> = record.mods.iter().filter(|entry| good.versions.get(&entry.id).is_some_and(|wanted| *wanted != entry.version))
+            .map(|entry| format!("{} {}", entry.name, good.versions.get(&entry.id).cloned().unwrap_or_default())).collect();
+        Ok(missing)
+    }).map(|(missing, mut notes)| {
+        if !missing.is_empty() { notes.push(format!("Forge no longer has {}, so the newer version stays.", missing.join(", "))); }
+        notes
+    })
+}
+
+/// Core 3.4.0 (code check 15): starts the game through its script extender's loader.
+pub fn loader_launch(game: &GameRef) -> Result<(), String> {
+    let record = store::read(|db| db.games.get(&game.id).cloned())?.ok_or("Forge doesn't know this game yet")?;
+    let path = loader_path(&record).ok_or("The script extender's loader isn't in the game's folder")?;
+    std::process::Command::new(&path).current_dir(path.parent().unwrap_or(Path::new(&record.dir))).spawn().map_err(|error| error.to_string())?;
+    crate::log::info(&format!("[core:forge] started {} through {}", record.name, path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()));
+    Ok(())
 }
 
 /// The offline modded profile: the game's own launch without anti-cheat (Halo MCC's, as Steam's launch option starts it).

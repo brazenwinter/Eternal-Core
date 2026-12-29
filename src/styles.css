@@ -217,13 +217,16 @@ img { display: block; }
 }
 /* Only ambient loops pause in the background; entry animations must still finish. */
 .app.is-idle :is(.bg-image, .live-dot, .spinner, .ring) { animation-play-state: paused; }
+/* The full-screen player is opaque: the background under it need not drift. */
+.app[data-shows~="np-stage"] .bg-image { animation-play-state: paused; }
 
 .eyebrow { font-size: var(--ui-text-eyebrow); font-weight: var(--ui-w-eyebrow); letter-spacing: var(--ui-track-eyebrow); text-transform: uppercase; color: var(--ui-ink-3); }
 
 /* ---------- Background --------------------------------------------------- */
 
 .bg { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
-.bg-layer { position: absolute; inset: 0; will-change: transform, opacity; }
+/* No `will-change`: the browser makes the layer by itself while a background dissolves, and a still picture needs none. */
+.bg-layer { position: absolute; inset: 0; isolation: isolate; }
 .bg-image {
   position: absolute;
   inset: -4%;
@@ -231,7 +234,16 @@ img { display: block; }
   background-position: var(--hero-position, 66% 22%);
   animation: drift 42s ease-in-out infinite alternate;
 }
-.bg-layer.soft .bg-image { inset: -12%; filter: blur(3rem) saturate(1.35) brightness(0.72); }
+/* A cover used as a background: the blur is painted once, on a picture that does not move, and only the finished
+   picture drifts. */
+.bg-layer.soft .bg-image { inset: -12%; filter: none; }
+.bg-soft {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: var(--hero-position, 66% 22%);
+  filter: blur(3rem) saturate(1.35) brightness(0.72);
+}
 .bg-trailer-layer {
   position: absolute;
   inset: 0;
@@ -256,9 +268,22 @@ img { display: block; }
 }
 /* Keep the Home trailer's shade through its fade without touching the background artwork. */
 .app.view-home:not(.has-page, .is-ambient, .has-setup) > .aster-scene > .bg > .bg-trailer-layer { --trailer-shade: .8; }
+/* The same slow ease-in-out from still to scale(1.07) translate3d(-1.4%, .9%, 0), point by point, drawn 30 times a
+   second (cover-life.css says why): a quarter of a pixel at a time at most. */
 @keyframes drift {
-  from { transform: scale(1) translate3d(0, 0, 0); }
-  to { transform: scale(1.07) translate3d(-1.4%, 0.9%, 0); }
+  0% { transform: scale(1) translate3d(0%, 0%, 0); animation-timing-function: steps(105); }
+  8.3333% { transform: scale(1.000952) translate3d(-0.01905%, 0.01224%, 0); animation-timing-function: steps(105); }
+  16.6667% { transform: scale(1.003929) translate3d(-0.07858%, 0.05052%, 0); animation-timing-function: steps(105); }
+  25% { transform: scale(1.009041) translate3d(-0.18083%, 0.11625%, 0); animation-timing-function: steps(105); }
+  33.3333% { transform: scale(1.016224) translate3d(-0.32448%, 0.2086%, 0); animation-timing-function: steps(105); }
+  41.6667% { transform: scale(1.025118) translate3d(-0.50236%, 0.32294%, 0); animation-timing-function: steps(105); }
+  50% { transform: scale(1.035) translate3d(-0.7%, 0.45%, 0); animation-timing-function: steps(105); }
+  58.3333% { transform: scale(1.044882) translate3d(-0.89764%, 0.57706%, 0); animation-timing-function: steps(105); }
+  66.6667% { transform: scale(1.053776) translate3d(-1.07552%, 0.6914%, 0); animation-timing-function: steps(105); }
+  75% { transform: scale(1.060959) translate3d(-1.21917%, 0.78375%, 0); animation-timing-function: steps(105); }
+  83.3333% { transform: scale(1.066071) translate3d(-1.32142%, 0.84948%, 0); animation-timing-function: steps(105); }
+  91.6667% { transform: scale(1.069048) translate3d(-1.38095%, 0.88776%, 0); animation-timing-function: steps(105); }
+  100% { transform: scale(1.07) translate3d(-1.4%, 0.9%, 0); animation-timing-function: steps(105); }
 }
 /* Aster UI: the stage is flat. No accent spotlights behind the art; only straight scrims in the
    canvas colour, where text sits over the picture. */
@@ -272,18 +297,9 @@ img { display: block; }
     linear-gradient(90deg, rgb(var(--bg-scrim) / .92) 0%, rgb(var(--bg-scrim) / .74) 32%, rgb(var(--bg-scrim) / .3) 58%, rgb(var(--bg-scrim) / 0) 72%),
     linear-gradient(0deg, rgb(var(--bg-scrim) / .97) 0%, rgb(var(--bg-scrim) / .7) 24%, rgb(var(--bg-scrim) / 0) 50%);
 }
-.bg-grain {
-  position: absolute;
-  inset: 0;
-  opacity: 0.07;
-  mix-blend-mode: overlay;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
 .bg-dim .bg-image { inset: -10%; animation: none; filter: blur(3.4rem) saturate(0.85) brightness(0.24); }
 /* Behind lists the art is only a tint: one flat veil of canvas, no vignette. */
 .bg-dim .bg-shade { background: rgb(var(--bg-scrim) / .62); }
-.bg-dim .bg-grain { display: none; }
 .bg-page .bg-shade {
   /* A single wash joins the text column and the bottom edge behind the gallery. */
   background:
@@ -351,7 +367,7 @@ img { display: block; }
 }
 .running-time { color: var(--ink-3); font-weight: 450; }
 .install-pill { flex: none; font-variant-numeric: tabular-nums; }
-:is(.install-pill-name, .running-name) { overflow: hidden; text-overflow: ellipsis; }
+.install-pill-name { overflow: hidden; text-overflow: ellipsis; }
 .install-ring { flex: none; width: 1.3rem; height: 1.3rem; transform: rotate(-90deg); fill: none; stroke-width: 3.6; }
 .install-ring circle { stroke: var(--ui-line-strong); }
 .install-ring circle + circle { stroke: var(--ink); stroke-linecap: round; transition: stroke-dashoffset 0.7s var(--ease); }
@@ -685,6 +701,8 @@ html[data-fast-navigation] :is(.grid-scroll, .setup-scroll-viewport) { scroll-be
 .cover-store .source-icon { width: 1rem; height: 1rem; }
 .cover-pass { margin-right: auto; padding: 0.22rem 0.5rem; border-radius: var(--ui-radius-xs); corner-shape: var(--ui-corner); background: #107c10; color: #fff; font-size: 0.68rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .cover-fav { position: absolute; top: 0.55rem; right: 0.55rem; width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; background: rgb(11 11 12 / .72); }
+.cover-update { position: absolute; top: 0.55rem; left: 0.55rem; width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; background: rgb(11 11 12 / .72); color: #f4f4f1; }
+.cover-update .aster-icon { width: 1.05rem; height: 1.05rem; }
 .cover-fav svg { width: 0.95rem; height: 0.95rem; fill: var(--ui-accent); }
 .cover-name {
   position: absolute;
@@ -911,7 +929,7 @@ button.stat-achievements:is(:hover, :focus-visible, .is-focused) .stat-label { c
 /* The count is a caption; the point of light stays on focus. */
 .filter-count { font-size: 1.3rem; font-weight: 520; letter-spacing: 0; color: var(--ui-ink-3); font-variant-numeric: tabular-nums; }
 .library-focus { position: absolute; left: var(--pad-x); bottom: 2.1rem; max-width: 60rem; display: flex; align-items: baseline; gap: 1.2rem; pointer-events: none; }
-.library-focus-name { font-size: 1.6rem; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-focus-name { font-size: 1.6rem; font-weight: 600; letter-spacing: -0.02em; padding-inline-end: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .library-focus-meta { display: flex; align-items: center; gap: 0.8rem; font-size: 1.02rem; color: var(--ink-2); white-space: nowrap; }
 .library-focus-meta .source-icon { width: 1rem; height: 1rem; }
 .meta-dot { width: 0.28rem; height: 0.28rem; border-radius: 50%; background: var(--ink-3); }

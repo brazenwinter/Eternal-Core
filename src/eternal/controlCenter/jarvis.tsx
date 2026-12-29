@@ -46,7 +46,7 @@ import "./jarvis23.css";
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
 type From = "home" | "tv" | "guard";
 /** One exchange: what was asked, what he said, from where; `act` is what A on the answer does. */
-type Exchange = { asked: string; answer: string; from: From; at: number; act?: { label: string; run: (leave: Leave) => void } };
+type Exchange = { asked: string; answer: string; from: From; at: number; act?: { label: string; run: (leave: Leave) => void }; game?: string };
 
 // The hold-Y panel keeps the last exchange in jarvis/home.ts (`useJarvisLast`, Core 2.3.0's Jarvis build). It's read
 // by name, so this card works on a build without it too (it then shows the widget's own exchanges and his line).
@@ -61,7 +61,10 @@ const useWidgetLast = create<{ last: Exchange | null; busy: string | null }>(() 
 
 function useLastExchange(): Exchange | null {
   const fromPanel = readHomeLast((state) => state.last);
-  const mine = useWidgetLast((state) => state.last);
+  const stored = useWidgetLast((state) => state.last);
+  const playing = useNowPlayingGame()?.id;
+  // An in-game answer belongs to its game: once that game closes or another starts, his newer lines come back.
+  const mine = stored && (!stored.game || stored.game === playing) ? stored : null;
   if (fromPanel && (!mine || fromPanel.at > mine.at)) return { ...fromPanel };
   return mine;
 }
@@ -115,7 +118,7 @@ async function askInGame(kind: GamePick, game: Game) {
     if (kind === "left") {
       const times = hltbCached(game) ?? await hltbFor(game).catch(() => null);
       const line = leftLine(game, times?.main, times?.extras);
-      useWidgetLast.setState({ last: { asked, answer: line.text, from: "tv", at: Date.now() } });
+      useWidgetLast.setState({ last: { asked, answer: line.text, from: "tv", at: Date.now(), game: game.id } });
       return;
     }
     const part = await wherePart(game);
@@ -123,7 +126,7 @@ async function askInGame(kind: GamePick, game: Game) {
       const answer = !part ? t("No walkthrough for {name} that I can find, sir.", { name: game.name })
         : part.index == null ? t("I can't place you yet, sir. The walkthrough has {count} parts.", { count: part.count })
         : part.title ? t("Part {n}, sir: {title}.", { n: part.index + 1, title: part.title }) : t("Part {n} of the walkthrough, sir.", { n: part.index + 1 });
-      useWidgetLast.setState({ last: { asked, answer, from: "tv", at: Date.now(),
+      useWidgetLast.setState({ last: { asked, answer, from: "tv", at: Date.now(), game: game.id,
         act: part ? { label: part.index != null ? t("Open the guide at part {n}", { n: part.index + 1 }) : t("Open the guide"), run: watchAt(game, part.video, part.index) } : undefined } });
       return;
     }
@@ -133,7 +136,7 @@ async function askInGame(kind: GamePick, game: Game) {
     const local = () => part?.index != null ? t("Nothing I can say without spoilers, sir. The guide has part {n} when you want it.", { n: part.index + 1 })
       : t("Nothing I can say without spoilers, sir.");
     const reply = await home.askJarvis(words, local);
-    useWidgetLast.setState({ last: { asked, answer: reply.text, from: reply.from, at: Date.now(),
+    useWidgetLast.setState({ last: { asked, answer: reply.text, from: reply.from, at: Date.now(), game: game.id,
       act: part ? { label: t("Open the guide"), run: watchAt(game, part.video, part.index) } : undefined } });
   } finally {
     useWidgetLast.setState({ busy: null });
@@ -306,7 +309,9 @@ export function JarvisPreview({ leave, active = false, priority = 0 }: { leave: 
     lastPage.current = page;
     if (!active || !card?.classList.contains("is-entered")) return;
     const selector = page === 1 ? "[data-cc-widget-control^='jarvis:home:']" : "[data-cc-widget-control]";
-    const here = document.activeElement instanceof HTMLElement && card.contains(document.activeElement) && document.activeElement.matches(selector);
+    // Core 3.4.0: the card's own document, which over a game is the Control Center's window.
+    const focusedNow = card.ownerDocument.activeElement as HTMLElement | null;
+    const here = !!focusedNow && card.contains(focusedNow) && typeof focusedNow.matches === "function" && focusedNow.matches(selector);
     if (here && !turned) return;
     const target = card.querySelector<HTMLElement>(selector);
     if (target) {

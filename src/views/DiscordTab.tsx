@@ -201,6 +201,9 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [opening, setOpening] = useState<string>();
+  const callAfter = useRef<string | null>(null); // a friend whose call waits for their DM to be found
+  const afterArrived = useRef(false);
+  const drafts = useRef<Record<string, string>>({}); // text kept when a send fails
   const [joining, setJoining] = useState<string>();
   const [signingIn, setSigningIn] = useState(false);
   const [sideOf, setSideOf] = useState<{ key: string; kind: "pins" | "threads" | "search" | "profile"; query?: string } | null>(null);
@@ -305,6 +308,11 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
   const menu = sheetHere;
   const visibleAuthor = active && !login && author && author.account === state?.accountId && author.guild === target?.guild && author.channel === target.channel && conversation?.messages.some(m => m.id === author.message && m.authorId === author.id) ? author : null;
   useLayoutEffect(() => { if (author && !visibleAuthor) setAuthor(null); }, [author, visibleAuthor]);
+  // A sheet whose subject went away (a deleted message, a friend sheet left behind) closes, so the shoulders and X work again.
+  useEffect(() => {
+    if (!sheetState) return;
+    if ((sheetState.kind === "friend" && section !== "friends") || (sheetHere && !sheetFor(sheetHere))) setSheet(null);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   function closeAuthor() {
     setAuthor(null);
     if (visibleAuthor) focusLater("chat", "msg:" + visibleAuthor.message);
@@ -314,7 +322,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     ? picturesOf(picture.id) : [];
   const viewing = picture && pictures[picture.index] ? picture : null;
   function showPicture(id: string, url?: string) {
-    if (!active || writing || menu || !convKey || !root.current) return;
+    if (!active || writing || !convKey || !root.current) return;
     const sources = picturesOf(id);
     const index = url ? sources.indexOf(url) : 0;
     if (!sources[index]) return;
@@ -384,6 +392,21 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     setAfterOpen(null);
     void act("call");
   }, [afterOpen, convKey, !!conversation]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The sign-in page draws no keyboard, so a prompt left open would hold the pad.
+  useEffect(() => { if (login) setPrompt(null); }, [login]);
+  // A call waiting for its chat is dropped once the chat fails, is left, the tab goes away or it waits too long.
+  useEffect(() => {
+    if (!afterOpen) { afterArrived.current = false; return; }
+    const here = convKey === "@me/" + afterOpen;
+    if (!active || (here && messagesRead.error)) { setAfterOpen(null); return; }
+    if (here) afterArrived.current = true;
+    else if (afterArrived.current) setAfterOpen(null);
+  }, [afterOpen, convKey, active, messagesRead.error]);
+  useEffect(() => {
+    if (!afterOpen) return;
+    const timer = window.setTimeout(() => setAfterOpen(null), 20000);
+    return () => window.clearTimeout(timer);
+  }, [afterOpen]);
 
   useEffect(() => {
     if (!jumpTo) return;
@@ -403,6 +426,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     const fail = () => {
       if (!live) return;
       live = false;
+      if (callAfter.current === opening) callAfter.current = null;
       setOpening(undefined);
       toast(t("Discord did not open the conversation"), "warn");
     };
@@ -413,6 +437,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
       if (!live) return;
       if (typeof answer === "string" && /^\d{16,20}$/.test(answer)) {
         live = false;
+        if (callAfter.current === opening) { callAfter.current = null; setAfterOpen(answer); }
         openDm(answer, true);
         return;
       }
@@ -579,10 +604,12 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     if (!person.messageable || !/^\d{16,20}$/.test(person.id)) return;
     setOpening(person.id);
   }
-  async function act(action: "send" | "call", text?: string) {
+  // Core 3.4.0 (code check 25): a reply passes the message it answers; the prompt's `done` ran an `act` from the render
+  // before setReplyTo, whose `replying` was still empty, so the reply went out as a plain message.
+  async function act(action: "send" | "call", text?: string, reply?: DiscordMessage) {
     if (busy || !target?.channel || !convKey) return;
     setBusy(true);
-    const key = convKey, { guild, channel } = target, answering = replying;
+    const key = convKey, { guild, channel } = target, answering = reply ?? replying;
     if (action === "send" && text) setPending((list) => [...list, { key, text, at: Date.now() }]);
     try {
       if (action === "send" && text) {
@@ -604,6 +631,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     } catch (error) {
       if (action === "send") {
         setPending((list) => list.filter((entry) => entry.key !== key || entry.text !== text));
+        if (text) drafts.current[key] = text; // the next Write starts with it
         if (answering) setReplyTo({ key, message: answering });
         toast(t(discordErrorText(discordErrorCode(error))), "warn");
       } else {
@@ -615,6 +643,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     } finally { setBusy(false); }
   }
   function write(initial = "") {
+    if (!initial && convKey && drafts.current[convKey]) { initial = drafts.current[convKey]; delete drafts.current[convKey]; }
     const name = section === "servers" ? "#" + (currentChannel()?.name ?? "") : "@" + (dms.find((entry) => entry.id === dmId)?.name ?? "");
     setPrompt({ title: t("Write a message"), hint: conversation?.replying ?? name, initial, multiline: true,
       done: (value) => { focusLater("chat", "compose"); if (value.trim()) void act("send", value.trim()); },
@@ -662,7 +691,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     setSheet(null);
     setReplyTo({ key, message: messageEntry });
     setPrompt({ title: t("Reply"), hint: t("Replying to {name}", { name: messageEntry.author }), initial: "", multiline: true,
-      done: (value) => { focusLater("chat", "compose"); if (value.trim()) void act("send", value.trim()); else cancelReply(); },
+      done: (value) => { focusLater("chat", "compose"); if (value.trim()) void act("send", value.trim(), messageEntry); else cancelReply(); },
       cancel: () => { cancelReply(); focusLater("chat", "msg:" + messageEntry.id); } });
   }
   function cancelReply() { setReplyTo(null); }
@@ -761,7 +790,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     if (current.kind === "friend") {
       const person = [...everyFriend, ...people].find((entry) => entry.id === current.id);
       if (!person) return undefined;
-      const reach = () => { setSheet(null); if (person.dm) setAfterOpen(person.dm); void message(person); };
+      const reach = () => { setSheet(null); callAfter.current = person.dm ? null : person.id; if (person.dm) setAfterOpen(person.dm); void message(person); };
       return { title: person.name, rows: [
         { key: "write", label: t("Send a message"), icon: "message", run: () => { setSheet(null); void message(person); } },
         { key: "call", label: t("Start voice call"), icon: "phone", run: reach },
@@ -899,6 +928,8 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
       if (action === "b") { dropdown.close(); return "silent"; }
       return "silent";
     }
+    // Core 3.4.0 (code check 26): B closes any open sheet first, even one with nothing focusable in it.
+    if (menu && action === "b") { closeMenu(); return; }
     if (!login && !menu && (action === shoulder[0] || action === shoulder[1])) {
       const at = SECTIONS.findIndex((entry) => entry.id === section);
       const next = at + (action === shoulder[0] ? -1 : 1);
@@ -914,6 +945,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     }
     const current = document.activeElement instanceof HTMLElement && root.current?.contains(document.activeElement)
       ? document.activeElement.closest<HTMLElement>("[data-dc-item]") : null;
+    if (action === "b" && menu && !current?.closest("[data-dc-modal]")) { closeMenu(); return; }
     if (!current) {
       // Focus was elsewhere (a click outside, a row that went away): come back first.
       if (action === "b") { if (embedded) { embedded.onExit(); return; } return false; }
@@ -959,7 +991,7 @@ export function DiscordTab({ active, embedded }: { active: boolean; embedded?: {
     onPins: () => void showSide("pins"), onThreads: () => void showSide("threads"), onNotify: () => void notifications(),
     onOpenThread: (id: string, name: string) => { if (!guildId) return; setThreadBy((all) => ({ ...all, [guildId]: { id, name, kind: "text" } }));
       setChannelBy((all) => ({ ...all, [guildId]: id })); setSideOf(null); focusLater("chat", "compose"); },
-    onImage: showPicture,
+    onImage: (id: string, url: string) => { if (!menu) showPicture(id, url); },
     onReact: (id: string, emoji: string) => void react(id, emoji),
     onAddReaction: (id: string) => { if (convKey) { setSheet({ kind: "react", key: convKey, id }); focusLater("menu"); } },
     onEmoji: () => { if (convKey) { setSheet({ kind: "compose", key: convKey }); focusLater("menu"); } },

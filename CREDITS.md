@@ -8,6 +8,16 @@ Aster is a modified fork of [Mantel](https://github.com/jarto666/mantel) by [jar
 
 Aster's handling of game windows in Gaming Mode (focus, fullscreen, overlays) follows the behaviour of [Gamescope](https://github.com/ValveSoftware/gamescope) by Valve (BSD-2-Clause), reimplemented for Windows. No Gamescope code is included.
 
+[ILDaviz](https://github.com/ILDaviz) contributes code to Aster through [pull requests](https://github.com/LoZazaMastro/Aster/pulls?q=is%3Apr+author%3AILDaviz): installing into the default games folder before it exists, the Control Center over a game at every screen scale, signing in to Windows automatically for Gaming Mode, and the first version of the Lossless Scaling integration.
+
+**Aster Vision** is the in-game drawing engine of Aster, by LoZazaMastro. Whoever reuses it keeps its name and its credit: the terms are in [NOTICE.md](src-tauri/in-game/NOTICE.md).
+
+Core 3.5.0 contains Aster Vision by LoZazaMastro, https://github.com/LoZazaMastro/Aster, changed for Core (based on Aster Vision): it is off for every game, turned on per game, and never where Core's anti-cheat check is not clear.
+
+Aster Vision follows the order of a frame in [MangoHud](https://github.com/flightlessmango/MangoHud) by flightlessmango and contributors (MIT) and the rules of the Khronos [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader). The way into Direct3D 11 follows [ReShade](https://github.com/crosire/reshade) by crosire (BSD-3-Clause). Written anew for Aster; no code of theirs is included, except the Vulkan definitions, which come from the Khronos [headers](https://github.com/KhronosGroup/Vulkan-Headers) (Apache-2.0 or MIT).
+
+The way windows are made full screen (frame off, sized to the screen, then maximized) follows [Borderless Gaming](https://github.com/andrewmd5/Borderless-Gaming) by andrewmd5 (GPL-2.0), written again for Aster. No Borderless Gaming code is included.
+
 Parts of Aster come from [Playhub](https://github.com/LoZazaMastro/Playhub) and its plugins, by LoZazaMastro and contributors. Each original project keeps its own license.
 
 ## Features and assets
@@ -27,6 +37,7 @@ Parts of Aster come from [Playhub](https://github.com/LoZazaMastro/Playhub) and 
 - A ROM shows the title its own market knows it by, as [RomMeta](https://github.com/divanikus/rom-meta) by divanikus (MIT) keeps regional titles with their releases. No RomMeta code is included.
 - GOG achievements read without GOG Galaxy ask for the game's token and the player's language the way [Comet](https://github.com/imLinguin/comet) by imLinguin and contributors (Apache-2.0) does. No Comet code is included.
 - Battle.net installs and updates are followed through the Agent's own product.db, read with the field layout of the [Lutris](https://github.com/lutris/lutris) Battle.net reader by the Lutris team (GPL-3.0-or-later). Aster only reads the file; Battle.net does the downloading.
+- The power limit of a handheld PC goes through the interface its maker left on it, with the ids and ranges found by [G-Helper](https://github.com/seerge/g-helper) by seerge, [Panel de Control](https://github.com/Hooandee/panel-de-control) by Hooandee and [Lenovo Legion Toolkit](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit) by its team (all GPL-3.0). Written again for Aster.
 
 ## Libraries
 
@@ -70,12 +81,15 @@ Distributed with Aster unmodified, except Cemu, under their own licenses. Versio
 | [QuickJS-NG](https://github.com/quickjs-ng/quickjs) 0.18.0 | QuickJS-NG contributors | MIT | Game themes |
 | [mpv](https://mpv.io/) (libmpv, [zhongfly](https://github.com/zhongfly/mpv-winbuild) LGPL build) | mpv contributors | LGPL-2.1-or-later | Video player |
 | [libmpv-wrapper](https://github.com/nini22P/libmpv-wrapper) 0.1.1 | nini22P | see project | Video player |
+| [Anime4K](https://github.com/bloc97/Anime4K) 4.0.1, six GLSL shaders (mode A, HQ) | bloc97 | MIT (the two AutoDownscalePre files: public domain) | Sharper 1080p anime in Stremio (Core) |
 | [7-Zip](https://www.7-zip.org/) 26.06 | Igor Pavlov | LGPL-2.1 with the unRAR restriction | RAR texture packs |
 | [Cemu](https://github.com/cemu-project/Cemu) 2.6, Aster build with a TV-frame marker | Team Cemu and contributors | MPL-2.0 | Wii U emulation |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 (sherpa-onnx-c-api.dll) | k2-fsa (Next-gen Kaldi) | Apache-2.0 | Core's own listening (Core 2.5.0) |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2, as built by sherpa-onnx | Microsoft | MIT | Core's own listening (Core 2.5.0) |
 | [libvirtualgamepad](https://github.com/Nonary/libvirtualgamepad) 0.1.0-beta.10, signed driver catalog | Chase Payne (Nonary) | MIT | Xbox One controller driver |
 | [usbip-win2](https://github.com/vadimgrn/usbip-win2) 0.9.8.1, drivers only | Vadym Hrynchyshyn | BSD-2-Clause | Xbox 360 controller driver |
+| [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (Chromium build from its own releases; source: [gorhill/uBlock](https://github.com/gorhill/uBlock), platform/mv3) | Raymond Hill and contributors | GPL-3.0 (ShopAddons/uBlock-Origin-Lite-LICENSE.txt) | Blocking ads in Core's shop window (Core 3.5.0) |
+| [autoconsent](https://github.com/duckduckgo/autoconsent) 19.6.0, its standalone build | DuckDuckGo | MPL-2.0 (licenses/autoconsent/LICENSE) | Refusing cookie prompts in Core's shop window, the most private choice, never "accept all" (Core 3.5.0) |
 
 Team Cemu does not publish or support Aster's Cemu build. The patch is included with it.
 
@@ -95,6 +109,7 @@ Downloaded from their official sources when a feature needs them, and checked ag
 - [Xenia Canary game-patches](https://github.com/xenia-canary/game-patches), for Xbox 360 games.
 - The empty Xbox hard disk image from the [xemu project](https://github.com/xemu-project/xemu-dashboard).
 - Core 2.5.0: [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (int8 ONNX export by the sherpa-onnx project), by NVIDIA, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), for Core's own listening; downloaded only when you press Download in Core. NVIDIA does not endorse Core. Details: docs/eternal/LICENSES-VOICE.md.
+- [OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0), for the games where the player turns it on, with the licenses of the libraries it includes.
 - [xbased](https://github.com/crazyriddler/xbased) by crazyriddler (GPL-3.0-or-later), for original Xbox games, with its game patches and its icon. xbased builds on the work of the [xemu project](https://xemu.app/) and hakuX.
 - [xemu](https://github.com/xemu-project/xemu) by the xemu project, for an original Xbox already set up with it: Core keeps it beside xbased. Under its own license.
 - Core 3.3.0: [Cemu graphic packs](https://github.com/cemu-project/cemu_graphic_packs), and the cheat and patch lists named in [docs/eternal/CREDITS.md](docs/eternal/CREDITS.md), each read only when a game's cheats or patches are opened or patch updates are on. Each keeps its own license.

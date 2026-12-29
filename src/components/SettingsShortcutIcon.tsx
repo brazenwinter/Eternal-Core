@@ -1,5 +1,6 @@
 import { ShortcutGlyph, useShortcutIcons } from "./ShortcutGlyph";
 import { AsterIcon } from "./AsterIcon";
+import { AsterVisionIcon } from "./AsterVisionIcon";
 import { SettingsServiceIcon } from "./SettingsServiceIcons";
 import type { ReactNode } from "react";
 
@@ -15,6 +16,8 @@ const settingsIcons: Record<string, string> = {
   "emulation-widescreen-download": "download",
   "emulation-textures-download": "download",
   "emulation-textures-manage": "texture",
+  "optiscaler-auto": "arrows-maximize",
+  "optiscaler-games": "list-check",
   "emulation-folders": "folders",
   "emulation-custom-emulator": "browser-plus",
   // Andrea, 11 Dec (E74): the fields of the RetroAchievements sign-in in setup.
@@ -127,6 +130,9 @@ const settingsIcons: Record<string, string> = {
   "news-topics": "tags",
   "weather": "map-pin",
   "weather-units": "temperature",
+  "gaming-auto-sign-in": "user-check",
+  "gaming-wake-password": "moon",
+  "gaming-lock-on-exit": "shield-lock",
   "gaming-stream-services": "broadcast",
   "xbox-game-bar": "brand-xbox",
   "gaming-hide-pointer": "pointer-off",
@@ -150,6 +156,9 @@ const settingsIcons: Record<string, string> = {
   "power-plan": "adjustments-bolt",
   "power-boost": "bolt",
   "power-downloads": "moon-off",
+  "handheld:power": "gauge",
+  "handheld:charge": "shield-bolt",
+  "handheld:app:": "device-gamepad-2",
   "windows-update": "download",
   "windows-current": "check",
   "windows-ready": "download",
@@ -218,6 +227,19 @@ const settingsIcons: Record<string, string> = {
   "amd:display_saturation": "droplet",
   "amd:display_temperature": "temperature",
   "nvidia:": "cpu",
+  "lossless:frames": "keyframes",
+  "lossless:mode": "timeline",
+  "lossless:multiplier": "multiplier-2x",
+  "lossless:older-mode": "multiplier-2x",
+  "lossless:target": "target-arrow",
+  "lossless:flow": "wind",
+  "lossless:performance": "rocket",
+  "lossless:scaling": "arrows-maximize",
+  "lossless:sharpness": "aperture",
+  "lossless:fps": "gauge",
+  "lossless:sync": "refresh",
+  "lossless:auto": "player-play",
+  "widget-lossless": "maximize",
   "retry-folders": "folder-search",
   "category-accounts": "users",
   "category-center": "adjustments-horizontal",
@@ -253,6 +275,10 @@ const settingsIcons: Record<string, string> = {
   "emulator-detect": "device-gamepad",
   "emulator-root": "folder-cog",
   "emulator-profile-": "cpu",
+  "free-temporary": "clock-down",
+  "free-recycle": "trash",
+  "free-steam-shaders": "device-gamepad",
+  "free-graphics": "cpu",
   "backup-create": "archive",
   "backup-restore": "archive-off",
   "artwork-sources": "key",
@@ -326,7 +352,7 @@ const settingsIcons: Record<string, string> = {
 function iconName(id: string) {
   if (settingsIcons[id]) return settingsIcons[id];
   if (id.startsWith("notice-") && id.endsWith("-delivery")) return "bell";
-  const prefix = ["music-folder-", "game-folder-", "emulator-profile-", "emu-auto-", "amd:", "nvidia:", "network-wifi:", "network-cable:"].find((prefix) => id.startsWith(prefix));
+  const prefix = ["music-folder-", "game-folder-", "emulator-profile-", "emu-auto-", "amd:", "nvidia:", "network-wifi:", "network-cable:", "handheld:app:"].find((prefix) => id.startsWith(prefix));
   return prefix && settingsIcons[prefix];
 }
 
@@ -337,12 +363,13 @@ function brandWidget(id: string) {
   return id === "widget-discord" ? "discord" as const : id === "widget-steamFriends" ? "steam" as const : undefined;
 }
 
-export function hasSettingsShortcut(id: string) { return achievementLogo(id) || brandWidget(id) !== undefined || !!iconName(id); }
+export function hasSettingsShortcut(id: string) { return id === "in-game" || achievementLogo(id) || brandWidget(id) !== undefined || !!iconName(id); }
 
 export function SettingsShortcutIcon({ id, fallback }: { id: string; fallback?: ReactNode }) {
   const name = iconName(id) ?? "adjustments";
   const brand = brandWidget(id);
-  const catalog = useShortcutIcons(!brand && !achievementLogo(id));
+  const catalog = useShortcutIcons(!brand && !achievementLogo(id) && id !== "in-game");
+  if (id === "in-game") return <AsterVisionIcon />;
   if (brand) return <AsterIcon name={brand} />;
   if (achievementLogo(id)) return <span className="aster-icon" aria-hidden="true"><SettingsServiceIcon service={id} /></span>;
   const icon = catalog?.[name + "-outline"];

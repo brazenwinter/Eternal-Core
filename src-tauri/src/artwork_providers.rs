@@ -1378,13 +1378,17 @@ fn load_credentials(state: &AppState, provider: &str) -> Credentials {
     Credentials { key: read("key"), client_id: read("clientId"), access_token: read("accessToken") }
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 pub(crate) fn artwork_provider_keys(state: tauri::State<'_, AppState>) -> Vec<String> {
-    let user = state.user.lock().unwrap();
-    SECRET_FIELDS.iter().filter_map(|(provider, field)| {
-        let entry = format!("{provider}:{field}");
-        user.accounts.artwork_secrets.get(&entry).and_then(|value| secret::open_sealed(value)).map(|_| entry)
-    }).collect()
+    // Core 3.4.0: the sealed values are copied and the lock let go before they're opened.
+    let sealed: Vec<(String, String)> = {
+        let user = state.user.lock().unwrap();
+        SECRET_FIELDS.iter().filter_map(|(provider, field)| {
+            let entry = format!("{provider}:{field}");
+            user.accounts.artwork_secrets.get(&entry).map(|value| (entry, value.clone()))
+        }).collect()
+    };
+    sealed.into_iter().filter_map(|(entry, value)| secret::open_sealed(&value).map(|_| entry)).collect()
 }
 
 #[tauri::command]
@@ -1443,7 +1447,11 @@ pub(crate) async fn artwork_provider_games(state: tauri::State<'_, AppState>,
         return Ok(nintendo(&http, query, None).await?.into_iter().map(|(game, _)| game).collect());
     }
     let hits = game_rows(&http, &provider, query, None, language, &credentials).await?;
-    let ids = selection(&hits, query, None, |(game, _)| Some(game.id.clone()), |(game, _)| Some(game.title.as_str()));
+    let mut ids = selection(&hits, query, None, |(game, _)| Some(game.id.clone()), |(game, _)| Some(game.title.as_str()));
+    // Core 3.4.0: the score only orders a manual search. Games it doesn't score («The Legend of Zelda» for «Zelda»,
+    // «Pokémon» for «Pokemon») follow in the provider's own order instead of being hidden.
+    let ranked: HashSet<usize> = ids.iter().copied().collect();
+    ids.extend((0..hits.len()).filter(|index| !ranked.contains(index)));
     let mut seen = HashSet::new();
     // Andrea, 11 Dec: LaunchBox shows every game it finds (it answers with about fifty at most); the others keep 12.
     let limit = if provider == "launchbox" { usize::MAX } else { 12 };

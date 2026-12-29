@@ -1,4 +1,5 @@
 import { SuspendedSurface } from "./surface";
+import { isAdult } from "./eternal/adult/adult"; // Core 3.5.0 (drawing 61)
 import { AsterLoader } from "./components/AsterLoader";
 import { SteamLicense, useSteamLicense } from "./components/SteamLicense";
 import { AsterListening } from "./components/AsterListening";
@@ -31,7 +32,7 @@ import { useDiscordMusicHold } from "./discord";
 import "./steamFriendNotices";
 import "./musicLastSource";
 import { diveIntoEye, HomeIntro } from "./components/HomeIntro";
-import { homeIntroPlaying, introPupil, useHomeIntroPlaying } from "./homeIntro";
+import { homeIntroPlaying, introPupil, useHomeIntro, useHomeIntroPlaying } from "./homeIntro";
 import { ModeTransition } from "./components/GamingSplash";
 import "./components/startup-welcome.css";
 import { AsterIntro, introDuration, STARTUP_INTRO_VARIANT } from "./components/AsterIntro"; // Core: introDuration
@@ -58,8 +59,8 @@ import { PadShortcutsNote } from "./components/PadShortcuts";
 import { tabOrder, timeText, TopBar, useClock } from "./components/TopBar";
 import { useShellWeather, type ShellWeather } from "./components/TopBarWeather";
 import { WeatherMark } from "./components/WeatherMark";
-import { api, isTauri, toSrc } from "./api";
-import { cancelPreloads, loadImage, Priority } from "./artLoader";
+import { api, isTauri } from "./api";
+import { cancelPreloads, loadImage, logoSrc, Priority } from "./artLoader";
 import { publishRuntimeMode, refreshRuntimeMode, useRuntimeMode } from "./runtimeMode";
 import { dateText } from "./clock";
 import { updateRuntimeIcon } from "./runtimeIcon";
@@ -86,13 +87,10 @@ import { activeDownload, downloadLease } from "./downloadActivity";
 import { useActivityRows } from "./activityRows";
 import { logoViewBox } from "./util";
 import { weatherConditionName } from "./weatherLocations";
-import { Details } from "./views/Details";
 import { GamePass, XboxStore } from "./views/GamePass";
 import { Apps } from "./views/Apps";
 import { Home } from "./views/Home";
 import { Library } from "./views/Library";
-import { Settings } from "./views/Settings";
-import { Setup } from "./views/Setup";
 import { Steam } from "./views/Steam";
 import { CoreViews } from "./eternal/CoreViews"; // Core: Core's own tabs and pages
 import { tabOn, useSettledView } from "./eternal/look/settle"; // Core 3.3.0 (tour Motion): tabs learn a page change in a transition
@@ -101,6 +99,8 @@ import { runShell } from "./eternal/controls/shortcuts"; // Core 3.0.0: a tap of
 import { coreSaverChosen } from "./eternal/motion/saver"; // Core
 import { coreMarksOn } from "./eternal/shell/marks"; // Core 2.2.0: View tap
 import { ASTER_STARTUP, MOTION_WHATEVER_WINDOWS_SAYS } from "./eternal/asterGuards"; // Core 3.3.0: Aster's own questions at start
+/** Core 3.4.0 (N0609): the longest the welcome waits for the account checks before Core is usable. */
+const STARTUP_SERVICES_CAP = 8000;
 
 /** One minute, the shortest choice in Settings › Show the screensaver after (Andrea, 9 Dec). */
 const AMBIENT_AFTER = 60_000;
@@ -146,6 +146,7 @@ const WARM_CODE: Partial<Record<string, () => Promise<unknown>>> = {
   spotify: () => import("./views/MediaTab"),
   youtubeMusic: () => import("./views/YouTubeMusicTab"),
   streaming: () => import("./views/StreamingTab"),
+  settings: () => import("./views/Settings"), // Core 3.4.0
 };
 // News is read ahead on its own (preloadHeadlines); Discord connects when it mounts, so it waits to be opened.
 const WARM_VIEWS = new Set(["apps", "library", "steam", "gamepass", "xboxstore", "settings", "music", "spotify", "youtubeMusic", "streaming"]);
@@ -193,8 +194,11 @@ const LibraryTab = memo(Library);
 const SteamTab = memo(Steam);
 const GamePassTab = memo(GamePass);
 const XboxStoreTab = memo(XboxStore);
-const SettingsTab = memo(Settings);
-const Page = memo(Details);
+// Core 3.4.0 ("Lighter and quicker"): Settings, Setup and a game's page load their code when first opened (Settings is also
+// prepared ahead with the other tabs, WARM_CODE), not at start.
+const SettingsTab = lazy(() => import("./views/Settings").then((module) => ({ default: memo(module.Settings) })));
+const Page = lazy(() => import("./views/Details").then((module) => ({ default: memo(module.Details) })));
+const Setup = lazy(() => import("./views/Setup").then((module) => ({ default: module.Setup })));
 const Menu = memo(QuickMenu);
 const SearchOverlay = memo(Search);
 const CoreViewsLayer = memo(CoreViews); // Core 3.3.0 (tour Motion): Core's tabs and pages render when their props change, not with every App render
@@ -306,7 +310,7 @@ function useShowcase(ambient: boolean) {
   useEffect(() => {
     if (!ambient) return;
     const state = useStore.getState();
-    const pool = [...new Set(state.games.filter((game) => !game.hidden && isGame(game)).map((game) => game.id))];
+    const pool = [...new Set(state.games.filter((game) => !game.hidden && isGame(game) && !isAdult(game)).map((game) => game.id))]; // Core 3.5.0: the screensaver never plays an adult game's trailer
     let stopped = false;
     const timers = new Map<number, () => void>();
     const wait = (ms: number) => new Promise<void>((resolve) => {
@@ -471,7 +475,7 @@ function useShowcase(ambient: boolean) {
     const prepare = (next: ShowcasePick) => {
       useStore.setState({ showcaseNextVideo: { id: next.id, status: "loading" } });
       const logo = gameById(next.id)?.art.logo[0];
-      const src = logo ? toSrc(logo) : "";
+      const src = logo ? logoSrc(logo) : "";
       cancelPreloads(new Set(src ? [src] : []), Priority.near, "screensaver-logo");
       if (!src) return;
       void loadImage(src, Priority.preload, "screensaver-logo").then((image) => {
@@ -996,6 +1000,8 @@ export function App() {
   const textEntry = useTextEntryActive();
   const [startupError, setStartupError] = useState("");
   const [startupServicesReady, setStartupServicesReady] = useState(false);
+  // Core 3.4.0 (N0609): every status has answered (the tab check waits for this; the welcome waits at most STARTUP_SERVICES_CAP).
+  const [startupServicesSettled, setStartupServicesSettled] = useState(false);
   const [welcomePhase, setWelcomePhase] = useState<"waiting" | "diving" | "leaving" | "finished">("waiting");
   const welcomeSurface = useRef<HTMLDivElement>(null);
   const [welcomeStart, setWelcomeStart] = useState<number | null>(null);
@@ -1078,9 +1084,23 @@ export function App() {
       return () => window.clearTimeout(id);
     }
   }, [idle, gameRunning, launching, overlay, gameVeil, controlCenterTarget]);
+  // Under the sheet the scene is not drawn (control-center.css), and what is not drawn cannot keep the focus:
+  // the control that had it gets it back when the sheet goes.
+  const focusUnderVeil = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (gameVeil) { focusUnderVeil.current = document.activeElement; return; }
+    const held = focusUnderVeil.current;
+    focusUnderVeil.current = null;
+    if (held instanceof HTMLElement && held.isConnected && document.activeElement === document.body && !held.closest("[inert]")) {
+      held.focus({ preventScroll: true });
+    }
+  }, [gameVeil]);
   const showingLaunch = !!launching && !prefs?.gameMedia?.[launching.id]?.curtain?.hidden;
   const setupStep = useStore((s) => s.setupStep);
   const setup = setupStep !== null;
+  // Core 3.4.0: Setup's code loads the first time it shows, and stays mounted after (its closing fade and clean-up).
+  const [setupSeen, setSetupSeen] = useState(setup);
+  if (setup && !setupSeen) setSetupSeen(true);
   useEffect(() => {
     if (!setup) return;
     closeMusicStage();
@@ -1096,6 +1116,8 @@ export function App() {
   const license = useSteamLicense();
   const ambientReady = loaded && welcomePhase === "finished" && !startupError && !setup;
   const watchingTrailer = useStore((s) => s.watching);
+  // The hours asleep are not a quiet spell: the screensaver started at the wake, under the opening.
+  const waking = useHomeIntro((s) => s.waking);
   const emulationSetupOpen = useStore((s) => !!s.emulationSetupCount);
   // Andrea, 11 Dec: from every tab and every game page, except while a film or a series plays (Stremio, or a local
   // file from its downloads), with music full screen, the window manager or the Control Center open, and during
@@ -1104,19 +1126,19 @@ export function App() {
   const ambientAllowed = !idle && !gameRunning && prefs?.ambient !== false && !overlay && !dashboard &&
     !navigationOpen && !navigationClosing && !navigationGuidePending && !controlCenterGuidePending && !incomingCall &&
     !musicFullscreen && !launching && !license.request && hasGames && !updateShown && !youtubeInFront &&
-    !cinemaPlayerOpen && !watchingTrailer && !emulationSetupOpen;
+    !cinemaPlayerOpen && !watchingTrailer && !emulationSetupOpen && !waking;
   const ambientInterrupted = setup || emulationSetupOpen || emulationLoading || newsReaderOpen || !!menuGame || !!license.request;
   const ambient = useAmbient(ambientReady, ambientAllowed, (prefs?.ambientSeconds ?? AMBIENT_AFTER / 1000) * 1000, ambientInterrupted);
   useShowcase(ambient && !coreSaverChosen(prefs)); // Core: Core's screensaver instead of the trailers (src/eternal/motion/saver.tsx)
   const warm = useWarmTabs(ambientReady && !gameRunning && !idle && !launching && !updateShown);
   const emulationAvailable = useStore(hasEmulatedGames);
   useEffect(() => {
-    if (!loaded || !startupServicesReady) return;
+    if (!loaded || !startupServicesSettled) return;
     const order = tabOrder();
     if (!order.includes(view) && !mediaFromHome && !(view === "home" && navigationGuidePending)) {
       useStore.setState({ view: order[0], detailsId: null, detailsBackToSearch: false });
     }
-  }, [view, prefs, sources, accounts, links, mediaFromHome, loaded, startupServicesReady, navigationGuidePending, emulationAvailable]);
+  }, [view, prefs, sources, accounts, links, mediaFromHome, loaded, startupServicesSettled, navigationGuidePending, emulationAvailable]);
 
   useEffect(() => {
     let mainFocused = document.hasFocus();
@@ -1358,11 +1380,14 @@ export function App() {
       }, useStore.getState().overlay === "menu" || useStore.getState().gameVeil ? 420 : 60);
     };
     window.addEventListener("focus", scheduleRefresh);
-    void Promise.allSettled([
+    const settled = Promise.allSettled([
       measureStartup("stremio-status", stremioStatus),
       measureStartup("music-status", refreshMusicAccounts),
       gamingMode,
-    ]).then(() => {
+    ]);
+    void settled.then(() => { if (!cancelled) setStartupServicesSettled(true); });
+    // Core 3.4.0 (N0609): one slow account check (network not up yet) no longer holds the welcome screen and every press.
+    void Promise.race([settled, new Promise((done) => window.setTimeout(done, STARTUP_SERVICES_CAP))]).then(() => {
       if (cancelled) return;
       startupMark("services-ready");
       setStartupServicesReady(true);
@@ -1520,6 +1545,8 @@ export function App() {
 
   const openNavigation = () => {
     if (!orbitAvailable || navigationOpen) return; // Core 2.5.0: Orbit from every screen (was navigationAvailable)
+    // Core 3.4.0 (N0610): a Home press waiting for this close (Control Center, window manager) keeps it: never turned round.
+    if (navigationClosing && navigationWaiters.current.length) return;
     // Core 3.0.0 (quality bar, "New input always interrupts a move at once"; G-motion.md): L3 while Orbit closes turns the
     // close round from where it is (AnimatePresence brings the same child back) instead of being ignored for up to 0.47 s.
     if (navigationClosing) { selectedSection.current = null; setNavigationClosing(false); }
@@ -1532,12 +1559,7 @@ export function App() {
     setNavigationClosing(true);
     setNavigationOpen(false);
   };
-  const selectSection = (section: typeof view) => {
-    if (!orbitAvailable || navigationClosing || selectedSection.current !== null) return; // Core 2.5.0: Orbit opens from every screen
-    selectedSection.current = section;
-    closeNavigation();
-    if (section === view && viewActive && !dashboard) return;
-
+  const showSection = (section: typeof view) => {
     closeMusicStage();
     if (dashboard) {
       setDashboard(false);
@@ -1550,18 +1572,21 @@ export function App() {
     });
     if (section === "settings") openAsterSettings();
   };
+  const selectSection = (section: typeof view) => {
+    if (!orbitAvailable || navigationClosing || selectedSection.current !== null) return; // Core 2.5.0: Orbit opens from every screen
+    selectedSection.current = section;
+    closeNavigation();
+    if (section === view && viewActive && !dashboard) return;
+    showSection(section);
+  };
   // Core 2.0.0: hold L3 goes Home from any screen, Orbit open or not; Settings for a shortcut (src/eternal/controls; 2.3.0: no hold View).
+  // Core 3.4.0 (N0611): the window manager closes too, as when Orbit picks a page (showSection does it).
   const coreGoTo = (section: "home" | "settings") => {
     if (navigationOpen) return selectSection(section);
     if (!navigationAvailable) return; // Core 3.0.0: hold L3 goes Home while Orbit is still closing too (it used to be dropped)
-    closeMusicStage();
-    useStore.setState({
-      ...(section === "settings" ? {} : { view: section }),
-      overlay: null, gameMenu: null, installAsk: null, cancelAsk: null, accountAsk: null, youtubeSiteOpen: false,
-      detailsId: null, detailsBackToSearch: false, resumeSearch: false, mediaFromHome: false, mediaFolderId: null,
-    });
-    if (section === "settings") openAsterSettings();
+    showSection(section);
   };
+  // Core 3.5.0: Aster 1.3's hold Back for Home (useBackHome) is left out: Vonn's rule, B never means Home (sorted category 3).
   const navigationExit = () => {
     navigationOnScreen.current = false;
     setNavigationClosing(false);
@@ -1571,6 +1596,13 @@ export function App() {
   useEffect(() => {
     if (!navigationAvailable && navigationOnScreen.current) void waitForNavigation();
   }, [navigationAvailable, waitForNavigation]);
+  // Core 3.5.0 (code check N0613): Orbit hidden by an update offer or a licence sheet closes for real, so it doesn't open
+  // again by itself when that sheet goes.
+  useEffect(() => {
+    if (orbitAvailable) return;
+    if (navigationOnScreen.current) void waitForNavigation();
+    else setNavigationOpen(false);
+  }, [orbitAvailable, waitForNavigation]);
   useEffect(() => {
     if (!navigationOpen) return;
     const selector = ".aster-inline-keyboard, .aster-text-prompt";
@@ -1671,7 +1703,7 @@ export function App() {
         <XboxStoreTab active={on("xboxstore")} />
       </RetainedTab>
       <RetainedTab selected={view === "settings"} shown={settled.shown === "settings"} warm={warm.has("settings")}>
-        <SettingsTab active={on("settings")} />
+        <Suspense fallback={null}><SettingsTab active={on("settings")} /></Suspense>
       </RetainedTab>
       {/* Views mounted on demand fade out as they leave, like the retained tabs: never a cut, never two at once. */}
       <OnDemandView selected={view === "news" && (viewActive || dashboard) && !setup}>{() => <main className="news-tab-view"><NewsWidget primary /></main>}</OnDemandView>
@@ -1696,7 +1728,7 @@ export function App() {
       <CoreControls available={coreShellAvailable} booting={coreBooting} fullScreenVideo={cinemaPlayerOpen} dashboard={dashboard}
         orbitAvailable={orbitAvailable} view={view} shellShortcuts={shellShortcuts} navigationOpen={navigationOpen}
         navigationClosing={navigationClosing} openNavigation={openNavigation} closeNavigation={closeNavigation} goTo={coreGoTo} />{/* Core 2.0.0: one controller scheme */}{/* Core: Core's own tabs and pages (src/eternal/CoreViews.tsx) */}
-      <AnimatePresence>{!setup && detailsId && <Page key="details-page" />}</AnimatePresence>
+      <Suspense fallback={null}><AnimatePresence>{!setup && detailsId && <Page key="details-page" />}</AnimatePresence></Suspense>
       </div>
       </SuspendedSurface.Provider>
       <Menu target={dashboard && !holdingCenter ? undefined : controlCenterTarget} hidden={dashboard && !holdingCenter && !centerOverDashboard} onPanelExited={panelExited} />
@@ -1726,7 +1758,7 @@ export function App() {
       <SuspendedSurface.Provider value={pageSuspended}>
       {!setup && <CancelPrompt />}
       {!setup && <StoreAccountPrompt />}
-      <Setup paused={overlay === "menu"} />
+      {setupSeen && <Suspense fallback={null}><Setup paused={overlay === "menu"} /></Suspense>}
       <UpdateOffer />
       <NewConsoleOffer />
       <XboxSavesNotice ready={ambientReady && !setup} />
@@ -1761,6 +1793,7 @@ export function App() {
       {!startupError && <div className="home-intro-veil" aria-hidden="true" />}
     </div>}
     <HomeIntro />
+    {/* Core 3.5.0: Aster 1.3's start animation on wake (WakeIntro) is left out: Core plays its own on wake (sorted category 3). */}
     <ModeTransition />
     </MotionConfig>
   );

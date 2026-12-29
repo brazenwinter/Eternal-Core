@@ -78,7 +78,7 @@ export function useScrollFocus(
   // Before paint: the frame that first shows the new focus is also the first frame of the move.
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!enabled || document.documentElement.hasAttribute("data-pointer-navigation")) {
+    if (!enabled || (box?.ownerDocument ?? document).documentElement.hasAttribute("data-pointer-navigation")) {
       if (box && axis === "y" && retarget) stopGridScroll(box);
       return;
     }
@@ -145,7 +145,7 @@ const glides = new WeakMap<HTMLElement, { axis: ScrollAxis; target: number; posi
 
 function stopGlide(box: HTMLElement) {
   const glide = glides.get(box);
-  if (glide) cancelAnimationFrame(glide.frame);
+  if (glide) box.ownerDocument.defaultView?.cancelAnimationFrame(glide.frame);
   glides.delete(box);
 }
 
@@ -180,7 +180,8 @@ function glideScroll(box: HTMLElement, wanted: number, axis: ScrollAxis = "x") {
   }
   const position = positionOf();
   if (Math.abs(position - target) < 0.5) return;
-  const started = performance.now();
+  const view = box.ownerDocument.defaultView ?? window;
+  const started = view.performance.now();
   const fresh = { axis, target, position, velocity: 0, written: position, frame: 0, at: started };
   glides.set(box, fresh);
   const step = (now: number) => {
@@ -206,9 +207,9 @@ function glideScroll(box: HTMLElement, wanted: number, axis: ScrollAxis = "x") {
     else box.scrollTo({ top: fresh.position, behavior: "instant" });
     fresh.written = positionOf();
     if (done) glides.delete(box);
-    else fresh.frame = requestAnimationFrame(step);
+    else fresh.frame = view.requestAnimationFrame(step);
   };
-  fresh.frame = requestAnimationFrame(step);
+  fresh.frame = view.requestAnimationFrame(step);
 }
 
 /** Columns of the CSS grid `ref`, so up/down moves straight. */

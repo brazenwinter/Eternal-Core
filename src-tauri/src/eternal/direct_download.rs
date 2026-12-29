@@ -15,7 +15,7 @@ use tokio::io::AsyncWriteExt;
 
 pub const PREFIX: &str = "core-";
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
-    .connect_timeout(Duration::from_secs(15)).user_agent("Core (Eternal)").build().unwrap_or_default());
+    .connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)).user_agent("Core (Eternal)").build().unwrap_or_default());
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -84,7 +84,10 @@ fn load() -> Vec<Job> {
 fn save(jobs: &[Job]) {
     let Some(file) = data_file() else { return };
     if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
-    if let Ok(bytes) = serde_json::to_vec(jobs) { let _ = std::fs::write(file, bytes); }
+    // Core 3.4.0 (code check 60, note N0049): through a temporary file, so a full disk or a crash never empties the list.
+    if let Ok(bytes) = serde_json::to_vec(jobs) {
+        if let Err(error) = crate::eternal::safe_files::write_replace(&file, &bytes) { crate::log::warn(&format!("[core:downloads] the download list wasn't saved ({error})")); }
+    }
 }
 
 fn with_job(id: &str, change: impl FnOnce(&mut Job)) {
@@ -194,7 +197,10 @@ fn start(id: &str) {
     let id = id.to_string();
     tauri::async_runtime::spawn(async move {
         let result = run(&id, &stop).await;
-        if let Ok(mut running) = RUNNING.lock() { running.remove(&id); }
+        if let Ok(mut running) = RUNNING.lock() {
+            // Only take out our own entry: a stop followed by a quick restart puts a new one under the same id.
+            if running.get(&id).is_some_and(|entry| Arc::ptr_eq(&entry.stop, &stop)) { running.remove(&id); }
+        }
         match result {
             Ok(()) => {}
             Err(_) if stop.load(Ordering::Relaxed) => {}
@@ -207,7 +213,7 @@ async fn run(id: &str, stop: &AtomicBool) -> Result<(), String> {
     const FAILED: &str = "The download stopped. Try again from the stream list.";
     let Some(job) = JOBS.lock().ok().and_then(|jobs| jobs.iter().find(|job| job.id == id).cloned()) else { return Ok(()) };
     tokio::fs::create_dir_all(&job.folder).await.map_err(|error| error.to_string())?;
-    let part = job.folder.join("download.part");
+    let part = job.folder.join(part_name(&job));
     let have = if job.path.is_some() { tokio::fs::metadata(&part).await.map(|meta| meta.len()).unwrap_or(0) } else { 0 };
     let mut request = CLIENT.get(&job.url);
     if have > 0 { request = request.header(reqwest::header::RANGE, format!("bytes={have}-")); }
@@ -245,6 +251,12 @@ async fn run(id: &str, stop: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
+/// The unfinished file's name in the job's folder. 3.4.0 (code check 16): a subtitle shares its video's folder, so it
+/// gets its own name; with the shared `download.part` it wrote into the video's file, and the video ended as a `.srt`.
+fn part_name(job: &Job) -> String {
+    if job.subtitle { format!("{}.part", job.id) } else { "download.part".into() }
+}
+
 /// pause | resume | cancel | remove | delete (delete also removes the file).
 pub fn act(id: &str, action: &str) -> Result<(), String> {
     let stop = |id: &str| if let Some(running) = RUNNING.lock().ok().and_then(|mut running| running.remove(id)) { running.stop.store(true, Ordering::Relaxed); };
@@ -264,7 +276,9 @@ pub fn act(id: &str, action: &str) -> Result<(), String> {
                 if action != "remove" || job.status != "complete" {
                     // Only Core's own folder for this download, never anything outside it.
                     if job.folder.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&job.id)) {
-                        let _ = std::fs::remove_dir_all(&job.folder);
+                        // Core 3.5.0 (N0683, Vonn 27 Dec: "Add all four"): the half film (or a deleted film) goes to the
+                        // Recycle Bin, never deleted for good. Where it can't go there, it stays where it is.
+                        recycle_folder(&job.folder, action);
                     }
                 }
             }
@@ -272,6 +286,44 @@ pub fn act(id: &str, action: &str) -> Result<(), String> {
         _ => return Err("Unknown action".into()),
     }
     Ok(())
+}
+
+/// How long a stopped download may keep its unfinished file open before Core gives up moving it (the loop stops at its
+/// next piece of the file; a stalled link can take a while).
+const RELEASE_WAIT: Duration = Duration::from_secs(12);
+
+/// Core 3.5.0 (N0683): moves a download's own folder to the Recycle Bin, trying again while the stopped download still
+/// holds its file. Never deletes: on a drive without a bin, a bin that's too small or turned off, or a file that stays
+/// open, the folder is left where it is and the log says so. Runs off the main thread (direct_download_action is async).
+fn recycle_folder(folder: &Path, action: &str) {
+    if !folder.exists() { return; }
+    let started = std::time::Instant::now();
+    loop {
+        match super::rom_files::to_recycle_bin(&[folder.to_path_buf()]) {
+            Ok(()) => {
+                crate::log::info(&format!("[core:downloads] {action}: the download's files went to the Recycle Bin after {} ms",
+                    started.elapsed().as_millis()));
+                return;
+            }
+            Err(error) if started.elapsed() < RELEASE_WAIT && !recycle_refused_for_good(&error) => std::thread::sleep(Duration::from_millis(400)),
+            Err(error) => {
+                crate::log::warn(&format!("[core:downloads] {action}: the download's files stay in its folder ({error})"));
+                return;
+            }
+        }
+    }
+}
+
+/// Core 3.5.0 (N0683): a cancelled torrent download (Aster's cinema_torrent.rs, one hook): its own folder ("Title - id",
+/// already checked by the caller to sit right inside the download folder) goes to the Recycle Bin once its task stopped.
+pub(crate) fn recycle_cancelled(output: &Path, id: &str) {
+    if id.is_empty() || !output.file_name().is_some_and(|name| name.to_string_lossy().ends_with(id)) { return; }
+    recycle_folder(output, "cancel");
+}
+
+/// The Recycle Bin answers that won't change by waiting (no bin on that drive, turned off, too small, not Windows).
+fn recycle_refused_for_good(error: &str) -> bool {
+    error.contains("no Recycle Bin") || error.contains("turned off") || error.contains("bigger than") || error.contains("Only on Windows")
 }
 
 /// A finished download's file and type, for Aster's media handler.
@@ -287,9 +339,45 @@ pub fn completed_media(id: &str) -> Option<(PathBuf, &'static str)> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn answers_that_waiting_wont_change_stop_the_retries() {
+        assert!(super::recycle_refused_for_good("That drive has no Recycle Bin, so Core leaves the files where they are"));
+        assert!(super::recycle_refused_for_good("The Recycle Bin is turned off for that drive, so Core leaves the files where they are"));
+        assert!(super::recycle_refused_for_good("It's bigger than the Recycle Bin holds, so Core leaves it where it is"));
+        assert!(!super::recycle_refused_for_good("Windows couldn't move it to the Recycle Bin (code 32)"));
+    }
+
+    /// N0683: a cancelled download is never deleted for good. Where the Recycle Bin can't take it, the files stay.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_cancelled_download_stays_where_no_recycle_bin_takes_it() {
+        let folder = std::env::temp_dir().join(format!("core-dl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("download.part"), b"half a film").unwrap();
+        super::recycle_folder(&folder, "cancel");
+        assert!(folder.join("download.part").exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_code_never_deletes_a_download_folder_for_good() {
+        let source = include_str!("direct_download.rs").replace("\r\n", "\n");
+        let act = &source[source.find("pub fn act(").unwrap()..source.find("const RELEASE_WAIT").unwrap()];
+        assert!(!act.contains("remove_dir_all"), "cancel and delete use the Recycle Bin");
+        assert!(act.contains("recycle_folder(&job.folder"));
+    }
+
+    #[test]
     fn labels_are_safe_file_names() {
         assert_eq!(super::safe_label("Movie: Part 2/3?"), "Movie  Part 2 3");
         assert_eq!(super::safe_label("..."), "Download");
+    }
+
+    #[test]
+    fn a_subtitle_never_writes_into_its_videos_unfinished_file() {
+        let video = super::Job { id: "core-dl-a".into(), ..Default::default() };
+        let subtitle = super::Job { id: "core-dl-b".into(), subtitle: true, ..Default::default() };
+        assert_eq!(super::part_name(&video), "download.part");
+        assert_ne!(super::part_name(&subtitle), super::part_name(&video));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { useIsPresent } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toSrc } from "../api";
+import { artEdge, isLocalArt, thumbSrc } from "../artLoader";
 import { mediaSession, type MediaSession } from "../asterApi";
 import { t } from "../i18n";
 import { useInput } from "../input";
@@ -85,6 +86,7 @@ function useMusicSources(source: Source, present: boolean) {
   const [youtube, setYoutube] = useState<Spotify>();
   const versions = useRef({ spotify: 0, youtubeMusic: 0 });
   const busy = useRef({ spotify: 0, youtubeMusic: 0 });
+  const missedYtm = useRef(false);
   useEffect(() => observeRemoteVolume((provider, volume) => {
     (provider === "spotify" ? setSpotify : setYoutube)(current => current?.options ? { ...current, options: { ...current.options, volume } } : current);
   }), []);
@@ -124,7 +126,11 @@ function useMusicSources(source: Source, present: boolean) {
     void refresh();
     // Core 2.4.0: YouTube Music follows the player's own events (music/playerEngine.ts), no poll.
     const timer = source === "youtubeMusic" ? undefined : window.setInterval(refresh, 1500);
-    const follow = source === "youtubeMusic" ? followYtmPlayer((now) => { if (live && !busy.current.youtubeMusic) setYoutube(youtubeState(now as YouTubeMusicPlayer | null)); }) : () => undefined;
+    const follow = source === "youtubeMusic" ? followYtmPlayer((now) => {
+      if (!live) return;
+      if (busy.current.youtubeMusic) { missedYtm.current = true; return; }
+      setYoutube(youtubeState(now as YouTubeMusicPlayer | null));
+    }) : () => undefined;
     const stop = source === "spotify" ? onSpotifyMediaChanged(() => void refresh()) : () => {};
     return () => { live = false; window.clearInterval(timer); stop(); follow(); };
   }, [present, source]);
@@ -146,7 +152,16 @@ function useMusicSources(source: Source, present: boolean) {
       }
     } catch {
       if (versions.current[provider] === before) toast(t("Playback control is unavailable"), "warn");
-    } finally { busy.current[provider]--; }
+    } finally {
+      busy.current[provider]--;
+      // Core 3.4.0 (code check N0984): the player's own news that came while a press was answered was set aside; once
+      // nothing is in flight, the player is read once more so the card isn't left on an older answer.
+      if (provider === "youtubeMusic" && !busy.current.youtubeMusic && missedYtm.current) {
+        missedYtm.current = false;
+        const version = versions.current.youtubeMusic;
+        void readYouTube().then((state) => { if (versions.current.youtubeMusic === version) setYoutube(state); }).catch(() => {});
+      }
+    }
   };
 
   const track = local.queue[local.index];
@@ -268,7 +283,11 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
   const volumeUpdate = useRef<{ timer: number; source: Remote; value: number } | undefined>(undefined);
   const playback = useMusicSources(source, present);
   const [shownArtwork, setShownArtwork] = useState<ArtworkTransition>({});
-  const wantedArtworkUrl = playback.cover ? toSrc(playback.cover) : undefined;
+  // A file's cover can be 3000 px wide: the card asks for a copy, and for the file itself if there is none.
+  const [uncopied, setUncopied] = useState<string>();
+  const cover = playback.cover;
+  const copied = !!cover && isLocalArt(cover) && uncopied !== cover;
+  const wantedArtworkUrl = cover ? copied ? thumbSrc(cover, artEdge.cover()) : toSrc(cover) : undefined;
   const wantedArtwork = useRef({ source, url: wantedArtworkUrl });
   wantedArtwork.current = { source, url: wantedArtworkUrl };
   // Switching source keeps the cover on screen until the new source's cover is decoded (at most
@@ -337,7 +356,9 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
         return { current, previous: frame.current?.url };
       });
     }, () => {
-      if (live) setShownArtwork((frame) => frame.current ? {} : frame);
+      if (!live) return;
+      if (copied) setUncopied(cover);
+      else setShownArtwork((frame) => frame.current ? {} : frame);
     });
     return () => { live = false; };
   }, [source, wantedArtworkUrl, playback.coverSettled, playback.ready, playback.tint, playback.tintReady]);
@@ -347,6 +368,11 @@ function MusicWidgetPlayer({ active, priority, expand }: { active: boolean; prio
     card.style.setProperty("--cc-music-card-accent", artwork.tint);
     return () => { card.style.removeProperty("--cc-music-card-accent"); };
   }, [artwork?.tint]);
+  // Core 3.5.0 (code check N0987): podcasts have no queue window; one open when a podcast takes over closes, instead of
+  // loading for ever.
+  useEffect(() => {
+    if (queueOpen && source === "podcast") setQueueOpen(false);
+  }, [queueOpen, source]);
   useEffect(() => {
     if (!queueOpen || source === "local" || source === "podcast") return;
     const before = ++queueSession.current;

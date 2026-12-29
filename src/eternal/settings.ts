@@ -275,6 +275,22 @@ export interface EternalSettings {
   /** Core 3.3.0: "Pause the game under the Control Center" (Settings › Control Center). Off: the game plays on behind it. Read by
    *  Rust (aster_guards.rs). */
   pauseUnderPanel?: boolean;
+  /** Core 3.5.0: Aster 1.3's Aster Vision, per game (a game's id to true). Off for every game; even switched on, only where
+   *  the shared anti-cheat check says clear (anticheat.rs). Read by Rust (aster_guards.rs `aster_vision`). The row per game
+   *  comes with drawing 50. */
+  asterVision?: Record<string, boolean>;
+  /** Core 3.5.0: Aster 1.3's automatic Windows sign-in and lock on leaving Gaming Mode (console_logon.rs). Off until he turns it
+   *  on; Rust refuses to turn sign-in on without it (aster_guards.rs `windows_sign_in`). The row comes with drawing 52. */
+  windowsSignIn?: boolean;
+  /** Core 3.5.0 (drawing 50): games whose Aster Vision is held off for a minute while Core measures the frame rate without it,
+   *  the first time it is switched on for them. Read by Rust (aster_guards.rs `aster_vision_chosen`). */
+  asterVisionHeld?: string[];
+  /** Core 3.5.0 (drawing 50): the one-minute comparison per game, once done ("pending" until then, "skipped" when Core
+   *  couldn't read the frame rate). Its presence also means the question was asked for that game. */
+  asterVisionChecked?: Record<string, "pending" | "skipped" | { before: number; after: number; at: number }>;
+  /** Core 3.5.0 (drawing 51): Windows sign-in's two followers, each only with `windowsSignIn` on (console_logon.rs). */
+  windowsSignInAfterSleep?: boolean;
+  windowsLockOnLeave?: boolean;
   /** Core 3.1.0 (emulation item 1): Settings › Emulation › Saves follow you. Each game's own save goes between this PC and
    *  RomM before play and after quit (src-tauri/src/eternal/saves/). Off until he turns it on; turning it on makes the
    *  restore point of every emulator's saves first. Read by Rust. */
@@ -309,6 +325,14 @@ export interface EternalSettings {
   /** Core 3.2.0 (board M32Jarvis): Jarvis's Today cards he answered "Not this one" to (keys from jarvis/todayRules.ts), so he
    *  never brings them up again. Newest last, at most 300. */
   jarvisNotThis?: string[];
+  /** Core 3.4.0 (his 3.3.0 tour 22): games he said he's near the end of (Options › Near the end; keys from todayRules'
+   *  finishKey), so Jarvis may call them close to finishing without story achievements. */
+  jarvisNearEnd?: string[];
+  /** Core 3.4.0 (tour 37): how many friends may join through Parsec (guests are players 2 to 4), 1 to 3. Kept in Core. */
+  parsecGuests?: number;
+  /** Core 3.4.0 (build notes, the dated log): a switch per kind (games, achievements, music, musicHistory, jarvis); every
+   *  kind is on until turned off. The log itself stays on this PC (dated_log.rs). */
+  datedLog?: Partial<Record<"games" | "achievements" | "music" | "musicHistory" | "jarvis" | "shows" | "sports", boolean>>;
   /** Core 3.2.0 (V1, Ways to watch X › Use this service first): the debrid service ("Real-Debrid" …) whose ways lead the list
    *  and give the Best match; empty: every service the same. A name only. */
   streamServiceFirst?: string;
@@ -317,6 +341,22 @@ export interface EternalSettings {
   /** Core 3.3.0 (board T25FriendsChat): Friends › Steam › Notifications › A friend starts a game. Off at first; the other
    *  four switches are Aster's own (steamFriendNotify). */
   steamFriendStarts?: boolean;
+  /** Core 3.5.0 (tour 14, board T34Xbox): Settings › Accounts › Xbox messages in Core. Off until he turns it on: the way in
+   *  isn't official (xbox_messages.rs). */
+  xboxMessages?: boolean;
+  /** Core 3.5.0 (board T34Xbox): an offline Xbox friend's row says the last game they played. On at first. */
+  xboxLastPlayed?: boolean;
+  /** Core 3.5.0 (tour 2, drawing 61): how adult games look in the library: Show, Cover the picture, or Hide. Starts on
+   *  Show (his "Lock it in", 28 Dec 5:37 PM). His three rules hold in all three (src/eternal/adult/). */
+  adultLook?: "show" | "cover" | "hide";
+  /** His own mark per game (game id: adult or not), from the game's Options. Always wins over what Core found. */
+  adultMarks?: Record<string, boolean>;
+  /** Keep from friends: Steam, Discord and Xbox don't show an adult game to friends. On at first (his 6:07 PM words). */
+  adultKeepFromFriends?: boolean;
+  /** Games he left Discord open for (the game's Option "Leave Discord open"). */
+  adultLeaveDiscordOpen?: string[];
+  /** Steam app ids Core itself made private; switching off undoes only these, never one he made private himself. */
+  adultSteamPrivateByCore?: number[];
   /** Core 3.3.0 (S1, Tour32TwoScreens): DS, 3DS and Wii U games on the TV and the monitor under it. Read by Rust (two_screen_games.rs). */
   twoScreens?: boolean;
   twoScreensDs?: boolean;
@@ -332,6 +372,45 @@ export interface EternalSettings {
   dock?: boolean;
   dockPin?: "" | "home" | "game" | "stremio" | "music";
   dockLook?: "core" | "plain" | "game" | "jarvis";
+  /** Core 3.4.0 (tour 24, board M34Emulation): the consoles whose page lists A to Z (X › Order); the others: last played first. */
+  consoleOrderAz?: string[];
+  /** Core 3.4.0 ("Best emulator settings for each game, picked during Warp"): the games (Core's game ids) where he turned
+   *  the pick off on the game's Emulation graphics page; those start with the console's settings only. */
+  bestSettingsOff?: string[];
+  /** Core 3.4.0 (M34Groups): the channel groups he turned off ("<provider>|<group in lower case>"); favourites always stay. */
+  liveTvGroupsOff?: string[];
+  /** Core 3.4.0 (M34Steady): Settings › Stremio › Live TV › While you watch, four switches, all on at first. */
+  liveTvBestByItself?: boolean;
+  liveTvReconnect?: boolean;
+  liveTvMatchTv?: boolean;
+  liveTvKeepReady?: boolean;
+  /** Core 3.4.0 (M34Live): what Core learned from watching each channel (by its key, never its address), his picks for a game
+   *  (game key → channel key) and the channels he said show the wrong game (game key → keys, with when it ends). */
+  liveTvLearned?: Record<string, import("./livetv/bestMatch").Learned>;
+  liveTvPicked?: Record<string, string>;
+  liveTvWrong?: Record<string, { keys: string[]; until: number }>;
+  /** Core 3.4.0 (M34Score, M34Tip, M34Wait): his teams ("nba:pistons"), the notice before their games (minutes, 0 off), one
+   *  notice a night for the rest of the NBA, the notice over a game ("small" or "off"), the score at the top, the games whose
+   *  score he hid, and how long the score waits for the picture (seconds; by channel too). */
+  scoreTeams?: string[];
+  scoreNoticeMinutes?: number;
+  scoreRestOfNba?: boolean;
+  scoreOverGame?: "small" | "off";
+  scoreAtTop?: boolean;
+  scoreHidden?: string[];
+  scoreDelay?: number;
+  scoreDelayByChannel?: Record<string, number>;
+  /** Core 3.4.0 (drawing 24, board M34Skip): Settings › Stremio › While you skip, Preview pictures (streams/skipStrip.tsx). */
+  skipPreviews?: boolean;
+  /** Core 3.5.0 (tour 26, drawing 60): Settings › Stremio › Live TV. The Live TV tab in Stremio; Sports (scores, games and
+   *  their notices); the sports ("sport:basketball") and leagues ("league:nba") he hid; the channels he hid (key → its name,
+   *  never its address). */
+  liveTvTab?: boolean;
+  liveTvSports?: boolean;
+  liveTvSportsOff?: string[];
+  liveTvHidden?: Record<string, string>;
+  /** Core 3.5.0 (his 3.4.0 tour item 28): Core offered to move consoles still on old emulator copies, once, by itself. */
+  coreMoveOffered?: boolean;
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -465,6 +544,12 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   selectForGame: [],
   mouseOnOpen: [],
   pauseUnderPanel: false,
+  asterVision: {},
+  windowsSignIn: false,
+  asterVisionHeld: [],
+  asterVisionChecked: {},
+  windowsSignInAfterSleep: false,
+  windowsLockOnLeave: false,
   saveSync: false,
   picture: {},
   guitar: {},
@@ -476,9 +561,19 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   steamOverlay: false,
   steamQuietRestart: false,
   jarvisNotThis: [],
+  jarvisNearEnd: [],
+  parsecGuests: 3,
+  datedLog: {},
   streamServiceFirst: "",
   installSteamLibrary: "",
   steamFriendStarts: false,
+  xboxMessages: false,
+  xboxLastPlayed: true,
+  adultLook: "show",
+  adultMarks: {},
+  adultKeepFromFriends: true,
+  adultLeaveDiscordOpen: [],
+  adultSteamPrivateByCore: [],
   twoScreens: true,
   twoScreensDs: true,
   twoScreens3ds: true,
@@ -489,6 +584,30 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   dock: true,
   dockPin: "",
   dockLook: "core",
+  consoleOrderAz: [],
+  bestSettingsOff: [],
+  liveTvGroupsOff: [],
+  liveTvBestByItself: true,
+  liveTvReconnect: true,
+  liveTvMatchTv: true,
+  liveTvKeepReady: true,
+  liveTvLearned: {},
+  liveTvPicked: {},
+  liveTvWrong: {},
+  scoreTeams: ["nba:pistons", "nba:timberwolves", "nba:76ers", "nfl:lions"],
+  scoreNoticeMinutes: 10,
+  scoreRestOfNba: true,
+  scoreOverGame: "small",
+  scoreAtTop: true,
+  scoreHidden: [],
+  scoreDelay: 60,
+  scoreDelayByChannel: {},
+  skipPreviews: true,
+  liveTvTab: true,
+  liveTvSports: true,
+  liveTvSportsOff: [],
+  liveTvHidden: {},
+  coreMoveOffered: false,
 };
 
 export function eternalSettings(): Required<EternalSettings> {

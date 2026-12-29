@@ -105,7 +105,7 @@ function BuySheet({ active }: { active: boolean }) {
   const sources = free || bundle ? null : sourcesLine(prices);
   const buy = (offer: Offer) => {
     if (offer.source === "steam") void buyOnSteam(game);
-    else void buyAtShop(game, "store", offer.shop);
+    else void buyAtShop(game, "store", offer.shop, offer.price); // 3.4.0: its price on Core's top line
   };
   const chooseMore = (n: number) => {
     const row = moreRows[n];

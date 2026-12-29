@@ -450,9 +450,16 @@ struct Live {
     tv: Screen,
     lower: Screen,
     swap: bool,
+    /// Core 3.4.0 (N0262): how the launch placed the screens (melonDS's windows trade pictures at launch, not places).
+    launch_swap: bool,
     stop: Arc<AtomicBool>,
+    /// Core 3.4.0 (N0264): this session's windows, kept while another two-screen game is in front (FIRST/SECOND are the
+    /// current session's).
+    windows: (isize, isize),
 }
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+/// Core 3.4.0 (N0264): two-screen games suspended under the one in front, newest last; one comes back when that one ends.
+static UNDER: Mutex<Vec<Live>> = Mutex::new(Vec::new());
 /// The emulator's window on the TV and the one on the monitor, once placed (0: none).
 static FIRST: AtomicIsize = AtomicIsize::new(0);
 static SECOND: AtomicIsize = AtomicIsize::new(0);
@@ -512,7 +519,12 @@ pub fn prepare(app: &AppHandle, game_id: &str, preset: &str, platform: Option<&s
     crate::log::info(&format!("[core:twoscreens] {} game {game_id}: top screen on {}, lower screen on {}{}", system.name(), tv.name, lower.name,
         if swap { " (swapped)" } else { "" }));
     let stop = Arc::new(AtomicBool::new(false));
-    live(|slot| *slot = Some(Live { system, game_id: game_id.to_owned(), tv: tv.clone(), lower: lower.clone(), swap, stop: stop.clone() }));
+    let fresh = Live { system, game_id: game_id.to_owned(), tv: tv.clone(), lower: lower.clone(), swap, launch_swap: swap, stop: stop.clone(), windows: (0, 0) };
+    if let Some(mut under) = live(|slot| slot.replace(fresh)).filter(|old| !old.stop.load(Ordering::Relaxed)) {
+        under.windows = (FIRST.load(Ordering::Relaxed), SECOND.load(Ordering::Relaxed));
+        crate::log::info(&format!("[core:twoscreens] {} game {} kept for when it's resumed", under.system.name(), under.game_id));
+        UNDER.lock().unwrap_or_else(|e| e.into_inner()).push(under);
+    }
     FIRST.store(0, Ordering::Relaxed);
     SECOND.store(0, Ordering::Relaxed);
     FOLDED.store(false, Ordering::Relaxed);
@@ -533,13 +545,30 @@ pub fn prepare(app: &AppHandle, game_id: &str, preset: &str, platform: Option<&s
         closed(system, &file, number);
         // Another two-screen game started meanwhile (this one was suspended): the windows, the pointer and the menu are its own.
         let mine = live(|slot| if slot.as_ref().is_some_and(|live| Arc::ptr_eq(&live.stop, &stop_after)) { *slot = None; true } else { false });
-        if !mine { return; }
-        FIRST.store(0, Ordering::Relaxed);
-        SECOND.store(0, Ordering::Relaxed);
+        let mut under = UNDER.lock().unwrap_or_else(|e| e.into_inner());
+        if !mine { under.retain(|live| !Arc::ptr_eq(&live.stop, &stop_after)); return; }
+        // Core 3.4.0 (N0264): a two-screen game suspended under this one gets its pointer, Swap screens and fold back.
+        under.retain(|live| !live.stop.load(Ordering::Relaxed));
+        let back = under.pop();
+        drop(under);
         #[cfg(windows)]
         native::release_cursor();
         use tauri::Emitter;
-        let _ = ended_app.emit_to("main", "core-two-screens", serde_json::json!({ "kind": "ended" }));
+        match back {
+            Some(back) => {
+                FIRST.store(back.windows.0, Ordering::Relaxed);
+                SECOND.store(back.windows.1, Ordering::Relaxed);
+                crate::log::info(&format!("[core:twoscreens] {} game {} is the two-screen game again", back.system.name(), back.game_id));
+                let system = back.system.name();
+                live(|slot| *slot = Some(back));
+                let _ = ended_app.emit_to("main", "core-two-screens", serde_json::json!({ "kind": "started", "system": system }));
+            }
+            None => {
+                FIRST.store(0, Ordering::Relaxed);
+                SECOND.store(0, Ordering::Relaxed);
+                let _ = ended_app.emit_to("main", "core-two-screens", serde_json::json!({ "kind": "ended" }));
+            }
+        }
     }))
 }
 
@@ -557,14 +586,15 @@ pub fn monitor_gone(app: &AppHandle) {
 /// Swap screens, live: Azahar swaps its own pictures (F9); melonDS and Cemu change places on the two screens.
 pub fn swap_now() -> Result<SessionState, String> {
     if FOLDED.load(Ordering::Relaxed) { return Err("The monitor is off, so there's nothing to swap".into()); }
-    let (system, tv, lower, swapped) = live(|live| live.as_mut().map(|live| { live.swap = !live.swap; (live.system, live.tv.clone(), live.lower.clone(), live.swap) }))
+    let (system, tv, lower, swapped, launch) = live(|live| live.as_mut().map(|live| { live.swap = !live.swap; (live.system, live.tv.clone(), live.lower.clone(), live.swap, live.launch_swap) }))
         .ok_or("No two-screen game is running")?;
     crate::log::info(&format!("[core:twoscreens] swap screens ({}): {}", system.name(), if swapped { "lower screen on the TV" } else { "back as it was" }));
     touched(system);
+    // Core 3.4.0 (N0262): melonDS's windows change places only when the wanted layout differs from the launch's.
     #[cfg(windows)]
-    native::swap(system, &tv, &lower, swapped);
+    native::swap(system, &tv, &lower, windows_traded(swapped, launch));
     #[cfg(not(windows))]
-    let _ = (tv, lower);
+    let _ = (tv, lower, launch);
     Ok(state())
 }
 
@@ -575,7 +605,8 @@ pub fn swap_now() -> Result<SessionState, String> {
 pub fn pointer(game: Option<&str>, kind: &str, input: &super::control::engine::Input, mut report: super::control::engine::Report,
     extra: &mut super::control::engine::Extra) -> super::control::engine::Report {
     if FOLDED.load(Ordering::Relaxed) { return report; }
-    let Some((system, lower)) = live(|live| live.as_ref().filter(|live| points(&live.game_id, game)).map(|live| (live.system, live.lower.clone())))
+    // Core 3.4.0 (N0263): the pointer goes where the lower picture is, the TV once it's swapped there.
+    let Some((system, lower)) = live(|live| live.as_ref().filter(|live| points(&live.game_id, game)).map(|live| (live.system, touch_screen(live.swap, &live.tv, &live.lower))))
         else { return report };
     // The touchpad: absolute.
     let finger = match kind { "dualsense" => Some(input.motion.touch[0]), "steam" | "steam2026" => Some(input.motion.touch[1]), _ => None };
@@ -599,6 +630,13 @@ pub fn pointer(game: Option<&str>, kind: &str, input: &super::control::engine::I
     }
     report
 }
+
+/// Pure: the emulator's windows are on each other's screens (the launch already put the lower picture on the TV when it was
+/// swapped then).
+fn windows_traded(swapped: bool, launch_swap: bool) -> bool { swapped != launch_swap }
+
+/// Pure: the screen that shows the lower (touch) picture: the TV once it's swapped there.
+fn touch_screen(swap: bool, tv: &Screen, lower: &Screen) -> Screen { if swap { tv.clone() } else { lower.clone() } }
 
 /// Pure: whether the two-screen game is the one in front.
 fn points(two_screen: &str, front: Option<&str>) -> bool { front == Some(two_screen) }
@@ -657,6 +695,29 @@ mod native {
         }
         std::thread::sleep(Duration::from_millis(120));
         unsafe { GetForegroundWindow() == hwnd }
+    }
+
+    /// Core 3.4.0 (his 26 Dec log: "full screen pressed, but Windows kept another window in front", three launches of three, and
+    /// Cemu's menu bar on the TV): F11 goes only to the window it is meant for. Up to four tries to bring it in front; when it
+    /// never is, no key is pressed at all (an F11 in the TV window takes the game out of full screen and shows Cemu's bar).
+    fn press_in(hwnd: HWND, codes: &[u16]) -> bool {
+        for attempt in 1..=4 {
+            if front(hwnd) {
+                press(codes);
+                if attempt > 1 { crate::log::info(&format!("[core:twoscreens] the window came in front on try {attempt}")); }
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        false
+    }
+
+    /// Core 3.4.0: whether a window still fills this screen (the TV window after the second window's F11).
+    fn fills(hwnd: HWND, screen: &Screen) -> bool {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let read = unsafe { GetWindowRect(hwnd, &mut rect) } != 0;
+        read && rect.left <= screen.x && rect.top <= screen.y
+            && rect.right >= screen.x + screen.width as i32 && rect.bottom >= screen.y + screen.height as i32
     }
 
     fn key(code: u16, up: bool) -> INPUT {
@@ -747,43 +808,57 @@ mod native {
             System::Ds => {
                 place(first, &tv);
                 place(second, &lower);
-                let focused = front(first);
-                press(&[VK_F11]);
-                focused
+                press_in(first, &[VK_F11])
             }
             System::ThreeDs => {
                 place(second, &lower);
-                let focused = front(second);
-                press(&[VK_F11]);
+                let focused = press_in(second, &[VK_F11]);
                 std::thread::sleep(Duration::from_millis(250));
                 front(first);
                 focused
             }
             System::WiiU => {
-                let focused = front(second);
-                press(&[VK_F11]);
+                let focused = press_in(second, &[VK_F11]);
                 std::thread::sleep(Duration::from_millis(250));
                 front(first);
                 focused
             }
         };
+        // Core 3.4.0: the TV window must still fill the TV (3DS and Wii U). If it left full screen, one F11 in it puts it back.
+        if matches!(system, System::ThreeDs | System::WiiU) {
+            std::thread::sleep(Duration::from_millis(300));
+            if !fills(first, &tv) {
+                let back = press_in(first, &[VK_F11]);
+                std::thread::sleep(Duration::from_millis(300));
+                crate::log::warn(&format!("[core:twoscreens] {}: the TV window had left full screen; {}", system.name(),
+                    if !back { "it didn't come in front, so it stays as it is" } else if fills(first, &tv) { "full screen again" } else { "still not full screen" }));
+            }
+        }
         std::thread::sleep(Duration::from_millis(400));
         drop(cover);
         crate::log::info(&format!("[core:twoscreens] {}: windows placed in {} ms; full screen {}", system.name(), started.elapsed().as_millis(),
-            if full { "pressed with the window in front" } else { "pressed, but Windows kept another window in front (the window stays sized to the monitor)" }));
-        // The pointer stays on the lower screen while the game is in front (let go whenever Core is).
+            if full { "pressed with the window in front" } else { "not pressed: Windows kept another window in front after four tries (the window stays sized to the monitor)" }));
+        // The pointer stays on the screen with the lower picture while the game is in front (let go whenever Core is).
+        // Core 3.4.0 (N0263, N0264): the screen is read each time (Swap screens moves it), and only while this session is the
+        // current one: a game played over it (suspended) keeps its own pointer.
+        let _ = lower;
+        let mut clipped_to: Option<(i32, i32, u32, u32)> = None;
         while !stop.load(Ordering::Relaxed) && !FOLDED.load(Ordering::Relaxed) {
+            let target = live(|live| live.as_ref().filter(|live| Arc::ptr_eq(&live.stop, &stop)).map(|live| touch_screen(live.swap, &live.tv, &live.lower)));
+            let Some(target) = target else { clipped_to = None; std::thread::sleep(Duration::from_millis(400)); continue };
             let front = unsafe { GetForegroundWindow() };
             let in_game = !front.is_null() && system.pids().contains(&pid_of(front));
-            if in_game && !CLIPPED.load(Ordering::Relaxed) {
-                let rect = RECT { left: lower.x, top: lower.y, right: lower.x + lower.width as i32, bottom: lower.y + lower.height as i32 };
-                if unsafe { ClipCursor(&rect) } != 0 { CLIPPED.store(true, Ordering::Relaxed); }
+            let area = (target.x, target.y, target.width, target.height);
+            if in_game && (!CLIPPED.load(Ordering::Relaxed) || clipped_to != Some(area)) {
+                let rect = RECT { left: target.x, top: target.y, right: target.x + target.width as i32, bottom: target.y + target.height as i32 };
+                if unsafe { ClipCursor(&rect) } != 0 { CLIPPED.store(true, Ordering::Relaxed); clipped_to = Some(area); }
             } else if !in_game {
                 release_cursor();
+                clipped_to = None;
             }
             std::thread::sleep(Duration::from_millis(400));
         }
-        release_cursor();
+        if live(|live| live.as_ref().is_none_or(|live| Arc::ptr_eq(&live.stop, &stop))) { release_cursor(); }
     }
 
     pub(super) fn fold_to_tv(system: System) {
@@ -798,7 +873,13 @@ mod native {
                 if system == System::ThreeDs { press(&[VK_F10]); crate::log::info("[core:twoscreens] monitor gone: Azahar's next layout puts both screens on the TV"); }
                 else { press(&[VK_CONTROL, VK_TAB]); crate::log::info("[core:twoscreens] monitor gone: Cemu shows the GamePad on the TV (Ctrl+Tab)"); }
             }
-            System::Ds if !second.is_null() => { unsafe { ShowWindow(second, SW_MINIMIZE) }; crate::log::info("[core:twoscreens] monitor gone: melonDS's lower window is hidden; the next launch uses one screen"); }
+            // Core 3.4.0 (code check X1): never a synchronous window call into a suspended melonDS (Quick Resume holds it,
+            // so ShowWindow would wait on it for ever); the minimize is posted.
+            System::Ds if !second.is_null() => {
+                if crate::eternal::resume::parked_pid(pid_of(second)) { crate::log::info("[core:twoscreens] monitor gone: melonDS is suspended, so its lower window is left as it is"); return; }
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindowAsync(second, SW_MINIMIZE) };
+                crate::log::info("[core:twoscreens] monitor gone: melonDS's lower window is hidden; the next launch uses one screen");
+            }
             _ => {}
         }
     }
@@ -859,6 +940,14 @@ mod tests {
         assert!(points("rom-ds", Some("rom-ds")));
         assert!(!points("rom-ds", Some("steam-1")), "the DS game is suspended: the other game keeps its right stick");
         assert!(!points("rom-ds", None));
+    }
+
+    #[test]
+    fn a_swapped_launch_trades_melonds_windows_only_when_swapped_back() {
+        assert!(!windows_traded(true, true), "launched swapped: the windows are where they opened");
+        assert!(windows_traded(false, true), "first press: back as it was, the windows change places");
+        assert!(windows_traded(true, false));
+        assert!(!windows_traded(false, false));
     }
 
     #[test]

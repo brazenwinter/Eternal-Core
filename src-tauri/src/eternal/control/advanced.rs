@@ -67,7 +67,12 @@ pub fn pads_of(input: &Input, profile: &Profile) -> Vec<(&'static str, Option<(f
 }
 
 impl AdvancedState {
-    pub fn step(&mut self, profile: &Profile, input: &Input, now: Instant) -> AdvancedOut {
+    #[cfg(test)]
+    pub fn step(&mut self, profile: &Profile, input: &Input, now: Instant) -> AdvancedOut { self.step_layered(profile, input, false, 0, now) }
+
+    /// `shifted`: the shift button is held (read from the raw input). `skip`: buttons this part leaves alone (the shift button and
+    /// the buttons that switch sets), so their kinds of press never block the shift layer or reach the game.
+    pub fn step_layered(&mut self, profile: &Profile, input: &Input, shifted: bool, skip: u64, now: Instant) -> AdvancedOut {
         let dt = self.last.map(|last| now.saturating_duration_since(last).as_secs_f32()).unwrap_or(0.0).min(0.05);
         self.last = Some(now);
         let mut out = AdvancedOut::default();
@@ -110,6 +115,11 @@ impl AdvancedState {
         for (control, presses) in &profile.presses {
             if !presses.any() { continue; }
             let Some(own) = bit(control) else { continue };
+            // The shift button, a set switch, or a button whose shift binding is in use: engine.rs sends it as a plain press.
+            if skip & own != 0 || (shifted && profile.shift.bindings.contains_key(control)) {
+                self.presses.remove(control);
+                continue;
+            }
             let with_held = bit(&presses.with).is_some_and(|with| input.buttons & with != 0);
             let plain = profile.binding(control, false);
             let held = self.presses.entry(control.clone()).or_default().step(presses, &plain, input.buttons & own != 0, with_held, now);
@@ -208,5 +218,21 @@ mod tests {
         let out = state.step(&profile, &input, Instant::now());
         assert_eq!(out.quiet, bit("rb").unwrap());
         assert!(out.held.is_empty()); // deciding
+    }
+
+    #[test]
+    fn shift_layer_wins_over_kinds_of_press() {
+        let mut profile = Profile::default_for("xbox");
+        profile.presses.insert("a".into(), Presses { long: "key:71".into(), ..Presses::default() });
+        profile.shift.bindings.insert("a".into(), "key:72".into());
+        let mut state = AdvancedState::default();
+        let input = Input { buttons: bit("a").unwrap(), ..Input::default() };
+        // Shift held: A is left to the shift layer.
+        assert_eq!(state.step_layered(&profile, &input, true, 0, Instant::now()).quiet, 0);
+        // A shift button or set switch with its own presses is never taken here.
+        profile.presses.insert("lb".into(), Presses { long: "key:73".into(), ..Presses::default() });
+        let lb = bit("lb").unwrap();
+        let out = state.step_layered(&profile, &Input { buttons: lb, ..Input::default() }, false, lb, Instant::now());
+        assert_eq!(out.quiet & lb, 0);
     }
 }

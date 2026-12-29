@@ -60,7 +60,8 @@ type Row = { id: string; title: string; sub?: string; icon?: React.ReactNode; va
 export function discRows(game: Game, leave: Leave): Row[] {
   if (!game.emulationPlatform) return [];
   const state = useDiscs.getState().states[game.id];
-  if (state === undefined) { askDiscs(game.id); return []; }
+  askDiscs(game.id); // N1345 (Core 3.4.0): asked again (at most every 20 s) so an answer from before a restart doesn't stay
+  if (state === undefined) return [];
   if (!state) return [];
   return [{
     id: "disc", title: t("Change disc"), icon: DISC, value: discValue(state), sub: state.line, disabled: !canChange(state),

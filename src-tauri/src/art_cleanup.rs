@@ -68,6 +68,7 @@ impl InUse {
 
 /// None while there is no library to go by: an unread or empty one must never empty the folders.
 fn in_use(state: &AppState) -> Option<InUse> {
+    if state.library_uncertain() { return None; }
     let mut found = Vec::new();
     {
         let user = state.user.lock().unwrap();

@@ -6,7 +6,7 @@ import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { toast, useStore } from "../store";
 import { patchAster } from "../aster";
-import { useHints } from "./Hints";
+import { HintBar, useHints } from "./Hints";
 import "./display-mode-confirmation.css";
 
 const duration = 10_000;
@@ -156,23 +156,26 @@ export function useDisplayControls(active: boolean) {
 
 type Controls = ReturnType<typeof useDisplayControls>;
 
-export function DisplayModeConfirmation({ controls, priority = Layer.modal + 1 }: { controls: Controls; priority?: number }) {
+/** `page`: the document the change was asked in. Over a game the Control Center has a window of its own, and in Aster's
+    this question would wait behind the game until the change is undone. */
+export function DisplayModeConfirmation({ controls, priority = Layer.modal + 1, page = document }: { controls: Controls; priority?: number; page?: Document }) {
   const change = controls.confirmation;
   if (!change || !controls.pending) return null;
-  return createPortal(<ConfirmChange controls={controls} deadline={change.deadline} priority={priority} />,
-    document.querySelector(".app") ?? document.body);
+  const host = page === document ? null : page.querySelector(".cc-fullscreen");
+  return createPortal(<ConfirmChange controls={controls} deadline={change.deadline} priority={priority} page={page} />,
+    host ?? page.querySelector(".app") ?? page.body);
 }
 
-function ConfirmChange({ controls, deadline, priority }: { controls: Controls; deadline: number; priority: number }) {
+function ConfirmChange({ controls, deadline, priority, page }: { controls: Controls; deadline: number; priority: number; page: Document }) {
   const [seconds, setSeconds] = useState(() => Math.ceil((deadline - performance.now()) / 1000));
   const [keep, setKeep] = useState(false);
   const choices = useRef<HTMLDivElement>(null);
   const finish = useRef(controls.finish);
   finish.current = controls.finish;
   useEffect(() => {
-    const trigger = document.activeElement;
+    const trigger = page.activeElement;
     return () => {
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+      if (trigger?.isConnected) (trigger as HTMLElement).focus({ preventScroll: true });
     };
   }, []);
   useEffect(() => {
@@ -215,5 +218,6 @@ function ConfirmChange({ controls, deadline, priority }: { controls: Controls; d
         </button>
       </div>
     </div>
+    {page !== document && <HintBar />}
   </div>;
 }

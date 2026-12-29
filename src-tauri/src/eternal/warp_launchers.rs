@@ -61,6 +61,14 @@ static SHOWN_BY_ITSELF: AtomicBool = AtomicBool::new(false);
 /// The picture-in-picture window, once looked up.
 static PIP: AtomicIsize = AtomicIsize::new(0);
 
+/// Core 3.4.0 (N0277): a new launch starts with nothing remembered from the last one (a quick retry kept its launcher's
+/// first sighting and its "shown" marks, so the 45 s patience and Warp's own showing went by the earlier launch).
+pub(crate) fn reset() {
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    SHOWN.store(false, Ordering::Relaxed);
+    SHOWN_BY_ITSELF.store(false, Ordering::Relaxed);
+}
+
 pub(crate) fn known(exe: &Path) -> Option<&'static str> {
     let file = exe.file_name()?.to_string_lossy().to_ascii_lowercase();
     if let Some((_, name)) = NAMES.iter().find(|(entry, _)| *entry == file) { return Some(name); }

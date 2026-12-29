@@ -76,16 +76,37 @@ export const useMusicCatalog = create<Library>(() => ({
 let loads = 0;
 let loadingFor: string | undefined;
 /** Core 2.4.0: your files only (Aster's scan of your music folders); YouTube Music's lists come from the library store. */
-export async function loadMusicFiles(force = false) {
+/** 3.4.0 (code check N1232): the read under way, so a caller that needs the files can wait for it. */
+let running: Promise<void> | undefined;
+export function loadMusicFiles(force = false): Promise<void> {
   const folders = musicFolders(useStore.getState().settings?.aster).map((folder) => folder.path.trim()).filter(Boolean);
   const signature = JSON.stringify(folders);
   const current = useMusicCatalog.getState();
-  if (!force && (loadingFor === signature || (current.state === "ready" && current.loadedFor === signature))) return;
+  if (!force && loadingFor === signature && running) return running;
+  if (!force && current.state === "ready" && current.loadedFor === signature) return Promise.resolve();
+  const read = readMusicFiles(folders, signature);
+  running = read;
+  return read.finally(() => { if (running === read) running = undefined; });
+}
+
+async function readMusicFiles(folders: string[], signature: string) {
+  const current = useMusicCatalog.getState();
   loadingFor = signature;
   const token = ++loads;
   if (current.state !== "ready") useMusicCatalog.setState({ state: "loading" });
+  // Core 3.4.0 (code check N0466): a folder that can't be read keeps the songs it had, and the next look tries it again,
+  // instead of the library going empty and staying that way.
+  let failed = false;
+  const before = (folder: string) => {
+    const root = folder.replace(/[\\/]+$/, "").toLowerCase();
+    return current.tracks.filter((track) => track.path.toLowerCase().startsWith(root));
+  };
   const [tracks, playlists] = await Promise.all([
-    Promise.all(folders.map((folder) => musicLibrary(folder).catch(() => [] as Track[]))).then((lists) => lists.flat()),
+    Promise.all(folders.map((folder) => musicLibrary(folder).catch((error) => {
+      failed = true;
+      console.warn("[core:music] folder not read, keeping what it had", error);
+      return before(folder);
+    }))).then((lists) => lists.flat()),
     Promise.all(folders.map((folder) => musicPlaylists(folder).catch(() => []))).then((lists) => lists.flat()),
   ]);
   const local = localEntries(tracks);
@@ -98,7 +119,7 @@ export async function loadMusicFiles(force = false) {
   }).filter((entry) => entry.tracks!.length);
   if (token !== loads) return; // a newer read is on its way
   loadingFor = undefined;
-  useMusicCatalog.setState({ state: "ready", local: { ...local, playlists: localPlaylists }, tracks, loadedFor: signature });
+  useMusicCatalog.setState({ state: "ready", local: { ...local, playlists: localPlaylists }, tracks, loadedFor: failed ? undefined : signature });
 }
 
 // YouTube Music's lists, from the library store (every page; 2.3.0 read only the first 25 of each), as entries for the
@@ -142,34 +163,39 @@ export function refOf(entry: MusicEntry | MusicRef): MusicRef {
   return ref;
 }
 
-let opening = false;
+/** 3.4.0 (code check N0469/N1231): the newest press wins (an earlier one still opening no longer blocks it), and only a
+ *  song that started goes into Recently played. */
+let openRequest = 0;
 /** Plays an entry: a song with the rest of its list after it, or a whole album, artist or playlist. */
 export async function playEntry(entry: MusicEntry | MusicRef, list: (MusicEntry | MusicRef)[] = []) {
-  if (opening) return;
-  opening = true;
+  const mine = ++openRequest;
+  let started: boolean | void = true;
   try {
     const full = entry as MusicEntry;
     if (entry.source === "pc") {
+      // N1232: Recently played can be pressed before the library has been read: it waits for the read first.
+      if (!full.tracks && useMusicCatalog.getState().state !== "ready") await loadMusicFiles().catch(() => undefined);
+      if (mine !== openRequest) return;
       const tracks = full.tracks ?? tracksFor(entry.paths ?? []);
       if (!tracks.length) { toast(t("Those files aren't in the library any more"), "warn"); return; }
       startTrack(tracks, Math.min(full.start ?? 0, tracks.length - 1));
     } else if (entry.kind === "station" && entry.path && /[?&]list=RD/.test(entry.path)) {
       // Core 2.0.0: a mix or radio plays as YouTube Music's Up next from its list (2.4.0: through the one player).
-      await playerActions.playQueue([itemOfEntry(entry)], 0);
+      started = await playerActions.playQueue([itemOfEntry(entry)], 0);
     } else if (entry.kind === "song" && entry.path) {
       // 2.4.0: through the one player (the title shows at once; the list's other songs follow as Up next).
       const songs = list.filter((item) => item.source !== "pc" && item.kind === "song" && item.path).map(itemOfEntry);
       const chosen = itemOfEntry(entry);
       const at = songs.findIndex((item) => item.id === chosen.id);
-      await playerActions.playQueue(at >= 0 ? songs : [chosen], Math.max(0, at));
+      started = await playerActions.playQueue(at >= 0 ? songs : [chosen], Math.max(0, at));
     } else if (entry.path) {
       // 2.4.0: an album, artist or playlist plays every one of its songs (its page read whole, not the first 25).
-      await playerActions.playQueue([itemOfEntry(entry)], 0);
+      started = await playerActions.playQueue([itemOfEntry(entry)], 0);
     } else return;
-    rememberPlayed(refOf(full));
+    if (started !== false && mine === openRequest) rememberPlayed(refOf(full));
   } catch (error) {
-    openFailed(error);
-  } finally { opening = false; }
+    if (mine === openRequest) openFailed(error);
+  }
 }
 
 /** Core 2.3.0: YouTube Music allows one stream per account; when it says another device is playing, Core says that
@@ -201,9 +227,17 @@ function itemOfEntry(ref: MusicEntry | MusicRef): MusicItem {
 
 
 /** The library's tracks for these file paths, in their order (Speed dial keeps them with a pin). */
+// Core 3.4.0 (code check X3): one lower-cased path map per library, built once and reused until the library changes.
+// Before, every call built it again, and playing one song from a long list of files built it once per song
+// (25 million entries for 5,000 files), which froze the interface.
+let pathMap: { of: Track[]; byPath: Map<string, Track> } | null = null;
+function tracksByPath(all: Track[]) {
+  if (pathMap?.of !== all) pathMap = { of: all, byPath: new Map(all.map((track) => [track.path.toLowerCase(), track])) };
+  return pathMap.byPath;
+}
+
 export function tracksFor(paths: string[]) {
-  const all = useMusicCatalog.getState().tracks;
-  const byPath = new Map(all.map((track) => [track.path.toLowerCase(), track]));
+  const byPath = tracksByPath(useMusicCatalog.getState().tracks);
   return paths.map((path) => byPath.get(path.toLowerCase())).filter((track): track is Track => !!track);
 }
 

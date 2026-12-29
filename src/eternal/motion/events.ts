@@ -99,6 +99,17 @@ export function setReleaseEvents(list: { id: string; name: string; releaseDate?:
   });
 }
 
+/** Core 3.4.0 (board M33Coming, X › Count down to it): games he asked to count down to that aren't on his wishlist,
+ *  shown the same way, for their last two weeks. */
+let extraReleases: CanonEvent[] = [];
+export function setExtraReleaseEvents(list: { id: string; name: string; day: number }[]) {
+  extraReleases = list.flatMap((game) => {
+    const day = midnight(new Date(game.day));
+    const left = daysUntil(day);
+    return left >= 0 && left <= 14 && !releases.some((event) => event.id === `release-${game.id}`) ? [one(`release-${game.id}`, "core", game.name, day)] : [];
+  });
+}
+
 function enabledTiers(): Tier[] {
   const prefs = eternalSettings();
   return prefs.canonEvents ? prefs.canonTiers : [];
@@ -108,7 +119,7 @@ function enabledTiers(): Tier[] {
 export function canonNow(now = new Date()) {
   const tiers = enabledTiers();
   const year = now.getFullYear();
-  const all = [...yearEvents(year - 1), ...yearEvents(year), ...yearEvents(year + 1), ...releases].filter((event) => tiers.includes(event.tier));
+  const all = [...yearEvents(year - 1), ...yearEvents(year), ...yearEvents(year + 1), ...releases, ...extraReleases].filter((event) => tiers.includes(event.tier));
   const today = midnight(now).getTime();
   const on = all.filter((event) => midnight(event.from).getTime() <= today && today <= midnight(event.to).getTime());
   // Christmas Eve and Day always win the look (the spec's overlap rule 3); otherwise the biggest tier on.

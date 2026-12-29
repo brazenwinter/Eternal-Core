@@ -57,6 +57,9 @@
                                      "resources/AMDPlayHub": "AMDPlayHub",
                                      "resources/AMD-ADLX-LICENSE.pdf": "AMD-ADLX-LICENSE.pdf",
                                      "resources/YouTubeRuntime": "YouTubeRuntime",
+                                     "resources/Anime4K": "Anime4K",
+                                     "resources/ShopAddons": "ShopAddons",
+                                     "vendor/autoconsent/LICENSE": "licenses/autoconsent/LICENSE",
                                      "../../work/package-resources/CemuReady-2.6": "CemuReady",
                                      "lib/":  "lib/",
                       "resources/SDL3.dll":  "SDL3.dll",
@@ -88,7 +91,8 @@
                                      "resources/voice/sherpa-onnx-c-api.dll":  "voice/sherpa-onnx-c-api.dll",
                                      "resources/sherpa-onnx-LICENSE.txt":  "sherpa-onnx-LICENSE.txt",
                                      "resources/ONNXRuntime-LICENSE.txt":  "ONNXRuntime-LICENSE.txt",
-                                     "resources/Parakeet-NOTICE.txt":  "Parakeet-NOTICE.txt"
+                                     "resources/Parakeet-NOTICE.txt":  "Parakeet-NOTICE.txt",
+                                     "in-game/NOTICE.md":  "Aster-Vision-NOTICE.md"
                                  },
                    "windows":  {
                                    "webviewInstallMode":  {

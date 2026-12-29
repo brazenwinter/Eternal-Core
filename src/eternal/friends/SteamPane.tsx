@@ -87,7 +87,7 @@ export function SteamPane({ active, priority, embedded }: {
   const [drawn, setDrawn] = useState(ROWS_STEP);
   const [sheet, setSheet] = useState<FriendView | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState<string | null>(null); // the friend the open prompt writes to
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   // Over a game the Control Center is a window of its own: Steam takes nothing from there.
@@ -108,6 +108,9 @@ export function SteamPane({ active, priority, embedded }: {
   }, [steamChat, newest]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (active && history && friend) sawSteamChat(friend.key); }, [active, history, friend?.key, newest]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The prompt keeps its own recipient: the card can change the open chat while he types.
+  const writer = writing ? views?.find((entry) => entry.key === writing) : undefined;
+  useEffect(() => { if (writing && views && !writer) setWriting(null); }, [writing, views, writer]);
   const open = active && !sheet && !writing;
   const columns = useColumns(root, { place: "steam:" + place, priority, active: open, reduced, onExit: embedded?.onExit });
   const { focus, focusLater } = columns;
@@ -125,9 +128,9 @@ export function SteamPane({ active, priority, embedded }: {
     focusLater("chat", "write");
   }
 
-  async function send(text: string) {
-    if (!friend) return;
-    const { key } = friend;
+  async function send(text: string, to: FriendView | undefined = friend) {
+    if (!to) return;
+    const { key } = to;
     const problem = steamTextProblem(text);
     if (problem) { toast(t(problem), "warn"); return; }
     if (sending.has(key)) return;
@@ -267,7 +270,7 @@ export function SteamPane({ active, priority, embedded }: {
           {failed === friend.key && <small role="alert">{t("Steam didn't confirm it. Look above before you send it again.")}</small>}
           <div className="core-fr-quick">{STEAM_QUICK_REPLIES.map((reply) => <button key={reply} type="button" className="core-fr-chip" data-fr-item="" data-fr-key={"quick:" + reply}
             data-fr-hint="Send" aria-disabled={busy} onClick={() => { if (!busy) void send(t(reply)); }}>{t(reply)}</button>)}</div>
-          <button type="button" className="core-fr-field" data-fr-item="" data-fr-key="write" data-fr-hint="Write" data-fr-entry="" aria-disabled={busy} onClick={() => { if (!busy) setWriting(true); }}>
+          <button type="button" className="core-fr-field" data-fr-item="" data-fr-key="write" data-fr-hint="Write" data-fr-entry="" aria-disabled={busy} onClick={() => { if (!busy && friend) setWriting(friend.key); }}>
             <DiscordIcon name="keyboard" /><span dir="auto">{busy ? t("Sending…") : text || t("Write a message")}</span></button>
         </div>)}
     </>;
@@ -298,15 +301,15 @@ export function SteamPane({ active, priority, embedded }: {
     </div>
     <OptionsSheet open={!!sheet} title={sheet?.name} context="Steam" sections={[{ rows: sheet ? sheetRows(sheet) : [] }]} onClose={() => setSheet(null)}
       priority={embedded ? priority + 5 : undefined} host={embedded ? root.current?.ownerDocument : undefined} />
-    {writing && friend && <TextPrompt title={friend.name} hint={t("Up to {count} characters, plain text. Steam sends it as you.", { count: STEAM_TEXT_LIMIT })}
-      initial={draft[friend.key] ?? ""} maxLength={STEAM_TEXT_LIMIT} inputPriority={embedded ? priority + 6 : undefined} passHome
+    {writer && <TextPrompt key={writer.key} title={writer.name} hint={t("Up to {count} characters, plain text. Steam sends it as you.", { count: STEAM_TEXT_LIMIT })}
+      initial={draft[writer.key] ?? ""} maxLength={STEAM_TEXT_LIMIT} inputPriority={embedded ? priority + 6 : undefined} passHome
       onDone={(value) => {
-        setWriting(false);
+        setWriting(null);
         focusLater("chat", "write");
         if (value === null) return;
         const text = value.trim();
-        setDraft((old) => ({ ...old, [friend.key]: text }));
-        if (text) void send(text);
+        setDraft((old) => ({ ...old, [writer.key]: text }));
+        if (text) void send(text, writer);
       }} />}
   </div>;
 }

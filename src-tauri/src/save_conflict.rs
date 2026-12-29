@@ -210,7 +210,9 @@ fn steam_files(state: &AppState, id: &str) -> Option<SteamListed> {
         // A file Steam has dropped from the cloud is expected to be gone here too.
         let kept_in_cloud = entry.str("persiststate").is_none_or(|state| state.trim() == "0");
         let Ok(meta) = std::fs::symlink_metadata(&path) else { if kept_in_cloud { missing += 1; } continue };
-        if !meta.is_file() || crate::replaced_media::reparse_point(&meta) { continue; }
+        // Core 3.4.0: a listed save Core can't copy (a link or a cloud placeholder) counts as not kept, so the
+        // copy is never called whole when it isn't.
+        if !meta.is_file() || crate::replaced_media::reparse_point(&meta) { unplaced += 1; continue; }
         let modified = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
         files.push(SteamFile { path, relative: format!("root{root}/{}", name.replace('\\', "/")), bytes: meta.len(), modified });
     }

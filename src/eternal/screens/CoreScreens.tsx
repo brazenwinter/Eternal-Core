@@ -67,7 +67,8 @@ function KeepScreen({ until }: { until: number }) {
     const timer = window.setInterval(() => {
       const left = secondsLeft(until, performance.now());
       setSeconds(left);
-      if (!left) { window.clearInterval(timer); void screenBack(); }
+      // 3.4.0 (N1405): the clock keeps ticking while a keep saves, so a keep that fails still goes back after it.
+      if (!left && !useScreens.getState().busy) { window.clearInterval(timer); void screenBack(); }
     }, 200);
     return () => window.clearInterval(timer);
   }, [until]);

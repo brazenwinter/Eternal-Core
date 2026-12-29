@@ -1,0 +1,71 @@
+/* Core 3.4.0 (drawing 26, board M34Open): the poster he stops on opens into the wide picture at the poster's height
+   (16:9 of a 2:3 poster is 2.667 times as wide); the row makes room by sliding. Transforms and opacity only.
+
+   Core 3.5.0 (drawing 56 T34Stremio, "The poster becomes the wide picture", timings copied from its motion at real speed;
+   his 3.4.0 tour note 23). Opening: the wide picture appears over the poster in 60 ms and grows from the poster's width to
+   its own in 360 ms (cubic-bezier(.16, 1, .3, 1)) while the poster fades out under it in 220 ms; the outline goes with it,
+   growing from about half width and fading in over 420 ms, so there is always an outline; the logo rises 24 px into place
+   160 ms in (340 ms); the neighbours slide over in 420 ms on the same curve. Closing is the same way back: the logo leaves
+   first (160 ms), the picture shrinks back to the poster's width (360 ms) and fades (60 ms), the poster returns from 180 ms
+   (240 ms), the neighbours slide back (420 ms). The window and the poster share one corner radius, 16 px at 1080p.
+   Each state carries its own transitions (a CSS transition runs with the timing of the state it goes to). */
+:root { --core-card-w: clamp(105px, 13.9rem, 228px); --core-open-extra: calc(var(--core-card-w) * 1.6667); --core-poster-r: 1rem;
+  --core-open-ease: cubic-bezier(.16, 1, .3, 1); --core-open-fade: cubic-bezier(.2, .8, .2, 1); }
+
+/* The row makes room, and gives it back, on the same 420 ms curve. */
+.cinema-rail .cinema-card { position: relative; transition: transform 420ms var(--core-open-ease); }
+.cinema-rail .core-top10-cell { transition: transform 420ms var(--core-open-ease); }
+.cinema-rail .cinema-card.is-open { z-index: 2; }
+.cinema-rail .cinema-card.is-closing { z-index: 2; }
+.cinema-rail .cinema-card.is-open ~ .cinema-card,
+.cinema-rail .core-top10-cell.is-open ~ .core-top10-cell { transform: translate3d(calc(var(--core-open-extra) * var(--core-travel)), 0, 0); }
+
+/* The poster fades out under the growing picture, and comes back once it has shrunk most of the way. */
+.cinema-card.is-open .cinema-poster { opacity: 0; transition: opacity 220ms var(--core-open-fade); }
+.cinema-card.is-closing .cinema-poster { transition: opacity 240ms 180ms var(--core-open-fade); }
+
+.core-open {
+  position: absolute; left: 0; top: 0; z-index: 2; width: 266.67%; aspect-ratio: 16 / 9; pointer-events: none;
+}
+/* The picture: the poster's width at rest (1 / 2.667 of its own), its own width open. */
+.core-open-pic {
+  position: absolute; inset: 0; overflow: hidden; border-radius: var(--core-poster-r);
+  transform-origin: 0 50%; transform: scaleX(.375); opacity: 0;
+  transition: transform 360ms var(--core-open-ease), opacity 60ms 360ms var(--core-open-fade);
+}
+.core-open[data-open] .core-open-pic { transform: none; opacity: 1;
+  transition: opacity 60ms var(--core-open-fade), transform 360ms 60ms var(--core-open-ease); }
+.core-open-pic > img:first-child { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-open-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(0 0 0 / .62), transparent 70%), linear-gradient(180deg, transparent 50%, rgb(0 0 0 / .6)); }
+
+/* The outline: never gone while the card changes shape. */
+.core-open-ring {
+  position: absolute; inset: 0; border-radius: var(--core-poster-r); box-shadow: var(--core-ring, 0 0 0 3px var(--accent, #E0314A));
+  transform-origin: 0 50%; transform: scaleX(.55); opacity: 0;
+  transition: transform 252ms var(--core-open-ease), opacity 252ms var(--core-open-ease);
+}
+.core-open[data-open] .core-open-ring { transform: none; opacity: 1; transition: transform 420ms var(--core-open-ease), opacity 420ms var(--core-open-ease); }
+
+/* The logo, on its own layer so the growing picture never stretches it; decoded before the card opens, so it never pops. */
+.core-open-logo, .core-open-name {
+  position: absolute; left: 4.8%; bottom: 9%; max-width: 46%; max-height: 34%; object-fit: contain; object-position: left bottom;
+  opacity: 0; transform: translate3d(0, calc(1.5rem * var(--core-travel)), 0);
+  transition: opacity 160ms var(--core-open-fade), transform 160ms var(--core-open-fade);
+}
+.core-open[data-open] :is(.core-open-logo, .core-open-name) { opacity: 1; transform: none;
+  transition: opacity 340ms 160ms var(--core-open-ease), transform 340ms 160ms var(--core-open-ease); }
+.core-open-name { max-height: none; font-size: 2.15rem; font-weight: 800; line-height: 1; letter-spacing: -.04em; color: #fff; }
+
+/* The poster's corners match the open window's (16 px at 1080p), in Core's look. */
+.app:not(.aster-light) .cinema-page[data-core-watch] .cinema-rail .cinema-poster { border-radius: var(--core-poster-r); }
+
+/* The hero's own logo steps aside while a poster carries it. */
+.cinema-hero-title .cinema-title-name { transition: opacity 200ms var(--core-ease-std); }
+:root.core-poster-open .cinema-hero-title .cinema-title-name { opacity: 0; }
+
+/* Reduce Motion: nothing travels or stretches; the poster and the wide picture cross-fade. */
+@media (prefers-reduced-motion: reduce) {
+  .core-open-pic, .core-open-ring, .core-open[data-open] .core-open-pic, .core-open[data-open] .core-open-ring { transform: none; }
+  .core-open-pic { transition: opacity 220ms var(--core-open-fade); }
+  .core-open[data-open] .core-open-pic { transition: opacity 220ms var(--core-open-fade); }
+}

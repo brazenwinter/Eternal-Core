@@ -24,6 +24,9 @@ function FocusLine() {
 }
 
 export function StoreMark({ store }: { store: StoreId }) {
+  // Core 3.4.0 (board M33Coming): Coming up's mark is a calendar.
+  if (store === "coming") return <span className="core-shop-mark-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor"
+    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></svg></span>;
   return <span className="core-shop-mark-icon" aria-hidden="true"><SourceIcon source={store} /></span>;
 }
 

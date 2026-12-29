@@ -16,6 +16,8 @@ const MAX_ROM: u64 = 96 * 1024 * 1024;
 pub(crate) fn console(platform: &str) -> Option<u32> {
     Some(match platform {
         "nes" | "fds" => 7, "snes" => 3, "n64" => 2, "gb" => 4, "gbc" => 6, "gba" => 5, "nds" => 18, "3ds" => 62,
+        // Core 3.4.0: Mega Drive (1) and Master System (11), which RetroAchievements supports.
+        "mega-drive" => 1, "master-system" => 11,
         "gc" => 16, "wii" => 19, "ps1" => 12, "ps2" => 21, "psp" => 41, "saturn" => 39, "dreamcast" => 40, "arcade" => 27,
         _ => return None,
     })
@@ -56,7 +58,7 @@ pub(crate) async fn game_list(console: u32, account: &str, key: &str) -> Result<
 
 /// The fingerprint RetroAchievements gives a cartridge (rcheevos' hash), or None for formats Aster doesn't hash.
 pub(crate) fn rom_hash(path: &Path, platform: &str) -> Option<String> {
-    if !matches!(platform, "nes" | "fds" | "snes" | "n64" | "gb" | "gbc" | "gba") { return None; }
+    if !matches!(platform, "nes" | "fds" | "snes" | "n64" | "gb" | "gbc" | "gba" | "mega-drive" | "master-system") { return None; }
     let data = read_rom(path)?;
     let data: &[u8] = match platform {
         "nes" if data.starts_with(b"NES\x1a") && data.len() > 16 => &data[16..],

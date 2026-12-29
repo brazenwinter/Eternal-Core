@@ -240,7 +240,7 @@ fn value_note(id: &str) -> String {
 /// The elevated task's half: one fresh request, checked, carried out, answered. False when no
 /// request of this kind is waiting, so the task goes on with its usual work.
 pub fn run_task_request() -> bool {
-    let Some(dir) = exchange_dir() else { return false };
+    let Some(dir) = crate::gog_move::task_folder(exchange_dir()) else { return false };
     let file = dir.join("request");
     let Ok(meta) = std::fs::metadata(&file) else { return false };
     let fresh = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age <= REQUEST_AGE);
@@ -249,7 +249,7 @@ pub fn run_task_request() -> bool {
     if !fresh { return false; }
     let Some(request) = text.and_then(|text| serde_json::from_str::<Request>(&text).ok()) else { return true };
     let ok = request.valid() && apply(&request).is_ok();
-    let _ = std::fs::write(dir.join("reply"), format!("{} {}", request.nonce, if ok { "ok" } else { "failed" }));
+    let _ = crate::gog_move::task_answer(&dir, format!("{} {}", request.nonce, if ok { "ok" } else { "failed" }).as_bytes());
     true
 }
 
@@ -267,6 +267,9 @@ fn ask(request: Request) -> Outcome {
     // Core: only the task he allowed in the setup. This runs as a download ends, so Windows never asks here; without the
     // task the game is installed without Connect's record, as on an account that isn't an administrator.
     if !crate::gog_move::task_ready() { return Outcome::NoRights; }
+    // Core 3.5.0 (code check N0929): one request at a time, since all of them share one request file and one reply file.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
     let Some(dir) = exchange_dir() else { return Outcome::Failed };
     if std::fs::create_dir_all(&dir).is_err() { return Outcome::Failed; }
     let reply = dir.join("reply");

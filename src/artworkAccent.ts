@@ -22,6 +22,8 @@ function sample(source: string) {
   if (previous) return previous;
   const pending = accentForImage(source).catch(() => null);
   samples.set(source, pending);
+  // Core 3.4.0 (code check N0964): a failed read isn't kept, so the colour comes once the picture can be read.
+  void pending.then((color) => { if (color === null && samples.get(source) === pending) samples.delete(source); });
   if (samples.size > 96) {
     const oldest = samples.keys().next().value;
     if (oldest !== undefined) samples.delete(oldest);

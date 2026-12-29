@@ -24,6 +24,11 @@ const CLIP: f64 = 30.0;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static SERIAL: AtomicU64 = AtomicU64::new(0);
+/// 3.4.0 (N1438): one save at a time (a second press answers "already saving"); pieces a save is joining are never removed
+/// meanwhile.
+static SAVING: AtomicBool = AtomicBool::new(false);
+struct Saving;
+impl Drop for Saving { fn drop(&mut self) { SAVING.store(false, Ordering::Release); } }
 
 #[derive(Serialize, Clone, Default, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +96,14 @@ fn watch(app: &AppHandle, serial: u64) {
                 if crate::launch_curtain::live_process_creation(pid).is_none() { stop("the game closed"); continue; }
                 // Core's own screens over the game are never kept: the recording rests until the game is back in front.
                 if crate::eternal::procs::core_in_front() { if current.is_some() { pause("Core is in front"); } continue; }
+                // 3.4.0 (N0130, N1435): only the buffer's own game is recorded. Another game Core launched in front starts a
+                // new buffer for it; anything else (a browser, the desktop, a game parked by Quick Resume behind) rests it.
+                if crate::eternal::procs::foreground_pid() != Some(pid) {
+                    let other = super::front(app).filter(|front| front.emulator.is_none() && front.game_id.is_some() && front.pid != pid);
+                    if other.is_some() { stop("another game is in front"); }
+                    else if current.is_some() { pause("another program is in front"); }
+                    continue;
+                }
                 match current {
                     None => resume_piece(),
                     Some(elapsed) if elapsed >= PIECE => rotate(),
@@ -101,7 +114,7 @@ fn watch(app: &AppHandle, serial: u64) {
                 let Some(front) = super::front(app) else { continue };
                 // Only a PC game Core knows it's playing (its own launch): never an emulator, a browser or another app.
                 if front.emulator.is_some() || front.game_id.is_none() { continue; }
-                begin(&front);
+                begin(&front, serial);
             }
         }
     }
@@ -126,10 +139,15 @@ fn game_fps() -> Option<f64> {
     crate::eternal::presentmon::reading().map(|reading| reading.fps)
 }
 
-fn begin(front: &super::Front) {
+fn begin(front: &super::Front, serial: u64) {
     *BASELINE.lock().unwrap_or_else(|e| e.into_inner()) = game_fps();
     MONITOR.store(monitor_of(front.window) as u64, Ordering::Release);
-    *BUFFER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Buffer { game: front.title.clone(), pid: front.pid, current: None, closed: Vec::new(), next: 1 });
+    {
+        // 3.4.0 (N0132): checked under the buffer's lock: a switch-off since this pass began leaves nothing recording.
+        let mut slot = BUFFER.lock().unwrap_or_else(|e| e.into_inner());
+        if SERIAL.load(Ordering::Acquire) != serial || !ENABLED.load(Ordering::Acquire) { return; }
+        *slot = Some(Buffer { game: front.title.clone(), pid: front.pid, current: None, closed: Vec::new(), next: 1 });
+    }
     crate::log::info(&format!("[core:clip] keeping the last 30 seconds of {}; game at {} before", front.title, fps_words(game_fps())));
     resume_piece();
 }
@@ -147,6 +165,7 @@ fn start_piece(buffer: &mut Buffer) -> Result<(), String> {
 
 fn resume_piece() {
     let mut slot = BUFFER.lock().unwrap_or_else(|e| e.into_inner());
+    if !ENABLED.load(Ordering::Acquire) { return; } // 3.4.0 (N0132)
     let Some(buffer) = slot.as_mut() else { return };
     if buffer.current.is_some() { return; }
     if let Err(message) = start_piece(buffer) {
@@ -165,8 +184,28 @@ fn rotate() {
     if let Some(old) = old { close(old, &game); }
 }
 
+/// 3.4.0 (N0131, N1437): which closed pieces to drop: the oldest go only while the rest still hold the last 30 seconds (3.3.0
+/// kept three of any length, so a few short pieces from pauses and saves pushed out the full ones).
+pub(crate) fn drop_count(pieces: &[f64]) -> usize {
+    let mut gone = 0;
+    while pieces.len() - gone > 1 && pieces[gone + 1..].iter().sum::<f64>() >= CLIP { gone += 1; }
+    gone
+}
+
 fn close((piece, path, started): (crate::eternal::capture::rolling::Piece, PathBuf, Instant), game: &str) {
     let seconds = started.elapsed().as_secs_f64();
+    // 3.4.0 (N1439): Windows' clock runs on while the PC sleeps, so a piece that "ran" far past its 20 s slept: its length
+    // can't be trusted to cut the clip, so it and the ones before it go, and the buffer starts fresh.
+    if seconds > PIECE.as_secs_f64() * 3.0 {
+        let _ = piece.finish();
+        let _ = std::fs::remove_file(&path);
+        let mut slot = BUFFER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(buffer) = slot.as_mut() {
+            if !SAVING.load(Ordering::Acquire) { for gone in buffer.closed.drain(..) { let _ = std::fs::remove_file(gone.path); } }
+        }
+        crate::log::info(&format!("[core:clip] a piece ran {seconds:.0} s (the PC slept); the buffer starts fresh"));
+        return;
+    }
     let closing = Instant::now();
     let finished = piece.finish();
     let close_ms = closing.elapsed().as_millis();
@@ -179,9 +218,11 @@ fn close((piece, path, started): (crate::eternal::capture::rolling::Piece, PathB
             let mut slot = BUFFER.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(buffer) = slot.as_mut() {
                 buffer.closed.push(Piece { path, seconds });
-                while buffer.closed.len() > KEEP {
-                    let gone = buffer.closed.remove(0);
-                    let _ = std::fs::remove_file(gone.path); // Core's own buffer piece, never a capture
+                // 3.4.0 (N1438): never while a save is joining them; the next close tidies up.
+                if !SAVING.load(Ordering::Acquire) {
+                    let lengths: Vec<f64> = buffer.closed.iter().map(|piece| piece.seconds).collect();
+                    let gone = drop_count(&lengths).max(buffer.closed.len().saturating_sub(KEEP * 3));
+                    for gone in buffer.closed.drain(..gone) { let _ = std::fs::remove_file(gone.path); } // Core's own buffer pieces, never a capture
                 }
             } else {
                 let _ = std::fs::remove_file(path);
@@ -212,7 +253,12 @@ fn stop(why: &str) {
     let taken = BUFFER.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(mut buffer) = taken else { return };
     if let Some(current) = buffer.current.take() { let _ = current.0.finish(); let _ = std::fs::remove_file(&current.1); }
-    for piece in buffer.closed { let _ = std::fs::remove_file(piece.path); }
+    // 3.4.0 (N1438): pieces a save is joining go once it's done.
+    let pieces = buffer.closed;
+    let _ = std::thread::Builder::new().name("core-clip-tidy".into()).spawn(move || {
+        for _ in 0..600 { if !SAVING.load(Ordering::Acquire) { break; } std::thread::sleep(Duration::from_millis(100)); }
+        for piece in pieces { let _ = std::fs::remove_file(piece.path); }
+    });
     crate::log::info(&format!("[core:clip] stopped keeping the last 30 seconds: {why}"));
 }
 
@@ -241,8 +287,13 @@ pub(crate) fn concat_line(path: &Path) -> String {
 
 /// Saves the last 30 seconds as a clip. Blocking: closes the piece being recorded (the next starts first), joins the last
 /// pieces with ffmpeg without re-encoding, and keeps the clip beside Core's captures. Answers the clip's path.
-pub(crate) fn save(app: &AppHandle) -> Result<String, Refused> {
+pub(crate) fn save(app: &AppHandle, front_pid: u32) -> Result<String, Refused> {
     if !ENABLED.load(Ordering::Acquire) { return Err(Refused::Off); }
+    if SAVING.swap(true, Ordering::AcqRel) { return Err(Refused::Failed("already saving the last clip".into())); }
+    let _saving = Saving;
+    // 3.4.0 (N1435): only the game the buffer holds; another game in front has nothing kept yet.
+    let buffer_pid = BUFFER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|b| b.pid);
+    if buffer_pid.is_some_and(|pid| pid != front_pid) { return Err(Refused::Failed("this game's recording has only just started".into())); }
     let have = BUFFER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|b| b.current.is_some() || !b.closed.is_empty());
     match have {
         None => return Err(Refused::Failed("the recording hasn't started yet".into())),
@@ -297,6 +348,14 @@ pub(crate) fn save(app: &AppHandle) -> Result<String, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_pieces_never_push_out_the_last_thirty_seconds() {
+        assert_eq!(drop_count(&[20.0, 20.0, 20.0]), 1);
+        assert_eq!(drop_count(&[20.0, 5.0, 3.0, 4.0]), 0);
+        assert_eq!(drop_count(&[20.0, 20.0, 5.0, 3.0, 4.0]), 1);
+        assert_eq!(drop_count(&[20.0]), 0);
+    }
 
     #[test]
     fn picks_the_last_thirty_seconds() {

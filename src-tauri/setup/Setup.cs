@@ -260,6 +260,9 @@ namespace Aster.Setup {
           moved.Add(Tuple.Create(file, aside, Digest(file)));
           try { File.Move(file, aside); }
           catch { moved.RemoveAt(moved.Count - 1); throw; }
+          // If the PC stops before Finish, the next start puts this file back. Where the new one is already in
+          // place Windows skips it: nothing is ever replaced.
+          Native.MoveFileEx(aside, file, Native.DelayUntilReboot);
         }
       }
 
@@ -272,6 +275,10 @@ namespace Aster.Setup {
             if ((File.GetAttributes(aside) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
             if (Digest(aside) != moved[i].Item3) continue;
             if (result == 0 || (result == 3010 && HasImage(file))) {
+              // Under another name, so what Visit queued finds nothing to bring back, not even after an uninstall.
+              string done = file + "." + Guid.NewGuid().ToString("N") + ".aster-old";
+              try { File.Move(aside, done); aside = done; }
+              catch (IOException) { } catch (UnauthorizedAccessException) { }
               Native.MoveFileEx(aside, null, Native.DelayUntilReboot);
             } else {
               // Never replace a file published by MSI rollback or a parallel
@@ -290,6 +297,20 @@ namespace Aster.Setup {
       int x, y;
       if (Int32.TryParse(left, NumberStyles.Integer, English, out x) && Int32.TryParse(top, NumberStyles.Integer, English, out y)) return new Point(x, y);
       return null;
+    }
+
+    /// <summary>An event the elevated copy can open too when Windows was given another administrator's account.</summary>
+    internal static EventWaitHandle Signal(string name) {
+      var rules = new System.Security.AccessControl.EventWaitHandleSecurity();
+      using (var user = WindowsIdentity.GetCurrent())
+        rules.AddAccessRule(new System.Security.AccessControl.EventWaitHandleAccessRule(user.User,
+          System.Security.AccessControl.EventWaitHandleRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+      rules.AddAccessRule(new System.Security.AccessControl.EventWaitHandleAccessRule(
+        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+        System.Security.AccessControl.EventWaitHandleRights.Synchronize | System.Security.AccessControl.EventWaitHandleRights.Modify,
+        System.Security.AccessControl.AccessControlType.Allow));
+      bool created;
+      return new EventWaitHandle(false, EventResetMode.ManualReset, name, out created, rules);
     }
 
     internal static bool Elevated() {
@@ -742,6 +763,7 @@ namespace Aster.Setup {
         // Windows keeps delivering input while it asks for permission: a second press must not start a second copy.
         starting = true;
         EventWaitHandle shown = null, back = null, taken = null;
+        Traces traces = null;
         try {
           // The user's own folders travel with the request: an administrator account that elevates has others.
           string where = " " + ((int)Window.Left).ToString(Program.English) + " " + ((int)Window.Top).ToString(Program.English);
@@ -749,18 +771,20 @@ namespace Aster.Setup {
           string arguments = (removal != null ?
             "--remove " + (removal.KeepData ? "1" : "0") + " " + Program.Encode(removal.Local) + " " + Program.Encode(removal.Roaming) :
             "--apply-accepted " + Program.Encode(folder) + " " + (desktop ? "1" : "0") + " " + (start ? "1" : "0") + " " + (launch ? "1" : "0") + " " + (access ? "1" : "0")) + where + " " + request;
-          shown = new EventWaitHandle(false, EventResetMode.ManualReset, HandOffPrefix + request);
+          shown = Program.Signal(HandOffPrefix + request);
           // Core 3.0.0: the removal may close Steam to put its Home buttons back; it runs as administrator, so this window
           // (which doesn't) starts Steam again afterwards, never the elevated copy.
           bool steamWasRunning = removal != null && Removal.SteamRunning();
-          back = new EventWaitHandle(false, EventResetMode.ManualReset, HandOffPrefix + request + BackSuffix);
-          taken = new EventWaitHandle(false, EventResetMode.ManualReset, HandOffPrefix + request + TakenSuffix);
+          back = Program.Signal(HandOffPrefix + request + BackSuffix);
+          taken = Program.Signal(HandOffPrefix + request + TakenSuffix);
+          if (removal != null) { traces = Traces.Prepare(removal.Local, request); if (traces != null) traces.Await(); }
           var proc = Process.Start(new ProcessStartInfo(Program.Assembly.Location, arguments) {
               Verb = "runas", UseShellExecute = true
             });
           // The elevated copy opens its window exactly over this one, already on the installation page. This one
           // shows the same page meanwhile and steps aside only once the other is on screen: nothing disappears.
           handedOff = true;
+          var mine = traces; traces = null;
           Get<UIElement>("Root").IsHitTestVisible = false;
           page = Stage.Result; heading = 1;
           Swap(Installing, null);
@@ -789,6 +813,7 @@ namespace Aster.Setup {
             }));
           }, null, -1, true);
           proc.Exited += delegate {
+            if (mine != null) mine.Dispose();
             Window.Dispatcher.BeginInvoke(new Action(delegate {
               int code = proc.ExitCode; proc.Dispose(); released = true;
               // Already back on the last page: the other copy only had to leave.
@@ -817,6 +842,7 @@ namespace Aster.Setup {
           if (shown != null) shown.Dispose();
           if (back != null) back.Dispose();
           if (taken != null) taken.Dispose();
+          if (traces != null) traces.Dispose();
         }
         return;
       }
@@ -834,6 +860,7 @@ namespace Aster.Setup {
         };
         try {
           if (removal != null) {
+            removal.HandOff = handOffName;
             result = removal.Run(delegate { return cancelled; }, progress, delegate(string step) {
               Window.Dispatcher.BeginInvoke(new Action(delegate {
                 if (step != "StepRemoving") Progress(-1);
@@ -851,6 +878,8 @@ namespace Aster.Setup {
             }
             // Windows Settings → Apps lists Aster through this setup, so uninstalling asks what to keep.
             if (result == 0 || result == 3010) {
+              // Read before Register writes the new folder.
+              try { SignIn.Move(Registration.InstallLocation(), folder); } catch (Exception) { }
               try { Registration.Register(folder); }
               catch (Exception ex) { message = Lang.Format("RegisterFailed", Lang.Describe(ex)); }
               // Core 3.3.0: only with the Access page's switch (Aster registers it with its terms). Without the task
@@ -912,6 +941,7 @@ namespace Aster.Setup {
       if (removal != null) {
         title = Lang.Get(success ? "RemovedTitle" : result == 1602 ? "RemoveCancelledTitle" : "RemoveFailedTitle");
         info = message ?? (!success ? (result == 1602 ? Lang.Get("RemoveCancelledInfo") : Lang.Format("RemoveFailedInfo", result)) :
+          removal.Undone ? Lang.Get("RemovedUndone") :
           removal.Left.Count > 0 ? Lang.Format("RemovedLeft", String.Join(", ", removal.Left.ToArray())) :
           removal.KeepData ? Lang.Get("RemovedKept") : Lang.Get("RemovedAll"));
         if (success && result == 3010) info += " " + Lang.Get("RemovedRestart");
@@ -1413,7 +1443,7 @@ namespace Aster.Setup {
       // Finishing an installation.
       // English in every language, like the rest of what Aster says about these drivers until it is translated.
       { "StepPadDrivers", new[] { "Installing the controller drivers", "Installing the controller drivers", "Installing the controller drivers", "Installing the controller drivers", "Installing the controller drivers", "Installing the controller drivers" } },
-      { "PadDriversFailed", new[] { "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > System > Controller drivers." } },
+      { "PadDriversFailed", new[] { "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers.", "The controller drivers were not installed. You can install them in Aster: Settings > Devices > Controller drivers." } },
       { "LaunchNow", new[] { "Avvia Aster alla fine", "Start Aster when it’s done", "Aster danach starten", "Lancer Aster à la fin", "Iniciar Aster al terminar", "Запустить Aster по завершении" } },
       // Uninstalling: Windows Settings → Apps → Uninstall opens these pages.
       { "UninstallWindow", new[] { "Disinstallazione di Aster", "Uninstall Aster", "Aster deinstallieren", "Désinstallation d’Aster", "Desinstalación de Aster", "Удаление Aster" } },
@@ -1462,6 +1492,12 @@ namespace Aster.Setup {
         "Aster a été supprimé, mais certains fichiers étaient utilisés et sont toujours ici : {0}. Vous pouvez les supprimer vous-même.",
         "Aster se ha quitado, pero algunos archivos estaban en uso y siguen aquí: {0}. Puedes borrarlos tú.",
         "Aster удалён, но некоторые файлы были заняты и остались здесь: {0}. Их можно удалить вручную." } },
+      { "RemovedUndone", new[] { "Aster è stato rimosso, ma alcune modifiche ai giochi e a Windows sono rimaste. Per toglierle, reinstalla Aster e disinstallalo di nuovo.",
+        "Aster has been removed, but some of its changes to games and Windows are still there. To undo them, install Aster again and uninstall it once more.",
+        "Aster wurde entfernt, aber einige seiner Änderungen an Spielen und Windows sind noch da. Installiere Aster erneut und deinstalliere es noch einmal, um sie rückgängig zu machen.",
+        "Aster a été supprimé, mais certaines de ses modifications des jeux et de Windows sont toujours là. Pour les annuler, réinstallez Aster puis désinstallez-le à nouveau.",
+        "Aster se ha quitado, pero algunos de sus cambios en los juegos y en Windows siguen ahí. Para deshacerlos, vuelve a instalar Aster y desinstálalo otra vez.",
+        "Aster удалён, но часть его изменений в играх и Windows осталась. Чтобы отменить их, установите Aster снова и удалите ещё раз." } },
       { "RemovedRestart", new[] { "Riavvia Windows per completare.", "Restart Windows to finish.", "Starte Windows neu, um den Vorgang abzuschließen.",
         "Redémarrez Windows pour terminer.", "Reinicia Windows para terminar.", "Перезагрузите Windows, чтобы завершить." } },
       { "RemoveCancelledTitle", new[] { "Disinstallazione annullata", "Uninstall cancelled", "Deinstallation abgebrochen", "Désinstallation annulée",
@@ -1713,6 +1749,15 @@ namespace Aster.Setup {
       Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(Key, false);
     }
 
+    /// <summary>Removes a key, and the one it is in, when nothing is left in them.</summary>
+    internal static void ForgetEmpty(Microsoft.Win32.RegistryKey root, string path) {
+      for (int up = 0; up < 2; up++, path = path.Substring(0, path.LastIndexOf('\\'))) {
+        using (var key = root.OpenSubKey(path))
+          if (key != null && (key.SubKeyCount > 0 || key.ValueCount > 0)) return;
+        root.DeleteSubKey(path, false);
+      }
+    }
+
     // The installer cache and this setup's copy go too; a file still running goes at the next restart.
     internal static void Forget() {
       Files.Delete(Path.Combine(Folder, "InstallerCache"), 4);
@@ -1794,6 +1839,7 @@ namespace Aster.Setup {
       try {
         using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(ChoiceKey, true))
           if (key != null) key.DeleteValue(ChoiceValue, false);
+        Registration.ForgetEmpty(Microsoft.Win32.Registry.LocalMachine, ChoiceKey);
       } catch (Exception) { }
     }
 
@@ -2151,13 +2197,229 @@ namespace Aster.Setup {
     private static extern bool WTSQuerySessionInformation(IntPtr server, int session, int info, out IntPtr buffer, out int bytes);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);
   }
+  /// <summary>Windows' automatic sign-in, for those who turned it on in Aster's Settings. Uninstalling forgets
+  /// the password and puts Windows back as it was; one set up since then by someone else stays. The record is
+  /// written by console_logon.rs.</summary>
+  internal static class AutomaticSignIn {
+    private const string Record = @"SOFTWARE\LoZazaMastro\Aster\AutoLogon";
+    private const string Winlogon = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+    private const string Passwordless = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device";
+    private const string Mark = "L$AsterAutomaticSignIn";
+    private static Guid noSubgroup = new Guid("fea3413e-7e05-4911-9a71-700331f1c294");
+    private static Guid wakePassword = new Guid("0e796bdb-100d-47d6-a2d5-f7d2daa51f51");
+
+    internal static void Remove() {
+      using (var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)) {
+        using (var kept = machine.OpenSubKey(Record)) {
+          if (kept == null) return;
+          using (var now = machine.OpenSubKey(Winlogon, true))
+            if (now != null) {
+              // Windows writes in the names whoever signed in last: the password itself tells whose it is.
+              bool names = kept.GetValue("User") != null && Same(kept, "Domain", now, "DefaultDomainName") && Same(kept, "User", now, "DefaultUserName");
+              bool password = OurPassword(), ours = names || password;
+              // A password in clear is another program's, and Windows uses that one.
+              if (names || password && now.GetValue("DefaultPassword") == null) {
+                now.SetValue("AutoAdminLogon", "0");
+                now.DeleteValue("AutoLogonCount", false);
+              }
+              if (ours) Forget("DefaultPassword");
+              if (names) {
+                Restore(kept, "PreviousDomain", now, "DefaultDomainName");
+                Restore(kept, "PreviousUser", now, "DefaultUserName");
+              }
+              // Somebody else's automatic sign-in still needs Windows to accept the password.
+              object hello = kept.GetValue("PreviousPasswordLess");
+              if (hello != null && now.GetValue("AutoAdminLogon") as string != "1")
+                using (var device = machine.OpenSubKey(Passwordless, true))
+                  if (device != null) device.SetValue("DevicePasswordLessBuildVersion", hello, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+          Forget(Mark);
+          try { RestoreWakePassword(kept); } catch (Exception) { }
+        }
+        machine.DeleteSubKeyTree(Record, false);
+      }
+    }
+
+    private static bool Same(Microsoft.Win32.RegistryKey kept, string name, Microsoft.Win32.RegistryKey now, string value) {
+      return String.Equals(kept.GetValue(name) as string ?? "", now.GetValue(value) as string ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void Restore(Microsoft.Win32.RegistryKey kept, string name, Microsoft.Win32.RegistryKey now, string value) {
+      string previous = kept.GetValue(name) as string;
+      if (previous != null) now.SetValue(value, previous);
+    }
+
+    // Whether the password Windows keeps is the one Aster wrote (mark_of in console_logon.rs).
+    private static bool OurPassword() {
+      byte[] mark = Kept(Mark), password = Kept("DefaultPassword");
+      if (mark == null || mark.Length != 48 || password == null) return false;
+      var salted = new byte[16 + password.Length];
+      try {
+        Buffer.BlockCopy(mark, 0, salted, 0, 16);
+        Buffer.BlockCopy(password, 0, salted, 16, password.Length);
+        using (var sha = System.Security.Cryptography.SHA256.Create()) {
+          byte[] digest = sha.ComputeHash(salted);
+          for (int at = 0; at < digest.Length; at++) if (digest[at] != mark[16 + at]) return false;
+        }
+        return true;
+      } finally { Array.Clear(salted, 0, salted.Length); Array.Clear(password, 0, password.Length); }
+    }
+
+    private static byte[] Kept(string secret) {
+      var attributes = new LsaAttributes(); attributes.Length = Marshal.SizeOf(typeof(LsaAttributes));
+      IntPtr policy, found = IntPtr.Zero;
+      // POLICY_GET_PRIVATE_INFORMATION
+      if (LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x4, out policy) != 0) return null;
+      IntPtr text = Marshal.StringToHGlobalUni(secret);
+      try {
+        var name = new LsaString();
+        name.Length = (ushort)(secret.Length * 2); name.MaximumLength = name.Length; name.Buffer = text;
+        if (LsaRetrievePrivateData(policy, ref name, out found) != 0 || found == IntPtr.Zero) return null;
+        var value = (LsaString)Marshal.PtrToStructure(found, typeof(LsaString));
+        var bytes = new byte[value.Length];
+        if (value.Buffer != IntPtr.Zero && bytes.Length > 0) {
+          Marshal.Copy(value.Buffer, bytes, 0, bytes.Length);
+          Marshal.Copy(new byte[bytes.Length], 0, value.Buffer, bytes.Length);
+        }
+        return bytes;
+      } finally {
+        if (found != IntPtr.Zero) LsaFreeMemory(found);
+        Marshal.FreeHGlobal(text); LsaClose(policy);
+      }
+    }
+
+    private static void Forget(string secret) {
+      var attributes = new LsaAttributes(); attributes.Length = Marshal.SizeOf(typeof(LsaAttributes));
+      IntPtr policy;
+      // POLICY_CREATE_SECRET
+      if (LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x20, out policy) != 0) return;
+      IntPtr text = Marshal.StringToHGlobalUni(secret);
+      try {
+        var name = new LsaString();
+        name.Length = (ushort)(secret.Length * 2); name.MaximumLength = name.Length; name.Buffer = text;
+        LsaStorePrivateData(policy, ref name, IntPtr.Zero);
+      } finally { Marshal.FreeHGlobal(text); LsaClose(policy); }
+    }
+
+    // Each power plan's password after sleep, plugged in and on battery, unless changed since in Windows.
+    private static void RestoreWakePassword(Microsoft.Win32.RegistryKey kept) {
+      using (var saved = kept.OpenSubKey("PreviousWakePassword")) {
+        if (saved == null) return;
+        foreach (var name in saved.GetValueNames()) {
+          Guid plan; uint now, value;
+          string[] before = (saved.GetValue(name) as string ?? "").Split(',');
+          if (before.Length != 2 || !Guid.TryParse(name, out plan)) continue;
+          if (UInt32.TryParse(before[0], out value) && PowerReadACValueIndex(IntPtr.Zero, ref plan, ref noSubgroup, ref wakePassword, out now) == 0 && now == 0)
+            PowerWriteACValueIndex(IntPtr.Zero, ref plan, ref noSubgroup, ref wakePassword, value);
+          if (UInt32.TryParse(before[1], out value) && PowerReadDCValueIndex(IntPtr.Zero, ref plan, ref noSubgroup, ref wakePassword, out now) == 0 && now == 0)
+            PowerWriteDCValueIndex(IntPtr.Zero, ref plan, ref noSubgroup, ref wakePassword, value);
+        }
+      }
+      IntPtr active;
+      if (PowerGetActiveScheme(IntPtr.Zero, out active) != 0) return;
+      try { PowerSetActiveScheme(IntPtr.Zero, active); } finally { LocalFree(active); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct LsaString { internal ushort Length, MaximumLength; internal IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)] private struct LsaAttributes {
+      internal int Length; internal IntPtr RootDirectory, ObjectName; internal uint Attributes; internal IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+    [DllImport("advapi32.dll")] private static extern int LsaOpenPolicy(IntPtr system, ref LsaAttributes attributes, int access, out IntPtr policy);
+    [DllImport("advapi32.dll")] private static extern int LsaStorePrivateData(IntPtr policy, ref LsaString name, IntPtr data);
+    [DllImport("advapi32.dll")] private static extern int LsaRetrievePrivateData(IntPtr policy, ref LsaString name, out IntPtr data);
+    [DllImport("advapi32.dll")] private static extern int LsaFreeMemory(IntPtr memory);
+    [DllImport("advapi32.dll")] private static extern int LsaClose(IntPtr policy);
+    [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr plan);
+    [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr root, IntPtr plan);
+    [DllImport("powrprof.dll")] private static extern uint PowerReadACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
+    [DllImport("powrprof.dll")] private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
+    [DllImport("powrprof.dll")] private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, uint value);
+    [DllImport("powrprof.dll")] private static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, uint value);
+  }
+
+  // Aster in what Windows starts at sign-in: as an account's shell (Gaming Mode as a console, shell_mode.rs) and in
+  // «Start with Windows». The administrator who gives permission can be another account than the player's, so every
+  // registry Windows has loaded is looked at, not only the one of this process.
+  internal static class SignIn {
+    private const string Logon = @"\Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+    private const string Startup = @"\Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string Approved = @"\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    internal static void Each(string place, Action<string, Microsoft.Win32.RegistryKey> work) {
+      string[] accounts;
+      try { accounts = Microsoft.Win32.Registry.Users.GetSubKeyNames(); } catch (Exception) { return; }
+      foreach (string account in accounts) {
+        if (!account.StartsWith("S-1-", StringComparison.Ordinal) || account.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase)) continue;
+        try {
+          using (var key = Microsoft.Win32.Registry.Users.OpenSubKey(account + place, true)) if (key != null) work(account, key);
+        } catch (Exception) { }
+      }
+    }
+
+    // Gives every account Windows' own shell back, and says which had Aster.
+    // Core 1.4.0: only a shell line naming this copy's folder; another copy's (Aster's or Core's) stays.
+    internal static System.Collections.Generic.List<Tuple<string, string>> TakeShells(string installed = null) {
+      var taken = new System.Collections.Generic.List<Tuple<string, string>>();
+      Each(Logon, delegate(string account, Microsoft.Win32.RegistryKey key) {
+        string shell = key.GetValue("Shell") as string;
+        if (shell == null || shell.IndexOf(@"\aster.exe", StringComparison.OrdinalIgnoreCase) < 0) return;
+        if (installed != null && shell.IndexOf(installed, StringComparison.OrdinalIgnoreCase) < 0) return;
+        key.DeleteValue("Shell", false);
+        taken.Add(Tuple.Create(account, shell));
+      });
+      return taken;
+    }
+
+    // The uninstall did not happen: Aster stays the shell it was.
+    internal static void GiveBack(System.Collections.Generic.List<Tuple<string, string>> taken) {
+      Each(Logon, delegate(string account, Microsoft.Win32.RegistryKey key) {
+        foreach (var one in taken)
+          if (one.Item1 == account && key.GetValue("Shell") == null) key.SetValue("Shell", one.Item2);
+      });
+    }
+
+    // «Start with Windows» points at a program that is gone.
+    internal static void ForgetStartup(string installed) {
+      Each(Startup, delegate(string account, Microsoft.Win32.RegistryKey run) {
+        foreach (var name in run.GetValueNames()) {
+          string command = run.GetValue(name) as string;
+          if (command == null || command.IndexOf(@"\aster.exe", StringComparison.OrdinalIgnoreCase) < 0) continue;
+          if (installed != null && command.IndexOf(installed, StringComparison.OrdinalIgnoreCase) < 0) continue;
+          run.DeleteValue(name, false);
+          // Windows keeps apart whether each of them may start.
+          using (var allowed = Microsoft.Win32.Registry.Users.OpenSubKey(account + Approved, true))
+            if (allowed != null) allowed.DeleteValue(name, false);
+        }
+      });
+    }
+
+    // Aster installed in another folder than before: what Windows starts at sign-in follows it there.
+    internal static void Move(string before, string after) {
+      if (before == null || before.Equals(after, StringComparison.OrdinalIgnoreCase)) return;
+      string old = Path.Combine(before, "aster.exe"), now = Path.Combine(after, "aster.exe");
+      if (!File.Exists(now)) return;
+      Action<Microsoft.Win32.RegistryKey, string> follow = delegate(Microsoft.Win32.RegistryKey key, string name) {
+        string command = key.GetValue(name) as string;
+        int at = command == null ? -1 : command.IndexOf(old, StringComparison.OrdinalIgnoreCase);
+        if (at >= 0) key.SetValue(name, command.Substring(0, at) + now + command.Substring(at + old.Length));
+      };
+      Each(Logon, delegate(string account, Microsoft.Win32.RegistryKey key) { follow(key, "Shell"); });
+      Each(Startup, delegate(string account, Microsoft.Win32.RegistryKey key) { foreach (var name in key.GetValueNames()) follow(key, name); });
+    }
+  }
+
   // Uninstalling: close Aster, remove the program with Windows Installer, and, if asked, everything Aster made.
   internal sealed class Removal {
     internal bool KeepData;
     // The user's AppData folders (Local and Roaming), from the copy that runs as the user.
     internal readonly string Local, Roaming;
-    // Folders that couldn't be deleted (files in use), shown at the end.
+    // The name the first copy of the setup answers to; null when there is none.
+    internal string HandOff;
+    // Folders and files that couldn't be deleted (in use), shown at the end.
     internal readonly System.Collections.Generic.List<string> Left = new System.Collections.Generic.List<string>();
+    // What Aster changed outside its folder could not be put back.
+    internal bool Undone;
     private const string Identifier = "com.lozazamastro.aster";
 
     internal Removal(bool keep, string local, string roaming) {
@@ -2174,32 +2436,56 @@ namespace Aster.Setup {
 
     internal uint Run(Func<bool> cancel, Action<int> progress, Action<string> step) {
       string installed = Registration.InstallLocation();
+      using (var traces = HandOff == null ? Traces.Prepare(Local, Guid.NewGuid().ToString("N")) : null)
+        return Run(installed, traces, cancel, progress, step);
+    }
+
+    private uint Run(string installed, Traces traces, Func<bool> cancel, Action<int> progress, Action<string> step) {
       step("StepClosing");
-      CloseAster(installed);
-      // Core 3.0.0: Steam's and Game Bar's own Home buttons, which Core turned off for its Home shortcuts, go back as they
-      // were before Core's program goes (it closes Steam the way Steam closes itself and starts it again in the background).
-      RestoreHomeKeys(installed);
-      if (cancel()) return 1602;
-      // Core 2.0.0: Core's entries in HidHide go before Core's program does (HidHide checks the program exists).
-      Drivers.ForgetCore(installed, Local);
-      step("StepRemoving");
+      // First of all: a PC that stops from here on still signs in to Windows' own desktop.
+      var shells = SignIn.TakeShells(installed);
       uint result = 0;
-      foreach (var product in Package.Installed()) {
-        uint code = Package.Remove(product, cancel, progress);
-        // 1605: already gone.
-        if (code == 3010) result = 3010; else if (code != 0 && code != 1605) return code;
+      bool removed = false;
+      try {
+        CloseAster(installed, cancel);
+        // Core 3.0.0: Steam's and Game Bar's own Home buttons, which Core turned off for its Home shortcuts, go back as they
+        // were before Core's program goes (it closes Steam the way Steam closes itself and starts it again in the background).
+        RestoreHomeKeys(installed);
+        if (cancel()) return 1602;
+        // Core 2.0.0: Core's entries in HidHide go before Core's program does (HidHide checks the program exists).
+        Drivers.ForgetCore(installed, Local);
+        step("StepRemoving");
+        foreach (var product in Package.Installed()) {
+          uint code = Package.Remove(product, cancel, progress);
+          // 1605: already gone.
+          if (code == 3010) result = 3010; else if (code != 0 && code != 1605) return code;
+        }
+        removed = true;
+      } finally {
+        if (!removed && (installed == null || File.Exists(Path.Combine(installed, "aster.exe")))) SignIn.GiveBack(shells);
       }
+      // Windows asks for the password again, as it did before Aster.
+      try { AutomaticSignIn.Remove(); } catch (Exception) { }
+      try { SignIn.TakeShells(installed); SignIn.ForgetStartup(installed); } catch (Exception) { }
+      // Only now: while Windows Settings still lists Aster, an uninstall stopped halfway can be started again.
       try { Registration.Unregister(); } catch (Exception) { }
       try { PadTask.Unregister(); } catch (Exception) { }
       // The signed helper and every certificate Aster added to this PC.
       try { ControllerAccess.Remove(); } catch (Exception) { }
       ControllerAccess.Forget();
       Registration.Forget();
-      ForgetStartWithWindows(installed);
-      if (!KeepData) {
-        step("StepData");
-        foreach (var folder in DataFolders()) if (!Files.Delete(folder, 12)) Left.Add(folder);
-      }
+      if (KeepData) progress(-1); else step("StepData");
+      // Before the data that says which games they are.
+      System.Collections.Generic.List<string> rest = null;
+      try { rest = HandOff == null ? Traces.Clean(traces) : Traces.Ask(Local, HandOff); } catch (Exception) { }
+      if (rest != null) Left.AddRange(rest); else Undone = Traces.Noted(Local);
+      if (!KeepData)
+        foreach (var folder in DataFolders()) {
+          // The few files that say what is still to be put back stay, for the next uninstall. Nothing else does.
+          bool noted = Undone && folder.Equals(Path.Combine(Local, "Aster"), StringComparison.OrdinalIgnoreCase);
+          if (noted ? !Traces.DeleteAllButNotes(folder) : !Files.Delete(folder, 12)) Left.Add(folder);
+        }
+      try { UbisoftRecords.Forget(KeepData); } catch (Exception) { }
       return result;
     }
 
@@ -2219,20 +2505,47 @@ namespace Aster.Setup {
       return folders;
     }
 
-    // Asks Aster to close, then ends it: files in use would stay behind.
-    private static void CloseAster(string installed) {
+    // Runs work on every running Aster of this installation, and says how many there were.
+    private static int EachAster(string installed, Action<Process> work) {
+      int count = 0;
       foreach (var process in Process.GetProcessesByName("aster")) {
         try {
           string path = process.MainModule.FileName;
           bool ours = installed != null ? String.Equals(Path.GetDirectoryName(path), installed, StringComparison.OrdinalIgnoreCase) :
             FileVersionInfo.GetVersionInfo(path).ProductName == "Aster";
           if (!ours) continue;
-          if (process.CloseMainWindow() && process.WaitForExit(3000)) continue;
-          process.Kill();
-          process.WaitForExit(5000);
+          count++;
+          work(process);
         } catch (Exception) {
         } finally { process.Dispose(); }
       }
+      return count;
+    }
+
+    // Asks Aster to close, then ends it: files in use would stay behind.
+    private static void CloseAster(string installed, Func<bool> cancel) {
+      Action<Process> close = delegate(Process process) {
+        // It puts back what it had changed as it closes, a handheld's power limit last: ended before that, it would stay.
+        if (!process.CloseMainWindow() || process.WaitForExit(12000)) return;
+        process.Kill();
+        process.WaitForExit(5000);
+      };
+      EachAster(installed, close);
+      // Once Aster is gone its small helpers put back what it had changed (Windows' desktop, the mouse pointer, the
+      // device sounds) and end by themselves: ended with it, they left the PC without them.
+      // The sign-in launcher takes an Aster that had to be ended for a crash and starts another: that one is closed
+      // too, and then the launcher opens the desktop. While there is none the wait goes on, up to 20 s, and four more
+      // seconds are left after it appears: Windows is locked then, for those who asked for it.
+      var waited = Stopwatch.StartNew();
+      long until = 8000;
+      while (!cancel() && waited.ElapsedMilliseconds < until && EachAster(installed, close) > 0) {
+        if (Native.GetShellWindow() == IntPtr.Zero) until = Math.Min(20000, Math.Max(until, waited.ElapsedMilliseconds + 4000));
+        Thread.Sleep(250);
+      }
+      if (cancel()) return;
+      // What is left is ended: the launcher itself never ends on its own.
+      for (int round = 0; round < 3; round++)
+        if (EachAster(installed, delegate(Process process) { process.Kill(); process.WaitForExit(5000); }) == 0) break;
       // Its WebView2 processes end with it, a moment later.
       Thread.Sleep(800);
     }
@@ -2267,30 +2580,211 @@ namespace Aster.Setup {
         }
       } catch (Exception) { }
     }
+  }
 
-    // «Start with Windows» points at a program that is gone.
-    private static void ForgetStartWithWindows(string installed) {
-      // Aster as this account's Windows shell (Gaming Mode as a console): without Aster the next sign-in would
-      // find no desktop. The package removes it too; this covers an Aster that was already removed by hand.
+  /// <summary>What Aster changed outside its own folder is put back: OptiScaler in the games, the DLSS choice in NVIDIA's
+  /// profiles, the audio outputs no program could take for itself. Aster knows how (--leave in lib.rs), so a copy of its
+  /// program is made while it is still installed. The copy runs once the removal is certain, and as the user: the games'
+  /// folders are changed with the rights Aster itself had, never with an administrator's. The elevated setup only asks
+  /// the first one for it, or has Explorer's rights given to it when there is no first one.</summary>
+  internal sealed class Traces : IDisposable {
+    private const string GoSuffix = "-leave", DoneSuffix = "-leave-done";
+    private const int Patience = 240000;
+    // What says which changes there are, for each part of --leave.
+    private static readonly string[] Notes = { "optiscaler.json", "nvidia-dlss.json", "audio-control.json", "device-sounds-windows.txt", "power-mode-before.txt", "main-display-before.txt" };
+    private readonly string folder, root, request;
+    private EventWaitHandle go, done;
+
+    private Traces(string local, string request) {
+      this.request = request; folder = Folder(local, request); root = Path.Combine(local, "Aster");
+    }
+
+    private static string Folder(string local, string request) { return Path.Combine(local, "Temp", "aster-leave-" + request); }
+
+    /// <summary>Null when Aster never ran on this account, or is too old to put things back.</summary>
+    internal static Traces Prepare(string local, string request) {
       try {
-        using (var logon = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", true)) {
-          string shell = logon == null ? null : logon.GetValue("Shell") as string;
-          // Core 1.4.0: only a shell line naming this copy's folder; another copy's (Aster's or Core's) stays.
-          if (shell != null && shell.IndexOf("aster.exe", StringComparison.OrdinalIgnoreCase) >= 0
-              && (installed == null || shell.IndexOf(installed, StringComparison.OrdinalIgnoreCase) >= 0)) logon.DeleteValue("Shell", false);
+        string installed = Registration.InstallLocation();
+        if (installed == null || !Directory.Exists(Path.Combine(local, "Aster", "Data"))) return null;
+        string program = Path.Combine(installed, "aster.exe");
+        // Taken away by an antivirus, for one: Work fails without it, and the notes of what is left stay.
+        if (!File.Exists(program)) return new Traces(local, request);
+        // An earlier Aster would open its window instead.
+        var version = FileVersionInfo.GetVersionInfo(program);
+        if (version.FileMajorPart < 1 || version.FileMajorPart == 1 && version.FileMinorPart < 3) return null;
+        var traces = new Traces(local, request);
+        try {
+          Directory.CreateDirectory(traces.folder);
+          File.Copy(program, Path.Combine(traces.folder, "aster.exe"), true);
+        } catch (Exception) { /* Work fails without it, and that is known: nothing is said to be put back. */ }
+        return traces;
+      } catch (Exception) { return null; }
+    }
+
+    /// <summary>The first copy of the setup: waits for the elevated one to say that Aster is gone.</summary>
+    internal void Await() {
+      go = Program.Signal(SetupWindow.HandOffPrefix + request + GoSuffix);
+      done = Program.Signal(SetupWindow.HandOffPrefix + request + DoneSuffix);
+      var finished = done;
+      ThreadPool.RegisterWaitForSingleObject(go, delegate(object _, bool timedOut) {
+        try { Work(); } catch (Exception) { }
+        try { finished.Set(); } catch (Exception) { }
+      }, null, -1, true);
+    }
+
+    /// <summary>The elevated copy: has the first one do it, and says what is left. Null when it was not done.</summary>
+    internal static System.Collections.Generic.List<string> Ask(string local, string handOff) {
+      EventWaitHandle ask;
+      if (!EventWaitHandle.TryOpenExisting(handOff + GoSuffix, out ask)) return new System.Collections.Generic.List<string>();
+      using (ask)
+        using (var answer = EventWaitHandle.OpenExisting(handOff + DoneSuffix)) {
+          ask.Set();
+          answer.WaitOne(Patience + 10000);
         }
-      } catch (Exception) { }
+      return Left(Folder(local, handOff.Substring(SetupWindow.HandOffPrefix.Length)));
+    }
+
+    internal static System.Collections.Generic.List<string> Clean(Traces traces) {
+      if (traces == null) return new System.Collections.Generic.List<string>();
+      traces.Work();
+      return Left(traces.folder);
+    }
+
+    private void Work() {
+      string program = Path.Combine(folder, "aster.exe");
+      string arguments = "--leave \"" + root + "\" \"" + Path.Combine(folder, "left.txt") + "\"";
+      if (Program.Elevated()) { AsTheUser.Run(program, arguments, folder, Patience); return; }
+      using (var work = Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder }))
+        if (!work.WaitForExit(Patience)) { work.Kill(); work.WaitForExit(5000); }
+    }
+
+    /// <summary>Whether there is a note of something to put back.</summary>
+    internal static bool Noted(string local) {
+      foreach (var name in Notes) if (File.Exists(Path.Combine(local, "Aster", "Data", name))) return true;
+      return false;
+    }
+
+    internal static bool DeleteAllButNotes(string root) {
+      string data = Path.Combine(root, "Data");
+      bool all = true;
       try {
-        using (var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) {
-          if (run == null) return;
-          foreach (var name in run.GetValueNames()) {
-            string command = run.GetValue(name) as string;
-            if (command == null || command.IndexOf("aster.exe", StringComparison.OrdinalIgnoreCase) < 0) continue;
-            if (installed != null && command.IndexOf(installed, StringComparison.OrdinalIgnoreCase) < 0) continue;
-            run.DeleteValue(name, false);
+        foreach (var entry in Directory.GetFileSystemEntries(root))
+          if (!entry.Equals(data, StringComparison.OrdinalIgnoreCase)) all &= Files.Delete(entry, 12);
+        foreach (var entry in Directory.GetFileSystemEntries(data))
+          if (Array.IndexOf(Notes, Path.GetFileName(entry).ToLowerInvariant()) < 0) all &= Files.Delete(entry, 12);
+      } catch (Exception) { return false; }
+      return all;
+    }
+
+    // Only shown, and only a few: the window has room for a sentence. The report is written last: without it, it was not done.
+    private static System.Collections.Generic.List<string> Left(string folder) {
+      var left = new System.Collections.Generic.List<string>();
+      string report = Path.Combine(folder, "left.txt");
+      if (!File.Exists(report)) return null;
+      foreach (var line in File.ReadLines(report)) {
+        if (line.Length == 0) continue;
+        if (left.Count == 4) { left.Add("…"); break; }
+        left.Add(line);
+      }
+      return left;
+    }
+
+    public void Dispose() {
+      if (go != null) go.Dispose();
+      if (done != null) done.Dispose();
+      Files.Delete(folder, 6);
+    }
+  }
+
+  // A setup that was started as administrator has no first copy to ask: the program runs with the rights of Explorer, which
+  // are the user's. Without a desktop nothing is run.
+  internal static class AsTheUser {
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] private struct Startup {
+      public int Size; public string Reserved, Desktop, Title;
+      public int X, Y, Width, Height, Columns, Rows, Fill, Flags; public short Show, Extra; public IntPtr More, Input, Output, Error;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Started { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("kernel32.dll", SetLastError=true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int process);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(IntPtr handle, uint wait);
+    [DllImport("kernel32.dll")] private static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("advapi32.dll", SetLastError=true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError=true)] private static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attributes, int level, int type, out IntPtr copy);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool CreateProcessWithTokenW(IntPtr token, uint logon,
+      string program, StringBuilder line, uint flags, IntPtr environment, string folder, ref Startup startup, out Started started);
+
+    internal static void Run(string program, string arguments, string folder, int patience) {
+      IntPtr explorer = IntPtr.Zero, token = IntPtr.Zero, copy = IntPtr.Zero;
+      var started = new Started();
+      try {
+        int id;
+        IntPtr shell = Native.GetShellWindow();
+        if (shell == IntPtr.Zero || GetWindowThreadProcessId(shell, out id) == 0) throw new InvalidOperationException();
+        // PROCESS_QUERY_LIMITED_INFORMATION; TOKEN_DUPLICATE and TOKEN_QUERY; a primary token that can start a program.
+        explorer = OpenProcess(0x1000, false, id);
+        if (explorer == IntPtr.Zero || !OpenProcessToken(explorer, 0x2 | 0x8, out token) ||
+            !DuplicateTokenEx(token, 0x18B, IntPtr.Zero, 2, 1, out copy)) throw new Win32Exception();
+        var startup = new Startup();
+        startup.Size = Marshal.SizeOf(typeof(Startup));
+        // CREATE_NO_WINDOW
+        if (!CreateProcessWithTokenW(copy, 0, program, new StringBuilder("\"" + program + "\" " + arguments), 0x08000000, IntPtr.Zero, folder,
+            ref startup, out started)) throw new Win32Exception();
+        if (WaitForSingleObject(started.Process, (uint)patience) != 0) { TerminateProcess(started.Process, 1); WaitForSingleObject(started.Process, 5000); }
+      } finally {
+        foreach (var handle in new[] { started.Thread, started.Process, copy, token, explorer }) if (handle != IntPtr.Zero) CloseHandle(handle);
+      }
+    }
+  }
+
+  // The games Aster installed from Ubisoft are written down for Ubisoft Connect too (ubisoft_installs.rs), with a note, where
+  // only administrators can write, of what Aster added. A game deleted with Aster's data must not look installed there.
+  internal static class UbisoftRecords {
+    private const string Notes = @"SOFTWARE\Aster\Ubisoft Connect records";
+    private const string Installs = @"SOFTWARE\Ubisoft\Launcher\Installs";
+    private const string Programs = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    private static string Plain(string folder) { return (folder ?? "").Replace('/', '\\').TrimEnd('\\'); }
+    private static bool Same(object recorded, string folder) { return Plain(recorded as string).Equals(folder, StringComparison.OrdinalIgnoreCase); }
+
+    /// <summary>A game that is still there, or on a drive that is not connected, keeps its record: Connect starts it.</summary>
+    internal static void Forget(bool keep) {
+      using (var wide = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+      using (var narrow = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32)) {
+        using (var notes = wide.OpenSubKey(Notes, true)) {
+          if (notes == null) return;
+          foreach (string id in notes.GetValueNames()) {
+            int number;
+            if (!Int32.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)) continue;
+            string folder = Plain(notes.GetValue(id) as string);
+            try {
+              if (!Path.IsPathRooted(folder) || Directory.Exists(folder) || !Directory.Exists(Path.GetPathRoot(folder))) continue;
+              Drop(narrow, Installs + "\\" + id, "InstallDir", folder);
+              Drop(narrow, Programs + "\\Uplay Install " + id, "InstallLocation", folder);
+              string value = notes.GetValue(id + " value") as string;
+              int name = value == null ? -1 : value.LastIndexOf('\\');
+              if (name > 0 && value.StartsWith(@"SOFTWARE\Ubisoft\", StringComparison.OrdinalIgnoreCase)) {
+                Action<Microsoft.Win32.RegistryKey> clear = delegate(Microsoft.Win32.RegistryKey key) {
+                  if (Same(key.GetValue(value.Substring(name + 1)), folder)) key.DeleteValue(value.Substring(name + 1), false);
+                };
+                foreach (var machine in new[] { wide, narrow }) using (var key = machine.OpenSubKey(value.Substring(0, name), true)) if (key != null) clear(key);
+                string own = value.Substring("SOFTWARE".Length, name - "SOFTWARE".Length);
+                foreach (var place in new[] { @"\Software", @"\Software\Wow6432Node", @"_Classes\VirtualStore\MACHINE\SOFTWARE\Wow6432Node" })
+                  SignIn.Each(place + own, delegate(string account, Microsoft.Win32.RegistryKey key) { clear(key); });
+              }
+              notes.DeleteValue(id, false);
+              notes.DeleteValue(id + " value", false);
+            } catch (Exception) { }
           }
         }
-      } catch (Exception) { }
+        if (!keep) wide.DeleteSubKeyTree(Notes, false);
+        Registration.ForgetEmpty(wide, Notes);
+      }
+    }
+
+    private static void Drop(Microsoft.Win32.RegistryKey machine, string path, string named, string folder) {
+      using (var key = machine.OpenSubKey(path)) if (key == null || !Same(key.GetValue(named), folder)) return;
+      machine.DeleteSubKeyTree(path, false);
     }
   }
 
@@ -2531,6 +3025,7 @@ namespace Aster.Setup {
     // English system messages (FormatMessage) for the calling thread, where Windows has them.
     [DllImport("kernel32.dll")]
     internal static extern ushort SetThreadUILanguage(ushort language);
+    [DllImport("user32.dll")] internal static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);

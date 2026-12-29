@@ -64,6 +64,9 @@ try {
             Execute-Sql $db "DELETE FROM FeatureComponents WHERE Feature_='$parent' AND Component_='$component'"
             Execute-Sql $db "INSERT INTO FeatureComponents (Feature_, Component_) VALUES ('$feature', '$component')"
         }
+        # In Aster's folder: it removed the program behind the setup's back, with OptiScaler left in the games.
+        if (!(First-Value $db "SELECT Shortcut FROM Shortcut WHERE Shortcut='UninstallShortcut'")) { throw 'Missing uninstall shortcut.' }
+        Execute-Sql $db "DELETE FROM Shortcut WHERE Shortcut='UninstallShortcut'"
         # Resolve the folder chosen in this wizard after stock AppSearch checks the previous install.
         if ((First-Value $db "SELECT Sequence FROM InstallExecuteSequence WHERE Action='AppSearch'") -ne '50' -or
             (First-Value $db "SELECT Action FROM InstallExecuteSequence WHERE Sequence=51")) { throw 'Unexpected Windows Installer search order.' }
@@ -102,6 +105,7 @@ try {
             throw 'The verified WebView2 prerequisite did not persist.'
         }
         if ((First-Value $testDb "SELECT Value FROM Property WHERE Property='ARPSYSTEMCOMPONENT'") -ne '1') { throw 'Hidden Windows Installer entry did not persist.' }
+        if (First-Value $testDb "SELECT Shortcut FROM Shortcut WHERE Shortcut='UninstallShortcut'") { throw 'The uninstall shortcut is still there.' }
         foreach ($pair in @(@('ApplicationShortcutDesktop','AsterDesktop'), @('ApplicationShortcut','AsterStartMenu'))) {
             if ((First-Value $testDb "SELECT Feature_ FROM FeatureComponents WHERE Component_='$($pair[0])'") -ne $pair[1]) { throw 'Shortcut transform did not apply.' }
         }

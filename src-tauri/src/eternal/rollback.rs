@@ -75,12 +75,22 @@ async fn fetch_setup(version: &str) -> Option<PathBuf> {
     let target = kept_setup(version);
     let partial = target.with_extension("part");
     tokio::fs::create_dir_all(folder()).await.ok()?;
-    let response = client.get(&asset.browser_download_url).send().await.ok()?.error_for_status().ok()?;
+    // Core 3.4.0: 45 s without data ends the fetch (before_update goes on without a kept setup) instead of
+    // holding the update for good.
+    const IDLE: std::time::Duration = std::time::Duration::from_secs(45);
+    let response = tokio::time::timeout(IDLE, client.get(&asset.browser_download_url).send()).await.ok()?.ok()?.error_for_status().ok()?;
     let mut file = tokio::fs::File::create(&partial).await.ok()?;
     let mut hash = Sha256::new();
     let mut received = 0u64;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let Ok(next) = tokio::time::timeout(IDLE, stream.next()).await else {
+            crate::log::warn(&format!("[core:update] rollback: the setup of {version} stopped arriving; the update goes on without it"));
+            drop(file);
+            let _ = tokio::fs::remove_file(&partial).await;
+            return None;
+        };
+        let Some(chunk) = next else { break };
         let Ok(chunk) = chunk else { let _ = tokio::fs::remove_file(&partial).await; return None };
         hash.update(&chunk);
         if file.write_all(&chunk).await.is_err() { let _ = tokio::fs::remove_file(&partial).await; return None; }
@@ -121,7 +131,7 @@ pub async fn before_update(from: &str, to: &str) {
 // once that Core is gone), and if a later start of the new Core works meanwhile, nothing is rolled back. Every step
 // is a `[core:update]` line in aster.log. 2.5.0's watcher ended every process whose path read Core.exe, which took
 // the renamed sign-in launcher with it after an update and left a gray screen.
-const WATCHER: &str = r#"param([int]$OldPid, [string]$Started, [string]$Setup, [string]$Progress, [string]$Exe, [string]$Mode, [string]$Result, [int]$Seconds, [string]$PidFile, [string]$Log, [string]$TestList)
+const WATCHER: &str = r#"param([int]$OldPid, [string]$Started, [string]$Setup, [string]$Progress, [string]$Exe, [string]$Mode, [string]$Result, [int]$Seconds, [string]$PidFile, [string]$Log, [string]$TestList, [string]$Record, [string]$OnlyWhile)
 # Core's rollback watcher (src-tauri/src/eternal/rollback.rs): waits for the updated Core to say it started, and puts
 # the previous version back if it never does.
 $ErrorActionPreference = 'SilentlyContinue'
@@ -140,6 +150,13 @@ function Select-Targets($List, [int]$WantId, [long]$WantStart) {
 # A Core (not the launcher, not a helper) runs from this path.
 function Test-CoreRunning($List) {
   @($List | Where-Object { $_.Path -and ($_.Path -ieq $Exe) -and ([string]$_.CommandLine) -notmatch $Helpers }).Count -gt 0
+}
+# Core 3.4.0: this watcher acts only while the update's record is still in the state it was started for. The watcher
+# from the update itself stops once a later start has begun rolling back (that start runs its own), so two never both
+# end Core and run the old setup.
+function Test-StillOurs {
+  if (-not $Record -or -not $OnlyWhile) { return $true }
+  try { return ([string](Get-Content -LiteralPath $Record -Raw | ConvertFrom-Json).state -eq $OnlyWhile) } catch { return $true }
 }
 function Get-Listed {
   Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object {
@@ -164,6 +181,7 @@ while ((Get-Date) -lt $deadline) {
   Start-Sleep -Seconds 2
 }
 if (Test-Path -LiteralPath $Started) { exit 0 }
+if (-not (Test-StillOurs)) { Note 'another start is handling this update; this watcher stops'; exit 0 }
 if (-not (Test-Path -LiteralPath $Setup)) { Set-Content -LiteralPath $Result -Value 'failed no-setup'; Note 'no setup to go back to'; exit 1 }
 Note "the new Core didn't say it started in $Seconds s"
 $wanted = $(if (Test-Path -LiteralPath $PidFile) { (Get-Content -LiteralPath $PidFile -Raw).Trim() -split '\s+' } else { @() })
@@ -184,6 +202,7 @@ while (-not (Test-Desktop)) {
   Start-Sleep -Seconds 2
 }
 if (Test-Path -LiteralPath $Started) { Set-Content -LiteralPath $Result -Value 'not-needed'; Note 'a later start of the new Core worked; nothing rolled back'; exit 0 }
+if (-not (Test-StillOurs)) { Note 'another start is handling this update; this watcher stops'; exit 0 }
 Note 'the desktop is on screen: asking Windows to run the previous setup'
 Start-Sleep -Seconds 2
 $run = Start-Process -FilePath $Setup -ArgumentList @('--update', $Progress) -Verb RunAs -Wait -PassThru
@@ -245,7 +264,9 @@ fn watch(record: &Record, old_pid: u32, seconds: u32, mode: &str) -> bool {
         .arg("-Result").arg(result_file())
         .arg("-Seconds").arg(seconds.to_string())
         .arg("-PidFile").arg(pid_file(&record.to))
-        .arg("-Log").arg(crate::paths::get().logs().join("aster.log"));
+        .arg("-Log").arg(crate::paths::get().logs().join("aster.log"))
+        .arg("-Record").arg(record_path())
+        .arg("-OnlyWhile").arg(&record.state);
     // No window, and away from any job Core runs in, so the watcher outlives it.
     const NO_WINDOW: u32 = 0x0800_0000;
     const BREAKAWAY: u32 = 0x0100_0000;

@@ -51,6 +51,10 @@ export function openDownloadsCheck(target?: CheckTarget) {
 export function closeDownloadsCheck() { useDownloadsCheck.setState({ open: false }); }
 
 /** Every step, read again. Read only. */
+// Core 3.4.0 (code check N0365): results are written only while the check is still for the same game; when another
+// game's "Check why" opened meanwhile, its own check runs once this one ends.
+const sameTarget = (id: string | undefined) => useDownloadsCheck.getState().target?.id === id;
+
 export async function runCheck() {
   const { target, checking } = useDownloadsCheck.getState();
   if (checking) return;
@@ -58,16 +62,17 @@ export async function runCheck() {
   try {
     const report = await invokeCore<CheckReport>("steam_download_check", { id: target?.id ?? null, name: target?.name ?? null });
     coreLog("info", "[core:downloads] check", target?.id ?? "no game", report.lines.map((line) => `${line.ok === true ? "✓" : line.ok === false ? "✗" : "·"} ${line.label}`).join(" | "));
-    useDownloadsCheck.setState({ report, at: Date.now() });
+    if (sameTarget(target?.id)) useDownloadsCheck.setState({ report, at: Date.now() });
   } catch (error) {
-    coreLog("warn", "[core:downloads] check", error);
-    useDownloadsCheck.setState({ report: { lines: [{ key: "error", ok: false, label: "Downloads check", detail: "Core couldn't run the check just now" }], remoteReady: false, queueReady: false }, at: Date.now() });
+    coreLog("warn", "[core:downloads] check failed", error);
+    if (sameTarget(target?.id)) useDownloadsCheck.setState({ report: { lines: [{ key: "error", ok: false, label: "Downloads check", detail: "Core couldn't run the check just now" }], remoteReady: false, queueReady: false }, at: Date.now() });
   } finally {
     useDownloadsCheck.setState({ checking: false });
   }
+  const now = useDownloadsCheck.getState();
+  if (!sameTarget(target?.id) && now.open && !now.report) void runCheck();
 }
 
-/** One route, on his press. `beforeTry` puts the row on screen so every step shows there. */
 export async function tryRoute(route: Route, beforeTry?: (target: CheckTarget) => Promise<void> | void) {
   const { target, trying } = useDownloadsCheck.getState();
   if (!target || trying) return;
@@ -76,10 +81,10 @@ export async function tryRoute(route: Route, beforeTry?: (target: CheckTarget) =
     await beforeTry?.(target);
     const tried = await invokeCore<Tried>("steam_download_try", { id: target.id, name: target.name, route });
     coreLog("info", "[core:downloads] try", route, target.id, tried.line);
-    useDownloadsCheck.setState({ tried: { ...tried, at: Date.now() } });
+    if (sameTarget(target.id)) useDownloadsCheck.setState({ tried: { ...tried, at: Date.now() } });
   } catch (error) {
     coreLog("warn", "[core:downloads] try", route, error);
-    useDownloadsCheck.setState({ tried: { route, line: "Core couldn't run it just now", downloading: false, at: Date.now() } });
+    if (sameTarget(target.id)) useDownloadsCheck.setState({ tried: { route, line: "Core couldn't run it just now", downloading: false, at: Date.now() } });
   } finally {
     useDownloadsCheck.setState({ trying: null });
   }

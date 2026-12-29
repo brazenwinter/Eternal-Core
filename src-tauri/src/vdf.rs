@@ -131,6 +131,23 @@ pub fn parse(src: &str) -> Vdf {
     Vdf::Obj(parse_obj(&mut tokens))
 }
 
+/// The regular reader, for files Steam may be writing at this moment or that a power cut left
+/// damaged: None when the text stops before its last block closes, or holds zero bytes.
+pub(crate) fn parse_whole(src: &str) -> Option<Vdf> {
+    let src = src.trim_start_matches('\u{feff}');
+    if src.contains('\0') || !src.trim_end().ends_with('}') { return None; }
+    let tokens = tokenize(src, false)?;
+    let mut depth = 0u32;
+    for token in &tokens {
+        match token {
+            Token::Open => depth += 1,
+            Token::Close => depth = depth.checked_sub(1)?,
+            Token::Text(_) => {}
+        }
+    }
+    (depth == 0).then(|| Vdf::Obj(parse_obj(&mut tokens.into_iter().peekable())))
+}
+
 /// Steam writes quoted ACF keys and values. Reject any input the regular
 /// library reader would need to recover from before trusting a cancellation.
 #[cfg(any(windows, test))]
@@ -171,6 +188,16 @@ mod tests {
         assert_eq!(valid.path(&["a", "b"]).unwrap().as_str(), Some(r"c:\games"));
         assert_eq!(parse("a b").str("a"), Some("b"));
         assert_eq!(parse(r#""a" "unterminated"#).str("a"), Some("unterminated"));
+    }
+
+    #[test]
+    fn a_cut_or_zeroed_file_is_not_whole() {
+        let whole = "\u{feff}\"users\" { \"1\" { \"MostRecent\" \"1\" \"Note\" \"a } b\" } }\r\n";
+        assert_eq!(parse_whole(whole).unwrap().path(&["users", "1", "MostRecent"]).unwrap().as_str(), Some("1"));
+        for cut in ["", "\"users\"", "\"users\" { \"1\" { \"MostRecent\" \"1\" }", "\"users\" { \"1\" { \"Note\" \"a }",
+            "\"users\" { } }", "\"users\" { \"1\" \"\0\0\" }"] {
+            assert!(parse_whole(cut).is_none(), "{cut:?}");
+        }
     }
 
     #[test]

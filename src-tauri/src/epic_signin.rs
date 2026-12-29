@@ -109,6 +109,16 @@ async fn complete_authorization(app: &AppHandle, login: Url, callback: Url, step
                                     next.action, steps::what_it_asks(&next.action), steps::page_line(&next.page)));
                                 on_step = Some(next.page.path().to_owned());
                                 let _ = current.navigate(next.page);
+                                // Core 3.4.0 (code check 57): navigate only starts the move. Until the step page
+                                // commits, the window still shows the callback and its old answer, which read as one
+                                // more step each pass and used up the allowed steps on one slow page. Wait (up to
+                                // 15 s) for it to leave the callback first.
+                                let left_by = std::time::Instant::now() + Duration::from_secs(15);
+                                while std::time::Instant::now() < left_by {
+                                    tokio::time::sleep(Duration::from_millis(250)).await;
+                                    let Some(window) = app.get_webview_window(WINDOW) else { break };
+                                    if window.url().ok().as_ref() != Some(&callback) { break; }
+                                }
                             }
                             Landing::Step(_) => {
                                 crate::log::warn("[core:epic] Epic kept asking for steps; stopped after three");

@@ -912,7 +912,7 @@ pub(crate) async fn open(app: &AppHandle, list: Value, path: &str, start: Option
         BACKUP.store(true, Ordering::Release);
         return None;
     }
-    let token = TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut token = TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
     {
         let mut state = lock();
         let from = state.now["videoId"].as_str().map(str::to_owned);
@@ -929,7 +929,8 @@ pub(crate) async fn open(app: &AppHandle, list: Value, path: &str, start: Option
             "total": songs.len() - index - 1 });
         // The backup goes quiet; its events stop with it.
         let was_backup = BACKUP.swap(false, Ordering::AcqRel);
-        if was_backup { crate::youtube_music::pause_backup(app); }
+        // Core 3.4.0 (N0287): off this state's lock, as take_state does (the page's callback takes the same lock).
+        if was_backup { let host = app.clone(); tauri::async_runtime::spawn(async move { crate::youtube_music::pause_backup(&host); }); }
         let queue = state.queue.clone();
         emit(app, &state, Some(&queue));
     }
@@ -954,7 +955,12 @@ pub(crate) async fn open(app: &AppHandle, list: Value, path: &str, start: Option
                 // while the backup's own addresses are being refused.
                 let backup_refused = backup_refused_lately();
                 match after_failure(state.failures, upload) {
-                    AfterFailure::TryAgain => continue,
+                    // Core 3.4.0 (N0282): the second try gets its own token, so the first try's failure (still in SIGNAL, and in
+                    // later page reads) can't end it at once. Another press meanwhile: this start gave way.
+                    AfterFailure::TryAgain => match TOKEN.compare_exchange(token, token + 1, Ordering::AcqRel, Ordering::Acquire) {
+                        Ok(_) => { token += 1; continue }
+                        Err(_) => return Some(Ok(())),
+                    },
                     AfterFailure::Backup if !backup_refused => {
                         crate::log::warn(&backup_line(&reason));
                         state.failures = 0;
@@ -1170,8 +1176,20 @@ pub(crate) async fn queue(app: &AppHandle, change: Option<Value>) -> Option<Resu
 
 /// Pauses the page's song (another of Core's players started, or Core is closing).
 pub(crate) fn pause(app: &AppHandle) {
-    let playing = lock().playing;
-    if playing { run(app, "control", json!({ "action": "pause" })); }
+    let mut state = lock();
+    if state.playing { drop(state); run(app, "control", json!({ "action": "pause" })); return; }
+    // Core 3.4.0 (N0284): a song still starting gives way too: its start is superseded (no retry) and the page stops, so it
+    // never sounds after the other player and stops it.
+    let starting = STARTING.load(Ordering::Acquire) > 0 || state.press.as_ref().is_some_and(|press| press.by_start);
+    if !starting { return; }
+    TOKEN.fetch_add(1, Ordering::AcqRel);
+    state.press = None;
+    if !state.now.is_null() { state.now["playing"] = json!(false); state.now["loading"] = json!(false); }
+    emit(app, &state, None);
+    drop(state);
+    SIGNAL.send_modify(|_| {}); // the waiting start sees it's superseded at once
+    run(app, "control", json!({ "action": "stop" }));
+    crate::log::info("[core:music] another player started while a YouTube Music song was starting; that start stops");
 }
 
 /// Ready on highlight: the page and its player up, so the press only starts the song (one look; nothing is asked of

@@ -26,6 +26,12 @@ static MEASURING: AtomicBool = AtomicBool::new(false);
 static WANTED: Mutex<Option<String>> = Mutex::new(None);
 /// Windows moved the dock off its screen (the monitor unplugged or renumbered) and it was hidden at once.
 static ASIDE: AtomicBool = AtomicBool::new(false);
+/// Core 3.5.0 (his 3.4.0 tour 3, board T34Dock): why the monitor can't take a controller now, as the main window last said
+/// ("dockOff", "twoScreens"); empty when it can. control/screens.rs reads it before moving one, so a controller never lands on
+/// a screen that won't answer it: it stays on the TV and Core says why.
+static REFUSAL: Mutex<String> = Mutex::new(String::new());
+/// Core 3.5.0 (T34Dock): a film opened on the monitor takes a controller there (its pause and time line, dock_pad.rs).
+static FILM: AtomicBool = AtomicBool::new(false);
 fn wanted() -> std::sync::MutexGuard<'static, Option<String>> { WANTED.lock().unwrap_or_else(|error| error.into_inner()) }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -67,6 +73,9 @@ pub fn gate() -> Gate {
 
 pub fn gate_passed() -> bool { gate().passed }
 
+/// Core 3.4.0 (dock_pad.rs): whether the dock is on the monitor now, so a controller moved there drives it.
+pub fn visible() -> bool { VISIBLE.load(Ordering::Relaxed) }
+
 /// Kept like Core's other own files: temp file, rename, the previous copy beside it; never in OneDrive.
 fn save_gate(gate: &Gate) -> Result<(), String> {
     let path = gate_path().ok_or("Core's folder isn't there")?;
@@ -91,11 +100,28 @@ pub fn report() -> serde_json::Value {
     })
 }
 
+/// Pure: the refusal word as kept (anything unknown counts as none, so a controller is never refused by a typo).
+pub fn refusal_word(why: &str) -> Option<&'static str> {
+    match why { "dockOff" => Some("dockOff"), "twoScreens" => Some("twoScreens"), _ => None }
+}
+
+/// Why the monitor can't take a controller now, if it can't (control/screens.rs).
+pub fn refusal() -> Option<&'static str> { refusal_word(&REFUSAL.lock().unwrap_or_else(|error| error.into_inner())) }
+
+/// A film opened on the monitor takes a controller's presses there (dock_pad.rs).
+pub fn film_takes() -> bool { FILM.load(Ordering::Relaxed) }
+
+/// Pure: whether the dock may show. Beside a game only once the gate passed, while the check itself runs, or (3.5.0, tour 3)
+/// while a controller is on the monitor: it answers that controller at once, and the check still says what it costs later.
+pub fn may_show(lower: bool, beside_game: bool, gate_passed: bool, measuring: bool, hands: bool) -> bool {
+    lower && (!beside_game || gate_passed || measuring || hands)
+}
+
 /// Shows the dock on the lower screen, or hides it. Beside a game it shows only once the gate passed (or while the check
-/// itself runs). Answers whether it shows.
+/// itself runs, or a controller is there). Answers whether it shows.
 pub fn set_shown(app: &AppHandle, show: bool, beside_game: bool) -> bool {
     let lower = if show { super::two_screens::layout(app).lower } else { None };
-    let allowed = lower.is_some() && (!beside_game || gate_passed() || MEASURING.load(Ordering::Relaxed));
+    let allowed = may_show(lower.is_some(), beside_game, gate_passed(), MEASURING.load(Ordering::Relaxed), super::control::screens::any_on_monitor());
     match lower.filter(|_| allowed) {
         Some(screen) => { *wanted() = Some(screen.device.clone()); place(app, screen); true }
         None => { hide(app); false }
@@ -205,6 +231,8 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// The 60 second check, beside the game in front. Blocking: run it off the main thread.
 fn measure(app: &AppHandle) -> Result<Gate, String> {
     if super::two_screens::layout(app).lower.is_none() { return Err("The monitor isn't on".into()); }
+    // 3.5.0 (tour 3): the check hides the dock for 30 seconds, so it waits while a controller works it.
+    if super::control::screens::any_on_monitor() { return Err("A controller is on the monitor. Bring it back with Home, then run the check".into()); }
     let first = super::presentmon::reading().filter(|reading| reading.pid != std::process::id())
         .ok_or("No game is drawing frames now. Start a game, then run the check")?;
     if MEASURING.swap(true, Ordering::SeqCst) { return Err("The check is already running".into()); }
@@ -245,15 +273,22 @@ fn measure(app: &AppHandle) -> Result<Gate, String> {
             off.unwrap_or_default(), on.unwrap_or_default(), if gate.passed { "under 1%: the dock stays on beside games" } else { "1% or more: the dock stays off beside games" })),
         None => crate::log::warn(&format!("[core:dock] frame-cost check beside {game}: the game didn't draw steadily enough to measure; the dock stays off beside games")),
     }
-    if !gate.passed { hide(app); }
+    if !gate.passed && !super::control::screens::any_on_monitor() { hide(app); }
     save_gate(&gate).map_err(|error| { crate::log::warn(&format!("[core:dock] the check's result wasn't saved: {error}")); error })?;
     let _ = app.emit_to("main", "core-dock-gate", &gate);
     Ok(gate)
 }
 
-/// Shows or hides the dock. `besideGame`: a game runs on the TV (the gate decides then).
+/// Shows or hides the dock. `besideGame`: a game runs on the TV (the gate decides then). 3.5.0: `why`, why the monitor can't
+/// take a controller now ("" when it can); `film`, a film opened on the monitor takes one.
 #[tauri::command]
-pub async fn core_dock_show(app: AppHandle, show: bool, beside_game: bool) -> Result<bool, String> {
+pub async fn core_dock_show(app: AppHandle, show: bool, beside_game: bool, why: Option<String>, film: Option<bool>) -> Result<bool, String> {
+    if let Some(why) = why {
+        let mut kept = REFUSAL.lock().unwrap_or_else(|error| error.into_inner());
+        if *kept != why { crate::log::info(&format!("[core:dock] the monitor {}", match refusal_word(&why) { Some(word) => format!("can't take a controller now ({word})"), None => "can take a controller".into() })); }
+        *kept = why;
+    }
+    if let Some(film) = film { FILM.store(film, Ordering::Relaxed); }
     tauri::async_runtime::spawn_blocking(move || set_shown(&app, show, beside_game)).await.map_err(|error| error.to_string())
 }
 
@@ -288,6 +323,22 @@ mod tests {
         assert!(!passes(cost(8.33, 8.50)));
         assert!(passes(cost(8.33, 8.30))); // faster with the dock: noise, passes
         assert!(!passes(None));
+    }
+
+    #[test]
+    fn a_controller_shows_the_dock_beside_a_game_before_the_check() {
+        assert!(!may_show(true, true, false, false, false), "beside a game the gate decides");
+        assert!(may_show(true, true, false, false, true), "a controller there shows it at once");
+        assert!(!may_show(false, true, true, true, true), "never without the monitor");
+        assert!(may_show(true, false, false, false, false));
+    }
+
+    #[test]
+    fn only_known_refusals_keep_a_controller_on_the_tv() {
+        assert_eq!(refusal_word("dockOff"), Some("dockOff"));
+        assert_eq!(refusal_word("twoScreens"), Some("twoScreens"));
+        assert_eq!(refusal_word(""), None);
+        assert_eq!(refusal_word("something else"), None);
     }
 
     #[test]

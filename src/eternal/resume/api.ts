@@ -22,7 +22,6 @@ import { core } from "../coreApi";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { isTool } from "../utilities";
 import { setParked } from "./parked";
-import { size } from "../../util";
 import { isEmulatedGame } from "../../views/libraryView"; // Core 3.3.0: an emulated game writes its save as it closes
 import { beginQuietClose, closedLogLine, endQuietClose, LEAVE_MS } from "./quietClose";
 
@@ -40,7 +39,7 @@ export interface SuspendVerdict { ok: boolean; reason?: string }
 type Snapshot = { suspended: SuspendedGame[]; verdicts: Record<string, SuspendVerdict>; freeBytes: number; lost: string[] };
 type Phase = {
   id: string; title: string; reason?: string; sleep?: boolean;
-  phase: "suspended" | "resuming" | "resumed" | "failed" | "closing" | "closed" | "ended" | "made-room" | "kept";
+  phase: "suspended" | "resuming" | "resumed" | "failed" | "closing" | "closed" | "ended" | "made-room" | "kept" | "running";
 };
 
 interface ResumeState {
@@ -181,20 +180,28 @@ export async function suspendGame(id: string): Promise<SuspendedGame> {
 
 /** Closes a game. `fully: false` suspends it when it may be suspended, otherwise closes it fully and says why (a notice,
  *  unless `quiet`). A suspended game closing fully is let go first, so it hears the request to close and can save. */
+/** 3.4.0 (code check 30): games being suspended now; a second Close during that waits for nothing and closes nothing. */
+const suspending = new Set<string>();
+
 export async function closeGame(id: string, options: { fully: boolean; quiet?: boolean }): Promise<{ suspended: boolean; reason?: string }> {
   let reason: string | undefined;
+  // 3.4.0 (code check 30): Close on a game that is (being) suspended leaves it suspended. Only Close fully ends it; a second
+  // tap during the suspend used to be refused as "already suspended" and then end the game without saving.
+  if (!options.fully && (suspending.has(id) || isTauri && isSuspended(id))) return { suspended: true };
   if (!options.fully && isTauri && !isSuspended(id)) {
     let verdict = useResume.getState().verdicts[id] ? canSuspend(id) : null;
     if (!verdict) verdict = await core<SuspendVerdict>("resume_check", { id }).catch(() => ({ ok: false, reason: t("Core couldn't check it.") }));
     // The settings' own reasons (Never suspend, Quick Resume off) come first.
     const local = verdictFor(id, { [id]: verdict }, useResume.getState().suspended);
     if (local.ok) {
+      suspending.add(id);
       try {
         await suspendGame(id);
         return { suspended: true };
       } catch (error) {
+        if (isSuspended(id)) return { suspended: true }; // it went in after all (another request's)
         reason = errorText(error);
-      }
+      } finally { suspending.delete(id); }
     } else {
       reason = local.reason;
     }
@@ -228,6 +235,7 @@ async function closeSuspended(id: string) {
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!reduced) await new Promise((done) => setTimeout(done, LEAVE_MS));
   let forced = false;
+  let refused = false; // Core 3.4.0 (code check 36): the close itself said no (it's suspended again or still running)
   try {
     if (endsFrozen(gameById(id))) {
       await core("resume_force_close", { id });
@@ -236,21 +244,21 @@ async function closeSuspended(id: string) {
       await goneFromRunning(id, FORCE_GONE_MS);
     } else {
       api.log("info", `[core:close] ${name}: an emulated game, so it wakes off screen to write its save, then closes`);
-      await closeRunning(id);
+      refused = (await closeRunning(id)) === false;
     }
   } catch (error) {
     // It couldn't be ended frozen (it ended meanwhile, or Windows refused): the usual close, which says why if it fails.
     api.log("warn", `[core:close] ${name}: couldn't end it frozen (${errorText(error)}); closing it the usual way`);
-    await closeRunning(id);
+    refused = (await closeRunning(id)) === false;
   } finally {
     // The close failed only when the game is suspended again, or still running and no longer closing (closeRunning said why).
     const state = useStore.getState();
-    const failed = !forced && (isSuspended(id) || state.running.some((game) => game.id === id) && !state.closing.includes(id));
+    const failed = !forced && (refused || isSuspended(id) || state.running.some((game) => game.id === id) && !state.closing.includes(id));
     if (failed) endQuietClose(id);
     else {
+      // Core 3.5.0 (his 3.4.0 tour, item 4): the "closed" notice is gone; the log line keeps what was freed. "Suspended"
+      // still speaks, since that one tells him where the game went.
       api.log("info", closedLogLine(name, bytes));
-      notify(bytes > 0 ? t("{game} closed · {size} freed", { game: name, size: size(bytes) }) : t("{game} closed", { game: name }),
-        "good", "system", false, { gameId: id });
       // The Warp check reads the mark while the store's closing list holds the game: it goes once that is over.
       setTimeout(() => endQuietClose(id), 25_000);
     }
@@ -325,6 +333,8 @@ function onPhase(phase: Phase) {
     case "ended": notify(t("{game} ended while it was suspended.", { game }), "info"); break;
     case "made-room": notify(t("Closed {game} to make room. It had a moment to save first.", { game }), "info"); break;
     case "kept": notify(t("{game} wouldn't close, so it stays suspended.", { game }), "warn"); break;
+    // Core 3.4.0 (code check 36): it wouldn't close and couldn't be suspended again: said as it is.
+    case "running": notify(t("{game} wouldn't close and couldn't be suspended again, so it's still running.", { game }), "warn"); break;
   }
 }
 

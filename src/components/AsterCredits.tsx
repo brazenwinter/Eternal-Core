@@ -26,8 +26,10 @@ const lozaza = (name: string, repository: string): Credit => ({ projects: [proje
 const groups: readonly { title: string; items: readonly Credit[] }[] = [
   { title: "Acknowledgments", items: [
     lozaza("Playhub", "Playhub"),
+    lozaza("Aster Vision", "Aster"), // Core 3.5.0: its NOTICE.md (section 7b) asks for this credit in the program's credits
     { projects: [project("Mantel", "https://github.com/jarto666/mantel")], by: "jarto666" },
     { projects: [project("Gamescope", "https://github.com/ValveSoftware/gamescope")], by: "Valve" },
+    { projects: [project("ILDaviz", "https://github.com/ILDaviz")], by: "Pull requests" },
   ] },
   { title: "Features and assets", items: [
     lozaza("Now Playing", "Now-Playing"),
@@ -73,6 +75,10 @@ const groups: readonly { title: string; items: readonly Credit[] }[] = [
     { projects: [project("Lutris", "https://github.com/lutris/lutris")], by: "Lutris team" },
     { projects: [project("Deezer", "https://www.deezer.com/"), project("TheAudioDB", "https://www.theaudiodb.com/"), project("MusicBrainz", "https://musicbrainz.org/")] },
     { projects: [project("Wikimedia Commons", "https://commons.wikimedia.org/"), project("Wikipedia", "https://www.wikipedia.org/"), project("Wikidata", "https://www.wikidata.org/")] },
+    { projects: [project("MangoHud", "https://github.com/flightlessmango/MangoHud"), project("ReShade", "https://github.com/crosire/reshade"),
+      project("Vulkan Loader", "https://github.com/KhronosGroup/Vulkan-Loader")], by: "flightlessmango · crosire · Khronos Group" },
+    { projects: [project("G-Helper", "https://github.com/seerge/g-helper"), project("Panel de Control", "https://github.com/Hooandee/panel-de-control"),
+      project("Lenovo Legion Toolkit", "https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit")], by: "seerge · Hooandee · Lenovo Legion Toolkit team" },
   ] },
   { title: "Bundled software", items: [
     { projects: [project("sherpa-onnx", "https://github.com/k2-fsa/sherpa-onnx"), project("ONNX Runtime", "https://github.com/microsoft/onnxruntime"), project("Parakeet", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")], by: "k2-fsa · Microsoft · NVIDIA (CC BY 4.0)" }, // Core 2.5.0: Core's own ears
@@ -83,9 +89,12 @@ const groups: readonly { title: string; items: readonly Credit[] }[] = [
       project("usbip-win2", "https://github.com/vadimgrn/usbip-win2"), project("VIIPER", "https://github.com/Alia5/VIIPER")],
       by: "Chase Payne · Nonary · Vadym Hrynchyshyn · Alia5" },
     { projects: [project("Cemu 2.6, Aster build", "https://github.com/cemu-project/Cemu", () => t("Cemu 2.6, Aster build"))], by: "Team Cemu" },
+    { projects: [project("uBlock Origin Lite", "https://github.com/uBlockOrigin/uBOL-home"), project("autoconsent", "https://github.com/duckduckgo/autoconsent")],
+      by: "Raymond Hill · DuckDuckGo" }, // Core 3.5.0: the shop window's ad blocking and cookie answers (CREDITS.md)
   ] },
   { title: "Downloadable components", items: [
     { projects: [project("Xenia Canary game patches", "https://github.com/xenia-canary/game-patches")] },
+    { projects: [project("OptiScaler", "https://github.com/optiscaler/OptiScaler")], by: "OptiScaler team" },
     { projects: [project("xbased", "https://github.com/crazyriddler/xbased"), project("xemu", "https://xemu.app/")], by: "crazyriddler · hakuX · xemu" },
   ] },
   { title: "Integrations", items: [
@@ -150,7 +159,11 @@ export function AsterCredits({ version, onClose }: { version: string; onClose: (
     const { row, col } = spot;
     const vertical = (to: number) => {
       if (to < 1 || to >= grid.length) return "edge" as const;
-      return focus({ row: to, col: Math.min(column.current, grid[to].length - 1) });
+      // Core 3.5.0 (code check N0982): focusing fires onFocus, which would overwrite the remembered column with the clamped one.
+      const remembered = column.current;
+      const result = focus({ row: to, col: Math.min(remembered, grid[to].length - 1) });
+      column.current = remembered;
+      return result;
     };
     if (row === 0) {
       if (action === "right" && !stacked || action === "down" && stacked) return focus(lastInList.current);

@@ -261,6 +261,17 @@ pub fn watch(app: &AppHandle, id: &str, started_at: i64) {
             if game.emulated_title_path.is_none() { game.emulated_title_path = entry.rom_path.clone(); }
         }
     }
+    // Core 3.4.0 (board M33PortAch): a PC port of a classic game earns the original game's RetroAchievements list. Core only
+    // reads the result (the port unlocks and signs in by itself), and stays quiet where the port shows its own pop-up.
+    if game.source == "custom" && game.emulation_platform.is_none() {
+        if let Some((console, quiet)) = crate::eternal::new_games::port_console(id) {
+            if quiet {
+                crate::log::info(&format!("achievements: {id} is a PC port that shows its own pop-ups; Core stays quiet"));
+                return;
+            }
+            game.emulation_platform = Some(console);
+        }
+    }
     // Andrea, 14 Dec: «su Flycast continuo a vedere la notifica dell'emulatore che si sovrappone a quella di
     // Aster, quindi o una o l'altra». Flycast has no setting that hides its own achievement notice, so for its
     // games Aster shows none.
@@ -339,6 +350,9 @@ async fn observe(app: &AppHandle, game: Game, mut started_at: i64) {
             let mut watching = WATCHING.lock().unwrap_or_else(|e| e.into_inner());
             if running_since(&state, &game.id).is_none() {
                 watching.remove(&game.id);
+                if let Some((Some(watch), _)) = &local {
+                    crate::log::info(&format!("achievements: watch ended {}: {}", game.id, watch.report()));
+                }
                 return;
             }
             continue;
@@ -384,7 +398,10 @@ async fn observe(app: &AppHandle, game: Game, mut started_at: i64) {
                         unlocked_at: Some(time),
                     });
                 }
-                if !identity.can_read_web() || Instant::now() < steam_fallback_at || watch.readable() {
+                // While the game runs a readable local file is enough. Once it has closed, Steam's own list is
+                // compared too, so an unlock the file missed is still announced.
+                if !identity.can_read_web() || Instant::now() < steam_fallback_at
+                    || (stopped_at.is_none() && watch.readable()) {
                     tokio::time::sleep(LOCAL_POLL).await;
                     continue;
                 }

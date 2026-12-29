@@ -7,6 +7,7 @@ import { isTauri } from "../../api";
 import { cachedGameInfo, fetchGameInfo } from "../../gameInfo";
 import { gamesRunning, useStore } from "../../store";
 import type { Game } from "../../types";
+import { watchCoverShapes } from "./coverShapes"; // Core 3.4.0: cover shapes measured ahead of time
 
 const KEY = "core.prescraped.v1";
 const LIMIT = 5000;
@@ -53,6 +54,7 @@ let started = false;
 export function watchPrescrape() {
   if (started || !isTauri || new URLSearchParams(location.search).get("overlay")) return;
   started = true;
+  watchCoverShapes(); // 3.4.0 ("Cover sizes stay still")
   let timer = 0;
   const later = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void work(), 8000); };
   useStore.subscribe((state, previous) => {

@@ -67,8 +67,9 @@ export function useWatchExtras(on = true) {
     watchers += 1;
     if (watchers === 1) {
       void readAll(); void readNetwork();
-      timers = [window.setInterval(() => { if (!document.hidden) void readAll(); }, 10000),
-        window.setInterval(() => { if (!document.hidden) void readNetwork(); }, 15000)];
+      // Core 3.4.0 (code check N0340): no hidden-page check. These tiles are drawn in the Control Center, a popup over a game
+      // while Core's own page is hidden; the watcher count already stops the reads when no tile is on screen.
+      timers = [window.setInterval(() => void readAll(), 10000), window.setInterval(() => void readNetwork(), 15000)];
     }
     return () => {
       watchers -= 1;

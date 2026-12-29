@@ -28,6 +28,15 @@ fn content_bounds(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     (w >= 8 && h >= 8 && delta * 100 <= expected).then_some((left, top, w, h))
 }
 
+/// The composition of a background with empty margins, when it has them.
+pub(crate) fn composition(image: &image::DynamicImage) -> Option<image::DynamicImage> {
+    let (w, h) = (image.width(), image.height());
+    if !image.color().has_alpha() || w > MAX_EDGE || h > MAX_EDGE || u64::from(w) * u64::from(h) > MAX_PIXELS { return None; }
+    let rgba = image.to_rgba8();
+    let (x, y, width, height) = content_bounds(&rgba)?;
+    Some(image::imageops::crop_imm(&rgba, x, y, width, height).to_image().into())
+}
+
 fn crop(bytes: &[u8]) -> Result<Option<Vec<u8>>, image::ImageError> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::WebP)) || art_thumbs::is_animated(bytes) {
@@ -71,6 +80,10 @@ async fn cached(app: &AppHandle, path: &Path) -> Option<HeroCrop> {
 
 #[tauri::command]
 pub(crate) async fn hero_crop(app: AppHandle, source: String) -> Result<Option<HeroCrop>, ()> {
+    crop_for(&app, source).await
+}
+
+pub(crate) async fn crop_for(app: &AppHandle, source: String) -> Result<Option<HeroCrop>, ()> {
     if source.len() > 4096 { return Ok(None); }
     let mut hash = Sha256::new();
     hash.update(VERSION);
@@ -81,7 +94,7 @@ pub(crate) async fn hero_crop(app: AppHandle, source: String) -> Result<Option<H
         Some(url)
     } else {
         let path = Path::new(&source);
-        if !path.is_absolute() || !app.asset_protocol_scope().is_allowed(path) { return Ok(None); }
+        if !path.is_absolute() || !art_thumbs::allowed(app.asset_protocol_scope(), path.to_path_buf()).await { return Ok(None); }
         let metadata = tokio::fs::metadata(path).await.map_err(|_| ())?;
         if !metadata.is_file() { return Ok(None); }
         hash.update(metadata.len().to_le_bytes());
@@ -101,13 +114,12 @@ pub(crate) async fn hero_crop(app: AppHandle, source: String) -> Result<Option<H
     static SLOTS: OnceLock<[tokio::sync::Mutex<()>; 4]> = OnceLock::new();
     let slots = SLOTS.get_or_init(|| std::array::from_fn(|_| tokio::sync::Mutex::new(())));
     let _slot = slots[usize::from(hash[0]) % slots.len()].lock().await;
-    if let Some(variant) = cached(&app, &target).await { return Ok(Some(variant)); }
+    if let Some(variant) = cached(app, &target).await { return Ok(Some(variant)); }
     if original.is_file() { return Ok(None); }
     let bytes = match remote {
         Some(url) => {
-            // The art protocol may already hold this source. Use it before asking the provider again.
-            let cached = art_thumbs::remote_cached(&art_thumbs::remote_dir(), url.as_str());
-            let original = match cached.as_deref().and_then(Path::to_str) {
+            // One copy on disk for the whole interface: the art protocol shows this same file (it was fetched twice).
+            let original = match art_thumbs::remote_file(&source).await.ok().as_deref().and_then(Path::to_str) {
                 Some(path) => curtain_background::read_local(path).await.ok(),
                 None => None,
             };
@@ -128,7 +140,7 @@ pub(crate) async fn hero_crop(app: AppHandle, source: String) -> Result<Option<H
                 return Err(());
             }
             art_thumbs::maybe_prune(&dir);
-            Ok(cached(&app, &target).await)
+            Ok(cached(app, &target).await)
         }
         Ok(None) | Err(_) => {
             let _ = tokio::fs::write(&original, []).await;

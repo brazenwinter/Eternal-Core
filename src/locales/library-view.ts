@@ -98,5 +98,3 @@ export const libraryViewStrings: Record<string, Catalog> = Object.fromEntries(
     Object.fromEntries(entries.map((row) => [row[0], row[index + 1]])),
   ]),
 );
-// “Installed” elsewhere describes a single game and translates in the singular.
-libraryViewStrings.en = { "Installed (collection)": "Installed" };

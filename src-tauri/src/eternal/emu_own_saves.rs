@@ -188,12 +188,15 @@ pub fn save_folder(preset: &str, program: &Path) -> Option<PathBuf> {
 }
 
 /// Copies the save files under `from` into `to`, folders kept, never anything else (the games stay out). Returns how many.
-pub fn copy_saves(from: &Path, to: &Path, budget: &mut u64) -> u32 {
+/// Core 3.4.0 (code check note N0056): counting what couldn't be copied; `replace` puts each file in through a temporary
+/// file and a rename (a restore, so a copy that breaks off never cuts the live save short). (Join: the old uncounted
+/// `copy_saves` had no caller left and went.)
+pub fn copy_saves_counted(from: &Path, to: &Path, budget: &mut u64, replace: bool, failed: &mut u32) -> u32 {
     let mut seen = 0;
-    walk(from, to, budget, 4, &mut seen)
+    walk(from, to, budget, 4, &mut seen, replace, failed)
 }
 
-fn walk(from: &Path, to: &Path, budget: &mut u64, depth: u32, seen: &mut u32) -> u32 {
+fn walk(from: &Path, to: &Path, budget: &mut u64, depth: u32, seen: &mut u32, replace: bool, failed: &mut u32) -> u32 {
     let mut copied = 0;
     for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
         *seen += 1;
@@ -202,14 +205,15 @@ fn walk(from: &Path, to: &Path, budget: &mut u64, depth: u32, seen: &mut u32) ->
         if kind.is_symlink() { continue; }
         let target = to.join(entry.file_name());
         if kind.is_dir() {
-            if depth > 0 { copied += walk(&entry.path(), &target, budget, depth - 1, seen); }
+            if depth > 0 { copied += walk(&entry.path(), &target, budget, depth - 1, seen, replace, failed); }
             continue;
         }
         if !entry.file_name().to_str().is_some_and(is_save) { continue; }
         let size = entry.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
-        if size > *budget || std::fs::create_dir_all(to).is_err() { continue; }
-        // A save the emulator holds open is skipped, not fatal.
-        if std::fs::copy(entry.path(), &target).is_ok() { *budget -= size; copied += 1; }
+        if size > *budget || std::fs::create_dir_all(to).is_err() { *failed += 1; continue; }
+        // A save the emulator holds open is skipped when backing up (counted, so a restore says so).
+        let done = if replace { crate::eternal::safe_files::copy_replace(&entry.path(), &target).is_ok() } else { std::fs::copy(entry.path(), &target).is_ok() };
+        if done { *budget -= size; copied += 1; } else { *failed += 1; }
     }
     copied
 }
@@ -218,13 +222,15 @@ fn walk(from: &Path, to: &Path, budget: &mut u64, depth: u32, seen: &mut u32) ->
 const PLACE: &str = "folder.txt";
 
 /// Copies the saves of one emulator into a restore point (`target` is its folder there). `folders`: its games' folders.
-pub fn keep(preset: &str, program: &Path, folders: &[String], target: &Path, budget: &mut u64) -> bool {
+pub fn keep(preset: &str, program: &Path, folders: &[String], target: &Path, budget: &mut u64, failed: &mut u32) -> bool {
     let mut copied = 0;
-    for (what, folder) in own_folders(preset, program) { copied += copy_saves(&folder, &target.join("own").join(what), budget); }
+    for (what, folder) in own_folders(preset, program) { copied += copy_saves_counted(&folder, &target.join("own").join(what), budget, false, failed); }
     for (index, folder) in folders.iter().enumerate().filter(|(_, folder)| Path::new(folder.as_str()).is_absolute()) {
         let into = target.join("games").join(index.to_string());
-        let found = copy_saves(Path::new(folder), &into.join("files"), budget);
-        if found > 0 && std::fs::write(into.join(PLACE), folder).is_ok() { copied += found; }
+        let found = copy_saves_counted(Path::new(folder), &into.join("files"), budget, false, failed);
+        if found > 0 {
+            if std::fs::write(into.join(PLACE), folder).is_ok() { copied += found; } else { *failed += 1; }
+        }
     }
     copied > 0
 }
@@ -233,22 +239,30 @@ pub fn keep(preset: &str, program: &Path, folders: &[String], target: &Path, bud
 pub fn put_back(preset: &str, program: &Path, folders: &[String], source: &Path) -> Result<(), String> {
     const FAILED: &str = "Couldn't put the saves back";
     let mut budget = u64::MAX;
+    // Core 3.4.0 (code check 1, note N0056): every file through a temporary file and a rename, and any that didn't go
+    // back is an error, not only "none did".
     let mut put = |from: &Path, to: &Path| -> Result<(), String> {
         if !from.is_dir() { return Ok(()); }
         if crate::eternal::core_folders::is_onedrive(to) { return Err("Those saves were in OneDrive, where Core never writes".into()); }
-        if copy_saves(from, to, &mut budget) == 0 { return Err(FAILED.into()); }
+        let mut failed = 0;
+        let copied = copy_saves_counted(from, to, &mut budget, true, &mut failed);
+        if failed > 0 { return Err(format!("{failed} save file(s) couldn't be put back. Is the emulator still open?")); }
+        if copied == 0 { return Err(FAILED.into()); }
         Ok(())
     };
     for (what, folder) in own_folders(preset, program) { put(&source.join("own").join(what), &folder)?; }
+    let mut skipped: Vec<String> = Vec::new();
     for entry in std::fs::read_dir(source.join("games")).into_iter().flatten().flatten() {
         let Ok(was) = std::fs::read_to_string(entry.path().join(PLACE)) else { continue };
         let was = was.trim();
         if !folders.iter().any(|folder| same(folder, was)) {
             crate::log::warn(&format!("[core] backup: {preset} saves not put back into {was}: its games aren't there any more"));
+            skipped.push(was.to_owned());
             continue;
         }
         put(&entry.path().join("files"), Path::new(was))?;
     }
+    if !skipped.is_empty() { return Err(format!("Saves for {} weren't put back: those games aren't there any more", skipped.join(", "))); }
     Ok(())
 }
 
@@ -344,7 +358,9 @@ mod tests {
         let folders = vec![games.to_string_lossy().into_owned()];
         let point = root.join("point");
         let mut budget = u64::MAX;
-        assert!(keep("mgba", &program, &folders, &point, &mut budget));
+        let mut failed = 0;
+        assert!(keep("mgba", &program, &folders, &point, &mut budget, &mut failed));
+        assert_eq!(failed, 0);
         assert!(!point.join("games").join("0").join("files").join("Zelda.gba").exists(), "the game stays out");
         std::fs::write(games.join("Zelda.sav"), "newer").unwrap();
         put_back("mgba", &program, &folders, &point).unwrap();
@@ -353,7 +369,8 @@ mod tests {
         assert_eq!(std::fs::read(games.join("Zelda.gba")).unwrap(), b"game");
         // Another folder than the one they came from is never written.
         std::fs::write(games.join("Zelda.sav"), "mine").unwrap();
-        put_back("mgba", &program, &[root.join("elsewhere").to_string_lossy().into_owned()], &point).unwrap();
+        // Core 3.4.0 (note N0056): and that is said, not a quiet success.
+        assert!(put_back("mgba", &program, &[root.join("elsewhere").to_string_lossy().into_owned()], &point).unwrap_err().contains("aren't there"));
         assert_eq!(std::fs::read(games.join("Zelda.sav")).unwrap(), b"mine");
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -286,6 +286,10 @@ async fn game_local_dependencies(http: &Client, ids: &[String]) -> Result<Vec<(S
 #[cfg(windows)]
 async fn run_redistributables(data: std::path::PathBuf, id: String, dependencies: Vec<String>) {
     if dependencies.is_empty() { return; }
+    // Core 3.4.0: one run at a time. They share one folder, and a second run waits to see the first one's marks
+    // instead of fetching and running the same setup program over it.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
     if let Err(error) = redistributables(&data, &id, &dependencies).await {
         crate::log::warn(&format!("install {id}: GOG's setup programs were not all run: {error}"));
     }
@@ -338,10 +342,14 @@ async fn redistributables(data: &Path, id: &str, dependencies: &[String]) -> Res
         match outcome {
             Ok(Ok(code)) => {
                 crate::log::info(&format!("install {id}: GOG's {dependency} was run after the install (exit {code:?})"));
-                if code.is_some() {
+                // Core 3.4.0: only a setup that worked (or found a version already in) is marked done; one that
+                // failed or was cancelled is tried again with the next install that needs it.
+                if code.is_some_and(|code| matches!(code, 0 | 1638 | 1641 | 3010)) {
                     let _ = std::fs::write(&mark, b"");
                     // The setup program is not needed again on this PC.
                     for name in &names { let _ = std::fs::remove_file(stage.join(name)); }
+                } else if code.is_some() {
+                    crate::log::warn(&format!("install {id}: GOG's {dependency} ended with {code:?}; it runs again next time"));
                 }
             }
             Ok(Err(error)) => crate::log::warn(&format!("install {id}: GOG's {dependency} was not run: {error}")),
@@ -898,6 +906,10 @@ async fn install_selected(state: &AppState, http: &Client, selected: (BuildManif
         crate::failure::warn(Code::StoreProgramMissing, &format!("install {}: goggame-{}.info names no program the download has", g.id, m.base_product_id));
         return Err(crate::store_game_operations::PROGRAM_MISSING);
     };
+    // Core 3.4.0: the payload is whole and checked; whatever fails from here lists its files again, so the next
+    // try checks them instead of downloading the whole game again.
+    let finished = files.clone();
+    let rest = async {
     let needed = dosbox_config_paths(&task.path, &task.working_dir, &task.arguments)?;
     let scummvm = scummvm_config_paths(&task.path, &task.working_dir, &task.arguments)?;
     let mut configured = support_configs(&depots, &needed, &files)?;
@@ -928,13 +940,16 @@ async fn install_selected(state: &AppState, http: &Client, selected: (BuildManif
     crate::store_game_operations::record_inventory(dir, files, cancel).await?;
     let title = m.products.iter().find(|(id, _)| *id == m.base_product_id).map(|(_, name)| name.as_str())
         .filter(|name| !name.is_empty()).unwrap_or(&g.name);
-    Ok(json!({
+    Ok::<Value, Failure>(json!({
         "id": g.source_id, "title": title, "version": version, "build_id": m.build_id,
         "install_path": dir.to_string_lossy(), "executable": task.path.replace('\\', "/"),
         "arguments": task.arguments, "working_dir": task.working_dir.replace('\\', "/"),
         "language": language, "install_size": disk, "platform": "windows", "generated_config": generated_config,
         "dlcs": dlcs,
     }))
+    }.await;
+    if rest.is_err() { gog_download::remember_finished(dir, &finished); }
+    rest
 }
 
 /// Starts an installed game the way its play task says: program, arguments, working folder.

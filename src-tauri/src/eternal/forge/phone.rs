@@ -124,8 +124,12 @@ fn query_value(query: &str, key: &str) -> Option<String> {
 async fn serve(mut stream: tokio::net::TcpStream, generation: u64) -> bool {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
+    // Core 3.4.0 (code check notes N0097, N1280): a connection that sends nothing (a phone browser's spare one) gives up
+    // its turn after 10 seconds instead of holding the page.
+    let started = tokio::time::Instant::now();
     while !head.ends_with(b"\r\n\r\n") {
-        match stream.read(&mut byte).await { Ok(1) => head.push(byte[0]), _ => return false }
+        let left = Duration::from_secs(10).saturating_sub(started.elapsed());
+        match tokio::time::timeout(left, stream.read(&mut byte)).await { Ok(Ok(1)) => head.push(byte[0]), _ => return false }
         if head.len() > 16 * 1024 { return false; }
     }
     let text = String::from_utf8_lossy(&head).into_owned();
@@ -184,20 +188,46 @@ async fn serve(mut stream: tokio::net::TcpStream, generation: u64) -> bool {
             let name = query_value(query, "name").map(|n| places::safe_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "mod.zip".into());
             let file_path = places::downloads().join(format!("phone-{}-{name}", places::now()));
             let _ = tokio::fs::create_dir_all(places::downloads()).await;
-            let Ok(mut file) = tokio::fs::File::create(&file_path).await else { return false };
+            // Core 3.4.0 (code check notes N0096, N1282): a file that can't be made or written (a full disk) is said on
+            // the TV and the phone, and the part already written goes.
+            let current = || GENERATION.load(std::sync::atomic::Ordering::SeqCst) == generation;
+            let write_failed = |error: String| set(|state| { state.state = "error".into(); state.error = Some(format!("Core couldn't save the mod on this PC: {error}")); });
+            let mut file = match tokio::fs::File::create(&file_path).await {
+                Ok(file) => file,
+                Err(error) => {
+                    respond(&mut stream, "500 Internal Server Error", "text/plain", b"Core couldn't save it on the PC").await;
+                    write_failed(error.to_string());
+                    return false;
+                }
+            };
             set(|state| { state.state = "receiving".into(); state.file = Some(name.clone()); state.received = 0; });
             let mut left = length;
             let mut buffer = vec![0u8; 1 << 16];
             while left > 0 {
+                // Notes N0097, N1281: the page closed on the TV (or a new code opened) stops this upload and its install.
+                if !current() { drop(file); let _ = tokio::fs::remove_file(&file_path).await; return true; }
                 let want = (left as usize).min(buffer.len());
                 let read = match tokio::time::timeout(Duration::from_secs(60), stream.read(&mut buffer[..want])).await { Ok(Ok(n)) if n > 0 => n, _ => 0 };
                 if read == 0 { drop(file); let _ = tokio::fs::remove_file(&file_path).await; set(|state| state.state = "waiting".into()); return false; }
-                if file.write_all(&buffer[..read]).await.is_err() { return false; }
+                if let Err(error) = file.write_all(&buffer[..read]).await {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&file_path).await;
+                    respond(&mut stream, "500 Internal Server Error", "text/plain", b"Core couldn't save it on the PC").await;
+                    write_failed(error.to_string());
+                    return false;
+                }
                 left -= read as u64;
                 set(|state| state.received = length - left);
             }
-            let _ = file.flush().await;
+            let flushed = match file.flush().await { Ok(()) => file.sync_all().await, Err(error) => Err(error) };
             drop(file);
+            if let Err(error) = flushed {
+                let _ = tokio::fs::remove_file(&file_path).await;
+                respond(&mut stream, "500 Internal Server Error", "text/plain", b"Core couldn't save it on the PC").await;
+                write_failed(error.to_string());
+                return false;
+            }
+            if !current() { let _ = tokio::fs::remove_file(&file_path).await; return true; }
             respond(&mut stream, "200 OK", "text/plain", b"Sent").await;
             let request = super::jobs::Request { game, source: "phone".into(), id: String::new(), name: name.trim_end_matches(".zip").trim_end_matches(".7z").to_owned(),
                 local: Some(file_path.to_string_lossy().into_owned()), ..Default::default() };

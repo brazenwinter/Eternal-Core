@@ -21,6 +21,13 @@ import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that ma
 const AUTO_DELAY_MS = 4000;
 
 async function toggle(game: string, auto: boolean) {
+  // Core 3.5.0 (drawing 49): where Aster 1.3's direct way knows this Lossless Scaling, it starts with the game by itself
+  // (lossless_scaling.rs game_started, the profile's autoScale): no key press, which would only turn it off again.
+  if (auto) {
+    const { refreshLosslessDirect } = await import("../perf/losslessDirect");
+    const { directReady } = await import("../perf/losslessDirectRules");
+    if (directReady(await refreshLosslessDirect(game))) { console.info("[core:lossless] direct way, no key press for", game); return; }
+  }
   try {
     await core<boolean>("lossless_toggle", auto
       ? { game, delayMs: AUTO_DELAY_MS, waitSecs: 120, onlyStart: true }

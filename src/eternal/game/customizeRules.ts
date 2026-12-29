@@ -86,7 +86,12 @@ export function seriesCopy(entry: MediaEntry | undefined): MediaEntry {
   if (entry?.theme && !entry.theme.downloaded) out.theme = { ...entry.theme };
   if (entry?.curtain) {
     const curtain: Curtain = {};
-    for (const [key, value] of Object.entries(entry.curtain)) if (!CURTAIN_OWN.has(key) && value !== undefined) curtain[key] = value;
+    for (const [key, value] of Object.entries(entry.curtain)) {
+      if (CURTAIN_OWN.has(key) || value === undefined) continue;
+      // Core 3.4.0 (code check N1257): a sound downloaded for this game stays its own, as a downloaded theme does.
+      if (key === "track" && (value as { downloaded?: boolean } | null)?.downloaded) continue;
+      curtain[key] = value;
+    }
     if (Object.keys(curtain).length) out.curtain = curtain;
   }
   return out;

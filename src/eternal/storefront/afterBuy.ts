@@ -26,6 +26,8 @@ import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that ma
 
 /** The notice's id prefix: Activities installs the game on A (when Core couldn't start it by itself). */
 const NEW_GAME = "core-new-game:";
+/** Core 3.4.0 (board M33Launch): a preload notice; A in Activities starts the preload the same way, silently (newgames/launchNight.ts). */
+export const PRELOAD_EVENT = "core-preload:";
 
 export type PurchaseKind = "game" | "dlc" | "bundle" | "key" | "shop";
 
@@ -86,7 +88,9 @@ export function storeShowing(on: boolean) {
   }
 }
 
-const windowOpen = () => [...pending.values()].some((entry) => entry.closedAt == null);
+/** 3.4.0 (code check N1422): a buying window still open, or one closed less than two minutes ago (Steam takes a moment
+ *  to list a purchase), keeps the 10 s check going even off the Store. */
+const windowOpen = () => [...pending.values()].some((entry) => entry.closedAt == null || Date.now() - entry.closedAt < 2 * 60_000);
 
 function tick() {
   if (timer !== undefined) return;
@@ -142,8 +146,12 @@ async function bought(entry: Purchase) {
   if (!pending.has(keyOf(entry))) return;
   pending.delete(keyOf(entry));
   say(`owned after ${Math.round((Date.now() - entry.since) / 1000)} s (${entry.kind} ${entry.package ? `package ${entry.package}` : `app ${entry.appid}`})`);
-  void core("store_window_close", { why: "owned" }).catch(quiet("store", "the store window didn't close after the purchase"));
-  if (entry.kind === "dlc") return dlcBought(entry);
+  // 3.4.0 (code check N1421): an earlier purchase showing as owned doesn't close the window he is paying in now: only
+  // a purchase whose window is still open, with no newer one opened since, closes it.
+  const newerOpen = [...pending.values()].some((other) => other.closedAt == null && other.since > entry.since);
+  if (entry.closedAt == null && !newerOpen) void core("store_window_close", { why: "owned" }).catch(quiet("store", "the store window didn't close after the purchase"));
+  // N1420: a DLC with its game (and no package) takes the DLC route whatever way it was bought (a shop's key too).
+  if (entry.kind === "dlc" || (entry.parent && !entry.package)) return dlcBought(entry);
   // A bundle carries its game: download the game it was bought for.
   const appid = entry.parent ?? entry.appid;
   await download(entry.parent ? `steam:${entry.parent}` : entry.game.id, appid, entry.game.name);
@@ -172,6 +180,7 @@ async function download(id: string, appid: number, name: string) {
     if (!(await rescanFor(id))) {
       say(`app ${appid} owned but not in the library yet; Activities offers Install`);
       notify({ key: "New in your library" }, "good", "installs", false, { detail: name, eventId: `${NEW_GAME}${id}` });
+      finished.delete(appid); // N1425: Steam's Install can start it later
       return;
     }
   }
@@ -180,12 +189,16 @@ async function download(id: string, appid: number, name: string) {
   if (useStore.getState().installs[game.id]) { say(`app ${appid} is already downloading`); return; }
   say(`download started for app ${appid}`);
   notify(t("Bought · downloading"), "good", "installs", false, { ...gameNoticeMedia(game), detail: game.name });
-  await startInstall(game);
+  try { await startInstall(game); } catch (error) { finished.delete(appid); throw error; }
 }
 
 /** Steam's own Install on its thank-you page (store_window.rs catches it): the download starts now. */
 function installAsked(appid: number) {
   const entry = [...pending.values()].find((item) => item.appid === appid || item.parent === appid);
+  // 3.4.0 (code check N1424): a DLC's Install keeps its own route (it is switched on in its game), as when it shows owned.
+  if (entry && entry.kind === "dlc") { void bought(entry); return; }
+  // N1425: his explicit Install starts it again when nothing is downloading it now.
+  if (!useStore.getState().installs[`steam:${appid}`]) finished.delete(appid);
   if (entry) {
     pending.delete(keyOf(entry));
     say(`owned after ${Math.round((Date.now() - entry.since) / 1000)} s (steam's install for app ${appid})`);
@@ -196,14 +209,15 @@ function installAsked(appid: number) {
 
 /** A "New in your library" notice whose game can be installed now. */
 function installable(notice: Notice): Game | null {
-  const id = notice.media?.eventId?.startsWith(NEW_GAME) ? notice.media.eventId.slice(NEW_GAME.length) : null;
+  const event = notice.media?.eventId ?? "";
+  const id = event.startsWith(NEW_GAME) ? event.slice(NEW_GAME.length) : event.startsWith(PRELOAD_EVENT) ? event.slice(PRELOAD_EVENT.length) : null;
   const game = id ? gameById(id) : null;
   return game && !game.installed && !useStore.getState().installs[game.id] ? game : null;
 }
 
 /** Activities: the A button's word on a notice, when Core gives it one ("Install"). */
 export function coreNoticeAction(notice: Notice): string | null {
-  return installable(notice) ? "Install" : null;
+  return installable(notice) ? (notice.media?.eventId?.startsWith(PRELOAD_EVENT) ? "Preload" : "Install") : null;
 }
 
 /** Activities: A on a notice. True when Core took it (the download starts and shows as a row). */

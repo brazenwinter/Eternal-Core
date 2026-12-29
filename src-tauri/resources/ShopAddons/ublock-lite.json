@@ -1,0 +1,7 @@
+{
+  "repo": "uBlockOrigin/uBOL-home",
+  "tag": "2026.1228.1533",
+  "asset": "uBOLite_2026.1228.1533.chromium.zip",
+  "sha256": "df2da56b58a3322df722771caad81fdf334a482f44254f9f010956d978a7daf0",
+  "note": "Core 3.5.0 (item 17). uBlock Origin Lite (GPL-3.0), the Chromium build from its own GitHub releases, unpacked into ShopAddons/uBOLite by scripts/eternal/fetch_ublock_lite.py in the Windows build. Pinned from the build-check run 52438746283 (GitHub's own digest matched). To update: empty tag, asset and sha256, run the build, copy the printed line back."
+}

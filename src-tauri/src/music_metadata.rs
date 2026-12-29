@@ -75,15 +75,19 @@ pub(crate) fn artist_key(name: &str) -> String {
         .collect();
     if words.len() > 1 && words.first().is_some_and(|word| word == "the") { words.remove(0); }
     if words.len() > 1 && words.last().is_some_and(|word| word == "the") { words.pop(); }
+    // Core 3.4.0: a name of symbols only ("!!!") keeps itself rather than an empty key that merges or drops it.
+    if words.is_empty() { return name.trim().to_lowercase(); }
     words.join(" ")
 }
 
 /// Comparison key for an album title (same rules as artists, keeping a leading "The").
 pub(crate) fn title_key(title: &str) -> String {
-    title.trim().to_lowercase().replace('&', " and ")
+    let key = title.trim().to_lowercase().replace('&', " and ")
         .split(|ch: char| !ch.is_alphanumeric()).filter(|word| !word.is_empty())
         .map(|word| word.chars().map(fold_latin).collect::<String>())
-        .collect::<Vec<_>>().join(" ")
+        .collect::<Vec<_>>().join(" ");
+    // Core 3.4.0: symbol-only titles ("+", "×", "÷", "=") keep themselves, so those albums don't merge into one.
+    if key.is_empty() { title.trim().to_lowercase() } else { key }
 }
 
 pub(crate) fn is_various_artists(name: &str) -> bool {
@@ -713,6 +717,14 @@ mod tests {
         assert!(is_various_artists("V.A."));
         assert!(is_various_artists("Artisti Vari"));
         assert!(!is_various_artists("Various Cruelties"));
+    }
+
+    #[test]
+    fn symbol_only_titles_and_names_keep_apart() {
+        assert_ne!(title_key("+"), title_key("÷"));
+        assert_ne!(title_key("×"), title_key("="));
+        assert_eq!(artist_key("!!!"), "!!!");
+        assert_eq!(title_key("Divide"), "divide");
     }
 
     #[test]

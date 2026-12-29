@@ -12,7 +12,7 @@
 // adapter over it, and every sheet slides the same way (sheetSlide). X closes it as well as B.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useHints, type Hint } from "../../components/Hints";
 import { t } from "../../i18n";
 import { Layer, useInput, type Action } from "../../input";
@@ -102,8 +102,10 @@ const flat = (sections: SheetSection[]) => sections.flatMap((section) => section
  * The sheet. Mount it while open (`open`), or always with `open` false so it can slide out. `priority` defaults to the
  * modal layer, so it sits over the page that opened it.
  */
-export function OptionsSheet({ open, title, context, sections, onClose, note, priority = Layer.modal, initialId, host, onClosed, lead }: {
+export function OptionsSheet({ open, title, context, sections, onClose, note, priority = Layer.modal, initialId, host, onClosed, lead, fit }: {
   open: boolean;
+  /** 3.5.0 (board T34Activities, "X opens a menu only as tall as its choices"): the sheet ends under its last row. */
+  fit?: boolean;
   title?: string;
   context?: string;
   /** 2.5.0: what the sheet is about, drawn between its heading and its rows (an episode's picture, title and summary). */
@@ -125,7 +127,7 @@ export function OptionsSheet({ open, title, context, sections, onClose, note, pr
   return createPortal(<AnimatePresence onExitComplete={onClosed}>{open && <motion.div key="sheet" ref={layer} className={`core-sheet-layer${host ? " is-hosted" : ""}`}
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? SEC.fast : SEC.base, ease }}>
     <div className="core-sheet-scrim" onClick={onClose} aria-hidden="true" />
-    <motion.section className="core-sheet" role="dialog" aria-label={title ?? t("Options")} {...sheetSlide(reduced)}>
+    <motion.section className={`core-sheet${fit ? " is-fit" : ""}`} role="dialog" aria-label={title ?? t("Options")} {...sheetSlide(reduced)}>
       <SheetBody title={title} context={context} sections={sections} onClose={onClose} note={note} priority={priority} initialId={initialId} lead={lead} />
     </motion.section>
   </motion.div>}</AnimatePresence>, (host ?? document).body);
@@ -140,6 +142,9 @@ function SheetBody({ title, context, sections, onClose, note, priority, initialI
   const at = Math.max(0, Math.min(focus, rows.length - 1));
   const current = rows[at];
   const list = useRef<HTMLDivElement>(null);
+  // Core 3.4.0 (code check N0563): a sheet sliding out answers nothing, so a quick second A can't run a row twice
+  // (a toggle would undo itself); the press stops at the sheet instead of reaching the page under it.
+  const present = useIsPresent();
 
   const pick = (row: SheetRow | undefined) => {
     if (!row || row.disabled) return;
@@ -155,6 +160,7 @@ function SheetBody({ title, context, sections, onClose, note, priority, initialI
   // Up and down move; everything else stops here (Start on an open sheet does nothing, X and the tabs don't reach the
   // page under it), except the shell's own buttons. The meanings below sit on the same layer and, registered later, answer first.
   useInput((action) => {
+    if (!present) return SHELL_PASS.has(action) ? false : "silent";
     if (action === "up") return step(-1);
     if (action === "down") return step(1);
     // X opened the sheet, so X closes it again (3.0.0: the Activities sheet did; now every sheet does).
@@ -172,11 +178,11 @@ function SheetBody({ title, context, sections, onClose, note, priority, initialI
     forGood: current?.forGood && !current.disabled ? () => { current.forGood?.(); onClose(); } : undefined,
     back: () => onClose(),
     listEnds: (side) => { end(side > 0); return "silent"; },
-  }, priority, true);
+  }, priority, present);
   const hold = { holding: !!ring?.holding, ms: ring?.ms ?? CONFIRM_MS };
 
   const hints: Hint[] = [["a", current?.forGood ? `Select · hold: ${current.forGoodLabel ?? "close fully"}` : "Select"], ["b", "Close"]];
-  useHints(hints, priority, true);
+  useHints(hints, priority, present);
 
   useEffect(() => {
     const box = list.current;

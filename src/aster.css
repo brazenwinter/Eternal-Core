@@ -45,6 +45,7 @@
 /* Light neutrals come from src/design/tokens.css (.aster-light). */
 .aster-light { color: var(--ink); background: var(--bg); }
 .aster-light .bg-dim .bg-image { opacity: .12; filter: saturate(.7) blur(3rem); }
+.aster-light .bg-dim .bg-soft { filter: none; }
 .aster-light .bg-dim :is(.bg-light, .bg-shade) { display: none; }
 /* The film's dock is dark in both themes: its focus ring takes the accent, as in the dark theme. */
 .aster-light .cinema-player { --ui-focus-color: var(--ui-accent); }
@@ -112,7 +113,6 @@ html:not(.core-pip-holds-stream) .aster-light[data-shows~="aster-streaming-playe
 }
 
 @media (max-width: 800px) {
-  .aster-main-status .running-pill:not(.activity-summary) { display: none; }
   .topbar { --section-brand-gap: max(12px, 1.36rem); }
 }
 .aster-music-embed { width: 100%; height: min(28vh, 18rem); border: 0; border-radius: var(--ui-radius-md); corner-shape: var(--ui-corner); background: var(--glass); flex: none; }

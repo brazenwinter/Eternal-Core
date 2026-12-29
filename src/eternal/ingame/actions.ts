@@ -64,7 +64,8 @@ function log(line: string) {
 export function dialNow(now = Date.now()): { state: DialState; visible: boolean } {
   if (session.result && session.result.until !== null && session.result.until <= now) session.result = null;
   // The sign shows over its own emulator only: never over Core's screens or another program.
-  const sign = session.fastForward && session.context?.kind === "emulator";
+  // 3.4.0 (N1440): and only while the program in front is the emulator that has it on (context.fastForward).
+  const sign = session.fastForward && session.context?.kind === "emulator" && session.context.fastForward === true;
   const state = buildDial({ shown: session.shown, stick: session.stick, context: session.context, x: session.x, y: session.y,
     result: session.result, ring: session.ring, sign }, t);
   return { state, visible: state.panel || sign };
@@ -88,9 +89,10 @@ function keepResult(result: Result) {
 }
 
 /** Context from Rust for the game in front: what each direction can do here, and why not. */
-async function refreshContext(serial: number) {
+async function refreshContext(serial: number, background = false) {
   if (!isTauri) return;
-  const context = await core<IngameContext>("ingame_context", { emulated: session.emulated ?? null }).catch(() => null);
+  // 3.4.0 (N1440): the look every few seconds sends no hint, so a program switched to since isn't taken for the emulator.
+  const context = await core<IngameContext>("ingame_context", { emulated: background ? null : session.emulated ?? null }).catch(() => null);
   if (!context || serial !== session.serial) return;
   session.context = context;
   if (!context.fastForwardAny) session.fastForward = false;
@@ -105,7 +107,7 @@ function watchSign() {
   if (!session.fastForward) return;
   signTimer = window.setInterval(() => {
     if (!session.fastForward) { window.clearInterval(signTimer); return; }
-    if (!session.shown) void refreshContext(session.serial);
+    if (!session.shown) void refreshContext(session.serial, true);
   }, 3000);
 }
 
@@ -163,6 +165,10 @@ async function toggleFps(outcome: Outcome): Promise<Outcome> {
 
 /** One step of a stick shortcut (the controls worker's call). Load waits for its hold: its press starts the ring and
  *  its release, before the ring fills, cancels it. Rewind runs from press to release. The rest run on press. */
+/** 3.4.0 (code check 21, N1433): the rewind press still on its way to Rust; its release waits for it, so a quick flick
+ *  can't let go before the press has started (3.3.0: the emulator rewound for up to 60 s with the stick let go). */
+let rewindPress: Promise<unknown> | null = null;
+
 export async function runIngameAction(id: IngameActionId, phase: IngamePhase): Promise<IngameResult> {
   if (!INGAME_ACTIONS.includes(id)) return { ok: false, title: t("Core can't do that here") };
   if (id === "emu.load" && phase === "press") {
@@ -181,11 +187,19 @@ export async function runIngameAction(id: IngameActionId, phase: IngamePhase): P
   if (phase === "release" && id !== "emu.rewind") return { ok: true, title: "" };
 
   const fallback: Outcome = { id, state: "failed", message: t("Core couldn't run it") };
-  let outcome: Outcome = isTauri
-    ? await core<Outcome>("ingame_action", { id, phase, emulated: session.emulated ?? null }).catch((error: unknown) =>
+  if (id === "emu.rewind" && phase === "release" && rewindPress) await rewindPress.catch(() => undefined);
+  const asked: Promise<Outcome> = isTauri
+    ? core<Outcome>("ingame_action", { id, phase, emulated: session.emulated ?? null }).catch((error: unknown) =>
       ({ ...fallback, message: error instanceof Error ? error.message : String(error) }))
-    : { ...fallback, message: t("Core's own features need the app") };
+    : Promise.resolve({ ...fallback, message: t("Core's own features need the app") });
+  if (id === "emu.rewind" && phase === "press") {
+    rewindPress = asked;
+    void asked.finally(() => { if (rewindPress === asked) rewindPress = null; });
+  }
+  let outcome: Outcome = await asked;
   if (id === "emu.load") session.ring = null;
+  // 3.4.0 (N1433): every rewind release clears a "Rewinding" left up, even when Rust had nothing to let go.
+  if (id === "emu.rewind" && phase === "release" && session.result?.until === null) session.result = null;
   if (outcome.state === "ignored") { push(); return { ok: true, title: "" }; }
   if (outcome.state === "page" && id === "pc.fps") outcome = await toggleFps(outcome);
 
@@ -196,6 +210,8 @@ export async function runIngameAction(id: IngameActionId, phase: IngamePhase): P
   }
   if (id === "emu.ffToggle" && outcome.state === "done") {
     session.fastForward = !!outcome.on;
+    // 3.4.0 (N1440): the sign shows at once (the context's own word comes with the next look).
+    if (session.context) session.context = { ...session.context, fastForward: !!outcome.on };
     watchSign();
   }
   const lines = resultLines(outcome, session.context, t);

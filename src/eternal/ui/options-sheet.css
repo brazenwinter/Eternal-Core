@@ -50,3 +50,7 @@
 .core-sheet-radio { width: 1.375rem; height: 1.375rem; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(244 244 241 / .45); }
 .core-sheet-radio.is-on { box-shadow: inset 0 0 0 2px var(--ui-accent, #E0314A); background: radial-gradient(closest-side, var(--ui-accent, #E0314A) 55%, transparent 60%); }
 .core-sheet-showing { font-size: .8125rem; font-weight: 700; color: rgb(244 244 241 / .72); white-space: nowrap; }
+
+/* 3.5.0 (board T34Activities, "X opens a menu only as tall as its choices"): a sheet that ends under its last row. */
+.core-sheet.is-fit { bottom: auto; max-height: calc(100vh - 8.75rem - var(--ui-hintbar-height, 5rem) - .75rem); }
+.core-sheet.is-fit .core-sheet-list { flex: 0 1 auto; }

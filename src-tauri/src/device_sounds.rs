@@ -12,14 +12,40 @@ use std::{process::{Child, Command, Stdio}, sync::Mutex};
 /// Windows' sound events for a device arriving and leaving, and the file Aster gives each.
 const EVENTS: [(&str, &str); 2] = [("DeviceConnect", "device-connect.wav"), ("DeviceDisconnect", "device-disconnect.wav")];
 /// Windows' own sounds, kept while Aster's are in place. Present means Aster's are in place.
-const SAVED: &str = "device-sounds-windows.txt";
+pub(crate) const SAVED: &str = "device-sounds-windows.txt";
 pub const GUARD_ARG: &str = "--restore-device-sounds-on-exit";
 
 #[cfg(windows)]
 static GUARD: Mutex<Option<Child>> = Mutex::new(None);
-/// The record this Aster wrote at start, for its own exit.
+/// The record this Aster wrote at start, for its own exit, and the owner mark it wrote in it.
 #[cfg(windows)]
-static ACTIVE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+
+/// Core 3.4.0: each session marks the record as its own (a line `decode` skips), and its guard restores only a
+/// record that still carries that mark. A guard from a session that ended can then no longer delete the record
+/// of the session that started after it, which left Aster's sounds in Windows with nothing to put back.
+const OWNER: &str = "owner";
+
+fn owner_of(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| line.strip_prefix(OWNER)?.strip_prefix('\t'))
+}
+
+/// Windows' own defaults for the two events, used when the registry already points at Aster's files and no
+/// record of Windows' choice is left (Aster's own path is never saved as "Windows' choice").
+fn windows_default(event: &str) -> Option<Saved> {
+    let file = match event { "DeviceConnect" => "Windows Hardware Insert.wav", "DeviceDisconnect" => "Windows Hardware Remove.wav", _ => return None };
+    let text = format!(r"%SystemRoot%\media\{file}");
+    let bytes = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    Some(Saved { event: event.to_string(), kind: 2, bytes })
+}
+
+/// A registry value that points into `sounds` (Aster's own folder).
+fn points_into(bytes: &[u8], sounds: &Path) -> bool {
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let text = String::from_utf16_lossy(&units).trim_end_matches('\0').to_lowercase();
+    let folder = sounds.to_string_lossy().to_lowercase();
+    !folder.is_empty() && text.starts_with(&folder)
+}
 
 /// A registry value as Windows had it: its type code and raw bytes.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,15 +179,26 @@ pub fn start(data: &Path) {
     }
     let saved_path = data.join(SAVED);
     // Still there: Aster ended before putting Windows' back, and what it holds is still Windows' own choice.
-    let saved = match std::fs::read_to_string(&saved_path) {
+    let saved: Vec<Saved> = match std::fs::read_to_string(&saved_path) {
         Ok(text) => decode(&text),
-        Err(_) => {
-            let saved: Vec<Saved> = EVENTS.iter().filter_map(|(event, _)| read(event)).filter(|value| !is_silent(&value.bytes)).collect();
-            if saved.is_empty() { return; }
-            if std::fs::write(&saved_path, encode(&saved)).is_err() { crate::log::warn("device sounds: could not keep Windows' own; left as they are"); return; }
-            saved
-        }
+        // Core 3.5.0 (Aster 1.3.0): a record that is there but can't be read holds Windows' own choice; reading the sounds
+        // again as if there were none would let Aster's take its place for good.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => EVENTS.iter().filter_map(|(event, _)| read(event)).filter(|value| !is_silent(&value.bytes)).collect(),
+        Err(_) => { crate::log::warn("device sounds: Windows' own can't be read now; left as they are"); return; }
     };
+    // Core 3.4.0: a value that already points at Aster's own files is never kept as Windows' choice.
+    let saved: Vec<Saved> = saved.into_iter().filter_map(|value| {
+        if !points_into(&value.bytes, &sounds) { return Some(value); }
+        crate::log::warn(&format!("[core:sounds] {} already pointed at Aster's sound; Windows' default goes back at exit", value.event));
+        windows_default(&value.event)
+    }).collect();
+    if saved.is_empty() { return; }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    let token = format!("{}-{nanos:x}", std::process::id());
+    let temporary = saved_path.with_extension("txt.tmp");
+    let written = std::fs::write(&temporary, format!("{OWNER}\t{token}\n{}", encode(&saved)))
+        .and_then(|()| std::fs::rename(&temporary, &saved_path));
+    if written.is_err() { let _ = std::fs::remove_file(&temporary); crate::log::warn("device sounds: could not keep Windows' own; left as they are"); return; }
     for value in &saved {
         let Some((_, file)) = EVENTS.iter().find(|(event, _)| *event == value.event) else { continue };
         if !write(&value.event, 1, path_value(&sounds.join(file))) { crate::log::warn(&format!("device sounds: Windows refused {}", value.event)); }
@@ -169,28 +206,32 @@ pub fn start(data: &Path) {
     let mut guard = GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.is_none() {
         if let Ok(exe) = std::env::current_exe() {
-            *guard = Command::new(exe).arg(GUARD_ARG).arg(&saved_path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+            *guard = Command::new(exe).arg(GUARD_ARG).arg(&saved_path).arg(&token).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
         }
     }
-    *ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(saved_path);
+    *ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((saved_path, token));
     crate::log::info(&format!("device sounds: Aster's in place for {} Windows event(s)", saved.len()));
 }
 
 /// Aster is closing: Windows' own sounds again.
 #[cfg(windows)]
 pub fn stop() {
-    let Some(path) = ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() else { return };
-    if !restore(&path) { crate::log::warn("device sounds: Windows' own could not all be put back; the guard or the next start will retry"); }
+    let Some((path, token)) = ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() else { return };
+    if !restore(&path, Some(&token)) { crate::log::warn("device sounds: Windows' own could not all be put back; the guard or the next start will retry"); }
 }
 
-/// Windows' own sounds back, from the file written at start; the file goes once all are back.
+/// Windows' own sounds back, from the file written at start; the file goes once all are back. `token`: only a
+/// record this session still owns (an older record without a mark is anyone's).
 #[cfg(windows)]
-pub fn restore(saved_path: &Path) -> bool {
+pub fn restore(saved_path: &Path, token: Option<&str>) -> bool {
     if saved_path.file_name().is_none_or(|name| name != SAVED) { return false; }
     let Ok(text) = std::fs::read_to_string(saved_path) else { return false };
+    let owned = |text: &str| token.is_none_or(|token| owner_of(text).is_none_or(|owner| owner == token));
+    if !owned(&text) { crate::log::info("device sounds: a newer Aster owns the saved sounds now; left to it"); return false; }
     let mut all = true;
     for value in decode(&text) { all &= write(&value.event, value.kind, value.bytes); }
-    if all { let _ = std::fs::remove_file(saved_path); }
+    // Read again just before it goes: a newer session may have taken it over meanwhile.
+    if all && std::fs::read_to_string(saved_path).is_ok_and(|now| owned(&now)) { let _ = std::fs::remove_file(saved_path); }
     all
 }
 
@@ -200,7 +241,8 @@ pub fn restore_on_parent_exit() {
     use std::io::Read;
     let mut sink = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut sink);
-    if let Some(path) = std::env::args_os().nth(2).map(PathBuf::from).filter(|path| path.is_absolute()) { restore(&path); }
+    let token = std::env::args().nth(3);
+    if let Some(path) = std::env::args_os().nth(2).map(PathBuf::from).filter(|path| path.is_absolute()) { restore(&path, token.as_deref()); }
 }
 
 #[cfg(test)]
@@ -215,6 +257,17 @@ mod tests {
         ];
         assert_eq!(decode(&encode(&saved)), saved);
         assert!(decode("Other\t1\t4300\nDeviceConnect\t1\t4\n").is_empty());
+    }
+
+    #[test]
+    fn the_record_names_its_owner_and_never_keeps_asters_own_path() {
+        let text = format!("{OWNER}\t123-ab\n{}", encode(&[Saved { event: "DeviceConnect".into(), kind: 2, bytes: vec![65, 0, 0, 0] }]));
+        assert_eq!(owner_of(&text), Some("123-ab"));
+        assert_eq!(decode(&text).len(), 1, "the owner line is skipped");
+        let sounds = Path::new(r"C:\Users\v\AppData\Local\Aster\Data\Sounds");
+        let own: Vec<u8> = r"C:\Users\v\AppData\Local\Aster\Data\Sounds\device-connect.wav".encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        assert!(points_into(&own, sounds));
+        assert!(!points_into(&windows_default("DeviceConnect").unwrap().bytes, sounds));
     }
 
     #[test]

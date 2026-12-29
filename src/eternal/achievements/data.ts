@@ -3,6 +3,7 @@
 // games played most recently (gameInfo.readAchievementList: Steam, Xbox and RetroAchievements through
 // Aster's own sign-ins) for unlocks, rarity and progress. Lists are kept on this PC for six hours, so the
 // page and the widget open at once; an unlock announced by Aster marks that game's list for a new read.
+import { isAdult } from "../adult/adult"; // Core 3.5.0 (drawing 61)
 import { useMemo } from "react";
 import { create } from "zustand";
 import { api, isTauri } from "../../api";
@@ -51,15 +52,16 @@ function candidates(games: Game[]) {
 
 let reading = false;
 /** Reads the lists that are missing or older than six hours, one game at a time. */
-export async function refreshAchievements() {
+/** `force` reads every list again, however new (the widget's "Read the lists again"). */
+export async function refreshAchievements(force = false) {
   if (reading || !isTauri) return;
   reading = true;
   useAchievementLists.setState({ loading: true });
   try {
     for (const game of candidates(useStore.getState().games)) {
       const kept = useAchievementLists.getState().lists[game.id];
-      if (kept && Date.now() - kept.at < KEEP_MS) continue;
-      const read = await readAchievementList(game.id, game.source, false).catch(() => null);
+      if (!force && kept && Date.now() - kept.at < KEEP_MS) continue;
+      const read = await readAchievementList(game.id, game.source, false, force).catch(() => null);
       if (read?.list) {
         const list = read.list.map(({ name, description, icon, unlocked, unlockedAt, rarity, progress, secret }) =>
           ({ name, description, icon, unlocked, unlockedAt, rarity, progress, secret }));
@@ -113,7 +115,7 @@ export function useAchievementSummary(source: AchievementSource | "all" = "all")
     const sources = new Set<AchievementSource>();
     for (const [id, kept] of Object.entries(lists)) {
       const game = byId.get(id);
-      if (!game || game.hidden) continue;
+      if (!game || game.hidden || isAdult(game)) continue; // 3.5.0: recent achievements leave an adult game out
       sources.add(sourceOf(game));
       if (!wanted(game)) continue;
       for (const item of kept.list) {

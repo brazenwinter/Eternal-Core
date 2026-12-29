@@ -49,6 +49,9 @@ export type PipState = {
   detail?: string;
   /** 2.1.0: the big view is up. */
   big?: boolean;
+  /** 3.4.0: the monitor is on (the options offer "Second screen"), and whether the video is on it now ("Move to the TV"). */
+  monitor?: boolean;
+  onMonitor?: boolean;
   /** 3.0.0 (Q1, "put in player widget"): Core was opened over this video while it played full screen; A on the Player card
    *  makes it full screen again and closing Core grows it back. "corner": Orbit or Activities opened over it instead. */
   overVideo?: "card" | "corner";
@@ -70,7 +73,8 @@ export type PipState = {
 export type PipCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type PipSize = "small" | "medium" | "large";
 export type PipCommand = "report" | "play-pause" | "back-10" | "forward-10" | "corner" | "size" | "close" | "big" | "full" | "next"
-  | "subtitles" | "audio";
+  | "subtitles" | "audio"
+  /** 3.4.0: onto the monitor, or back to the TV. */ | "monitor" | "tv";
 
 const CORNER_NAMES: Record<PipCorner, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
 const SIZE_NAMES: Record<PipSize, string> = { small: "Small", medium: "Medium", large: "Large" };
@@ -97,6 +101,9 @@ if (typeof window !== "undefined") {
     if (detail && typeof detail.active === "boolean") last = detail;
   });
 }
+
+/** Core 3.5.0: whether picture in picture plays now, read outside React (the trailer's sound, trailerSoundFollow.ts). */
+export const pipActiveNow = () => last.active;
 
 export function usePipState(): PipState {
   const [state, setState] = useState<PipState>(last);

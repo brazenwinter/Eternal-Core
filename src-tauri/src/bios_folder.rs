@@ -40,6 +40,9 @@ pub struct EmulatorReport {
     downloads: std::collections::BTreeMap<String, &'static str>,
     #[serde(skip)]
     local_only: std::collections::BTreeSet<String>,
+    /// N0673 (Core 3.4.0): the emulator was open, so its files wait; the watch looks again soon instead of never.
+    #[serde(skip)]
+    deferred: bool,
 }
 
 #[derive(Clone, Serialize, PartialEq, Eq)]
@@ -118,7 +121,7 @@ fn unpack_zip(archive: &Path, output: &Path, budget: &mut u64) -> Result<(), Str
     Ok(())
 }
 
-fn unpack_7z(archive: &Path, output: &Path, budget: &mut u64) -> Result<(), String> {
+pub(crate) fn unpack_7z(archive: &Path, output: &Path, budget: &mut u64) -> Result<(), String> {
     let file = fs::File::open(archive).map_err(|error| error.to_string())?;
     let mut reader = sevenz_rust2::ArchiveReader::new_with_memory_limit(file, sevenz_rust2::Password::empty(), 1024 * 1024)
         .map_err(|error| error.to_string())?;
@@ -222,6 +225,23 @@ fn best_text(files: &[PathBuf], name: &str, valid: fn(&str) -> bool) -> Option<P
             valid(&text).then(|| (lines, modified, file.clone()))
         })
         .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1))).map(|(_, _, file)| file)
+}
+
+/// N0672 (Core 3.4.0): how complete and how new a key file is (non-empty lines, then modified time), as best_text ranks them.
+fn key_rank(file: &Path, valid: fn(&str) -> bool) -> Option<(usize, std::time::SystemTime)> {
+    if fs::metadata(file).ok()?.len() > 4 * 1024 * 1024 { return None; }
+    let text = fs::read_to_string(file).ok()?;
+    if !valid(&text) { return None; }
+    Some((text.lines().filter(|line| !line.trim().is_empty()).count(), fs::metadata(file).and_then(|meta| meta.modified()).ok()?))
+}
+
+/// N0672: a key file the player put into the emulator himself (newer keys) is never replaced by an older or shorter copy
+/// from the BIOS folder; the folder's copy goes in only when it is more complete, or as complete and newer.
+fn place_keys(source: &Path, target: &Path, valid: fn(&str) -> bool) -> io::Result<bool> {
+    if let (Some(installed), Some(offered)) = (key_rank(target, valid), key_rank(source, valid)) {
+        if installed >= offered { return Ok(false); }
+    }
+    place(source, target)
 }
 
 fn hex(value: &str) -> bool { !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_hexdigit()) }
@@ -422,6 +442,7 @@ fn eden(executable: &Path, files: &[PathBuf], folders: &[PathBuf]) -> Option<Emu
     let mut report = EmulatorReport::new("eden");
     if running("eden.exe") {
         report.missing.push("Eden is open: the files go in when it is closed".into());
+        report.deferred = true; // N0673
         return Some(report);
     }
     if crate::emulators::managed_emulator(executable, "eden", "eden.exe", ".aster-package") {
@@ -429,7 +450,7 @@ fn eden(executable: &Path, files: &[PathBuf], folders: &[PathBuf]) -> Option<Emu
     }
     for (name, valid) in [("prod.keys", switch_keys as fn(&str) -> bool), ("title.keys", switch_keys)] {
         match best_text(files, name, valid) {
-            Some(source) => match place(&source, &user.join("keys").join(name)) {
+            Some(source) => match place_keys(&source, &user.join("keys").join(name), valid) {
                 Ok(copied) => { report.copied |= copied; report.found.push(name.into()); }
                 Err(error) => { crate::log::warn(&format!("bios folder: eden {name}: {error}")); report.missing.push(name.into()); }
             },
@@ -471,6 +492,12 @@ fn eden(executable: &Path, files: &[PathBuf], folders: &[PathBuf]) -> Option<Emu
     Some(report)
 }
 
+/// `.aster-firmware-<16 hex>.stage`: a staging folder Aster made.
+fn leftover_firmware_stage(name: &str) -> bool {
+    name.strip_prefix(".aster-firmware-").and_then(|name| name.strip_suffix(".stage"))
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 /// Prepare the replacement beside Eden's active firmware and retain the prior directory.
 fn install_switch_firmware(registered: &Path, ncas: &[PathBuf], label: &str) -> io::Result<()> {
     let parent = registered.parent().ok_or_else(|| io::Error::other("invalid Eden firmware directory"))?;
@@ -480,6 +507,17 @@ fn install_switch_firmware(registered: &Path, ncas: &[PathBuf], label: &str) -> 
     let token = u64::from_le_bytes(nonce);
     let staging = parent.join(format!(".aster-firmware-{token:016x}.stage"));
     let previous = parent.join(format!(".aster-firmware-{token:016x}.previous"));
+    // Core 3.5.0 (code check N0676): a copy cut short by a crash or a power cut is cleared before the next one starts (only
+    // Aster's own staging folders; the sweep lock keeps two installs apart).
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            if leftover_firmware_stage(&entry.file_name().to_string_lossy())
+                && fs::symlink_metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir() && !crate::replaced_media::reparse_point(&metadata))
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
     fs::create_dir(&staging)?;
     let result = (|| {
         for nca in ncas {
@@ -558,7 +596,7 @@ fn cemu(executable: &Path, files: &[PathBuf]) -> Option<EmulatorReport> {
         else if parent.join("settings.xml").is_file() { parent.to_path_buf() }
         else { PathBuf::from(std::env::var_os("APPDATA")?).join("Cemu") };
     let mut report = EmulatorReport::new("cemu");
-    match best_text(files, "keys.txt", cemu_keys).map(|source| place(&source, &data.join("keys.txt"))) {
+    match best_text(files, "keys.txt", cemu_keys).map(|source| place_keys(&source, &data.join("keys.txt"), cemu_keys)) {
         Some(Ok(copied)) => { report.copied = copied; report.found.push("keys.txt".into()); }
         _ if data.join("keys.txt").is_file() => report.found.push("keys.txt".into()),
         _ => report.missing.push("keys.txt".into()),
@@ -574,7 +612,7 @@ fn azahar(executable: &Path, files: &[PathBuf]) -> Option<EmulatorReport> {
     let user = if portable.is_dir() { portable } else { PathBuf::from(std::env::var_os("APPDATA")?).join("Azahar") };
     let target = user.join("sysdata").join("keys.txt");
     let mut report = EmulatorReport::new("azahar");
-    match best_text(files, "aes_keys.txt", azahar_keys).map(|source| place(&source, &target)) {
+    match best_text(files, "aes_keys.txt", azahar_keys).map(|source| place_keys(&source, &target, azahar_keys)) {
         Some(Ok(copied)) => { report.copied = copied; report.found.push("aes_keys.txt".into()); }
         _ if target.is_file() => report.found.push("aes_keys.txt".into()),
         _ => report.missing.push("aes_keys.txt".into()),
@@ -624,7 +662,7 @@ fn vita3k(executable: &Path, files: &[PathBuf]) -> Option<EmulatorReport> {
             report.missing.push(name.into());
             continue;
         };
-        if running("Vita3K.exe") { report.missing.push(name.into()); continue; }
+        if running("Vita3K.exe") { report.missing.push(name.into()); report.deferred = true; continue; } // N0673
         // On first use Vita3K saves its default config, but the firmware CLI returns before
         // setting the file-system path. Its help command can create that config without a GUI.
         if managed && !portable_config.is_file() {
@@ -653,7 +691,7 @@ fn vita3k(executable: &Path, files: &[PathBuf]) -> Option<EmulatorReport> {
 impl EmulatorReport {
     fn new(preset: &str) -> Self {
         Self { profile_id: String::new(), preset: preset.into(), name: String::new(), copied: false, pending_emulator: false,
-            found: Vec::new(), missing: Vec::new(), required_missing: false, downloads: Default::default(), local_only: Default::default() }
+            found: Vec::new(), missing: Vec::new(), required_missing: false, downloads: Default::default(), local_only: Default::default(), deferred: false }
     }
 }
 
@@ -773,7 +811,7 @@ fn sweep_now(settings: &crate::store::Settings, games: &ScummGames, profile_ids:
                 &target.arguments, target.platform.as_deref(), target.core.as_deref(), &inbox, &target_folders, &target_files).map(|outcome| EmulatorReport {
                     profile_id: String::new(), preset: preset.into(), name: String::new(), copied: outcome.copied, pending_emulator: outcome.pending_emulator,
                     found: outcome.found, missing: outcome.missing, required_missing: outcome.required_missing,
-                    downloads: Default::default(), local_only: Default::default(),
+                    downloads: Default::default(), local_only: Default::default(), deferred: false,
                 }),
         };
         scummvm_data(&target, &settings.language, games, &target_files, downloads, &mut report);
@@ -953,19 +991,32 @@ fn signature(settings: &crate::store::Settings, games: &ScummGames) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// N0671: true once the same changed folder was read twice in a row (the first read only remembers it).
+fn should_sweep(settling: &mut Option<String>, current: &str) -> bool {
+    if settling.as_deref() == Some(current) { return true; }
+    *settling = Some(current.to_owned());
+    false
+}
+
 pub(crate) fn watch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(50)).await;
         let mut last = String::new();
         let mut retry_at = None;
+        // N0671 (Core 3.4.0): a folder still being copied into (firmware from a USB stick) changes between polls; sweep
+        // only once two polls in a row read the same folder, so a half-copied set is never installed.
+        let mut settling: Option<String> = None;
         loop {
             let (settings, games) = snapshot(&app);
             let current = tauri::async_runtime::spawn_blocking(move || signature(&settings, &games)).await.unwrap_or_default();
-            if current != last || retry_at.is_some_and(|at| std::time::Instant::now() >= at) {
+            let changed = current != last && should_sweep(&mut settling, &current);
+            if changed || retry_at.is_some_and(|at| std::time::Instant::now() >= at) {
                 let report = sweep(&app, None).await;
-                retry_at = report.emulators.iter().any(|row| !row.downloads.is_empty())
+                // N0673: an emulator that was open gets its files once it closes (looked at again in 2 minutes).
+                retry_at = report.emulators.iter().any(|row| !row.downloads.is_empty() || row.deferred)
                     .then(|| std::time::Instant::now() + std::time::Duration::from_secs(120));
                 last = current;
+                settling = None;
             }
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         }
@@ -999,7 +1050,40 @@ pub async fn bios_folder_sweep(app: AppHandle, profile_ids: Option<Vec<String>>)
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn newer_keys_in_the_emulator_are_never_replaced_by_an_older_copy() {
+        let root = std::env::temp_dir().join(format!("core-keys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("inbox")).unwrap();
+        fs::create_dir_all(root.join("keys")).unwrap();
+        let (source, target) = (root.join("inbox").join("prod.keys"), root.join("keys").join("prod.keys"));
+        fs::write(&source, "a = 00\n").unwrap();
+        fs::write(&target, "a = 00\nb = 11\n").unwrap();
+        assert!(!place_keys(&source, &target, switch_keys).unwrap(), "the emulator's longer file stays");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "a = 00\nb = 11\n");
+        fs::write(&source, "a = 00\nb = 11\nc = 22\n").unwrap();
+        assert!(place_keys(&source, &target, switch_keys).unwrap(), "a more complete copy goes in");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_still_being_copied_is_swept_only_once_it_settles() {
+        let mut settling = None;
+        assert!(!should_sweep(&mut settling, "a"), "first read only remembers it");
+        assert!(!should_sweep(&mut settling, "b"), "still changing");
+        assert!(should_sweep(&mut settling, "b"), "two reads alike: sweep");
+    }
+
     use super::*;
+
+    #[test]
+    fn core_lows_only_asters_own_staging_folders_are_cleared() {
+        assert!(leftover_firmware_stage(".aster-firmware-0123456789abcdef.stage"));
+        assert!(!leftover_firmware_stage(".aster-firmware-0123456789abcdef.previous"));
+        assert!(!leftover_firmware_stage(".aster-firmware-123.stage"));
+        assert!(!leftover_firmware_stage("registered"));
+    }
 
     #[test]
     fn only_a_local_sky_game_without_its_own_data_needs_the_engine_table() {

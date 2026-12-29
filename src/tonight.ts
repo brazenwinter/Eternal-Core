@@ -1,3 +1,4 @@
+import { leafIsAdult as isAdult } from "./eternal/adult/storeRows.ts"; // Core 3.5.0 (a leaf: the shared check, registered by adult.ts)
 import type { Game } from "./types";
 
 /** Why a game is proposed tonight. Each reason is a different way of looking at the library,
@@ -92,7 +93,8 @@ function candidates(reason: TonightReason, games: Game[], now: number, trending:
 /** Up to `count` games, each for its own reason while reasons last, then second choices in the same order.
  *  A game appears once, under the first reason that claims it. `trending` holds the ids of the library's
  *  games that the stores list among the most played or sold right now. */
-export function tonightPicks(games: Game[], now: number, turn = 0, count = 9, trending: ReadonlySet<string> = new Set(), genre = mostPlayedGenre(games, now)): TonightPick[] {
+export function tonightPicks(all: Game[], now: number, turn = 0, count = 9, trending: ReadonlySet<string> = new Set(), genre = mostPlayedGenre(all, now)): TonightPick[] {
+  const games = all.filter((game) => !isAdult(game)); // Core 3.5.0 (drawing 61): an adult game is never suggested
   const found = ORDER.map((reason) => ({ reason, games: candidates(reason, games, now, trending, genre?.key) })).filter((list) => list.games.length > 0);
   // More reasons than places: the game in hand keeps the first, the others take turns, so a reason is not
   // left out every day only because it comes late in the list.

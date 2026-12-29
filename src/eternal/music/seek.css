@@ -1,0 +1,28 @@
+/* Core 3.5.0 (his 3.4.0 tour 20; drawing 62, T34Seek, sizes at 1080p): the full player's time line as a stop. At rest it is
+   the line it was (7 px). With the focus it grows to 12 px and a white dot (34 px, a 7 px ring in the accent, a soft glow)
+   sits where the song is; while it moves, the time sits over the dot in a dark bubble (155 x 72, 40 px). Transform and
+   opacity only; the steps land with the board's curve (cubic-bezier(.16, 1, .3, 1), --core-ease-out) in 140 ms. */
+.cm-fp-seekrow { position: relative; width: 47.5rem; max-width: 80%; margin-top: 1.5rem; }
+.cm-fp-seek { position: relative; display: block; width: 100%; padding: .625rem 0; outline: none; }
+.cm-fp-seek > .cm-fp-progress { width: 100%; max-width: none; margin-top: 0; transform-origin: 50% 50%;
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.cm-fp-seek.is-focused > .cm-fp-progress { transform: scaleY(1.7143); }
+.cm-fp-seek.is-moving > .cm-fp-progress > i { transition: transform 140ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+/* The head spans the line and moves with it, like the fill: its right edge is where the song is. */
+.cm-fp-seek-head { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none;
+  transform: translateX(calc((var(--core-fill, 0) - 1) * 100%)); transition: transform .5s linear; }
+.cm-fp-seek.is-moving .cm-fp-seek-head { transition: transform 140ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.cm-fp-seek-dot { position: absolute; right: -1.0625rem; top: -1.0625rem; width: 2.125rem; height: 2.125rem; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 .4375rem var(--core-crimson, #E0314A), 0 0 1.875rem rgb(224 49 74 / .6);
+  opacity: 0; transform: scale(.4); transition: opacity var(--core-dur-2, 200ms) var(--core-ease-out, ease), transform var(--core-dur-2, 200ms) var(--core-ease-pop, ease); }
+.cm-fp-seek.is-focused .cm-fp-seek-dot { opacity: 1; transform: none; }
+.cm-fp-seek-time { position: absolute; right: -4.858rem; bottom: 1.875rem; width: 9.716rem; height: 4.5rem; border-radius: 1.375rem;
+  background: rgb(6 6 8 / .92); box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .2); color: #f4f4f1; font-size: 2.5rem; font-weight: 700;
+  line-height: 4.5rem; text-align: center; font-variant-numeric: tabular-nums;
+  opacity: 0; transform: translateY(.5rem) scale(.94); transition: opacity var(--core-dur-2, 200ms) var(--core-ease-std, ease), transform var(--core-dur-2, 200ms) var(--core-ease-std, ease); }
+.cm-fp-seek.is-focused.is-moving .cm-fp-seek-time { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cm-fp-seek-head, .cm-fp-seek.is-moving .cm-fp-seek-head, .cm-fp-seek.is-moving > .cm-fp-progress > i { transition: none; }
+  .cm-fp-seek-time { transform: none; }
+}
+:root[data-animations-off] :is(.cm-fp-seek-head, .cm-fp-seek > .cm-fp-progress, .cm-fp-seek-dot, .cm-fp-seek-time) { transition: none; }

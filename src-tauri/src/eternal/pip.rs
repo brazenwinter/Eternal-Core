@@ -49,6 +49,35 @@ fn since_start_ms() -> u64 {
     START.elapsed().as_millis() as u64
 }
 
+// ---- 3.4.0 (his 3.3.0 tour 1, 3 and 7; the 12:22 AM freeze): every window step on one worker, in the order asked ------
+//
+// 3.3.0 ran pip_big, pip_glide, pip_close and pip_duck as plain commands, so they ran ON the main thread inside the page's
+// call: a resize or a close of the window sent its messages straight back into the main thread while it was still in the
+// page's call (his 3.3.0 log: the main thread waiting on a lock inside a window message, two big-view freezes and the
+// 12:22 AM one). pip_place and pip_dock were async but ran side by side, so a close could pass an open still on its way
+// and leave a hidden window behind it. Now every step goes through this one thread, one after another, and the main
+// thread only ever handles the window's messages at its own pace.
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+static QUEUE: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+
+fn queue() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<Job>> {
+    QUEUE.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::channel::<Job>();
+        let _ = std::thread::Builder::new().name("core-pip-steps".into()).spawn(move || { for job in receiver { job(); } });
+        std::sync::Mutex::new(sender)
+    })
+}
+
+/// Runs one window step on picture in picture's own worker, after the steps asked before it, and waits for it without
+/// holding any thread (the page's commands are async and call this).
+pub(crate) async fn serial<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let job: Job = Box::new(move || { let _ = send.send(work()); });
+    queue().lock().unwrap_or_else(|e| e.into_inner()).send(job).map_err(|_| "The window couldn't move".to_owned())?;
+    receive.await.map_err(|_| "The window couldn't move".to_owned())
+}
+
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
@@ -255,6 +284,9 @@ fn open_at(app: &AppHandle, target: Rect) -> Result<(), String> {
         return Err("The window didn't open".to_owned());
     }
     MOVE.fetch_add(1, Ordering::AcqRel);
+    // 3.4.0 (tour 7): a player left from a window that went before its video started would be reused by the plugin for a
+    // new window (it skips a window name it already has), and the next video opened empty.
+    if app.get_webview_window(LABEL).is_none() { end_player(app, "a new window"); }
     let handle = app.clone();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -504,8 +536,11 @@ impl StickMove {
         let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
         let (dx, dy) = stick_step(x, y, dt, f64::from(area.right - area.left));
         let (mut fx, mut fy) = self.at.unwrap_or((f64::from(rect.left), f64::from(rect.top)));
-        fx = (fx + dx).clamp(f64::from(area.left), f64::from(area.right - width));
-        fy = (fy + dy).clamp(f64::from(area.top), f64::from(area.bottom - height));
+        // 3.4.0 (tour 7): a window larger than its screen's free room has no room to move in; f64::clamp panics when its
+        // low end is above its high end, and a panic ends Core at once (panic = "abort"). The high end never goes below.
+        let (low_x, low_y) = (f64::from(area.left), f64::from(area.top));
+        fx = (fx + dx).clamp(low_x, f64::from(area.right - width).max(low_x));
+        fy = (fy + dy).clamp(low_y, f64::from(area.bottom - height).max(low_y));
         self.at = Some((fx, fy));
         unsafe { SetWindowPos(hwnd as _, HWND_TOPMOST, fx.round() as i32, fy.round() as i32, 0, 0, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSIZE); }
     }
@@ -839,8 +874,22 @@ pub(crate) fn close(app: &AppHandle, front: bool) {
     WARP_STAGE.store(false, Ordering::Release);
     MOVE.fetch_add(1, Ordering::AcqRel);
     duck(false, Vec::new());
+    // 3.4.0 (tour 7): the player always ends with its window (the page stops it first when it can; a close that came before
+    // the video started left it behind, and the next video opened empty).
+    end_player(app, "the window closed");
+    super::pip_youtube::close(app);
     if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
     if front { crate::launcher::to_front(app); }
+}
+
+/// 3.4.0 (tour 7): ends the window's mpv player, if the plugin still has one for it.
+fn end_player(app: &AppHandle, why: &str) {
+    use tauri_plugin_libmpv::MpvExt;
+    if std::thread::current().name() == Some("main") { return; } // mpv's end waits; never on the main thread
+    match app.mpv().destroy(LABEL) {
+        Ok(()) => crate::log::info(&format!("[core:pip] player ended ({why})")),
+        Err(error) => crate::log::warn(&format!("[core:pip] the player couldn't be ended ({why}): {error}")),
+    }
 }
 
 // ---- The game's sound, lower while the video plays ------------------------------------------------------------------
@@ -848,22 +897,34 @@ pub(crate) fn close(app: &AppHandle, front: bool) {
 /// The game keeps this share of its own level while picture in picture plays.
 const DUCKED: f32 = 0.3;
 
+/// One lowering: the level before, the level Core set, and the program (3.4.0: kept by its path too, duck_pending.rs).
+#[derive(Clone)]
+struct Lowered { before: f32, set: f32, exe: Option<String> }
+
 #[derive(Default)]
 struct Duck {
     on: bool,
     serial: u64,
     /// Folders of the games running (lower case), from the page's library.
     dirs: Vec<String>,
-    /// Per process: its level before, and the level Core set.
-    lowered: std::collections::HashMap<u32, (f32, f32)>,
+    /// Per process.
+    lowered: std::collections::HashMap<u32, Lowered>,
 }
 static DUCK: std::sync::LazyLock<std::sync::Mutex<Duck>> = std::sync::LazyLock::new(Default::default);
+/// 3.4.0 (N0177): one whole lowering pass, or one whole bringing back, at a time (taken on worker threads only, so the
+/// caller never waits on Windows' audio calls). 3.3.0 checked, set and recorded in separate steps, so a close in between
+/// left a game lowered, and a quick reopen read the still-lowered level as the game's own.
+static PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn duck_state<T>(read: impl FnOnce(&mut Duck) -> T) -> T { read(&mut DUCK.lock().unwrap_or_else(|e| e.into_inner())) }
 
+/// 3.4.0: picture in picture is lowering a game now (duck_pending.rs leaves those to it).
+pub(crate) fn ducking() -> bool { duck_state(|duck| duck.on || !duck.lowered.is_empty()) }
+
 /// On: the game's sound (any process from the folders of the games running, and the program in front unless it's
 /// Core) goes down to under a third, and a game that starts making sound later (one launching behind Warp) follows.
-/// Off: each goes back to the level it had, unless it was changed in the meantime (the mixer's level wins).
+/// Off: each goes back to the level it had, unless it was changed in the meantime (the mixer's level wins). 3.4.0 (code
+/// check 54): a game that closed while lowered gets its level back the next time it makes sound (duck_pending.rs).
 pub(crate) fn duck(on: bool, dirs: Vec<String>) {
     let serial = duck_state(|duck| {
         let was = duck.on;
@@ -876,28 +937,50 @@ pub(crate) fn duck(on: bool, dirs: Vec<String>) {
         if on && was { None } else { Some(duck.serial) }
     });
     if !on {
-        let lowered: Vec<(u32, (f32, f32))> = duck_state(|duck| duck.lowered.drain().collect());
-        if lowered.is_empty() { return; }
-        std::thread::spawn(move || {
-            let now = super::mixer::app_sessions();
-            for (pid, (before, set)) in lowered {
-                let current = now.iter().find(|session| session.pid == pid).map(|session| session.level);
-                if current.is_some_and(|level| (level - set).abs() < 0.02) { super::mixer::set_pid_volume(pid, before); }
-            }
-            crate::log::info("pip: the game's sound is back");
-        });
+        if duck_state(|duck| duck.lowered.is_empty()) { return; }
+        let _ = std::thread::Builder::new().name("core-pip-unduck".into()).spawn(bring_back);
         return;
     }
     let Some(serial) = serial else { return };
     let _ = std::thread::Builder::new().name("core-pip-duck".into()).spawn(move || {
-        while duck_state(|duck| duck.on && duck.serial == serial) {
-            lower_new_sessions();
+        loop {
+            {
+                let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
+                if !duck_state(|duck| duck.on && duck.serial == serial) { break; }
+                lower_new_sessions(serial);
+            }
             std::thread::sleep(std::time::Duration::from_millis(1500));
         }
     });
 }
 
-fn lower_new_sessions() {
+/// Off: each lowered game goes back, under the pass lock; a quick reopen meanwhile keeps them (the new watch counts them
+/// as lowered already). A game that has closed stays kept by its path until it comes back.
+fn bring_back() {
+    let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
+    if duck_state(|duck| duck.on) { return; }
+    let lowered: Vec<(u32, Lowered)> = duck_state(|duck| duck.lowered.drain().collect());
+    if lowered.is_empty() { return; }
+    let now = super::mixer::app_sessions();
+    let (mut back, mut waiting) = (0, 0);
+    for (pid, entry) in lowered {
+        match now.iter().find(|session| session.pid == pid).map(|session| session.level) {
+            Some(level) => {
+                if (level - entry.set).abs() < 0.02 { super::mixer::set_pid_volume(pid, entry.before); back += 1; }
+                if let Some(exe) = &entry.exe { super::duck_pending::forget(exe); }
+            }
+            None => waiting += 1,
+        }
+    }
+    if waiting > 0 {
+        crate::log::info(&format!("pip: the game's sound is back ({back}); {waiting} closed while lowered, kept for when it starts again"));
+        super::duck_pending::watch();
+    } else {
+        crate::log::info("pip: the game's sound is back");
+    }
+}
+
+fn lower_new_sessions(serial: u64) {
     let front = super::procs::foreground_pid().filter(|&pid| pid != std::process::id());
     let dirs = duck_state(|duck| duck.dirs.clone());
     for session in super::mixer::app_sessions() {
@@ -906,12 +989,18 @@ fn lower_new_sessions() {
         let game = Some(session.pid) == front
             || path.as_deref().is_some_and(|path| dirs.iter().any(|dir| path.starts_with(dir.as_str()) && path[dir.len()..].starts_with(['\\', '/'])));
         if !game { continue; }
-        let fresh = duck_state(|duck| duck.on && !duck.lowered.contains_key(&session.pid));
+        let fresh = duck_state(|duck| duck.on && duck.serial == serial && !duck.lowered.contains_key(&session.pid));
         if !fresh { continue; }
-        let set = session.level * DUCKED;
+        // 3.4.0 (code check 54): a game that closed while lowered comes back at the level Core set: its own level is the one
+        // kept from then, not the lowered one (3.3.0 lowered it again, to about 9%).
+        let kept = path.as_deref().and_then(super::duck_pending::kept).filter(|kept| (session.level - kept.set).abs() < 0.02);
+        let before = kept.map_or(session.level, |kept| kept.before);
+        let set = before * DUCKED;
         super::mixer::set_pid_volume(session.pid, set);
-        duck_state(|duck| { duck.lowered.insert(session.pid, (session.level, set)); });
-        crate::log::info(&format!("pip: lowered process {} to {:.0}%", session.pid, set * 100.0));
+        duck_state(|duck| { duck.lowered.insert(session.pid, Lowered { before, set, exe: path.clone() }); });
+        if let Some(exe) = &path { super::duck_pending::remember(exe, super::duck_pending::Kept { before, set }); }
+        crate::log::info(&format!("pip: lowered process {} to {:.0}%{}", session.pid, set * 100.0,
+            if kept.is_some() { " (its own level kept from a time it closed while lowered)" } else { "" }));
     }
 }
 

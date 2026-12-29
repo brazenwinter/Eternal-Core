@@ -83,12 +83,14 @@ fn attribute<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
 
 fn meta_tags(html: &str) -> HashMap<String, String> {
     let lower = html.to_ascii_lowercase();
-    let end = lower.find("</head>").unwrap_or(lower.len().min(400_000));
+    let mut end = lower.find("</head>").unwrap_or(lower.len().min(400_000));
+    // Core 3.4.0: never a slice inside a character, and never past `end` (a tag that closes after it).
+    while !lower.is_char_boundary(end) { end -= 1; }
     let mut tags = HashMap::new();
     let mut at = 0;
-    while let Some(start) = lower[at..end].find("<meta").map(|offset| at + offset) {
+    while let Some(start) = lower.get(at..end).and_then(|part| part.find("<meta")).map(|offset| at + offset) {
         let Some(close) = lower[start..].find('>').map(|offset| start + offset) else { break };
-        let attrs = &html[start + 5..close];
+        let Some(attrs) = html.get(start + 5..close) else { break };
         at = close;
         let key = attribute(attrs, "property").or_else(|| attribute(attrs, "name")).or_else(|| attribute(attrs, "itemprop"));
         if let (Some(key), Some(content)) = (key, attribute(attrs, "content")) {
@@ -420,7 +422,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn embed(&self, object: &'a Map<String, Value>) -> Option<Block> {
+    fn embed(&self, object: &'a Map<String, Value>) -> Option<Block> { self.embed_at(object, 0) }
+
+    /// Core 3.4.0: nested payloads are followed six levels deep at most, so page data that refers back to itself
+    /// can't recurse until the stack runs out.
+    fn embed_at(&self, object: &'a Map<String, Value>, depth: usize) -> Option<Block> {
+        if depth > 6 { return None; }
         let mut urls = Vec::new();
         let provider = TYPE_FIELDS.iter().chain(["provider", "network", "platform", "source"].iter())
             .filter_map(|field| object.get(*field)?.as_str()).collect::<Vec<_>>().join(" ").to_ascii_lowercase();
@@ -453,7 +460,7 @@ impl<'a> Reader<'a> {
         // Nested payloads (`data`, `embed`, `post`) carry the address one level down.
         if urls.is_empty() {
             for field in ["data", "embed", "post", "media", "attributes", "payload"] {
-                if let Some(Block::Embed { urls: inner }) = object.get(field).map(|value| self.resolve(value)).and_then(Value::as_object).and_then(|inner| self.embed(inner)) {
+                if let Some(Block::Embed { urls: inner }) = object.get(field).map(|value| self.resolve(value)).and_then(Value::as_object).and_then(|inner| self.embed_at(inner, depth + 1)) {
                     urls.extend(inner);
                 }
             }

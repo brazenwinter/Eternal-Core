@@ -9,12 +9,12 @@ const self = "100000000000000001", friend = "100000000000000002", stranger = "10
 const pin = "200000000000000009", group = "200000000000000010";
 const app = "300000000000000004", hash = "0123456789abcdef0123456789abcdef";
 
-function client({ activities = [], status = "online", outbox } = {}) {
+function client({ activities = [], status = "online", outbox, friends } = {}) {
   const store = (name, methods) => ({ getName: () => name, ...methods });
-  const users = { [self]: { id: self }, [friend]: { id: friend }, [stranger]: { id: stranger } };
+  const users = { [self]: { id: self }, [friend]: { id: friend }, [stranger]: { id: stranger }, ...friends };
   const modules = [
     store("UserStore", { getCurrentUser: () => users[self], getUser: id => users[id] }),
-    store("RelationshipStore", { isFriend: id => id === friend, isBlocked: () => false, isIgnored: () => false }),
+    store("RelationshipStore", { getFriendIDs: () => friends && Object.keys(friends), isFriend: id => friends ? id in friends : id === friend, isBlocked: () => false, isIgnored: () => false }),
     store("PresenceStore", { getStatus: id => id === friend ? status : "offline", getActivities: id => id === friend ? activities : [] }),
     store("ApplicationStore", { getApplication: id => id === app ? { id: app, icon: hash } : undefined }),
     store("ChannelStore", {
@@ -61,6 +61,23 @@ test("the client's one-to-one conversations name their friend; groups and strang
   const owners = client().dmOwners(self);
   assert.deepEqual({ ...owners }, { [pin]: friend });
   assert.equal(client().dmOwners(stranger), undefined);
+  const others = [];
+  client().dmOwners(self, others);
+  assert.deepEqual(others, ["200000000000000011"]);
+});
+
+test("a friend's row without a user ID is told by the username, then by a name only one friend has", () => {
+  const account = (id, username, globalName) => ({ [id]: { id, username, globalName, discriminator: "0" } });
+  const find = client({ friends: { ...account(friend, "ale.92", "Alessandro"), ...account("100000000000000004", "marco", "Marco  Rossi"),
+    ...account("100000000000000005", "marco2", "marco rossi") } }).friendFinder(self);
+  assert.equal(find("ale.92", "Somebody"), friend);
+  assert.equal(find(undefined, " alessandro "), friend);
+  // Two friends with one name: only the username tells them apart.
+  assert.equal(find(undefined, "Marco Rossi"), undefined);
+  assert.equal(find("marco2", "Marco Rossi"), "100000000000000005");
+  assert.equal(find("nobody", "Nobody"), undefined);
+  // While Discord is still loading its friends, nobody is guessed.
+  assert.equal(client().friendFinder(self)("ale.92", "Alessandro"), undefined);
 });
 
 test("a recent game from the profile activity keeps Discord's icon", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addGameGeckoCode, cancelTexturePack, emulationTextureChoices, emulationTexturePack,
   gameHasTexturePack, gameImprovements, installTexturePack, loadTexturePack, openTextureFolder,
   removeTexturePack, saveGameImprovement, useTextureJob, type GameImprovement, type GameImprovements,
@@ -37,7 +37,10 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
   const [asking, setAsking] = useState<Asking>();
   const [saving, setSaving] = useState<string>();
   const [removing, setRemoving] = useState(false);
-  const [editor, setEditor] = useState<{ step: "name" } | { step: "code"; name: string }>();
+  const [editor, setEditor] = useState<{ step: "name" } | { step: "code"; name: string; code?: string }>();
+  // Core 3.4.0 (code check N0996): a download that fails after the page closed still says why.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [openPage, setPage] = useState<Page>(texturesOnly ? "textures" : "main");
   const [returnTo, setReturnTo] = useState<string>();
   const [choices, setChoices] = useState<TextureChoice[]>();
@@ -109,7 +112,11 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
     try {
       await addGameGeckoCode(game.id, name, code);
       setImprovements(await gameImprovements(game.id));
-    } catch (error) { toast(errorText(error), "warn"); }
+    } catch (error) {
+      toast(errorText(error), "warn");
+      // Core 3.4.0 (code check N0995): what was typed comes back, so one wrong digit isn't a whole retype.
+      setEditor({ step: "code", name, code });
+    }
     finally { setSaving(undefined); }
   }
   async function download(choice?: TextureChoice) {
@@ -120,7 +127,10 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
     try {
       setTextures(await installTexturePack(game.id, game.name, choice?.id));
       gameDownloadNotice(game, "Texture Pack installed");
-    } catch (error) { setTextureIssue(errorText(error)); }
+    } catch (error) {
+      setTextureIssue(errorText(error));
+      if (!mounted.current && errorText(error) !== t("Operation cancelled")) toast(t("Texture Pack for {name}: {error}", { name: game.name, error: errorText(error) }), "warn");
+    }
   }
   // Andrea, 18 Dec: «se faccio remove texture pack da un gioco non succede niente». The pack was removed (log and
   // disk), but deleting thousands of files takes seconds with no sign on the page and no word at the end. Now the
@@ -282,7 +292,7 @@ export function EmulationEnhancements({ game, onClose, texturesOnly, initialText
     {texturesOnly ? panel : <GameWorkspace game={game} title={title} entryKey={null}>{panel}</GameWorkspace>}
     {editor?.step === "name" && <TextPrompt key="gecko-name" title={t("Gecko code name")} hint="" initial="" maxLength={120}
       onDone={(name) => setEditor(name ? { step: "code", name } : undefined)} />}
-    {editor?.step === "code" && <TextPrompt key="gecko-code" title={t("Gecko code")} initial=""
+    {editor?.step === "code" && <TextPrompt key="gecko-code" title={t("Gecko code")} initial={editor.code ?? ""}
       hint={t("Enter pairs of eight hexadecimal digits, one pair per line or separated by commas.")}
       maxLength={8192} multiline onDone={(code) => {
         if (code) void addGecko(editor.name, code);

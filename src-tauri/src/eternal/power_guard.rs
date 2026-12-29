@@ -148,6 +148,8 @@ mod platform {
                     crate::log::info("[core] power: the session is ending with a game suspended (the player chose Restart anyway, or it was forced)");
                 }
             }
+            // Core 3.4.0 (N0030): the restart was cancelled: controllers can be hidden for games again.
+            WM_ENDSESSION => crate::eternal::control::hidhide::session_continues(),
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, Some(on_message), SUBCLASS);
                 WINDOW.store(0, Ordering::SeqCst);

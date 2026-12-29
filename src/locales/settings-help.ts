@@ -178,6 +178,8 @@ export const settingsHelpStrings: Record<string, Catalog> = {
     "Choose how the NVIDIA graphics driver balances performance and power.": "Scegli come il driver NVIDIA bilancia prestazioni e consumo.",
     "Use a third frame buffer for supported OpenGL games.": "Usa un terzo buffer per i fotogrammi nei giochi OpenGL supportati.",
     "Start installed controller services when Gaming Mode starts.": "Avvia i servizi dei controller installati all’ingresso in Gaming Mode.",
+    "Lock Windows when leaving Gaming Mode": "Blocca Windows quando esci dalla Gaming Mode",
+    "Windows asks for your password, PIN or Windows Hello when you leave Gaming Mode for the desktop.": "Windows chiede password, PIN o Windows Hello quando lasci la Gaming Mode per il desktop.",
     "Start installed streaming services when Gaming Mode starts.": "Avvia i servizi di streaming installati all’ingresso in Gaming Mode.",
     "Let the controller Home button open Xbox Game Bar while playing Xbox games.": "Usa il pulsante Home del controller per aprire Xbox Game Bar nei giochi Xbox.",
     "Hide the mouse pointer when it is idle in Gaming Mode.": "Nascondi il puntatore del mouse quando è inattivo in Gaming Mode.",

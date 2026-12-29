@@ -353,6 +353,8 @@ pub(crate) async fn read_collection(
 ) -> Result<Vec<Game>, String> {
     let path = profile_file(app);
     let saved = match fs::read_to_string(&path) {
+        // Core 3.4.0: linking again repairs a file a failed write left empty or cut short.
+        Ok(text) if interactive => text.trim().parse::<u64>().ok(),
         Ok(text) => Some(text.trim().parse::<u64>().map_err(|_| INVALID)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && interactive => None,
         Err(_) => return Err(LOGIN.into()),
@@ -381,8 +383,14 @@ pub(crate) async fn read_collection(
     };
     let result = collection(&mut service, profile).await?;
     if saved != Some(profile) {
-        fs::write(path, profile.to_string())
-            .map_err(|_| "Could not save the itch.io connection")?;
+        // Core 3.4.0: written beside it and renamed into place, so a full disk or a crash never leaves it empty.
+        let temporary = path.with_extension("txt.tmp");
+        fs::write(&temporary, profile.to_string())
+            .and_then(|()| fs::rename(&temporary, &path))
+            .map_err(|_| {
+                let _ = fs::remove_file(&temporary);
+                "Could not save the itch.io connection"
+            })?;
     }
     Ok(result)
 }

@@ -44,7 +44,8 @@ export function LayoutsPage({ kind, padLabel, profile, game, priority, onUsed, o
     steamLayouts(kind).then(setLayouts).catch((error) => { setLayouts([]); log(`Steam layouts unreadable: ${String(error)}`); });
     profilePlaces().then(setPlaces).catch(() => setPlaces([]));
     profileFiles(kind).then(setFiles).catch(() => setFiles([]));
-    controlProfiles().then((all) => setMine(all.filter((item) => !item.id.startsWith("default.")))).catch(() => setMine([]));
+    controlProfiles(kind).then((all) => setMine( // Core 3.4.0 (N1195): only this controller's own
+      all.filter((item) => !item.id.startsWith("default.")))).catch(() => setMine([]));
   };
   useEffect(reload, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
 

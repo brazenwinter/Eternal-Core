@@ -175,6 +175,24 @@ pub fn download() -> Result<(), String> {
 pub fn cancel() { CANCEL.store(true, Ordering::SeqCst); }
 
 /// Err(None): stopped by him. Err(Some(reason)): failed.
+/// Core 3.4.0 (code check N0278): how a wait in the download ended.
+enum Waited<T> { Done(T), Cancelled, TimedOut }
+
+/// Waits for `work`, but Cancel takes effect within a quarter second, and `limit` ends a wait that never answers.
+async fn waited<T>(work: impl std::future::Future<Output = T>, limit: Duration) -> Waited<T> {
+    tokio::pin!(work);
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        tokio::select! {
+            value = &mut work => return Waited::Done(value),
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                if CANCEL.load(Ordering::SeqCst) { return Waited::Cancelled; }
+                if tokio::time::Instant::now() >= deadline { return Waited::TimedOut; }
+            }
+        }
+    }
+}
+
 async fn fetch() -> Result<(), Option<String>> {
     use futures::StreamExt;
     use tokio::io::AsyncWriteExt;
@@ -194,7 +212,11 @@ async fn fetch() -> Result<(), Option<String>> {
         .map_err(|error| Some(format!("Couldn't start the download ({error})")))?;
     let mut request = client.get(URL);
     if have > 0 { request = request.header(reqwest::header::RANGE, format!("bytes={have}-")); }
-    let response = request.send().await.map_err(|error| Some(format!("Couldn't reach GitHub ({})", short(&error.to_string()))))?;
+    let response = match waited(request.send(), Duration::from_secs(60)).await {
+        Waited::Done(response) => response.map_err(|error| Some(format!("Couldn't reach GitHub ({})", short(&error.to_string()))))?,
+        Waited::Cancelled => return Err(None),
+        Waited::TimedOut => return Err(Some("GitHub didn't answer within a minute".to_owned())),
+    };
     let status = response.status();
     if status.as_u16() == 416 && have > 0 {
         // Nothing past what's here: let the checksum decide.
@@ -210,8 +232,11 @@ async fn fetch() -> Result<(), Option<String>> {
     let mut stream = response.bytes_stream();
     loop {
         if CANCEL.load(Ordering::SeqCst) { let _ = file.flush().await; return Err(None); }
-        let next = tokio::time::timeout(Duration::from_secs(60), stream.next()).await
-            .map_err(|_| Some("The download stalled for a minute".to_owned()))?;
+        let next = match waited(stream.next(), Duration::from_secs(60)).await {
+            Waited::Done(next) => next,
+            Waited::Cancelled => { let _ = file.flush().await; return Err(None); }
+            Waited::TimedOut => return Err(Some("The download stalled for a minute".to_owned())),
+        };
         let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|error| Some(format!("The download was cut ({})", short(&error.to_string()))))?;
         done += chunk.len() as u64;
@@ -383,7 +408,7 @@ fn slot<T>(work: impl FnOnce(&mut Slot) -> T) -> T {
 pub fn warm_up() {
     let begin = slot(|slot| {
         slot.used = Instant::now();
-        if slot.recognizer.is_some() || slot.loading { return false; }
+        if slot.recognizer.is_some() || slot.loading || slot.busy { return false; }
         slot.loading = true;
         slot.failed = None;
         true
@@ -425,12 +450,23 @@ pub fn recognise(samples: &[f32]) -> Result<String, String> {
         if Instant::now() >= deadline { return Err("the model took too long to load".into()); }
         guard = SLOT_CHANGED.wait_timeout(guard, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
     }
+    // Core 3.4.0 (code check N0275): the model is taken out of the slot for the decode, so a press meanwhile (warm_up)
+    // and the idle check don't wait on the whole recognition; it goes back, and anyone waiting is told.
     let slot = guard.as_mut().expect("slot");
     slot.busy = true;
+    let recognizer = slot.recognizer.take();
+    drop(guard);
     platform::below_normal();
-    let result = slot.recognizer.as_ref().map(|recognizer| recognizer.recognise(samples)).unwrap_or_else(|| Err("no model".into()));
-    slot.busy = false;
-    slot.used = Instant::now();
+    let result = recognizer.as_ref().map(|recognizer| recognizer.recognise(samples)).unwrap_or_else(|| Err("no model".into()));
+    {
+        let mut guard = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = guard.as_mut() {
+            slot.busy = false;
+            if slot.recognizer.is_none() { slot.recognizer = recognizer; }
+            slot.used = Instant::now();
+        }
+    }
+    SLOT_CHANGED.notify_all();
     result
 }
 

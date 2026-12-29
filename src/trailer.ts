@@ -1,6 +1,7 @@
+import { loopPlan, passWindow, soundStartChunk } from "./eternal/game/trailerLoop"; // Core 3.5.0 (tour 8)
 // Steam and Xbox serve trailers only as DASH or HLS, and WebView2 plays neither by itself. This feeds
-// the DASH version through Media Source Extensions, with no player library: video only for the
-// muted background trailers, sound as well when a trailer is opened to watch.
+// the DASH version through Media Source Extensions, with no player library. Core 3.5.0: the background trailers load
+// their sound too (muted until the trailer view lifts it), as a trailer opened to watch always did.
 
 interface Track {
   mime: string;
@@ -210,6 +211,11 @@ export async function watchTrailer(video: HTMLVideoElement, url: string, height:
  * seconds around the playhead stay in memory. Playback starts with the first chunk unless
  * `held` says otherwise; pausing and resuming after that is the caller's. Throws when the
  * trailer can't be played.
+ *
+ * Core 3.5.0 (his 3.4.0 tour 8, "trailer doesn't play sound"): the sound track is loaded with the picture, so a trailer
+ * that is unmuted (the trailer view, after 8 s on a game page) has something to play; the element stays muted until then.
+ * Both tracks loop together: every pass of the loop is placed at the same offset and cut to the same window
+ * (trailerLoop.ts), so sound and picture never drift apart however long it runs.
  */
 export async function streamTrailer(video: HTMLVideoElement, url: string, height: number, held: () => boolean, signal: AbortSignal) {
   if (directVideo(url)) {
@@ -222,40 +228,70 @@ export async function streamTrailer(video: HTMLVideoElement, url: string, height
     return;
   }
   const manifest = await backgroundResource(url, signal, (response) => response.text());
-  const track = manifestTrack(new DOMParser().parseFromString(manifest, "application/xml"), url, height);
-  if (!track) throw new Error("no stream this device can play");
+  const doc = new DOMParser().parseFromString(manifest, "application/xml");
+  const picture = manifestTrack(doc, url, height);
+  if (!picture) throw new Error("no stream this device can play");
+  const sound = manifestTrack(doc, url, 0, "audio");
+  const total = isoSeconds(doc.documentElement.getAttribute("mediaPresentationDuration"));
   const source = new MediaSource();
   attachMediaSource(video, source, signal);
   const bounded = () => AbortSignal.any([signal, AbortSignal.timeout(8000)]);
   await once(source, "sourceopen", bounded());
-  const buffer = source.addSourceBuffer(track.mime);
-  // Each chunk lands right after the previous one, so the start can follow the end.
-  buffer.mode = "sequence";
-  const append = async (data: ArrayBuffer) => {
-    buffer.appendBuffer(data);
-    await once(buffer, "updateend", bounded());
-  };
   const get = (src: string) => backgroundResource(src, signal, (response) => response.arrayBuffer());
-
-  await append(await get(track.init));
-  const start = startChunk(track);
-  let n = start;
+  const pictureStart = startChunk(picture);
+  const loop = loopPlan(total, pictureStart * picture.seconds);
   let started = false;
-  for (;;) {
-    const ranges = buffer.buffered;
-    if (ranges.length && ranges.end(ranges.length - 1) - video.currentTime > AHEAD) {
-      if (ranges.start(0) < video.currentTime - BEHIND - 4) {
-        buffer.remove(0, video.currentTime - BEHIND);
-        await once(buffer, "updateend", bounded());
+  const feed = async (track: Track, first: number) => {
+    const buffer = source.addSourceBuffer(track.mime);
+    const append = async (data: ArrayBuffer) => {
+      buffer.appendBuffer(data);
+      await once(buffer, "updateend", bounded());
+    };
+    await append(await get(track.init));
+    let pass = 0;
+    let n = first;
+    placePass(buffer, loop, pass);
+    for (;;) {
+      const ranges = buffer.buffered;
+      if (ranges.length && ranges.end(ranges.length - 1) - video.currentTime > AHEAD) {
+        if (ranges.start(0) < video.currentTime - BEHIND - 4) {
+          buffer.remove(0, video.currentTime - BEHIND);
+          await once(buffer, "updateend", bounded());
+        }
+        if (track === picture) jumpSmallGap(video);
+        await sleep(500, signal);
+        continue;
       }
-      await sleep(500, signal);
-      continue;
+      await append(await get(track.chunk(track.first + n)));
+      if (n + 1 < track.count) n += 1;
+      else { n = first; pass += 1; placePass(buffer, loop, pass); }
+      if (!started && !held() && track === picture) {
+        started = true;
+        video.play().catch(() => {});
+      }
     }
-    await append(await get(track.chunk(track.first + n)));
-    n = n + 1 < track.count ? n + 1 : start;
-    if (!started && !held()) {
-      started = true;
-      video.play().catch(() => {});
-    }
+  };
+  const feeds = [feed(picture, pictureStart)];
+  // The sound's first chunk is the one before the picture's start, so the sound already covers the first frame; what
+  // lies before it is cut by the window.
+  if (sound) feeds.push(feed(sound, soundStartChunk(loop.from, sound.seconds)));
+  await Promise.all(feeds);
+}
+
+/** Puts the next pass of the loop in its place: offset and window, the window's end first (it must stay after its start). */
+function placePass(buffer: SourceBuffer, loop: ReturnType<typeof loopPlan>, pass: number) {
+  const place = passWindow(loop, pass);
+  if (place.end > buffer.appendWindowStart) { buffer.appendWindowEnd = place.end; buffer.appendWindowStart = place.start; }
+  else { buffer.appendWindowStart = place.start; buffer.appendWindowEnd = place.end; }
+  buffer.timestampOffset = place.offset;
+}
+
+/** Where the two tracks meet at a loop's seam a few hundredths apart, playback would wait at the hole: it steps over it. */
+function jumpSmallGap(video: HTMLVideoElement) {
+  if (video.paused || video.readyState >= 3) return;
+  const ranges = video.buffered;
+  for (let i = 0; i < ranges.length; i++) {
+    const begins = ranges.start(i);
+    if (begins > video.currentTime && begins - video.currentTime < 0.5) { video.currentTime = begins + 0.01; return; }
   }
 }

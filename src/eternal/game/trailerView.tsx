@@ -13,7 +13,6 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
 import { Img } from "../../components/Img";
-import { claimTrailerAudio } from "../../gameThemePreviewAudio";
 import { t } from "../../i18n";
 import { idleFor, Layer, textEntryActive, topPriority, useInput } from "../../input";
 import { gamesRunning, useStore } from "../../store";
@@ -21,6 +20,8 @@ import type { Game } from "../../types";
 import { useCoreMarks, useReducedMotionSetting } from "../shell/marks";
 import { useTrailerView } from "./trailerViewState";
 import { pictureMoving, pictureStuck, samplePicture, TRAILER_BACK_MS, TRAILER_SWALLOW_MS, trailerViewEnds, trailerViewReady, type PictureSample, type TrailerBlock } from "./trailerViewRules";
+import { followTrailerSound, otherSoundNow } from "./trailerSoundFollow"; // 3.5.0 (tour 8)
+import { usePipState } from "../media/pip";
 import "./trailer-view.css";
 
 /** The trailer behind the page, on screen: Background.tsx's own video, or its YouTube backdrop (marked playing only once
@@ -132,27 +133,18 @@ export function CoreTrailerView({ game, allowed }: { game: Game | null | undefin
   }, Layer.modal, live && (on || catching));
 
   // Sound: the trailer's own, faded in, only while no music plays; silent again the moment it ends or music starts.
+  // 3.4.0 (tour 21): never over other sound either (a film in picture in picture, Stremio, another video or song playing in
+  // Core), looked at twice a second; and a trailer with no sound track is noted, so this game's page picks one with sound.
+  // 3.5.0 (his 3.4.0 tour 8): the trailer now carries its sound (trailer.ts); the game's own theme music no longer counts as
+  // other sound, and when other sound stops the trailer's own comes in (trailerSoundFollow.ts).
+  const pip = usePipState();
+  const pipRef = useRef(pip.active);
+  pipRef.current = pip.active;
   useEffect(() => {
     if (!on) return;
     const video = document.querySelector<HTMLVideoElement>(VIDEO);
     if (!video) return;
-    let frame = 0;
-    const silence = () => { cancelAnimationFrame(frame); video.muted = true; video.volume = 1; };
-    const lease = claimTrailerAudio(() => { silence(); lease.release(); });
-    void lease.ready.then((granted) => {
-      if (!granted || !lease.isCurrent() || !onRef.current) return;
-      video.volume = 0;
-      video.muted = false;
-      const from = performance.now();
-      const step = () => {
-        const done = Math.min(1, (performance.now() - from) / 1000);
-        video.volume = done;
-        if (done < 1) frame = requestAnimationFrame(step);
-      };
-      frame = requestAnimationFrame(step);
-      void api.log("info", "[core:game] trailer view: its own sound (no music playing)");
-    }, () => {});
-    return () => { silence(); lease.release(); };
+    return followTrailerSound(video, { others: () => otherSoundNow(video, () => pipRef.current), fadeMs: 1000, where: "trailer view", noteSilent: true });
   }, [on]);
 
   if (!live || !game) return null;

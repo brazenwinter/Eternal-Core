@@ -25,12 +25,19 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return invoke<T>(`plugin:eternal|${command}`, args);
 }
 
+/** Core 3.5.0 (his 3.4.0 tour, item 36): only the main window asks Rust for the line. A second window that loads this file
+ *  (the monitor's dock, an overlay: each has `?overlay=` in its address) has no permission for Core's commands, by design,
+ *  and asked at every start ("download_queue_state not allowed by ACL" in his log). It keeps the empty line. */
+export const asksForTheLine = (search: string) => !new URLSearchParams(search).get("overlay");
+const mainWindow = typeof location !== "undefined" && asksForTheLine(location.search);
+
 let asking = 0;
 function readLine() {
+  if (!mainWindow) return;
   window.clearTimeout(asking);
   asking = window.setTimeout(() => void call<Snapshot>("download_queue_state").then((now) => useDownloadLine.setState(now), quiet("downloads", "the queue didn't answer")), 300);
 }
-if (isTauri) {
+if (isTauri && mainWindow) {
   void import("@tauri-apps/api/event").then(({ listen }) => listen<Snapshot>("core-download-queue", ({ payload }) => useDownloadLine.setState(payload)))
     .then(readLine, quiet("downloads", "the queue isn't heard"));
   // What went in, or was put aside until Steam is free, isn't a move of the line: read again when a transfer ends.

@@ -6,6 +6,12 @@ mod launch_feedback;
 mod native_cursor;
 mod login_window;
 mod artwork_account;
+// Core 3.4.0: Aster's Spotify engine (librespot) is built only with the `spotify` cargo feature (off); otherwise the
+// stand-ins in eternal/spotify_off/ keep the same names and answer that Spotify isn't in this build.
+#[cfg(feature = "spotify")]
+mod spotify_web;
+#[cfg(not(feature = "spotify"))]
+#[path = "eternal/spotify_off/web.rs"]
 mod spotify_web;
 mod ign_metadata;
 mod playstation_metadata;
@@ -30,6 +36,8 @@ mod network;
 mod device_sounds;
 mod pad_battery;
 mod pad_haptics;
+#[cfg(windows)]
+mod person_input;
 mod music_exclusive;
 #[cfg(windows)]
 mod game_dialog;
@@ -48,14 +56,19 @@ pub use setup_pad::{register_setup_pad_task, run_setup_pad, run_setup_pad_task};
 #[cfg(windows)]
 mod gog_move;
 /// The elevated task's other requests: GOG's keys for a game that moved (gog_move.rs), and Ubisoft
-/// Connect's records of a game Aster installed (ubisoft_installs.rs).
+/// Connect's records of a game Aster installed (ubisoft_installs.rs), the power limit of a Legion Go
+/// (handheld_lenovo.rs), and the frames of a game (frame_meter.rs).
 #[cfg(windows)]
 pub fn run_gog_move_request() -> bool {
     // Where ordinary programs can change aster.exe, the task's rights are used for nothing
     // (install_trust.rs): the controller entry that follows refuses as well and removes the task.
     if setup_pad::task_entry_refused() { return false; }
-    gog_move::run_task_request() || ubisoft_installs::run_task_request()
+    gog_move::run_task_request() || ubisoft_installs::run_task_request() || handheld_lenovo::run_task_request()
+        || frame_meter::run_task_request()
 }
+/// The helper that task starts and leaves behind, for as long as the game is measured.
+#[cfg(windows)]
+pub fn run_frame_meter() { frame_meter::run_helper(); }
 #[cfg(windows)]
 mod ubisoft_installs;
 #[cfg(windows)]
@@ -72,6 +85,7 @@ mod window_log;
 pub fn is_ui_access_helper() -> bool { ui_access::is_helper() }
 mod window_dashboard;
 mod window_previews;
+mod console_logon;
 mod shell_mode;
 mod shell_ready;
 #[cfg(windows)]
@@ -85,7 +99,9 @@ mod music_portraits;
 mod apps;
 mod art;
 mod art_match;
+mod art_preview;
 mod art_thumbs;
+mod art_warm;
 mod hero_art;
 mod cover_cache;
 mod artwork_providers;
@@ -127,21 +143,33 @@ mod steam_store;
 #[cfg(windows)]
 mod steam_dlc;
 mod stremio_account;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "spotify"))]
+mod spotify_connect;
+#[cfg(all(windows, not(feature = "spotify")))]
+#[path = "eternal/spotify_off/connect.rs"]
 mod spotify_connect;
 mod music_volume;
 mod volume_watch;
 #[cfg(windows)]
+#[cfg_attr(not(feature = "spotify"), allow(dead_code))]
 mod spotify_equalizer;
 #[cfg(windows)]
+#[cfg_attr(not(feature = "spotify"), allow(dead_code))]
 mod spotify_pcm;
 #[cfg(windows)]
 mod provider_visuals;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "spotify"))]
+mod spotify_connect_service;
+#[cfg(all(windows, not(feature = "spotify")))]
+#[path = "eternal/spotify_off/connect_service.rs"]
 mod spotify_connect_service;
 #[cfg(windows)]
+#[cfg_attr(not(feature = "spotify"), allow(dead_code))]
 mod spotify_network;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "spotify"))]
+mod spotify_profile;
+#[cfg(all(windows, not(feature = "spotify")))]
+#[path = "eternal/spotify_off/profile.rs"]
 mod spotify_profile;
 mod cinema_torrent;
 mod cinema_media;
@@ -232,7 +260,7 @@ mod xenia_profile;
 #[cfg(windows)]
 mod launch_audio;
 #[cfg(windows)]
-pub use launch_audio::watch_launch_audio;
+pub use launch_audio::{watch_breath_audio, watch_launch_audio};
 #[cfg(windows)]
 mod launch_curtain;
 #[cfg(windows)]
@@ -253,6 +281,33 @@ mod spatial_audio;
 mod system;
 mod system_monitor;
 mod power_settings;
+mod free_space;
+mod game_power;
+mod handheld;
+#[cfg(windows)]
+mod handheld_asus;
+#[cfg(windows)]
+mod handheld_lenovo;
+#[cfg(windows)]
+mod wmi;
+mod lossless_scaling;
+mod optiscaler;
+#[cfg(windows)]
+mod in_game;
+#[cfg(windows)]
+mod in_game_line;
+#[cfg(windows)]
+mod performance_overlay;
+#[cfg(windows)]
+mod frame_meter;
+#[cfg(windows)]
+mod in_game_picture;
+#[cfg(windows)]
+mod in_game_turn;
+#[cfg(windows)]
+mod screen_truth;
+#[cfg(windows)]
+mod gpu_sensors;
 mod amd_controls;
 mod nvidia_controls;
 mod display_modes;
@@ -313,6 +368,38 @@ pub fn change_network() {
     network::change_from_command_line();
 }
 
+/// Started elevated by Aster itself: one change to Windows' automatic sign-in, then it ends.
+pub fn change_windows_sign_in() {
+    console_logon::run_from_command_line();
+}
+
+/// Started by the setup while it uninstalls Aster, from a copy of this program: what Aster put in the games goes, and
+/// Windows gets back what Aster had changed, also when an Aster that was ended could not do it. After Aster's folder comes
+/// the file for the paths of what could not be removed, one a line: it is there only once everything was gone through.
+pub fn leave() {
+    let given: Vec<std::path::PathBuf> = std::env::args_os().skip(2).map(Into::into).collect();
+    let [root, report] = given.as_slice() else { return };
+    if !root.is_absolute() || !report.is_absolute() { return; }
+    let folders = paths::Paths::unified(root, None);
+    // First: the rest asks drivers and services, which may stop this program.
+    let left = optiscaler::leave_all(folders.data(), folders.cache());
+    #[cfg(windows)]
+    {
+        audio_devices::leave(folders.data());
+        device_sounds::restore(&folders.data().join(device_sounds::SAVED), None); // Core: uninstalling, any record
+        game_power::leave(folders.data());
+        display_modes::leave(folders.data());
+    }
+    nvidia_controls::dlss::leave_all(folders.data());
+    let _ = std::fs::write(report, left.iter().map(|path| format!("{}\n", path.display())).collect::<String>());
+}
+
+/// Started by Aster itself: the process Lossless Scaling's own library runs in, away from Aster and from the game.
+#[cfg(windows)]
+pub fn run_lossless_host() {
+    lossless_scaling::run_host();
+}
+
 /// Waits for the Aster that installed an update to end, then starts the new one in the same mode.
 pub fn relaunch_after_update() {
     aster_update::relaunch_from_command_line();
@@ -341,6 +428,9 @@ fn snapshot(state: &AppState) -> Vec<Game> {
 }
 
 fn snapshot_inner(state: &AppState, include_covers: bool) -> Vec<Game> {
+    let prepared_dir = emulation_review_artwork::prepared_directory();
+    let covers_dir = state.art_dir().join("cover-cache");
+    let _listed = emulation_review_artwork::list_pictures(&[prepared_dir.as_path(), covers_dir.as_path()][..1 + usize::from(include_covers)]);
     let cache = state.cache.lock().unwrap();
     let user = state.user.lock().unwrap();
     let mut games = cache.library.clone();
@@ -364,7 +454,6 @@ fn snapshot_inner(state: &AppState, include_covers: bool) -> Vec<Game> {
     for g in games.iter_mut() {
         relocate_picked_art(&mut g.art, &art_dir);
     }
-    let covers_dir = state.art_dir().join("cover-cache");
     let gog_session = user.accounts.external_store_sessions.contains_key("gog");
     let ubisoft_session = !user.accounts.ubisoft_session.is_empty();
     let interrupted = if (!gog_session || !ubisoft_session) && games.iter().any(|g| !g.installed && matches!(g.source.as_str(), "gog" | "ubisoft")) {
@@ -486,9 +575,21 @@ fn relocated_art_path(entry: &str, art_dir: &std::path::Path) -> Option<String> 
     here.is_file().then(|| here.to_string_lossy().into_owned())
 }
 
+/// Taken while the start opens the folders of the stores' own pictures (see `art_thumbs::allowed`).
+static STORE_PICTURES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Not on the window's own thread for a folder that can be on another drive: a sleeping one takes seconds to answer.
 fn allow_assets(app: &AppHandle, dirs: &[std::path::PathBuf]) {
     let scope = app.asset_protocol_scope();
+    let mut roots = std::collections::HashMap::new();
     for dir in dirs {
+        // A drive or share that is not there answers once, not once per folder: a dead share takes long to say no,
+        // and Tauri would ask again for every parent with the list held. Nothing on it could be shown anyway.
+        let root: std::path::PathBuf = dir.components().take(2).collect();
+        if !*roots.entry(root).or_insert_with_key(|root| root.is_dir()) { continue; }
+        // Tauri asks the drive where the folder really is while it holds the list every picture is checked
+        // against. The drive is woken up here first, so that list is not held meanwhile.
+        let _ = std::fs::canonicalize(dir);
         let _ = scope.allow_directory(dir, true);
     }
 }
@@ -529,13 +630,14 @@ fn rescan(app: &AppHandle, local_only: bool) {
         let icons = icons.clone();
         move || {
             let list = apps::start_apps();
-            let found = apps::discover_from(&list, &icons, &exclude, |a| apps::is_known(&a.name));
+            let found = apps::discover_from(&list, &icons, &exclude, |a| apps::is_known(&a.name) || handheld::maker_app(&a.name));
             (list, found)
         }
     });
     let mut scan = library::scan_all(&settings, &custom, steam_profile);
     let epic_launcher = scan.games.iter().filter(|game| game.source == "epic").count();
     store_game_operations::scan_installed(app, &mut scan.games, &settings.sources);
+    library::keep_last_playtime(&state.cache.lock().unwrap().library, &mut scan.games, &scan.unread_playtime);
     if settings.sources.epic { // Core 3.1.0 (A7): what the Epic scan found, logged when it changes
         let core = scan.games.iter().filter(|game| game.source == "epic").count().saturating_sub(epic_launcher);
         let owned = external_stores::epic_signed_in(&state).then(|| state.cache.lock().unwrap().owned_external.get("epic").map_or(0, Vec::len));
@@ -543,7 +645,9 @@ fn rescan(app: &AppHandle, local_only: bool) {
     }
     // A store that could not be read keeps the games it had: no game vanishes, none comes back as "new".
     if !scan.unreadable.is_empty() || !scan.partial.is_empty() {
-        let kept = library::keep_last_known(&state.cache.lock().unwrap().library, &mut scan.games, &scan.unreadable, &scan.partial);
+        // From a copy: this asks the drives whether the games' folders are there.
+        let last = state.cache.lock().unwrap().library.clone();
+        let kept = library::keep_last_known(&last, &mut scan.games, &scan.unreadable, &scan.partial);
         log::info(&format!("library: {kept} last known games kept (unreadable: {:?}, partly read: {:?})", scan.unreadable, scan.partial));
     }
     let (list, found) = discovery.join().unwrap_or_default();
@@ -653,7 +757,10 @@ fn rescan(app: &AppHandle, local_only: bool) {
             if game.id.starts_with("app:") { return current_apps.contains(&game.source_id); }
             if game.source != "custom" || game.is_app() { return true; }
             let Some(entry) = custom.get(game.source_id.as_str()) else { return false };
-            if entry.rom_path.is_some() || !custom_game_location::same_launch_path(game, entry) {
+            if entry.rom_path.is_some() && game.emulated_title_path == entry.rom_path {
+                // The scan has just read this game's file: with the locks taken the drive is not asked again.
+                *game = library::custom_game_of_size(entry, game.size_bytes);
+            } else if entry.rom_path.is_some() || !custom_game_location::same_launch_path(game, entry) {
                 *game = library::custom_game(entry);
             } else {
                 game.name = entry.name.clone();
@@ -688,7 +795,7 @@ fn rescan(app: &AppHandle, local_only: bool) {
 }
 
 /// Record the installed library copy after the client has completed and Aster has rescanned.
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn record_game_install(state: State<'_, AppState>, id: String, installed_at: i64) -> Result<(), String> {
     if installed_at <= 0 || installed_at > now() + 5 {
         return Err("Invalid installation time".into());
@@ -739,12 +846,20 @@ async fn get_library(app: AppHandle, rescan: bool, local_only: Option<bool>) -> 
 /// one at a time in the background. Only files the asset scope allows. Returns how many are ready.
 #[tauri::command]
 async fn prepare_art_thumbs(app: AppHandle, items: Vec<(String, u32)>) -> Result<usize, String> {
+    drop(STORE_PICTURES.lock().await);
+    // An empty list only waits for the folders (artLoader.ts, storePicturesOpen).
+    if items.is_empty() { return Ok(0); }
     let scope = app.asset_protocol_scope();
-    let items: Vec<(std::path::PathBuf, u32)> = items
+    // A picture chosen from a catalog is fetched here too, so the row it belongs to does not wait for it.
+    let (web, files): (Vec<_>, Vec<_>) = items.into_iter().partition(|(path, _)| path.starts_with("https://"));
+    let mut items: Vec<(std::path::PathBuf, u32)> = tauri::async_runtime::spawn_blocking(move || files
         .into_iter()
         .map(|(path, max)| (std::path::PathBuf::from(path), max))
         .filter(|(path, _)| path.is_absolute() && art_thumbs::mime_for(path).is_some() && scope.is_allowed(path))
-        .collect();
+        .collect()).await.map_err(|e| e.to_string())?;
+    for (address, max) in web {
+        if let Ok(path) = art_thumbs::remote_file(&address).await { items.push((path, max)); }
+    }
     let dir = paths::get().cache().join("art-thumbs");
     Ok(art_thumbs::prepare(items, dir).await)
 }
@@ -960,7 +1075,7 @@ async fn gamepass_catalog(state: State<'_, AppState>, language: String) -> Resul
 
 /// Installs a Game Pass game through Windows' Store installer; progress arrives as
 /// "install-progress" events.
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn install_game(app: AppHandle, state: State<'_, AppState>, id: String, chosen: Option<Vec<String>>, options: Option<store_game_operations::InstallChoice>) -> Result<(), String> {
     if id.starts_with(steam_install::ID_PREFIX) {
         let game = find_game(&state, &id).filter(|game| game.source == "steam").ok_or("Steam game unavailable")?;
@@ -1031,7 +1146,7 @@ async fn xbox_available_updates(state: State<'_, AppState>) -> Result<Vec<String
     Ok(games.into_iter().filter_map(|(id, family)| available.contains(&family).then_some(id)).collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn start_xbox_update(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let game = find_game(&state, &id).filter(|game| game.installed && game.source == "xbox")
         .ok_or("Windows can't update this Xbox game")?;
@@ -1102,7 +1217,7 @@ async fn managed_available_updates(app: AppHandle, sources: Vec<String>) -> Vec<
     store_game_operations::available_updates(&app, &sources).await
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn start_managed_update(app: AppHandle, state: State<'_, AppState>, game_id: String, expected_version: String) -> Result<(), String> {
     let game = find_game(&state, &game_id).ok_or("Game not found — refresh the library")?;
     if eternal::resume::in_use(&app, &game_id) { return Err("Close the game before updating it".into()); } // Core 3.3.0: also one in Quick Resume
@@ -1118,7 +1233,7 @@ async fn store_install_options(app: AppHandle, state: State<'_, AppState>, id: S
 }
 
 /// The folder of a download that finished without its program, for the picker on the game's page.
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn install_program_folder(app: AppHandle, id: String) -> Option<String> {
     store_game_operations::pending_folder(&app, &id)
 }
@@ -1205,6 +1320,10 @@ async fn uninstall_game(app: AppHandle, state: State<'_, AppState>, id: String) 
     if library::moving::is_moving(&id) { return Err(MOVING.into()); }
     let game = find_game(&state, &id).filter(|g| g.installed).ok_or("Game not found — refresh the library")?;
     if game.source == "steam" { steam_access::verify(&state)?; }
+    {
+        let (app, id) = (app.clone(), id.clone());
+        tauri::async_runtime::spawn_blocking(move || optiscaler::leave(&app, &id)).await.map_err(|e| e.to_string())?;
+    }
     if store_game_operations::managed(&app, &game) { return store_game_operations::uninstall(&app, &game).await.map(|()| false); }
     tauri::async_runtime::spawn_blocking(move || uninstall::start(&app, &game)).await.map_err(|e| e.to_string())?
 }
@@ -1220,6 +1339,7 @@ async fn move_installed_game(app: AppHandle, state: State<'_, AppState>, id: Str
     }
     // Core 3.3.0: nor while something of it downloads or waits in the queue, which writes to the folder it has now.
     if eternal::download_queue::route(&id).is_some() { return Err("This game is still in the download queue".into()); }
+    if let Some(reason) = eternal::forge::move_refusal(&id) { return Err(reason); } // Core 3.4.0 (code check X11)
     let game = find_game(&state, &id).filter(|g| g.installed).ok_or("Game not found — refresh the library")?;
     // While the files move, library scans keep the game as it was: one entry, installed, with
     // the same id and everything the player set for it.
@@ -1254,7 +1374,7 @@ async fn move_by_store(app: &AppHandle, state: &State<'_, AppState>, game: &mode
 
 /// Whether Aster can check this Ubisoft game's files itself (signed in, files where Aster or
 /// Ubisoft Connect put them).
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn ubisoft_can_verify(app: AppHandle, state: State<'_, AppState>, id: String) -> bool {
     find_game(&state, &id).is_some_and(|game| match game.source.as_str() {
         // Epic and GOG games Aster installed are checked against the inventory of that install.
@@ -1265,7 +1385,7 @@ fn ubisoft_can_verify(app: AppHandle, state: State<'_, AppState>, id: String) ->
 
 /// Checks a Ubisoft game's files, or those of an Epic or GOG game Aster installed, and downloads
 /// again only what differs, through the store queue.
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn ubisoft_verify_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     if eternal::resume::in_use(&app, &id) { return Err("Close the game first".into()); } // Core 3.3.0: also one in Quick Resume
     let game = find_game(&state, &id).filter(|g| g.installed).ok_or("Game not found — refresh the library")?;
@@ -1298,7 +1418,7 @@ async fn move_destinations(app: AppHandle, state: State<'_, AppState>, id: Strin
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn cancel_game_move(app: AppHandle, id: String) -> bool {
     #[cfg(windows)]
     if aurelia_library::cancel_move(&id) { return true; }
@@ -1491,7 +1611,7 @@ fn get_game_association(state: State<'_, AppState>, id: String) -> Option<store:
     game_association(&state, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn set_game_association(app: AppHandle, state: State<'_, AppState>, id: String, association: Option<store::GameAssociation>, defer_artwork: Option<bool>) -> Result<Vec<Game>, String> {
     let game = find_game(&state, &id).filter(|game| !game.is_app()).ok_or("Game not found")?;
     if game.emulated_title_path.is_some() || id.starts_with("custom:emu-") {
@@ -1849,7 +1969,6 @@ async fn local_details(app: &AppHandle, state: &AppState, game: Game, language: 
                 let mut cache = state.cache.lock().unwrap();
                 if game_association(state, &game.id) != association { return Value::Null; }
                 cache.local_meta.insert(game.id.clone(), local_metadata::LocalPage { fingerprint: print, page: page.clone(), at: now() });
-                if let Some(progress) = &progress { progress(&page); }
                 // The library's art and genres follow a Steam match the art lookup didn't make.
                 let learned = built.matched_steam.filter(|_| association.is_none()).filter(|appid| {
                     let entry = cache.art.entry(game.id.clone()).or_default();
@@ -1863,6 +1982,8 @@ async fn local_details(app: &AppHandle, state: &AppState, game: Game, language: 
                 state.save_cache(&cache);
                 learned
             };
+            // Core 3.4.0: the page goes to the screen once the cache is let go, not while it's held.
+            if let Some(progress) = &progress { progress(&page); }
             if let Some(appid) = learned {
                 let facts_language = state.cache.lock().unwrap().steam_facts.language.clone();
                 if let Some(found) = steam_store::facts(&[appid], if facts_language.is_empty() { "english" } else { &facts_language }).await {
@@ -1970,7 +2091,7 @@ async fn load_steam_details(state: &AppState, appid: u32, language: &str, progre
     // Details cached before trailers existed lack the key and are fetched again. Steam now and
     // then answers without the trailers, so a missing one is checked again once per run.
     static RECHECKED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-    let fresh = |d: &&Value| d.get("descriptionVersion").and_then(Value::as_u64) == Some(2) && d.get("steamVideoVersion").and_then(Value::as_u64) == Some(2) && d.get("language").and_then(Value::as_str).unwrap_or("english") == language && d.get("videos").is_some() && d.get("userScore").is_some() && d.get("familySafe").is_some() && match d.get("trailer") {
+    let fresh = |d: &&Value| d.get("descriptionVersion").and_then(Value::as_u64) == Some(2) && d.get("steamVideoVersion").and_then(Value::as_u64) == Some(2) && d.get("language").and_then(Value::as_str).unwrap_or("english") == language && d.get("videos").is_some() && d.get("userScore").is_some() && d.get("familySafe").is_some() && d.get("online").is_some() && match d.get("trailer") {
         None => false,
         Some(Value::Null) => {
             let mut rechecked = RECHECKED.lock().unwrap();
@@ -2087,7 +2208,7 @@ fn ea_achievement_offer(state: &AppState, game: &Game) -> String {
     }).unwrap_or_else(|| game.source_id.clone())
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn set_flag(state: State<'_, AppState>, id: String, flag: String, value: bool) -> Result<(), String> {
     let mut user = state.user.lock().unwrap();
     let original = user.meta.get(&id).cloned();
@@ -2109,7 +2230,7 @@ fn set_flag(state: State<'_, AppState>, id: String, flag: String, value: bool) -
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn get_settings(state: State<'_, AppState>) -> Settings {
     state.user.lock().unwrap().settings.clone()
 }
@@ -2143,14 +2264,19 @@ fn save_settings(app: AppHandle, window: tauri::Window, state: State<'_, AppStat
     }
     #[cfg(windows)]
     let old_output = display_modes::destination(&app);
+    #[cfg(windows)]
+    let left_out = in_game::turned_off(&state);
     let new_key = replaced_media::save_settings(&state, settings)?;
     eternal::store_switch::after_save(&app); // Core 3.3.0: a store switched on or off, at once
+    #[cfg(windows)]
+    in_game::chosen(&app, &left_out);
     #[cfg(windows)]
     steam_awake::sync(&app);
     #[cfg(windows)]
     if old_output != display_modes::destination(&app) { display_modes::apply_destination(&app, false); }
     #[cfg(windows)]
     display_modes::sync_main(&app, false);
+    game_power::follow(&app);
     {
         let user = state.user.lock().unwrap();
         let profile = user.settings.aster.as_ref().and_then(|settings| settings.get("cinemaTorrentProfile")).and_then(Value::as_str);
@@ -2178,6 +2304,8 @@ fn save_settings(app: AppHandle, window: tauri::Window, state: State<'_, AppStat
     #[cfg(windows)]
     configure_spotify_audio(&state);
     gaming_mode::sync(&app);
+    #[cfg(windows)]
+    performance_overlay::follow(&app);
     Ok(())
 }
 
@@ -2313,17 +2441,34 @@ async fn add_custom_game(app: AppHandle, path: String, name: Option<String>, tar
         .await
         .map_err(|e| e.to_string())?
     };
-    let custom = CustomGame { id: format!("{:x}", now()), name, path: path.clone(), args: Vec::new(), rom_path: None, emulator_profile: None, target };
-    let game = library::custom_game(&custom);
+    // Core 3.5.0 (code check N0607, N0608): the id is made under the lock and is always free (two adds in one second used to
+    // share one), the path is checked again there, and a save that fails undoes the add and says so.
+    let time = now();
+    let game = {
+        let mut user = state.user.lock().unwrap();
+        if user.custom.iter().any(|c| c.path.eq_ignore_ascii_case(&path)) {
+            return Err("That one is already in your library".into());
+        }
+        let mut serial = 0u32;
+        let id = loop {
+            let candidate = if serial == 0 { format!("{time:x}") } else { format!("{time:x}-{serial:x}") };
+            serial += 1;
+            if !user.meta.contains_key(&format!("custom:{candidate}")) && !user.custom.iter().any(|game| game.id == candidate) { break candidate; }
+        };
+        let custom = CustomGame { id, name, path: path.clone(), args: Vec::new(), rom_path: None, emulator_profile: None, target };
+        let game = library::custom_game(&custom);
+        log::info(&format!("custom game added: {} ({})", custom.name, custom.path));
+        user.meta.entry(game.id.clone()).or_default().added_at = Some(time);
+        user.custom.push(custom);
+        if let Err(error) = state.save_user_checked(&user) {
+            user.custom.pop();
+            user.meta.remove(&game.id);
+            return Err(error);
+        }
+        game
+    };
     if let Some(dir) = game.install_dir.clone() {
         allow_assets(&app, &[dir.into()]);
-    }
-    log::info(&format!("custom game added: {} ({})", custom.name, custom.path));
-    {
-        let mut user = state.user.lock().unwrap();
-        user.meta.entry(game.id.clone()).or_default().added_at = Some(now());
-        user.custom.push(custom);
-        state.save_user(&user);
     }
     {
         let mut cache = state.cache.lock().unwrap();
@@ -2861,7 +3006,7 @@ mod forced_cover_tests {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn save_gaming_splash_logo(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let file = std::path::Path::new(&path);
     let metadata = file.metadata().map_err(|_| "Choose a local image")?;
@@ -3022,6 +3167,10 @@ fn aster_update_restart(app: AppHandle) -> Result<(), String> {
     aster_update::restart(&app)
 }
 
+/// Whether the player's own file could not be read at this start.
+#[tauri::command]
+fn saved_data_unread(state: State<'_, AppState>) -> bool { state.unread() }
+
 /// The version being installed while an update is under way: Xbox mode opens its home app again
 /// as soon as the updater or the installer closes it, and that copy waits instead of starting up.
 #[tauri::command]
@@ -3106,13 +3255,20 @@ async fn add_app(app: AppHandle, target: String) -> Result<Vec<Game>, String> {
     log::info(&format!("app added: {} ({})", entry.name, entry.kind));
     {
         let mut user = state.user.lock().unwrap();
+        let (dismissed, apps_before, meta_before) = (user.dismissed_apps.clone(), user.apps.len(), user.meta.get(&game.id).cloned());
         user.dismissed_apps.retain(|t| *t != entry.target);
         if apps::is_youtube(&entry) { user.dismissed_apps.retain(|target| target != apps::YOUTUBE); }
         user.meta.entry(game.id.clone()).or_default().added_at = Some(now());
         if !user.apps.iter().any(|a| a.target == entry.target) {
             user.apps.push(entry);
         }
-        state.save_user(&user);
+        // Core 3.5.0 (code check N0608): a failed save undoes the add and says so.
+        if let Err(error) = state.save_user_checked(&user) {
+            user.dismissed_apps = dismissed;
+            user.apps.truncate(apps_before);
+            match meta_before { Some(meta) => { user.meta.insert(game.id.clone(), meta); } None => { user.meta.remove(&game.id); } }
+            return Err(error);
+        }
     }
     {
         let mut cache = state.cache.lock().unwrap();
@@ -3160,9 +3316,15 @@ async fn add_app_file(app: AppHandle, path: String) -> Result<Vec<Game>, String>
     log::info(&format!("app added from a file: {}", entry.name));
     {
         let mut user = state.user.lock().unwrap();
+        let meta_before = user.meta.get(&game.id).cloned();
         user.meta.entry(game.id.clone()).or_default().added_at = Some(now());
         user.apps.push(entry);
-        state.save_user(&user);
+        // Core 3.5.0 (code check N0608): a failed save undoes the add and says so.
+        if let Err(error) = state.save_user_checked(&user) {
+            user.apps.pop();
+            match meta_before { Some(meta) => { user.meta.insert(game.id.clone(), meta); } None => { user.meta.remove(&game.id); } }
+            return Err(error);
+        }
     }
     {
         let mut cache = state.cache.lock().unwrap();
@@ -3324,7 +3486,7 @@ pub(crate) fn accounts_snapshot(state: &AppState) -> AccountsStatus {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn accounts_status(state: State<'_, AppState>) -> AccountsStatus {
     accounts_snapshot(&state)
 }
@@ -3371,6 +3533,7 @@ async fn xbox_sign_in(app: AppHandle, state: State<'_, AppState>) -> Result<Acco
 
 #[tauri::command]
 async fn disconnect_account(app: AppHandle, state: State<'_, AppState>, service: String) -> Result<AccountsStatus, String> {
+    let mut xbox_unsaved = false;
     match service.as_str() {
         "steam" => accounts::steam_sign_out(&app).await?,
         "xbox" => {
@@ -3380,7 +3543,12 @@ async fn disconnect_account(app: AppHandle, state: State<'_, AppState>, service:
                 user.accounts.xbox_client = 0;
                 user.accounts.xbox_gamertag.clear();
                 user.accounts.xbox_session = Default::default();
-                state.save_user(&user);
+                // Core 3.5.0 (code check N0608): signed out here either way; a save that fails is said, since a restart
+                // would bring the sign-in back.
+                if let Err(error) = state.save_user_checked(&user) {
+                    log::warn(&format!("[core:accounts] the Xbox sign-out couldn't be saved: {error}"));
+                    xbox_unsaved = true;
+                }
             }
             crate::eternal::web_profiles::clear_after_sign_out(&app, "Microsoft (Xbox)", crate::eternal::web_profiles::XBOX, &[]).await;
             let mut cache = state.cache.lock().unwrap();
@@ -3390,6 +3558,7 @@ async fn disconnect_account(app: AppHandle, state: State<'_, AppState>, service:
         }
         _ => {}
     }
+    if xbox_unsaved { return Err("Signed out of Xbox, but that couldn't be saved. It may sign in again after a restart.".into()); }
     Ok(accounts_snapshot(&state))
 }
 
@@ -3490,6 +3659,7 @@ async fn launch_game(app: AppHandle, id: String, curtain_hold_ms: Option<u64>, c
         }
         #[cfg(not(windows))]
         let skipped = launcher::launch(&app, &game, curtain_hold_ms)?;
+        if skipped.is_none() { game_power::follow(&app); }
         if skipped.is_none() && game.installed && game.source == "steam" { steam_install::observe_launch(&app, &id); }
         if game.is_app() { launcher::mark_app_used(&app, &id); }
         Ok(skipped)
@@ -3537,7 +3707,7 @@ async fn close_game(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || launcher::close(&app, &id)).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)] // Core 3.4.0: off the main thread (it waits on locks, the disk or another program)
 fn running_games(state: State<'_, AppState>) -> Vec<launcher::Running> {
     state.running.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -3878,6 +4048,7 @@ pub fn run() {
             eternal::before_load(&dir, &app.package_info().version.to_string()); // Core: rollback, settings auto-restore (src/eternal)
             #[cfg(windows)]
             window_log::start();
+            emulator_portable::restore_interrupted();
             let state = AppState::load(dir);
             startup_trace::mark("state-loaded");
             install_default_apps(&state);
@@ -3886,15 +4057,21 @@ pub fn run() {
                 let mut cache = state.cache.lock().unwrap();
                 let user = state.user.lock().unwrap();
                 linked_folders::refresh_cache(&user, &mut cache);
+                emulators::present_emulated_rows(&mut cache.library);
             }
             startup_trace::mark("library-cache-ready");
-            let mut dirs = state.cache.lock().unwrap().asset_dirs.clone();
-            dirs.push(state.art_dir());
-            dirs.push(state.icons_dir());
+            let store_dirs = state.cache.lock().unwrap().asset_dirs.clone();
+            let mut dirs = vec![state.art_dir(), state.icons_dir()];
             dirs.push(state.dir().join("game-themes"));
             dirs.push(folders.cache().join("emulation").join("artwork"));
             // RPCS3 trophy pictures, copied there from the emulator's profile (rpcs3_trophies.rs).
             dirs.push(rpcs3_trophies::icon_cache());
+            // The drive with Aster's own data is awake: what the stores keep there (Steam's logos) opens with it,
+            // before the page asks. Only the other drives are left for later.
+            let drive = |dir: &std::path::Path| dir.components().next().map(|part| part.as_os_str().to_ascii_lowercase());
+            let own_drive = drive(state.dir());
+            let (near, store_dirs): (Vec<_>, Vec<_>) = store_dirs.into_iter().partition(|dir| drive(dir) == own_drive);
+            dirs.extend(near);
             let customs: Vec<_> = linked_folders::visible_custom(&state.user.lock().unwrap())
                 .filter_map(|c| std::path::Path::new(&c.path).parent().map(|p| p.to_path_buf())).collect();
             let cinema_downloads = cinema_torrent::CinemaDownloads::new(state.dir());
@@ -3929,7 +4106,18 @@ pub fn run() {
             if !isolated_qa { audio_devices::watch_devices(app.handle().clone()); }
             art_shrink::start();
             if !isolated_qa { art_cleanup::start(app.handle().clone()); }
+            if !isolated_qa { art_warm::start(app.handle().clone()); }
             if !isolated_qa { playtime_sync::start(app.handle()); }
+            if !isolated_qa { game_power::start(app.handle()); }
+            if !isolated_qa { handheld::start(app.handle()); }
+            if !isolated_qa { optiscaler::start(app.handle()); }
+            #[cfg(windows)]
+            if !isolated_qa { in_game::start(app.handle()); }
+            // A tracing session outlives an Aster that crashed.
+            #[cfg(windows)]
+            std::thread::spawn(frame_meter::clean_up);
+            #[cfg(windows)]
+            if !isolated_qa { performance_overlay::follow(app.handle()); }
             startup_trace::mark("services-ready");
             #[cfg(windows)]
             fullscreen_layout::install(app.handle());
@@ -3949,7 +4137,16 @@ pub fn run() {
             app.manage(aster_services::MusicCoverScope::default());
             app.manage(stremio_account::StremioLink::default());
             allow_assets(app.handle(), &dirs);
-            allow_assets(app.handle(), &customs);
+            // The games' folders can be on drives that are asleep: opened here, they held the window for 6 seconds.
+            let opening = STORE_PICTURES.try_lock();
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let asked = std::time::Instant::now();
+                allow_assets(&handle, &store_dirs);
+                allow_assets(&handle, &customs);
+                drop(opening);
+                log::info(&format!("pictures: {} game folders opened to the interface in {} ms", store_dirs.len() + customs.len(), asked.elapsed().as_millis()));
+            });
             launcher::spawn_tracker(app.handle().clone());
             launcher::watch_front(app.handle());
             system::watch_sleep(app.handle());
@@ -4017,6 +4214,9 @@ pub fn run() {
             window_previews::dashboard_capture_aster,
             shell_mode::shell_mode_status,
             shell_mode::shell_mode_set,
+            console_logon::windows_autologon_status,
+            console_logon::windows_autologon_set,
+            console_logon::windows_wake_password_set,
             guide::guide_present,
             guide::commands::guide_restore,
             guide::guide_detached_requested,
@@ -4076,6 +4276,8 @@ pub fn run() {
             external_keyboard::external_keyboard_session,
             #[cfg(windows)]
             external_keyboard::external_keyboard_key,
+            #[cfg(windows)]
+            external_keyboard::clipboard_has_text,
             #[cfg(windows)]
             external_keyboard::external_keyboard_close,
             notice_overlay::notice_overlay_show,
@@ -4299,6 +4501,7 @@ pub fn run() {
             prepare_review_artwork,
             prepare_art_thumbs,
             hero_art::hero_crop,
+            art_preview::art_preview_size,
             cover_cache::refresh_cover_batch,
             cover_cache::cancel_cover_batch,
             artwork_providers::artwork_provider_choices,
@@ -4385,12 +4588,14 @@ pub fn run() {
             aster_update_restart,
             end_update,
             update_in_progress,
+            saved_data_unread,
             add_app,
             add_app_file,
             remove_app,
             open_game_folder,
             game_folder_available,
             launch_arguments::game_launch_options_available,
+            launch_arguments::game_launcher_skip,
         launch_arguments::game_shortcut_arguments,
             launch_arguments::game_dualsense_default,
             dualsense_support::open_pcgamingwiki,
@@ -4404,15 +4609,36 @@ pub fn run() {
             display_modes::set_display_hdr,
             system_monitor::system_monitor_sample,
             system_monitor::system_monitor_glance,
+            free_space::free_space_status,
+            free_space::free_space_clear,
             power_settings::power_settings_status,
             set_download_activity,
             power_settings::power_settings_set_plan,
             power_settings::power_settings_set_boost,
             power_settings::power_settings_set_profile,
+            handheld::handheld_status,
+            handheld::handheld_set_limit,
+            handheld::handheld_set_charge,
             amd_controls::amd_controls_status,
             amd_controls::amd_controls_set,
             nvidia_controls::nvidia_controls_status,
+            lossless_scaling::lossless_scaling_status,
+            lossless_scaling::lossless_scaling_scale,
+            lossless_scaling::lossless_scaling_set,
+            optiscaler::optiscaler_status,
+            optiscaler::optiscaler_set,
+            optiscaler::optiscaler_overview,
+            optiscaler::optiscaler_auto,
+            optiscaler::optiscaler_allow,
+            #[cfg(windows)]
+            in_game::in_game_status,
+            #[cfg(windows)]
+            in_game::in_game_set,
+            #[cfg(windows)]
+            in_game::in_game_again,
             nvidia_controls::nvidia_controls_set,
+            nvidia_controls::dlss::nvidia_dlss_status,
+            nvidia_controls::dlss::nvidia_dlss_set,
             system_monitor::system_monitor_end_process,
             set_volume,
             audio_endpoints,
@@ -4495,6 +4721,7 @@ pub fn run() {
                     spotify_web::close_windows(window.app_handle());
                     news_article::close_window(window.app_handle());
                     eternal::hltb_page::close_window(window.app_handle()); // Core: HowLongToBeat's hidden page
+                    steam_update_client::chat::web::close_window(window.app_handle());
                     if let Some(spotify) = window.try_state::<spotify_connect::SpotifyConnect>() { spotify.stop(); }
                 }
                 runtime_icon::clear();
@@ -4507,8 +4734,18 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(windows)]
                 guide::let_game_go(); // Core: a game stopped under the Control Center goes on
+                // Windows 10 does not wake a game by itself when Aster ends.
+                #[cfg(windows)]
+                panel_hold::release("Aster is closing");
+                #[cfg(windows)]
+                in_game::leave(app);
+                // The overlay's thread is not waited for: its tracing session would stay in Windows.
+                #[cfg(windows)]
+                frame_meter::leave();
                 store::finish_cache(app);
                 display_modes::revert();
+                game_power::stop(app);
+                lossless_scaling::stop(app, "Aster is closing");
                 #[cfg(windows)]
                 display_modes::sync_main(app, true);
                 #[cfg(windows)]
@@ -4516,6 +4753,8 @@ pub fn run() {
                 #[cfg(windows)]
                 if let Some(spotify) = app.try_state::<spotify_connect::SpotifyConnect>() { spotify.stop(); }
                 gaming_mode::restore();
+                // After the rest: a device that does not answer can take a few seconds.
+                handheld::stop();
                 #[cfg(windows)]
                 device_sounds::stop();
                 diagnostics::journal::close();

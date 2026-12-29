@@ -145,3 +145,18 @@ warmMusicAtIdle();
 // to the TV by themselves when it goes (screens/second.ts, screens/secondWatch.ts).
 import { watchSecondScreen } from "./screens/secondWatch";
 watchSecondScreen();
+// Core 3.4.0 (M34Groups, M34Score, M34Tip): Live TV's list and guide read behind the scenes, his teams' scores and game notices.
+import { watchLiveTvReady } from "./livetv/background";
+import { watchScores } from "./livetv/scores";
+watchLiveTvReady();
+watchScores();
+// Core 3.4.0 (M34Sharper): the YouTube trial's cost, one log line a minute beside the game that is running (perf/ytPicture.ts).
+import { watchYtPicture } from "./perf/ytPicture";
+watchYtPicture();
+// Core 3.4.0 (build notes): Core's dated log, on this PC only (datedLog/watch.ts, eternal/dated_log.rs).
+import { watchDatedLog } from "./datedLog/watch";
+watchDatedLog();
+// Core 3.5.0 (tour 2, drawing 61): adult games. The shared check follows the library, RomM's list and his marks; Steam's
+// privacy and Discord/Xbox follow it while Keep from friends is on (adult/adult.ts, adult/friends.ts).
+import { startAdult } from "./adult/adult";
+startAdult();

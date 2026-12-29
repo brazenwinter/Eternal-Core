@@ -7,6 +7,7 @@ import { CoreSleep } from "./sleep";
 import { CoreWarpClose, watchWarp } from "./warp";
 import { CoreWarpResume } from "../resume/WarpResume"; // Core 2.1.0: Quick Resume's "Resuming" (build/2.1-resume)
 import { HomeContinue } from "../home/continueWatching"; // Core 2.4.0: Continue watching under Home's shelf
+import { NewGamesLayer } from "../newgames";
 
 export function CoreMotionLayer({ active }: { active: boolean }) {
   return <>
@@ -16,6 +17,7 @@ export function CoreMotionLayer({ active }: { active: boolean }) {
     <CoreWarpClose />
     <CoreWarpResume />
     <CoreSleep />
+    <NewGamesLayer />{/* Core 3.4.0: launch night line, Steam Frame hand-over, Launch with */}
   </>;
 }
 

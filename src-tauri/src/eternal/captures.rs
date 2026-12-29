@@ -227,11 +227,19 @@ pub(crate) fn copy(app: &AppHandle, path: &str) -> Result<(), String> {
 /// Bin (a network share, a memory card) is refused rather than emptied.
 pub(crate) fn recycle(app: &AppHandle, path: &str) -> Result<(), String> {
     let path = known(app, path).ok_or("That capture is gone")?;
-    bin::recycle(&path)
+    recycle_noted(&path)
 }
 
 /// 2.1.0: one of Core's own clips that came out empty, straight after it was written: to the Recycle Bin.
-pub(crate) fn recycle_own(path: &Path) -> Result<(), String> { bin::recycle(path) }
+pub(crate) fn recycle_own(path: &Path) -> Result<(), String> { recycle_noted(path) }
+
+/// Core 3.5.0 (drawing 51): every capture Core moves to the bin is noted (eternal/recycled.rs).
+fn recycle_noted(path: &Path) -> Result<(), String> {
+    let bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    bin::recycle(path)?;
+    super::recycled::note(&[(path.to_path_buf(), bytes)]);
+    Ok(())
+}
 
 #[cfg(windows)]
 mod clipboard {
@@ -240,9 +248,11 @@ mod clipboard {
 
     /// Windows' own Set-Clipboard puts the file there as Explorer's Copy does (a file, not its path as text).
     pub(super) fn put_file(path: &Path) -> Result<(), String> {
-        let quoted = path.to_string_lossy().replace('\'', "''");
+        // Core 3.4.0: the path goes in through the environment, never inside the command text, so a window title's curly quote
+        // (PowerShell reads those as quotes too) neither breaks the command nor runs as code.
         let status = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Set-Clipboard -LiteralPath '{quoted}'")])
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -LiteralPath $env:CORE_FILE"])
+            .env("CORE_FILE", path)
             .creation_flags(CREATE_NO_WINDOW).status().map_err(|_| "Couldn't copy it".to_owned())?;
         if status.success() { Ok(()) } else { Err("Couldn't copy it".into()) }
     }

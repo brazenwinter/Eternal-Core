@@ -26,6 +26,10 @@ let unlisten: (() => void) | undefined;
 let onDone: ((text: string) => void) | undefined;
 /** The newest request seen; events of earlier ones are ignored. */
 let turn = 0;
+/** 3.4.0 (code check N1447): the newest request that was cancelled; its late events (a "done" above all) are dropped, so they
+ *  can't take the next request's callback. A request cancelled before any of its events came is the one after `turn`. */
+let cancelledTurn = 0;
+let sawSinceStart = false;
 let hold: { release(): void } | null = null;
 
 function releaseHold() {
@@ -35,8 +39,9 @@ function releaseHold() {
 
 function apply(event: VoiceEvent) {
   if (typeof event.turn === "number") {
-    if (event.turn < turn) return;
+    if (event.turn < turn || event.turn <= cancelledTurn) return;
     turn = event.turn;
+    sawSinceStart = true;
   }
   const { state, finished } = nextVoice(useVoice.getState(), event);
   useVoice.setState(state);
@@ -64,6 +69,7 @@ export type ListenAuto = "follow" | "dictate";
 export async function startListening(done: (text: string) => void, source: ListenSource = "y", auto?: ListenAuto) {
   if (!isTauri || useVoice.getState().listening) return;
   onDone = done;
+  sawSinceStart = false;
   useVoice.setState({ listening: true, words: "", final: "", error: null, phase: "preparing", level: 0, reason: null, detail: null, speaking: false });
   // Core's own music waits while he speaks (other apps are lowered by Rust); nothing to do if something takes it over.
   releaseHold();
@@ -89,6 +95,7 @@ export function stopListening() {
 /** Stops and throws the words away. */
 export function cancelListening() {
   onDone = undefined;
+  if (useVoice.getState().listening) cancelledTurn = Math.max(cancelledTurn, sawSinceStart ? turn : turn + 1);
   if (useVoice.getState().listening) void core("voice_cancel").catch(quiet("voice", "listening wasn't cancelled"));
   releaseHold();
   useVoice.setState({ listening: false, words: "", final: "", phase: "idle", level: 0, speaking: false });

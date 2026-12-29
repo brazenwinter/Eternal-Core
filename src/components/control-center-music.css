@@ -152,7 +152,7 @@
 .cc-music-art img.is-loaded { opacity: 1; }
 .cc-music-art:has(img.is-loaded) svg { visibility: hidden; }
 .cc-music-player .cc-track-name { gap: .15em; }
-.cc-music-player .cc-track-name strong { font-size: clamp(calc(13 * var(--shell-px)), 1.45rem, 31px); letter-spacing: -.024em; }
+.cc-music-player .cc-track-name strong { font-size: clamp(calc(13 * var(--shell-px)), 1.45rem, 31px); letter-spacing: -.024em; padding-inline-end: .06em; }
 .cc-music-player .cc-track-name span { font-size: clamp(calc(11 * var(--shell-px)), 1.02rem, 23px); color: var(--ink-2); }
 .cc-music-player .cc-track-name .cc-music-album { color: var(--ink-3); }
 .cc-music-preview .cc-music-now { padding-block-end: clamp(3px, .5rem, 12px); }

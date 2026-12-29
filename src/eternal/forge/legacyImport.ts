@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { toast, useStore } from "../../store";
 import type { Game } from "../../types";
 import { reportProblem } from "../notices/problem";
-import { forge, type LegacyGame, type LegacyLeftover } from "./api";
+import { forge, refreshOverview, type LegacyGame, type LegacyLeftover } from "./api";
 
 /** The library as the import sees it: installed games with a folder, never apps. */
 export function legacyLibrary(games: Game[] = useStore.getState().games): LegacyGame[] {
@@ -55,6 +55,8 @@ export async function runLegacyImport(again: boolean): Promise<boolean> {
     const left = leftovers.length === 1 ? t("One game needs you to pick it.") : leftovers.length ? t("{n} games need you to pick them.", { n: leftovers.length }) : "";
     toast(`${brought}${left ? ` ${left}` : ""}`, leftovers.length ? "info" : "good");
     openLegacyLeftovers(leftovers);
+    // Core 3.4.0 (code check note): the tiles learn of the new mods, so launch checks and sessions see them at once.
+    void refreshOverview();
     return true;
   } catch (error) {
     reportProblem({ area: "forge", what: t("Forge Legacy's mods weren't brought over"),
@@ -91,6 +93,7 @@ export async function assignLeftover(domain: string, game: LegacyGame): Promise<
     toast(taken === 1 ? t("Brought over 1 mod for {game}.", { game: game.name }) : t("Brought over {n} mods for {game}.", { n: taken, game: game.name }), "good");
     const leftovers = useForgeLegacy.getState().leftovers.filter((left) => left.domain !== domain);
     useForgeLegacy.setState({ leftovers, open: leftovers.length > 0 });
+    void refreshOverview();
   } catch (error) {
     reportProblem({ area: "forge", what: t("{game}'s mods weren't brought over", { game: game.name }),
       why: t("Forge Legacy's list or the game's folder couldn't be read"), action: { label: t("Try again"), run: () => assignLeftover(domain, game) }, error });

@@ -8,6 +8,8 @@ use crate::{launcher::explorer_path_key, library::{reg, steam}, model::{Game, La
 pub(super) struct Linked {
     images: Vec<String>,
     redist: Option<String>,
+    /// Paradox's launcher lives in the player's own programs, in a folder named after its version.
+    paradox: Option<String>,
 }
 
 fn key(path: &Path) -> Option<String> {
@@ -161,6 +163,10 @@ impl Linked {
             _ => None,
         };
         if let Some(id) = steam_id { linked.redist = shared_folder(dir, id); }
+        if ["dowser.exe", "launcher-settings.json", r"launcher\dowser.exe", r"launcher\launcher-settings.json"].iter()
+            .any(|name| dir.join(name).is_file()) {
+            linked.paradox = standard("LOCALAPPDATA", r"Programs\Paradox Interactive").map(|root| format!("{root}\\"));
+        }
 
         let bootstrap = match game.source.as_str() {
             "xbox" | "epic" => rockstar_bootstrap(|name| std::fs::symlink_metadata(dir.join(name))
@@ -206,12 +212,14 @@ impl Linked {
         found
     }
 
-    pub(super) fn has_client(&self) -> bool { !self.images.is_empty() }
+    pub(super) fn has_client(&self) -> bool { !self.images.is_empty() || self.paradox.is_some() }
 
     pub(super) fn matches(&self, exe: &str) -> bool {
-        if self.images.is_empty() && self.redist.is_none() { return false; }
+        if self.images.is_empty() && self.redist.is_none() && self.paradox.is_none() { return false; }
         let Some(path) = key(Path::new(exe)) else { return false; };
         if self.images.contains(&path) { return true; }
+        if self.paradox.as_ref().and_then(|root| path.strip_prefix(root.as_str()))
+            .is_some_and(|rest| rest.starts_with("launcher") && rest.ends_with(r"\paradox launcher.exe")) { return true; }
         let Some(relative) = self.redist.as_ref().and_then(|dir| path.strip_prefix(dir.as_str())) else { return false; };
         let Some((family, rest)) = relative.split_once('\\') else { return false; };
         let Some((version, file)) = rest.split_once('\\') else { return false; };
@@ -318,6 +326,15 @@ mod tests {
         std::fs::remove_file(unrelated).unwrap();
         std::fs::remove_dir(bin).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn paradoxs_launcher_is_known_only_in_its_own_folder_and_for_its_games() {
+        let linked = Linked { paradox: Some("c:\\users\\x\\appdata\\local\\programs\\paradox interactive\\".into()), ..Linked::default() };
+        assert!(linked.matches(r"C:\Users\x\AppData\Local\Programs\Paradox Interactive\launcher-v2.2021.9\Paradox Launcher.exe"));
+        assert!(!linked.matches(r"C:\Temp\launcher-v2\Paradox Launcher.exe"));
+        assert!(!linked.matches(r"C:\Users\x\AppData\Local\Programs\Paradox Interactive\launcher-v2.2021.9\other.exe"));
+        assert!(!Linked::default().matches(r"C:\Users\x\AppData\Local\Programs\Paradox Interactive\launcher-v2\Paradox Launcher.exe"));
     }
 
     #[test]

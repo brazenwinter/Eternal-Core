@@ -51,7 +51,8 @@ test("E3: a console that isn't ready has one button first; its words name no cor
   assert.equal(setupLine("emulator", "xenia-canary", true), "No emulator yet. One press installs Core's checked copy of Xenia Canary.");
   assert.doesNotMatch(setupLine("core", null, true), /libretro|snes9x/);
   const page = read("./consolePage.tsx");
-  assert.match(page, /"Set up \{console\}"/);
+  // 3.4.0 (board M34Emulation): the button is the mark beside the name, in the readiness list's own two words.
+  assert.match(page, /stateLabel\(readiness\.state\)/);
   assert.match(page, /head: \{ row: "setup", col: 0 \}/);
 });
 

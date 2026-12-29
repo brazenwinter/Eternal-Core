@@ -186,6 +186,14 @@ jobs:
           print("The listening engine's libraries are sherpa-onnx " + pin['version'] + "'s release files")
           PY
 
+      # Core 3.5.0 (3.4.0 tour, item 17): uBlock Origin Lite (GPL-3.0), the ad blocker Core's shop window loads, from its own
+      # GitHub releases as src-tauri/resources/ShopAddons/ublock-lite.json says (pinned there once a build has printed it).
+      - name: Fetch uBlock Origin Lite for the shop window
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/eternal/fetch_ublock_lite.py .
+
       - name: Leave the patched Cemu out
         # tauri.conf.json bundles ../../work/package-resources/CemuReady-2.6: upstream's patched Cemu,
         # built on its maintainer's PC and not published. Without it Aster uses stock Cemu
@@ -218,6 +226,9 @@ jobs:
 
       - name: Build the app and its MSI
         run: npx tauri build --bundles msi
+        env:
+          # Core 3.4.0: Core's own Simkl client_id (public by Simkl's rules; never a secret). Empty: the Simkl row stays hidden.
+          CORE_SIMKL_CLIENT_ID: ${{ vars.CORE_SIMKL_CLIENT_ID }}
 
       # Core 2.5.0: Core must start even without the listening engine's DLL (it lives in voice\, not beside the exe), so
       # sherpa-onnx-c-api.dll may only be a delay-load import of the app (build_support.rs), never a load-time one.

@@ -2,6 +2,7 @@ import { useSurfaceSuspended } from "../surface";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { language, t } from "../i18n";
 import { keyboardRows, keyboardVariants } from "../controllerKeyboardLayout";
+import { api } from "../api";
 import { useStore } from "../store";
 import { sound } from "../sound";
 import { Layer, useInputDevice, type Action, type PadPhase, type Result } from "../input";
@@ -14,6 +15,9 @@ import { SpeakKeyFace, SpeakLine, useSpeakKey, withSpeakKey } from "../eternal/v
 const SHIFT_OFF = ["M9 20v-8h-3.586a1 1 0 0 1 -.707 -1.707l6.586 -6.586a1 1 0 0 1 1.414 0l6.586 6.586a1 1 0 0 1 -.707 1.707h-3.586v8a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1"];
 const SHIFT_ON = ["M10.586 3l-6.586 6.586a2 2 0 0 0 -.434 2.18l.068 .145a2 2 0 0 0 1.78 1.089h2.586v7a2 2 0 0 0 2 2h4l.15 -.005a2 2 0 0 0 1.85 -1.995l-.001 -7h2.587a2 2 0 0 0 1.414 -3.414l-6.586 -6.586a2 2 0 0 0 -2.828 0z"];
 const SHIFT_LOCK = ["M10.586 3l-6.586 6.586a2 2 0 0 0 -.434 2.18l.068 .145a2 2 0 0 0 1.78 1.089h2.586v5a1 1 0 0 0 1 1h6l.117 -.007a1 1 0 0 0 .883 -.993l-.001 -5h2.587a2 2 0 0 0 1.414 -3.414l-6.586 -6.586a2 2 0 0 0 -2.828 0z","M15 20a1 1 0 0 1 .117 1.993l-.117 .007h-6a1 1 0 0 1 -.117 -1.993l.117 -.007h6z"];
+
+// Tabler: clipboard-text.
+const PASTE = ["M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2","M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z","M9 12h6","M9 16h6"];
 
 const SYMBOLS = [
   ["\\", '"', "<", ">", "`", "€", "£", "§", "¥", "¨"],
@@ -37,8 +41,11 @@ const TYPING_HINTS: Hint[] = [
   [["lb", "rb"], "Move cursor", undefined, undefined, ["←", "→"]], ["menu", "Enter"],
 ];
 
-export function useKeyboardHints(multiline = false) {
-  const items = useInputDevice() === "keys" ? TYPING_HINTS : KEYBOARD_HINTS;
+const PASTE_HINTS: Hint[] = [...KEYBOARD_HINTS.slice(0, -1), ["r3", "Paste"], KEYBOARD_HINTS[KEYBOARD_HINTS.length - 1]];
+export const keyboardHints = (paste: boolean) => paste ? PASTE_HINTS : KEYBOARD_HINTS;
+
+export function useKeyboardHints(multiline = false, paste = false) {
+  const items = useInputDevice() === "keys" ? TYPING_HINTS : keyboardHints(paste);
   return multiline ? items.map((hint): Hint => hint[0] === "menu" ? ["menu", "Done"] : hint) : items;
 }
 
@@ -53,14 +60,34 @@ const MULTILINE_KEYS = [
   ACTION_KEYS[0], ACTION_KEYS[1], { ...ACTION_KEYS[2], width: 2 }, ACTION_KEYS[3],
   { id: "newline", label: "New line", width: 1 }, { ...ACTION_KEYS[4], label: "Done" },
 ] as const;
-type Special = (typeof MULTILINE_KEYS)[number]["id"] | "speak";
+// Andrea, 28 Dec: with some text copied, Uppercase gives half of its place to Paste. The other keys stay where they are.
+const PASTE_KEY = { id: "paste", label: "Paste", width: 1 } as const;
+const withPaste = <T extends { width: number }>([shift, symbols, ...rest]: readonly T[]) => [{ ...shift, width: 1 }, symbols, PASTE_KEY, ...rest];
+type Special = (typeof MULTILINE_KEYS)[number]["id"] | "speak" | "paste"; // Core 3.2.0: speak
+type ActionKey = { readonly id: Special; readonly label: string; readonly width: number };
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 type VariantKey = { row: number; col: number; keys: string[] };
 // LT is here for its release: held, it types capitals; let go, the keyboard is lowercase again.
 export const repeatKeyboardButton = (action: Action) => action === "a" || action === "x" || action === "lb" || action === "rb" || action === "lt";
 const actionColumns = (actions: readonly { width: number }[]) => actions.flatMap((key, index) => Array<number>(key.width).fill(index));
-const singleLineColumns = actionColumns(ACTION_KEYS);
-const multiLineColumns = actionColumns(MULTILINE_KEYS);
+const BOTTOM_ROWS = [ACTION_KEYS, MULTILINE_KEYS].map((row) => {
+  const plain: readonly ActionKey[] = row, paste: readonly ActionKey[] = withPaste<ActionKey>(row);
+  return { plain: { actions: plain, columns: actionColumns(plain) }, paste: { actions: paste, columns: actionColumns(paste) } };
+});
+
+/** Whether some text is copied, while a keyboard is on screen. */
+function useCopiedText(suspended: boolean) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (suspended) return;
+    let live = true;
+    const look = () => void api.clipboardHasText().then((has) => { if (live) setCopied(has); }, () => {});
+    look();
+    const timer = window.setInterval(look, 1000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [suspended]);
+  return copied;
+}
 const previousCharacter = (value: string, position: number) => Array.from(value.slice(0, position)).at(-1)?.length ?? 0;
 const nextCharacter = (value: string, position: number) => Array.from(value.slice(position))[0]?.length ?? 0;
 
@@ -75,7 +102,7 @@ export function focusKeyboardField<T extends TextField>(input: T | null) {
 }
 
 export function useKeyboard({
-  field, value, onChange, onDone, onTyping, onExitUp, maxLength, multiline = false, external,
+  field, value, onChange, onDone, onTyping, onExitUp, maxLength, multiline = false, external, page = document,
 }: {
   field: RefObject<TextField | null>;
   value: string;
@@ -85,7 +112,8 @@ export function useKeyboard({
   onExitUp?: () => boolean;
   maxLength?: number;
   multiline?: boolean;
-  external?: { edit: (text: string, backspace: boolean) => void; moveCaret: (forward: boolean) => Result };
+  external?: { edit: (text: string, backspace: boolean) => void; moveCaret: (forward: boolean) => Result; paste: () => void };
+  page?: Document;
 }) {
   const [row, setRow] = useState(1);
   const [col, setCol] = useState(0);
@@ -109,10 +137,18 @@ export function useKeyboard({
   const layout = useStore((state) => state.settings?.aster?.keyboardLayout);
   const keys = symbols ? SYMBOLS : keyboardRows(locale, layout);
   const bottom = row === keys.length;
+  const canPaste = useCopiedText(suspended);
+  const bottomRow = BOTTOM_ROWS[multiline ? 1 : 0][canPaste ? "paste" : "plain"];
   // Core 3.2.0 (M32Speak): the Speak key by Space, never on a password or sign-in field (src/eternal/voice/SpeakKey.tsx).
   const speak = useSpeakKey({ field, value, onChange, maxLength, external: !!external });
-  const actions = withSpeakKey<{ id: string; label: string; width: number }>(multiline ? MULTILINE_KEYS : ACTION_KEYS, speak.shown);
-  const columns = speak.shown ? actionColumns(actions) : multiline ? multiLineColumns : singleLineColumns;
+  const actions = withSpeakKey<{ id: string; label: string; width: number }>(bottomRow.actions, speak.shown);
+  const columns = speak.shown ? actionColumns(actions) : bottomRow.columns;
+  // The selection stays on its key when Paste comes or goes.
+  const [pasteShown, setPasteShown] = useState(canPaste);
+  if (pasteShown !== canPaste) {
+    setPasteShown(canPaste);
+    if (bottom && col < 3) setCol(canPaste ? (col === 2 ? 1 : 0) : col === 0 ? 0 : 2);
+  }
   const centerColumn = (index: number) => columns.indexOf(index) + Math.floor((actions[index].width - 1) / 2);
 
   useLayoutEffect(() => {
@@ -144,6 +180,26 @@ export function useKeyboard({
     if (backspace) sound.erase();
   };
 
+  const latestEdit = useRef(edit);
+  latestEdit.current = edit;
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const paste = () => {
+    if (external) return external.paste();
+    void api.readClipboard().then((copied) => {
+      if (!mounted.current) return;
+      const lines = copied.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+      let text = multiline ? lines : lines.replace(/\s*\n\s*/g, " ");
+      const input = field.current;
+      if (maxLength != null && input) {
+        const room = maxLength - input.value.length + (input.selectionEnd ?? 0) - (input.selectionStart ?? 0);
+        // Never half of a character made of two.
+        text = text.slice(0, Math.max(0, room)).replace(/[\uD800-\uDBFF]$/, "");
+      }
+      if (text) latestEdit.current(text);
+    }, () => {});
+  };
+
   const moveCaret = (forward: boolean): Result => {
     if (external) {
       const result = external.moveCaret(forward);
@@ -163,6 +219,11 @@ export function useKeyboard({
 
   // Andrea, 14 Dec: LT held is a temporary uppercase; the key pressed dips for a moment.
   const guide = useFirstVisit("keyboard");
+  // Holding a key for its other forms works with the controller only: the guide is for a keyboard opened with
+  // one, and leaves as soon as the mouse or the physical keyboard is used.
+  const device = useInputDevice();
+  const [padGuide, setPadGuide] = useState(device === "pad");
+  if (padGuide && device !== "pad") setPadGuide(false);
   // Andrea, 14 Dec: the focus glides from key to key instead of jumping: one highlight, moved to the key in focus.
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -204,6 +265,7 @@ export function useKeyboard({
       case "space": edit(" "); return;
       case "back": edit("", true); return;
       case "newline": edit("\n"); return;
+      case "paste": paste(); return;
       case "done": onDone(); return;
       case "speak": speak.start(); return; // Core 3.2.0
       default: edit(upper ? key.toUpperCase() : key);
@@ -301,6 +363,9 @@ export function useKeyboard({
         focusKeyboardField(field.current);
         setSymbols((enabled) => !enabled);
         return;
+      case "r3":
+        if (!repeat && canPaste) press("paste");
+        return "silent";
       case "lb":
       case "rb": return moveCaret(a === "rb") ?? (repeat ? "silent" : undefined);
       default: return false;
@@ -310,7 +375,9 @@ export function useKeyboard({
   const view = (active: boolean) => {
     // The example uses the real layout and variants without changing the user's
     // pending input, sticky modifiers, cursor, or current key.
-    const demo = active && !suspended && !external && !guide.complete && !!document.querySelector(".app");
+    const demo = active && !suspended && !external && padGuide && !guide.complete && !!document.querySelector(".app")
+      // Its first-visit guide lives in Aster's window: in the Control Center over a game it would wait behind the game.
+      && page === document;
     const rows = demo && symbols ? keyboardRows(locale, layout) : keys;
     // The Cyrillic «е» wherever the letters shown are Cyrillic, whichever language chose them.
     const example = rows.some(line => line.includes("е")) ? "е" : "e";
@@ -353,14 +420,16 @@ export function useKeyboard({
             <button type="button" key={id} data-action={id}
               style={{ gridColumn: `span ${width}` }}
               className={"osk-key " + id + (active && !preview && bottom && columns[col] === index ? " is-focused" : "") + (pressed === id ? " is-pressed" : "") + (id === "speak" && speak.live ? " is-live" : "")}
-              aria-label={id === "shift" || id === "symbols" ? t(label) : undefined}
+              aria-label={id === "shift" || id === "symbols" || id === "paste" ? t(label) : undefined}
               aria-pressed={id === "shift" ? upper : id === "symbols" ? symbols : undefined}
               onClick={() => { setRow(keys.length); setCol(centerColumn(index)); press(id); }}>
               {id === "shift" ? <svg viewBox="0 0 24 24" fill={upper ? "currentColor" : "none"} stroke={upper ? "none" : "currentColor"}
                 strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 {(capsLock ? SHIFT_LOCK : shiftHeld ? SHIFT_ON : SHIFT_OFF).map(d => <path key={d} d={d} />)}
               </svg> : id === "speak" ? <SpeakKeyFace live={speak.live} muted={speak.muted} />
-                : id === "symbols" ? (symbols ? "ABC" : "#+=") : t(id === "done" && external ? "Done" : label)}
+                : id === "paste" ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {PASTE.map(d => <path key={d} d={d} />)}
+              </svg> : id === "symbols" ? (symbols ? "ABC" : "#+=") : t(id === "done" && external ? "Done" : label)}
             </button>
           ))}
         </div>
@@ -369,5 +438,5 @@ export function useKeyboard({
     );
   };
 
-  return { handle, view, choosingVariant: !!picker };
+  return { handle, view, choosingVariant: !!picker, canPaste };
 }

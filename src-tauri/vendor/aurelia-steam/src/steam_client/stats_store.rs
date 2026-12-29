@@ -146,17 +146,25 @@ impl StatsStore {
     }
 
     pub fn queue(&self, app_id: u32) -> Option<Queue> {
-        let bytes = std::fs::read(self.queue_path(app_id)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        self.read_queue(app_id).ok().flatten()
+    }
+
+    /// `None` only without a file: one that cannot be read still holds what was earned.
+    fn read_queue(&self, app_id: u32) -> Result<Option<Queue>> {
+        match std::fs::read(self.queue_path(app_id)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Keeps changes; false without known stats.
     pub fn enqueue(&self, app_id: u32, changes: &[(u32, u32)]) -> Result<bool> {
         let _edit = edit_queue();
+        let mut queue = self.read_queue(app_id)?.unwrap_or_default();
         let Some(known) = self.load(app_id) else {
             return Ok(false);
         };
-        let mut queue = self.queue(app_id).unwrap_or_default();
         for &(id, value) in changes {
             queue
                 .changes
@@ -194,7 +202,10 @@ impl StatsStore {
     }
 
     fn remove_sent(&self, app_id: u32, sent: &Queue) {
-        let mut queue = self.queue(app_id).unwrap_or_default();
+        let Ok(queue) = self.read_queue(app_id) else {
+            return;
+        };
+        let mut queue = queue.unwrap_or_default();
         queue.tries = 0;
         queue.changes.retain(|id, change| {
             let Some(sent) = sent.changes.get(id) else {

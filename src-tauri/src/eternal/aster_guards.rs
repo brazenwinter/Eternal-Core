@@ -136,3 +136,123 @@ pub const SPOTIFY_RUNS: bool = true;
 pub fn aster_mode(aster: &serde_json::Value) -> bool {
     aster.pointer("/eternal/asterMode").and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
+
+/// Aster 1.3's Aster Vision (in_game.rs) goes into every DirectX game a few seconds after it takes the screen, anti-cheat
+/// or not. In Core it is off for every game: a switch per game, settings `eternal.asterVision` (an object, a game's id to
+/// true; the row comes with drawing 50), and even switched on only where Core's shared anti-cheat check says clear
+/// (eternal/anticheat.rs). Aster's own switch in Settings › Video and in each game's Properties stays hidden
+/// (src/eternal/asterGuards.ts `ASTER_VISION_ROWS`).
+/// Its Vulkan layer for emulators stays off: Core already runs them borderless (gate file 1.3.0).
+pub const ASTER_VISION_EMULATORS: bool = false;
+
+fn vision_map(aster: Option<&serde_json::Value>) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    aster.and_then(|aster| aster.get("eternal")).and_then(|eternal| eternal.get("asterVision")).and_then(serde_json::Value::as_object)
+}
+
+/// Pure: his switch for this game, off unless it says true. Core 3.5.0 (drawing 50): also off while the game is held for the
+/// first minute of its frame rate comparison (settings `eternal.asterVisionHeld`, src/eternal/vision/vision.tsx).
+pub fn aster_vision_chosen(aster: Option<&serde_json::Value>, id: &str) -> bool {
+    vision_map(aster).and_then(|games| games.get(id)).and_then(serde_json::Value::as_bool).unwrap_or(false) && !vision_held(aster, id)
+}
+
+/// Pure: the game is in its minute without Aster Vision (the comparison's first half).
+pub fn vision_held(aster: Option<&serde_json::Value>, id: &str) -> bool {
+    aster.and_then(|aster| aster.pointer("/eternal/asterVisionHeld")).and_then(serde_json::Value::as_array)
+        .is_some_and(|list| list.iter().any(|held| held.as_str() == Some(id)))
+}
+
+/// Pure: whether any game has it switched on (Aster Vision's thread runs only then).
+pub fn aster_vision_any_chosen(aster: Option<&serde_json::Value>) -> bool {
+    vision_map(aster).is_some_and(|games| games.values().any(|on| on.as_bool() == Some(true)))
+}
+
+fn with_aster<T>(app: &tauri::AppHandle, read: impl FnOnce(Option<&serde_json::Value>) -> T) -> T {
+    use tauri::Manager;
+    let state = app.state::<crate::store::AppState>();
+    let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+    read(user.settings.aster.as_ref())
+}
+
+/// His switch for this game alone, without the anti-cheat check: cheap, for a loop.
+pub fn aster_vision_switched_on(app: &tauri::AppHandle, id: &str) -> bool { with_aster(app, |aster| aster_vision_chosen(aster, id)) }
+
+pub fn aster_vision_any(app: &tauri::AppHandle) -> bool { with_aster(app, aster_vision_any_chosen) }
+
+/// Switched on and clear. Reads the game's folder the first time: only from Aster Vision's own thread.
+pub fn aster_vision(app: &tauri::AppHandle, id: &str) -> bool {
+    aster_vision_switched_on(app, id) && crate::eternal::anticheat::check_id(app, id).clear()
+}
+
+/// The same without waiting, for the launch window: an answer not known yet counts as not clear this time.
+pub fn aster_vision_now(app: &tauri::AppHandle, id: &str) -> bool {
+    aster_vision_switched_on(app, id) && crate::eternal::anticheat::clear_now_id(app, id)
+}
+
+/// Aster 1.3 asks a window that was made larger to draw a copy of itself (PrintWindow with PW_RENDERFULLCONTENT,
+/// gaming_mode/session/fixed_picture.rs) to find a launcher that draws its menu twice. Core stopped asking games for
+/// copies of themselves on 21 Dec (eternal/first_frame.rs: suspected in an anti-cheat crash). So only where the shared
+/// anti-cheat check already says clear for the window's program; anywhere else, or before the answer is known, Core
+/// fills the window as 3.4.0 did.
+#[cfg(windows)]
+pub fn window_picture_allowed(window: windows_sys::Win32::Foundation::HWND) -> bool {
+    let mut pid = 0;
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(window, &mut pid) };
+    pid != 0 && crate::launcher::exe_of(pid).is_some_and(|exe| crate::eternal::anticheat::clear_now_exe(&exe))
+}
+
+/// Aster 1.3's own button for its performance overlay over the game (performance_overlay.rs, drawn by Aster Vision).
+/// Off in Core so that two overlays never run: Core's overlay (eternal/perf_overlay) wins. The page side is
+/// src/eternal/asterGuards.ts `ASTER_OVERLAY_BUTTON`.
+pub const ASTER_OVERLAY: bool = false;
+
+/// Aster 1.3 signs in to Windows by itself and locks the PC on leaving Gaming Mode (console_logon.rs). Off in Core until
+/// he turns it on: settings `eternal.windowsSignIn` (true = on; the row comes with drawing 52).
+pub fn windows_sign_in(app: &tauri::AppHandle) -> bool { with_aster(app, windows_sign_in_chosen) }
+
+/// Pure: off unless it says true.
+pub fn windows_sign_in_chosen(aster: Option<&serde_json::Value>) -> bool {
+    aster.and_then(|aster| aster.pointer("/eternal/windowsSignIn")).and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod aster_13_tests {
+    use serde_json::json;
+
+    #[test]
+    fn aster_vision_is_off_for_every_game_until_switched_on_for_one() {
+        assert!(!super::ASTER_VISION_EMULATORS);
+        assert!(!super::aster_vision_chosen(None, "steam:1"));
+        assert!(!super::aster_vision_chosen(Some(&json!({ "eternal": {} })), "steam:1"));
+        let one = json!({ "eternal": { "asterVision": { "steam:1": true, "steam:2": false, "steam:3": "yes" } } });
+        assert!(super::aster_vision_chosen(Some(&one), "steam:1"));
+        assert!(!super::aster_vision_chosen(Some(&one), "steam:2"));
+        assert!(!super::aster_vision_chosen(Some(&one), "steam:3"));
+        assert!(!super::aster_vision_chosen(Some(&one), "steam:4"));
+        assert!(super::aster_vision_any_chosen(Some(&one)));
+        assert!(!super::aster_vision_any_chosen(Some(&json!({ "eternal": { "asterVision": { "steam:2": false } } }))));
+        // Aster's own "on for every game" switch says nothing in Core.
+        assert!(!super::aster_vision_any_chosen(Some(&json!({ "gameCompositorOff": {} }))));
+    }
+
+    #[test]
+    fn aster_overlay_button_and_windows_sign_in_are_off() {
+        assert!(!super::ASTER_OVERLAY);
+        assert!(!super::windows_sign_in_chosen(None));
+        assert!(!super::windows_sign_in_chosen(Some(&json!({ "eternal": { "windowsSignIn": "true" } }))));
+        assert!(super::windows_sign_in_chosen(Some(&json!({ "eternal": { "windowsSignIn": true } }))));
+    }
+
+    #[test]
+    fn a_held_game_has_no_aster_vision_until_its_first_minute_is_measured() {
+        let on = json!({ "eternal": { "asterVision": { "steam:1": true }, "asterVisionHeld": ["steam:1"] } });
+        assert!(!super::aster_vision_chosen(Some(&on), "steam:1"));
+        let free = json!({ "eternal": { "asterVision": { "steam:1": true }, "asterVisionHeld": ["steam:2"] } });
+        assert!(super::aster_vision_chosen(Some(&free), "steam:1"));
+        assert!(!super::vision_held(None, "steam:1"));
+    }
+}
+
+/// Aster 1.3 puts OptiScaler into every game that can use it with one switch (optiscaler.rs `optiscaler_auto`,
+/// `put_by_itself`). Left out of Core: OptiScaler goes in one game at a time, from Core's Game settings page, with Core's
+/// anti-cheat block (eternal/optiscaler.rs).
+pub const OPTISCALER_EVERY_GAME: bool = false;

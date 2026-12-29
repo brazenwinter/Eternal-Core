@@ -117,9 +117,44 @@ pub fn needs_asking(vendor: u16, product: u16, name: &str) -> bool {
 }
 
 /// The kind, family and plain name of a pad, from its USB ids and the name it reports (his answer first).
+/// Core 3.4.0 (his "8bitdo arcade controller just seen as an Xbox pad in core"): a pad SDL names only as an Xbox pad under
+/// Microsoft's ids (045e:02ff, as Xbox-licensed pads come in) takes the kind of the one controller Windows lists under those
+/// ids by its own name ("8BitDo Arcade Controller for Xbox (wired)"). With two of them there (his real Xbox pad on a cable
+/// too) Core can't tell which is which and leaves both as they were, so his Xbox pad is never relabelled.
 pub fn identify(vendor: u16, product: u16, name: &str) -> Identity {
     if let Some(kind) = learned(vendor, product, name) { return described(kind, None); }
-    by_table(vendor, product, name)
+    let found = by_table(vendor, product, name);
+    if vendor == 0x045e && matches!(found.kind, "xbox" | "generic") {
+        if let Some(kind) = BEHIND.read().ok().and_then(|list| behind_in(&list, vendor, product)) { return described(kind, None); }
+    }
+    found
+}
+
+/// Core 3.4.0: Windows' own names for the controllers it lists (vendor, product, name), from the controller list
+/// (devices.rs), kept for `identify`.
+static BEHIND: RwLock<Vec<(u16, u16, String)>> = RwLock::new(Vec::new());
+
+/// Core 3.4.0: the controller list (devices.rs) hands over Windows' names each time it is read.
+pub fn note_windows_names(list: Vec<(u16, u16, String)>) {
+    let Ok(mut slot) = BEHIND.write() else { return };
+    if *slot == list { return; }
+    for (vendor, product, name) in &list {
+        if *vendor == 0x045e && slot.iter().all(|(v, p, n)| (v, p, n) != (vendor, product, name))
+            && !matches!(by_table(*vendor, *product, name).kind, "xbox" | "generic") {
+            crate::log::info(&format!("[core:pads] {vendor:04x}:{product:04x} is \"{name}\" by Windows' name"));
+        }
+    }
+    *slot = list;
+}
+
+/// Pure: the kind Windows' name gives the one controller listed under these ids; None with none, two or more, or a name that
+/// says only Xbox.
+fn behind_in(list: &[(u16, u16, String)], vendor: u16, product: u16) -> Option<&'static str> {
+    let mut same = list.iter().filter(|(v, p, _)| (*v, *p) == (vendor, product));
+    let (_, _, name) = same.next()?;
+    if same.next().is_some() { return None; }
+    let kind = by_table(vendor, product, name).kind;
+    (!matches!(kind, "xbox" | "generic")).then_some(kind)
 }
 
 /// The shared list alone (kinds.json), without his answers.
@@ -207,6 +242,21 @@ pub fn change_line(connected: bool, name: &str, vendor: u16, product: u16, drive
     let name = if name.trim().is_empty() { who.label } else { name.trim() };
     format!("[core:pads] {} {name} {vendor:04x}:{product:04x} kind={} family={} via={driver}",
         if connected { "connected" } else { "disconnected" }, who.kind, who.family)
+}
+
+#[cfg(test)]
+mod behind_tests {
+    use super::*;
+
+    #[test]
+    fn an_xbox_named_pad_takes_the_kind_windows_names_only_when_it_is_alone() {
+        let arcade = (0x045e, 0x02ff, "8BitDo Arcade Controller for Xbox (wired)".to_string());
+        let xbox = (0x045e, 0x02ff, "Xbox Wireless Controller".to_string());
+        assert_eq!(behind_in(&[arcade.clone()], 0x045e, 0x02ff), Some("arcade"));
+        assert_eq!(behind_in(&[arcade.clone(), xbox.clone()], 0x045e, 0x02ff), None, "two at once: never relabel his Xbox pad");
+        assert_eq!(behind_in(&[xbox], 0x045e, 0x02ff), None);
+        assert_eq!(behind_in(&[arcade], 0x045e, 0x0b13), None);
+    }
 }
 
 #[cfg(test)]

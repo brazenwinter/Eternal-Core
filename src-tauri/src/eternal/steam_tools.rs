@@ -65,9 +65,40 @@ pub fn restart(while_closed: impl FnOnce()) -> Result<(), String> {
     // Core 3.3.0: neither a move nor an update that needs Steam closed starts in between, and it never starts Steam into one.
     #[cfg(windows)]
     let _permit = crate::aurelia_library::start_permit_here()?;
-    let client = close()?;
+    let client = match close() {
+        Ok(client) => client,
+        Err(error) => {
+            // Core 3.4.0 (code check N0242): Steam was already asked to close; if it takes longer than the wait, it is
+            // started again (quietly) once it does close, instead of staying closed.
+            if error == "Steam didn't close" { start_again_once_closed(); }
+            return Err(error);
+        }
+    };
     while_closed();
     std::process::Command::new(&client).arg("-silent").spawn().map(|_| ()).map_err(|error| format!("Couldn't start Steam: {error}"))
+}
+
+/// Waits up to three minutes for a slow Steam to finish closing, then starts it again with `-silent` (under the start
+/// permit, so never into a move or an update that needs it closed).
+fn start_again_once_closed() {
+    let Some(client) = crate::library::steam::steam_client() else { return };
+    let _ = std::thread::Builder::new().name("core-steam-reopen".into()).spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while steam_running() {
+            if Instant::now() >= deadline { crate::log::warn("[core:steam] Steam still hasn't closed after 3 minutes; left as it is"); return; }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        #[cfg(windows)]
+        let Ok(_permit) = crate::aurelia_library::start_permit_here() else {
+            crate::log::warn("[core:steam] Steam closed late, but something that needs it closed is running; not started again");
+            return;
+        };
+        match std::process::Command::new(&client).arg("-silent").spawn() {
+            Ok(_) => crate::log::info("[core:steam] Steam closed late; started again quietly"),
+            Err(error) => crate::log::warn(&format!("[core:steam] Steam closed late and couldn't start again: {error}")),
+        }
+    });
 }
 
 /// Closes Steam the way Steam closes itself (`-shutdown`) and waits for it; Steam's own program path back. Core 3.0.0:

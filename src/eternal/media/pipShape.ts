@@ -71,6 +71,24 @@ export function cropFromDetect(meta: unknown, width: number, height: number): Cr
   return tidy({ top: y / height, bottom: (height - y - h) / height, left: x / width, right: (width - x - w) / width });
 }
 
+/** Core 3.4.0 (his 26 Dec report, "I thought black bars were not supposed to be in PIP?"): the mpv Core ships is the
+ *  LGPL build, which has no cropdetect, so the bars were never found for Stremio. The bbox filter is there: it reports the
+ *  box around everything brighter than black (lavfi.bbox.x1/x2/y1/y2), read the same way. */
+export const BBOX_KEYS = ["lavfi.bbox.x1", "lavfi.bbox.x2", "lavfi.bbox.y1", "lavfi.bbox.y2"];
+export function cropFromBbox(meta: unknown, width: number, height: number): Crop | null {
+  if (!meta || typeof meta !== "object" || !(width > 0 && height > 0)) return null;
+  const read = (key: string) => Number((meta as Record<string, unknown>)[`lavfi.bbox.${key}`]);
+  const x1 = read("x1"), x2 = read("x2"), y1 = read("y1"), y2 = read("y2");
+  if (![x1, x2, y1, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1) return null;
+  return tidy({ top: y1 / height, bottom: (height - 1 - y2) / height, left: x1 / width, right: (width - 1 - x2) / width });
+}
+
+/** 3.4.0: a series keeps its shape from one episode to the next: "The Long Signal · S2 E3" → "the long signal". */
+export function showKeyOf(title: string): string | null {
+  const match = /^(.+?)\s+·\s+S\d+\s*E\d+/i.exec(title.trim());
+  return match ? match[1].trim().toLowerCase() : null;
+}
+
 /** mpv's video-crop value for a crop ("WxH+X+Y" in the video's pixels). */
 export function mpvCrop(crop: Crop, width: number, height: number): string {
   const x = Math.round(width * crop.left), y = Math.round(height * crop.top);

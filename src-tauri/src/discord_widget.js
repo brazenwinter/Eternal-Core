@@ -471,10 +471,12 @@
   // Conversation → friend from the client's loaded DMs, drawn or not, so a pinned
   // conversation and the same friend's presence are one person.
   let owners;
-  try { owners = window.__asterDiscordCalls?.dmOwners?.(accountId); } catch { /* Discord is starting. */ }
+  const others = [];
+  try { owners = window.__asterDiscordCalls?.dmOwners?.(accountId, others); } catch { /* Discord is starting. */ }
   const dmByUser = new Map();
   if (owners) {
     state.dmOwners = owners;
+    state.dmOthers = others;
     for (const [channel, user] of Object.entries(owners)) dmByUser.set(user, dmByUser.has(user) ? null : channel);
     for (const friend of friends) friend.recipientId ??= owners[friend.id];
   }
@@ -641,10 +643,18 @@
   }
   const friendsPage = location.pathname.replace(/\/$/, "") === "/channels/@me";
   const friendsTab = currentFriendTab();
+  let findFriend;
+  const friendOf = (row, name) => {
+    try {
+      findFriend ??= window.__asterDiscordCalls?.friendFinder?.(accountId) ?? (() => undefined);
+      return findFriend(row.querySelector('[class*="userTagUsername"]')?.textContent?.trim().replace(/^@/, ""), name);
+    } catch { return undefined; /* Discord is starting. */ }
+  };
   const people = unique([...document.querySelectorAll('[class*="peopleListItem"]')].map(el => {
-    const id = personId(el);
-    const incoming = labelled(el, /^(accept|accetta|accepter|annehmen|aceptar|принять)$/i) || el.querySelector('[class*="actionAccept"]');
     const name = displayName(el) || title(el);
+    // Requests and blocked accounts are not friends: nothing but the row itself may name them.
+    const id = personId(el) || (friendsTab === "blocked" || friendsTab === "pending" ? undefined : friendOf(el, name));
+    const incoming = labelled(el, /^(accept|accetta|accepter|annehmen|aceptar|принять)$/i) || el.querySelector('[class*="actionAccept"]');
     const summary = friendsTab === "blocked" || friendsTab === "pending" ? { status: statusOf(el) } : activity(id, el);
     // Unidentified rows are display-only and can never be used to address a DM.
     const localKey = el.getAttribute("data-list-item-id") || el.querySelector('[class*="userTagUsername"]')?.textContent?.trim() || name;

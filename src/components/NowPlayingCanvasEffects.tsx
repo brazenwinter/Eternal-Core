@@ -1,6 +1,7 @@
 // Adapted from Now Playing 2.5.2 by LoZazaMastro (MIT). See src-tauri/resources/Now-Playing-LICENSE.txt.
 // Flower and Circle formula attribution: src-tauri/resources/Audible-Visuals-LICENSE.txt.
 import { useEffect, useRef } from "react";
+import { outOfSight } from "../store";
 import { readVisualLevels, visualResponse, type VisualLevels } from "./nowPlayingVisualInput";
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -68,7 +69,7 @@ export function OceanLayer({ playing, readLevels }: { playing: boolean; readLeve
     }
 
     function render(time: number) {
-      if (document.hidden) { animationFrame = window.requestAnimationFrame(render); return; }
+      if (outOfSight()) { animationFrame = window.requestAnimationFrame(render); return; }
       if (resizePending) resizeCanvas();
       const frameSeconds = Math.min(.048, Math.max(0, (time - lastTime) / 1000));
       const delta = reducedMotion.matches ? 0 : frameSeconds;
@@ -245,7 +246,7 @@ export function ParticleVisualizerLayer(props: {
 
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const render = (now: number) => {
-      if (document.hidden) { frame = window.requestAnimationFrame(render); return; }
+      if (outOfSight()) { frame = window.requestAnimationFrame(render); return; }
       const time = reducedMotion.matches ? 0 : Math.max(0, (now - start) / 1000);
       const delta = Math.min(.05, Math.max(0, (now - last) / 1000));
       last = now;

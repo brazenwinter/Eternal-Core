@@ -10,6 +10,7 @@ import { resumeFrom } from "./resume";
 import { markPlayed, saveProgress, useMusicMemory } from "./state";
 import { PIP_STATE_EVENT, type PipState } from "../media/pip";
 import { pipEpisodeDone, pipFollowed, pipSaveDue } from "./pipFollow";
+import { reportProblem } from "../notices/problem";
 
 export type EpisodeLike = { id: string; title: string; show?: string | null; art?: string | null; start?: number; seconds?: number };
 
@@ -40,6 +41,8 @@ export function watchYouTubeEpisode(episode: EpisodeLike) {
  *  while the address is looked up (or taken from the look-up made ahead, see prefetchEpisodeVideo), then the video takes
  *  its place in the same window. Each step's time goes to the log under [core:music]. */
 export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string | null) {
+  // 3.4.0 (code check N0477/N1236): a newer press, or the window being closed, ends this one's work after each wait.
+  const mine = ++pipRequest;
   const show = episode.show ?? showTitle ?? null;
   const title = show ? `${show} · ${episode.title}` : episode.title;
   const pressed = performance.now();
@@ -55,8 +58,10 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
     const extra = { episode: { id: episode.id, title: episode.title, show, art: episode.art ?? null }, closed: episodeClosed(episode.id) };
     watchPipEpisode();
     const opened = await openInPip({ kind: "waiting", at: guess || 0, title, art: episode.art ?? null }, "Podcasts (video episode)", "YouTube Music", extra);
+    if (mine !== pipRequest) return;
     if (opened) musicLog(`pip: window up ${since()} ms after the press, ${ready ? "the address already found ahead" : "looking up the address"}`);
     const found = await lookup;
+    if (mine !== pipRequest) { musicLog("pip: a newer press (or a close) came while the address was looked up; nothing more to do"); return; }
     if (found) {
       const start = resumeFrom(useMusicMemory.getState().progress[`ytm:${episode.id}`], episode.start, episode.seconds ?? found.duration ?? undefined);
       const source = { kind: "mpv" as const, url: found.url, at: start || 0, title };
@@ -65,14 +70,23 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
         if (how === "filled") { musicLog(`pip: the video took the window's place ${since()} ms after the press`); return; }
         if (how === "gone") { musicLog("pip: the window was closed before the video was found; nothing more to do"); return; }
       } else if (await openInPip(source, "Podcasts (video episode)", "YouTube Music", extra)) return;
-    } else if (opened) {
-      const { closePip } = await import("../media/pipPlayer");
-      await closePip();
+    } else {
+      // 3.4.0 (his 3.3.0 tour 6): YouTube refused Core's own look-up, so the video plays in Core's signed-in YouTube page,
+      // inside the same small window (B, holding B and Home + Start work as for any video; full screen only on ask).
+      // 3.3.0 opened Core's YouTube page full screen here, with no way out but closing it.
+      const youtube = { kind: "youtube" as const, id: episode.id, at: guess || 0, title, art: episode.art ?? null };
+      if (opened) {
+        const how = fillPip(youtube);
+        if (how === "filled") { musicLog(`pip: no address for Core's own player; Core's signed-in YouTube page plays it in the window (${since()} ms)`); return; }
+        if (how === "gone") { musicLog("pip: the window was closed before the video was found; nothing more to do"); return; }
+      } else if (await openInPip(youtube, "Podcasts (video episode, YouTube page)", "YouTube Music", extra)) return;
     }
   } catch (error) { console.warn("[core:music] watch in picture in picture", error); }
-  musicLog(`pip: no video address for the episode after ${since()} ms; opening Core's YouTube page instead`);
-  toast(t("That video wouldn't open in the corner just now. Here it is full screen instead."), "info");
-  watchYouTubeEpisode(episode);
+  if (mine !== pipRequest) return; // 3.4.0 (code check N1236, fixes slice): closed or pressed again meanwhile
+  musicLog(`pip: the episode's video didn't open in the window after ${since()} ms; offered full screen`);
+  // 3.4.0 (tour 6): full screen only when he asks for it.
+  reportProblem({ area: "pip", what: t("That video wouldn't open in the corner just now."), why: t("Core's YouTube page can show it full screen."),
+    action: { label: t("Full screen"), run: () => watchYouTubeEpisode(episode) } });
 }
 
 // ---- 3.3.0 (M3): an episode in picture in picture keeps its place ----
@@ -80,8 +94,12 @@ export async function watchEpisodeInPip(episode: EpisodeLike, showTitle?: string
 /** What closing picture in picture does with YouTube Music's page player: if the page holds this same episode (he started
  *  it as audio first, as on his tour), it's moved to where the video got to and left paused, instead of playing on from its
  *  old place; anything else that was playing carries on as before. */
+let pipRequest = 0;
 function episodeClosed(id: string) {
   return (report: { position: number }, resume: () => void) => {
+    // N1238 (fixes slice) needed no flag after the join: the steady slice's tour 6 keeps the window for Core's YouTube page
+    // instead of closing it for a full-screen fallback, so every close here is his.
+    pipRequest++; // N1236: closed by him: a look-up still running for it does nothing when it ends
     void youtubeMusicQueue().then((queue) => {
       const same = videoOf(queue?.current?.uri) === id;
       if (!same) { resume(); return; }
@@ -176,6 +194,8 @@ async function check() {
   if (!player || videoOf(queue?.current?.uri) !== episode.id) { if (++misses > 3) stop(); return; }
   misses = 0;
   if (player.duration > 30 && player.elapsed > player.duration - 20) { markPlayed(`ytm:${episode.id}`, true); stop(); return; }
+  // 3.4.0 (code check N1237): paused audio (picture in picture may be playing the same episode) doesn't overwrite the place.
+  if (!player.playing) return;
   if (player.elapsed > 5) saveProgress(`ytm:${episode.id}`, { position: player.elapsed, duration: player.duration, at: Date.now(),
     show: episode.show, title: episode.title, audio: "", art: episode.art });
 }

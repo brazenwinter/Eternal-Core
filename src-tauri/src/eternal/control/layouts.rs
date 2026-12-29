@@ -180,7 +180,9 @@ const SOURCES: [(&str, &str); 10] = [
 pub fn convert(root: &Node, kind: &str) -> Conversion {
     let mappings = root.get("controller_mappings").unwrap_or(root);
     let mut out = Conversion { profile: Profile::default_for(kind), ..Conversion::default() };
-    out.steam_actions = mappings.get("actions").is_some_and(|actions| !actions.entries().is_empty());
+    // Core 3.4.0 (N0027): Steam writes an "actions" block for ordinary layouts too, each set marked "legacy_set" "1"; only a set
+    // without that mark is built on Steam's own in-game actions.
+    out.steam_actions = mappings.get("actions").is_some_and(|actions| actions.entries().iter().any(|(_, set)| set.str("legacy_set") != Some("1")));
     let groups: Vec<&Node> = mappings.all("group").collect();
     let group = |id: &str| groups.iter().copied().find(|group| group.str("id") == Some(id));
     let Some(preset) = mappings.all("preset").next() else { return out };
@@ -201,6 +203,11 @@ pub fn convert(root: &Node, kind: &str) -> Conversion {
                     out.total += 1;
                     let became = binding_of(&line);
                     if !has_control(kind, control) { out.left_out.push((name.to_owned(), "Not on this controller".into())); continue; }
+                    // Core 3.4.0 (N1155): a trigger is read as a pull, so only its plain press comes across.
+                    if matches!(control, "lt" | "rt") && activator != "full_press" && matches!(became, Became::Binding(_)) {
+                        out.left_out.push((name.to_owned(), "A kind of press Core doesn't have on a trigger".into()));
+                        continue;
+                    }
                     match became {
                         Became::Binding(binding) => {
                             let presses = out.profile.presses.entry(control.to_owned()).or_insert_with(Presses::default);
@@ -259,8 +266,11 @@ pub fn convert(root: &Node, kind: &str) -> Conversion {
                 each("click", if stick == "ls" { "l3" } else { "r3" }, &format!("{label} press"), &mut out);
             }
             "left_trackpad" | "right_trackpad" => {
-                let pad = if kind == "dualsense" { "touchpad" } else if source == "left_trackpad" { "trackpad_l" } else { "trackpad_r" };
-                if !has_control(kind, pad) { out.total += 1; out.left_out.push((label.clone(), "Not on this controller".into())); continue; }
+                // Core 3.4.0 (N1156): on a DualSense each side is kept as its half (trackpad_l/_r); after the loop one side alone
+                // becomes the whole touchpad, and both sides split it.
+                let pad = if source == "left_trackpad" { "trackpad_l" } else { "trackpad_r" };
+                let has = if kind == "dualsense" { has_control(kind, "touchpad") } else { has_control(kind, pad) };
+                if !has { out.total += 1; out.left_out.push((label.clone(), "Not on this controller".into())); continue; }
                 let mut tune = PadTune::default();
                 let how: String = match mode {
                     "absolute_mouse" | "mouse_region" => { tune.mode = "trackball".into(); "Trackball mouse".into() }
@@ -291,20 +301,51 @@ pub fn convert(root: &Node, kind: &str) -> Conversion {
                 };
                 out.rows.push((label.clone(), how));
                 out.profile.pads.insert(pad.into(), tune);
-                let press = if pad == "trackpad_r" { "rpad" } else { "touchpad" }; // the right pad's click (SDL MISC2, model.rs)
+                let press = if pad == "trackpad_r" && kind != "dualsense" { "rpad" } else { "touchpad" }; // the right pad's click (SDL MISC2, model.rs)
+                let before = out.profile.bindings.get(press).cloned();
                 each("click", press, &format!("{label} press"), &mut out);
+                // The DualSense has one click for both sides: a second, different one is left out.
+                if let Some(before) = before {
+                    if out.profile.bindings.get(press) != Some(&before) {
+                        out.profile.bindings.insert(press.into(), before);
+                        out.came = out.came.saturating_sub(1);
+                        out.left_out.push((format!("{label} press"), "The touchpad has one click".into()));
+                    }
+                }
             }
             "gyro" => {
                 if !has_control(kind, "gyro") { out.total += 1; out.left_out.push(("Gyro".into(), "Not on this controller".into())); continue; }
                 let mut tune = GyroTune { mode: match mode { "joystick_camera" | "joystick_move" => "stick", _ => "mouse" }.into(), ..GyroTune::default() };
                 if out.profile.gyro.mode == "flick" && tune.mode == "mouse" { tune.mode = "flick".into(); }
                 let settings = group.get("settings");
-                tune.when = if settings.and_then(|s| s.str("gyro_button")).is_some() { if kind == "steam2026" { "grip" } else { "touch" } } else { "always" }.into();
-                let when = match tune.when.as_str() { "grip" => ", while gripping", "touch" => ", while touched", _ => "" };
+                // Core 3.4.0 (N1153): a condition this controller can meet: gripping (Steam Controller 2026), a touch on the
+                // DualSense's touchpad (marked below), else L2 half pulled.
+                tune.when = if settings.and_then(|s| s.str("gyro_button")).is_some() {
+                    if kind == "steam2026" { "grip" } else if has_control(kind, "touchpad") { "touch" } else { "lt_half" }
+                } else { "always" }.into();
+                let when = match tune.when.as_str() { "grip" => ", while gripping", "touch" => ", while touched", "lt_half" => ", while L2 is half pulled", _ => "" };
                 out.rows.push(("Gyro".into(), format!("{}{when}", if tune.mode == "stick" { "Stick" } else { "Mouse" })));
                 out.profile.gyro = tune;
             }
             _ => { out.total += 1; out.left_out.push((label.clone(), "Not on this controller".into())); }
+        }
+    }
+    if kind == "dualsense" {
+        let (left, right) = (out.profile.pads.remove("trackpad_l"), out.profile.pads.remove("trackpad_r"));
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                out.profile.pads.insert("touchpad".into(), PadTune { split: true, ..PadTune::default() });
+                out.profile.pads.insert("trackpad_l".into(), left);
+                out.profile.pads.insert("trackpad_r".into(), right);
+            }
+            (Some(one), None) | (None, Some(one)) => { out.profile.pads.insert("touchpad".into(), one); }
+            (None, None) => {}
+        }
+        // A gyro that runs while touched: the touchpad (or both halves) counts as the touch.
+        if out.profile.gyro.when == "touch" {
+            let split = out.profile.pads.get("touchpad").is_some_and(|tune| tune.split);
+            let names: &[&str] = if split { &["trackpad_l", "trackpad_r"] } else { &["touchpad"] };
+            for name in names { out.profile.pads.entry((*name).into()).or_default().gyro_touch = true; }
         }
     }
     // Rows for back buttons that came across ("L4: Two-hand").
@@ -680,6 +721,33 @@ mod tests {
         assert!(!converted.steam_actions); // the in-game action sits in an inactive group
         assert_eq!(converted.total, 7);
         assert_eq!(converted.came, 6);
+    }
+
+    #[test]
+    fn on_a_dualsense_two_pad_sides_split_the_touchpad_and_the_gyro_can_turn_on() {
+        let converted = convert(&parse(ELDEN).unwrap(), "dualsense");
+        let pads = &converted.profile.pads;
+        assert!(pads.get("touchpad").is_some_and(|tune| tune.split));
+        assert_eq!(pads.get("trackpad_l").map(|pad| pad.mode.as_str()), Some("radial"));
+        assert_eq!(pads.get("trackpad_r").map(|pad| pad.mode.as_str()), Some("trackball"));
+        assert_eq!(converted.profile.gyro.when, "touch");
+        assert!(pads.get("trackpad_l").is_some_and(|pad| pad.gyro_touch) && pads.get("trackpad_r").is_some_and(|pad| pad.gyro_touch));
+        assert_eq!(converted.profile.binding("touchpad", false), "mouse:left");
+        // No pad at all: the gyro runs while L2 is half pulled.
+        assert_eq!(convert(&parse(ELDEN).unwrap(), "pro3").profile.gyro.when, "lt_half");
+    }
+
+    #[test]
+    fn ordinary_action_sets_are_not_steams_in_game_actions_and_trigger_presses_are_left_out() {
+        let legacy = r##""controller_mappings" { "actions" { "Default" { "title" "#Set_Default" "legacy_set" "1" } }
+            "group" { "id" "0" "mode" "trigger" "inputs" { "edge" { "activators" { "Full_Press" { "bindings" { "binding" "xinput_button TRIGGER_LEFT" } } "Long_Press" { "bindings" { "binding" "key_press G" } } } } } }
+            "preset" { "id" "0" "group_source_bindings" { "0" "left_trigger active" } } }"##;
+        let converted = convert(&parse(legacy).unwrap(), "xbox");
+        assert!(!converted.steam_actions);
+        assert!(converted.profile.presses.get("lt").is_none());
+        assert!(converted.left_out.iter().any(|(_, why)| why == "A kind of press Core doesn't have on a trigger"));
+        let native = r##""controller_mappings" { "actions" { "InGame" { "title" "#Set_InGame" "StickPadGyro" { } } } }"##;
+        assert!(convert(&parse(native).unwrap(), "xbox").steam_actions);
     }
 
     #[test]

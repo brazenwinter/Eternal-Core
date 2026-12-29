@@ -153,3 +153,11 @@ test("3.3.0 review: an error clip's place never reaches Continue watching, and i
   assert.ok(failed.indexOf("clips.current.add(url)") < failed.indexOf("tryNext(true)"));
   assert.match(hook, /errorClip\(duration: number\) \{\n\s*if \(clips\.current\.has\(playingUrl\.current\)\) return true;/);
 });
+
+test("3.4.0 (N0549): [EN] and [TR] alone are language tags, not Easynews or Torrin", () => {
+  assert.equal(serviceOf("Some.Film.2024.1080p [EN]"), undefined);
+  assert.equal(serviceOf("Some Film (TR) 720p"), undefined);
+  assert.equal(serviceOf("[EN+] Some.Film.2024"), "Easynews");
+  assert.equal(serviceOf("(Instant TR) Some Film"), "Torrin");
+  assert.equal(serviceOf("[RD+] Some.Film [EN]"), "Real-Debrid");
+});

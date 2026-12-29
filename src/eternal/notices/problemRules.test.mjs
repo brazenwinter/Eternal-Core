@@ -51,3 +51,14 @@ test("Core's own code no longer says the vague lines the 2.5.0 review listed", (
   assert.ok(!read("../forge/background.ts").includes('"something went wrong"'));
   assert.ok(!/toast\(String\(error\)/.test(read("../media/capture.ts") + read("../controlCenter/perfTiles.tsx")), "no raw error text in a toast");
 });
+
+test("3.4.0 (N0476): headers, bearer values and JSON secrets are withheld", () => {
+  const header = scrubDetail("request failed: Authorization: Bearer abc.def; next");
+  assert.ok(!header.includes("abc.def"), header);
+  const cookie = scrubDetail("Cookie: A=1; B=2; C=3");
+  assert.ok(!/B=2|C=3/.test(cookie), cookie);
+  const json = scrubDetail({ token: "s3cr3t", user: "vonn" });
+  assert.ok(!json.includes("s3cr3t"), json);
+  assert.ok(json.includes("vonn"));
+  assert.ok(!scrubDetail("bearer qwerty123").includes("qwerty123"));
+});

@@ -80,7 +80,7 @@ function WeatherSummary() {
   const description = Number.isFinite(weather.weather_code) ? t(weatherConditionName(weather.weather_code)) : "";
   const label = [name, description, temperature].filter(Boolean).join(" · ");
   return <span className="np-weather" role="img" aria-label={label} title={label}>
-    {description && <WeatherMark code={weather.weather_code} />}
+    {description && <WeatherMark code={weather.weather_code} isDay={typeof weather.is_day === "number" ? weather.is_day === 1 : undefined} />}
     <b>{temperature}</b>
   </span>;
 }

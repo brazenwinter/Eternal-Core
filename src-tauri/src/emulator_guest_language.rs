@@ -114,8 +114,10 @@ fn keep_backup(backup: &Path, original: &[u8]) -> Result<(), &'static str> {
 }
 
 /// A value the user chose in the emulator stays: only the default or Aster's own last value moves.
+/// N0741 (Core 3.4.0): once Aster has written a value, a return to the default (English) is the player's own choice and
+/// stays; the default moves only while Aster hasn't written anything yet.
 fn may_change(current: u32, default: u32, ours: Option<u32>) -> bool {
-    current == default || ours == Some(current)
+    match ours { Some(value) => value == current, None => current == default }
 }
 
 fn sidecar(file: &Path, extension: &str) -> PathBuf {
@@ -372,5 +374,6 @@ mod tests {
         assert!(may_change(4, 1, Some(4)));
         assert!(!may_change(3, 1, Some(4)));
         assert!(!may_change(3, 1, None));
+        assert!(!may_change(1, 1, Some(4)), "N0741: English picked by hand after Aster's Italian stays");
     }
 }

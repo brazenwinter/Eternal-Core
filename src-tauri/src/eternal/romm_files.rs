@@ -218,8 +218,17 @@ pub(crate) fn plan(files: Vec<RomFile>) -> Plan {
 pub(crate) fn probe_name(plan: &Plan, list: Option<&str>) -> String {
     if let Some(list) = list { return list.to_string(); }
     if let Some((_, first)) = discs(&plan.game).first() { return first.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(); }
-    if plan.game.iter().any(|file| file.name.eq_ignore_ascii_case("EBOOT.BIN")) { return "EBOOT.BIN".into(); }
-    plan.game.iter().max_by_key(|file| file.size.unwrap_or(0)).map(|file| file.name.clone()).unwrap_or_default()
+    main_file(&plan.game).map(|file| file.name.clone()).unwrap_or_default()
+}
+
+/// Core 3.4.0 (N0193): the one file a single-disc game starts from, for the probe and the launch alike: a PS3 game's
+/// `EBOOT.BIN`, else a disc sheet (cue, gdi, ccd) over its tracks, else a disc image, else the biggest file.
+pub(crate) fn main_file(game: &[RomFile]) -> Option<&RomFile> {
+    let biggest = |kinds: &[&str]| game.iter().filter(|file| kinds.contains(&ext(&file.relative).as_str())).max_by_key(|file| file.size.unwrap_or(0));
+    game.iter().filter(|file| file.name.eq_ignore_ascii_case("EBOOT.BIN"))
+        .min_by_key(|file| (!file.relative.to_string_lossy().to_ascii_uppercase().contains("USRDIR"), file.relative.components().count()))
+        .or_else(|| biggest(&SHEETS)).or_else(|| biggest(&IMAGES))
+        .or_else(|| game.iter().max_by_key(|file| file.size.unwrap_or(0)))
 }
 
 // ——— Hashes ———
@@ -307,7 +316,9 @@ async fn stream(url: &str, part: &Path, size: Option<u64>, progress: &mut (dyn F
     if status == 401 || status == 403 { return Err("RomM didn't accept the username or password".into()); }
     if !(200..300).contains(&status) { return Err(format!("RomM answered {status}")); }
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_ascii_lowercase();
-    let zip_wanted = Path::new(url.split('?').next().unwrap_or("")).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    // Core 3.4.0 (N0195): the file's name sits encoded at the end of the address (`Game%2Ezip`), so it is decoded first.
+    let last = url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("");
+    let zip_wanted = Path::new(&*percent_encoding::percent_decode_str(last).decode_utf8_lossy()).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
     if content_type.contains("application/zip") && !zip_wanted && url.contains("file_ids=") {
         return Err("Your RomM sent the whole game as one zip, not its files: it may be older than RomM 3".into());
     }
@@ -479,7 +490,22 @@ fn rpcs3_install(executable: &Path, package: &Path) -> Result<(), String> {
         use windows_sys::Win32::{System::Threading::CREATE_NO_WINDOW, UI::WindowsAndMessaging::SW_HIDE};
         command.creation_flags(CREATE_NO_WINDOW).show_window(SW_HIDE as u16);
     }
-    let status = command.status().map_err(|_| "RPCS3 didn't start".to_string())?;
+    // Core 3.4.0 (N0197): the window is hidden, so a dialog would hold the install for good; after a generous wait the
+    // hidden RPCS3 is closed and the package is left for RPCS3's own menu.
+    let mut child = command.spawn().map_err(|_| "RPCS3 didn't start".to_string())?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(500)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                log(&format!("RPCS3 package install of {} closed after 30 minutes with no end", package.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()));
+                return Err("RPCS3 didn't finish installing it: install it from RPCS3's File menu".into());
+            }
+        }
+    };
     if status.success() { Ok(()) } else { Err(format!("RPCS3 didn't install it (exit {})", status.code().unwrap_or(-1))) }
 }
 
@@ -600,7 +626,9 @@ pub(crate) fn layout(settings: &crate::store::Settings, console: &str, rom: &Val
     let plan = plan(files_of(rom));
     if plan.game.is_empty() { return Err("RomM lists no game files for it".into()); }
     let disc_list = discs(&plan.game);
-    let own_list = plan.game.iter().find(|file| matches!(ext(&file.relative).as_str(), "m3u" | "m3u8")).map(|file| file.relative.clone());
+    // Core 3.4.0 (N0196): RomM's own disc list counts only for an emulator that opens lists; otherwise the numbered discs do.
+    let own_list = plan.game.iter().find(|file| matches!(ext(&file.relative).as_str(), "m3u" | "m3u8")).map(|file| file.relative.clone())
+        .filter(|path| super::romm::place(settings, console, &path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()).is_ok());
     // A disc list only where the console's emulator reads one (PCSX2 doesn't: its discs stay numbered).
     let list_name = (!disc_list.is_empty() && own_list.is_none()).then(|| m3u_name(&folder_name))
         .filter(|name| super::romm::place(settings, console, name).is_ok());
@@ -646,7 +674,7 @@ pub(crate) async fn install_game(base: &str, settings: &crate::store::Settings, 
     let launch = if let Some(name) = &list_name { folder.join(name) }
         else if let Some(own) = &own_list { folder.join(own) }
         else if let Some((_, first)) = disc_list.first() { folder.join(first) }
-        else { folder.join(&plan.game.iter().max_by_key(|file| file.size.unwrap_or(0)).map(|file| file.relative.clone()).unwrap_or_default()) };
+        else { folder.join(main_file(&plan.game).map(|file| file.relative.clone()).unwrap_or_default()) };
     // Updates and DLC where the emulator reads them.
     let extras = if plan.extras.is_empty() { Vec::new() } else {
         let profile = crate::emulators::core_romm::profile_for(settings, console);
@@ -681,6 +709,18 @@ pub(crate) fn marker_near(rom_path: &Path) -> Option<Marker> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_single_disc_game_starts_from_its_sheet_and_a_ps3_game_from_its_eboot() {
+        let file = |id: u64, relative: &str, size: u64| super::RomFile { id, name: std::path::Path::new(relative).file_name().unwrap().to_string_lossy().into_owned(),
+            relative: relative.into(), size: Some(size), hashes: super::Hashes::default(), category: None };
+        let cue = [file(1, "Game (Track 1).bin", 600), file(2, "Game (Track 2).bin", 40), file(3, "Game.cue", 1)];
+        assert_eq!(super::main_file(&cue).map(|f| f.name.as_str()), Some("Game.cue"));
+        let ps3 = [file(1, "PS3_GAME/USRDIR/data.psarc", 9000), file(2, "PS3_GAME/USRDIR/EBOOT.BIN", 30), file(3, "PS3_GAME/ICON0.PNG", 2)];
+        assert_eq!(super::main_file(&ps3).map(|f| f.name.as_str()), Some("EBOOT.BIN"));
+        let iso = [file(1, "readme.txt", 5), file(2, "Game.iso", 700)];
+        assert_eq!(super::main_file(&iso).map(|f| f.name.as_str()), Some("Game.iso"));
+    }
+
     use super::*;
     use serde_json::json;
 

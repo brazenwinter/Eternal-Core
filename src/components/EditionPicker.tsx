@@ -42,7 +42,14 @@ function PickerArt({ src }: { src: string | null | undefined }) {
  * With `use`, the same list shows a GOG game's DLC.
  */
 export function EditionPicker({ found, owned, onInstall, onClose, use }: { found: Editions; owned: Record<string, boolean | null>; onInstall: (origin?: ActivityOrigin) => void; onClose: () => void; use?: PickerUse }) {
-  const [at, setAt] = useState(0);
+  // The focus follows the edition, not its place: the DLC list saved on this PC is shown first, and the store's
+  // answer can reorder or shorten it while it is open.
+  const [picked, setPicked] = useState(found.editions[0]?.id);
+  const place = useRef(0);
+  const here = found.editions.findIndex((edition) => edition.id === picked);
+  const at = here >= 0 ? here : Math.max(0, Math.min(place.current, found.editions.length - 1));
+  place.current = at;
+  const setAt = (position: number) => setPicked(found.editions[position]?.id);
   const list = useRef<HTMLDivElement>(null);
   // A long DLC list scrolls with the focus.
   useEffect(() => { list.current?.querySelector(".pkg.is-focused")?.scrollIntoView({ block: "nearest" }); }, [at]);

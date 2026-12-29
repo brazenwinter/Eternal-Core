@@ -1,0 +1,27 @@
+/* Core 3.4.0 (M34Motion "4K 120 sets itself up"): the check pops in (scale .4 to 1, the drawing's pop curve, 320 ms), the
+   words fade in just before it. */
+.core-tick { display: inline-flex; align-items: center; gap: .45em; }
+.core-tick svg { width: 1.1em; height: 1.1em; flex: none; opacity: 0; transform: scale(.4);
+  animation: core-tick-pop 320ms cubic-bezier(.3, 1.45, .5, 1) var(--core-tick-delay, 0ms) both; }
+.core-tick circle { fill: none; stroke: #4fd58b; stroke-width: 2.2; }
+.core-tick path { fill: none; stroke: #4fd58b; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.core-tick > span { animation: core-tick-words 300ms cubic-bezier(.2, .8, .2, 1) calc(var(--core-tick-delay, 0ms) - 200ms) both; }
+@keyframes core-tick-pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+@keyframes core-tick-words { from { opacity: 0; } to { opacity: 1; } }
+
+/* M34Motion3 "A page opens inside Core": from the pressed button to the whole screen, 500 ms, the drawing's out curve. */
+.core-grow-page { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; background: #000; z-index: 2147483000;
+  pointer-events: none; transform-origin: 0 0; border-radius: 1.2rem;
+  animation: core-grow 500ms cubic-bezier(.16, 1, .3, 1) both; }
+.core-grow-page.is-leaving { opacity: 0; transition: opacity 200ms cubic-bezier(.4, 0, 1, 1); }
+@keyframes core-grow {
+  from { opacity: .6; border-radius: 1.2rem;
+    transform: translate(var(--core-grow-x), var(--core-grow-y)) scale(var(--core-grow-sx), var(--core-grow-sy)); }
+  to { opacity: 1; border-radius: 0; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .core-tick svg, .core-tick > span { animation-name: core-tick-words; animation-timing-function: linear; }
+  .core-tick svg { transform: none; }
+  .core-grow-page { animation: core-grow-fade 200ms linear both; }
+  @keyframes core-grow-fade { from { opacity: 0; } to { opacity: 1; } }
+}

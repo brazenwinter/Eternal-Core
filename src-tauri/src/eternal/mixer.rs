@@ -80,7 +80,8 @@ mod platform {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     use windows::core::{Interface, HRESULT};
     use windows::Win32::Media::Audio::{eCapture, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow,
-        IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator};
+        IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 
@@ -104,6 +105,28 @@ mod platform {
         unsafe {
             let list: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|_| UNAVAILABLE)?;
             let device = list.GetDefaultAudioEndpoint(flow, eConsole).map_err(|_| UNAVAILABLE)?;
+            sessions_of(&device)
+        }
+    }
+
+    /// Core 3.4.0: app sessions on every active output, so a level set on the TV is put back even after the
+    /// default output changed (sleep, the TV's audio device gone and back).
+    fn render_sessions_everywhere() -> Vec<Entry> {
+        unsafe {
+            let created: windows::core::Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL);
+            let Ok(list) = created else { return Vec::new() };
+            let Ok(devices) = list.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return sessions().unwrap_or_default() };
+            let mut entries = Vec::new();
+            for index in 0..devices.GetCount().unwrap_or(0) {
+                let Ok(device) = devices.Item(index) else { continue };
+                entries.extend(sessions_of(&device).unwrap_or_default());
+            }
+            entries
+        }
+    }
+
+    fn sessions_of(device: &IMMDevice) -> Result<Vec<Entry>, String> {
+        unsafe {
             let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).map_err(|_| UNAVAILABLE)?;
             let sessions = manager.GetSessionEnumerator().map_err(|_| UNAVAILABLE)?;
             let mut entries = Vec::new();
@@ -212,7 +235,7 @@ mod platform {
     /// Sets every session of one process to `level` (0.0 to 1.0), without touching its mute.
     pub fn set_pid_volume(pid: u32, level: f32) {
         let _com = Com::join();
-        for entry in sessions().unwrap_or_default().into_iter().filter(|entry| entry.pid == pid) {
+        for entry in render_sessions_everywhere().into_iter().filter(|entry| entry.pid == pid) {
             unsafe { let _ = entry.volume.SetMasterVolume(level.clamp(0.0, 1.0), null()); }
         }
     }
@@ -222,7 +245,7 @@ mod platform {
     pub fn set_pid_mute(pid: u32, muted: bool) -> bool {
         let _com = Com::join();
         let mut changed = false;
-        for entry in sessions().unwrap_or_default().into_iter().filter(|entry| entry.pid == pid) {
+        for entry in render_sessions_everywhere().into_iter().filter(|entry| entry.pid == pid) {
             unsafe {
                 if entry.volume.GetMute().map(|m| m.as_bool()).unwrap_or(!muted) == muted { continue; }
                 changed |= entry.volume.SetMute(muted, null()).is_ok();

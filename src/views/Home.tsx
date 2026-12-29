@@ -181,7 +181,7 @@ export function Home({ active, measureMotion = active }: { active: boolean; meas
   // Games on their way open the shelf, as tiles that fill up. Once a scan finds one in the
   // library, that copy takes its place.
   const list = useQuickResumeFirst(useCoreRailDownloads(useMemo(() => shelf(games, running, new Set(installing.split(",")), catalog, pins, sources, pinAdded, storeGames, removed),
-    [games, running, installing, catalog, pins, sources, pinAdded, storeGames, removed])), suspendedIds); // Core 2.0.0: RomM and My sources downloads join the rail; 2.4.0: Quick Resume first
+    [games, running, installing, catalog, pins, sources, pinAdded, storeGames, removed])), suspendedIds, pins); // Core 3.5.0: adult games only when pinned; Core 2.0.0: RomM and My sources downloads join the rail; 2.4.0: Quick Resume first
   const rem = useRem();
   const reduceMotion = useReducedMotion() && !MOTION_WHATEVER_WINDOWS_SAYS; // Core: Windows' setting counts on the shelf too
   const aspects = useEmulationCoverAspects(!square && games.some((game) => !!game.emulationPlatform));

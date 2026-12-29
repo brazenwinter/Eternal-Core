@@ -15,7 +15,7 @@ import { rememberStream, youtubeVideoId } from "../gameMedia";
 import { failureCode } from "../failureCodes";
 import { errorText, locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
-import { useStore } from "../store";
+import { toast, useStore } from "../store";
 import { sound } from "../sound";
 import type { Game } from "../types";
 import { nextCinemaFocus } from "../views/cinemaFocus";
@@ -163,7 +163,8 @@ export function GameMusicSource({ game, title, active, visible = active, trackTi
   }, [request, findResults, credentialVersion]);
 
   async function choose(result: YouTubeResult, mode: Method, button: HTMLButtonElement) {
-    if (savingRef.current) return;
+    // Core 3.4.0: after "Continue in background" the page looks free again, so a press says why it waits.
+    if (savingRef.current) { toast(t("Wait for the current theme download to finish")); return; }
     savingRef.current = true;
     const origin = activityOrigin(button);
     onOpenResult?.();

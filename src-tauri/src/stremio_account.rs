@@ -497,6 +497,10 @@ pub async fn cinema_account_progress(app: State<'_, AppState>, link: State<'_, S
         if !existed {
             entry["removed"] = json!(true);
             entry["temp"] = json!(true);
+        } else if position > 0.0 && entry.get("removed").and_then(Value::as_bool) == Some(true) {
+            // Core 3.4.0 (code check N0912): a title once saved then removed comes back as watched-for-now,
+            // or present_library_item drops its place.
+            entry["temp"] = json!(true);
         }
         if !entry.get("state").is_some_and(Value::is_object) { entry["state"] = json!({}); }
         let state = &mut entry["state"];

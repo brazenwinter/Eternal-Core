@@ -139,8 +139,15 @@ pub fn control_hud_state(role: String) -> serde_json::Value {
 
 /// The voice panel's state, while Jarvis was called over a game (src/eternal/control/gyro/jarvisHud.ts): shown over the game in
 /// its own small window, hidden when the panel closes or Core comes to the front.
+/// Core 3.4.0 (code check 33): async, so building the window the first time never runs on the main thread (a plain
+/// command did, and waited there on window messages only the main thread delivers).
 #[tauri::command]
-pub fn control_hud_jarvis(app: AppHandle, view: JarvisView) {
+pub async fn control_hud_jarvis(app: AppHandle, view: JarvisView) {
+    let _ = tauri::async_runtime::spawn_blocking(move || jarvis_now(&app, view)).await;
+}
+
+fn jarvis_now(app: &AppHandle, view: JarvisView) {
+    let app = app.clone();
     let hidden = view.phase == "idle" || view.phase.is_empty() || !platform::game_in_front();
     let before = control_hud_state("jarvis".into());
     let value = serde_json::to_value(&view).unwrap_or_default();

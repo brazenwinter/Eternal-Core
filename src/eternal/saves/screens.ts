@@ -1,6 +1,7 @@
 // Core 3.1.0, the save screens' state and the calls behind them (boards M31Saves, M31Travel, M31TwoSaves, M31Handhelds,
 // M31Pair). One store: the page that's open (a game's saves, every game's save, the handhelds, connecting to RomM), the
 // question on screen, and the launch screen's "getting your save" line. Mounted once by SaveScreens.tsx.
+import { reportTitle } from "../adult/adult"; // Core 3.5.0 (drawing 61): notices never name an adult game
 import { create } from "zustand";
 import { isTauri } from "../../api";
 import { errorText, t } from "../../i18n";
@@ -85,7 +86,12 @@ export async function loadHistory(id: string) {
 
 export async function loadOverview() {
   if (!isTauri) { useSaveScreens.setState({ overview: [] }); return; }
-  useSaveScreens.setState({ overview: await core<GameRow[]>("saves_overview").catch(() => []) });
+  // Core 3.4.0 (code check note): one failed refresh keeps the list he was looking at instead of "Nothing has travelled yet".
+  try { useSaveScreens.setState({ overview: await core<GameRow[]>("saves_overview") }); }
+  catch (error) {
+    log(`the saves list couldn't be read: ${errorText(error)}`);
+    if (!useSaveScreens.getState().overview) useSaveScreens.setState({ overview: [] });
+  }
 }
 
 export async function loadHandhelds() {
@@ -108,8 +114,8 @@ export async function goBackTo(game: Game, entry: Entry, suspended: boolean): Pr
   log(`${game.name}: going back to the save from ${entry.from} (${entry.key.startsWith("k:") ? "a kept copy" : "on RomM"})`);
   const went = await core<WentBack>("saves_go_back", { id: game.id, key: entry.key, from: entry.from, at: entry.at }).catch((error) =>
     ({ state: "failed", line: errorText(error), answer: null } as WentBack));
-  if (went.state === "failed") notify(t("Nothing changed: {why}.", { why: went.line }), "warn", "system", false, { brand: "saves", detail: game.name, gameId: game.id });
-  else notify(t("Back to the save from {from}", { from: entry.from }), "good", "system", false, { brand: "saves", detail: `${went.line} · ${game.name}`, gameId: game.id });
+  if (went.state === "failed") notify(t("Nothing changed: {why}.", { why: went.line }), "warn", "system", false, { brand: "saves", detail: reportTitle(game), gameId: game.id });
+  else notify(t("Back to the save from {from}", { from: entry.from }), "good", "system", false, { brand: "saves", detail: `${went.line} · ${reportTitle(game)}`, gameId: game.id });
   void loadHistory(game.id);
   return went;
 }
@@ -117,6 +123,10 @@ export async function goBackTo(game: Game, entry: Entry, suspended: boolean): Pr
 // ---- Questions on screen ----
 
 export function askOnScreen(answer: SaveAnswer, screen: Asked["screen"]): Promise<SavePick | "check"> {
+  // Core 3.4.0 (code check note): a second question never leaves the first one's launch waiting for good; the first gets
+  // its "change nothing" answer.
+  const previous = useSaveScreens.getState().asked;
+  if (previous) previous.resolve(previous.answer.question === "newer-than-suspended" ? "resume" : "later");
   return new Promise((resolve) => {
     useSaveScreens.setState({ asked: { answer, screen, resolve: (pick) => { useSaveScreens.setState({ asked: null }); resolve(pick); } } });
   });
@@ -149,9 +159,10 @@ export function readyWhere(title: string): string {
   return t("Ready for your handhelds");
 }
 
-/** Board M31Travel, "You stop, or suspend it": the save went up, said once under the clock. */
+/** Board M31Travel, "You stop, or suspend it": the save went up. Core 3.5.0 (his 3.4.0 tour, item 4: "just if something
+ *  went wrong"): said in the log only; a save that didn't go up still speaks (api.ts settle, reportProblem). */
 export function sentNotice(answer: SaveAnswer) {
-  notify(t("Save sent to your server"), "good", "system", false, { brand: "saves", detail: `${readyWhere(answer.title)} · ${answer.title}`, gameId: answer.id });
+  coreLog("info", `[core:saves] ${answer.title || answer.id}: save sent to your server (${readyWhere(answer.title)})`);
 }
 
 /** Board M31Travel, "If your server is off": he still plays; the save waits here and goes up later. */

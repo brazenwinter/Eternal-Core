@@ -1,36 +1,6 @@
 import { coreBrand } from "./eternal/brand";
-import { batchStrings } from "./locales/background-batches";
-import { desktopStrings } from "./locales/desktop-controls";
-import { de } from "./locales/de";
-import { es } from "./locales/es";
-import { fr } from "./locales/fr";
-import { ru } from "./locales/ru";
-import { it } from "./locales/it";
-import { controlCenterStrings } from "./locales/control-center";
-import { setupExtrasStrings } from "./locales/setup-extras";
-import { gameCustomizationStrings } from "./locales/game-customization";
-import { musicWelcomeStrings } from "./locales/music-welcome";
-import { serviceStrings } from "./locales/services";
-import { emulatorStrings } from "./locales/emulator";
-import { emulationSetupStrings } from "./locales/emulation-setup";
-import { discordStrings } from "./locales/discord";
-import { settingsHelpStrings } from "./locales/settings-help";
-import { stremioSettingsStrings } from "./locales/stremio-settings";
-import { libraryViewStrings } from "./locales/library-view";
-import { windowsUpdateStrings } from "./locales/windows-update";
-import { networkStrings } from "./locales/network";
-import { asterUpdateStrings } from "./locales/aster-update";
-import { creditsStrings } from "./locales/credits";
-import { navigationStrings } from "./locales/navigation-menu";
-import { activityPanelStrings } from "./locales/activity-panel";
-import { controllerBatteryStrings } from "./locales/controller-batteries";
-import { steamDialogStrings } from "./locales/steam-dialog";
-import { steamDownloadsStrings } from "./locales/steam-downloads";
-import { tonightStrings } from "./locales/tonight";
-import { deviceStrings } from "./locales/devices";
-import { nativeEmulatorStrings } from "./locales/native-emulator";
-import { nativeSettingHelpTranslations } from "./locales/native-setting-help";
-import { coreStrings } from "./locales/core"; // Core: its strings in Aster's files
+// Core 3.5.0 (Aster 1.3.0): each language is its own file, built from locales/built-in.ts (Core's words included, from
+// locales/core.ts); Core 3.4.0's i18nTables.ts did the same job and is gone.
 import { extraLanguages } from "./locales/translations/languages";
 
 /** Forms of a counted phrase, by `Intl.PluralRules` category; `other` is the fallback. */
@@ -41,15 +11,26 @@ export type Catalog = Record<string, string | Plural>;
  * Interface languages. The code is written in English and English strings are the lookup
  * keys, so a missing translation shows the English text rather than a key.
  */
-const CATALOGS: Record<string, Catalog> = { en: {}, de, es, fr, ru, it };
+// "Installed" elsewhere describes a single game and translates in the singular.
+const CATALOGS: Record<string, Catalog> = { en: { "Installed (collection)": "Installed" } };
 const LOCALES: Record<string, string> = { en: "en-US", fr: "fr-FR", de: "de-DE", es: "es-ES", ru: "ru-RU", it: "it-IT" };
 const STEAM: Record<string, string> = { fr: "french", de: "german", es: "spanish", ru: "russian", it: "italian" };
 for (const extra of extraLanguages) { LOCALES[extra.id] = extra.locale; STEAM[extra.id] = extra.steam; }
 
-/** The later languages' strings, one file each, fetched only when the language is used. */
-const LOADERS = Object.fromEntries(Object.entries(
-  import.meta.glob<Catalog>("./locales/translations/*.json", { import: "default" }),
-).map(([path, load]) => [path.replace(/^.*\/|\.json$/g, ""), load]));
+/** Every language's strings, one file each, fetched only when the language is used. The first five are written side by
+ *  side, a table for each subject (locales/built-in.ts), and the build makes one file for each language out of them
+ *  (vite-languages.ts). Every window of Aster has a page of its own, the notices over a game too: with the tables
+ *  imported here, each of them kept all five languages in memory to use one. */
+const LOADERS: Record<string, () => Promise<Catalog>> = {
+  ...Object.fromEntries(Object.entries(
+    import.meta.glob<Catalog>("./locales/translations/*.json", { import: "default" }),
+  ).map(([path, load]) => [path.replace(/^.*\/|\.json$/g, ""), load])),
+  de: () => import("virtual:aster-language/de").then((file) => file.default),
+  es: () => import("virtual:aster-language/es").then((file) => file.default),
+  fr: () => import("virtual:aster-language/fr").then((file) => file.default),
+  it: () => import("virtual:aster-language/it").then((file) => file.default),
+  ru: () => import("virtual:aster-language/ru").then((file) => file.default),
+};
 const loading = new Map<string, Promise<void>>();
 
 /** Labels are in their own language, as consoles do. Only complete languages are listed. */
@@ -65,7 +46,7 @@ export const LANGUAGES: { id: string; label: string }[] = [
 const AVAILABLE = new Set(LANGUAGES.map(({ id }) => id));
 
 let lang = "en";
-let catalog: Catalog = {};
+let catalog: Catalog = CATALOGS.en; // Core 3.5.0 (tour note 9): English keys that carry a translator's note read right before setLanguage runs
 let plurals = new Intl.PluralRules("en-US");
 
 /** The interface language for a system language tag, regional variants included. */
@@ -116,7 +97,7 @@ const XBOX_BRAND = /(?<!Microsoft )\bXbox\b/g;
 /** A string in a language other than the interface's, such as setup's greeting in the language
  *  the player is looking at. */
 export function tIn(id: string, text: string): string {
-  const entry = deviceStrings[id]?.[text] ?? tonightStrings[id]?.[text] ?? steamDialogStrings[id]?.[text] ?? steamDownloadsStrings[id]?.[text] ?? controllerBatteryStrings[id]?.[text] ?? activityPanelStrings[id]?.[text] ?? navigationStrings[id]?.[text] ?? windowsUpdateStrings[id]?.[text] ?? networkStrings[id]?.[text] ?? asterUpdateStrings[id]?.[text] ?? creditsStrings[id]?.[text] ?? libraryViewStrings[id]?.[text] ?? stremioSettingsStrings[id]?.[text] ?? settingsHelpStrings[id]?.[text] ?? batchStrings[id]?.[text] ?? desktopStrings[id]?.[text] ?? discordStrings[id]?.[text] ?? emulationSetupStrings[id]?.[text] ?? emulatorStrings[id]?.[text] ?? serviceStrings[id]?.[text] ?? setupExtrasStrings[id]?.[text] ?? controlCenterStrings[id]?.[text] ?? gameCustomizationStrings[id]?.[text] ?? musicWelcomeStrings[id]?.[text] ?? nativeEmulatorStrings[id]?.[text] ?? nativeSettingHelpTranslations[id]?.[text] ?? coreStrings[id]?.[text] ?? CATALOGS[id]?.[text] ?? text;
+  const entry = CATALOGS[id]?.[text] ?? text;
   return coreBrand(text, (typeof entry === "string" ? entry : entry.other).replace(XBOX_BRAND, "XBOX"));
 }
 
@@ -161,7 +142,7 @@ export const errorText = (e: unknown) => {
  * else the first number among the vars.
  */
 export function t(text: string, vars?: Record<string, string | number>): string {
-  const entry = deviceStrings[lang]?.[text] ?? tonightStrings[lang]?.[text] ?? steamDialogStrings[lang]?.[text] ?? steamDownloadsStrings[lang]?.[text] ?? controllerBatteryStrings[lang]?.[text] ?? activityPanelStrings[lang]?.[text] ?? navigationStrings[lang]?.[text] ?? windowsUpdateStrings[lang]?.[text] ?? networkStrings[lang]?.[text] ?? asterUpdateStrings[lang]?.[text] ?? creditsStrings[lang]?.[text] ?? libraryViewStrings[lang]?.[text] ?? stremioSettingsStrings[lang]?.[text] ?? settingsHelpStrings[lang]?.[text] ?? batchStrings[lang]?.[text] ?? desktopStrings[lang]?.[text] ?? discordStrings[lang]?.[text] ?? emulationSetupStrings[lang]?.[text] ?? emulatorStrings[lang]?.[text] ?? serviceStrings[lang]?.[text] ?? setupExtrasStrings[lang]?.[text] ?? controlCenterStrings[lang]?.[text] ?? gameCustomizationStrings[lang]?.[text] ?? musicWelcomeStrings[lang]?.[text] ?? nativeEmulatorStrings[lang]?.[text] ?? nativeSettingHelpTranslations[lang]?.[text] ?? coreStrings[lang]?.[text] ?? catalog[text] ?? text;
+  const entry = catalog[text] ?? text;
   let s: string;
   if (typeof entry === "string") s = entry;
   else {

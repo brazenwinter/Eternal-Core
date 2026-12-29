@@ -49,10 +49,21 @@ export function chipLit(now: number, changedAt: number, pressedAt: number): bool
   return now - Math.max(changedAt, pressedAt) < LIT_MS;
 }
 
-/** Core 3.3.0 (his 3.2.0 tour P2, board Tour32TopMusic, signed off 25 Dec: "Lock in both"): one steady size on every page.
- *  The indicator is 380 px wide at 1080p (23.75rem), 36 px from the clock (the .status row's own gap is 1.4rem, so the rest
- *  is its margin). It never folds: a long tab row slides under its soft edge, as Orbit's does. */
-export const CHIP_WIDTH_REM = 23.75;
+/** Core 3.3.0 (his 3.2.0 tour P2, board Tour32TopMusic, signed off 25 Dec: "Lock in both"): one steady size on every page,
+ *  36 px from the clock (the .status row's own gap is 1.4rem, so the rest is its margin). It never folds: a long tab row
+ *  slides under its soft edge, as Orbit's does.
+ *  Core 3.4.0 (his 3.3.0 tour 9: "Music playing bar in top isn't needed to be that big anymore especially with the second
+ *  screen added"; board M34Bar, signed off 27 Dec): half as wide, 190 px at 1080p (11.875rem): a 36 px cover, 12 px, then
+ *  142 px for the song's name over a 3 px line. The artist moves to the Player card and the monitor. */
+export const CHIP_WIDTH_REM = 11.875;
+/** 3.4.0 (M34Bar "Monitor on"): while the monitor under the TV shows the song, only the cover and its line: 36 px. */
+export const CHIP_COVER_ONLY_REM = 2.25;
+
+/** 3.4.0 (M34Bar): whether only the cover shows. The dock is up and its page shows the song (Home's Now playing, the Music
+ *  page, and the game page's music card beside a game); Stremio's page and the idle clock don't. */
+export function chipCoverOnly(dock: { shown: boolean; page: string | null | undefined }): boolean {
+  return dock.shown && (dock.page === "music" || dock.page === "home" || dock.page === "game");
+}
 export const CHIP_GAP_REM = 2.25;
 
 /** 3.3.0 (P2): a long title scrolls through once when the song starts, then rests at its start and fades at the edge.

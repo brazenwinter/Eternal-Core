@@ -835,7 +835,9 @@ pub(crate) fn add_steam_videos(page: &mut Value, steam: &Value) {
 }
 
 async fn store_fallback_catalog(source: &str, query: &str, title: &str, year: Option<i32>, language: &str) -> Result<Value, Miss> {
-    let hits = search(source, query, language).await.map_err(|_| Miss::Failed)?;
+    // Core 3.4.0: a background lookup doesn't take a typed search's turn (each would cancel the other's).
+    let hits = if source == "launchbox" { launchbox_search(query).await } else { search(source, query, language).await }
+        .map_err(|_| Miss::Failed)?;
     let hit = matching_hit(&hits, title, year).ok_or(Miss::NoMatch)?;
     let mut page = details(source, &hit.key, &hit.title, language).await.unwrap_or_else(|_| hit.details.clone());
     if page.get("cover").is_none() {
@@ -889,7 +891,9 @@ where
             merged
         }).or_else(|| (!local_metadata::is_blank(&page)).then_some(page));
     }
-    let mut recovered = native_store_page(game, language, year).await.unwrap_or_else(|| json!({}));
+    // Core 3.4.0: the game's own store gets the same time limit as the other sources.
+    let mut recovered = tokio::time::timeout(SOURCE_BUDGET, native_store_page(game, language, year)).await.ok().flatten()
+        .unwrap_or_else(|| json!({}));
     recovered = fill(recovered, json!({ "genres": game.genres, "releaseDate": game.release_date }));
     page = fill(page, recovered.clone());
     let year = year_of(&page).or(year);
@@ -1281,6 +1285,7 @@ fn launchbox_archive_details(record: &crate::emulation_metadata::PickerArchiveGa
         .all(|(at, byte)| if at == 4 || at == 7 { *byte == b'-' } else { byte.is_ascii_digit() }));
     put_text(&mut page, "releaseDate", date.and_then(text));
     if let Some(id) = record.steam_app_id { page.insert("catalogSteamApp".into(), json!(id)); }
+    put_text(&mut page, "esrb", text(&record.esrb)); // Core 3.5.0: read by the adult games check (eternal/adult.rs)
     put_score(&mut page, "userScore", record.community_rating.parse::<f64>().ok()
         .filter(|score| (0.0..=5.0).contains(score)).map(|score| score * 20.0));
     put_videos(&mut page, catalog_youtube(&record.video, None).into_iter().collect());

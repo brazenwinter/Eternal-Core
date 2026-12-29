@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -33,6 +34,8 @@ const invariantKeys = new Map([
   ["JPEG", "Image file format abbreviation in the artwork filter."],
   ["Lenovo", "Manufacturer's logo in the startup screen picker."],
   ["LoZazaMastro", "A credited contributor handle."],
+  ["Lossless Scaling", "The program's brand."],
+  ["OptiScaler", "The program's brand."],
   ["Master System", "Sega's Master System platform name."],
   ["Mega Drive", "Sega's Mega Drive platform name."],
   ["MSI", "Manufacturer's logo in the startup screen picker."],
@@ -669,32 +672,23 @@ function validateLocalTables(modules) {
   return { byModule, count, errors };
 }
 
+/** The real merge of locales/built-in.ts, on the real tables: what the build puts in each language's file. */
 async function catalogs() {
-  const path = join(source, "i18n.ts");
+  const path = join(source, "locales", "built-in.ts");
   const text = readFileSync(path, "utf8");
-  const { program } = parseSync(path, text);
-  const imports = new Map();
-  for (const declaration of program.body.filter((node) => node.type === "ImportDeclaration")) {
+  const tables = {};
+  for (const declaration of parseSync(path, text).program.body) {
+    if (declaration.type !== "ImportDeclaration" || declaration.importKind === "type") continue;
     const locale = await import(new URL(`${declaration.source.value}.ts`, pathToFileURL(path)));
-    for (const item of declaration.specifiers) imports.set(item.local.name, locale[item.imported.name]);
+    for (const item of declaration.specifiers) tables[item.local.name] = locale[item.imported.name];
   }
-  // Use the real fallback chain. Comparing tIn() against its key would miss
-  // legitimate identical translations and would hide a missing catalog entry.
-  const chains = ["t", "tIn"].map((name) => {
-    const fn = program.body.find((node) => node.declaration?.id?.name === name).declaration;
-    const entry = fn.body.body.find((node) => node.declarations?.[0]?.id?.name === "entry");
-    const lookup = text.slice(entry.start, entry.end);
-    const layers = [...lookup.matchAll(/(\w+)\[(?:id|lang)\]\?\.\[text\]/g)].map((match) => match[1]);
-    if (lookup.includes("catalog[text]")) layers.push("CATALOGS");
-    assert.ok(layers.length && layers.at(-1) === "CATALOGS", `Unrecognized lookup in ${name}()`);
-    return layers;
-  });
-  assert.deepEqual(chains[0], chains[1], "t() and tIn() must use the same catalogs");
-  return new Map(languages.map((id) => [id, chains[0].map((name) => {
-    const catalog = name === "CATALOGS" ? imports.get(id) : imports.get(name)?.[id];
-    assert.ok(catalog, `Missing ${id} catalog for ${name}`);
-    return catalog;
-  })]));
+  const merge = stripTypeScriptTypes(text.slice(text.indexOf("const nativeSettingHelp"))).replace("export function", "function");
+  const builtInCatalog = new Function(...Object.keys(tables), merge + "\nreturn builtInCatalog;")(...Object.values(tables));
+  return new Map(languages.map((id) => {
+    const catalog = builtInCatalog(id);
+    assert.ok(Object.keys(catalog).length > 5000, `Missing ${id} catalog`);
+    return [id, [catalog]];
+  }));
 }
 
 test("resolves literal translations in tables, aliases and function arguments", () => {
@@ -794,4 +788,63 @@ test("every key of Core's own screens is present in all five localized catalogs"
   const missing = missingTranslations(await catalogs(), coreOnly);
   context.diagnostic(`${missing.length} keys used only in src/eternal/ are missing from at least one catalog`);
   assert.equal(missing.length, 0, missing.sort().join("\n"));
+});
+
+// Core 3.5.0: words of Core's that Core 2.x-3.4 wrote into Aster's five catalogs (Core's Streaming tab, Search, emulation
+// imports, Stremio links) rather than locales/core.ts. Like core.ts, they are in the first five languages only.
+const CORE_IN_ASTER_CATALOGS = [
+  "Carrying on from {time}, {quality}, on the next link",
+  "Changes not saved",
+  "Core couldn't open it",
+  "Couldn't read whether Aster opens with Windows. Set the switch yourself.",
+  "Did you mean {title}?",
+  "Films and shows",
+  "No other link works right now. You're at {time}. Your place is kept.",
+  "None of these would start by itself. Pick one here.",
+  "Nothing called “{query}”",
+  "PlayStation 4",
+  "Queue unavailable",
+  "Queue",
+  "Search films and shows",
+  "Search films and shows, or browse below",
+  "Search for that",
+  "Sony PlayStation 4",
+  "Texture Pack for {name}: {error}",
+  "That link stopped. Opening the next one at {time}",
+  "This trailer won't play here.",
+  "Top 10 films today",
+  "Top 10 series today",
+  "Unzip first",
+  "disc files missing",
+  "it isn't a game for this console",
+  "{console} wasn't added. {why}",
+  "{console}: {n} not added. {why}",
+  "{name}: unzip it first",
+];
+
+test("every language loaded on demand has the same strings as the five in the code", async (context) => {
+  const folder = join(source, "locales", "translations");
+  const files = readdirSync(folder).filter((name) => name.endsWith(".json"));
+  assert.ok(files.length);
+  // Three sources: what the interface asks for, the tables beside a component, and the catalogs, which also hold the
+  // messages that come from Rust and no call names.
+  // Core 3.5.0: Core's own words (src/eternal/ and locales/core.ts) are in the first five languages only, as before the
+  // merge; the languages loaded on demand show them in English. Everything Aster's own code asks for is checked.
+  const { coreStrings } = await import(new URL("./locales/core.ts", import.meta.url));
+  const coreKeys = new Set(Object.values(coreStrings).flatMap((catalog) => Object.keys(catalog)));
+  const keys = new Set([...result.sites].filter(([key, sites]) => !invariantKeys.has(key) && !coreOnly(sites)).map(([key]) => key));
+  for (const [module, { keys: own }] of result.projectTables.byModule) if (!String(module).includes("eternal/")) for (const key of own) keys.add(key);
+  for (const chain of (await catalogs()).values()) for (const catalog of chain) for (const key of Object.keys(catalog)) keys.add(key);
+  for (const key of coreKeys) keys.delete(key);
+  for (const key of CORE_IN_ASTER_CATALOGS) keys.delete(key);
+  const missing = [];
+  for (const file of files) {
+    const strings = JSON.parse(readFileSync(join(folder, file), "utf8"));
+    for (const key of keys) {
+      const entry = Object.hasOwn(strings, key) ? strings[key] : undefined;
+      if (!(typeof entry === "string" ? entry.trim() : entry?.other?.trim())) missing.push(`${file} — ${JSON.stringify(key)}`);
+    }
+  }
+  context.diagnostic(`${keys.size} keys checked in ${files.length} files`);
+  assert.equal(missing.length, 0, `${missing.length} strings missing:\n${missing.sort().join("\n")}`);
 });

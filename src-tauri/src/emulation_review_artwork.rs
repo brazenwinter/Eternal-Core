@@ -480,8 +480,12 @@ pub(crate) async fn emulation_association_metadata(
     let isolated = crate::isolated_data_dir().is_some();
     let dir = crate::paths::get().cache().join("emulation");
     let cancelled = std::sync::Arc::new(AtomicBool::new(false));
-    let archive = crate::emulation_metadata::catalog_archive(&dir, &cancelled, isolated).await
-        .ok_or("The emulation catalog is unavailable")?;
+    // Core 3.4.0 (code check 28): the catalogue already on disk answers at once, as the search does, and a newer one
+    // downloads in the background; only with none on disk does the pick wait for the download.
+    let archive = match crate::emulation_metadata::catalog_archive(&dir, &cancelled, true).await {
+        Some(path) => { if !isolated { crate::emulation_metadata::refresh_catalog_later(dir.clone()); } path }
+        None => crate::emulation_metadata::catalog_archive(&dir, &cancelled, isolated).await.ok_or("The emulation catalog is unavailable")?,
+    };
     let reading = cancelled.clone();
     let metadata = tauri::async_runtime::spawn_blocking(move || {
         let selected = std::collections::HashSet::from([(console, database_id)]);
@@ -499,7 +503,8 @@ pub(crate) async fn prepared_record(
     use tauri::Manager;
     let isolated = crate::isolated_data_dir().is_some();
     let dir = crate::paths::get().cache().join("emulation");
-    if let Some(region) = region.filter(|region| region.len() <= 64) { metadata.prefer_region(region); }
+    // Core 3.5.0 (code check N0727): the one box art region every scan uses (Settings › Emulation), not the file's own.
+    metadata.prefer_region(&crate::eternal::boxart::preferred_region(region.filter(|region| region.len() <= 64)));
     let artwork_dir = dir.join("artwork");
     let http = reqwest::Client::builder()
         .user_agent(concat!("Aster/", env!("CARGO_PKG_VERSION"), " (emulation artwork)"))
@@ -573,7 +578,14 @@ pub(crate) fn prepared_art(covers: &[String], squares: &[String], backgrounds: &
 fn prepared_image_info(path: &str) -> Option<ImageInfo> {
     let mut header = Vec::new();
     std::fs::File::open(path).ok()?.take(128 * 1024).read_to_end(&mut header).ok()?;
-    image_info(&header)
+    // Core 3.5.0 (code check N0726): a JPEG with a big colour profile or EXIF block has its size marker further in; the
+    // picture was already checked whole when it was saved, so it's read again up to the size limit instead of dropped.
+    image_info(&header).or_else(|| {
+        if header.len() < 128 * 1024 { return None; }
+        let mut whole = Vec::new();
+        std::fs::File::open(path).ok()?.take(MAX_IMAGE as u64).read_to_end(&mut whole).ok()?;
+        image_info(&whole)
+    })
 }
 
 fn launchbox_filename(source: &str) -> bool {
@@ -585,6 +597,36 @@ fn launchbox_filename(source: &str) -> bool {
 
 pub(crate) fn prepared_directory() -> PathBuf {
     crate::paths::get().cache().join("emulation").join("artwork")
+}
+
+thread_local! {
+    static LISTED: std::cell::RefCell<std::collections::HashSet<PathBuf>> = std::cell::RefCell::default();
+}
+
+/// While it lives, the plain files of the folders given to `list_pictures` are known without asking the drive.
+#[must_use]
+pub(crate) struct ListedPictures(());
+
+impl Drop for ListedPictures {
+    fn drop(&mut self) { LISTED.with(|files| files.borrow_mut().clear()); }
+}
+
+/// The library is put together with `cache` and `user` locked, and it asks about every prepared picture: over
+/// 6000 files with 1300 emulated games, one at a time. With a cold drive that held the whole interface for
+/// 11 seconds. One listing per folder answers them all, taken before the locks. A name that is not in it is
+/// still looked up, so the answer never changes.
+pub(crate) fn list_pictures(folders: &[&Path]) -> ListedPictures {
+    let files = folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten())
+        // Windows gives these details with the listing itself.
+        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_file() && !crate::replaced_media::reparse_point(&meta)))
+        .map(|entry| entry.path()).collect();
+    LISTED.with(|listed| *listed.borrow_mut() = files);
+    ListedPictures(())
+}
+
+pub(crate) fn listed(path: &Path) -> bool {
+    LISTED.with(|files| files.borrow().contains(path))
 }
 
 /// A full, uncropped catalog front takes precedence over generated crops.
@@ -622,7 +664,7 @@ pub(crate) fn restrict_automatic_covers(art: &mut crate::model::Art, directory: 
 
 fn is_prepared_file(directory: &Path, source: &str) -> bool {
     let path = Path::new(source);
-    path.parent() == Some(directory) && crate::emulators::rom_discovery::plain_path(path) && path.is_file()
+    path.parent() == Some(directory) && (listed(path) || (crate::emulators::rom_discovery::plain_path(path) && path.is_file()))
 }
 
 pub(crate) fn retain_prepared_art(art: &mut crate::model::Art, directory: &Path) -> bool {

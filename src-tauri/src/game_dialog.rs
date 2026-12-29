@@ -186,11 +186,14 @@ pub(crate) fn beside(front: HWND) -> Option<HWND> {
 
 /// Brings such a window above the game and gives the cursor the whole screen back.
 pub(crate) fn raise(window: HWND) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, SetWindowPos, HWND_TOP, HWND_TOPMOST,
-        GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, IsHungAppWindow, SetWindowPos, HWND_TOP, HWND_TOPMOST,
+        GWL_EXSTYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST};
     unsafe {
+        // Core 3.4.0: a game that stopped answering would hold the caller in SetWindowPos; it's left alone, and the
+        // move is posted rather than waited on.
+        if IsHungAppWindow(window) != 0 { return false; }
         let over = GetWindowLongPtrW(GetForegroundWindow(), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-        SetWindowPos(window, if over { HWND_TOPMOST } else { HWND_TOP }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(window, if over { HWND_TOPMOST } else { HWND_TOP }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         let focused = crate::launcher::focus_window_firmly(window);
         ClipCursor(std::ptr::null());
         focused

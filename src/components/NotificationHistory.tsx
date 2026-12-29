@@ -24,7 +24,7 @@ export function NoticeIcon({ notice }: { notice: Notice }) {
   const mark = <AsterIcon name={kind} />;
   const fallback = notice.media?.icon ? <Img srcs={[notice.media.icon]} fallback={mark} /> : mark;
   return <span className="cc-notice-icon" data-tone={notice.tone} data-icon={kind}>
-    {covers.length ? <Img className="notice-square" srcs={covers} requireShape="square" fallback={fallback} /> : fallback}
+    {covers.length ? <Img className="notice-square" srcs={covers} requireShape="square" cacheLocalCover edge={256} fallback={fallback} /> : fallback}
   </span>;
 }
 

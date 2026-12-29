@@ -584,7 +584,9 @@ impl Reader {
                 }
             }
         }
-        let shape = shape_of(area, level, body);
+        // Core 3.4.0: a structured line's name is part of its shape, so `overlay/open` and `overlay/close` with the
+        // same fields stay two events.
+        let shape = if written_as_event { shape_of(area, level, &format!("{name} {body}")) } else { shape_of(area, level, body) };
         let public = if area == Area::Window && lower.starts_with("window ") {
             let line = self.scrub.window(body);
             self.scrub.text(&line)
@@ -604,7 +606,10 @@ impl Reader {
         let (keep, keep_failed) = event.area.keep();
         let rings = self.rings.entry(event.area).or_default();
         let (ring, limit) = if event.failed() { (&mut rings.1, keep_failed) } else { (&mut rings.0, keep) };
-        let from = ring.len().saturating_sub(COLLAPSE_WINDOW);
+        // Core 3.4.0: where order matters (launches, controllers, Core's own checks) only a line repeated straight
+        // after itself is folded in, so a second launch or a reconnect isn't merged into an older event.
+        let window = if matches!(event.area, Area::Launch | Area::Input | Area::Diag) { 1 } else { COLLAPSE_WINDOW };
+        let from = ring.len().saturating_sub(window);
         if let Some(same) = ring.range_mut(from..).rev().find(|known| known.s == event.s && known.shape == event.shape) {
             same.n += 1;
             same.t_last = Some(event.t);
@@ -769,6 +774,23 @@ mod tests {
         assert!(done.events[2].ui && !done.events[0].ui);
         assert_eq!(done.events[0].s, 0);
         assert_eq!(done.withheld, 1);
+    }
+
+    #[test]
+    fn a_launch_again_after_another_line_is_its_own_event_and_names_tell_events_apart() {
+        let mut reader = Reader::new(scrubber());
+        let log = "1 INFO  --- Aster 1.1.1 started ---\n\
+            2 INFO  launch curtain raised before spawn: steam:10\n\
+            3 INFO  session start steam:10 (from aster: true)\n\
+            4 INFO  launch curtain raised before spawn: steam:10\n\
+            5 INFO  session start steam:10 (from aster: true)\n\
+            6 INFO  overlay/open\n\
+            7 INFO  overlay/close\n";
+        reader.read(log);
+        let done = reader.finish(usize::MAX);
+        assert_eq!(done.events.iter().filter(|event| event.area == Area::Launch).count(), 4);
+        let overlay: Vec<&str> = done.events.iter().filter(|event| event.area == Area::Overlay).map(|event| event.event.as_str()).collect();
+        assert_eq!(overlay, ["open", "close"]);
     }
 
     #[test]

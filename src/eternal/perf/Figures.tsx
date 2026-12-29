@@ -12,6 +12,10 @@ export type OverlayFrame = {
   ramUsed?: number | null; ramTotal?: number | null; vramUsed?: number | null; vramTotal?: number | null;
   /** Recent frame times in milliseconds, oldest first, for the graph. */
   history: number[]; lossless?: string | null; opti?: string | null; fpsNote?: string | null;
+  /** Core 3.4.0: Lossless Scaling's frames beside the game's ("60 → 120"), and its added delay, a live estimate. */
+  generated?: number | null; delayEstimateMs?: number | null;
+  /** Core 3.5.0 (drawing 49): the card's temperature, °C (Aster 1.3's gpu_sensors.rs); absent without a sensor. */
+  gpuTemp?: number | null;
 };
 
 const pct = (value?: number | null) => value == null ? "–" : `${Math.round(value)}%`;
@@ -20,9 +24,21 @@ const gb = (used?: number | null, total?: number | null) => used == null || tota
   : `${Math.round(used / GB * 10) / 10} / ${Math.round(total / GB)} GB`;
 const ms = (value?: number | null) => value == null ? "–" : `${value.toFixed(1)} ms`;
 
+/** Pure: each point with its neighbours, so one odd frame time reads as a dip, not a cliff. */
+export function smooth(values: number[]): number[] {
+  return values.map((value, index) => {
+    const near = [values[index - 1], value, values[index + 1]].filter((one): one is number => Number.isFinite(one) && one > 0);
+    return near.length ? near.reduce((sum, one) => sum + one, 0) / near.length : value;
+  });
+}
+
+/** The GPU's line: its load, and its temperature where the card has a sensor. */
+const gpuText = (gpu?: number | null, temp?: number | null) => temp == null ? pct(gpu) : `${pct(gpu)} · ${Math.round(temp)}°`;
+
 /** Frame times round a dashed middle line: steady play is a flat line, a hitch a spike upward. */
 function Graph({ values, wide }: { values: number[]; wide: boolean }) {
-  const recent = values.slice(-48);
+  // Core 3.5.0 (drawings 49, 52): a smoother line, so a dip slides past instead of jumping (three points averaged).
+  const recent = smooth(values.slice(-48));
   const known = recent.filter((value) => Number.isFinite(value) && value > 0);
   const mean = known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : 0;
   const spread = known.length ? Math.max(mean * .35, ...known.map((value) => Math.abs(value - mean))) : 1;
@@ -47,7 +63,10 @@ export function OverlayFigures({ frame }: { frame: OverlayFrame }) {
   const style = { "--core-ovl-ink": COLOUR_INK[frame.colour ?? "white"] } as CSSProperties;
   const head = <div className="core-ovl-head">
     {frame.level === "full" && frame.low != null && <span className="k core-ovl-low">1% LOW {Math.round(frame.low)}</span>}
-    <b>{fps ?? "–"}</b><span className="k">FPS</span>
+    <b>{fps ?? "–"}</b>
+    {/* Core 3.4.0 (build notes, "Lossless Scaling frames in Core's overlay"): what the game makes, then what the TV shows. */}
+    {fps != null && frame.generated != null && <><span className="k core-ovl-arrow" aria-hidden="true">→</span><b className="core-ovl-made">{Math.round(frame.generated)}</b></>}
+    <span className="k">FPS</span>
   </div>;
   const note = fps == null && frame.fpsNote ? <div className="core-ovl-note">{frame.fpsNote}</div> : null;
   return <div className={`core-ovl is-${frame.style} is-${frame.level} at-${position}`} style={style}>
@@ -59,17 +78,18 @@ export function OverlayFigures({ frame }: { frame: OverlayFrame }) {
     </>}
     {frame.level === "compact" && <div className="core-ovl-rows is-large">
       <Row label="CPU" value={pct(frame.cpu)} />
-      <Row label="GPU" value={pct(frame.gpu)} />
+      <Row label="GPU" value={gpuText(frame.gpu, frame.gpuTemp)} />
     </div>}
     {frame.level === "full" && <>
       <Graph values={frame.history} wide />
       <div className="core-ovl-rows">
         <Row label="FRAME TIME" value={ms(frame.frameMs)} />
         <Row label="CPU" value={pct(frame.cpu)} />
-        <Row label="GPU" value={pct(frame.gpu)} />
+        <Row label="GPU" value={gpuText(frame.gpu, frame.gpuTemp)} />
         {frame.vramTotal != null && <Row label="VRAM" value={gb(frame.vramUsed, frame.vramTotal)} />}
         {frame.ramTotal != null ? <Row label="RAM" value={gb(frame.ramUsed, frame.ramTotal)} /> : <Row label="RAM" value={pct(frame.ram)} />}
         {frame.lossless && <Row label="LOSSLESS" value={frame.lossless} />}
+        {frame.generated != null && frame.delayEstimateMs != null && <Row label="DELAY, ESTIMATE" value={`about +${Math.round(frame.delayEstimateMs)} ms`} />}
         {frame.opti && <Row label="OPTISCALER" value={frame.opti} />}
       </div>
     </>}

@@ -26,6 +26,8 @@ function label(key: keyof typeof labels) {
   const column = ["en","it","fr","de","es","ru"].indexOf(language());
   return column >= 0 ? labels[key][column] : catalogText(key) ?? labels[key][0];
 }
+/** The driver did not take a change. */
+export const nvidiaRejected = () => label("rejected");
 const name = (id: string) => id === "fxaa" ? "FXAA" : label(id as "vsync" | "power" | "triple");
 function valueLabel(id: string, value: number) {
   if (id === "power") return label((["adaptive", "max", "driver", "stable", "min", "optimal"] as const)[value]);
