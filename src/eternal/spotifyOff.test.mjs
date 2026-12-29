@@ -99,7 +99,9 @@ test("3.4.0: the engine isn't built in unless asked for, and every name it had s
   const cargo = read("src-tauri/Cargo.toml");
   assert.match(cargo, /^spotify = \["dep:librespot"\]$/m);
   assert.match(cargo, /^librespot = \{[^\n]*optional = true \}$/m);
-  assert.doesNotMatch(cargo.slice(cargo.indexOf("[features]"), cargo.indexOf("[lib]")), /^default = [^\n]*spotify/m);
+  // Eternal fork (Aaron, 29 Dec 2026): Spotify stays ON, so the fork turns the engine back on by default.
+  // Upstream 3.4.0 left `default` unset (off); the fork sets default = ["spotify"].
+  assert.match(cargo.slice(cargo.indexOf("[features]"), cargo.indexOf("[lib]")), /^default = \["spotify"\]$/m);
   const lib = read("src-tauri/src/lib.rs");
   for (const [module, file] of [["spotify_web", "web"], ["spotify_connect", "connect"], ["spotify_connect_service", "connect_service"], ["spotify_profile", "profile"]]) {
     assert.match(lib, new RegExp(`feature = "spotify"\\)+\\]\\nmod ${module};`), `${module} needs the feature`);
