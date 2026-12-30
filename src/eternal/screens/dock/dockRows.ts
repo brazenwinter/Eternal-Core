@@ -5,7 +5,8 @@ import { toast } from "../../../store";
 import type { PanelRow, PanelSection } from "../../controlCenter/panel";
 import { eternalSettings, setEternal } from "../../settings";
 import { measureDock, useDock } from "./DockFeed";
-import { gateLine, type DockLook, type DockPin } from "./rules.ts";
+import { CHAT_CHOICES, CHAT_WORDS, FIRST_CHOICES, FIRST_WORDS, gateLine, NEWS_CHOICES, NEWS_WORDS, type DockLook, type DockPin } from "./rules.ts";
+import { useSecond } from "../second";
 
 const PAGES: { id: DockPin | "off"; label: string }[] = [
   { id: "", label: "Follow the TV" }, { id: "home", label: "Pin Home" }, { id: "game", label: "Pin the game" },
@@ -41,4 +42,28 @@ export function dockSection(): PanelSection {
   }
   return { id: "dock", title: t("Dock"), rows,
     note: settings.dock ? t("Start a game, then run the check from here. It measures 30 seconds without the dock and 30 with it.") : undefined };
+}
+
+type SettingsRow = { kind: "group"; label: string }
+  | { kind: "button"; id: string; label: string; description: string; run: () => void;
+      choices: { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void; display?: string } };
+
+/** Core 4.0.0 (board M40Strip): Settings › Video › Screens, the monitor's three settings (the same as X on the monitor): News,
+ *  Chat and First page. Only while the monitor is on; without it nothing here shows. */
+export function dockSettingsRows(): SettingsRow[] {
+  if (!useSecond.getState().layout?.lower) return [];
+  const settings = eternalSettings();
+  const row = <K extends "dockNews" | "dockChat" | "dockFirstPage">(key: K, id: string, label: string, description: string,
+    choices: readonly string[], words: Record<string, string>): SettingsRow => ({
+    kind: "button", id, label: t(label), description: t(description), run: () => {},
+    choices: { selected: String(settings[key]), display: t(words[String(settings[key])] ?? ""),
+      options: choices.map((choice) => ({ id: choice, label: t(words[choice]) })),
+      choose: (value) => save({ [key]: value } as Parameters<typeof setEternal>[0]) },
+  });
+  return [
+    { kind: "group", label: t("Screens") },
+    row("dockNews", "core-dock-news", "News on the monitor", "Messages, achievements and hints share one strip along the foot", NEWS_CHOICES, NEWS_WORDS),
+    row("dockChat", "core-dock-chat", "Chat on the monitor", "Other chat is only a dot on Friends", CHAT_CHOICES, CHAT_WORDS),
+    row("dockFirstPage", "core-dock-first", "First page in a game", "What the monitor shows when a game starts", FIRST_CHOICES, FIRST_WORDS),
+  ];
 }

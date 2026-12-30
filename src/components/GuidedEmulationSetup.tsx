@@ -4,8 +4,7 @@ import {
   canInstallPortableEmulator, checkEmulatorBios, createEmulatorProfile, discoverEmulators, emulatorPresets, emuPath, folderOf,
   importEmulatorBios, importEmulatorRoms, installEmulator, openEmulatorSetup, scanEmulatorRoms, usePortableEmulatorDownload,
   retroArchCorePath, withRetroArchCore,
-  type DiscoveredEmulator, type DiscoveredRomPlatform, type EmulatorBiosStatus, type SavedEmulatorProfile,
-} from "../emulator";
+  type DiscoveredEmulator, type DiscoveredRomPlatform, type EmulatorBiosStatus, type SavedEmulatorProfile, romFormat } from "../emulator";
 import { emulationPathKey as pathKey, reviewedEmulationPaths } from "../emulationCatalog";
 import { errorText, t } from "../i18n";
 import { Layer } from "../input";
@@ -80,10 +79,7 @@ function guidedCoreName(args: readonly string[]) {
 }
 
 function compatiblePresets(source: DiscoveredRomPlatform) {
-  if (source.extensions.includes("zip")) {
-    if (source.platform === "gba") return ["retroarch"];
-    if (source.platform === "snes") return ["snes9x"];
-  }
+  if (source.platform === "gba" && source.extensions.includes("zip")) return ["retroarch"];
   const presets = source.platform === "snes" ? ["snes9x", "mesen"] : [source.preset];
   return source.retroarchExtensions?.some(ext => source.extensions.includes(ext)) && !presets.includes("retroarch")
     ? ["retroarch", ...presets] : presets;
@@ -113,7 +109,7 @@ function initialJobs({ platforms, emulators, firstGame, chosen }: Props): Job[] 
     const paths = firstGame ? original.paths : reviewedEmulationPaths(original.paths, original.platform, preferences?.emulation);
     if (original.paths.length && !paths.length) continue;
     const source = paths === original.paths ? original : { ...original, paths, count: paths.length,
-      extensions: [...new Set(paths.flatMap(path => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? []))] };
+      extensions: [...new Set(paths.map(romFormat))] };
     const key = source.platform + "|" + pathKey(source.folder);
     const previous = grouped.get(key);
     if (!previous) { grouped.set(key, source); continue; }
@@ -128,14 +124,19 @@ function initialJobs({ platforms, emulators, firstGame, chosen }: Props): Job[] 
     const inFolder = current.filter((profile) => pathKey(profile.discoveredFolder ?? profile.folder ?? "") === pathKey(source.folder) &&
       presets.includes(profile.preset) && !reused.has(profile.id) &&
       (!gbaArchive || guidedCoreName(profile.arguments) === source.retroarchCore));
-    const saved = inFolder.find((profile) => profile.platform === source.platform) ??
-      inFolder.find((profile) => !profile.platform && profile.extensions.some(ext => source.extensions.includes(formatKey(ext))));
-    const detectedN64 = source.platform === "n64" && detectedFor(emulators, source.preset, source.platform).length > 0;
-    const preferred = !detectedN64 && presets.includes("retroarch") && source.extensions.length &&
-      source.extensions.every(ext => source.retroarchExtensions?.includes(ext))
-      ? "retroarch" : presets.includes(source.preset) ? source.preset : presets[0];
-    const installed = [preferred, ...presets].find((id) => (id !== "retroarch" ||
-      source.extensions.every(ext => source.retroarchExtensions?.includes(ext))) && detectedFor(emulators, id, source.platform).length > 0);
+    // Zipped SNES games already in the library belong to Snes9x: another profile of the same folder would add them twice.
+    const own = source.platform === "snes" && source.extensions.includes("zip") ? inFolder.filter(({ preset }) => preset === "snes9x") : [];
+    const reusable = own.length ? own : inFolder;
+    const saved = reusable.find((profile) => profile.platform === source.platform) ??
+      reusable.find((profile) => !profile.platform && profile.extensions.some(ext => source.extensions.includes(formatKey(ext))));
+    const opens = (id: string) => source.extensions.every(ext => (id === "retroarch" ? source.retroarchExtensions
+      : emulatorPresets.find(preset => preset.id === id)?.extensions)?.includes(ext));
+    const detected = (id: string) => detectedFor(emulators, id, source.platform).length > 0;
+    const nativeN64 = source.platform === "n64" && detected(source.preset) && opens(source.preset);
+    // An emulator that is neither here nor one Aster can install would leave the whole console out.
+    const preferred = !nativeN64 && presets.includes("retroarch") && source.extensions.length && opens("retroarch") ? "retroarch"
+      : [source.preset, ...presets].find(id => presets.includes(id) && (detected(id) || canInstallPortableEmulator(id))) ?? source.preset;
+    const installed = [preferred, ...presets].find(id => detected(id) && opens(id));
     const preset = emulatorPresets.find(({ id }) => id === (saved?.preset ?? installed ?? preferred));
     if (!preset) return [];
     if (saved) reused.add(saved.id);
@@ -312,7 +313,8 @@ export function GuidedEmulationSetup(props: Props) {
           const originalFolder = pathKey(folder) === pathKey(source.folder);
           // A profile saved by an older Aster keeps the formats of then: DuckStation's had no .m3u, so 99 of
           // Andrea's 100 PS1 games were left out. The emulator's current formats are added to it.
-          const presetFormats = emulatorPresets.find(({ id }) => id === value.preset)?.extensions ?? [];
+          const presetFormats = (value.preset === "retroarch" ? source.retroarchExtensions
+            : emulatorPresets.find(({ id }) => id === value.preset)?.extensions) ?? [];
           const added = presetFormats.filter((ext) => !value.extensions.map(formatKey).includes(formatKey(ext)));
           if (added.length && value.kind === "files") {
             value = { ...value, extensions: [...value.extensions, ...added] };
@@ -320,7 +322,7 @@ export function GuidedEmulationSetup(props: Props) {
           }
           const formats = new Set(value.extensions.map(formatKey));
           const unsupported = originalFolder && value.kind === "files" ? source.paths.filter(path =>
-            !formats.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase())).length : 0;
+            !formats.has(romFormat(path))).length : 0;
           const unsupportedMessage = unsupported ? t("Unsupported game formats: {n}", { n: unsupported }) : undefined;
           needsReview ||= !!unsupportedMessage;
           const compatibleFormats = originalFolder && value.kind === "files" && source.extensions.length
@@ -332,7 +334,7 @@ export function GuidedEmulationSetup(props: Props) {
             // These profiles validate the reviewed paths in the native importer. A second walk also
             // counts the thousands of unrelated files in unpacked games and can truncate the folder.
             paths = reviewedEmulationPaths(source.paths.filter(path =>
-              formats.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase())),
+              formats.has(romFormat(path))),
               source.platform, useStore.getState().settings?.aster?.emulation);
           } else if (!firstGame) {
             const result = await scanEmulatorRoms(folder, scanProfile);

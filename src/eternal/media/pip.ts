@@ -69,6 +69,12 @@ export type PipState = {
   /** 3.3.0 (M3): the episode Core opened in picture in picture itself (Music › Podcasts); while it is set, the bar and the
    *  top indicator follow picture in picture (music/pipFollow.ts). Never set for Stremio's videos. */
   episode?: { id: string; title: string; show?: string | null; art?: string | null };
+  /** Core 4.0.0 (tour 19, drawing 72): over a game, its name (null: a game Core doesn't name, such as an adult one), the
+   *  "Which is louder" line (0 the film, 100 the game, 50 both as they are), and whether its place is the game's own
+   *  ("Kept for …") or the one used last. Undefined on Home. */
+  game?: string | null;
+  balance?: number;
+  placeKept?: boolean;
 };
 export type PipCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type PipSize = "small" | "medium" | "large";
@@ -92,6 +98,11 @@ export function sendPipCommand(cmd: PipCommand) {
 /** 2.0.0: the Sound mixer's Player row. */
 export function sendPipVolume(level: number) {
   window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd: "volume", level } }));
+}
+
+/** Core 4.0.0 (tour 19): the card's "Which is louder", 0 the film to 100 the game (kept for the game running). */
+export function sendPipBalance(level: number) {
+  window.dispatchEvent(new CustomEvent(PIP_COMMAND_EVENT, { detail: { cmd: "balance", level } }));
 }
 
 let last: PipState = { active: false };

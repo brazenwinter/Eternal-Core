@@ -23,7 +23,6 @@ const NOT_CAPTURED: &str = "Lossless Scaling could not take over the game. Choos
 const NO_GAME: &str = "Start a game to scale it.";
 const NOT_SUPPORTED: &str = "This version of Lossless Scaling is not supported yet.";
 const NO_MEMORY: &str = "Lossless Scaling stopped: the graphics card was running out of memory. Lower the game's resolution to use both.";
-const PROGRAM_OPEN: &str = "Lossless Scaling itself is open. Close it, then try again.";
 const CHANGED: &str = "aster-lossless-scaling";
 
 const FRAMES: [&str; 5] = ["Off", "LSFG4", "LSFG3", "LSFG2", "LSFG1"];
@@ -353,11 +352,12 @@ pub(crate) async fn lossless_scaling_status(app: AppHandle, id: Option<String>) 
 #[tauri::command]
 pub(crate) async fn lossless_scaling_scale(app: AppHandle, on: bool) -> Result<Status, String> {
     apart(app, None, move |app| {
-        if !on { stop(app, "turned off"); return Ok(()); }
+        if !on { stop(app, "turned off"); crate::eternal::lossless_room::turned_off(app, current_game(app).map(|game| game.id)); return Ok(()); }
         let game = current_game(app).ok_or(NO_GAME)?;
         if !library().ok_or(NOT_STARTED)?.supported { return Err(NOT_SUPPORTED.into()); }
-        // Two of them over the same game would each draw what the other one draws.
-        if program_open() { return Err(PROGRAM_OPEN.into()); }
+        // Two of them over the same game would each draw what the other one draws. Core 4.0.0 (tour 18): Core closes the
+        // program quietly first, or, where it can't, scales with its shortcut beside it (eternal/lossless_room.rs).
+        if program_open() && !crate::eternal::lossless_room::make_room(app, &game.id, 1500) { return Ok(()); }
         scale(app, game.id, Duration::ZERO);
         Ok(())
     }).await
@@ -415,7 +415,7 @@ pub(crate) fn game_started(app: &AppHandle, id: &str) {
             config.profiles[game_profile(&config, &game)].clone()
         };
         if !profile.auto_scale || !library().is_some_and(|library| library.supported) { return; }
-        if program_open() { return crate::log::info(&format!("Lossless Scaling: not started for {id}, its own program is open")); }
+        if program_open() && !crate::eternal::lossless_room::make_room(&app, &id, 4000) { return; } // Core 4.0.0 (tour 18)
         scale(&app, id, Duration::from_secs(profile.auto_scale_delay.max(5) as u64));
     });
 }
@@ -453,6 +453,7 @@ fn end(app: &AppHandle, turn: Option<u64>, why: &str, problem: Option<&'static s
     }
     crate::log::info(&format!("Lossless Scaling: stopped, {why}"));
     changed(app, problem);
+    crate::eternal::lossless::give_back(); // Core 4.0.0 (tour 18): its own program back if Core closed it
     #[cfg(windows)]
     {
         let _library = LIBRARY.lock().unwrap_or_else(|error| error.into_inner());

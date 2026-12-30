@@ -49,6 +49,10 @@ pub struct Gate {
     pub game: Option<String>,
     /// Seconds since 1970.
     pub at: Option<u64>,
+    /// Core 4.0.0 (tour 23): a check that ran by itself and couldn't measure is tried once more in the next game. Only in the
+    /// answer to that check, never kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
 }
 
 /// Pure: the dock's cost from the game's average frame time without it and with it, in percent.
@@ -228,14 +232,50 @@ pub fn hide(app: &AppHandle) {
 
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
+/// Pure (Core 4.0.0, his 3.5.0 tour item 23): whether a show or hide that the main window asks for is carried out now. While the
+/// 60 s check runs, the check alone shows and hides the dock: in Red Dead Redemption a controller moved to the monitor and back
+/// halfway, the main window asked to hide the dock, and the check broke off ("the dock didn't stay on the monitor").
+pub fn follows_request(measuring: bool) -> bool { !measuring }
+
+/// Core 4.0.0 (tour 23): the check that runs by itself, per run of Core: how many times it couldn't measure, and the game session
+/// it last ran in (the main window's id for it: the game and when it started).
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Auto { pub failed: u32, pub session: Option<String> }
+static AUTO: Mutex<Auto> = Mutex::new(Auto { failed: 0, session: None });
+
+/// What the check that runs by itself may do in this game session.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AutoTurn { Run, NotThisGame, Stopped }
+
+/// Pure (tour 23): at most once in each game; one that couldn't measure is tried once more in the next game, then never again by
+/// itself in this run of Core (a failed start never loops). The Screens card's own check is always his to run.
+pub fn auto_turn(auto: &Auto, session: &str) -> AutoTurn {
+    if auto.failed >= 2 { return AutoTurn::Stopped; }
+    if auto.session.as_deref() == Some(session) { return AutoTurn::NotThisGame; }
+    AutoTurn::Run
+}
+
+/// Pure (tour 23): after a check that ran by itself. Measured (passed or not): its result stands and nothing more runs by itself.
+/// Not measured: counted, and whether the next game tries again.
+pub fn auto_after(auto: &Auto, session: &str, measured: bool) -> (Auto, bool) {
+    if measured { return (Auto { failed: 0, session: Some(session.to_string()) }, false); }
+    let failed = auto.failed + 1;
+    (Auto { failed, session: Some(session.to_string()) }, failed < 2)
+}
+
 /// The 60 second check, beside the game in front. Blocking: run it off the main thread.
-fn measure(app: &AppHandle) -> Result<Gate, String> {
+/// Core 4.0.0 (tour 23): `started` says whether the check got going; one that never started (no monitor, no game drawing yet, a
+/// controller there) doesn't count as a try.
+/// Core 4.0.0 (join): `for_gauges`, the check play's feeder runs with Forza's gauges on (forza.rs keeps that result for the
+/// gauges); it answers for the gauges only, so the dock's own gate stays as it was.
+fn measure(app: &AppHandle, started: &mut bool, for_gauges: bool) -> Result<Gate, String> {
     if super::two_screens::layout(app).lower.is_none() { return Err("The monitor isn't on".into()); }
     // 3.5.0 (tour 3): the check hides the dock for 30 seconds, so it waits while a controller works it.
     if super::control::screens::any_on_monitor() { return Err("A controller is on the monitor. Bring it back with Home, then run the check".into()); }
     let first = super::presentmon::reading().filter(|reading| reading.pid != std::process::id())
         .ok_or("No game is drawing frames now. Start a game, then run the check")?;
     if MEASURING.swap(true, Ordering::SeqCst) { return Err("The check is already running".into()); }
+    *started = true;
     let game = first.app.clone();
     crate::log::info(&format!("[core:dock] frame-cost check beside {game}: 30 s without the dock, then 30 s with it"));
     let sample = |count: u64| -> (Vec<f64>, Vec<f64>) {
@@ -252,6 +292,13 @@ fn measure(app: &AppHandle) -> Result<Gate, String> {
     hide(app);
     std::thread::sleep(Duration::from_secs(2)); // the game's frame times settle without the dock
     let (off_frames, off_fps) = sample(HALF.as_secs());
+    // Core 4.0.0 (code check N0054): the half without the dock only counts if the dock really stayed away.
+    if VISIBLE.load(Ordering::SeqCst) {
+        MEASURING.store(false, Ordering::SeqCst);
+        crate::log::warn(&format!("[core:dock] frame-cost check beside {game}: the dock came up during the half without it; nothing was measured"));
+        if !gate_passed() && !super::control::screens::any_on_monitor() { hide(app); }
+        return Err("The dock came up during the half without it, so nothing was measured".into());
+    }
     let shown = set_shown(app, true, true);
     std::thread::sleep(Duration::from_secs(2));
     let (on_frames, on_fps) = if shown { sample(HALF.as_secs()) } else { Default::default() };
@@ -266,8 +313,14 @@ fn measure(app: &AppHandle) -> Result<Gate, String> {
     let measured = off.zip(on).and_then(|(off, on)| cost(off, on));
     let gate = Gate {
         passed: passes(measured), cost: measured, frame_ms_off: off, frame_ms_on: on, fps_off: mean(&off_fps, 20), fps_on: mean(&on_fps, 20),
-        game: Some(game.clone()), at: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()),
+        game: Some(game.clone()), at: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()), retry: None,
     };
+    if for_gauges {
+        crate::log::info(&format!("[core:dock] frame-cost check beside {game} with the gauges on: {}; the dock's own result is unchanged",
+            measured.map_or("not measured".to_string(), |value| format!("cost {value:.2}%"))));
+        if !gate_passed() && !super::control::screens::any_on_monitor() { hide(app); }
+        return Ok(gate);
+    }
     match measured {
         Some(value) => crate::log::info(&format!("[core:dock] frame-cost check beside {game}: {:.2} ms without, {:.2} ms with, cost {value:.2}% ({})",
             off.unwrap_or_default(), on.unwrap_or_default(), if gate.passed { "under 1%: the dock stays on beside games" } else { "1% or more: the dock stays off beside games" })),
@@ -289,6 +342,11 @@ pub async fn core_dock_show(app: AppHandle, show: bool, beside_game: bool, why: 
         *kept = why;
     }
     if let Some(film) = film { FILM.store(film, Ordering::Relaxed); }
+    // Core 4.0.0 (tour 23): while the check runs it owns the window; a controller coming and going doesn't hide it halfway.
+    if !follows_request(MEASURING.load(Ordering::SeqCst)) {
+        crate::log::info(&format!("[core:dock] the check is running: the dock stays {} until it ends", if VISIBLE.load(Ordering::SeqCst) { "up" } else { "away" }));
+        return Ok(VISIBLE.load(Ordering::SeqCst));
+    }
     tauri::async_runtime::spawn_blocking(move || set_shown(&app, show, beside_game)).await.map_err(|error| error.to_string())
 }
 
@@ -296,12 +354,38 @@ pub async fn core_dock_show(app: AppHandle, show: bool, beside_game: bool, why: 
 #[tauri::command]
 pub async fn core_dock_gate() -> Gate { gate() }
 
-/// Runs the 60 second frame-cost check beside the game in front.
+/// Runs the 60 second frame-cost check beside the game in front. Core 4.0.0 (tour 23): `autoSession`, the game session the
+/// check runs by itself in (the main window's DockHands.tsx); without it, it's his own from the Screens card.
 #[tauri::command]
-pub async fn core_dock_measure(app: AppHandle) -> Result<Gate, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || measure(&app)).await.map_err(|error| error.to_string())?;
+pub async fn core_dock_measure(app: AppHandle, auto_session: Option<String>, gauges: Option<bool>) -> Result<Gate, String> {
+    let for_gauges = gauges.unwrap_or(false) && auto_session.is_none();
+    if let Some(session) = auto_session.as_deref() {
+        match auto_turn(&AUTO.lock().unwrap_or_else(|e| e.into_inner()), session) {
+            AutoTurn::Run => {}
+            AutoTurn::NotThisGame => return Err("Not now: the check already ran by itself in this game".into()),
+            AutoTurn::Stopped => return Err("Not now: the check stopped trying by itself; run it from the Screens card".into()),
+        }
+    }
+    let (started, result) = tauri::async_runtime::spawn_blocking(move || { let mut started = false; let result = measure(&app, &mut started, for_gauges); (started, result) })
+        .await.map_err(|error| error.to_string())?;
     if let Err(error) = &result { *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(error.clone()); }
-    result
+    let Some(session) = auto_session else { return result };
+    // It never got going: no try is counted, and the next game asks again (the main window asks once per game).
+    if !started { return result.map_err(|error| format!("Not now: {error}")); }
+    let measured = result.as_ref().is_ok_and(|gate| gate.cost.is_some());
+    let retry = {
+        let mut auto = AUTO.lock().unwrap_or_else(|e| e.into_inner());
+        let (next, retry) = auto_after(&auto, &session, measured);
+        *auto = next;
+        retry
+    };
+    if !measured {
+        crate::log::info(&format!("[core:dock] the check by itself couldn't measure; {}", if retry { "it tries again in the next game" } else { "it won't try again by itself in this run" }));
+    }
+    match result {
+        Ok(mut gate) => { if !measured { gate.retry = Some(retry); } Ok(gate) }
+        Err(error) => Err(if retry { format!("{error}. Core tries again in your next game") } else { error }),
+    }
 }
 
 /// The monitor went away: the dock goes with it (two_screens.rs's watch). Core 3.3.0 (review): or it is somewhere
@@ -345,6 +429,29 @@ mod tests {
     fn a_game_that_stopped_drawing_isnt_measured() {
         assert_eq!(mean(&[8.0, 8.0, 8.0], 2), Some(8.0));
         assert_eq!(mean(&[8.0, 0.0, f64::NAN], 2), None);
+    }
+
+    #[test]
+    fn a_controller_moving_during_the_check_doesnt_break_it() {
+        // Tour 23 (Red Dead Redemption): Home twice and back mid-check made the main window ask to hide the dock. While the check
+        // runs it owns the window, so that ask is let go and the dock stays up for the half with it.
+        assert!(!follows_request(true), "the check owns the window");
+        assert!(follows_request(false), "otherwise the main window decides");
+    }
+
+    #[test]
+    fn a_check_that_couldnt_measure_tries_once_more_in_the_next_game() {
+        let start = Auto::default();
+        assert_eq!(auto_turn(&start, "rdr:1"), AutoTurn::Run, "the first game with the monitor on");
+        let (after, retry) = auto_after(&start, "rdr:1", false);
+        assert!(retry, "one that couldn't measure is tried again");
+        assert_eq!(auto_turn(&after, "rdr:1"), AutoTurn::NotThisGame, "not again in the same game: no loop");
+        assert_eq!(auto_turn(&after, "forza:2"), AutoTurn::Run, "the next game tries once more");
+        let (after, retry) = auto_after(&after, "forza:2", false);
+        assert!(!retry);
+        assert_eq!(auto_turn(&after, "elden:3"), AutoTurn::Stopped, "then it stops trying by itself");
+        let (measured, retry) = auto_after(&Auto::default(), "rdr:1", true);
+        assert!(!retry && measured.failed == 0, "a measured result stands");
     }
 
     #[test]

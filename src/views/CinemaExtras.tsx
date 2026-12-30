@@ -355,6 +355,10 @@ export function CinemaReviews({ title, imdbRating, scores, loading, onClose }: {
 const namedFound = new Map<string, CinemaPerson[]>();
 const namedAsked = new Map<string, Memory<number>>();
 const namedAsking = new Set<string>();
+// 4.0.0 (code check N1098): every page showing these people hears the answer and the retry, also one reopened while the
+// lookup was still out (it used to wait on the redraw of the page that asked, which had gone).
+const namedListeners = new Map<string, Set<() => void>>();
+const tellNamed = (key: string) => namedListeners.get(key)?.forEach((listener) => listener());
 /** Only the row's cells are ever shown, so those are the names asked for (the row holds at most 12). */
 export const NAMED_VISIBLE = 12;
 // As for the title's own people: past a provider backoff of a minute.
@@ -381,6 +385,14 @@ export function useNamedPeople(id: string | undefined, people: readonly CinemaPe
   const wanted = useRef(missing);
   wanted.current = missing;
   useEffect(() => {
+    if (!key) return;
+    const listeners = namedListeners.get(key) ?? new Set<() => void>();
+    namedListeners.set(key, listeners);
+    const listener = () => redraw((count) => count + 1);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); if (!listeners.size) namedListeners.delete(key); };
+  }, [key]);
+  useEffect(() => {
     if (!key || !imdb || !title || namedAsking.has(key) || (namedAsked.get(key)?.until ?? 0) > Date.now()) return;
     const tries = namedAsked.get(key)?.value ?? 0;
     namedAsking.add(key);
@@ -393,8 +405,8 @@ export function useNamedPeople(id: string | undefined, people: readonly CinemaPe
       // Wikidata may be holding requests back: ask again a few times, then settle without a face.
       const wait = NAMED_RETRIES[tries];
       remember(namedAsked, key, tries + 1, wait ?? MEMORY_AGE);
-      if (wait) window.setTimeout(() => redraw((count) => count + 1), wait + 50);
-    }).finally(() => { namedAsking.delete(key); redraw((count) => count + 1); });
+      if (wait) window.setTimeout(() => tellNamed(key), wait + 50);
+    }).finally(() => { namedAsking.delete(key); tellNamed(key); });
   }, [key, imdb, title, locale, tick]);
   return title ? namedFound.get(title) : undefined;
 }
@@ -593,6 +605,9 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
   }, [active, covered, canHold]);
   const wanted = (active || holding) && visible && (!reduced || showcase) ? id : undefined;
   const held = useRef(false);
+  // 4.0.0 (code check N1096): the trailer ended or was taken away. Kept across renders, so letting go of a hold never
+  // restarts a finished trailer out of sight.
+  const over = useRef(false);
   useEffect(() => {
     if (!holding) return;
     held.current = true;
@@ -602,10 +617,31 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     if (isTauri) void api.log("info", "[core:motion] cinema trailer: held still under the Control Center");
     return () => {
       held.current = false;
+      if (over.current) return;
       tell("playVideo");
       if (isTauri) void api.log("info", "[core:motion] cinema trailer: resumed after the Control Center");
     };
   }, [holding]);
+  // Core 4.0.0 (his 3.5.0 tour, item 16: Stremio drew 44 frames a second where the same menu draws 115): the trailer holds
+  // still while he moves. The moment the focus leaves its title the player is paused and the title's picture covers it, so
+  // no video is decoded or blended behind the rows during the move; it used to play on through its 600 ms fade. Back on the
+  // same title before it left, it carries on. Its frame is taken down only once the page is idle (below), never mid-move.
+  const leaving = !!mounted && wanted !== mounted && !priming && !showcase;
+  const wantedNow = useRef(wanted);
+  wantedNow.current = wanted;
+  const mountedNow = useRef(mounted);
+  mountedNow.current = mounted;
+  useEffect(() => {
+    if (!leaving) return;
+    held.current = true;
+    setPlaying(undefined);
+    const tell = (func: string) => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args: [] }), YOUTUBE);
+    tell("pauseVideo");
+    return () => {
+      held.current = false;
+      if (!over.current && wantedNow.current && wantedNow.current === mountedNow.current) tell("playVideo");
+    };
+  }, [leaving]);
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
   useEffect(() => {
@@ -619,10 +655,17 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
   useEffect(() => {
     setPlaying(undefined);
     pictureUp.current = false;
-    // The one leaving stays while it fades; the next waits for the title to hold the focus.
-    const leave = window.setTimeout(() => setMounted((current) => current === wanted ? current : undefined), TRAILER_FADE);
+    // The one leaving stays while it fades; the next waits for the title to hold the focus. Core 4.0.0 (tour item 16): the
+    // leaving frame (paused, covered) is taken down when the page is next idle, not in the middle of the next move or card
+    // opening (a YouTube frame's teardown is a long task of its own).
+    let idle = 0;
+    const leave = window.setTimeout(() => {
+      const drop = () => setMounted((current) => current === wanted ? current : undefined);
+      if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(drop, { timeout: 1200 });
+      else drop();
+    }, TRAILER_FADE);
     const arrive = wanted ? window.setTimeout(() => setMounted(wanted), dwell) : undefined;
-    return () => { window.clearTimeout(leave); window.clearTimeout(arrive); };
+    return () => { window.clearTimeout(leave); window.clearTimeout(arrive); if (idle) window.cancelIdleCallback(idle); };
   }, [wanted]);
   useEffect(() => {
     if (!mounted) return;
@@ -633,7 +676,7 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     let state = -1;
     let tries = 0;
     let length = 0;
-    let over = false;
+    over.current = false;
     // While it plays, the player reports its time about every 270 ms. A picture whose time stops
     // is paused, stalled or buffering, and YouTube draws its own mark on it, even when the "paused"
     // event never reaches Aster (as after the browser holds back a video asked to play with sound).
@@ -642,15 +685,15 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
     // When the player last started (or resumed) playing: its own marks are drawn for a while after that.
     let playingSince = 0;
     const leaveNow = (reason: string) => {
-      if (over) return;
-      over = true;
+      if (over.current) return;
+      over.current = true;
       setCut(true);
       setPlaying(undefined);
       if (isTauri) void api.log("info", `cinema trailer: taken away at once (${reason})`);
     };
     const watchdog = window.setInterval(() => {
       if (held.current) return; // Core 3.3.0: paused on purpose under the Control Center
-      if (pictureUp.current && !over && performance.now() - movedAt > STILL_LIMIT) leaveNow("its time stopped");
+      if (pictureUp.current && !over.current && performance.now() - movedAt > STILL_LIMIT) leaveNow("its time stopped");
     }, 120);
     setCut(false);
     const listen = (event: MessageEvent) => {
@@ -688,13 +731,13 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
       // The player can report "cued" or "paused" before autoplay starts. After it has appeared,
       // take its picture away immediately if it could draw a pause, buffering or replay mark.
       if (pictureUp.current && [0, 2, 3, 5].includes(state)) { leaveNow(`player state ${state}`); return; }
-      if (over || state !== 1 || !info || typeof info !== "object") return;
+      if (over.current || state !== 1 || !info || typeof info !== "object") return;
       soundReport.current?.(info);
       if (typeof info.currentTime !== "number") return;
       if (info.currentTime > lastTime + .01) { lastTime = info.currentTime; movedAt = performance.now(); }
       heardPlayback = true;
       // It leaves in its fade before the end, so the player's end screen is never seen.
-      if (length > 0 && info.currentTime > length - TRAILER_FADE / 1000 - 1) { over = true; setPlaying(undefined); return; }
+      if (length > 0 && info.currentTime > length - TRAILER_FADE / 1000 - 1) { over.current = true; setPlaying(undefined); return; }
       // Only once the player's own title and pause button have gone (PLAYER_CHROME).
       if (!pictureUp.current && info.currentTime > 1.6 && playingSince && performance.now() - playingSince > PLAYER_CHROME) {
         pictureUp.current = true;
@@ -717,12 +760,6 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
   const shownReport = useRef(onShown);
   shownReport.current = onShown;
   const revealed = pictureReady && !priming;
-  const reportedShown = useRef(false);
-  useEffect(() => {
-    if (reportedShown.current === revealed) return;
-    reportedShown.current = revealed;
-    shownReport.current?.(revealed);
-  }, [revealed]);
   // Its sound comes up as the picture does, while Aster's music steps back; both return the same way.
   // Music the user starts meanwhile has the room: this trailer stays silent from then on.
   const [hushed, setHushed] = useState(false);
@@ -733,6 +770,14 @@ export function CinemaBackdropTrailer({ id, active, audio = false, dwell = TRAIL
   // may let an embed play muted and pause it only when its audio is turned up.
   const waitingForSound = revealed && audio && !hushed && sound !== "confirmed";
   const shown = revealed && !waitingForSound;
+  // 4.0.0 (code check N1095): the parent hears that the picture is on screen when it really is, not while the poster still
+  // covers it waiting for sound.
+  const reportedShown = useRef(false);
+  useEffect(() => {
+    if (reportedShown.current === shown) return;
+    reportedShown.current = shown;
+    shownReport.current?.(shown);
+  }, [shown]);
   const audible = revealed && audio && !hushed && sound !== "blocked";
   const finishFall = useRef<() => void>(undefined);
   useEffect(() => {

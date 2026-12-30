@@ -4,7 +4,7 @@
 //! The model (CC BY 4.0, NVIDIA; exported by the sherpa-onnx project) is not shipped with Core: about 488 MB, fetched
 //! only after he presses Download on Core's first-time card (`voice_model_download`), from ONE fixed address pinned by
 //! its SHA-256 below. It downloads to a .part file (resumed if cut), is checked against the pin before anything is
-//! unpacked, and only the four files the engine needs are taken out, into %LOCALAPPDATA%\Core\voice\parakeet-v3\.
+//! unpacked, and only the files the engine needs are taken out (Core 4.0.0: six, the encoder now with its weights beside it), into %LOCALAPPDATA%\Core\voice\parakeet-v3\.
 //! A mismatch deletes only the .part file Core made and says so.
 //!
 //! The engine's DLLs (sherpa-onnx-c-api.dll, onnxruntime.dll) ship in Core's install folder under voice\ and are loaded
@@ -20,16 +20,22 @@ use std::time::{Duration, Instant};
 
 /// The one address the model comes from: the sherpa-onnx project's own GitHub release asset.
 pub const URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
-/// Its SHA-256 and size, read from the same file on 23 Dec 2026 (asset dated 14 Dec 2026).
-pub const SHA256: &str = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1";
-pub const SIZE: u64 = 488_251_891;
+/// Its SHA-256 and size. Core 4.0.0 (his 3.5.0 tour, item 24): the project replaced the file at the same address on 25 Dec
+/// 2026 (Last-Modified 25 Dec 09:32 UTC). The old pin (488,251,891 bytes, SHA-256 a2bc5086…e3d1, asset of 14 Dec) refused the
+/// new file every time. The new one was read in full on 30 Dec 2026 and compared: the same model package, re-exported with
+/// the encoder's weights in a file of their own (encoder.int8.onnx + encoder.int8.weights) and a one-line ONNX Runtime
+/// setting (ort.config); decoder, joiner and tokens are byte for byte the same size as before.
+pub const SHA256: &str = "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d";
+pub const SIZE: u64 = 488_140_948;
 /// The archive's folder, and the files taken out of it with their exact sizes.
 const PREFIX: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/";
-pub const FILES: [(&str, u64); 4] = [
-    ("encoder.int8.onnx", 653_312_901),
+pub const FILES: [(&str, u64); 6] = [
+    ("encoder.int8.onnx", 42_455_691),
+    ("encoder.int8.weights", 610_897_920),
     ("decoder.int8.onnx", 11_845_274),
     ("joiner.int8.onnx", 6_355_277),
     ("tokens.txt", 93_939),
+    ("ort.config", 43),
 ];
 /// Room needed for the download and the unpacked model side by side.
 const ROOM: u64 = 1_250_000_000;
@@ -109,10 +115,28 @@ pub fn state() -> ModelState {
     }
 }
 
+/// Core 4.0.0 (item 24): the plain words for a file at the pinned address that isn't the one Core checked. Names both sizes,
+/// and says that Core won't keep trying: only a Core update that checked the new file takes it.
+pub fn changed_at_source(found: u64) -> String {
+    format!("The listening model at GitHub changed: Core expects {} bytes and found {}. Core only installs a file it has checked, \
+        so it waits for a Core update that knows the new one.", grouped(SIZE), grouped(found))
+}
+
+/// 488140948 → "488,140,948".
+fn grouped(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 { out.push(','); }
+        out.push(digit);
+    }
+    out
+}
+
 /// The download's checksum check: the size and the SHA-256 must both match the pin.
 pub fn verify(actual_sha256: &str, actual_size: u64) -> Result<(), String> {
     if actual_size != SIZE {
-        return Err(format!("The download was {actual_size} bytes, not the {SIZE} expected"));
+        return Err(changed_at_source(actual_size));
     }
     if !actual_sha256.eq_ignore_ascii_case(SHA256) {
         return Err("The download didn't match its checksum, so Core threw it away".into());
@@ -120,7 +144,7 @@ pub fn verify(actual_sha256: &str, actual_size: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// The file Core should write for an archive entry: only the four it needs, by their own names, at their exact sizes.
+/// The file Core should write for an archive entry: only the ones it needs, by their own names, at their exact sizes.
 pub fn wanted_entry(path: &str, size: u64) -> Result<Option<&'static str>, String> {
     let Some(name) = path.strip_prefix(PREFIX) else { return Ok(None) };
     match FILES.iter().find(|(file, _)| *file == name) {
@@ -225,6 +249,17 @@ async fn fetch() -> Result<(), Option<String>> {
     }
     if !status.is_success() { return Err(Some(format!("GitHub answered {}", status.as_u16()))); }
     let resumed = status.as_u16() == 206;
+    // Core 4.0.0 (item 24): the whole file's size is in the answer's headers, before any byte comes. A file that isn't the
+    // pinned one is refused here, at once and with both sizes, instead of after 488 MB on every press.
+    let whole = if resumed {
+        response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|value| value.to_str().ok()).and_then(total_of_range)
+    } else { response.content_length() };
+    if let Some(total) = whole.filter(|total| *total != SIZE) {
+        crate::log::warn(&format!("[core:voice] the model at GitHub is {total} bytes, not the {SIZE} Core checked; nothing downloaded"));
+        drop(response);
+        let _ = tokio::fs::remove_file(&part).await; // only the .part file Core made
+        return Err(Some(changed_at_source(total)));
+    }
     let mut file = tokio::fs::OpenOptions::new().create(true).write(true).append(resumed).truncate(!resumed).open(&part).await
         .map_err(|error| Some(format!("Couldn't write the download ({error})")))?;
     let mut done = if resumed { have } else { 0 };
@@ -249,13 +284,16 @@ async fn fetch() -> Result<(), Option<String>> {
     Ok(())
 }
 
+/// "bytes 100-488140947/488140948" → 488140948.
+fn total_of_range(text: &str) -> Option<u64> { text.rsplit('/').next()?.trim().parse().ok() }
+
 fn short(text: &str) -> String {
     // A URL can carry a signed query (GitHub's redirect): keep it out of the log and the screen.
     let text = text.split('?').next().unwrap_or(text);
     text.chars().take(120).collect()
 }
 
-/// Checks the pin, then unpacks the four files into a new folder and moves it into place.
+/// Checks the pin, then unpacks the model files into a new folder and moves it into place.
 fn check_and_unpack() -> Result<(), Option<String>> {
     let part = part_file().ok_or(None)?;
     let size = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
@@ -587,11 +625,37 @@ mod tests {
     }
 
     #[test]
-    fn only_the_four_model_files_are_taken_by_their_own_names() {
+    fn the_new_file_of_25_december_is_accepted_and_a_changed_one_is_named() {
+        // Core 4.0.0 (item 24): his log, 29 Dec: "The download was 488140948 bytes, not the 488251891 expected", every press.
+        assert!(verify(SHA256, 488_140_948).is_ok());
+        let said = verify(SHA256, 488_251_891).unwrap_err();
+        assert!(said.contains("488,140,948") && said.contains("488,251,891"), "both sizes, in plain words: {said}");
+        assert!(said.contains("changed"));
+        assert!(!said.contains("checksum"));
+        assert_eq!(total_of_range("bytes 100-488140947/488140948"), Some(488_140_948));
+        assert_eq!(total_of_range("bytes */488140948"), Some(488_140_948));
+        assert_eq!(total_of_range("bytes 0-1/*"), None);
+        assert_eq!(grouped(43), "43");
+        assert_eq!(grouped(1_000), "1,000");
+    }
+
+    #[test]
+    fn the_encoder_comes_with_its_weights() {
+        let names: Vec<&str> = FILES.iter().map(|(name, _)| *name).collect();
+        assert!(names.contains(&"encoder.int8.onnx") && names.contains(&"encoder.int8.weights"));
+        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.weights", 610_897_920), Ok(Some("encoder.int8.weights")));
+        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx", 42_455_691), Ok(Some("encoder.int8.onnx")));
+        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/bpe.vocab", 117_408), Ok(None));
+        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx", 653_312_901).unwrap_err(),
+            "encoder.int8.onnx is 653312901 bytes in the download, not 42455691");
+    }
+
+    #[test]
+    fn only_the_model_files_are_taken_by_their_own_names() {
         assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt", 93_939), Ok(Some("tokens.txt")));
         assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/en.wav", 184_608), Ok(None));
-        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/README.md", 4_905), Ok(None));
-        assert_eq!(wanted_entry("../encoder.int8.onnx", 653_312_901), Ok(None));
+        assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/README.md", 7_693), Ok(None));
+        assert_eq!(wanted_entry("../encoder.int8.onnx", 42_455_691), Ok(None));
         assert_eq!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/../../x/tokens.txt", 93_939), Ok(None));
         assert!(wanted_entry("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx", 10).is_err());
     }

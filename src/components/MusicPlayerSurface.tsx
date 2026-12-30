@@ -140,7 +140,9 @@ export function MusicPlayerSurface({ trackKey, title, artist, album, error, artw
 
   return <section className="music-bp-transport music-bp-feature music-bp-player raised-key-scope" aria-label={t("Playback controls")}
     style={{ "--music-tint": displayed.tint ?? neutralPlayerTint } as CSSProperties}>
-    <div className="music-bp-player-cover">
+    {/* Said by the box itself: a rule that looked inside it for the link made the engine work out the whole page again
+        every time the selection moved anywhere in Aster. */}
+    <div className={"music-bp-player-cover" + (onAlbum && album ? selected === "album" ? " has-link is-picked" : " has-link" : "")}>
       {displayed.content}
       {onAlbum && album ? <button type="button" className={`music-bp-cover-link${selected === "album" ? " is-focused" : ""}`}
         aria-label={album} {...focusProps("album")} onClick={onAlbum} /> : null}

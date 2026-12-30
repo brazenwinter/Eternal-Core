@@ -124,7 +124,8 @@ async function askInGame(kind: GamePick, game: Game) {
     const part = await wherePart(game);
     if (kind === "where") {
       const answer = !part ? t("No walkthrough for {name} that I can find, sir.", { name: game.name })
-        : part.index == null ? t("I can't place you yet, sir. The walkthrough has {count} parts.", { count: part.count })
+        : part.index == null ? (part.count ? t("I can't place you yet, sir. The walkthrough has {count} parts.", { count: part.count })
+          : t("I can't place you in it, sir, but the walkthrough opens where you left it.")) // 4.0.0 (join): no chapters any more
         : part.title ? t("Part {n}, sir: {title}.", { n: part.index + 1, title: part.title }) : t("Part {n} of the walkthrough, sir.", { n: part.index + 1 });
       useWidgetLast.setState({ last: { asked, answer, from: "tv", at: Date.now(), game: game.id,
         act: part ? { label: part.index != null ? t("Open the guide at part {n}", { n: part.index + 1 }) : t("Open the guide"), run: watchAt(game, part.video, part.index) } : undefined } });

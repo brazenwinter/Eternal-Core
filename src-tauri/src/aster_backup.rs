@@ -45,7 +45,7 @@ const SIMPLE_PREFS: &[&str] = &[
     "dimUninstalled", "emulationCoverShape", "outputMainInGaming", "setupPad", "homeShortcut", "interfaceSoundsVolume",
     "ambientKids", "cinemaEngine", "cinemaSeekSeconds", "cinemaShoulderSeekSeconds", "cinemaVideoFullscreen", "compactTabs",
     "gameThemeInHome", "gameThemeVolume", "launchSoundbiteVolume", "padHaptics", "youtubeDefaultArt",
-    "keyboardLayout", "readNoticesAloud", "musicAutoStage", "performanceOverlay", "performanceOverlayStyle", "performanceOverlayBackground", "performanceOverlayColor",
+    "gamingLockOnExit", "keyboardLayout", "readNoticesAloud", "musicAutoStage", "performanceOverlay", "performanceOverlayStyle", "performanceOverlayBackground", "performanceOverlayColor",
 ];
 /// Choices with a shape of their own (the person's tabs, the equalizer, the news feeds, what each artwork
 /// source is filtered by, launch options, chosen trailers): carried as they are, entry by entry, and an entry
@@ -665,10 +665,22 @@ pub async fn inspect_aster_backup(path: PathBuf) -> Result<BackupInfo, String> {
 #[tauri::command]
 pub async fn restore_aster_backup(app: AppHandle, path: PathBuf) -> Result<BackupInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let (old_output, left_out) = (crate::display_modes::destination(&app), crate::in_game::turned_off(app.state::<AppState>().inner()));
         let info = restore(app.state::<AppState>().inner(), &path)?;
         crate::eternal::store_switch::after_save(&app); // Core 3.3.0
+        // As after any change of the settings (save_settings in lib.rs).
         #[cfg(windows)]
-        { crate::steam_awake::sync(&app); crate::performance_overlay::follow(&app); }
+        {
+            crate::in_game::chosen(&app, &left_out);
+            crate::steam_awake::sync(&app);
+            if old_output != crate::display_modes::destination(&app) { crate::display_modes::apply_destination(&app, false); }
+            crate::display_modes::sync_main(&app, false);
+        }
+        crate::game_power::follow(&app);
+        crate::gaming_mode::sync(&app);
+        #[cfg(windows)]
+        crate::performance_overlay::follow(&app);
         Ok(info)
     })
         .await.map_err(|_| RESTORE_ERROR)?

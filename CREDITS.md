@@ -8,7 +8,7 @@ Aster is a modified fork of [Mantel](https://github.com/jarto666/mantel) by [jar
 
 Aster's handling of game windows in Gaming Mode (focus, fullscreen, overlays) follows the behaviour of [Gamescope](https://github.com/ValveSoftware/gamescope) by Valve (BSD-2-Clause), reimplemented for Windows. No Gamescope code is included.
 
-[ILDaviz](https://github.com/ILDaviz) contributes code to Aster through [pull requests](https://github.com/LoZazaMastro/Aster/pulls?q=is%3Apr+author%3AILDaviz): installing into the default games folder before it exists, the Control Center over a game at every screen scale, signing in to Windows automatically for Gaming Mode, and the first version of the Lossless Scaling integration.
+[ILDaviz](https://github.com/ILDaviz) contributes code to Aster through [pull requests](https://github.com/LoZazaMastro/Aster/pulls?q=is%3Apr+author%3AILDaviz): [installing into the default games folder before it exists](https://github.com/LoZazaMastro/Aster/pull/64), [the Control Center over a game at every screen scale](https://github.com/LoZazaMastro/Aster/pull/59), [signing in to Windows automatically for Gaming Mode](https://github.com/LoZazaMastro/Aster/pull/60), and [the first version of the Lossless Scaling integration](https://github.com/LoZazaMastro/Aster/pull/45).
 
 **Aster Vision** is the in-game drawing engine of Aster, by LoZazaMastro. Whoever reuses it keeps its name and its credit: the terms are in [NOTICE.md](src-tauri/in-game/NOTICE.md).
 
@@ -139,7 +139,9 @@ Not distributed with Aster. Each keeps its own license.
 - Weather from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 - DualSense support of PC games from [PCGamingWiki](https://www.pcgamingwiki.com/) (CC BY-NC-SA 3.0) and Steam, read when needed and never redistributed.
 - Artist portraits and backgrounds from [Deezer](https://www.deezer.com/), [TheAudioDB](https://www.theaudiodb.com/), [Wikimedia Commons](https://commons.wikimedia.org/) and [Wikipedia](https://www.wikipedia.org/), found through [MusicBrainz](https://musicbrainz.org/) and [Wikidata](https://www.wikidata.org/); biographies link to Wikipedia or Wikidata.
+- Game guides on the second screen from the [RetroAchievements guides wiki](https://github.com/RetroAchievements/guides/wiki) by its many authors (GPL-3.0): read when needed, kept in Core's own folder, each page shown with its author and a link to it; pictures load from where they are hosted.
 - The [RPCS3](https://github.com/RPCS3/rpcs3) and [RetroAchievements](https://github.com/RetroAchievements/RAWeb) marks identify their integrations and keep their own licenses.
+- Sponsor times on Core's YouTube page from [SponsorBlock](https://sponsor.ajay.app/) (CC BY-NC-SA 4.0), asked by a 4-character prefix of the video's hashed id so the video watched isn't sent, kept in memory only.
 
 ## Trademarks
 

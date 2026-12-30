@@ -28,6 +28,23 @@ const REASSERT: Duration = Duration::from_millis(500);
 const LOOK: Duration = Duration::from_millis(450);
 const WAKE_LIMIT: u32 = 8;
 
+/// The black layers that are up, each with its launch, for who watches over the launch window (keeper.rs).
+static BLACKS: std::sync::Mutex<Vec<(u64, isize)>> = std::sync::Mutex::new(Vec::new());
+fn blacks() -> std::sync::MutexGuard<'static, Vec<(u64, isize)>> { BLACKS.lock().unwrap_or_else(|e| e.into_inner()) }
+
+pub(super) fn up(launch: u64) -> bool {
+    blacks().iter().any(|&(own, black)| own == launch && unsafe { IsWindowVisible(black as HWND) } != 0)
+}
+
+/// Those of a launch away at once and for good: their owner can only close them (here()).
+pub(super) fn vanish(launch: u64) {
+    let mut gone = Vec::new();
+    blacks().retain(|&(own, black)| { if own == launch { gone.push(black); } own != launch });
+    for black in gone {
+        unsafe { SetLayeredWindowAttributes(black as HWND, 0, 0, LWA_ALPHA); ShowWindowAsync(black as HWND, SW_HIDE); }
+    }
+}
+
 pub(super) struct Backdrop {
     hwnd: isize,
     dialog: isize,
@@ -164,7 +181,7 @@ fn is_above(upper: HWND, lower: HWND) -> bool {
 impl Backdrop {
     /// Makes the black layer for the monitor of Aster's window. It is seen from the first `present`, already
     /// under its window, so the black never covers the question.
-    pub(super) fn show(main: HWND, subject: &'static str) -> Option<Self> {
+    pub(super) fn show(main: HWND, launch: u64, subject: &'static str) -> Option<Self> {
         let area = monitor_of(main)?;
         let (send, receive) = std::sync::mpsc::sync_channel::<isize>(1);
         std::thread::Builder::new().name("Aster prompt backdrop".into()).spawn(move || unsafe {
@@ -187,6 +204,7 @@ impl Backdrop {
             }
         }).ok()?;
         let hwnd = receive.recv_timeout(Duration::from_secs(2)).ok().filter(|&hwnd| hwnd != 0)?;
+        blacks().push((launch, hwnd));
         crate::log::info(&format!("launch: {subject} shown over a black layer"));
         Some(Self { hwnd, dialog: 0, anchor: 0, lifted: None, subject, fade: true, waking: Waking::default() })
     }
@@ -195,9 +213,13 @@ impl Backdrop {
     /// only acts for a new window or when its program may have reordered its own.
     pub(super) fn present(&mut self, dialog: HWND) { self.place(dialog, true) }
 
+    /// Not taken away by the keeper of the launch window (vanish).
+    fn here(&self) -> bool { blacks().iter().any(|(_, black)| *black == self.hwnd) }
+
     /// Steam's window is in front: it has to show something. While what is on the screen there is only black, its
     /// program is asked to draw again.
     pub(super) fn wake(&mut self, dialog: HWND) {
+        if !self.here() { return; }
         let waking = &mut self.waking;
         if waking.window != dialog as isize { *waking = Waking { window: dialog as isize, looked: Some(Instant::now()), ..Waking::default() }; }
         if waking.drawn || waking.tries >= WAKE_LIMIT || waking.looked.is_some_and(|at| at.elapsed() < LOOK) { return; }
@@ -220,6 +242,7 @@ impl Backdrop {
     pub(super) fn under(&mut self, dialog: HWND) { self.place(dialog, false) }
 
     fn place(&mut self, dialog: HWND, raise: bool) {
+        if !self.here() { self.let_go(); return; }
         let new_window = self.dialog != dialog as isize;
         if !new_window && self.lifted.is_some_and(|at| at.elapsed() < REASSERT) { return; }
         let layer = self.hwnd as HWND;
@@ -269,6 +292,7 @@ impl Backdrop {
     /// Steam's window goes back under it.
     pub(super) fn cover(&mut self) {
         self.let_go();
+        if !self.here() { return; }
         unsafe { SetWindowPos(self.hwnd as HWND, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
         self.lifted = None;
     }
@@ -305,12 +329,13 @@ impl Drop for Backdrop {
             self.let_go();
             let hwnd = self.hwnd as HWND;
             let steps = 8u32;
-            for step in (0..steps).rev().filter(|_| self.fade && IsWindowVisible(hwnd) != 0) {
+            for step in (0..steps).rev().filter(|_| self.fade && self.here() && IsWindowVisible(hwnd) != 0) {
                 std::thread::sleep(FADE / steps);
                 SetLayeredWindowAttributes(hwnd, 0, (255 * step / steps) as u8, LWA_ALPHA);
             }
             ShowWindow(hwnd, SW_HIDE);
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            blacks().retain(|(_, black)| *black != self.hwnd);
         }
         crate::log::info(&format!("launch: {} closed, the black layer gave way (faded={})", self.subject, self.fade));
     }

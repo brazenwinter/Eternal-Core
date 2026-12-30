@@ -1,0 +1,44 @@
+/* Core 4.0.0 (room slice, board M40Setup): the set-up's steps on the TV. Sizes are the drawing's at 1080p (--tp, one drawn
+   pixel); AMOLED black, crimson focus with the short white line under it, no filled gray boxes on the page. */
+.core-msetup { position: fixed; inset: 0; z-index: 2147483000; background: #000; color: #f4f4f1; --tp: calc(100vh / 1080);
+  padding: calc(128 * var(--tp)) calc(104 * var(--tp)) 0; animation: core-msetup-in var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+@keyframes core-msetup-in { from { opacity: 0; } to { opacity: 1; } }
+.core-msetup > div:not(.core-msetup-dots) { animation: core-msetup-step var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+@keyframes core-msetup-step { from { opacity: 0; transform: translateX(calc(40 * var(--tp) * var(--core-travel, 1))); } to { opacity: 1; transform: none; } }
+.core-msetup-dots { display: flex; gap: calc(16 * var(--tp)); }
+.core-msetup-dots i { width: calc(60 * var(--tp)); height: calc(8 * var(--tp)); border-radius: calc(4 * var(--tp)); background: rgb(244 244 241 / .2);
+  transition: background var(--core-dur-2, 200ms) var(--core-ease-std, ease); }
+.core-msetup-dots i.is-on { background: var(--core-crimson, #E0314A); }
+.core-msetup h1 { margin: calc(28 * var(--tp)) 0 0; font-size: calc(84 * var(--tp)); line-height: 1.25; font-weight: 700; letter-spacing: -.02em; }
+.core-msetup h1 + p { margin: calc(20 * var(--tp)) 0 0 calc(2 * var(--tp)); font-size: calc(40 * var(--tp)); font-weight: 550; color: rgb(244 244 241 / .72); }
+.core-msetup-where { position: relative; height: calc(800 * var(--tp)); }
+.core-msetup-number { position: absolute; left: 50%; top: calc(250 * var(--tp)); transform: translateX(-50%); font-size: calc(300 * var(--tp)); line-height: 1; font-weight: 700; }
+.core-msetup-sides { position: absolute; left: 0; right: 0; top: calc(620 * var(--tp)); display: flex; justify-content: center; gap: calc(48 * var(--tp)); }
+.core-msetup-chip, .core-msetup-button { position: relative; display: inline-flex; align-items: center; height: calc(110 * var(--tp)); padding: 0 calc(28 * var(--tp));
+  border-radius: calc(18 * var(--tp)); font-size: calc(46 * var(--tp)); font-weight: 650; color: rgb(244 244 241 / .72);
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); transition: color var(--core-dur-1, 120ms), box-shadow var(--core-dur-1, 120ms); }
+.core-msetup-chip.is-focused, .core-msetup-button.is-focused { color: #f4f4f1; box-shadow: 0 0 0 3px var(--core-crimson, #E0314A), 0 0 24px rgb(224 49 74 / .35); }
+.core-msetup-chip.is-focused::after, .core-msetup-button.is-focused::after { content: ""; position: absolute; left: calc(24 * var(--tp)); bottom: calc(8 * var(--tp));
+  width: calc(34 * var(--tp)); height: 3px; border-radius: 3px; background: #fff; }
+.core-msetup-button.is-primary { background: #f4f4f1; color: #0b0b0c; font-size: calc(44 * var(--tp)); }
+.core-msetup-button.is-primary.is-focused::after { background: #0b0b0c; }
+.core-msetup-ends { display: flex; justify-content: space-between; margin-top: calc(130 * var(--tp)); font-size: calc(48 * var(--tp)); font-weight: 650; color: rgb(244 244 241 / .72); }
+.core-msetup-slider { position: relative; height: calc(18 * var(--tp)); margin-top: calc(42 * var(--tp)); border-radius: calc(9 * var(--tp)); background: rgb(244 244 241 / .18); }
+.core-msetup-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--core-crimson, #E0314A); transform-origin: 0 50%;
+  transition: transform 300ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.core-msetup-tick { position: absolute; top: calc(-3 * var(--tp)); width: calc(8 * var(--tp)); height: calc(24 * var(--tp)); margin-left: calc(-4 * var(--tp));
+  border-radius: calc(4 * var(--tp)); background: rgb(244 244 241 / .45); }
+.core-msetup-knobrail { position: absolute; inset: 0; transition: transform 300ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.core-msetup-knob { position: absolute; left: 0; top: 50%; width: calc(60 * var(--tp)); height: calc(60 * var(--tp)); margin: calc(-30 * var(--tp)) 0 0 calc(-30 * var(--tp));
+  border-radius: 50%; background: #fff; box-shadow: 0 0 0 calc(14 * var(--tp)) rgb(224 49 74 / .45); }
+.core-msetup-buttons { display: flex; gap: calc(52 * var(--tp)); margin-top: calc(160 * var(--tp)); }
+.core-msetup-rows { margin-top: calc(70 * var(--tp)); }
+.core-msetup-row { display: flex; align-items: center; justify-content: space-between; height: calc(200 * var(--tp)); padding: 0 calc(28 * var(--tp)) 0 calc(124 * var(--tp));
+  border-bottom: 2px solid rgb(244 244 241 / .12); }
+.core-msetup-row div { display: flex; flex-direction: column; }
+.core-msetup-row strong { font-size: calc(54 * var(--tp)); font-weight: 650; }
+.core-msetup-row span { margin-top: calc(8 * var(--tp)); font-size: calc(42 * var(--tp)); font-weight: 600; color: rgb(244 244 241 / .58); }
+.core-msetup-row output { font-size: calc(50 * var(--tp)); font-weight: 650; }
+.core-msetup-row output.is-good { color: #4fd58b; }
+.core-msetup-note { margin: calc(24 * var(--tp)) 0 0; font-size: calc(40 * var(--tp)); color: rgb(244 244 241 / .66); }
+.core-msetup-rest .core-msetup-buttons { margin-top: calc(40 * var(--tp)); }

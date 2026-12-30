@@ -2,6 +2,8 @@
 pub(crate) mod hold;
 mod client_pages;
 mod ea_licence;
+mod gate;
+mod keeper;
 mod steam_license;
 mod prompt_backdrop;
 mod sight;
@@ -83,7 +85,9 @@ const SETTLE_AFTER_RELEASE: Duration = Duration::from_millis(2500);
 const PAD_FRONT_TTL: Duration = Duration::from_millis(250);
 const BACKGROUND_POLL: Duration = Duration::from_millis(160);
 
-const UNSEEN_RETAIL_GRACE: Duration = Duration::from_millis(160);
+/// Andrea, 28 Dec (LEGO Batman, ARC Raiders): the first window of a game can hold the front a good while before it shows. After
+/// a sixth of a second the launch screen gave way, and that window flashed when it opened.
+const UNSEEN_RETAIL_GRACE: Duration = Duration::from_secs(20);
 
 fn transfer_keeps_cover(game_id: &str, transfer: &crate::install::Progress) -> bool {
     transfer.id == game_id && transfer.state != "paused"
@@ -203,10 +207,57 @@ fn early_sound_until(id: &str) -> Option<Instant> {
     Some(until)
 }
 
-fn ready_to_reveal(now: Instant, stable: Duration, hold: Duration, cover: bool,
+/// `stable`: since the window last changed. `held`: the time that counts for the delay the player chose.
+fn ready_to_reveal(now: Instant, stable: Duration, held: Duration, hold: Duration, cover: bool,
     minimum_until: Option<Instant>, sound_until: Option<Instant>) -> bool {
-    stable >= FULLSCREEN_STABLE && (!cover || (stable >= hold
+    stable >= FULLSCREEN_STABLE && (!cover || (held >= hold
         && minimum_until.is_none_or(|end| now >= end) && sound_until.is_none_or(|end| now >= end)))
+}
+
+/// Andrea, 28 Dec: «quando si entra in gioco, basta. E mi raccomando che lasci la finestra al gioco». With its picture on the
+/// screen a game only has to hold still for a blink, and this long after it no other wait counts.
+const SEEN_SETTLE: Duration = Duration::from_millis(300);
+const SEEN_LIMIT: Duration = Duration::from_millis(1500);
+/// A game being taken off its own screen shows the change to the player: it gets a little more.
+const SEEN_KEPT_LIMIT: Duration = Duration::from_secs(3);
+/// Where Aster cannot see the picture: from when the game's window is there, after the delay the player chose.
+const UNSEEN_LIMIT: Duration = Duration::from_secs(4);
+/// A game with its picture that never becomes as large as the screen is shown at its own size. A splash is gone by then.
+const OWN_SIZE: Duration = Duration::from_secs(15);
+
+fn settled(stable: Duration, seen: bool) -> Duration {
+    if seen && stable >= SEEN_SETTLE { stable.max(FULLSCREEN_STABLE) } else { stable }
+}
+
+/// The one limit over every other wait. `seen`: since the game in front shows its picture; `there`: since its window is there;
+/// `loading`: its window has nothing in it yet, which has limits of its own (sight.rs).
+fn must_leave(seen: Option<Duration>, there: Duration, loading: bool, hold: Duration) -> bool {
+    match seen {
+        Some(seen) => seen >= SEEN_LIMIT,
+        None => !loading && there >= hold + UNSEEN_LIMIT,
+    }
+}
+
+#[test]
+fn a_game_on_the_screen_is_never_covered_for_long() {
+    let ms = Duration::from_millis;
+    // The same for every game: neither the delay chosen in Settings nor a frame that keeps changing goes past it.
+    for hold in [0, 1700, 5000] {
+        assert!(!must_leave(Some(ms(1499)), ms(1499), false, ms(hold)));
+        assert!(must_leave(Some(ms(1500)), ms(1500), false, ms(hold)));
+    }
+    assert!(!must_leave(None, ms(60_000), true, ms(1700)), "a black window is still loading");
+    assert!(!must_leave(None, ms(5_600), false, ms(1700)) && must_leave(None, ms(5_700), false, ms(1700)));
+    assert_eq!(settled(ms(299), true), ms(299));
+    assert_eq!(settled(ms(300), true), FULLSCREEN_STABLE);
+    assert_eq!(settled(ms(300), false), ms(300));
+}
+
+/// The player has been given this game and it is still there: the launch screen never comes back over it. An emulator can take
+/// its window away and make another one: meanwhile there is nothing of the game to see.
+fn given(game: Option<Surface>, emulator: bool) -> bool {
+    game.is_some_and(|game| live_process_creation(game.game) == Some(game.birth)
+        && (!emulator || unsafe { IsWindowVisible(game.hwnd) } != 0))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -469,12 +520,14 @@ pub fn dismiss(id: &str) {
 }
 
 fn release_for_resume(serial: u64, surface: Surface) -> bool {
+    release_to(serial, ForegroundOwner { hwnd: surface.hwnd as isize, thread: surface.thread, pid: surface.owner, birth: surface.birth })
+}
+
+fn release_to(serial: u64, game: ForegroundOwner) -> bool {
     let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(request) = active.as_mut().filter(|request| request.serial == serial && request.cover) else { return false; };
     request.cover = false;
-    request.resume_released = Some(ForegroundOwner {
-        hwnd: surface.hwnd as isize, thread: surface.thread, pid: surface.owner, birth: surface.birth,
-    });
+    request.resume_released = Some(game);
     true
 }
 
@@ -776,7 +829,7 @@ fn shown_under_panel(under: Option<(HWND, bool)>, sight: &sight::Sight, hwnd: HW
 
 /// A closing panel leaves the launch screen only while there is still something to wait for.
 pub(crate) fn returns_to_launch() -> bool {
-    covered().is_some() && !picked_in_front() && !shown_in_front()
+    covered().is_some() && !picked_in_front() && !shown_in_front() && keeper::may_come_back()
 }
 
 /// Still loading: the player has not seen this launch's game yet.
@@ -1416,6 +1469,7 @@ fn above(window: HWND, other: HWND) -> bool {
 struct OwnFront {
     window: isize, pid: u32, since: Option<Instant>, open: std::collections::HashSet<isize>, over: Option<(isize, Instant)>,
     gone: Option<Instant>, ready: Option<(isize, Instant)>, looked: Option<Instant>, asked: Option<Instant>, tries: u32,
+    known: bool,
 }
 
 /// How long a ready game waits behind a window of its own. A splash of the same program is there because the game is still
@@ -1448,6 +1502,14 @@ fn own_window(target: &Target, hwnd: HWND) -> bool {
     !store && (gaming_services || target.dir.as_deref().is_some_and(|dir| normalize_path(&exe).starts_with(dir)) || target.identity(pid, &exe).is_some())
 }
 
+/// What candidate() looks at besides the program: why a window of the game is not taken for the game yet.
+fn window_facts(hwnd: HWND) -> String {
+    unsafe {
+        format!("style={:#x} ex={:#x} owned={} hung={}", GetWindowLongPtrW(hwnd, GWL_STYLE) as u32, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+            !GetWindow(hwnd, GW_OWNER).is_null(), IsHungAppWindow(hwnd) != 0)
+    }
+}
+
 impl OwnFront {
     /// It is on the screen now: the launch is going on, however long the game takes.
     fn showing(&self, now: Instant) -> bool {
@@ -1467,19 +1529,23 @@ impl OwnFront {
         if self.window != 0 && self.window == front as isize {
             // Hidden for a moment and shown again: it starts over.
             if self.gone.take().is_some() { (self.asked, self.tries) = (None, 0); }
+            if game_in_front && !self.known {
+                self.known = true;
+                crate::log::info(&format!("launch {id}: that window is the game, {} ms later", self.since.map_or(0, |since| now.saturating_duration_since(since).as_millis())));
+            }
             return;
         }
         if front == main || game_in_front || !own_window(target, front) {
             if let Some(since) = self.since {
-                crate::log::info(&format!("launch {id}: the game's own window left the front after {} ms, game_in_front={game_in_front}",
-                    now.saturating_duration_since(since).as_millis()));
+                crate::log::info(&format!("launch {id}: the game's own window left the front after {} ms, game_in_front={game_in_front} known={} {}",
+                    now.saturating_duration_since(since).as_millis(), self.known, window_facts(self.window as HWND)));
                 *self = Self { over: game_in_front.then_some((self.window, now)), ..Self::default() };
             }
             return;
         }
         let size = window_bounds(front).map_or((0, 0), |r| (r.right - r.left, r.bottom - r.top));
-        crate::log::info(&format!("launch {id}: a window of the game's own is in front, under the launch screen (class={} {}x{})",
-            configuration_class(front), size.0, size.1));
+        crate::log::info(&format!("launch {id}: a window of the game's own is in front, under the launch screen (class={} {}x{} {})",
+            configuration_class(front), size.0, size.1, window_facts(front)));
         *self = Self { window: front as isize, pid: window_process(front), since: Some(now), open: windows_on_screen(), ..Self::default() };
     }
 
@@ -1489,6 +1555,8 @@ impl OwnFront {
         if self.window == 0 { return false; }
         let own = self.window as HWND;
         let gone = unsafe { IsWindowVisible(own) == 0 || IsIconic(own) != 0 };
+        // Minimized with the front still its own: that one is asked back, nothing takes its place (struct Minimized).
+        if front == own && unsafe { IsIconic(own) } != 0 { return false; }
         let there = front.is_null() || self.open.contains(&(front as isize)) || unsafe { IsWindowVisible(front) } == 0;
         let used = player_switched(unsafe { GetTickCount() }, crate::guide::input_without_pad(), Duration::MAX);
         if !nobody_chose(gone, there, used) || !crate::app_controller::input_desktop_matches() { return false; }
@@ -2202,7 +2270,7 @@ fn window_bounds(hwnd: HWND) -> Option<RECT> {
 }
 
 /// Whether the window covers the whole monitor it is on, within two pixels (gamescope's tolerance).
-fn covers_its_monitor(hwnd: HWND) -> bool {
+pub(crate) fn covers_its_monitor(hwnd: HWND) -> bool {
     unsafe {
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
         let mut info: MONITORINFO = std::mem::zeroed();
@@ -2567,7 +2635,8 @@ fn emulator_exit_surface(game: &Game) -> Option<EmulatorExitSurface> {
     }
     if !name.eq_ignore_ascii_case("retroarch.exe") { return None; }
     if matches!(platform, "fds" | "nds")
-        && !std::path::Path::new(&rom).extension()?.eq_ignore_ascii_case(platform) {
+        && !std::path::Path::new(&rom).extension().and_then(|ext| ext.to_str())
+            .is_some_and(|ext| [platform, "zip", "7z"].iter().any(|known| ext.eq_ignore_ascii_case(known))) {
         return None;
     }
     let title_prefix = match platform {
@@ -2741,6 +2810,18 @@ fn visible_game_for_cover(target: &Target, monitor: HMONITOR, exit_surface: Opti
     search.result.or(search.other_monitor)
 }
 
+/// The game is in front, as large as the screen and exactly where it was, but it answers nobody: a loading.
+fn busy_in_front(surface: Surface) -> bool {
+    surface.identified && surface.fullscreen && unsafe { IsHungAppWindow(surface.hwnd) } != 0 && foreground_confirmed(surface)
+        && window_bounds(surface.hwnd).is_some_and(|r| [r.left, r.top, r.right, r.bottom] == surface.bounds)
+}
+
+/// It is still the same window. With its picture there (`shown`), a loading that stops it is no reason to keep it covered:
+/// Hogwarts Legacy was ready, stopped for five seconds, and stayed under the launch screen for eight (Andrea, 28 Dec).
+fn still_the_game(target: &Target, surface: Surface, shown: bool) -> bool {
+    candidate(target, surface.hwnd) == Some(surface) || shown && busy_in_front(surface)
+}
+
 fn foreground_confirmed(surface: Surface) -> bool {
     let mut owner = 0;
     unsafe {
@@ -2809,23 +2890,104 @@ fn launch_surface(target: &Target, front: HWND, aster: HWND) -> bool {
     }
 }
 
-/// A window may own the foreground before its first ShowWindow. Only the exact
-/// retail process of this launch may keep a cover already above our desktop.
-fn unseen_retail_front(target: &Target, front: HWND, aster: HWND) -> bool {
-    if target.emulator || front.is_null() || unsafe {
-        IsWindow(front) == 0 || IsWindowVisible(front) != 0 || IsIconic(front) != 0
-            || !GetWindow(front, GW_OWNER).is_null()
-    } { return false; }
-    let monitor = unsafe { MonitorFromWindow(aster, MONITOR_DEFAULTTONULL) };
-    if monitor.is_null() || unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONULL) } != monitor {
-        return false;
-    }
+/// Why nothing of this window is on the screen, although it may be the one in front.
+fn nothing_to_see(hwnd: HWND) -> Option<&'static str> {
+    if unsafe { IsWindowVisible(hwnd) } == 0 { return Some("not shown yet"); }
+    if unsafe { IsIconic(hwnd) } != 0 { return Some("minimized"); }
+    let mut cloaked = 0u32;
+    if unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4) } >= 0 && cloaked != 0 { return Some("hidden by Windows"); }
+    window_bounds(hwnd).is_none_or(|rect| rect.right - rect.left <= 1 || rect.bottom - rect.top <= 1).then_some("without a size")
+}
+
+/// Whether the process is the game of this launch.
+fn game_of_launch(target: &Target, pid: u32, exe: &str) -> bool {
+    target.identity(pid, exe).filter(|birth| *birth >= target.configuration_since).is_some_and(|birth| target.child == Some((pid, birth))
+        || target.dir.as_deref().is_some_and(|dir| normalize_path(exe).starts_with(dir)))
+}
+
+/// A window can have the front with nothing on the screen: before it is shown, or minimized by a game that changes the
+/// TV's mode (Andrea, 28 Dec: Miles Morales for four seconds, and Rockstar's helper with Red Dead Redemption 2). To give
+/// way to it uncovers what is under it. Only the game of this launch and the programs that start it.
+fn unseen_retail_front(target: &Target, front: HWND, main: HWND) -> bool {
+    if target.emulator || front.is_null() || unsafe { IsWindow(front) } == 0 || nothing_to_see(front).is_none() { return false; }
     let pid = window_process(front);
-    let Some(exe) = exe_of(pid) else { return false; };
-    let Some(birth) = target.identity(pid, &exe).filter(|birth| *birth >= target.configuration_since) else { return false; };
-    let exact = target.child == Some((pid, birth))
-        || target.dir.as_deref().is_some_and(|dir| normalize_path(&exe).starts_with(dir));
-    exact && crate::app_controller::input_desktop_matches() && unsafe { GetForegroundWindow() } == front
+    let Some(exe) = exe_of(pid).filter(|_| pid != std::process::id()) else { return false; };
+    let starts_it = || target.is_launcher_image(&exe) || target.linked.matches(&exe) || clients::social_club_image(&exe)
+        || partner_ui(&file_name(&exe).to_ascii_lowercase()) || target.dir.as_deref().is_some_and(|dir| normalize_path(&exe).starts_with(dir));
+    // A client can ask something in a window that did not take the front: the launch screen would hide it. A loading window
+    // has nothing to answer.
+    let asks = || windows_on_screen().into_iter().map(|window| window as HWND)
+        .any(|window| window_process(window) == pid && nothing_to_see(window).is_none()
+            && (configuration_controls(window) || blocking_client_window(window)) && !launch_surface(target, window, main));
+    (game_of_launch(target, pid, &exe) || starts_it() && !asks())
+        && crate::app_controller::input_desktop_matches() && unsafe { GetForegroundWindow() } == front
+}
+
+/// What a window over the launch screen is to it.
+fn over_the_launch(target: &Target, above: HWND, front: HWND, main: HWND, black: Option<HWND>, steam: bool) -> CurtainOrder {
+    if black == Some(above) {
+        // The black of a launcher that just closed fades above the launch screen.
+        CurtainOrder::Unrelated
+    } else if steam && unsafe { IsWindowVisible(above) } != 0 && steam_window(above) {
+        CurtainOrder::Cover
+    } else if ea_sync_window(above) || client_pages::held(above) {
+        // A topmost sync page of the EA app goes under the launch screen too.
+        CurtainOrder::Cover
+    } else if interactive_window(above) {
+        if spawned_emulator_window(target, above) { CurtainOrder::Cover } else { CurtainOrder::LeaveAbove }
+    } else if above == front || launch_surface(target, above, main) {
+        CurtainOrder::Cover
+    } else if let Some(keep) = crate::eternal::warp_launchers::covering_window(above as isize) {
+        // Core 2.1.0: a covered launcher's topmost window (Rockstar's banner) stays under Warp.
+        if keep { CurtainOrder::Cover } else { CurtainOrder::LeaveAbove }
+    } else {
+        CurtainOrder::Unrelated
+    }
+}
+
+/// The game that minimized itself under the launch window, with the front still its own: it does not always come back alone.
+#[derive(Default)]
+struct Minimized { window: isize, since: Option<Instant>, tries: u32 }
+
+impl Minimized {
+    /// Two seconds to come back by itself, then it is asked, three times at most.
+    fn due(&mut self, window: isize, now: Instant) -> bool {
+        if self.window != window { *self = Self { window, since: None, tries: 0 }; }
+        let since = *self.since.get_or_insert(now);
+        if self.tries >= 3 || now.saturating_duration_since(since) < Duration::from_secs(2) { return false; }
+        self.since = Some(now);
+        self.tries += 1;
+        true
+    }
+
+    fn look(&mut self, id: &str, target: &Target, game: HWND, front: HWND, serial: u64, now: Instant) {
+        if unsafe { IsIconic(game) } == 0 { self.since = None; return; }
+        // Hidden by the game itself: to restore it would show it again.
+        if unsafe { IsWindowVisible(game) } == 0 { return; }
+        let pid = window_process(game);
+        // The try is counted last: one that is not made is not lost.
+        if !exe_of(pid).is_some_and(|exe| game_of_launch(target, pid, &exe))
+            || player_switched(unsafe { GetTickCount() }, crate::guide::input_without_pad(), Duration::MAX)
+            || crate::guide::presented() || !crate::app_controller::input_desktop_matches() || !may_focus_automatically(serial, false)
+            || unsafe { GetForegroundWindow() } != front
+            // Core 4.0.0: never a suspended game, nor one on the monitor (eternal/aster_guards.rs `may_bring_back`).
+            || !crate::eternal::aster_guards::may_bring_back(game) || !self.due(game as isize, now) { return; }
+        let accepted = crate::launcher::focus_window(game);
+        crate::log::info(&format!("launch {id}: the game minimized itself under the launch screen, asked back try={} accepted={accepted}", self.tries));
+    }
+}
+
+#[test]
+fn a_game_minimized_under_the_launch_screen_is_asked_back_three_times() {
+    let (start, s) = (Instant::now(), Duration::from_secs);
+    let mut game = Minimized::default();
+    assert!(!game.due(7, start) && !game.due(7, start + s(1)), "it may come back by itself");
+    assert!(game.due(7, start + s(2)) && !game.due(7, start + s(3)));
+    assert!(game.due(7, start + s(4)) && game.due(7, start + s(6)) && !game.due(7, start + s(60)));
+    assert!(!game.due(8, start + s(60)) && game.due(8, start + s(62)), "another window starts over");
+    // Back by itself, then minimized again: two seconds once more, and the tries are not given back.
+    game.since = None;
+    assert!(!game.due(8, start + s(90)) && game.due(8, start + s(92)) && game.due(8, start + s(94)) && !game.due(8, start + s(99)));
 }
 
 fn hold_unseen_retail(since: &mut Option<Instant>, now: Instant, matches: impl FnOnce() -> bool) -> bool {
@@ -3126,7 +3288,12 @@ fn configuration_window(target: &Target, hwnd: HWND) -> Option<ConfigurationWind
     // Andrea, 22 Dec (Assassin's Creed Rogue from Steam): the small box «Please wait while Setup is loading…
     // verifying installer: 83%» of Ubisoft Connect's installer came out over the launch screen. It asks
     // nothing: it stays under, like every other wait.
-    if installer_loading_caption(&crate::launcher::window_title(hwnd)) { return None; }
+    let title = crate::launcher::window_title(hwnd);
+    if installer_loading_caption(&title) { return None; }
+    // Andrea, 28 Dec (Red Dead Redemption 2): Rockstar's launcher signs in and starts the game by itself, and came out anyway.
+    if title.trim_start().to_lowercase().starts_with("rockstar games") && !blocking_client_window(hwnd)
+        && exe_of(pid).is_some_and(|exe| clients::social_club_image(&exe) && target.linked.matches(&exe))
+        && client_pages::waits(target, hwnd, pid, "socialclubhelper.exe") { return None; }
     let native = native_configuration_window(hwnd);
     let class = if native { String::new() } else { configuration_class(hwnd) };
     let drawn = !native && drawn_configuration(hwnd, &class);
@@ -3212,9 +3379,9 @@ struct Layer {
     // Store the handle value, never a borrowed window. Ownership of the native
     // style changes moves from the spawn guard to the watchdog thread.
     handle: isize,
-    style: isize,
     opacity: u8,
-    launch: Option<(AppHandle, u64)>,
+    /// Its rules (gate.rs) and who watches over them (keeper.rs).
+    launch: Option<std::sync::Arc<keeper::Held>>,
 }
 
 // The launch may already have completed when a popup finishes opening. Keep
@@ -3222,20 +3389,31 @@ struct Layer {
 static LATEST_LAUNCH: AtomicU64 = AtomicU64::new(0);
 
 impl Layer {
-    fn show(hwnd: HWND, launch: Option<(&AppHandle, u64)>) -> Option<Self> {
+    fn owner(&self) -> u64 { self.launch.as_ref().map_or(u64::MAX, |held| held.serial) }
+
+    /// Still up, and still this one's to move.
+    fn mine(&self) -> bool { keeper::is_up(self.owner()) && self.launch.as_ref().is_none_or(|held| held.over().is_none()) }
+
+    /// The only way the launch window appears.
+    fn show(hwnd: HWND, launch: Option<&std::sync::Arc<keeper::Held>>) -> Option<Self> {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let covering = launch.is_some_and(|(_, serial)| active(serial) == Some(true));
+            let covering = launch.is_some_and(|held| active(held.serial) == Some(true));
             if !may_carry_launch(style, covering) || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 ||
                 crate::guide::presented() {
                 return None;
             }
-            let mut layer = Self { handle: hwnd as isize, style: style & !(WS_EX_TOPMOST as isize), opacity: 255,
-                launch: launch.map(|(app, serial)| (app.clone(), serial)) };
+            if !launch.is_none_or(|held| held.rise()) { return None; }
+            let mut layer = Self { handle: hwnd as isize, opacity: 255, launch: launch.cloned() };
+            *keeper::UP.lock().unwrap_or_else(|e| e.into_inner()) = Some(keeper::Up { launch: layer.owner(), handle: hwnd as isize,
+                style: style & !(WS_EX_TOPMOST as isize) });
             let overlay = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | overlay);
             if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & overlay != overlay ||
                 !layer.set_alpha(255) || SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, POSITION) == 0 {
+                // Its keeper may have taken it down in between: the styles just added are nobody's any more.
+                let now = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (now & !overlay) | (style & overlay));
                 return None;
             }
             crate::eternal::pip::reassert(); // Core 2.1.0: picture in picture stays above Warp's curtain
@@ -3245,6 +3423,7 @@ impl Layer {
 
     /// Core 2.1.0: says whether the curtain was raised (the picture-in-picture video then goes back above it).
     fn keep_above(&self, classify: impl Fn(HWND) -> CurtainOrder) -> bool {
+        if !self.mine() { return false; }
         unsafe {
             let hwnd = self.handle as HWND;
             // An unactivated, topmost splash can still move ahead of the curtain.
@@ -3270,7 +3449,7 @@ impl Layer {
         let input = launch_input_tick();
         while until.saturating_duration_since(Instant::now()) > Duration::from_millis(12) {
             std::thread::sleep(Duration::from_millis(12));
-            if Instant::now() >= until || unsafe { GetForegroundWindow() } != front { break; }
+            if Instant::now() >= until || !self.mine() || unsafe { GetForegroundWindow() } != front { break; }
             unsafe {
                 let splash = GetWindow(main, GW_HWNDPREV);
                 if splash.is_null() || configuration_class(splash) != "EASteamLauncherSplash" { continue; }
@@ -3307,12 +3486,14 @@ impl Layer {
     }
 
     fn set_alpha(&mut self, alpha: u8) -> bool {
+        if !self.mine() { return false; }
         let painted = unsafe { SetLayeredWindowAttributes(self.handle as HWND, 0, alpha, LWA_ALPHA) != 0 };
         if painted { self.opacity = alpha; }
         painted
     }
 
     fn steam_modal(&self, interactive: bool) {
+        if !self.mine() { return; }
         let hwnd = self.handle as HWND;
         let flags = (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize;
         unsafe {
@@ -3349,6 +3530,14 @@ unsafe fn curtain_below_foreground(hwnd: HWND, front: HWND) {
     if !front.is_null() && front != hwnd && GetWindowLongPtrW(front, GWL_EXSTYLE) & WS_EX_TOPMOST as isize == 0
         && SetWindowPos(hwnd, front, 0, 0, 0, 0, POSITION) == 0 {
         SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, POSITION);
+    }
+}
+
+/// During a launch, Aster's page goes under what is in front once a panel over it has closed.
+pub(crate) fn page_below_front(main: HWND) {
+    let front = unsafe { GetForegroundWindow() };
+    if covering_main() && !front.is_null() && front != main && unsafe { IsWindowVisible(front) != 0 && front != GetShellWindow() } {
+        unsafe { curtain_below_foreground(main, front); }
     }
 }
 
@@ -3439,21 +3628,11 @@ fn finish_panel_handoff(app: AppHandle, main: isize, serial: u64) {
 
 impl Drop for Layer {
     fn drop(&mut self) {
-        unsafe {
-            let hwnd = self.handle as HWND;
-            if IsWindow(hwnd) == 0 { return; }
-            let overlay = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize;
-            let panel = crate::guide::presented();
-            if !panel {
-                curtain_below_foreground(hwnd, GetForegroundWindow());
-            }
-            // Read after demotion so restoring the overlay flags cannot reapply WS_EX_TOPMOST.
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style & !overlay) | (self.style & overlay));
-            if let Some((app, serial)) = self.launch.take().filter(|_| panel) {
-                finish_panel_handoff(app, self.handle, serial);
-            }
+        // Its keeper may have taken it down already, and another launch may have raised its own since.
+        if let Some(up) = keeper::take_up(self.owner()) {
+            keeper::take_down(up, self.launch.as_ref().map(|held| (&held.app, held.serial)));
         }
+        if let Some(held) = self.launch.take() { held.fell(); }
     }
 }
 
@@ -3564,6 +3743,7 @@ pub struct LaunchGuard {
     input_at_start: Option<u32>,
     /// As input_at_start, but a pad report (even a thumb resting on a stick) does not move it.
     pad_free_input_at_start: Option<u32>,
+    held: std::sync::Arc<keeper::Held>,
     layer: Option<Layer>,
 }
 
@@ -3606,15 +3786,17 @@ pub fn begin(app: &AppHandle, id: &str, show_cover: bool, requested_at: Instant,
     });
     drop(pending);
     drop(active);
+    let held = keeper::Held::new(app, serial, id);
     let layer = main.filter(|_| show_cover && main_was_foreground)
-        .and_then(|hwnd| Layer::show(hwnd as HWND, Some((app, serial))));
+        .and_then(|hwnd| Layer::show(hwnd as HWND, Some(&held)));
+    if let Some(window) = main.filter(|_| show_cover) { held.keep(window); }
     if layer.is_some() {
         if let Some(window) = main { crate::native_cursor::hide_on_entry(window as HWND); }
         unsafe { DwmFlush(); }
         crate::log::info(&format!("launch curtain raised before spawn: {id}"));
     }
     let steam_license = if show_cover { steam_license::Watch::capture(id) } else { None };
-    Some(LaunchGuard { steam_options: Vec::new(), pad_lifetime: std::sync::Arc::new(()), steam_license, serial, started_at, requested_at, minimum_until, main, main_was_foreground, input_at_start, pad_free_input_at_start, layer })
+    Some(LaunchGuard { steam_options: Vec::new(), pad_lifetime: std::sync::Arc::new(()), steam_license, serial, started_at, requested_at, minimum_until, main, main_was_foreground, input_at_start, pad_free_input_at_start, held, layer })
 }
 
 fn launch_input_tick() -> Option<u32> { crate::launcher::player_input_tick() }
@@ -3862,6 +4044,12 @@ fn steam_app_running(game_id: &str) -> Option<bool> {
 
 // Any live process that belongs to this game, by the same identity rules as its windows.
 fn game_process_alive(target: &Target) -> bool {
+    own_process_alive(target, |_| false)
+        // The install folder compared by real path (short names, casing), helpers left out.
+        || target.dir.as_deref().is_some_and(|dir| crate::game_process::find_game_process(std::path::Path::new(dir)).is_some())
+}
+
+fn own_process_alive(target: &Target, skip: impl Fn(&str) -> bool) -> bool {
     use windows_sys::Win32::{Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
         System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS}};
     let own = std::process::id();
@@ -3878,9 +4066,7 @@ fn game_process_alive(target: &Target) -> bool {
         }
         CloseHandle(snapshot);
     }
-    pids.into_iter().any(|pid| exe_of(pid).is_some_and(|exe| target.identity(pid, &exe).is_some()))
-        // The install folder compared by real path (short names, casing), helpers left out.
-        || target.dir.as_deref().is_some_and(|dir| crate::game_process::find_game_process(std::path::Path::new(dir)).is_some())
+    pids.into_iter().any(|pid| exe_of(pid).is_some_and(|exe| !skip(&exe) && target.identity(pid, &exe).is_some()))
 }
 
 #[test]
@@ -3944,6 +4130,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
         let main_hwnd = guard.main.map(|hwnd| hwnd as HWND);
         let mut emulator_handoff = guard.main_was_foreground;
         let mut layer = guard.layer.take();
+        let held = guard.held.clone();
+        // Something was open for the player, or a download was under way, at the last look. Core 4.0.0: Aster's name was
+        // client_waits, which Core 3.5.0 (N0591) already uses for the narrower handoff wait below.
+        let mut client_was_busy = false;
         let start = Instant::now();
         let mut stable: Option<(Surface, Instant)> = None;
         let diagnostic = crate::diagnostics::launch_timeline::Clock::new(serial, guard.requested_at);
@@ -4023,11 +4213,22 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
         let mut handoff_since = start;
         let mut fade_start = None;
         let mut unseen_retail_since = None;
+        let mut minimized = Minimized::default();
+        // The game's window last seen in front, and the keyboard and mouse as they were then.
+        let mut last_game: Option<(HWND, Option<u32>)> = None;
         let mut connect_front = ConnectFront::default();
         let mut own_front = OwnFront::default();
         let mut layer_refused = false;
         // What the game shows, with Aster Vision on for it: the launch window goes by that, not by the clock.
         let mut sight = sight::Sight::default();
+        // The window the launch window waits for, and since when: not started over by what the game does to its frame.
+        let mut first_seen: Option<((HWND, u32, u64), Instant)> = None;
+        // Since when this window shows its picture in front, and the game the player has been given.
+        let mut seen_since: Option<((HWND, u32, u64), Instant)> = None;
+        let mut entered: Option<Surface> = None;
+        // Since when this window is as large as the screen: the time it was a small splash is not the game's.
+        let mut filled: Option<((HWND, u32, u64), Instant)> = None;
+        let mut limit_told = false;
         let mut lowered_for_panel = false;
         let mut under_panel: Option<(HWND, bool)> = None;
         let mut last_pass = Instant::now();
@@ -4092,6 +4293,35 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
 
         loop {
             let Some(show_cover) = active(serial) else { return };
+            held.beat();
+            let over = held.over().is_some();
+            if over && (layer.is_some() || page_black.is_some() || backdrop.is_some()) {
+                // Its keeper has taken the launch screen away: from here on this launch goes without it.
+                layer = None;
+                backdrop = None;
+                fade_start = None;
+                page_black = None;
+                if let Some(mut audio) = duck.take() { audio.release(); }
+                if show_cover { entered = stable.map(|(surface, _)| surface).filter(|surface| surface.identified && surface.hwnd == unsafe { GetForegroundWindow() }).or(entered); }
+                else { resume_recovery = true; }
+            }
+            if over && !crate::guide::presented() {
+                let front = unsafe { GetForegroundWindow() };
+                if let Some(main) = main_hwnd.filter(|&main| !front.is_null() && front != main && left_on_top(main)
+                    && unsafe { IsWindowVisible(front) != 0 && front != GetShellWindow() }) {
+                    unsafe { curtain_below_foreground(main, front); }
+                    crate::log::info(&format!("launch {}: Aster's page was left over what is in front, lowered", game.id));
+                }
+            }
+            if layer.is_some() || page_black.is_some() || backdrop.is_some() {
+                let front = unsafe { GetForegroundWindow() };
+                if held.wants(front) {
+                    let game = stable.map(|(surface, _)| surface);
+                    let asked = client_was_busy || configuration.is_some() || steam_question.is_some() || license_pending;
+                    held.tell(front, keeper::covered_front(&target, front, main_hwnd, game, &sight, configuration, asked), hold,
+                        game.filter(|game| game.identified));
+                }
+            }
             if !show_cover && steam && frame.awaiting_response() {
                 // Back closes Aster's request. Do not send an answer, Escape,
                 // WM_CLOSE or any other input to the Steam window underneath.
@@ -4113,7 +4343,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             // pass candidate(), which is deliberately for drawable surfaces.
             if let Some((surface, since, input)) = interrupted_reveal {
                 let front = unsafe { GetForegroundWindow() };
-                let role = if front == surface.hwnd { RecoveryFront::Game }
+                // Andrea, 28 Dec (Miles Morales in Gaming Mode): with no other window to go to, Windows leaves the front to a game
+                // that has just minimized itself. Taken for the game on the screen, it stayed down until Home was held.
+                let role = if front == surface.hwnd && unsafe { IsIconic(surface.hwnd) } != 0 { RecoveryFront::Empty }
+                    else if front == surface.hwnd { RecoveryFront::Game }
                     else if Some(front as isize) == guard.main { RecoveryFront::Aster }
                     else if front.is_null() || unsafe { front == GetShellWindow() || front == GetDesktopWindow() } {
                         RecoveryFront::Empty
@@ -4137,7 +4370,8 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 match step {
                     RecoveryStep::Stop => {
                         interrupted_reveal = None;
-                        crate::log::info(&format!("launch display handoff stopped: pid={} front={role:?} input_changed={}", surface.game, !unchanged));
+                        crate::log::info(&format!("launch display handoff stopped: pid={} front={role:?} input_changed={} minimized={} as_large_as_the_screen={}", surface.game, !unchanged,
+                            unsafe { IsIconic(surface.hwnd) != 0 }, candidate(&target, surface.hwnd).is_some_and(|s| s.fullscreen)));
                     }
                     RecoveryStep::Resume => {
                         interrupted_reveal = None;
@@ -4201,8 +4435,8 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         && unsafe { IsWindow(surface.hwnd) != 0 && IsIconic(surface.hwnd) != 0 }
                         && live_process_creation(surface.game) == Some(surface.birth)
                         && launch_input_tick() == *input
-                        && early_reveal_foreground(front as isize, guard.main,
-                            unsafe { GetShellWindow() } as isize, unsafe { GetDesktopWindow() } as isize)
+                        && (front == surface.hwnd || early_reveal_foreground(front as isize, guard.main,
+                            unsafe { GetShellWindow() } as isize, unsafe { GetDesktopWindow() } as isize))
                         && crate::app_controller::input_desktop_matches()
                     {
                         *tries += 1;
@@ -4248,17 +4482,40 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 }
                 // Andrea, 21 Dec: «rispettiamo il gesto esplicito dell'utente». After the reveal, the player's own
                 // Alt+Tab, Win key or click away is never undone; a display-mode change, with no input, still is.
-                if show_cover && !player_left && front != surface.hwnd && !crate::guide::presented() {
+                // Minimized, it can still be the one Windows calls in front: there is nothing of it on the screen.
+                let down = front != surface.hwnd || unsafe { IsIconic(surface.hwnd) } != 0;
+                if show_cover && !player_left && down && !crate::guide::presented() {
                     let input = crate::guide::input_without_pad();
                     if player_switched(unsafe { GetTickCount() }, input, at.elapsed()) {
                         player_left = true;
                         crate::log::info(&format!("launch {}: the player switched away after the reveal (to Aster={}); game kept running, not put back",
                             game.id, main_hwnd == Some(front)));
                     }
-                } else if player_left && front == surface.hwnd { player_left = false; }
+                } else if player_left && !down { player_left = false; }
                 let aster_in_front = main_hwnd == Some(front);
                 let launch_in_front = front != surface.hwnd
                     && main_hwnd.is_some_and(|hwnd| launch_surface(&target, front, hwnd as HWND));
+                // Another window of the game's own is in front: it is the game's to choose, and it is followed.
+                let another = launch_in_front && !aster_in_front && (own_window(&target, front) || spawned_emulator_window(&target, front));
+                // Once in the game the launch screen does not come back: the game is only asked to the front again.
+                if !another && !player_left && (aster_in_front || launch_in_front) && show_cover && !crate::guide::presented()
+                    && surface.identified && given(Some(surface), target.emulator)
+                    && unsafe { IsWindow(surface.hwnd) != 0 && IsWindowVisible(surface.hwnd) != 0 }
+                    && Instant::now() < *reveal_retry_ends.get_or_insert_with(|| Instant::now() + Duration::from_secs(15))
+                {
+                    if last_refocus.is_none_or(|at: Instant| at.elapsed() >= CLIENT_POLL) && may_focus_automatically(serial, false)
+                        && crate::app_controller::input_desktop_matches() && unsafe { GetForegroundWindow() } == front
+                    {
+                        let requested = crate::launcher::focus_window(surface.hwnd);
+                        if last_refocus.is_none() {
+                            crate::log::info(&format!("launch {}: the game lost the front after the reveal (to Aster={aster_in_front}), put back requested={requested}",
+                                game.id));
+                        }
+                        last_refocus = Some(Instant::now());
+                    }
+                    std::thread::sleep(Duration::from_millis(32));
+                    continue;
+                }
                 if !player_left && (aster_in_front || launch_in_front) && show_cover && !crate::guide::presented() {
                     released = None;
                     stable = None;
@@ -4278,8 +4535,9 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     }
                     crate::log::info(&format!("launch {}: a launch window returned to the front; waiting for the game again", game.id));
                     fullscreen_reveal = None;
-                    if let Some(hwnd) = main_hwnd.filter(|_| configuration.is_none()) {
-                        layer = Layer::show(hwnd, Some((&app, serial)));
+                    reveal_retry_ends = None;
+                    if let Some(hwnd) = main_hwnd.filter(|_| configuration.is_none() && !given(entered, target.emulator)) {
+                        layer = Layer::show(hwnd, Some(&held));
                         if layer.is_some() { crate::eternal::warp_launchers::lift_pip(&app); } // Core 2.1.0
                     }
                     continue;
@@ -4296,7 +4554,8 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     fade_start = None;
                     continue;
                 }
-                if !player_left && (!foreground_confirmed(surface) || !candidate(&target, surface.hwnd)
+                // In front, where it was, and answering nobody: it is loading, and it is still the game.
+                if !player_left && !busy_in_front(surface) && (!foreground_confirmed(surface) || !candidate(&target, surface.hwnd)
                     // Core 3.4.0 (code check 48): a window that was revealed windowed (a local game that refused
                     // borderless, "shown as it is") stays accepted while it stays windowed; before, it failed this
                     // every time and the launch timed out about 15 s later while he played.
@@ -4316,7 +4575,9 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         && live_process_creation(surface.game) == Some(surface.birth)
                         && Instant::now() < *reveal_retry_ends.get_or_insert_with(|| Instant::now() + Duration::from_secs(15))
                     {
-                        if front != surface.hwnd && last_refocus.is_none_or(|at: Instant| at.elapsed() >= CLIENT_POLL)
+                        // Minimized, it may be busy with the TV's mode: requests that pile up would arrive after it is back.
+                        let pause = if front == surface.hwnd { Duration::from_secs(2) } else { CLIENT_POLL };
+                        if down && last_refocus.is_none_or(|at: Instant| at.elapsed() >= pause)
                             && crate::app_controller::input_desktop_matches() && unsafe { GetForegroundWindow() } == front
                         {
                             let requested = crate::launcher::focus_window(surface.hwnd);
@@ -4563,9 +4824,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                             Question::LaunchOptions | Question::Notice => LaunchEvent::SteamOptions,
                         }, Instant::now());
                     }
-                    frame.release();
+                    let kept = matches!(question, Some(steam_license::Question::Notice | steam_license::Question::LaunchOptions)) && frame.with_the_player();
+                    if !kept { frame.release(); }
                     steam_question = question;
-                    crate::log::info(&format!("launch {}: Steam question {question:?}", game.id));
+                    crate::log::info(&format!("launch {}: Steam question {question:?}, its window stays with the player={kept}", game.id));
                 }
                 library_in_front = steam_front && steam_question.is_none() && passive_steam_window(front);
                 let progress = if library_in_front && show_cover && layer.is_some() && configuration.is_none()
@@ -4775,8 +5037,8 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 // A page that came while a panel was open: the launch screen had been lowered, and a page is only brought
                 // in front from it. Without this, closing the panel left Aster over a sign-in for good.
                 if lowered_for_panel && layer.is_none() && launcher_page.is_none() && show_cover && !guide_open
-                    && main_hwnd == Some(front) && !chosen_by_player(dialog) {
-                    layer = Layer::show(front, Some((&app, serial)));
+                    && main_hwnd == Some(front) && !chosen_by_player(dialog) && !given(entered, target.emulator) {
+                    layer = Layer::show(front, Some(&held));
                     if layer.is_some() { (lowered_for_panel, under_panel, presented_setup) = (false, None, None); }
                 }
                 let changed = presented_setup != presentation;
@@ -4794,7 +5056,9 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         !screen.is_null() && MonitorFromWindow(dialog, MONITOR_DEFAULTTONULL) == screen
                             && GetForegroundWindow() == dialog
                     }) {
-                        if layer.is_none() && launcher_page.is_none() && !chosen_by_player(dialog) { layer = Layer::show(main, Some((&app, serial))); }
+                        if layer.is_none() && launcher_page.is_none() && !chosen_by_player(dialog) && !given(entered, target.emulator) {
+                            layer = Layer::show(main, Some(&held));
+                        }
                         if let Some(curtain) = layer.as_ref() {
                             curtain.keep_above(|above| {
                                 if above == dialog { CurtainOrder::Cover }
@@ -4891,7 +5155,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         !monitor.is_null() && MonitorFromWindow(dialog, MONITOR_DEFAULTTONULL) == monitor
                     });
                     if let Some(main) = same_screen.filter(|_| dialog_in_front.is_some() || modal) {
-                        if page_black.is_none() { page_black = prompt_backdrop::Backdrop::show(main, "a launcher window"); }
+                        if page_black.is_none() && !over { page_black = prompt_backdrop::Backdrop::show(main, serial, "a launcher window"); }
                         if let Some(black) = page_black.as_mut() {
                             if native_configuration_window(dialog) { black.under(dialog); } else { black.present(dialog); }
                         }
@@ -4913,7 +5177,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 }
             } else if let Mode::Covered(dialog) = prompt {
                 if let Some(hwnd) = main_hwnd {
-                    if layer.is_none() { layer = Layer::show(hwnd, Some((&app, serial))); }
+                    if layer.is_none() && !given(entered, target.emulator) { layer = Layer::show(hwnd, Some(&held)); }
                     if let Some(curtain) = layer.as_ref() {
                         curtain.steam_modal(true);
                         curtain.keep_above(|above| {
@@ -4940,9 +5204,9 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 // layer the whole time, so a game window that opens meanwhile is never seen, and the launch
                 // goes on with the usual fade once the question closes.
                 if let Some(main) = main_hwnd.filter(|_| !dialog.is_null()) {
-                    if layer.is_none() { layer = Layer::show(main, Some((&app, serial))); }
+                    if layer.is_none() && !given(entered, target.emulator) { layer = Layer::show(main, Some(&held)); }
                     if let Some(curtain) = layer.as_ref() { curtain.steam_modal(false); }
-                    if layer.is_some() && backdrop.is_none() { backdrop = prompt_backdrop::Backdrop::show(main, "Steam's question"); }
+                    if layer.is_some() && backdrop.is_none() { backdrop = prompt_backdrop::Backdrop::show(main, serial, "Steam's question"); }
                     let new_window = shown_steam.is_none_or(|(hwnd, _)| hwnd != dialog as isize);
                     // Back to Aster's scene (or its black layer) with the question still open: Steam's window again.
                     let lost = front == main || backdrop.as_ref().is_some_and(|black| front == black.handle());
@@ -4994,17 +5258,32 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         (library_in_front && unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) == MonitorFromWindow(front, MONITOR_DEFAULTTONULL) }) || launch_surface(&target, front, hwnd)
                             || warp_launcher == Some(true)
                     };
+                    // The game minimized itself and Windows gave the front to Aster, to the desktop or to nobody: with no key and no
+                    // click since it was last seen, nobody wanted that.
+                    if let Some(surface) = foreground.filter(|surface| surface.identified && !target.emulator) {
+                        last_game = Some((surface.hwnd, crate::guide::input_without_pad()));
+                    }
+                    let left = last_game.filter(|&(_, input)| layer.is_some() && foreground.is_none()
+                        && early_reveal_foreground(front as isize, Some(hwnd as isize), unsafe { GetShellWindow() } as isize, unsafe { GetDesktopWindow() } as isize)
+                        && crate::guide::input_without_pad() == input).map(|(window, _)| window)
+                        // The game may have made another window and left this one behind.
+                        .filter(|&window| unsafe { IsIconic(window) } == 0
+                            || visible_game(&target, unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) }, None).is_none());
+                    let returning = left.is_some_and(|window| unsafe { IsWindowVisible(window) != 0 && IsIconic(window) != 0 });
+                    if let Some(window) = left { minimized.look(&game.id, &target, window, front, serial, now); }
                     if cover {
+                        // Back by itself: the next time it has its two seconds again.
+                        if front != hwnd { minimized.since = None; }
                         connect_front.covered(hwnd, front);
                         own_front.covered(&game.id, &target, hwnd, front, foreground.is_some(), now);
                         unseen_retail_since = None;
-                        if layer.is_none() {
-                            layer = Layer::show(hwnd, Some((&app, serial)));
+                        if layer.is_none() && !given(entered, target.emulator) {
+                            layer = Layer::show(hwnd, Some(&held));
                             if layer.is_some() {
                                 crate::eternal::warp_launchers::lift_pip(&app); // Core 2.1.0
                                 (layer_refused, lowered_for_panel, under_panel) = (false, false, None);
                                 crate::log::info(&format!("launch {}: the launch screen is up again", game.id));
-                            } else if !layer_refused && !crate::guide::presented() {
+                            } else if !layer_refused && held.over().is_none() && !crate::guide::presented() {
                                 layer_refused = true;
                                 crate::log::warn(&format!("launch {}: the launch screen can't come back, window style={:#x}", game.id,
                                     unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }));
@@ -5012,29 +5291,22 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         }
                         if let Some(curtain) = layer.as_ref() {
                             let black = page_black.as_ref().map(|black| black.handle());
-                            let raised = curtain.keep_above(|above| {
-                                if black == Some(above) {
-                                    // The black of a launcher that just closed fades above the launch screen.
-                                    CurtainOrder::Unrelated
-                                } else if steam && unsafe { IsWindowVisible(above) } != 0 && steam_window(above) {
-                                    CurtainOrder::Cover
-                                } else if ea_sync_window(above) || client_pages::held(above) {
-                                    // A topmost sync page of the EA app goes under the launch screen too.
-                                    CurtainOrder::Cover
-                                } else if interactive_window(above) {
-                                    if spawned_emulator_window(&target, above) { CurtainOrder::Cover }
-                                    else { CurtainOrder::LeaveAbove }
-                                } else if above == front || launch_surface(&target, above, hwnd) {
-                                    CurtainOrder::Cover
-                                } else if let Some(keep) = crate::eternal::warp_launchers::covering_window(above as isize) {
-                                    // Core 2.1.0: a covered launcher's topmost window (Rockstar's banner) stays under Warp.
-                                    if keep { CurtainOrder::Cover } else { CurtainOrder::LeaveAbove }
-                                } else {
-                                    CurtainOrder::Unrelated
-                                }
-                            });
+                            let raised = curtain.keep_above(|above| over_the_launch(&target, above, front, hwnd, black, steam));
                             if raised { crate::eternal::warp_launchers::lift_pip(&app); } // Core 2.1.0
                         }
+                    } else if returning && hold_unseen_retail(&mut unseen_retail_since, now, || true) {
+                        // Asked back just above: the launch screen stays, and nothing else asks for the front meanwhile.
+                    } else if layer.is_none() && (lowered_for_panel || page_black.is_some()) && !crate::guide::presented() && !given(entered, target.emulator)
+                        && hold_unseen_retail(&mut unseen_retail_since, now, || unseen_retail_front(&target, front, hwnd)) {
+                        layer = Layer::show(hwnd, Some(&held));
+                        if layer.is_some() {
+                            (layer_refused, lowered_for_panel, under_panel) = (false, false, None);
+                            crate::log::info(&format!("launch {}: the launch screen is up again, nothing to see of the window in front", game.id));
+                        }
+                    } else if over && own_front.window != 0
+                        && visible_game(&target, unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) }, None).is_some_and(|game| game.identified)
+                        && own_front.stays(&game.id, &target, hwnd, front, now) {
+                        // The launch screen has gone and so has the game's splash: the game left behind the desktop is still asked for.
                     } else if layer.is_none() && !front.is_null() && left_on_top(hwnd) && !crate::guide::presented()
                         && unsafe { IsWindowVisible(front) != 0 && front != GetShellWindow() } {
                         // A panel left Aster's page over everything: a question of Windows would be under it.
@@ -5044,13 +5316,22 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     } else if layer.is_some() && front.is_null() {
                         // Nothing in front: the launch screen is up in any case, only the game is asked for.
                         own_front.stays(&game.id, &target, hwnd, front, now);
-                    } else if layer.is_some() && !front.is_null() && !hold_unseen_retail(&mut unseen_retail_since, now,
-                        || unseen_retail_front(&target, front, hwnd))
-                        && !connect_front.stays(&game.id, hwnd, front, now)
+                    } else if layer.is_some() && !front.is_null() && !connect_front.stays(&game.id, hwnd, front, now)
                         && !own_front.stays(&game.id, &target, hwnd, front, now) {
-                        crate::log::info(&format!("launch {}: {} is in front, the launch screen gives way to it", game.id,
-                            exe_of(window_process(front)).map_or_else(|| "another window".to_owned(), |exe| file_name(&exe).to_owned())));
-                        layer = None;
+                        // Last: the two above ask for the front back by themselves.
+                        if hold_unseen_retail(&mut unseen_retail_since, now, || unseen_retail_front(&target, front, hwnd)) {
+                            minimized.look(&game.id, &target, front, front, serial, now);
+                            if let Some(curtain) = layer.as_ref() {
+                                let black = page_black.as_ref().map(|black| black.handle());
+                                curtain.keep_above(|above| over_the_launch(&target, above, front, hwnd, black, steam));
+                            }
+                        } else {
+                            let size = window_bounds(front).map_or((0, 0), |r| (r.right - r.left, r.bottom - r.top));
+                            crate::log::info(&format!("launch {}: {} is in front, the launch screen gives way to it ({}, class={} {}x{})", game.id,
+                                exe_of(window_process(front)).map_or_else(|| "another window".to_owned(), |exe| file_name(&exe).to_owned()),
+                                nothing_to_see(front).unwrap_or("on the screen"), configuration_class(front), size.0, size.1));
+                            layer = None;
+                        }
                     }
                 }
             } else {
@@ -5103,7 +5384,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             if presentation.is_none() { let _ = TRANSITION.compare_exchange(serial,0,Ordering::AcqRel,Ordering::Acquire); }
             // If Windows leaves Aster active, look behind it for the verified game window.
             let unobstructed = configuration.is_none() && matches!(prompt, Mode::None) && !guide_open;
-            if let Some(main) = main_hwnd.filter(|_| unobstructed && show_cover && layer.is_some() && !resume_recovery) {
+            if let Some(main) = main_hwnd.filter(|_| unobstructed && show_cover && (layer.is_some() || over) && !resume_recovery) {
                 own_front.behind(&game.id, &target, main, front, serial, now, vision.then_some(&mut sight));
             }
             let can_handoff = unobstructed && (main_hwnd == Some(front) || library_in_front)
@@ -5221,7 +5502,9 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 && background_prompt.is_none());
             // Only Aster in the foreground may hand off to a compact game window.
             let store_cover = covered_store.filter(|&main| can_handoff && main == front);
-            let found = foreground.map(|s| (s, false)).or_else(|| {
+            let busy = stable.map(|(surface, _)| surface).filter(|surface| foreground.is_none() && layer.is_some() && surface.hwnd == front
+                && sight.shows(surface.hwnd) && busy_in_front(*surface));
+            let found = foreground.or(busy).map(|s| (s, false)).or_else(|| {
                 if !can_handoff { return None; }
                 let monitor = unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONULL) };
                 if monitor.is_null() { return None; }
@@ -5254,6 +5537,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 }
                 if let Some((pid, birth)) = audio_source { audio.track(pid, birth); }
             }
+            client_was_busy = client_busy;
             if client_busy { last_client_activity = now; }
             // The hours the PC slept are not hours the game kept the player waiting.
             if now.saturating_duration_since(last_pass) > Duration::from_secs(20) {
@@ -5411,7 +5695,15 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 stable = game_surface.map(|surface| (surface, now));
                 foreground_wait_since = None;
                 if fade_start.take().is_some() {
-                    if let Some(curtain) = layer.as_mut() { curtain.set_alpha(255); }
+                    if given(entered, target.emulator) {
+                        // The player has begun to see the game: what it does to its window now is seen in the game, never under
+                        // a launch screen that comes back.
+                        if let Some(game) = entered.filter(|game| game.identified && !target.emulator) {
+                            minimized_after_reveal.get_or_insert((game, launch_input_tick(), 0, None));
+                        }
+                        crate::log::info(&format!("launch {}: the game changed its window during the fade, the launch screen is gone", game.id));
+                        layer = None;
+                    } else if let Some(curtain) = layer.as_mut() { curtain.set_alpha(255); }
                 }
             }
             let Some((surface, stable_since)) = stable else {
@@ -5428,7 +5720,17 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             };
             let stable_duration = now.saturating_duration_since(stable_since);
             let identity = (surface.hwnd, surface.game, surface.birth);
+            if first_seen.is_none_or(|(seen, _)| seen != identity) { first_seen = Some((identity, stable_since)); }
             if vision && surface.identified && stable_duration >= Duration::from_millis(100) && show_cover && !game.is_app() && !crate::in_game::exclusive() { sight.follow(surface.hwnd); }
+            if vision && seen_since.is_none_or(|(window, _)| window != identity) && sight.shows(surface.hwnd) && foreground_confirmed(surface) {
+                seen_since = Some((identity, now));
+            }
+            let seen = seen_since.filter(|(window, _)| *window == identity).map(|(_, since)| now.saturating_duration_since(since));
+            if surface.fullscreen && filled.is_none_or(|(window, _)| window != identity) { filled = Some((identity, now)); }
+            let whole = |time: Duration| match filled.filter(|(window, _)| surface.fullscreen && *window == identity) {
+                Some((_, since)) => time.min(now.saturating_duration_since(since)),
+                None => time,
+            };
             if !game.is_app() && surface.identified && positioned != Some(identity)
                 && candidate(&target, surface.hwnd) == Some(surface) {
                 positioned = Some(identity);
@@ -5506,7 +5808,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 }
             }
             // A local game that keeps its window after being asked is shown as it is, a few seconds later.
-            let refused_borderless = target.local_exe.is_some() && surface.identified && !surface.fullscreen
+            let refused_borderless = (target.local_exe.is_some() || seen.is_some_and(|seen| seen >= OWN_SIZE)) && surface.identified && !surface.fullscreen
                 && borderless_first_asked.is_some_and(|(hwnd, at)| hwnd == surface.hwnd
                     && windowed_refusal(now.saturating_duration_since(at), stable_duration));
             if refused_borderless && borderless_reported != Some(surface.hwnd) {
@@ -5540,17 +5842,25 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             // Core 2.1.0: under Warp the game is shown only once it has drawn (eternal/first_frame.rs), never its blank window.
             // Aster 1.3.0: under a panel the launch goes on, but the game gets the screen and its sound only when the panel closes.
             let uncovered = lowered_for_panel && layer.is_none() && shown_under_panel(under_panel, &sight, surface.hwnd);
-            if !guide_open && ready_to_reveal(now, stable_duration, hold, show_cover && !picked && !uncovered, guard.minimum_until, sound_until)
+            // Once the game shows its picture, a new frame around it is only given the time to settle: the delay the player
+            // chose is not counted again from there (LEGO Indiana Jones 2, five seconds under the launch screen).
+            let waited = first_seen.filter(|_| sight.shows(surface.hwnd)).map_or(stable_duration, |(_, since)| now.saturating_duration_since(since));
+            // The game's own sound at the launch is heard to its end; nothing else goes past the one limit.
+            let leave = guard.minimum_until.is_none_or(|end| now >= end) && sound_until.is_none_or(|end| now >= end)
+                && must_leave(seen.map(whole), whole(first_seen.map_or(stable_duration, |(_, since)| now.saturating_duration_since(since))), vision && sight.loading(), hold);
+            if !guide_open && (leave || ready_to_reveal(now, settled(stable_duration, seen.is_some()), waited, hold, show_cover && !picked && !uncovered,
+                guard.minimum_until, sound_until)
+                // Core 3.4.0: Warp waits for the game's first painted frame; Aster's limits (`leave`) still end the wait.
                 && (!show_cover || target.emulator || !surface.identified
-                    || crate::eternal::first_frame::painted(surface.hwnd as isize, surface.game)) {
-                let unseen = vision && !picked && layer.is_some() && show_cover && fade_start.is_none() && !crate::in_game::exclusive()
+                    || crate::eternal::first_frame::painted(surface.hwnd as isize, surface.game))) {
+                let unseen = !leave && vision && !picked && layer.is_some() && show_cover && fade_start.is_none() && !crate::in_game::exclusive()
                     && (sight.waits(&game.id, now) || own_front.still_over(surface.hwnd, now));
                 if !foreground_confirmed(surface) {
                     // A windowed handoff already requested focus in the resize path.
                     if !windowed_handoff { activate(surface); }
                     // Windows can keep a ready renderer behind Aster even after repeated requests.
                     // Fade the launch UI back into the app and leave the live session available to Resume.
-                    if !resume_recovery && can_handoff && show_cover && layer.is_some() && main_hwnd == Some(front)
+                    if !resume_recovery && can_handoff && show_cover && (layer.is_some() || over || given(entered, target.emulator)) && main_hwnd == Some(front)
                         && surface.identified && surface.owner == surface.game && unsafe { GetForegroundWindow() } == front
                         && crate::app_controller::input_desktop_matches() {
                         let waiting = *foreground_wait_since.get_or_insert(now);
@@ -5585,10 +5895,18 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 if windowed_handoff { continue; }
                 // A game Aster keeps in its window is shown once, as large as the screen, never small and never twice.
                 // Asked at every pass, whatever the picture says: a game is taken off its own screen only while this window waits.
-                if layer.is_some() && show_cover && fade_start.is_none() && (crate::in_game::unready(&app, serial, &game.id, surface.game, surface.hwnd) || unseen
-                    || crate::gaming_mode::picture_judged(surface.hwnd as isize)) {
-                    std::thread::sleep(Duration::from_millis(32));
-                    continue;
+                if layer.is_some() && show_cover && fade_start.is_none() {
+                    let kept = crate::in_game::unready(&app, serial, &game.id, surface.game, surface.hwnd, unseen);
+                    let late = seen.is_some_and(|seen| seen >= SEEN_KEPT_LIMIT) && !crate::in_game_turn::under_way();
+                    if kept && !late || unseen || crate::gaming_mode::picture_judged(surface.hwnd as isize) {
+                        std::thread::sleep(Duration::from_millis(32));
+                        continue;
+                    }
+                    if leave && !limit_told {
+                        limit_told = true;
+                        crate::log::info(&format!("launch {}: the game has been there long enough, the launch screen leaves (picture for {:?} ms, still for {} ms, kept={kept})",
+                            game.id, seen.map(|seen| seen.as_millis()), stable_duration.as_millis()));
+                    }
                 }
                 let renderer = (surface.hwnd, surface.game, surface.birth);
                 if !game.is_app() && surface.fullscreen && transition_attempt != Some(renderer) {
@@ -5600,9 +5918,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 if let Some(curtain) = layer.as_mut().filter(|_| target.emulator || !hold.is_zero()) {
                     if target.emulator && fade_start.is_none() {
                         unsafe { DwmFlush(); }
-                        if !foreground_confirmed(surface) || candidate(&target, surface.hwnd) != Some(surface) { continue; }
+                        if !foreground_confirmed(surface) || !still_the_game(&target, surface, sight.shows(surface.hwnd)) { continue; }
                     }
                     if let Some(mut audio) = duck.take() { audio.release(); }
+                    if surface.identified { entered = Some(surface); held.give(surface, target.emulator); }
                     let started = *fade_start.get_or_insert(now);
                     let progress = (now.saturating_duration_since(started).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0);
                     let alpha = (255.0 * (1.0 - progress).powi(2)).round() as u8;
@@ -5611,17 +5930,17 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         continue;
                     }
                 }
-                if !foreground_confirmed(surface) || candidate(&target, surface.hwnd) != Some(surface)
-                { continue; }
+                if !foreground_confirmed(surface) || !still_the_game(&target, surface, sight.shows(surface.hwnd)) { continue; }
                 if let Some(mut audio) = duck.take() { audio.release(); }
                 if presentation::black_transition() {
                     unsafe { DwmFlush(); }
-                    if !foreground_confirmed(surface) || candidate(&target, surface.hwnd) != Some(surface) { continue; }
+                    if !foreground_confirmed(surface) || !still_the_game(&target, surface, sight.shows(surface.hwnd)) { continue; }
                 }
                 setup_screen.release();
                 crate::eternal::display_probe::handed_over(&game.id, surface.hwnd as isize); // Core 3.1.0 (A5): read only
                 let revealed_window = (surface.hwnd, surface.thread, surface.game, surface.birth);
-                let faded_now = layer.as_ref().is_some_and(|value| value.opacity == 0);
+                let faded_now = layer.as_ref().map_or_else(|| entered.is_some_and(|game| (game.game, game.birth) == (surface.game, surface.birth)),
+                    |value| value.opacity == 0);
                 // candidate() and foreground_confirmed() have just verified this
                 // stable window. Match a replacement only after the old one is gone.
                 let recovering_reveal = fullscreen_reveal == Some(revealed_window)
@@ -5650,6 +5969,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     crate::log::info(&format!("launch {}: Aster's page was left over the game, lowered at the handoff", game.id));
                 }
                 if let Some(curtain) = layer.take() {
+                    if surface.identified { entered = Some(surface); held.give(surface, target.emulator); }
                     // A fullscreen game can briefly lose activation during a display change.
                     // Once revealed, do not put Aster back above it while waiting for focus.
                     if faded_now && surface.identified && surface.fullscreen && !target.emulator {
@@ -5692,6 +6012,10 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                         if surface.identified && surface.fullscreen && surface.game == surface.owner
                             && guard.main_was_foreground && !target.emulator && !crate::guide::presented() {
                             first_restore_attempted = true;
+                            // Watched from here too: it can minimize itself before the reveal is confirmed.
+                            if minimized_after_reveal.is_none_or(|(previous, ..)| previous.hwnd != surface.hwnd) {
+                                minimized_after_reveal = Some((surface, launch_input_tick(), 0, None));
+                            }
                             if interrupted_reveal.is_none_or(|(previous, _, _)| previous.hwnd != surface.hwnd
                                 || previous.thread != surface.thread || previous.game != surface.game || previous.birth != surface.birth) {
                                 interrupted_reveal = release_input.map(|input| (surface, Instant::now(), input));
@@ -5712,6 +6036,7 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                 }
                 if !foreground_confirmed(surface) || !remember_reveal(serial, surface.identified) { continue; }
                 interrupted_reveal = None;
+                if surface.identified { entered = Some(surface); held.give(surface, target.emulator); }
                 released = Some((surface, Instant::now(), faded));
                 if surface.identified && !target.emulator {
                     minimized_after_reveal = Some((surface, launch_input_tick(), 0, None));
@@ -5733,6 +6058,11 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
             }
             // Steam was still asking the player something: the game itself never started.
             if steam_question.is_some() { crate::optiscaler::only_the_launcher(&game.id); }
+            if held.over().is_some() && game_process_alive(&target) {
+                crate::log::info(&format!("launch {}: the game is there, its window was never recognised", game.id));
+                crate::launcher::launcher_closed(&app, &game.id, guard.requested_at);
+                return;
+            }
             diagnostic.record(LaunchEvent::WindowTimeout, Instant::now());
             crate::log::warn(&format!("launch {}: foreground game window not confirmed within {}s", game.id, start.elapsed().as_secs()));
             crate::launcher::window_timeout(&app, &game.id, guard.requested_at);
@@ -5922,7 +6252,7 @@ mod tests {
     fn onda_ends_on_its_own_clock_without_delaying_a_late_game() {
         let start = Instant::now();
         let end = start + Duration::from_millis(1795);
-        let ready = |ms| ready_to_reveal(start + Duration::from_millis(ms), FULLSCREEN_STABLE,
+        let ready = |ms| ready_to_reveal(start + Duration::from_millis(ms), FULLSCREEN_STABLE, FULLSCREEN_STABLE,
             Duration::ZERO, true, Some(end), None);
         assert!(!ready(885));
         assert!(!ready(1794));
@@ -5931,8 +6261,11 @@ mod tests {
         // The configured wait still starts on the stable renderer, even after a slow sync.
         let late = start + Duration::from_secs(26);
         let hold = Duration::from_millis(1700);
-        assert!(!ready_to_reveal(late, FULLSCREEN_STABLE, hold, true, Some(end), None));
-        assert!(ready_to_reveal(late, hold, hold, true, Some(end), None));
+        assert!(!ready_to_reveal(late, FULLSCREEN_STABLE, FULLSCREEN_STABLE, hold, true, Some(end), None));
+        assert!(ready_to_reveal(late, hold, hold, hold, true, Some(end), None));
+        // A new frame around a game that already shows its picture only has to settle.
+        assert!(ready_to_reveal(late, FULLSCREEN_STABLE, hold, hold, true, Some(end), None));
+        assert!(!ready_to_reveal(late, Duration::from_millis(100), hold, hold, true, Some(end), None));
     }
 
     #[test]
@@ -5940,14 +6273,14 @@ mod tests {
         let start = Instant::now();
         let end = Some(start + ONDA_LIMIT);
         let sound = Some(start + Duration::from_millis(785) + SOUNDBITE_LIMIT);
-        let ready = |ms| ready_to_reveal(start + Duration::from_millis(ms), FULLSCREEN_STABLE,
+        let ready = |ms| ready_to_reveal(start + Duration::from_millis(ms), FULLSCREEN_STABLE, FULLSCREEN_STABLE,
             Duration::ZERO, true, end, sound);
         assert!(!ready(25_750));
         assert!(!ready(30_784));
         assert!(ready(30_785));
-        assert!(ready_to_reveal(start, FULLSCREEN_STABLE, Duration::from_secs(5), false, end, sound));
-        assert!(!ready_to_reveal(start, Duration::ZERO, Duration::ZERO, false, end, sound));
-        assert!(ready_to_reveal(start, FULLSCREEN_STABLE, Duration::ZERO, true, None, None));
+        assert!(ready_to_reveal(start, FULLSCREEN_STABLE, FULLSCREEN_STABLE, Duration::from_secs(5), false, end, sound));
+        assert!(!ready_to_reveal(start, Duration::ZERO, Duration::ZERO, Duration::ZERO, false, end, sound));
+        assert!(ready_to_reveal(start, FULLSCREEN_STABLE, FULLSCREEN_STABLE, Duration::ZERO, true, None, None));
     }
 
     #[test]

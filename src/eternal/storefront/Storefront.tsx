@@ -38,6 +38,7 @@ import "./storefront.css";
 import { shelfOverhead } from "../look/shelfFit"; // 3.5.0 (tour note 15)
 
 type ModeId = "featured" | "deals" | "new" | "top" | "wishlist" | "categories";
+import { useFollowFocus } from "../screens/room/follow"; // Core 4.0.0 (room slice, M40Follow)
 const MODES: { id: ModeId; label: string; list?: string; sort?: SortId }[] = [
   { id: "featured", label: "Featured" },
   { id: "deals", label: "Deals", list: "deals", sort: "discount" },
@@ -243,6 +244,7 @@ export function Storefront({ active, initialMode, onMode }: { active: boolean; i
     setSelected(focusedGame?.id ?? null);
     if (focusedGame) setFocus(byId.get(focusedGame.id) ?? focusedGame);
   }, [active, focusedGame, byId]);
+  useFollowFocus(active && focusedGame ? { kind: "store", game: focusedGame } : null); // Core 4.0.0 (room): the monitor follows
   // DLC for the focused game (its All DLC badge), after a moment on it.
   useEffect(() => {
     if (!active || !focusedGame?.steamAppId) return;

@@ -11,8 +11,10 @@ const tab = read("../../views/StreamingTab.tsx");
 test("the wide picture is fetched when the poster is focused, not after the quarter second, and the neighbours load ahead", () => {
   assert.match(hook, /const ready = wideReady\(wide, logo\); \/\/ fetched now/);
   assert.match(hook, /export function warmWide/);
-  assert.match(tab, /useWarmNeighbours\(active && !history, focusedId, group, items\)/);
-  assert.match(tab, /useWarmNeighbours\(active, focusedId, group, items\)/);
+  // Core 4.0.0 (tour item 16): a row's focusedId is "" unless he's in it and the page takes input (rowFocus), so the
+  // neighbours load only then, as `active &&` did before.
+  assert.match(tab, /useWarmNeighbours\(!history, focusedId, group, items\)/);
+  assert.match(tab, /useWarmNeighbours\(true, focusedId, group, items\)/);
 });
 
 test("it opens and closes the same way: the window stays mounted while it closes", () => {

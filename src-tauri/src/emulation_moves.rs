@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{emulation_path_key, emulation_refresh_bindings, extension, game_emulation_platform, preferred_refresh_binding, saved_profiles, Profile};
+use super::{emulation_path_key, emulation_refresh_bindings, extension, game_emulation_platform, listed_format, preferred_refresh_binding, saved_profiles, Profile};
 use crate::model::now;
 use crate::store::{AppState, Cache, CustomGame, GameMeta, GoneRom, Settings, UserData};
 
@@ -371,7 +371,7 @@ fn reconcile_library(state: &AppState, found: &[FoundRom], given: Option<&Profil
             // Two copies, one on a drive that is not connected now: both are the player's.
             if twin.is_some() && !parked && !volume_there(path) { continue; }
             if twin.as_ref().is_some_and(|twin| !came_later(&user, id, &twin.id)) { continue; }
-            let format = extension(Path::new(&target.path));
+            let format = listed_format(&target.path);
             let profile = given.or_else(|| profiles.iter().find(|profile| Some(profile.id.as_str()) == game.emulator_profile.as_deref()
                     && Path::new(&profile.executable).is_file() && (profile.kind == "rpcs3" || profile.reads_format(&format))))
                 .or_else(|| preferred_refresh_binding(&bindings, &key, lost.platform).map(|index| &bindings[index].profile));

@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { toast } from "../../store";
 import { t } from "../../i18n";
 import { player } from "./player";
-import { nowPlayingAtEnd, nowPlayingKey } from "./playerEngine";
+import { notePausedOnPurpose, nowPlayingAtEnd, nowPlayingKey, setStopAtEndOfSong } from "./playerEngine";
 import { nextSleep, sleepMinutes, type SleepStep } from "./songRows";
 
 type Sleep = { step: SleepStep; until: number | null; song: string | null };
@@ -17,8 +17,10 @@ function stop() { if (timer) window.clearInterval(timer); timer = 0; }
 function fall(why: string) {
   stop();
   useSleepTimer.setState({ step: "Off", until: null, song: null });
+  setStopAtEndOfSong(false);
+  notePausedOnPurpose(); // 4.0.0 (tour 13): the song's end starts nothing after this pause
   player.pause();
-  api.log("info", `[core:music] sleep timer: paused (${why})`);
+  api.log("info", `[core:music] stop: the sleep timer asked (${why})`);
   toast(t("Sleep timer: the music has stopped. Good night."), "info");
 }
 
@@ -28,6 +30,7 @@ export function stepSleepTimer() {
   // 3.4.0 (code check N1225): "End of song" needs a song; with nothing playing it is passed over.
   if (step === "End of song" && !nowPlayingKey()) step = nextSleep(step);
   stop();
+  setStopAtEndOfSong(step === "End of song"); // 4.0.0 (tour 13): Core doesn't start the next song after this one
   if (step === "Off") { useSleepTimer.setState({ step, until: null, song: null }); api.log("info", "[core:music] sleep timer: off"); return; }
   const minutes = sleepMinutes(step);
   useSleepTimer.setState({ step, until: minutes ? Date.now() + minutes * 60_000 : null, song: nowPlayingKey() });
@@ -41,6 +44,8 @@ export function stepSleepTimer() {
     if (state.step === "End of song" && nowPlayingAtEnd()) {
       stop();
       useSleepTimer.setState({ step: "Off", until: null, song: null });
+      notePausedOnPurpose();
+      setStopAtEndOfSong(false);
       api.log("info", "[core:music] sleep timer: the song ended; off");
     }
   }, 1000);

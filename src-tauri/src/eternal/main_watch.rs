@@ -34,6 +34,12 @@ static LAST_LATENCY: AtomicU64 = AtomicU64::new(0);
 static GAME_HELD_SINCE: AtomicU64 = AtomicU64::new(0);
 static GAME_HELD: AtomicBool = AtomicBool::new(false);
 
+/// Core 4.0.0 (item 27): how long the beat now queued has waited for the main thread (0: none waiting).
+pub fn waiting_ms() -> u64 {
+    let outstanding = OUTSTANDING.load(Ordering::Acquire);
+    if outstanding == 0 { 0 } else { now_ms().saturating_sub(outstanding) }
+}
+
 /// The last Core step on the main thread, and when it began.
 static STEP: Mutex<Option<(&'static str, u64)>> = Mutex::new(None);
 
@@ -132,6 +138,8 @@ pub fn tick(command: Option<(String, u64)>) {
     } else if let Some((since, what)) = watch.stall.take() {
         let held = now.saturating_sub(since).max(LAST_LATENCY.load(Ordering::Acquire));
         if hold_worth_a_line(held) { crate::log::info(&format!("[core:watch] main thread held {:.1} s ({what})", held as f64 / 1000.0)); }
+        // Core 4.0.0 (his 3.5.0 tour, item 27): a hold past 2 s goes to the hang record (and the tour report), never blocking here.
+        if super::hang_watch::worth_a_record(held) { super::hang_watch::main_ended(held, what.clone()); }
         if held > watch.slowest.0 { watch.slowest = (held, what); }
     }
     let latency = LAST_LATENCY.load(Ordering::Acquire);

@@ -28,7 +28,9 @@ import { jarvisAnswer, type JarvisAnswer } from "./jarvis";
 import { takeSearchFirst } from "../controls/state"; // 2.3.0 (controls)
 import { useMeanings } from "../controls/useMeanings"; // 3.5.0 (L2/R2 change tabs)
 import { searchPlaceholder } from "./placeholder"; // 2.4.0
-import { GROUPS, localGames, music, settings, storeGames, watch, type Found, type GroupId } from "./sources";
+import { GROUPS, localGames, music, settings, storeGames, watch, youtube, type Found, type GroupId } from "./sources";
+import { playYouTube } from "../youtube/youtube"; // Core 4.0.0 (drawing 43)
+import { clock, minutesLeft, type YtVideo } from "../youtube/rules";
 import { cancelListening, startListening, stopListening, useVoice } from "./voice";
 import "./core-search.css";
 import { SEC } from "../look/motion";
@@ -68,18 +70,19 @@ function Icon({ group }: { group: GroupId }) {
     settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></>,
     games: <><rect x="2" y="7" width="20" height="11" rx="5" /><path d="M7 11v3M5.5 12.5h3M16 12h.01M18 14h.01" /></>,
     sources: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+    youtube: <><rect x="2.5" y="5.5" width="19" height="13" rx="4" /><path d="m10 9.5 4.5 2.5-4.5 2.5z" /></>,
   };
   return <svg viewBox="0 0 24 24" aria-hidden="true">{paths[group] ?? paths.games}</svg>;
 }
 
 /** The name a result shows, whatever its group. */
 const titleOf = (found: Found) => found.group === "music" ? found.title : found.group === "watch" ? found.meta.name : found.group === "settings" ? found.label
-  : found.group === "sources" ? found.entry.name : found.game.name;
+  : found.group === "sources" ? found.entry.name : found.group === "youtube" ? found.video.title : found.game.name;
 
 function Row({ found, focused, onPick }: { found: Found; focused: boolean; onPick: () => void }) {
   const title = titleOf(found);
   const picture = found.group === "music" ? found.art : found.group === "watch" ? found.meta.poster : found.group === "settings" || found.group === "sources" ? null
-    : found.game.art.icon[0] ?? found.game.art.cover[0];
+    : found.group === "youtube" ? found.video.thumb : found.game.art.icon[0] ?? found.game.art.cover[0];
   const value = (found.group === "store" && found.owned && t("Owned")) || (found.group === "store" && found.game.price) || (found.group === "sources" && found.entry.size != null && megabytes(found.entry.size)) || "";
   const icon = found.group === "sources" ? sourceHitIcon(found.entry) : <Icon group={found.group} />;
   return <button type="button" data-sk={found.key} className={`core-sr${focused ? " is-focused" : ""}`} onClick={onPick}>
@@ -94,6 +97,19 @@ function Tile({ found, focused, onPick, big }: { found: Extract<Found, { game: G
     {isVeiled(found.game) ? <CoveredArt small /> : <Img srcs={art(found.game)} lazy className="core-gt-img" fallback={<span className="core-gt-initials">{initials(found.game.name)}</span>} />}
     <span className="core-gt-badge">{found.group === "store" && found.owned ? t("Owned") : found.detail}</span>
     <span className="core-gt-name">{found.game.name}</span>
+  </button>;
+}
+
+/** Core 4.0.0 (drawing 43): a YouTube video, 16:9 with its length, title and "channel · when", as on Core's YouTube page. */
+function VideoTile({ found, focused, onPick, small }: { found: Extract<Found, { group: "youtube" }>; focused: boolean; onPick: () => void; small?: boolean }) {
+  const video: YtVideo = found.video;
+  const keep = found.key.startsWith("fp:keep:");
+  return <button type="button" data-sk={found.key} className={`core-sv${small ? " is-small" : ""}${focused ? " is-focused" : ""}`} onClick={onPick}>
+    <span className="core-sv-art"><Img srcs={[video.thumb, `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`].filter((src): src is string => !!src)} lazy className="core-gt-img"
+      fallback={<span className="core-gt-initials">{initials(video.title)}</span>} />
+      {(keep || video.seconds > 0) && <span className="core-sv-badge">{keep ? t("{m} min left", { m: minutesLeft(video) }) : clock(video.seconds)}</span>}</span>
+    <span className="core-sv-title">{video.title}</span>
+    <span className="core-sv-sub">{found.detail}</span>
   </button>;
 }
 
@@ -141,6 +157,7 @@ export function CoreSearch() {
   const store = useLater(query, open, storeGames, 350);
   const watching = useLater(query, open, watch, 450);
   const songs = useLater(query, open, music, 250);
+  const tube = useLater(query, open, youtube, 600); // Core 4.0.0 (drawing 43): YouTube's own search, in Core's profile
   // Core 1.4.0: files on his own sources (Settings › Emulation › My sources), only when he has added some.
   const hasSources = useSourceSearch(query, open);
   const hits = useSources((state) => state.hits);
@@ -162,14 +179,14 @@ export function CoreSearch() {
   }, [local, adultLook, adultMarks, adultFound]); // eslint-disable-line react-hooks/exhaustive-deps
   const real = (game: Game) => veiled.originals.get(game.id) ?? game;
   const lists: Record<GroupId, Found[]> = { games: veiled.games, apps: veiled.apps, store: store.found, music: songs.found, watch: watching.found,
-    settings: found, sources: fromSources, jarvis: [] };
+    youtube: tube.found, settings: found, sources: fromSources, jarvis: [] };
   const total = Object.values(lists).reduce((sum, list) => sum + list.length, 0);
   const answer: JarvisAnswer | null = useMemo(() => jarvisAnswer(query, local.games.flatMap((f) => "game" in f ? [f.game] : []), total), [query, local, total, hltbTick]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts: Record<string, number> = { all: total + (answer ? 1 : 0), jarvis: answer ? 1 : 0,
     ...Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, list.length])) };
   counts.jarvis = answer ? 1 : 0;
-  const busy = store.busy || watching.busy || songs.busy;
-  const top: Found | undefined = veiled.games[0] ?? veiled.apps[0] ?? store.found[0] ?? watching.found[0] ?? songs.found[0];
+  const busy = store.busy || watching.busy || songs.busy || tube.busy;
+  const top: Found | undefined = veiled.games[0] ?? veiled.apps[0] ?? store.found[0] ?? watching.found[0] ?? songs.found[0] ?? tube.found[0];
   const empty = !query.trim();
   const recents = empty ? recentSearches() : [];
   const played = useMemo(() => empty ? recentlyPlayed(quiet).slice(0, 6).map((game): Found => ({ group: "games", key: `recent:${game.id}`, game, detail: t("Recently played") })) : [], [empty, quiet]);
@@ -183,6 +200,11 @@ export function CoreSearch() {
     [t("something short"), t("under 10 hours")]) : [], [empty, games]);
 
   const close = () => { cancelListening(); useStore.setState({ overlay: null }); };
+  // 4.0.0 (code check N0526): a library chip opens on a click too, not only on A.
+  const openChip = (id: string) => { const chip = chips.find((entry) => entry.id === id); if (chip) { close(); useStore.setState({ view: chip.view as never, detailsId: null }); } };
+  // 4.0.0 (drawing 44): Apps left Orbit; "apps" typed here opens the Apps page, everything in it where it was.
+  const appsHit = /^(?:my )?(?:apps?|applications?)$/i.test(query.trim());
+  const openApps = () => { rememberSearch(query); close(); useStore.setState({ view: "apps", detailsId: null }); };
   const pick = (item: Found) => {
     rememberSearch(query);
     switch (item.group) {
@@ -199,6 +221,7 @@ export function CoreSearch() {
         // The Streaming tab opens the title's page (src/eternal/watch/watch.ts holds the ask until the tab is ready).
         return void window.dispatchEvent(new CustomEvent("core:open-title", { detail: { type: item.meta.type, id: item.meta.id, name: item.meta.name, poster: item.meta.poster, background: item.meta.background } }));
       case "settings": close(); return openAsterSettings(item.category as AsterCategory, item.row);
+      case "youtube": close(); return playYouTube(item.video, item.key.startsWith("fp:keep:")); // 4.0.0: YouTube's own player, where he left off
       case "sources": return setPicked(item.entry);
     }
   };
@@ -322,7 +345,8 @@ export function CoreSearch() {
     if (action === "a") {
       if (focusKey?.startsWith("recent-search:")) { setQuery(focusKey.slice(14)); setZone("results"); setFocusKey(null); return; }
       if (focusKey?.startsWith("suggest:")) { setQuery(focusKey.slice(8)); setGroup(group === "jarvis" ? "jarvis" : "all"); setZone("results"); setFocusKey(null); return; } // 3.2.0 (S1)
-      if (focusKey?.startsWith("lib:")) { const chip = chips.find((entry) => `lib:${entry.id}` === focusKey); if (chip) { close(); useStore.setState({ view: chip.view as never, detailsId: null }); } return; }
+      if (focusKey?.startsWith("lib:")) { openChip(focusKey.slice(4)); return; }
+      if (focusKey === "page:apps") { openApps(); return; }
       if (focusKey === "jarvis") return answer?.game ? openGameDetails(answer.game) : "edge";
       if (focusKey === "top" && top) return pickTop(top);
       // 3.5.0: a game on a tab's first page plays on A when it's installed (its panel says Play), like the top result.
@@ -353,10 +377,16 @@ export function CoreSearch() {
   const topKey = top?.key;
 
   const allView = () => <>
+    {appsHit && <button type="button" data-sk="page:apps" className={`core-s-page${focused("page:apps") ? " is-focused" : ""}`} onClick={openApps}>
+      <span className="core-s-page-icon"><Icon group="apps" /></span>
+      <span className="core-top-text"><span className="core-cap">{t("Page")}</span><span className="core-top-title">{t("Apps")}</span>
+        <span className="core-top-sub">{t("Everything you pinned there keeps its place.")}</span></span>
+    </button>}
     {(top || answer) && <div className="core-s-row1">
       {top && <button type="button" data-sk="top" className={`core-top${focused("top") ? " is-focused" : ""}`} onClick={() => pickTop(top)}>
         <span className="core-top-art">{"game" in top && isVeiled(top.game) ? <CoveredArt /> : "game" in top ? <Img srcs={art(top.game)} className="core-gt-img" fallback={<span className="core-gt-initials">{initials(top.game.name)}</span>} />
-          : top.group === "watch" && top.meta.background ? <Img srcs={[top.meta.background]} className="core-gt-img" /> : <Icon group={top.group} />}</span>
+          : top.group === "watch" && top.meta.background ? <Img srcs={[top.meta.background]} className="core-gt-img" />
+          : top.group === "youtube" && top.video.thumb ? <Img srcs={[top.video.thumb]} className="core-gt-img" /> : <Icon group={top.group} />}</span>
         <span className="core-top-text">
           <span className="core-cap">{t("Top result")} · {t(GROUPS.find((entry) => entry.id === top.group)?.label ?? "")}</span>
           <span className="core-top-title">{titleOf(top)}</span>
@@ -386,6 +416,11 @@ export function CoreSearch() {
       <Head group="Watch" count={lists.watch.length} all={lists.watch.length > 5} />
       <div className="core-sx-strip">{listFor("watch", 5).map((item) => item.group === "watch" &&
         <PosterTile key={item.key} small found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>
+    </section>}
+    {lists.youtube.length > 0 && <section className="core-sx-section">
+      <Head group="YouTube" count={lists.youtube.length} all={lists.youtube.length > 4} />
+      <div className="core-sx-strip">{listFor("youtube", 4).map((item) => item.group === "youtube" &&
+        <VideoTile key={item.key} small found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>
     </section>}
     {lists.music.length > 0 && <section className="core-sx-section">
       <Head group="Music" count={lists.music.length} all={lists.music.length > 5} />
@@ -418,10 +453,11 @@ export function CoreSearch() {
     if (section.shape === "posters" && item.group === "watch") return <PosterTile {...props} found={item} />;
     if (section.shape === "prices" && "game" in item) return <PriceCard {...props} found={item as Extract<Found, { game: Game }>} />;
     if (section.shape === "tiles" && "game" in item) return <Tile {...props} found={item as Extract<Found, { game: Game }>} />;
+    if (section.shape === "videos" && item.group === "youtube") return <VideoTile {...props} found={item} />;
     return <Row {...props} found={item} />;
   };
   const gridOf = (shape: FirstSection["shape"]) => shape === "covers" || shape === "posters" ? "core-sx-grid is-covers" : shape === "prices" ? "core-sx-grid is-prices"
-    : shape === "tiles" ? "core-gt-grid" : "core-sr-grid";
+    : shape === "tiles" ? "core-gt-grid" : shape === "videos" ? "core-sx-grid is-videos" : "core-sr-grid";
   /** A tab before typing (drawing 54): its own sections, the panel beside them; Music and Jarvis have their own. */
   const firstView = (id: GroupId) => {
     if (id === "music") return <MusicFirst focusKey={focusKey} focused={focused} panel={zone === "results"} close={close} />;
@@ -434,6 +470,7 @@ export function CoreSearch() {
     }
     if (!first.length) return <p className="core-s-empty">{t(id === "store" ? "Your Steam wishlist shows here. Type to search the stores."
       : id === "watch" ? "What you watch in Streaming shows here. Type to find a film or show." : id === "sources" ? "Type to look through the places you added."
+      : id === "youtube" ? "Your unfinished videos show here. Type to search YouTube."
       : "Type to search.")}</p>;
     return withPanel(first.map((section) => <section key={section.id} className="core-sx-first">
       <h3 className="core-sx-head">{section.title}</h3>
@@ -475,6 +512,11 @@ export function CoreSearch() {
       <div className="core-sx-grid is-prices">{list.slice(0, 30).map((item) =>
         <PriceCard key={item.key} found={asGame(item)} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>
     </>);
+    if (id === "youtube") return withPanel(<>
+      <h3 className="core-sx-head">{t("Videos")}</h3>
+      <div className="core-sx-grid is-videos">{list.slice(0, 24).map((item) => item.group === "youtube" &&
+        <VideoTile key={item.key} found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>
+    </>);
     if (id === "apps") return <div className="core-gt-grid">{list.slice(0, 40).map((item) =>
       <Tile key={item.key} found={asGame(item)} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>;
     return <div className="core-sr-grid">{list.slice(0, 60).map((item) => <Row key={item.key} found={item} focused={focused(item.key)} onPick={() => pick(item)} />)}</div>;
@@ -499,7 +541,7 @@ export function CoreSearch() {
       </section>}
       {chips.length > 0 && <section className="core-s-block"><span className="core-s-block-title">{t("Your library")}</span>
         <div className="core-s-chiprow">{chips.map((chip) => <button key={chip.id} type="button" data-sk={`lib:${chip.id}`}
-          className={`core-s-libchip${focused(`lib:${chip.id}`) ? " is-focused" : ""}`}>{chip.label}<span className="core-s-libchip-count">{chip.count.toLocaleString()}</span></button>)}</div></section>}
+          className={`core-s-libchip${focused(`lib:${chip.id}`) ? " is-focused" : ""}`} onClick={() => openChip(chip.id)}>{chip.label}<span className="core-s-libchip-count">{chip.count.toLocaleString()}</span></button>)}</div></section>}
       {suggestions.length > 0 && <section className="core-s-block"><span className="core-s-block-title">{t("Suggested searches")}<JarvisCore size="1.75rem" expression="rest" /></span>
         <div className="core-s-chiprow">{suggestions.map((text) => <button key={text} type="button" data-sk={`suggest:${text}`}
           className={`core-s-suggest${focused(`suggest:${text}`) ? " is-focused" : ""}`} onClick={() => setQuery(text)}>

@@ -42,6 +42,7 @@ const invariantKeys = new Map([
   ["Microsoft Store", "Microsoft's store brand."],
   ["NES", "Initialism of Nintendo Entertainment System in the platform list."],
   ["NES · SNES", "Two Nintendo platform initialisms in the emulator picker."],
+  ["NES · SNES · Game Boy · N64 · DS · Master System · Mega Drive · SEGA CD", "The platform names of RetroArch in the emulator picker."],
   ["Nintendo 3DS", "Nintendo's Nintendo 3DS platform name."],
   ["Nintendo 64", "Nintendo's Nintendo 64 platform name."],
   ["Nintendo DS", "Nintendo's Nintendo DS platform name."],

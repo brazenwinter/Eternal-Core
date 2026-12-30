@@ -12,7 +12,8 @@ export function emulatorProfileLabel(profile: Labelled) {
   if (profile.preset !== "retroarch") return profile.name;
   const path = retroArchCorePath(profile.arguments);
   const file = path?.split(/[\\/]/).pop()?.replace(/\.dll$/i, "");
-  const core = file ? CORE_NAMES[file.toLowerCase()]?.[1] ?? file.replace(/_libretro$/i, "") : "";
+  const core = file ? CORE_NAMES[file.toLowerCase()]?.[1]
+    ?? (/^mednafen_saturn_libretro$/i.test(file) ? "Beetle Saturn" : file.replace(/_libretro$/i, "")) : "";
   const system = profile.platform ? emulationConsoleName(profile.platform) : "";
   const redundant = core && (system.toLowerCase() === core.toLowerCase() || system.toLowerCase().endsWith("(" + core.toLowerCase() + ")"));
   return [profile.name, system, redundant ? "" : core].filter(Boolean).join(" - ");

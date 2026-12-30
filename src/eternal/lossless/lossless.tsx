@@ -15,6 +15,8 @@ import { isTool } from "../utilities";
 import { stopOptiFrames } from "../perf/menus"; // Core 3.3.0: OptiScaler's frame generation and this one never stack
 import { refreshLossless, useLossless, watchLosslessState } from "./state";
 import "./lossless.css";
+import { listen } from "@tauri-apps/api/event";
+import { wayNotice, type LosslessWay } from "./reasons"; // Core 4.0.0 (tour 18)
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 /** Seconds Core waits once the game is in front before pressing the key (the game settles its window first). */
@@ -65,6 +67,15 @@ function watchLaunches() {
 
 export function watchLossless() {
   watchLosslessState();
+  // Core 4.0.0 (tour 18): Lossless Scaling's own window was open. The backend closed it (said nothing: his setting comes back
+  // when the game ends) or kept it and used its shortcut. The second gets one quiet notice a game per run, with the reason.
+  const told = new Set<string>();
+  void listen<LosslessWay>("core-lossless-way", ({ payload }) => {
+    const words = wayNotice(payload);
+    if (!words || told.has(payload.game)) return;
+    told.add(payload.game);
+    notify(t(words.text, { game: gameById(payload.game)?.name ?? t("the game") }), "info", "system", false, { silent: true, detail: t(words.detail) });
+  }).catch(quiet("lossless", "the Lossless Scaling way listener didn't start"));
   useStore.subscribe((state, previous) => { if (state.running !== previous.running || state.settings !== previous.settings) watchLaunches(); });
 }
 

@@ -19,9 +19,13 @@ the sherpa-onnx project do not endorse Core."
 ## Pins
 
 - Model: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2,
-  488,251,891 bytes, SHA-256 `a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1` (asset dated 14 Dec 2026).
-  In code: `src-tauri/src/eternal/voice_model.rs` (`URL`, `SIZE`, `SHA256`), and listed in `src-tauri/external-binaries.json`.
-  If the project re-uploads the asset, his download fails with "didn't match its checksum" until the pin is updated.
+  488,140,948 bytes, SHA-256 `45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d` (asset re-uploaded 25 Dec
+  2026, read in full and checked 30 Dec 2026 for Core 4.0.0; the 14 Dec asset, 488,251,891 bytes, SHA-256 `a2bc5086…e3d1`, is
+  gone). Same model and licence (the package's README still says CC BY 4.0); the encoder now keeps its weights in a file of
+  its own (`encoder.int8.weights`) and the package adds a one-line ONNX Runtime setting (`ort.config`), so Core takes six files.
+  In code: `src-tauri/src/eternal/voice_model.rs` (`URL`, `SIZE`, `SHA256`, `FILES`), and listed in `src-tauri/external-binaries.json`.
+  If the project re-uploads the asset again, Core refuses it before downloading, naming the size it expects and the size it
+  found, and waits for a Core update with a new pin (it never keeps retrying a file it hasn't checked).
 - Engine libraries: sherpa-onnx v2.0.4 `win-x64-shared-MT-Release-lib`, 8,720,908 bytes, SHA-256
   `895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050`; each committed file's SHA-256 in
   `external-binaries.json` ("sherpa-onnx"); the Build workflow re-downloads the archive and compares byte for byte.

@@ -1,66 +1,25 @@
-/* Core 3.3.0 (S3, boards Tour32Dock, DockLooks): the dock on the monitor. AMOLED black, crimson only where it marks
-   something, white text; four looks. Beside a game (.is-still) nothing animates: only the clock's digits change. */
+/* Core 3.3.0 (S3, boards Tour32Dock, DockLooks): the dock on the monitor. AMOLED black, crimson only where it marks something,
+   white text; four looks.
+   Core 4.0.0 (boards M40Page, M40Strip, M40Motion, M40Motion2): the page host, text for the farthest seat. Everything is drawn
+   at 1920 by 1080: var(--u) is one board pixel on any monitor, var(--px) the same for letters, times his size (--dock-scale,
+   from the setting dockScale that room's setup writes). Main lines 74 px and up, second lines 42 to 54, nothing under 40
+   (sizes.test.mjs reads every CSS file here and under pages/). The bottom 96 px of every page stay free for the strip.
+   Beside a game (.is-still) only the strip and the gauges move. With Windows' animations off (--core-travel 0) things fade. */
 html.core-dock-window, html.core-dock-window body { margin: 0; background: #000; overflow: hidden; cursor: none; }
-.core-dock { position: fixed; inset: 0; color: #f4f4f1; background: #000; font-family: inherit; display: grid; place-items: stretch;
-  --dock-ink-2: rgb(244 244 241 / .66); --dock-accent: var(--core-crimson, #E0314A); }
+.core-dock { position: fixed; inset: 0; color: #f4f4f1; background: #000; font-family: inherit; overflow: hidden;
+  --u: min(calc(100vh / 1080), calc(100vw / 1920));
+  --px: calc(var(--u) * var(--dock-scale, 1));
+  --dock-ink-2: rgb(244 244 241 / .72); --dock-ink-3: rgb(244 244 241 / .58);
+  --dock-accent: var(--core-crimson, #E0314A); --dock-ring: var(--core-crimson, #E0314A); --dock-ring-glow: rgb(224 49 74 / .4); }
 .core-dock.is-black { background: #000; }
-.core-dock-page { position: relative; padding: 6vh 6vw; display: grid; align-content: center;
-  animation: core-dock-in var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16,1,.3,1)) both; }
-.core-dock.is-still .core-dock-page { animation: none; }
-@keyframes core-dock-in { from { opacity: 0; transform: translateY(calc(1.2vh * var(--core-travel, 1))); } to { opacity: 1; transform: none; } }
-
-/* The clock */
-.core-dock-clock { display: flex; align-items: baseline; gap: .6vw; font-variant-numeric: tabular-nums; }
-.core-dock-clock b { font-size: 18vh; font-weight: 300; letter-spacing: -.02em; line-height: 1; }
-.core-dock-clock i { font-style: normal; font-size: 4vh; font-weight: 600; color: var(--dock-ink-2); }
-.core-dock-clock.is-small b { font-size: 4.2vh; font-weight: 500; }
-.core-dock-clock.is-small i { font-size: 2vh; }
-.core-dock-date { margin: 2vh 0 0; font-size: 3.4vh; font-weight: 600; }
-.core-dock-sky { margin: .6vh 0 0; font-size: 2.8vh; color: var(--dock-ink-2); }
-
-/* Rows of small facts */
-.core-dock-row { display: flex; gap: 4vw; margin-top: 6vh; }
-.core-dock-row section, .core-dock-next { min-width: 0; }
-.core-dock h3 { margin: 0 0 1vh; font-size: 2vh; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dock-ink-2); }
-.core-dock-row p, .core-dock-next p { margin: 0 0 .8vh; display: flex; flex-direction: column; }
-.core-dock-row strong, .core-dock-next strong { font-size: 2.8vh; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-row span, .core-dock-next span { font-size: 2.2vh; color: var(--dock-ink-2); }
-
-/* Game, film and music pages */
-.core-dock header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 3vh; }
-.core-dock-tag { font-size: 2vh; font-weight: 700; padding: .5vh 1.2vh; border-radius: 999px; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .28); }
-.core-dock h1 { margin: 0; font-size: 7vh; font-weight: 700; line-height: 1.05; }
-.core-dock-sub { margin: 1vh 0 0; font-size: 3vh; color: var(--dock-ink-2); }
-.core-dock-quiet { margin: 4vh 0 0; font-size: 2.6vh; color: var(--dock-ink-2); }
-.core-dock-fps { margin-top: 4vh; display: flex; align-items: baseline; gap: 1vw; }
-.core-dock-fps b { font-size: 16vh; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
-.core-dock-fps span { font-size: 3vh; font-weight: 700; color: var(--dock-accent); }
-.core-dock-frameline { margin: 1.5vh 0 0; font-size: 2.6vh; color: var(--dock-ink-2); font-variant-numeric: tabular-nums; }
-.core-dock-art { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: .22; z-index: -1;
-  mask-image: linear-gradient(90deg, transparent, #000 60%); }
-.core-dock-times { margin-top: 4vh; font-size: 3vh; }
-.core-dock-times p { margin: 0 0 .8vh; }
-.core-dock-next { margin-top: 5vh; }
-.core-dock-music .core-dock-page, .core-dock.page-music .core-dock-page { grid-template-columns: auto 1fr; }
-.core-dock-music { display: flex; gap: 5vw; align-items: center; }
-.core-dock-cover { width: 44vh; height: 44vh; border-radius: 1.6vh; object-fit: cover; flex: none; }
-.core-dock-words { min-width: 0; }
-.core-dock-lyrics { margin-top: 5vh; animation: core-dock-line var(--core-dur-3, 320ms) var(--core-ease-out, ease) both; }
-.core-dock.is-still .core-dock-lyrics { animation: none; }
-@keyframes core-dock-line { from { opacity: 0; transform: translateY(calc(.8vh * var(--core-travel, 1))); } to { opacity: 1; transform: none; } }
-.core-dock-lyrics p { margin: 0 0 1.4vh; }
-.core-dock-lyrics .is-now { font-size: 5vh; font-weight: 700; }
-.core-dock-lyrics .is-next { font-size: 3.4vh; color: rgb(244 244 241 / .4); }
-
-/* Idle: a dim clock, then black */
-.core-dock-idle { display: grid; place-items: center; opacity: .35; }
-.core-dock.idle-black .core-dock-page { opacity: 0; }
-
-/* The TV's trouble, shown here when the TV can't show it */
-.core-dock-notice { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; padding: 2vh 2.4vh; border-radius: 1.4vh; background: #23282E;
-  box-shadow: inset 3px 0 0 var(--dock-accent); display: flex; flex-direction: column; gap: .6vh; }
-.core-dock-notice strong { font-size: 2.8vh; }
-.core-dock-notice span { font-size: 2.3vh; color: var(--dock-ink-2); }
+.core-dock-stage { position: absolute; inset: 0; transition: opacity var(--core-dur-3, 320ms) var(--core-ease-std, ease); }
+.core-dock.is-dimmed .core-dock-stage { opacity: .35; }
+.core-dock.is-still .core-dock-stage { transition: none; }
+.core-dock-page { position: absolute; inset: 0; }
+/* Away from a game a page change fades in; beside a game it changes without moving. */
+.core-dock-page.is-moving { animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+@keyframes core-dock-in { from { opacity: 0; } }
+.core-dock .dock-quiet { font-size: calc(46 * var(--px)); font-weight: 600; color: var(--dock-ink-3); }
 
 /* The four looks (board Tour32DockLooks) */
 .core-dock.look-core { background: radial-gradient(120% 90% at 80% 10%, #1a0508 0%, #000 55%); }
@@ -69,144 +28,69 @@ html.core-dock-window, html.core-dock-window body { margin: 0; background: #000;
     radial-gradient(1.5px 1.5px at 84% 62%, #fff, transparent), radial-gradient(1px 1px at 32% 78%, #fff, transparent),
     radial-gradient(1px 1px at 52% 44%, rgb(255 255 255 / .7), transparent), radial-gradient(1px 1px at 92% 88%, #fff, transparent); }
 .core-dock.look-plain { background: #000; }
-.core-dock.look-plain .core-dock-tag { display: none; }
 .core-dock.look-game { background: linear-gradient(160deg, var(--dock-tint, #1b1f24) 0%, #000 70%); }
 .core-dock.look-jarvis { background: radial-gradient(60% 60% at 50% 40%, rgb(80 170 255 / .12), #000 70%); }
-.core-dock.look-jarvis .core-dock-fps span { color: #7cc4ff; }
 
-/* Reduce Motion: --core-travel is 0 there, so the pages fade in place. */
-
-/* A controller moved to the monitor (Home twice): a glow along the top and "Controller 1 is here", 2 s (board Tour32Second) */
-.core-dock-marker { position: absolute; inset: 0 0 auto 0; display: grid; justify-items: center; pointer-events: none;
-  animation: core-dock-marker var(--core-dur-4, 600ms) var(--core-ease-out, ease) both; }
-.core-dock-marker::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 1.2vh;
-  background: linear-gradient(90deg, transparent, var(--dock-accent), transparent); opacity: .9; }
-.core-dock-marker span { margin-top: 3vh; padding: 1vh 2vh; border-radius: 999px; background: #23282E; font-size: 2.6vh; font-weight: 700;
-  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .22); }
-@keyframes core-dock-marker { from { opacity: 0; transform: translateY(calc(-1vh * var(--core-travel, 1))); } to { opacity: 1; transform: none; } }
-/* Core 3.3.0 (F-screencontrols): Home's first press from a controller on the monitor, while it waits for a second: a soft glow
-   along the top within 50 ms, gone in under a second. Opacity only; the dock draws it beside a game too (nothing else moves). */
-.core-dock-marker small { display: block; margin-top: .4vh; font-size: 1.8vh; font-weight: 500; opacity: .75; text-align: center; }
-.core-dock-glow { position: absolute; inset: 0 0 auto 0; height: 9vh; pointer-events: none;
-  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--dock-accent, #E0314A) 50%, transparent) 0%, transparent 100%);
-  animation: core-dock-glow 800ms var(--core-ease-out, ease) both; }
-@keyframes core-dock-glow { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .core-dock-glow { animation-duration: 500ms; } }
-
-/* Core 3.4.0 (his 3.3.0 tour 10 to 12, board M34Dock): the game page beside a game and in his hands. Sizes are the board's,
-   drawn at 1920 by 1080, so one unit is a board pixel on any monitor. Beside a game nothing moves but the clock; the
-   ring and its white line show only with a controller here (Home twice). */
-.core-dock { --u: min(calc(100vh / 1080), calc(100vw / 1920)); }
-.core-dock.page-game .core-dock-page, .core-dock.page-launch .core-dock-page { padding: 0; display: block; }
-.core-dock-g34 { position: absolute; inset: 0; }
-.core-dock-g34 h3 { position: absolute; left: calc(30 * var(--u)); top: calc(28 * var(--u)); margin: 0; font-size: calc(26 * var(--u)); font-weight: 650;
-  letter-spacing: 0; text-transform: none; color: rgb(244 244 241 / .58); }
-.core-dock-g34-clock { position: absolute; left: calc(96 * var(--u)); top: calc(66 * var(--u)); display: flex; align-items: baseline; gap: calc(16 * var(--u));
-  font-variant-numeric: tabular-nums; }
-.core-dock-g34-clock b { font-size: calc(190 * var(--u)); font-weight: 700; letter-spacing: -.04em; line-height: 1.25; }
-.core-dock-g34-clock i { font-style: normal; font-size: calc(52 * var(--u)); font-weight: 700; color: rgb(244 244 241 / .72); }
-.core-dock-g34-mark { position: absolute; left: calc(4 * var(--u)); top: calc(250 * var(--u)); width: calc(64 * var(--u)); height: calc(5 * var(--u));
+/* The marks along the top (M40Page): the page he's on as a pill with its name and a crimson line, the others as icons.
+   Only with a controller here; the pages keep this space, so nothing jumps when they leave. */
+.core-dock-marks { position: absolute; left: calc(96 * var(--u)); top: calc(40 * var(--u)); height: calc(84 * var(--u)); display: flex; align-items: center;
+  gap: calc(40 * var(--u)); z-index: 10; }
+.core-dock-mark { position: relative; display: flex; align-items: center; height: calc(84 * var(--u)); color: var(--dock-ink-3); }
+.core-dock-mark svg { width: calc(52 * var(--u)); height: calc(52 * var(--u)); flex: none; }
+.core-dock-mark.is-on { padding: 0 calc(34 * var(--u)) 0 calc(24 * var(--u)); gap: calc(18 * var(--u)); border-radius: calc(26 * var(--u));
+  background: rgb(244 244 241 / .13); color: #f4f4f1; }
+.core-dock-mark b { font-size: calc(44 * var(--px)); font-weight: 650; white-space: nowrap; }
+.core-dock-mark-line { position: absolute; left: 50%; bottom: calc(-14 * var(--u)); width: calc(60 * var(--u)); height: calc(6 * var(--u)); margin-left: calc(-30 * var(--u));
   border-radius: calc(3 * var(--u)); background: var(--dock-accent); }
-.core-dock-g34-game { position: absolute; right: calc(96 * var(--u)); top: calc(84 * var(--u)); width: calc(760 * var(--u)); text-align: right; }
-.core-dock-g34-game h1 { margin: 0; font-size: calc(50 * var(--u)); font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-game p { margin: calc(4 * var(--u)) 0 0; font-size: calc(29 * var(--u)); font-weight: 600; line-height: 1.25; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-game p.is-count { margin-top: calc(28 * var(--u)); font-weight: 650; color: #f4f4f1; }
-.core-dock-g34-game p.is-last { margin-top: calc(12 * var(--u)); font-size: calc(24 * var(--u)); color: rgb(244 244 241 / .58); }
-.core-dock-g34-bar { position: relative; height: calc(7 * var(--u)); border-radius: calc(4 * var(--u)); background: rgb(244 244 241 / .18); overflow: hidden;
-  width: calc(400 * var(--u)); margin: calc(14 * var(--u)) 0 0 auto; }
-.core-dock-g34-bar i { position: absolute; inset: 0; background: #f4f4f1; border-radius: inherit; transform-origin: 0 50%; }
-.core-dock-g34-bar.is-song { width: calc(440 * var(--u)); margin: calc(28 * var(--u)) 0 0; }
-.core-dock-g34-card, .core-dock-g34-windows { position: absolute; top: calc(392 * var(--u)); height: calc(280 * var(--u)); border-radius: calc(28 * var(--u));
-  background: #000; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); overflow: hidden; }
-.core-dock-g34-card.is-music { left: calc(96 * var(--u)); width: calc(780 * var(--u)); background: rgb(244 244 241 / .05); }
-.core-dock-g34-card.is-friends { left: calc(908 * var(--u)); width: calc(440 * var(--u)); }
-.core-dock-g34-card.is-notices { left: calc(1380 * var(--u)); width: calc(444 * var(--u)); }
-.core-dock-g34-card.is-music > img, .core-dock-g34-cover { position: absolute; left: calc(30 * var(--u)); top: calc(30 * var(--u)); width: calc(220 * var(--u));
-  height: calc(220 * var(--u)); border-radius: calc(18 * var(--u)); object-fit: cover; background: #23282E; }
-.core-dock-g34-song { position: absolute; left: calc(284 * var(--u)); top: calc(44 * var(--u)); right: calc(40 * var(--u)); }
-.core-dock-g34-song strong { display: block; font-size: calc(44 * var(--u)); font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-song > span { display: block; margin-top: calc(2 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-keys { display: flex; align-items: center; gap: calc(50 * var(--u)); margin: calc(20 * var(--u)) 0 0 calc(14 * var(--u)); color: rgb(244 244 241 / .72); }
-.core-dock-g34-keys svg { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
-.core-dock-g34-keys .is-play { display: grid; place-items: center; width: calc(64 * var(--u)); height: calc(64 * var(--u)); border-radius: 50%; background: #f4f4f1; color: #0b0b0c; }
-.core-dock-g34-friend { position: relative; height: calc(92 * var(--u)); padding-left: calc(120 * var(--u)); }
-.core-dock-g34-card.is-friends .core-dock-g34-friend:nth-of-type(1) { position: absolute; left: 0; right: 0; top: calc(78 * var(--u)); }
-.core-dock-g34-card.is-friends .core-dock-g34-friend:nth-of-type(2) { position: absolute; left: 0; right: 0; top: calc(170 * var(--u)); }
-.core-dock-g34-friend .is-face { position: absolute; left: calc(30 * var(--u)); top: 0; width: calc(68 * var(--u)); height: calc(68 * var(--u)); border-radius: 50%;
-  background: #23282E; display: grid; place-items: center; font-size: calc(28 * var(--u)); font-weight: 700; }
-.core-dock-g34-friend .is-face img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
-.core-dock-g34-friend .is-face i { position: absolute; left: calc(50.66 * var(--u)); top: calc(50.66 * var(--u)); width: calc(20.4 * var(--u)); height: calc(20.4 * var(--u));
-  border-radius: 50%; background: #4fd58b; box-shadow: 0 0 0 calc(3 * var(--u)) #000; }
-.core-dock-g34-friend strong { display: block; padding-top: calc(2 * var(--u)); font-size: calc(30 * var(--u)); font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(24 * var(--u)); }
-.core-dock-g34-friend > span { display: block; font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(24 * var(--u)); }
-.core-dock-g34-card.is-notices > strong { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); top: calc(80 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-card.is-notices > span { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); top: calc(120 * var(--u)); font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-card.is-notices > em { position: absolute; left: calc(30 * var(--u)); top: calc(180 * var(--u)); font-style: normal; font-size: calc(25 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .58); }
-.core-dock-g34 .is-quiet { position: absolute; left: calc(30 * var(--u)); top: calc(80 * var(--u)); margin: 0; font-size: calc(25 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .58); }
-.core-dock-g34-windows { left: calc(96 * var(--u)); width: calc(1728 * var(--u)); top: calc(704 * var(--u)); height: calc(256 * var(--u)); overflow: visible; }
-.core-dock-g34-windows h3 { top: calc(26 * var(--u)); }
-.core-dock-g34-windows > div { position: absolute; left: calc(30 * var(--u)); top: calc(76 * var(--u)); display: flex; gap: calc(30 * var(--u)); }
-.core-dock-g34-window { position: relative; width: calc(536 * var(--u)); height: calc(150 * var(--u)); border-radius: calc(20 * var(--u)); background: #23282E; overflow: visible; }
-.core-dock-g34-window img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-.core-dock-g34-window::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, rgb(0 0 0 / .55), rgb(0 0 0 / .1)); }
-.core-dock-g34-window strong, .core-dock-g34-window span { position: absolute; left: calc(30 * var(--u)); right: calc(30 * var(--u)); z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-dock-g34-window strong { top: calc(32 * var(--u)); font-size: calc(32 * var(--u)); font-weight: 700; line-height: 1.25; }
-.core-dock-g34-window span { top: calc(76 * var(--u)); font-size: calc(23 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); }
-/* The ring: crimson with a soft glow and the short white line under its left edge, only with a controller here. */
-.core-dock-g34 .is-focus { overflow: visible; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14), 0 0 0 calc(4 * var(--u)) #000, 0 0 0 calc(7 * var(--u)) var(--core-accent, #E0314A),
-  0 0 calc(24 * var(--u)) rgb(224 49 74 / .35); }
-.core-dock-g34 .is-focus::before { content: ""; position: absolute; left: calc(20 * var(--u)); bottom: calc(-13 * var(--u)); width: calc(34 * var(--u)); height: calc(3 * var(--u));
-  border-radius: calc(3 * var(--u)); background: #fff; z-index: 2; }
-.core-dock.has-hands .core-dock-g34-card, .core-dock.has-hands .core-dock-g34-window { transition: box-shadow var(--core-dur-2, 180ms) var(--core-ease-out, ease); }
-/* An opened card (A on Friends or Notices): the full list over the page, B closes it. */
-.core-dock-g34-sheet { position: absolute; right: calc(96 * var(--u)); top: calc(96 * var(--u)); bottom: calc(96 * var(--u)); width: calc(720 * var(--u)); border-radius: calc(28 * var(--u));
-  background: #0e0f11; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); padding: calc(88 * var(--u)) 0 calc(30 * var(--u)); overflow: hidden;
-  animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
-.core-dock-g34-sheet .core-dock-g34-friend { margin-bottom: calc(24 * var(--u)); }
-.core-dock-g34-sheet > p { margin: 0 calc(30 * var(--u)) calc(24 * var(--u)); display: flex; flex-direction: column; }
-.core-dock-g34-sheet > p strong { font-size: calc(29 * var(--u)); font-weight: 650; }
-.core-dock-g34-sheet > p span { font-size: calc(23 * var(--u)); color: rgb(244 244 241 / .72); }
-/* While a game starts (tour 10): its name and art, "Starting on the TV" and a slow line. */
-.core-dock-launch { position: absolute; inset: 0; }
-.core-dock-launch h1 { position: absolute; left: calc(110 * var(--u)); top: calc(560 * var(--u)); font-size: calc(140 * var(--u)); font-weight: 700; letter-spacing: -.02em; line-height: 1.25;
-  white-space: nowrap; max-width: calc(1700 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
-.core-dock-launch p { position: absolute; left: calc(116 * var(--u)); top: calc(740 * var(--u)); margin: 0; font-size: calc(44 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); }
-.core-dock-launch-bar { position: absolute; left: calc(116 * var(--u)); top: calc(830 * var(--u)); width: calc(700 * var(--u)); height: calc(8 * var(--u)); border-radius: calc(4 * var(--u));
-  background: rgb(244 244 241 / .16); overflow: hidden; }
-.core-dock-launch-bar i { position: absolute; inset: 0; background: #f4f4f1; border-radius: inherit; transform-origin: 0 50%;
-  animation: core-dock-launch 20s var(--core-ease-out, cubic-bezier(.16,1,.3,1)) both; }
-@keyframes core-dock-launch { from { transform: scaleX(.04); } to { transform: scaleX(.92); } }
-.core-dock-launch .core-dock-art { opacity: .3; }
-@media (prefers-reduced-motion: reduce) { .core-dock-launch-bar i { animation: none; transform: scaleX(.55); } }
-/* M34Motion4: the ring leaves the TV and lands on the monitor, ready to press (Home twice). M34Motion5: as a game starts, the
-   monitor takes the game's colours with the TV, then settles. Reduce Motion: both only fade. */
-.core-dock.has-hands .core-dock-g34 .is-focus { animation: core-dock-land var(--core-dur-3, 320ms) var(--core-ease-out, ease) both; }
-@keyframes core-dock-land { from { opacity: 0; transform: translateY(calc(-1.5vh * var(--core-travel, 1))) scale(1.03); } }
-.core-dock-launch .core-dock-art { animation: core-dock-settle 2.4s var(--core-ease-out, ease) both; }
-@keyframes core-dock-settle { 0% { opacity: 0; } 25% { opacity: .62; } 100% { opacity: .3; } }
+.core-dock-mark-dot { position: absolute; right: calc(-4 * var(--u)); top: calc(12 * var(--u)); width: calc(18 * var(--u)); height: calc(18 * var(--u));
+  border-radius: 50%; background: var(--dock-accent); box-shadow: 0 0 0 calc(4 * var(--u)) #000; }
 
-/* Core 3.5.0 (his 3.4.0 tour 3, board T34Dock): the monitor answers with or without a game. Home takes drawing 32's frame:
-   the big clock, the date with the weather and tonight's game top right, the three cards, then three games to start on the
-   TV. The ring is there the moment a controller lands, and the monitor's own edge turns crimson while it stays. */
-.core-dock.page-home:not(.look-plain) .core-dock-page, .core-dock.page-home.has-hands .core-dock-page { padding: 0; display: block; }
-.core-dock-g34-game.is-day h1 { font-size: calc(48 * var(--u)); }
-.core-dock-g34-game.is-day p.is-tonight { margin-top: calc(30 * var(--u)); font-weight: 650; color: #f4f4f1; }
-.core-dock-g34-game.is-day p.is-last { margin-top: calc(4 * var(--u)); }
-.core-dock-hints { position: absolute; right: calc(96 * var(--u)); bottom: calc(36 * var(--u)); display: flex; gap: calc(30 * var(--u));
-  font-size: calc(24 * var(--u)); font-weight: 600; color: rgb(244 244 241 / .72); animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
-.core-dock-hints span { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); }
-.core-dock-hints i { font-style: normal; display: inline-grid; place-items: center; min-width: calc(30 * var(--u)); height: calc(30 * var(--u)); border-radius: 50%;
-  box-shadow: inset 0 0 0 calc(2 * var(--u)) rgb(244 244 241 / .72); font-size: calc(17 * var(--u)); font-weight: 700; }
-.core-dock-hints i.is-word { border-radius: calc(7 * var(--u)); padding: 0 calc(8 * var(--u)); font-size: calc(15 * var(--u)); }
-.core-dock-edge { position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 calc(6 * var(--u)) var(--core-accent, #E0314A);
-  animation: core-dock-edge var(--core-dur-3, 320ms) var(--core-ease-out, ease) both; }
-@keyframes core-dock-edge { from { opacity: 0; } to { opacity: 1; } }
-/* X on Home: the focused card's choices, only as tall as they are. */
-.core-dock-menu { position: absolute; right: calc(96 * var(--u)); bottom: calc(96 * var(--u)); z-index: 4; min-width: calc(520 * var(--u)); padding: calc(14 * var(--u));
-  border-radius: calc(24 * var(--u)); background: #0e0f11; box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14);
-  animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out, ease) both; }
-.core-dock-menu p { position: relative; margin: 0; padding: calc(18 * var(--u)) calc(24 * var(--u)); border-radius: calc(14 * var(--u)); font-size: calc(29 * var(--u)); font-weight: 650; }
-.core-dock-menu p.is-focus { box-shadow: 0 0 0 calc(3 * var(--u)) var(--core-accent, #E0314A); }
-/* A film beside the TV: its time block takes the ring (A pauses, left and right move 10 s). */
-.core-dock-times { position: relative; width: fit-content; border-radius: 1.4vh; padding: 1vh 1.4vh; margin-left: -1.4vh; transition: box-shadow var(--core-dur-2, 180ms) var(--core-ease-out, ease); }
-.core-dock-times.is-focus { box-shadow: 0 0 0 .5vh var(--core-accent, #E0314A); }
+/* The red edge says a controller is here. It lands from the top (M40Motion2 "Your controller changes screens", 420 ms, after
+   the TV's own edge drops away). */
+.core-dock-edge { position: absolute; inset: 0; pointer-events: none; z-index: 40;
+  box-shadow: inset 0 0 0 calc(8 * var(--u)) var(--dock-accent), inset 0 0 calc(70 * var(--u)) rgb(224 49 74 / .35);
+  animation: core-dock-edge 420ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) 200ms both; }
+@keyframes core-dock-edge { from { opacity: 0; transform: translateY(calc(-140 * var(--u) * var(--core-travel, 1))); } }
+
+/* A controller moved to the monitor (Home twice): "Controller 1 is here", 2 s */
+.core-dock-marker { position: absolute; inset: 0 0 auto 0; display: grid; justify-items: center; pointer-events: none; z-index: 45;
+  animation: core-dock-marker var(--core-dur-4, 600ms) var(--core-ease-out, ease) both; }
+.core-dock-marker span { margin-top: calc(160 * var(--u)); padding: calc(14 * var(--u)) calc(36 * var(--u)); border-radius: 999px; background: #23282E;
+  font-size: calc(48 * var(--px)); font-weight: 700; box-shadow: inset 0 0 0 calc(2 * var(--u)) rgb(244 244 241 / .22); text-align: center; }
+.core-dock-marker small { display: block; margin-top: calc(6 * var(--u)); font-size: calc(42 * var(--px)); font-weight: 500; opacity: .75; }
+@keyframes core-dock-marker { from { opacity: 0; transform: translateY(calc(-12 * var(--u) * var(--core-travel, 1))); } }
+
+/* X on any page: "This page", one sheet from the right (M40Strip) */
+.core-dock-sheet { position: absolute; inset: 0; z-index: 50; background: rgb(0 0 0 / .5); animation: core-dock-in var(--core-dur-2, 200ms) var(--core-ease-out) both; }
+.core-dock-sheet-panel { position: absolute; top: 0; right: 0; bottom: 0; width: calc(1010 * var(--u)); padding: calc(70 * var(--u)) calc(60 * var(--u)) 0;
+  box-sizing: border-box; background: #0a0a0c; box-shadow: inset calc(3 * var(--u)) 0 0 rgb(244 244 241 / .16), calc(-90 * var(--u)) 0 calc(160 * var(--u)) rgb(0 0 0 / .8);
+  animation: core-dock-sheet var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+.core-dock-sheet.is-still, .core-dock-sheet.is-still .core-dock-sheet-panel { animation: none; }
+@keyframes core-dock-sheet { from { transform: translateX(calc(1010 * var(--u) * var(--core-travel, 1))); opacity: 0; } }
+.core-dock-sheet h2 { margin: 0 0 calc(36 * var(--u)); font-size: calc(72 * var(--px)); line-height: 1.2; font-weight: 700; }
+.core-dock-sheet-row { position: relative; height: calc(166 * var(--u)); border-radius: calc(38 * var(--u)); margin: 0 calc(-24 * var(--u)) calc(10 * var(--u));
+  border-bottom: calc(2 * var(--u)) solid rgb(244 244 241 / .12); }
+.core-dock-sheet-row.is-focus { border-bottom-color: transparent; box-shadow: 0 0 0 calc(7 * var(--u)) var(--dock-ring), 0 0 calc(50 * var(--u)) var(--dock-ring-glow); }
+.core-dock-sheet-icon { position: absolute; left: calc(48 * var(--u)); top: calc(56 * var(--u)); width: calc(54 * var(--u)); height: calc(54 * var(--u)); color: var(--dock-ink-2); }
+.core-dock-sheet-icon svg { width: 100%; height: 100%; }
+.core-dock-sheet-row strong { position: absolute; left: calc(146 * var(--u)); top: calc(48 * var(--u)); font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 650; white-space: nowrap; }
+.core-dock-sheet-row.is-tall strong { top: calc(22 * var(--u)); }
+.core-dock-sheet-row .is-sub { position: absolute; left: calc(146 * var(--u)); top: calc(92 * var(--u)); font-size: calc(42 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-3); }
+.core-dock-sheet-row em { position: absolute; right: calc(48 * var(--u)); top: calc(52 * var(--u)); font-style: normal; font-size: calc(50 * var(--px)); line-height: 1.25; font-weight: 650; }
+.core-dock-sheet-row .dock-line { position: absolute; left: calc(48 * var(--u)); bottom: calc(18 * var(--u)); width: calc(70 * var(--u)); height: calc(7 * var(--u));
+  border-radius: calc(4 * var(--u)); background: #fff; }
+
+/* The room's light (M40Light): the dark layer when the monitor doesn't answer over the cable, and black during a film. */
+.core-dock-shade { position: absolute; inset: 0; z-index: 60; background: #000; pointer-events: none; transition: opacity 300ms linear; }
+.core-dock-black { position: absolute; inset: 0; z-index: 61; background: #000; animation: core-dock-in var(--core-dur-3, 320ms) linear both; }
+.core-dock.is-still .core-dock-black { animation: none; }
+
+/* M40Motion "From the TV to the monitor": it leaves by the TV's lower edge (openSecond.tsx) and comes in here at the top,
+   520 ms, 400 ms after it starts to leave. Never beside a game. */
+.core-dock-arrive { position: absolute; left: 0; right: 0; top: calc(140 * var(--u)); display: grid; justify-items: center; z-index: 44; pointer-events: none;
+  animation: core-dock-arrive 520ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) 400ms both, core-dock-arrive-out 300ms linear 2200ms forwards; }
+.core-dock-arrive span { max-width: calc(1400 * var(--u)); padding: calc(26 * var(--u)) calc(44 * var(--u)); border-radius: calc(30 * var(--u)); background: #23282E;
+  font-size: calc(54 * var(--px)); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) rgb(244 244 241 / .18); }
+@keyframes core-dock-arrive { from { opacity: 0; transform: translateY(calc(-360 * var(--u) * var(--core-travel, 1))); } }
+@keyframes core-dock-arrive-out { to { opacity: 0; } }

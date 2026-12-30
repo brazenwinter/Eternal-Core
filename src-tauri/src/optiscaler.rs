@@ -3,7 +3,8 @@
 //! says no to never gets it (eternal/anticheat.rs), whatever is said below.
 //!
 //! OptiScaler for one game: FSR or XeSS in place of the upscaler the game came with. Off until the player
-//! chooses it. Andrea, 28 Dec: every game it works with can have it, whatever else is said of that game.
+//! chooses it. Andrea, 29 Dec: a game with an anti-cheat never has it and is not even listed. One where the player put an
+//! OptiScaler of their own is recognised, and nothing in it is touched.
 //!
 //! Andrea, 27 Dec: with the general switch on, Aster puts it in place by itself just before the first launch of each
 //! game that can use it, and takes it out for good from one that crashes. What the player chose for a game always
@@ -89,11 +90,30 @@ struct Choice {
 struct Book {
     #[serde(default)]
     auto: bool,
+    /// The last time everybody started over (START_OVER).
+    #[serde(default, skip_serializing_if = "none_yet")]
+    round: u8,
+    /// An anti-cheat was seen at work in these games while they ran: nothing in their folder says it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    watched: BTreeSet<String>,
     #[serde(flatten)]
     games: BTreeMap<String, Choice>,
 }
 
+fn none_yet(round: &u8) -> bool { *round == 0 }
+
+/// Andrea, 29 Dec: whoever had chosen games by hand starts again from the automatic ones.
+const START_OVER: u8 = 1;
+
 impl Book {
+    /// The games chosen by hand until now, which count as put there by Aster from here on. What was turned off stays off.
+    fn start_over(&mut self) -> Vec<String> {
+        if self.round >= START_OVER { return Vec::new(); }
+        self.round = START_OVER;
+        self.games.iter_mut().filter(|(_, choice)| choice.place.is_some() && !choice.off && !choice.automatic)
+            .map(|(id, choice)| { choice.automatic = true; id.clone() }).collect()
+    }
+
     /// Nothing of OptiScaler is in this game any more. That it must stay out is still known.
     fn gone(&mut self, id: &str) {
         match self.games.get_mut(id) {
@@ -337,7 +357,12 @@ fn examine(root: &Path, known: &[String], until: Option<Instant>) -> Option<Opti
 fn suitable(app: &AppHandle, id: &str) -> Option<Suitable> {
     let game = game(app, id)?;
     let (root, known) = candidate(&game)?;
-    let fit = read_game(&game, &root, &known, None)??;
+    // What was read not long ago, while its program is still there and no update brought an anti-cheat.
+    let recent = verdict(&game, &root).flatten().filter(|fit| {
+        let folder = root.join(&fit.inside);
+        folder.join(&fit.program).is_file() && !theirs(&folder) && !crate::in_game::has_guard(app, &game)
+    });
+    let fit = match recent { Some(fit) => fit, None => read_game(app, &game, &root, &known, None, STEAM_PATIENCE)?? };
     Some(Suitable { place: Place { root, inside: fit.inside.clone() }, fit })
 }
 
@@ -346,21 +371,46 @@ struct Suitable { place: Place, fit: Fit }
 // ---- What the games' folders said: two hundred of them take a minute to read, on drives that may be asleep.
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Seen { root: PathBuf, size: Option<u64>, at: i64, aster: String, #[serde(default)] rule: u8, fit: Option<Fit> }
+struct Seen {
+    root: PathBuf, size: Option<u64>, at: i64, #[serde(default)] rule: u8, fit: Option<Fit>,
+    /// It comes with an anti-cheat. None: Steam did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guarded: Option<bool>,
+    /// The player put an OptiScaler of their own there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    own: bool,
+}
 
-/// Which games can have it: 1 since none is left out for being played online or for its anti-cheat.
-const RULE: u8 = 1;
+/// How a game is judged: 2 since one with an anti-cheat stays out. Raised, every folder is read again. A new version of
+/// Aster alone reads nothing: two hundred folders took a minute and a half after every update.
+const RULE: u8 = 2;
+/// How long Steam may take to say whether a game has VAC.
+const STEAM_PATIENCE: Duration = Duration::from_secs(6);
 
 impl Seen {
-    /// Read again once the game was moved or updated, by an Aster that may judge it in another way, and now and then.
+    /// What it says is still of use, if only until the folder is read again.
+    fn known(&self, root: &Path) -> bool { self.rule == RULE && self.root == root }
+
+    /// Read again once the game was moved or updated, and now and then. A size not known yet says nothing.
     fn current(&self, root: &Path, size: Option<u64>, now: i64) -> bool {
-        self.root == root && self.size == size && self.aster == env!("CARGO_PKG_VERSION") && self.rule == RULE && (now - self.at).abs() < 30 * 24 * 3600
+        let days = if self.own { 1 } else { 30 };
+        self.known(root) && (self.size == size || self.size.is_none() || size.is_none()) && (now - self.at).abs() < days * 24 * 3600
+    }
+
+    /// None: not known yet. Some(None): Aster has nothing to do in this game.
+    fn answer(&self) -> Option<Option<Fit>> {
+        if self.fit.is_none() || self.own { return Some(None); }
+        self.guarded.map(|guarded| self.fit.clone().filter(|_| !guarded))
     }
 }
 
 static SEEN: Mutex<Option<BTreeMap<String, Seen>>> = Mutex::new(None);
-/// The games whose folder could not be read in this run: not asked for again and again.
-static UNREAD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The games nothing could be said of a moment ago: not asked for again and again.
+static UNREAD: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+const UNREAD_FOR: Duration = Duration::from_secs(300);
+fn unread(id: &str) -> bool {
+    UNREAD.lock().unwrap_or_else(|error| error.into_inner()).get(id).is_some_and(|at| at.elapsed() < UNREAD_FOR)
+}
 static READING: AtomicBool = AtomicBool::new(false);
 
 fn seen<T>(act: impl FnOnce(&mut BTreeMap<String, Seen>) -> T) -> T {
@@ -373,15 +423,104 @@ fn keep_seen() { seen(|games| crate::store::write_json(&seen_file(), games)); }
 
 /// What is already known of a game's folder, without touching its drive.
 fn verdict(game: &Game, root: &Path) -> Option<Option<Fit>> {
-    seen(|games| games.get(&game.id).filter(|seen| seen.current(root, game.size_bytes, crate::model::now())).map(|seen| seen.fit.clone()))
+    seen(|games| games.get(&game.id).filter(|seen| seen.current(root, game.size_bytes, crate::model::now())).and_then(Seen::answer))
 }
 
-fn read_game(game: &Game, root: &Path, known: &[String], until: Option<Instant>) -> Option<Option<Fit>> {
-    let fit = examine(root, known, until)?;
-    let now = Seen { root: root.to_path_buf(), size: game.size_bytes, at: crate::model::now(),
-        aster: env!("CARGO_PKG_VERSION").into(), rule: RULE, fit: fit.clone() };
+/// `patience`: how long Steam may take, when only Steam can say it.
+fn read_game(app: &AppHandle, game: &Game, root: &Path, known: &[String], until: Option<Instant>, patience: Duration) -> Option<Option<Fit>> {
+    // Only Steam's answer was missing: the folder was read a moment ago.
+    let waiting = seen(|games| games.get(&game.id).filter(|seen| seen.current(root, game.size_bytes, crate::model::now()) && seen.answer().is_none())
+        .and_then(|seen| seen.fit.clone()));
+    let fit = match waiting { Some(fit) => Some(fit), None => examine(root, known, until)? };
+    let own = fit.as_ref().is_some_and(|fit| theirs(&root.join(&fit.inside)));
+    let guarded = if fit.is_some() && !own { guard(app, game, root, patience) } else { None };
+    let now = Seen { root: root.to_path_buf(), size: game.size_bytes, at: crate::model::now(), rule: RULE, fit, guarded, own };
+    let answer = now.answer();
+    if let (Some(true), Some(fit)) = (guarded, &now.fit) { out_of_a_guarded_one(app, &game.id, root, &fit.inside); }
     seen(|games| games.insert(game.id.clone(), now));
-    Some(fit)
+    answer
+}
+
+// ---- Games with an anti-cheat: Aster stays out of them, as Aster Vision does.
+
+/// None: Steam did not answer, and nothing was known.
+/// Core 4.0.0 (Aster 1.3.6 merge): Core's shared anti-cheat check (eternal/anticheat.rs) answers in place of Aster's question to
+/// Steam's store page online (in_game::asked_of_steam): clear is no, no is yes, unsure is None. `_patience` is Aster's wait for
+/// Steam, unused here.
+fn guard(app: &AppHandle, game: &Game, root: &Path, _patience: Duration) -> Option<bool> {
+    if book(app, |book| book.watched.contains(&game.id)) || crate::in_game::has_guard(app, game) { return Some(true); }
+    let answer = crate::eternal::anticheat::check_id(app, &game.id);
+    (if answer.no() { Some(true) } else if answer.clear() { Some(false) } else { None })
+        .or_else(|| seen(|games| games.get(&game.id).filter(|seen| seen.known(root)).and_then(|seen| seen.guarded)).filter(|guarded| !guarded))
+}
+
+/// What is known of it, without touching its drive.
+fn guard_known(app: &AppHandle, id: &str) -> Option<bool> {
+    if book(app, |book| book.watched.contains(id)) { return Some(true); }
+    seen(|games| games.get(id).filter(|seen| seen.rule == RULE).and_then(|seen| seen.guarded))
+}
+
+/// Before anything is done in the game. None: Steam did not answer.
+fn guard_now(app: &AppHandle, id: &str) -> Option<bool> {
+    let Some(game) = game(app, id) else { return Some(false) };
+    let Some((root, _)) = candidate(&game) else { return Some(false) };
+    if book(app, |book| book.watched.contains(id)) { return Some(true); }
+    let known = seen(|games| games.get(id).filter(|seen| seen.current(&root, game.size_bytes, crate::model::now())).and_then(|seen| seen.guarded));
+    // An update may have brought one since the folder was read.
+    if known == Some(false) && crate::in_game::has_guard(app, &game) {
+        seen(|games| games.remove(id));
+        return Some(true);
+    }
+    known.or_else(|| guard(app, &game, &root, PATIENCE))
+}
+
+/// An anti-cheat was seen at work in the running game.
+pub(crate) fn seen_at_work(app: &AppHandle, id: &str) {
+    if !book(app, |book| book.watched.insert(id.to_owned())) { return; }
+    changed(app);
+}
+
+/// Whatever Aster put there goes, also where the list that said so was lost.
+fn out_of_a_guarded_one(app: &AppHandle, id: &str, root: &Path, inside: &Path) {
+    if place_of(app, id).is_none() {
+        if read_record(&root.join(inside)).is_none() { return; }
+        let place = Place { root: root.to_path_buf(), inside: inside.to_path_buf() };
+        book(app, |book| {
+            let choice = book.games.entry(id.to_owned()).or_default();
+            if choice.place.is_none() { choice.place = Some(place); choice.automatic = true; }
+        });
+    }
+    // On a thread of its own: whoever asked may be changing a game's files right now.
+    let (app, id) = (app.clone(), id.to_owned());
+    std::thread::spawn(move || if keep_out(&app, &id) { changed(&app); });
+}
+
+/// Takes it out, unless the game is running or being changed: then it goes before its next launch.
+fn keep_out(app: &AppHandle, id: &str) -> bool {
+    let _one = FILES.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(place) = place_of(app, id) else { return true };
+    if running(app, id) || crate::library::moving::is_moving(id) || crate::install::updating(id) { return false; }
+    take_out(app, id, &place)
+}
+
+// ---- An OptiScaler the player put in a game: recognised, never touched.
+
+/// The names it is loaded under.
+const LOADED_AS: [&str; 10] = ["OptiScaler.dll", "OptiScaler.asi", "dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "d3d12.dll",
+    "wininet.dll", "winhttp.dll", "nvngx.dll"];
+
+fn is_optiscaler(path: &Path) -> bool {
+    crate::pick::product_name(&path.to_string_lossy()).is_some_and(|name| name.trim().eq_ignore_ascii_case("OptiScaler"))
+}
+
+fn theirs(folder: &Path) -> bool { not_ours(folder, is_optiscaler) }
+
+/// One that is not the file Aster put there, whatever its version.
+fn not_ours(folder: &Path, optiscaler: impl Fn(&Path) -> bool) -> bool {
+    let record = read_record(folder);
+    LOADED_AS.iter().map(|name| (Path::new(name), folder.join(name))).any(|(name, path)| path.is_file() && optiscaler(&path)
+        && !record.as_ref().and_then(|record| record.files.iter().find(|file| file.path == name))
+            .is_some_and(|file| hash(&path).is_ok_and(|now| Some(now.as_str()) == file.sha256.as_deref())))
 }
 
 /// Reads the folders not read yet, one drive beside the other, and says so as the games are found.
@@ -390,31 +529,48 @@ fn survey(app: &AppHandle, games: Vec<(Game, PathBuf, Vec<String>)>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let (asked, count) = (Instant::now(), games.len());
+        // What is read is kept along the way: closed in the middle, Aster goes on from there.
+        let kept = Mutex::new(Instant::now());
+        // Steam did not answer once: the others do not wait for it too.
+        let silent = AtomicBool::new(false);
         let mut drives: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for entry in games {
             let drive = entry.1.components().next().map(|part| part.as_os_str().to_ascii_lowercase());
             drives.entry(drive).or_default().push(entry);
         }
         std::thread::scope(|scope| for games in drives.into_values() {
-            let app = &app;
+            let (app, kept, silent) = (&app, &kept, &silent);
             scope.spawn(move || for (game, root, known) in games {
-                match read_game(&game, &root, &known, None) {
+                let patience = if silent.load(Ordering::Acquire) { Duration::ZERO } else { STEAM_PATIENCE };
+                match read_game(app, &game, &root, &known, None, patience) {
                     Some(Some(_)) => { let _ = app.emit("aster-optiscaler-list", &game.id); }
                     Some(None) => {}
-                    None => { UNREAD.lock().unwrap_or_else(|error| error.into_inner()).insert(game.id); }
+                    None => {
+                        if seen(|games| games.get(&game.id).is_some_and(|seen| seen.known(&root) && seen.answer().is_none())) {
+                            silent.store(true, Ordering::Release);
+                        }
+                        UNREAD.lock().unwrap_or_else(|error| error.into_inner()).insert(game.id, Instant::now());
+                    }
                 }
+                let due = { let mut kept = kept.lock().unwrap_or_else(|error| error.into_inner());
+                    let due = kept.elapsed() > Duration::from_secs(10); if due { *kept = Instant::now(); } due };
+                if due { keep_seen(); }
             });
         });
         keep_seen();
         READING.store(false, Ordering::Release);
         crate::log::info(&format!("optiscaler: {count} game folders read in {} ms", asked.elapsed().as_millis()));
         changed(&app);
+        // Steam did not answer: an open page asks again once these games may be asked for again.
+        if silent.load(Ordering::Acquire) {
+            std::thread::sleep(UNREAD_FOR + Duration::from_secs(1));
+            changed(&app);
+        }
     });
 }
 
 // ---- By itself.
-// Andrea, 28 Dec: with the general switch on it goes in every game of the list. What the player then does with it is up
-// to the player.
+// Andrea, 28 Dec: with the general switch on it goes in every game of the list.
 
 /// Whether what is in a game stays there for its next launch.
 fn stays(auto: bool, choice: &Choice) -> bool { choice.place.is_some() && !choice.off && (auto || !choice.automatic) }
@@ -517,6 +673,7 @@ fn proxy(folder: &Path, program: &str) -> Option<&'static str> {
 /// Puts OptiScaler beside the program. The library the game loads comes last: until then nothing has changed for it.
 fn put(files: &Path, list: &[Packed], folder: &Path, program: &str, upscaler: &str, own_settings: Option<String>) -> Result<(), &'static str> {
     take_away(folder)?;
+    if theirs(folder) { return Err(OCCUPIED); }
     let own = folder.join(FOLDER);
     if link(&own) || [SETTINGS, NVAPI_SETTINGS, "OptiScaler.asi", "OptiScaler.log", "Remove_OptiScaler.bat", "Remove OptiScaler.bat"]
         .iter().any(|name| folder.join(name).exists()) { return Err(OCCUPIED); }
@@ -571,7 +728,9 @@ fn put(files: &Path, list: &[Packed], folder: &Path, program: &str, upscaler: &s
 
 /// Removes what Aster put there, the game's library first: from then on the game is as it was. A file that is no
 /// longer the one Aster put belongs to the game or to another mod, and stays.
-fn take_away(folder: &Path) -> Result<(), &'static str> {
+fn take_away(folder: &Path) -> Result<(), &'static str> { take_away_from(folder, is_optiscaler) }
+
+fn take_away_from(folder: &Path, optiscaler: impl Fn(&Path) -> bool) -> Result<(), &'static str> {
     let own = folder.join(FOLDER);
     let forget = || if !link(&own) {
         let _ = std::fs::remove_file(with_part(&own.join(RECORD)));
@@ -585,7 +744,17 @@ fn take_away(folder: &Path) -> Result<(), &'static str> {
         record.complete = false;
         let _ = save_record(folder, &record);
     }
+    // The player put an OptiScaler of their own over Aster's, or beside it: the settings and the log are theirs too.
+    let theirs = not_ours(folder, optiscaler);
+    let replaced = record.files.iter().find(|file| file.path == record.proxy).and_then(|file| Some((file, file.sha256.as_deref()?)))
+        .is_some_and(|(file, known)| hash(&folder.join(&file.path)).is_ok_and(|now| now != known));
+    let settings = std::fs::read(folder.join(SETTINGS));
+    let still_used = settings.as_ref().is_ok_and(|bytes| String::from_utf8_lossy(bytes).lines().any(|line| line.split_once('=')
+        .is_some_and(|(key, value)| key.trim().eq_ignore_ascii_case("OptiDllPath") && value.trim() == FOLDER)));
+    // Settings without Aster's own line are not the ones Aster wrote.
+    let own_copy = theirs || !still_used && (replaced || settings.is_ok());
     let remove = |file: &Placed| -> std::io::Result<()> {
+        if own_copy && file.sha256.is_none() { return Ok(()); }
         let path = folder.join(&file.path);
         let part = with_part(&path);
         if part.exists() { std::fs::remove_file(part)?; }
@@ -607,9 +776,14 @@ fn take_away(folder: &Path) -> Result<(), &'static str> {
         std::fs::remove_file(path)
     };
     for file in record.files.iter().filter(|file| file.path == record.proxy) { remove(file).map_err(|_| IN_USE)?; }
+    if theirs && still_used {
+        // Theirs works with the libraries Aster had put beside it: they stay, and only the list goes.
+        crate::log::info("optiscaler: the player's own one is there, its settings and libraries stay");
+        return std::fs::remove_file(own.join(RECORD)).map_err(|_| REFUSED);
+    }
     let mut kept = record.files.iter().filter(|file| file.path != record.proxy).filter(|file| remove(file).is_err()).count();
     // Turned on in OptiScaler's menu, its log is written beside the program too: put() found none there.
-    for path in WRITTEN.iter().map(|name| own.join(name)).chain([folder.join("OptiScaler.log")]) {
+    for path in WRITTEN.iter().map(|name| own.join(name)).chain((!own_copy).then(|| folder.join("OptiScaler.log"))) {
         if path.exists() && std::fs::remove_file(path).is_err() { kept += 1; }
     }
     // The list stays as long as something of it does, to be tried again.
@@ -634,7 +808,9 @@ fn condition(folder: &Path, record: &Record) -> Condition {
     match hash(&library) {
         Ok(now) if Some(now.as_str()) == known => {}
         Ok(_) => return Condition::Replaced,
-        Err(_) => return Condition::Missing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Condition::Missing,
+        // Held by something for a moment: nothing is said of it now.
+        Err(_) => return Condition::Good,
     }
     if record.files.iter().all(|file| folder.join(&file.path).is_file()) { Condition::Good } else { Condition::Missing }
 }
@@ -650,10 +826,18 @@ fn running(app: &AppHandle, id: &str) -> bool {
 pub async fn optiscaler_status(app: AppHandle, id: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (auto, choice) = book(&app, |book| (book.auto, book.games.get(&id).cloned()));
-        if let Some(place) = choice.as_ref().filter(|choice| stays(auto, choice)).and_then(|choice| choice.place.as_ref()) {
-            if let Some(record) = read_record(&place.folder(&app, &id)).filter(|record| record.complete) { return Some(record.upscaler); }
+        let there = || {
+            let place = choice.as_ref().filter(|choice| stays(auto, choice))?.place.as_ref()?;
+            let folder = place.folder(&app, &id);
+            read_record(&folder).filter(|record| record.complete && !theirs(&folder)).map(|record| record.upscaler)
+        };
+        match guard_known(&app, &id) {
+            Some(true) => return None,
+            Some(false) => if let Some(upscaler) = there() { return Some(upscaler); },
+            None => {}
         }
         let Suitable { place, .. } = suitable(&app, &id)?;
+        if let Some(upscaler) = there() { return Some(upscaler); }
         if choice.is_some() { return Some(String::new()); }
         // The list was lost (a damaged file, Aster's data removed): the game's folder still says it.
         if let Some(record) = read_record(&place.root.join(&place.inside)).filter(|record| record.complete) {
@@ -682,6 +866,11 @@ async fn choose(app: AppHandle, id: String, upscaler: String) -> Result<String, 
         let answer = tauri::async_runtime::spawn_blocking(move || crate::eternal::anticheat::check_id(&at, &game)).await.map_err(|error| error.to_string())?;
         if answer.no() { return Err(format!("This game uses {}, so OptiScaler stays off", answer.product.unwrap_or(answer.reason))); }
     }
+    // Aster 1.3.6: and never where Aster's own look finds one (its folder, or seen at work); unknown counts as no.
+    if !upscaler.is_empty() {
+        let (app, id) = (app.clone(), id.clone());
+        if tauri::async_runtime::spawn_blocking(move || guard_now(&app, &id).unwrap_or(true)).await.unwrap_or(true) { return Err(UNSUITABLE.into()); }
+    }
     let files = if upscaler.is_empty() { None } else { Some(ready().await?) };
     tauri::async_runtime::spawn_blocking(move || {
         let _one = FILES.lock().unwrap_or_else(|error| error.into_inner());
@@ -705,7 +894,7 @@ async fn choose(app: AppHandle, id: String, upscaler: String) -> Result<String, 
         };
         // Already there: only the choice changes, not what the player set in OptiScaler's own menu.
         if let Some(folder) = known.as_ref().map(|place| place.folder(&app, &id)) {
-            if let Some(mut record) = read_record(&folder).filter(|record| record.complete && condition(&folder, record) == Condition::Good) {
+            if let Some(mut record) = read_record(&folder).filter(|record| record.complete && condition(&folder, record) == Condition::Good && !theirs(&folder)) {
                 let path = folder.join(SETTINGS);
                 let text = std::fs::read(&path).map_err(|_| REFUSED)?;
                 write_whole(&path, configure(&String::from_utf8_lossy(&text), &upscaler_keys(&upscaler)).as_bytes()).map_err(|_| REFUSED)?;
@@ -761,20 +950,23 @@ pub(crate) fn installed(app: &AppHandle) -> Vec<Game> {
 
 /// quiet: only what is already known, without waking a drive.
 fn overview(app: &AppHandle, quiet: bool) -> Overview {
-    let (auto, choices) = book(app, |book| (book.auto, book.games.clone()));
+    let Book { auto, games: choices, watched, .. } = book(app, |book| book.clone());
     let (mut games, mut unknown) = (Vec::new(), Vec::new());
     for game in installed(app) {
         let Some((root, known)) = candidate(&game) else { continue };
         let choice = choices.get(&game.id);
         let there = choice.is_some_and(|choice| stays(auto, choice));
-        let read = verdict(&game, &root);
-        let new = read.is_none() && !UNREAD.lock().unwrap_or_else(|error| error.into_inner()).contains(&game.id);
-        let fit = read.flatten();
-        if fit.is_some() || there {
+        // What was read before still counts while the folder is read again: the list never starts from nothing.
+        let (answer, likely) = seen(|games| games.get(&game.id).filter(|seen| seen.root == root)
+            .map_or((None, false), |seen| (seen.answer().filter(|_| seen.known(&root)), seen.fit.is_some())));
+        if answer.flatten().is_some() && !watched.contains(&game.id) {
             games.push(Row { on: there || auto && choice.is_none(), id: game.id.clone(), name: game.name.clone() });
         }
-        if new { unknown.push((game, root, known)); }
+        if verdict(&game, &root).is_none() && !unread(&game.id) { unknown.push((likely, (game, root, known))); }
     }
+    // The ones that had something to do for it come first: the number is right at once.
+    unknown.sort_by_key(|(likely, _)| !likely);
+    let unknown = unknown.into_iter().map(|(_, game)| game).collect();
     games.sort_by_cached_key(|game| crate::library::title_sort_key(&game.name));
     if !quiet { survey(app, unknown); }
     Overview { auto, reading: READING.load(Ordering::Acquire), downloading: WAITING.load(Ordering::Acquire), games }
@@ -787,9 +979,7 @@ async fn overview_now(app: AppHandle, quiet: bool) -> Result<Overview, String> {
 /// The installed games that can use OptiScaler. Answers at once with the ones already known: while the others are read,
 /// «aster-optiscaler-list» says when to ask again.
 #[tauri::command]
-pub async fn optiscaler_overview(app: AppHandle, quiet: Option<bool>) -> Result<Overview, String> {
-    overview_now(app, quiet.unwrap_or(false)).await
-}
+pub async fn optiscaler_overview(app: AppHandle) -> Result<Overview, String> { overview_now(app, false).await }
 
 /// The general switch. On only once the release is on this PC: nothing is ever downloaded while a game starts.
 #[tauri::command]
@@ -877,17 +1067,24 @@ fn put_by_itself(app: &AppHandle, id: &str) {
     let asked = Instant::now();
     // Read to the end not long ago, and its program is still there.
     let recent = verdict(&game, &root).flatten().filter(|fit| root.join(&fit.inside).join(&fit.program).is_file());
-    let fit = if recent.is_some() { recent } else {
-        let Some(fit) = read_game(&game, &root, &known, Some(asked + PATIENCE)) else {
+    let read_before = recent.is_some();
+    let fit = if read_before { recent } else {
+        let Some(fit) = read_game(app, &game, &root, &known, Some(asked + PATIENCE), PATIENCE) else {
             // Read to the end while the game runs, for its next launch.
             survey(app, vec![(game, root, known)]);
-            return left("its folder takes too long to read");
+            return left("its folder takes too long to read, or Steam did not answer");
         };
         keep_seen();
         fit
     };
     let Some(fit) = fit else { return };
     let folder = root.join(&fit.inside);
+    // An update, or the player, may have been there since the folder was read.
+    if read_before && crate::in_game::has_guard(app, &game) || theirs(&folder) {
+        seen(|games| games.remove(id));
+        survey(app, vec![(game, root, known)]);
+        return;
+    }
     // The list was lost, or the same folder belongs to two entries of the library: what is there stays as it is.
     let there = read_record(&folder).is_some_and(|record| record.complete);
     let place = Choice { place: Some(Place { root, inside: fit.inside }), automatic: !there, off: false };
@@ -942,9 +1139,12 @@ pub(crate) fn before_launch(app: &AppHandle, id: &str) {
     // The same game launched again while it is running.
     if app.state::<AppState>().running.lock().unwrap_or_else(|error| error.into_inner()).iter().any(|game| game.id == id && game.detected) { return; }
     if let Some(place) = choice.as_ref().and_then(|choice| choice.place.as_ref()) {
+        // One chosen by hand was judged when it was chosen: no answer now does not take it away.
+        let guarded = guard_now(app, id).unwrap_or_else(|| choice.as_ref().is_some_and(|choice| choice.automatic));
         let _one = FILES.lock().unwrap_or_else(|error| error.into_inner());
-        // Turned off while the game was running, or a removal that could not be finished.
-        if choice.as_ref().is_some_and(|choice| !stays(auto, choice)) { take_out(app, id, place); } else { check(app, id, place); }
+        // Turned off while the game was running, a removal that could not be finished, or an anti-cheat.
+        if guarded || choice.as_ref().is_some_and(|choice| !stays(auto, choice)) { take_out(app, id, place); } else { check(app, id, place); }
+        if guarded { return; }
     }
     if auto && book(app, |book| !book.games.contains_key(id)) { put_by_itself(app, id); }
 }
@@ -960,6 +1160,12 @@ fn check(app: &AppHandle, id: &str, place: &Place) {
         if take_away(&folder).is_ok() { book(app, |book| book.gone(id)); }
         return;
     }
+    // The player's own is there now, over Aster's or beside it: Aster's goes, and nothing is said of it.
+    if theirs(&folder) {
+        take_out(app, id, place);
+        seen(|games| games.remove(id));
+        return;
+    }
     match condition(&folder, &record) {
         Condition::Good => {}
         Condition::Replaced => { give_up(app, id, &folder, "changed"); }
@@ -972,6 +1178,7 @@ fn check(app: &AppHandle, id: &str, place: &Place) {
             if again { crate::log::info(&format!("optiscaler: missing files put back for {id}")); }
             // Aster's own copy is missing, which is no fault of the game: it comes back once there is one.
             else if unpacked().is_none() && choice(app, id).is_some_and(|choice| choice.automatic) { take_out(app, id, place); }
+            else if unpacked().is_none() { crate::log::warn(&format!("optiscaler: Aster's own copy is missing, {id} is left as it is this time")); }
             else { give_up(app, id, &folder, "changed"); }
         }
     }
@@ -1004,6 +1211,16 @@ fn suspect(automatic: bool, seconds: u64, closed_by_aster: bool, from_aster: boo
 
 /// `seen`: the game's window was on screen. `code`: how the program ended, when Windows told it.
 pub(crate) fn after_session(app: &AppHandle, id: &str, seconds: u64, closed_by_aster: bool, from_aster: bool, seen: bool, code: Option<u32>) {
+    if guard_known(app, id) == Some(true) {
+        if place_of(app, id).is_none() { return; }
+        let (app, id) = (app.clone(), id.to_owned());
+        // The program may need a moment to be gone.
+        std::thread::spawn(move || for _ in 0..5 {
+            std::thread::sleep(Duration::from_secs(2));
+            if keep_out(&app, &id) { changed(&app); return; }
+        });
+        return;
+    }
     if seconds >= LONG_ENOUGH {
         if place_of(app, id).is_none() { return; }
         // Not on the caller's thread, which follows every running game: another game's files may be going in place.
@@ -1031,6 +1248,8 @@ pub(crate) fn not_started(app: &AppHandle, id: &str) {
     let Some(before) = read_record(&folder).filter(|record| automatic || !record.proven) else { return };
     let (app, id) = (app.clone(), id.to_owned());
     std::thread::spawn(move || {
+        // The launch was no longer waited for, and the game is there all the same.
+        if running(&app, &id) { return; }
         if before.proven {
             // The game worked with it: once may be its own fault. If it happens again before a good session, it goes.
             let _one = FILES.lock().unwrap_or_else(|error| error.into_inner());
@@ -1047,7 +1266,7 @@ pub(crate) fn not_started(app: &AppHandle, id: &str) {
             if running(&app, &id) || LAUNCHER.lock().unwrap_or_else(|error| error.into_inner()).as_ref() == Some(&id) { return; }
             let _one = FILES.lock().unwrap_or_else(|error| error.into_inner());
             // Removed, or changed by the player, while this waited.
-            if read_record(&folder).is_none_or(|record| record.upscaler != before.upscaler) { return; }
+            if theirs(&folder) || read_record(&folder).is_none_or(|record| record.upscaler != before.upscaler) { return; }
             if give_up(&app, &id, &folder, "closed") { return; }
         }
     });
@@ -1131,9 +1350,15 @@ fn empty_folders(folder: &Path, root: &Path) {
 pub(crate) fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
-      let kept = book(&app, |book| book.clone());
+      // Core 4.0.0: Aster's start over with automatic choices stays off (aster_guards::OPTISCALER_START_OVER): choices made by hand
+      // stay hand-made, and nothing chosen by hand is taken out.
+      let (by_hand, kept) = book(&app, |book| (if crate::eternal::aster_guards::OPTISCALER_START_OVER { book.start_over() } else { Vec::new() }, book.clone()));
+      if !by_hand.is_empty() { crate::log::info(&format!("optiscaler: {} games chosen by hand start over", by_hand.len())); }
+      // Chosen again by hand in the meantime: that one stays.
+      for id in &by_hand { if choice(&app, id).is_some_and(|choice| choice.automatic) { keep_out(&app, id); } }
       for (id, choice) in kept.games {
-        let stays = stays(kept.auto, &choice);
+        if by_hand.contains(&id) { continue; }
+        let stays = stays(kept.auto, &choice) && guard_known(&app, &id) != Some(true);
         let Some(place) = choice.place else { continue };
         // Looked at when it is launched: the drives of all these games are not woken at every start.
         if choice.automatic && stays && game(&app, &id).is_some_and(|game| game.installed) { continue; }
@@ -1153,6 +1378,9 @@ pub(crate) fn start(app: &AppHandle) {
       }
       // A new Aster can come with a newer release, and a damaged copy is thrown away: neither waits for a launch.
       if kept.auto && unpacked().is_none() { let _ = tauri::async_runtime::block_on(ready()); }
+      // What is not known yet of the games is read once Aster is up, not when the player opens the page.
+      std::thread::sleep(Duration::from_secs(30));
+      if book(&app, |book| book.auto || book.games.values().any(|choice| choice.place.is_some())) { overview(&app, false); }
     });
 }
 
@@ -1217,18 +1445,19 @@ mod tests {
         std::fs::write(moved.join("dxgi.dll"), "another mod's").unwrap();
         let at = |root: &Path, inside: &str| Some(Place { root: root.to_path_buf(), inside: inside.into() });
         let absent = (b'D'..=b'Z').rev().map(|letter| PathBuf::from(format!("{}:\\", letter as char))).find(|drive| !drive.is_dir()).unwrap();
-        let book = Book { auto: true, games: BTreeMap::from([
+        let book = Book { auto: true, ..Book::default() };
+        let book = Book { games: BTreeMap::from([
             ("steam:1".into(), Choice { place: at(&scene.game, ""), automatic: true, off: false }),
             ("steam:2".into(), Choice { place: at(&absent.join("before"), ""), ..Default::default() }),
             ("steam:3".into(), Choice { place: at(&scene.root.join("gone"), "bin"), ..Default::default() }),
             ("steam:4".into(), Choice { off: true, ..Default::default() }),
             ("steam:5".into(), Choice { place: at(&absent.join("away"), ""), ..Default::default() }),
-        ]) };
+        ]), ..book };
         crate::store::write_json(&data.join("optiscaler.json"), &book);
         std::fs::write(data.join("cache.json"), serde_json::json!({ "library": [{ "id": "steam:2", "installDir": moved }, { "id": "steam:9" }] }).to_string()).unwrap();
         let fit = Fit { inside: "bin".into(), program: "Game.exe".into() };
         crate::store::write_json(&cache.join("optiscaler-games.json"), &BTreeMap::from([("steam:6".to_owned(),
-            Seen { root: scene.root.join("lost"), size: None, at: 0, aster: String::new(), rule: RULE, fit: Some(fit) })]));
+            Seen { root: scene.root.join("lost"), size: None, at: 0, rule: RULE, fit: Some(fit), guarded: Some(false), own: false })]));
         assert_eq!(leave_all(&data, &cache), [absent.join("away").join(FOLDER)]);
         assert_eq!(listed(&scene.game).unwrap(), before);
         assert_eq!(names(&moved), ["dxgi.dll"]);
@@ -1281,6 +1510,54 @@ mod tests {
     }
 
     #[test]
+    fn everybody_starts_over_once_and_what_was_turned_off_stays_off() {
+        let place = || Some(Place { root: "D:\\Games\\One".into(), inside: "".into() });
+        let mut book = Book { games: BTreeMap::from([
+            ("steam:1".into(), Choice { place: place(), ..Default::default() }),
+            ("steam:2".into(), Choice { place: place(), automatic: true, off: false }),
+            ("steam:3".into(), Choice { off: true, ..Default::default() }),
+            ("steam:4".into(), Choice { place: place(), automatic: false, off: true }),
+        ]), ..Default::default() };
+        assert_eq!(book.start_over(), ["steam:1"]);
+        assert!(book.games["steam:1"].automatic && book.games["steam:3"].off && book.games["steam:4"].off);
+        // Chosen by hand afterwards: that one stays.
+        book.games.insert("steam:5".into(), Choice { place: place(), ..Default::default() });
+        book.watched.insert("steam:6".into());
+        let mut again: Book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        assert_eq!(again, book);
+        assert!(again.start_over().is_empty() && !again.games["steam:5"].automatic);
+    }
+
+    #[test]
+    fn an_optiscaler_of_the_player_is_recognised_and_never_touched() {
+        let scene = scene("theirs");
+        let optiscaler = |path: &Path| std::fs::read(path).is_ok_and(|bytes| bytes == b"library" || bytes == b"a newer one");
+        assert!(!not_ours(&scene.game, optiscaler));
+        put(&scene.files, &scene.list, &scene.game, "Game.exe", "fsr", None).unwrap();
+        assert!(!not_ours(&scene.game, optiscaler), "Aster's own");
+        std::fs::write(scene.game.join("dxgi.dll"), "a newer one").unwrap();
+        assert!(not_ours(&scene.game, optiscaler));
+        // Its settings are its own: they stay, with the library.
+        std::fs::write(scene.game.join(SETTINGS), "[Libraries]\r\nOptiDllPath = auto\r\n").unwrap();
+        std::fs::write(scene.game.join("OptiScaler.log"), "theirs").unwrap();
+        take_away_from(&scene.game, optiscaler).unwrap();
+        assert_eq!(std::fs::read(scene.game.join("dxgi.dll")).unwrap(), b"a newer one");
+        assert!(scene.game.join(SETTINGS).is_file() && scene.game.join("OptiScaler.log").is_file() && !scene.game.join(FOLDER).join(RECORD).exists());
+        assert!(not_ours(&scene.game, optiscaler));
+    }
+
+    #[test]
+    fn beside_an_optiscaler_of_the_player_only_aster_s_goes() {
+        let scene = scene("beside");
+        let optiscaler = |path: &Path| std::fs::read(path).is_ok_and(|bytes| bytes == b"library" || bytes == b"a newer one");
+        put(&scene.files, &scene.list, &scene.game, "Game.exe", "fsr", None).unwrap();
+        std::fs::write(scene.game.join("winmm.dll"), "a newer one").unwrap();
+        std::fs::write(scene.game.join(SETTINGS), "[Libraries]\r\nOptiDllPath = auto\r\n").unwrap();
+        take_away_from(&scene.game, optiscaler).unwrap();
+        assert!(!scene.game.join("dxgi.dll").exists() && scene.game.join("winmm.dll").is_file() && scene.game.join(SETTINGS).is_file());
+    }
+
+    #[test]
     fn the_player_s_choice_wins_over_the_general_switch() {
         let place = Some(Place { root: "D:\\Games\\One".into(), inside: "".into() });
         let by_hand = Choice { place: place.clone(), automatic: false, off: false };
@@ -1322,15 +1599,22 @@ mod tests {
     #[test]
     fn a_folder_is_read_again_once_something_changed_and_never_judged_by_half() {
         let fit = Some(Fit { inside: "bin".into(), program: "Game.exe".into() });
-        let seen = Seen { root: "D:\\Games\\One".into(), size: Some(10), at: 1_000_000, aster: env!("CARGO_PKG_VERSION").into(), rule: RULE, fit };
+        let seen = Seen { root: "D:\\Games\\One".into(), size: Some(10), at: 1_000_000, rule: RULE, fit, guarded: Some(false), own: false };
         let root = Path::new("D:\\Games\\One");
         assert!(seen.current(root, Some(10), 1_000_100));
         assert!(!seen.current(Path::new("E:\\Games\\One"), Some(10), 1_000_100) && !seen.current(root, Some(11), 1_000_100));
         assert!(!seen.current(root, Some(10), 1_000_000 + 31 * 24 * 3600));
-        assert!(!Seen { aster: "0.0.0".into(), ..seen.clone() }.current(root, Some(10), 1_000_100));
-        // Written before no game was left out any more: this one may have been.
-        let old = r#"{"root":"D:\\Games\\One","size":10,"at":1000000,"aster":"V","fit":null}"#.replace("V", env!("CARGO_PKG_VERSION"));
-        assert!(!serde_json::from_str::<Seen>(&old).unwrap().current(root, Some(10), 1_000_100));
+        // Not known yet, or not any more.
+        assert!(seen.current(root, None, 1_000_100) && Seen { size: None, ..seen.clone() }.current(root, Some(10), 1_000_100));
+        // Written by an Aster that did not look for an anti-cheat.
+        let old = r#"{"root":"D:\\Games\\One","size":10,"at":1000000,"aster":"1.3.5","rule":1,"fit":{"inside":"","program":"Game.exe"}}"#;
+        assert!(!serde_json::from_str::<Seen>(old).unwrap().current(root, Some(10), 1_000_100));
+        // With an anti-cheat, or an OptiScaler of the player, there is nothing to do; without Steam's answer it is not known.
+        assert!(seen.answer().is_some_and(|fit| fit.is_some()));
+        assert_eq!(Seen { guarded: Some(true), ..seen.clone() }.answer(), Some(None));
+        assert_eq!(Seen { own: true, guarded: None, ..seen.clone() }.answer(), Some(None));
+        assert_eq!(Seen { guarded: None, ..seen.clone() }.answer(), None);
+        assert!(!Seen { own: true, ..seen.clone() }.current(root, Some(10), 1_000_000 + 2 * 24 * 3600));
         let text = serde_json::to_string(&seen).unwrap();
         assert_eq!(serde_json::from_str::<Seen>(&text).unwrap(), seen);
 
@@ -1400,7 +1684,7 @@ mod tests {
     }
 
     #[test]
-    fn the_drawing_program_is_found_and_an_anti_cheat_keeps_no_game_out() {
+    fn the_drawing_program_is_found_also_beside_an_anti_cheat() {
         let scene = scene("look");
         let exe = |path: PathBuf, size: usize| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

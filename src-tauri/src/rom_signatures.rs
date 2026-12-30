@@ -36,6 +36,9 @@ pub(crate) fn detect_platform(path: &Path, extension: &str) -> Option<&'static s
             | "wux"
             | "rpx"
             | "nro"
+            | "md"
+            | "gen"
+            | "smd"
     ) {
         return None;
     }
@@ -48,6 +51,8 @@ pub(crate) fn detect_platform(path: &Path, extension: &str) -> Option<&'static s
                 Some("nes")
             } else if is_n64(&header, rom.len) {
                 Some("n64")
+            } else if is_mega_drive_rom(&mut rom) {
+                Some("mega-drive")
             } else {
                 disc_magic(&header).or_else(|| detect_playstation_iso(&mut rom))
             }
@@ -58,8 +63,11 @@ pub(crate) fn detect_platform(path: &Path, extension: &str) -> Option<&'static s
         "gba" => is_gba(&mut rom).then_some("gba"),
         "n64" | "v64" | "z64" => is_n64(&rom.read::<4>(0)?, rom.len).then_some("n64"),
         "nds" | "srl" => is_ds(&mut rom).then_some("nds"),
+        // An Xbox disc kept as .cci says so in its first bytes.
+        "cci" if rom.read::<4>(0)? == *b"CCIM" => Some("xbox"),
         "3ds" | "cci" | "cxi" => is_3ds(&mut rom).then_some("3ds"),
         "wud" | "wux" | "rpx" => detect_wii_u(&mut rom, extension),
+        "md" | "gen" | "smd" => is_mega_drive_rom(&mut rom).then_some("mega-drive"),
         "nro" => is_switch_homebrew(&mut rom).then_some("switch"),
         _ => None,
     }
@@ -205,7 +213,8 @@ pub(crate) fn zip_cartridge(path: &Path) -> Option<ZipCartridge> {
 }
 
 /// Core 3.4.0: the cartridges Core reads inside a zip or 7z (it was GBA and SNES only).
-const ARCHIVE_MEMBERS: &[&str] = &["gba", "sfc", "smc", "nes", "gb", "gbc", "n64", "v64", "z64", "nds"];
+// Core 4.0.0 (Aster 1.3.5): Mega Drive cartridges (.md, .gen, .smd, and .bin checked by its header) too.
+const ARCHIVE_MEMBERS: &[&str] = &["gba", "sfc", "smc", "nes", "gb", "gbc", "n64", "v64", "z64", "nds", "md", "gen", "smd", "bin"];
 
 /// The largest real cartridge of each kind: GBA and SNES 32 MB, NES and Game Boy 8 MB, N64 64 MB, DS 512 MB.
 fn cartridge_fits(ext: &str, size: u64) -> bool {
@@ -219,7 +228,8 @@ fn cartridge_stem(name: &Path) -> Option<String> {
     (!stem.is_empty() && !stem.chars().any(char::is_control)).then_some(stem)
 }
 
-/// How much of the cartridge the header check needs: the GBA header, or both places a SNES header can be.
+/// How much of the cartridge the header check needs: the GBA header, or both places a SNES header can be, which are past
+/// the Mega Drive's.
 fn cartridge_prefix(ext: &str) -> u64 {
     match ext { "gba" => 0xc0, "nes" => 16, "gb" | "gbc" => 0x150, "n64" | "v64" | "z64" => 4, "nds" => 0x160, _ => 0x10200 }
 }
@@ -241,6 +251,9 @@ fn cartridge_header(ext: &str, name: String, size: u64, bytes: &[u8]) -> Option<
         return is_gba_header(header).then(|| ZipCartridge {
             platform: "gba", name, serial: code_text(&bytes[0xac..0xb0]),
         });
+    }
+    if matches!(ext, "md" | "gen" | "smd" | "bin") {
+        return is_mega_drive(bytes).then_some(ZipCartridge { platform: "mega-drive", name, serial: None });
     }
     let copier_header = if size % 1024 == 512 { 512 } else { 0 };
     let verified = [0x7fc0, 0xffc0].into_iter().any(|offset| {
@@ -311,6 +324,42 @@ pub(crate) fn sevenz_cartridge(path: &Path) -> Option<ZipCartridge> {
         Ok(if in_block.contains(entry.name()) { EntryDecision::Continue } else { EntryDecision::SkipBlock })
     }).ok()?;
     cartridge_header(&ext, name, size, &bytes?)
+}
+
+/// The formats of the files inside an archive, from its list of names: nothing is unpacked. Empty when it cannot be read.
+pub(crate) fn archive_formats(path: &Path, ext: &str) -> std::collections::BTreeSet<String> {
+    let format = |name: &str| name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
+    let read = || -> Option<std::collections::BTreeSet<String>> {
+        let file = BufReader::new(File::open(path).ok()?);
+        if ext == "zip" {
+            let archive = zip::ZipArchive::new(file).ok()?;
+            let inside = archive.file_names().filter_map(|name| format(&name.ok()?)).collect();
+            return Some(inside);
+        }
+        let reader = sevenz_rust2::ArchiveReader::new_with_memory_limit(file, sevenz_rust2::Password::empty(), 64 * 1024).ok()?;
+        let inside = reader.archive().files.iter().filter(|entry| !entry.is_directory()).filter_map(|entry| format(entry.name())).collect();
+        Some(inside)
+    };
+    read().unwrap_or_default()
+}
+
+fn is_mega_drive_rom(rom: &mut RomFile) -> bool {
+    let mut bytes = vec![0; rom.len.min(0x2288) as usize];
+    rom.read_into(0, &mut bytes).is_some() && is_mega_drive(&bytes)
+}
+
+/// A Mega Drive cartridge says "SEGA" at 0x100, or one byte later. A .smd dump has 512 bytes of its own, then blocks of
+/// 16 KB with the odd bytes first. 32X cartridges, Sega CD discs and the Sega CD's boot ROM carry the same word and are
+/// not games for this console.
+fn is_mega_drive(bytes: &[u8]) -> bool {
+    let sega = |name: &[u8]| (name.starts_with(b"SEGA") || name.starts_with(b" SEGA"))
+        && !name.windows(3).any(|part| part == b"32X");
+    if bytes.starts_with(b"SEGADISC")
+        || bytes.get(0x120..0x190).is_some_and(|name| name.windows(8).any(|part| part == b"BOOT ROM")) { return false; }
+    if bytes.get(0x100..0x110).is_some_and(sega) { return true; }
+    let (Some(odd), Some(even)) = (bytes.get(0x280..0x288), bytes.get(0x2280..0x2288)) else { return false; };
+    let name: Vec<u8> = even.iter().zip(odd).flat_map(|(even, odd)| [*even, *odd]).collect();
+    sega(&name)
 }
 
 fn is_n64(header: &[u8], len: u64) -> bool {
@@ -616,7 +665,7 @@ pub(crate) fn game_code(path: &Path, extension: &str, platform: &str) -> Option<
             .and_then(|mut disc| disc.root_file(b"SYSTEM.CNF", MAX_SYSTEM_CNF))
             .and_then(|cnf| serial_from_cnf(&cnf)),
         "psp" => Disc::open(path).and_then(|mut disc| psp_umd_id(&mut disc)),
-        "nds" => cartridge_code(path, 0x0c),
+        "nds" if !matches!(extension, "zip" | "7z") => cartridge_code(path, 0x0c),
         "gba" => cartridge_code(path, 0xac),
         "n64" => n64_code(path),
         "3ds" => ctr_title(path),
@@ -1716,6 +1765,24 @@ mod tests {
         let mut broken = rom.clone();
         broken[0xbd] ^= 1;
         assert!(read(&sevenz(&[("a.gba", &broken)])).is_none(), "bad header checksum");
+    }
+
+    #[test]
+    fn mega_drive_cartridges_are_known_by_their_own_header() {
+        let mut plain = vec![0; 0x4000];
+        plain[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+        assert!(is_mega_drive(&plain));
+        let mut dumped = vec![0; 0x4200];
+        for (index, pair) in plain.chunks_exact(2).enumerate() {
+            dumped[0x200 + index] = pair[1];
+            dumped[0x2200 + index] = pair[0];
+        }
+        assert!(is_mega_drive(&dumped), "a .smd dump");
+        plain[0x100..0x110].copy_from_slice(b"SEGA 32X        ");
+        assert!(!is_mega_drive(&plain));
+        plain[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        plain[0x120..0x12b].copy_from_slice(b"CD BOOT ROM");
+        assert!(!is_mega_drive(&plain) && !is_mega_drive(&[]) && !is_mega_drive(&[0; 0x3000]));
     }
 
     #[test]

@@ -58,8 +58,8 @@ export function shelfLabel(focusedSuspended: boolean): "Quick Resume" | null {
 /** 3.1.0 (3.0.0 tour H1, board Tour30Home): how far Home's stage (its art, hero and shelf) slides up while Continue
  *  watching is up, so the whole shelf sits above the row: the row's top (where its fade starts) less the shelf's bottom,
  *  both measured from the foot of the screen in px. Never negative: a short row moves nothing. */
-export function stageLift(input: { rowHeight: number; rowBottom: number; shelfBottom: number }): number {
-  const lift = input.rowBottom + input.rowHeight - input.shelfBottom;
+export function stageLift(input: { rowHeight: number; rowBottom: number; shelfBottom: number; gap?: number }): number {
+  const lift = input.rowBottom + input.rowHeight - input.shelfBottom + (input.gap ?? 0);
   return Number.isFinite(lift) ? Math.max(0, Math.round(lift)) : 0;
 }
 
@@ -124,4 +124,16 @@ export function knownMetas(metas: readonly (WatchMeta | null | undefined)[]): Re
     if (!had.videos?.length && meta.videos?.length) had.videos = meta.videos;
   }
   return out;
+}
+
+/** Core 4.0.0 (his 3.5.0 tour, item 3, proven at his TV's 1280x720): while Continue watching is up, the games row must stay
+ *  clear of the top bar with the room the row now leaves. All in rem (1rem = 10.67 CSS px at 1280x720, 16 at 1080p): the
+ *  screen's height, the row's height and how far up it sits, where the games row ends and how tall it is, the gap between
+ *  the two rows and where the top bar ends. The hero (name and logo) fades away, so it may go under the top bar. */
+export function continueRoom(input: { screen: number; rowHeight: number; rowBottom: number; shelfBottom: number; shelfHeight: number; gap: number; topBar: number }) {
+  const lift = input.rowBottom + input.rowHeight - input.shelfBottom + input.gap;
+  const shelfTop = input.screen - input.shelfBottom - input.shelfHeight - Math.max(0, lift);
+  const rowTop = input.screen - input.rowBottom - input.rowHeight;
+  const shelfEnd = input.screen - input.shelfBottom - Math.max(0, lift);
+  return { lift: Math.max(0, lift), shelfTop, between: rowTop - shelfEnd, clearOfTopBar: shelfTop >= input.topBar };
 }

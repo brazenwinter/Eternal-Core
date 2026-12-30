@@ -23,7 +23,7 @@ import {
 } from "./data";
 import { filterPast, isPlainView, movePast, PAST_DEFAULT, PAST_SORTS, pastRows, SORT_LABEL, sortPast, systemsLabel, systemsOf, type PastView } from "./pastModel";
 import { useClubRequest } from "./open";
-import { keepFocus, movePastYears, newestFocus, pastYears, type PastFocus } from "./pastYears"; // 3.4.0 (tour 25, M34Club)
+import { keepFocus, monthColumns, movePastYears, newestFocus, pastYears, type PastFocus } from "./pastYears"; // 3.4.0 (tour 25, M34Club); 4.0.0 monthColumns
 import { askWide, catalogWide, useWideArt } from "./wideArt"; // 3.5.0 (tour note 12)
 import { loadRanking, raiseRank, rankingText, rankKey, saveRanking, toggleRank } from "./voteRank"; // 3.4.0 (tour 35)
 import { toSrc } from "../../api";
@@ -110,15 +110,17 @@ export function ClubTab({ active }: { active: boolean }) {
   }, [active, clubName]);
 
   // The widget (or anything else) asked for a tab or a pick.
+  // 4.0.0 (code check N0305): a pick asked for before the club is read waits for the picks, instead of being dropped.
   useEffect(() => {
     if (!request.serial) return;
     if (request.tab) { setTab(request.tab); setPick(null); }
     if (request.pickTitle) {
+      if (!picks.length) { if (request.tab) useClubRequest.setState({ tab: null }); return; }
       const found = picks.find((entry) => entry.title === request.pickTitle);
       if (found) { setTab("now"); setPick(found); }
     }
     useClubRequest.setState({ tab: null, pickTitle: null });
-  }, [request.serial]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [request.serial, picks.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const panelActive = active && !pick;
   useInput((action) => {
@@ -373,7 +375,8 @@ function Leaderboard({ active, site }: PanelProps) {
   const youRow = youAt >= 0 ? rows[youAt] : null;
   const ahead = youAt > 0 ? rows[youAt - 1] : null;
   const toPass = youRow && ahead && key === "beaten" ? Math.max(1, ahead.beaten - youRow.beaten + 1) : 0;
-  const place = member?.rank ?? (youRow ? (key === "beaten" ? youRow.rank : youAt + 1) : null);
+  // 4.0.0 (code check N0304): the place on the board and sort shown; the member page's own rank only for the all-time board by beaten.
+  const place = youRow ? (key === "beaten" ? youRow.rank : youAt + 1) : boardAt === 0 && key === "beaten" ? member?.rank ?? null : null;
   const recent = (member?.games ?? []).filter((game) => game.at).slice(0, 3);
   return <div className="core-club-lb">
     {lbSheet}
@@ -464,7 +467,7 @@ function HallOfFame({ active, feed, site, picks }: PanelProps) {
   const hallRows: SheetRow[] = [
     ...(member ? [{ id: "mine", label: t("Your page on the club's site"), sub: t("Your crowns and clears"), icon: SHEET_ICONS.external, run: () => openLink(memberPage(member.slug)) }] : []),
     { id: "hall", label: t("The Hall of Fame on the club's site"), icon: SHEET_ICONS.external, run: () => openLink(hallPage) },
-    { id: "refresh", label: t("Read the club again"), sub: t("Core reads it once an hour by itself"), icon: SHEET_ICONS.refresh, run: () => { void refreshClub(); } },
+    { id: "refresh", label: t("Read the club again"), sub: t("Core reads it once an hour by itself"), icon: SHEET_ICONS.refresh, run: () => { void refreshClub(true); } }, // 4.0.0 (N0302, N1450): his press forces a read
   ];
 
   const tripleLine = season ? (season.tripleCrown >= 3 ? t("Won")
@@ -748,9 +751,29 @@ function PastByYear({ years, focus, active, mine, member, startOf, wideArt, inLi
   const run = latestRun(game);
   const art = wideArt(game) || catalogWide(game.console, game.title) || null;
   const focusMonth = started === null ? -1 : new Date(started).getMonth();
+  // 4.0.0 (his 3.5.0 tour 7, "Past picks: buggy"): nothing here is thrown away on a press any more. The wide picture fades
+  // in over the old one (PastArt), the title and facts change in place (no key on them), and each month sits over its own
+  // covers, in one row that scrolls with them (monthColumns).
+  const tile = (entry: PastGame, y: number, c: number) => {
+    const focused = active && !focus.months && y === focus.year && c === focus.pick;
+    return <button type="button" key={entry.title + c} className={`core-club-py-tile${focused ? " is-focused" : ""}${y === focus.year && c === focus.pick ? " is-picked" : ""}`}
+      onClick={() => onOpen(entry, { year: y, pick: c, months: false })}>
+      <span className="core-club-py-cover">
+        <Art src={entry.cover} title={entry.title} inLibrary={inLibrary(entry)} className="core-club-py-img" />
+        {entry.console && <span className="core-club-pp-system">{entry.console}</span>}
+        {member && mine(entry) && <span className="core-club-pp-beat" title={t("You beat it")}>{BEAT}</span>}
+        <span className="core-club-py-name">{entry.title}</span>
+        {focused && <FocusLine />}
+      </span>
+      <span className="core-club-py-under">
+        <span>{startOf(entry) !== null ? MONTHS[new Date(startOf(entry)!).getMonth()] : ""}</span>
+        {entry.rating != null && <span className="core-club-pp-rating">{STAR}{ratingText(entry.rating)}</span>}
+      </span>
+    </button>;
+  };
   return <div className="core-club-py">
-    <div className="core-club-py-art" aria-hidden="true">{art && <img key={art} src={art} alt="" draggable={false} />}</div>
-    <div className="core-club-py-hero" key={game.title} aria-live="polite">
+    <PastArt src={art} />
+    <div className="core-club-py-hero" aria-live="polite">
       <span className="core-club-py-kicker">{[started !== null ? KICKER.format(started) : "", run ? eventName({ event: run.event }) : ""].filter(Boolean).join(" · ")}</span>
       <strong className="core-club-ell">{game.title}</strong>
       <span className="core-club-py-facts">{game.rating != null && <b>{STAR}{ratingText(game.rating)}</b>}{game.console && <span>{`· ${game.console}`}</span>}</span>
@@ -759,34 +782,42 @@ function PastByYear({ years, focus, active, mine, member, startOf, wideArt, inLi
     </div>
     <div className="core-club-py-years" ref={box}>
       {years.map((year, y) => <section key={year.year || "earlier"} className={`core-club-py-year${y === focus.year ? " is-here" : ""}`}>
-        <div className="core-club-py-months">
-          <h3>{year.year || t("Earlier")}</h3>
-          {year.year && MONTHS.map((name, month) => <span key={name}
-            className={`${year.months[month] === null ? "is-empty" : ""}${y === focus.year && month === focusMonth ? " is-now" : ""}${active && y === focus.year && focus.months && month === focusMonth ? " is-focused" : ""}`}>
-            {name}{active && y === focus.year && focus.months && month === focusMonth && <FocusLine />}</span>)}
-        </div>
+        <h3 className="core-club-py-head">{year.year || t("Earlier")}</h3>
         <div className="core-club-py-strip" ref={y === focus.year ? strip : undefined}>
-          {year.games.map((entry, c) => {
-            const focused = active && !focus.months && y === focus.year && c === focus.pick;
-            const at = startOf(entry);
-            return <button type="button" key={entry.title + c} className={`core-club-py-tile${focused ? " is-focused" : ""}${y === focus.year && c === focus.pick ? " is-picked" : ""}`}
-              onClick={() => onOpen(entry, { year: y, pick: c, months: false })}>
-              <span className="core-club-py-cover">
-                <Art src={entry.cover} title={entry.title} inLibrary={inLibrary(entry)} className="core-club-py-img" />
-                {entry.console && <span className="core-club-pp-system">{entry.console}</span>}
-                {member && mine(entry) && <span className="core-club-pp-beat" title={t("You beat it")}>{BEAT}</span>}
-                <span className="core-club-py-name">{entry.title}</span>
-                {focused && <FocusLine />}
-              </span>
-              <span className="core-club-py-under">
-                <span>{at !== null ? MONTHS[new Date(at).getMonth()] : ""}</span>
-                {entry.rating != null && <span className="core-club-pp-rating">{STAR}{ratingText(entry.rating)}</span>}
-              </span>
-            </button>;
-          })}
+          {year.year ? monthColumns(year).map(({ month, picks }) => {
+            const here = y === focus.year && month === focusMonth;
+            const marked = active && here && focus.months;
+            return <div key={month} className={`core-club-py-month${picks.length ? "" : " is-empty"}`}>
+              <span className={`core-club-py-label${here ? " is-now" : ""}${marked ? " is-focused" : ""}`}>{MONTHS[month]}{marked && <FocusLine />}</span>
+              {picks.length > 0 && <div className="core-club-py-covers">{picks.map((c) => tile(year.games[c], y, c))}</div>}
+            </div>;
+          }) : year.games.map((entry, c) => tile(entry, y, c))}
         </div>
       </section>)}
     </div>
+  </div>;
+}
+
+/** 4.0.0 (tour 7): the wide picture behind the pick. A new one fades in over the one before (which stays until the new one
+ *  has loaded and covered it), so a press never shows black between them; none fades the last one out to plain black. */
+function PastArt({ src }: { src: string | null }) {
+  const [layers, setLayers] = useState<{ src: string; id: number; shown: boolean }[]>(() => src ? [{ src, id: 0, shown: true }] : []);
+  const next = useRef(1);
+  useEffect(() => {
+    setLayers((list) => {
+      if (!src) return list.map((layer) => ({ ...layer, shown: false }));
+      const top = list.at(-1);
+      if (top?.src === src) return list.map((layer) => layer === top ? { ...layer, shown: true } : layer);
+      return [...list.filter((layer) => layer.shown).slice(-1), { src, id: next.current++, shown: false }];
+    });
+  }, [src]);
+  const show = (id: number) => setLayers((list) => list.map((layer) => layer.id === id ? { ...layer, shown: true } : layer));
+  // A shown picture that has finished fading in drops the ones under it; a hidden one that has faded out goes.
+  const landed = (id: number, shown: boolean) => setLayers((list) => shown ? list.slice(Math.max(0, list.findIndex((layer) => layer.id === id))) : list.filter((layer) => layer.id !== id));
+  return <div className="core-club-py-art" aria-hidden="true">
+    {layers.map((layer) => <img key={layer.id} src={layer.src} alt="" draggable={false} className={layer.shown ? "is-shown" : undefined}
+      onLoad={() => { if (!layer.shown) show(layer.id); }} onError={() => landed(layer.id, false)}
+      onTransitionEnd={(event) => { if (event.propertyName === "opacity") landed(layer.id, layer.shown); }} />)}
   </div>;
 }
 

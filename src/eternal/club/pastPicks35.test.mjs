@@ -32,7 +32,8 @@ test("the strip has no native smooth scrolling under Core's glide, and nothing e
   assert.doesNotMatch(strip, /scroll-behavior/);
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /scroll-behavior:\s*smooth/);
   assert.match(css, /\.core-club-py-years \{ padding-inline: 8px; margin-inline: -8px; \}/, "room for the first and last outline");
-  assert.match(css, /grid-template-columns: 12\.125rem repeat\(12, minmax\(0, 1fr\)\)/, "months share the row");
+  // 4.0.0 (tour 7): the months are no longer a grid of their own; each sits over its own covers (pastYears.test.mjs).
+  assert.match(css, /\.core-club-py-month \{/, "each month is a column over its covers");
 });
 
 test("every pick asks for wide art and the page keeps its place", () => {
@@ -45,4 +46,15 @@ test("every pick asks for wide art and the page keeps its place", () => {
   assert.match(wide, /plugin:eternal\|catalog_art/);
   assert.match(wide, /queue\.splice\(6\)/, "only what's near the focus is asked");
   assert.match(wide, /\[core:club\]/);
+});
+
+test("4.0.0: a press keeps the big picture and the title (nothing is keyed to the pick), the new picture fades in over the old", () => {
+  const club = read("./ClubTab.tsx");
+  const byYear = club.slice(club.indexOf("function PastByYear"), club.indexOf("// ---- Vote ----"));
+  assert.doesNotMatch(byYear, /key=\{art\}/, "the picture isn't thrown away on each press");
+  assert.doesNotMatch(byYear, /className="core-club-py-hero" key=/, "the title changes in place");
+  assert.match(byYear, /<PastArt src=\{art\} \/>/);
+  assert.match(byYear, /monthColumns\(year\)/, "the months are laid out over their own covers");
+  const css = read("./club.css");
+  assert.match(css, /\.core-club-py-art > img\.is-shown \{ opacity: \.62; \}/);
 });

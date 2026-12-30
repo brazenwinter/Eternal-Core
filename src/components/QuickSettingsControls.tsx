@@ -34,7 +34,7 @@ import "./quick-settings-board.css";
 import { DeviceOption, shortDeviceName } from "../eternal/controlCenter/audioNames"; // Core: short device names
 import { CORE_AUDIO_PIN_IDS, CoreAudioMenu, CoreAudioTile, coreAudioControls, coreAudioKind, coreAudioPins } from "../eternal/controlCenter/audioMenu"; // Core: Sound and Microphone tiles
 import { useCoreMarks } from "../eternal/shell/marks"; // Core
-import { coreQuickControls } from "../eternal/controlCenter/quickExtras"; // Core 2.3.0
+import { coreQuickControls, coreTileX } from "../eternal/controlCenter/quickExtras"; // Core 2.3.0; 4.0.0: Sleep's own X
 
 type Channel = "volume" | "microphone" | "brightness";
 type Base = { id: string; label: string; icon: string; detail?: string };
@@ -485,6 +485,7 @@ export function QuickSettingsPreview({ active, priority, device, openPage, openA
     if (action !== "x" || !root.current?.contains(focused)) return false;
     const id = (focused as HTMLElement).dataset.quickOption;
     if (!id) return false;
+    if (coreAudio && coreTileX(id, device.quick)) return; // Core 4.0.0 (board M40Night): X on Sleep, sleep when downloads finish
     if (shown.filter(Boolean).length < 2) return "edge";
     setEditing(null);
     setDraft(saved);

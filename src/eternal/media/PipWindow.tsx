@@ -97,7 +97,9 @@ type NextCard = { show: boolean; title: string; code: string; left: number; star
 type Command = { cmd: string; by?: number; level?: number; on?: boolean; accent?: string; button?: string; corner?: string; source?: PipSource;
   ms?: number; enabled?: string[]; pad?: BigPadLabels;
   /** 3.5.0 (tour 20): "clock" (Core's YouTube page's time) and "seek-preview" (where the big view's line is moving to). */
-  position?: number; duration?: number; playing?: boolean; at?: number | null } & Partial<NextCard>;
+  position?: number; duration?: number; playing?: boolean; at?: number | null;
+  /** 4.0.0 (tour 19): "balance", the film's share of his level. */
+  film?: number } & Partial<NextCard>;
 
 const nameOf = (lang: string) => { try { return playbackLanguageName(lang); } catch { return lang; } };
 const sameLanguage = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || nameOf(a).toLowerCase() === nameOf(b).toLowerCase();
@@ -174,6 +176,9 @@ export function PipWindow() {
   // Join of 3.4.0 (code check 20, fixes slice): a 0 reported before the seek to the source's start has landed isn't a place.
   const lastReal = useRef(false);
   const volumeRef = useRef(100);
+  /** Core 4.0.0 (tour 19, "Which is louder"): the film's share of the level he chose (1: as it is), toward the game. */
+  const filmRef = useRef(1);
+  const heard = (level: number) => Math.max(0, Math.min(100, Math.round(level * filmRef.current)));
   /** 3.4.0 (N0444): one read at a time; the chapters read once per file, the tracks every few seconds or after a change. */
   const reading = useRef(false);
   const chaptersFor = useRef<{ url?: string; credits?: number } | null>(null);
@@ -231,7 +236,7 @@ export function PipWindow() {
       // 2.5.0 (his 2.4.0 tour): subtitles scale with the window, and never below a readable size (subScaleFor).
       await api.init({ initialOptions: { "keep-open": "yes", hwdec: "auto-safe", "force-window": "yes", osc: "no", "input-default-bindings": "no",
         "sub-scale-by-window": "yes", "sub-scale": String(subScaleFor(window.innerHeight * (window.devicePixelRatio || 1), window.screen.height * (window.devicePixelRatio || 1))),
-        volume: String(volumeRef.current) }, observedProperties: [] }); // 3.4.0 (N0441): the level he chose, for every episode
+        volume: String(heard(volumeRef.current)) }, observedProperties: [] }); // 3.4.0 (N0441): the level he chose, for every episode
       if (!alive) { mpvGone = mpvGone.then(() => api.destroy()).catch(() => {}); return; }
       mpv.current = api;
       await api.setProperty("start", source.at > 0 ? String(Math.floor(source.at)) : "none").catch(() => {});
@@ -410,7 +415,7 @@ export function PipWindow() {
       // Until the seek to the source's start has landed, its place is still that start.
       if (player.readyState > 0 && (player.currentTime > 0 || !(current?.at))) lastPosition.current = player.currentTime;
       return { position: lastPosition.current, duration: player.duration || 0, playing: !player.paused, ended: player.ended,
-        volume: Math.round(player.volume * 100), ...extra };
+        volume: Math.min(100, Math.round(player.volume * 100 / (filmRef.current || 1))), ...extra }; // 4.0.0: the level he chose
     }
     const api = mpv.current;
     // 3.5.0 (tour 20): Core's YouTube page has no video here; its clock comes from Core ("clock").
@@ -430,7 +435,7 @@ export function PipWindow() {
       chaptersFor.current = { url: extra.url, credits };
     }
     return { position: lastPosition.current, duration: Number(duration) || now.duration, playing: pause !== "yes", ended: eof === "yes",
-      volume: volume == null ? now.volume : Math.round(Number(volume) || 0), credits, ...extra };
+      volume: volume == null ? now.volume : Math.min(100, Math.round((Number(volume) || 0) / (filmRef.current || 1))), credits, ...extra };
   };
 
   // Every half second, where it got to (a quarter second in the big view, for its seek bar).
@@ -478,13 +483,18 @@ export function PipWindow() {
           // 2.0.0: the Sound mixer's Player row; 2.1.0: up and down in the big view.
           const level = Math.max(0, Math.min(100, Math.round(payload.level)));
           volumeRef.current = level; // 3.4.0 (N0441)
-          if (player) { player.volume = level / 100; player.muted = false; }
-          else if (api) await api.setProperty("volume", level).catch(() => {});
+          if (player) { player.volume = heard(level) / 100; player.muted = false; }
+          else if (api) await api.setProperty("volume", heard(level)).catch(() => {});
           setStatus((now) => ({ ...now, volume: level }));
           // 2.3.0: the big view shows the level for a moment.
           window.clearTimeout(volumeTimer.current);
           setVolumeShown(true);
           volumeTimer.current = window.setTimeout(() => setVolumeShown(false), 1400);
+        } else if (payload.cmd === "balance" && typeof payload.film === "number") {
+          // Core 4.0.0 (tour 19): "Which is louder" moved toward the game: the film plays at this share of his level.
+          filmRef.current = Math.max(0.02, Math.min(1, payload.film));
+          if (player) player.volume = heard(volumeRef.current) / 100;
+          else if (api) await api.setProperty("volume", heard(volumeRef.current)).catch(() => {});
         } else if (payload.cmd === "big") {
           setBig(!!payload.on);
           if (payload.accent) setAccent(payload.accent);
@@ -548,7 +558,9 @@ export function PipWindow() {
           const ms = Math.max(0, Math.min(4000, payload.ms ?? 0));
           setDark({ on: true, ms });
           const steps = ms ? 12 : 0;
-          const from = player ? player.volume : Number(await api?.getProperty<string | null>("volume", "string").catch(() => null)) || 100;
+          // 4.0.0 (code check N0451): a real 0 stays 0; 100 only when the read failed.
+          const got = player ? player.volume : Number(await api?.getProperty<string | null>("volume", "string").catch(() => null) ?? Number.NaN);
+          const from = Number.isFinite(got) ? got : 100;
           for (let step = 1; step <= steps; step++) {
             await sleep(ms / steps);
             const level = from * (1 - step / steps);
@@ -586,7 +598,7 @@ export function PipWindow() {
     {source.kind === "html" && <video key={source.url} ref={video} src={source.url} autoPlay playsInline style={videoStyle}
       onLoadedMetadata={(event) => {
         const element = event.currentTarget;
-        element.volume = volumeRef.current / 100; // 3.4.0 (N0441)
+        element.volume = heard(volumeRef.current) / 100; // 3.4.0 (N0441); 4.0.0: with "Which is louder"
         if (source.at > 0) element.currentTime = source.at;
         void tellShape(shapeOf(element.videoWidth, element.videoHeight));
       }}

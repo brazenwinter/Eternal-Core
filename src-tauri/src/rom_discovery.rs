@@ -4,7 +4,7 @@ use super::{
 };
 use crate::emulation_catalog::{console_by_alias, console_by_id, Console, CONSOLES};
 use crate::emulation_metadata::ReviewMetadata;
-use crate::rom_signatures::{detect_platform, game_code, ps3_iso_sfo, zip_cartridge};
+use crate::rom_signatures::{archive_formats, detect_platform, game_code, ps3_iso_sfo, zip_cartridge};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
@@ -82,6 +82,8 @@ pub(super) fn skipped_folder(path: &Path, console: Option<&Console>) -> bool {
             plain_path(&exefs) && plain_path(&main) && main.is_file()
         });
     extracted_switch || name.starts_with('.') || add_on_folder(path) || xbox360_data_folder(path)
+        // Aster 1.3.5: the numbered parts of an Xbox 360 package, beside it.
+        || (name.ends_with(".data") && crate::xenia_achievements::package_game(&path.with_extension("")).is_some())
         || (name == "storage" && path.parent().is_some_and(|parent| emudeck_root(parent) == Some(parent)))
         || matches!(name.as_str(), "bios" | "firmware" | "tools" | "emulators" | "saves" | "savestates" | "switch2"
             | "screenshots" | "images" | "artwork" | "cache" | "textures" | "node_modules"
@@ -305,7 +307,8 @@ fn ps3_game(path: &Path, root: &Path) -> Option<Rom> {
 }
 
 fn signed_ps3_iso(path: &Path) -> bool {
-    extension(path) == "iso" && detect_platform(path, "iso") == Some("ps3")
+    // The name first: a file without an extension would be opened to be told what it is.
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("iso")) && detect_platform(path, "iso") == Some("ps3")
 }
 
 pub(super) fn is_ps3_iso(path: &Path) -> bool {
@@ -403,10 +406,16 @@ pub(super) fn scan(root: &Path, mesen_only: bool) -> (Vec<RomPlatform>, bool) {
                     let ext = extension(path);
                     if ext == "vpk" && crate::vita3k_launch::title(path).is_none() { return false; }
                     let archive = cartridge_archive(path, &ext, named.map(|(console, _)| *console));
+                    let xbox_disc = ext == "cci" && detect_platform(path, &ext) == Some("xbox");
+                    if xbox_disc && later_part(path) { return false; }
                     let console = archive.as_ref().and_then(|archive| console_by_id(archive.platform))
+                        .or_else(|| xbox_disc.then(|| console_by_id("xbox")).flatten())
                         .or_else(|| CONSOLES.iter().filter(|console| profile_preset(console).is_some())
                         .find(|console| console.unique_extensions.contains(&ext.as_str()))
-                        .or_else(|| named.map(|(console, _)| *console).filter(|console| legacy_supports_shared(console, &ext))));
+                        .or_else(|| named.map(|(console, _)| *console).filter(|console| legacy_supports_shared(console, &ext)
+                            && (whole_archive(console) || !matches!(ext.as_str(), "zip" | "7z") || archive_has_game(console, &archive_formats(path, &ext)))))
+                        .or_else(|| (matches!(ext.as_str(), "md" | "smd" | "bin") && detect_platform(path, &ext) == Some("mega-drive"))
+                            .then(|| console_by_id("mega-drive")).flatten()));
                     let Some(console) = console else { return false };
                     if !legacy_file_format(console.id, &ext) || arcade_system_set(path, &ext, console.id) {
                         return false;
@@ -534,6 +543,7 @@ impl RomCandidate {
         let Some(parent) = path.parent() else { return };
         let ext = extension(path);
         if !console.shared_extensions.contains(&ext.as_str()) || arcade_system_set(path, &ext, console.id)
+            || (self.platform.is_none() && !self.candidates.contains(&console.id))
             || !inside_rom_folder(parent, root) || !inside_rom_folder(root, parent) {
             return;
         }
@@ -626,16 +636,17 @@ fn cartridge_archive(path: &Path, ext: &str, named: Option<&Console>) -> Option<
     if named.is_some_and(|console| matches!(console.id, "arcade" | "fbneo" | "dos" | "vita")) { return None; }
     match ext {
         "zip" => zip_cartridge(path),
-        // Not SNES from 7z: zipped SNES games go to a standalone Snes9x that is not known to read 7z. Core 3.4.0: the other
-        // cartridges' RetroArch cores open 7z as they open zip (RetroArch unpacks it for them).
-        "7z" => crate::rom_signatures::sevenz_cartridge(path).filter(|archive| archive.platform != "snes"),
+        // Aster 1.3.5: RetroArch opens both kinds for all its cartridge consoles (a standalone Snes9x or Mesen is given only zips,
+        // by its profile's formats in emulators.rs). Replaces Core 3.4.0's rule that left SNES out of 7z.
+        "7z" => crate::rom_signatures::sevenz_cartridge(path),
         _ => None,
     }
 }
 
 /// Core 3.4.0 (his 26 Dec "Retroarch doesn't open zip files n64", "melonds doesn't work with zip files"): the cartridge
 /// consoles whose emulator opens the game inside its zip or 7z as it is (RetroArch's cores, melonDS). Was GBA alone.
-pub(crate) const ARCHIVE_CARTRIDGES: &[&str] = &["gba", "nes", "gb", "gbc", "n64", "nds"];
+// Core 4.0.0 (Aster 1.3.5): SNES and Mega Drive too, now that RetroArch opens their zips and 7z.
+pub(crate) const ARCHIVE_CARTRIDGES: &[&str] = &["gba", "nes", "gb", "gbc", "n64", "nds", "snes", "mega-drive"];
 
 /// A cartridge identified inside an archive, for a console that launches it as the archive.
 fn gba_cartridge_archive(ext: &str, game: &RomCandidate) -> bool {
@@ -647,6 +658,7 @@ fn gba_cartridge_archive(ext: &str, game: &RomCandidate) -> bool {
 /// `game.iso`, `disc 2.bin`, the executable in a Wii U game's `code` folder) takes the name of
 /// the folder the game is kept in.
 fn shelf_title(path: &Path, ext: &str) -> String {
+    if ext == "god" { if let Some(name) = super::package_name(path) { return name; } }
     let stem = file_title(path);
     let lower = stem.to_ascii_lowercase();
     let word = lower.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, ' ' | '_' | '-' | '.'));
@@ -684,6 +696,27 @@ pub(super) fn arcade_system_set(path: &Path, ext: &str, platform: &str) -> bool 
     sets.binary_search(&id.as_str()).is_ok()
 }
 
+/// Arcade sets and DOS games are the archive itself, whatever is inside.
+fn whole_archive(console: &Console) -> bool { matches!(console.id, "arcade" | "fbneo" | "dos") }
+
+/// The folder of a cartridge console also keeps texture packs, cheats and manuals in archives: only one with a game inside
+/// is a game.
+fn archive_has_game(console: &Console, inside: &BTreeSet<String>) -> bool {
+    let core = crate::emulator_portable::retroarch_core_name(console.id);
+    // One folder often mixes what one core opens: Game Boy Color games in "gb", disk games in "nes".
+    whole_archive(console) || CONSOLES.iter()
+        .filter(|other| other.id == console.id || (core.is_some() && crate::emulator_portable::retroarch_core_name(other.id) == core))
+        .flat_map(|other| other.unique_extensions.iter().chain(other.shared_extensions)
+            .chain(crate::emulator_portable::retroarch_extensions(other.id)))
+        .any(|format| !matches!(*format, "zip" | "7z") && inside.contains(*format))
+}
+
+/// An Xbox disc split in two or more .cci files is opened by its first one.
+fn later_part(path: &Path) -> bool {
+    let Some((name, part)) = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.rsplit_once('.')) else { return false };
+    part.parse::<u8>().is_ok_and(|part| part > 1) && path.with_file_name(format!("{name}.1.cci")).is_file()
+}
+
 fn classify_file(path: &Path, ext: &str, named: Option<&Console>, signature: Option<&str>) -> Option<RomCandidate> {
     if let Some(archive) = cartridge_archive(path, ext, named) {
         let mut game = RomCandidate::new(display_path(path), archive.name, console_by_id(archive.platform), Evidence::Signature, Vec::new());
@@ -692,6 +725,9 @@ fn classify_file(path: &Path, ext: &str, named: Option<&Console>, signature: Opt
     }
     let mut possible = CONSOLES.iter().filter(|console| supports(console, ext)).peekable();
     possible.peek()?;
+    if ext == "cci" && signature == Some("xbox") && later_part(path) { return None; }
+    let inside = (matches!(ext, "zip" | "7z") && !named.is_some_and(whole_archive)).then(|| archive_formats(path, ext));
+    let has_game = |console: &Console| inside.as_ref().is_none_or(|inside| !supports(console, ext) || archive_has_game(console, inside));
     let (platform, evidence) = if let Some(console) = signature.and_then(console_by_id) {
         (Some(console), Evidence::Signature)
     } else if let Some(console) = named.filter(|console| supports(console, ext)) {
@@ -703,6 +739,10 @@ fn classify_file(path: &Path, ext: &str, named: Option<&Console>, signature: Opt
             // Request 152, the last resort: a game nothing else recognises belongs to the console its
             // folder is named for (roms\ps3, roms\ps2). It stays reassignable, as any folder match.
             _ => match named {
+                // A playlist this console cannot open would hide its own discs, and the other files belong to a game
+                // that is listed already.
+                Some(console) if matches!(ext, "m3u" | "m3u8") || matches!((console.id, ext),
+                    ("ps1", "mdf") | ("ps2", "mds") | ("arcade" | "fbneo", "chd")) => return None,
                 Some(console) => (console_by_id(console.id), Evidence::Folder),
                 None => (None, Evidence::Ambiguous),
             },
@@ -711,8 +751,9 @@ fn classify_file(path: &Path, ext: &str, named: Option<&Console>, signature: Opt
     if evidence != Evidence::Signature && platform.is_some_and(|c| arcade_system_set(path, ext, c.id)) {
         return None;
     }
+    if platform.is_some_and(|console| !has_game(console)) { return None; }
     let candidates = if platform.is_none() {
-        possible.filter(|c| !arcade_system_set(path, ext, c.id)).map(|c| c.id).collect()
+        possible.filter(|c| !arcade_system_set(path, ext, c.id) && has_game(c)).map(|c| c.id).collect()
     } else { Vec::new() };
     if platform.is_none() && candidates.is_empty() { return None; }
     let mut game = RomCandidate::new(display_path(path), shelf_title(path, ext), platform, evidence, candidates);
@@ -861,11 +902,14 @@ pub(crate) fn inspect_file(raw: &str, chosen: Option<&str>) -> Result<RomFileIns
     };
     let missing_parts = !selected_rom_parts_available(&path, parent);
     let gba_archive = gba_cartridge_archive(&ext, &game);
-    let platform = selected.filter(|console| !missing_parts && legacy_file_format(console.id, &ext) &&
+    // Azahar installs these instead of starting them: the setup says so, rather than losing them in silence.
+    let installs = |console: &Console| console.id == "3ds" && matches!(ext.as_str(), "cia" | "zcia");
+    let xbox_disc = |console: &Console| console.id == "xbox" && ext == "cci" && game.platform == Some("xbox");
+    let platform = selected.filter(|console| !missing_parts && (legacy_file_format(console.id, &ext) || installs(console)) &&
             if console.id == "ps3" { valid_ps3 }
             else if console.id == "vita" { game.platform == Some("vita") && game.evidence == Evidence::Signature }
             else if console.id == "ps4" && ext == "bin" { game.platform == Some("ps4") && game.evidence == Evidence::Signature }
-            else { supports(console, &ext) || (ARCHIVE_CARTRIDGES.contains(&console.id) && gba_archive) })
+            else { supports(console, &ext) || xbox_disc(console) || (ARCHIVE_CARTRIDGES.contains(&console.id) && gba_archive) })
         .and_then(|console| profile_preset(console).map(|preset| {
             let fallback = if matches!(console.id, "ps3" | "vita" | "ps4") && ext == "bin" { parent.parent().unwrap_or(parent) } else { parent };
             let folder = named.filter(|(named, _)| named.id == console.id).map_or(fallback, |(_, folder)| folder);
@@ -1391,6 +1435,7 @@ mod tests {
             ("scummvm", "Monkey Island.scummvm", "scummvm", "retroarch"),
             ("segacd", "Sonic.chd", "sega-cd", "retroarch"),
             ("megacd", "Sonic.chd", "sega-cd", "retroarch"),
+            ("saturn", "Nights.chd", "saturn", "mednafen"),
         ] {
             let dir = root.join(folder);
             fs::create_dir_all(&dir).unwrap();
@@ -1405,6 +1450,23 @@ mod tests {
             if preset == "retroarch" {
                 assert!(direct.retroarch_core.is_some());
             }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_archive_is_a_game_only_with_a_game_inside() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("aster-archive-games-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for (console, name, inside, game) in [("n64", "Mario.zip", "Mario.z64", true), ("n64", "Textures.zip", "MARIO#1.png", false),
+            ("n64", "Manual.zip", "manual.pdf", false), ("gb", "Tetris DX.zip", "Tetris DX.gbc", true)] {
+            let path = root.join(name);
+            let mut writer = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            writer.start_file(inside, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(b"data").unwrap();
+            writer.finish().unwrap();
+            assert_eq!(classify_file(&path, "zip", console_by_id(console), None).is_some(), game, "{name}");
         }
         fs::remove_dir_all(&root).unwrap();
     }

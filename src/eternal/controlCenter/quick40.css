@@ -1,0 +1,13 @@
+/* Core 4.0.0 (room slice, board M40Night, motion 84 "Night mode"): the Night mode tile's "What it does". Bars show the
+   sound's level: uneven without it, even with it; each bar changes 40 ms after the one before (scaleY, never height). */
+.core-night-picture { display: flex; align-items: center; gap: 2.2vh; margin-top: 1.6vh; }
+.core-night-label { position: relative; min-width: 13vh; height: 3vh; font-size: 2.2vh; font-weight: 650; }
+.core-night-label b { position: absolute; inset: 0; transition: opacity 350ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)),
+  transform 350ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.core-night-label b:last-child { opacity: 0; transform: translateX(calc(-1.6vh * var(--core-travel, 1))); }
+.core-night-picture.is-on .core-night-label b:first-child { opacity: 0; }
+.core-night-picture.is-on .core-night-label b:last-child { opacity: 1; transform: none; }
+.core-night-bars { display: flex; align-items: center; gap: .9vh; height: 7vh; }
+.core-night-bars i { width: 1.1vh; height: 100%; border-radius: .55vh; background: rgb(244 244 241 / .72); transform: scaleY(var(--loud));
+  transition: transform 360ms var(--core-ease-std, cubic-bezier(.2, .8, .2, 1)) calc(var(--n) * 40ms); }
+.core-night-picture.is-on .core-night-bars i { transform: scaleY(var(--calm)); background: var(--core-crimson, #E0314A); }

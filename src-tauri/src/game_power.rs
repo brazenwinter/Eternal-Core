@@ -2,7 +2,7 @@
 //! when Aster closes, and at the next start after a crash or a power cut. A mode the person picks meanwhile stays.
 
 use crate::{power_settings::{mode_named, swap_mode, Swapped}, store::AppState};
-use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Mutex}, time::Duration};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Mutex}, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 
 static APPLIED: Mutex<Option<Swapped>> = Mutex::new(None);
@@ -25,6 +25,7 @@ fn chosen(app: &AppHandle) -> Option<&'static str> {
 
 fn put_back(app: &AppHandle, applied: &mut Option<Swapped>, why: &str) {
     let Some(swapped) = applied.take() else { return };
+    if !swapped.changed() { return; }
     let kept = swapped.undo();
     // What Windows did not take back stays written down: the next start tries again.
     if swapped.left() { return crate::log::warn(&format!("power mode: the one before the game is not back yet ({why})")); }
@@ -34,10 +35,25 @@ fn put_back(app: &AppHandle, applied: &mut Option<Swapped>, why: &str) {
 
 /// On the disk before Windows is told, also if the power goes a moment later.
 fn write_down(path: &std::path::Path, before: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(before.as_bytes())?;
-    file.sync_all()
+    crate::store::write_whole(path, before.as_bytes())
+}
+
+/// A note still there is the mode Windows had before an earlier game: it goes back first, never under another one.
+fn owed(path: &std::path::Path) -> bool {
+    static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    if let Some(earlier) = Swapped::read(&text) {
+        let mut tried = TRIED.lock().unwrap_or_else(|error| error.into_inner());
+        if tried.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) { return true; }
+        earlier.undo();
+        if earlier.left() { *tried = Some(Instant::now()); return true; }
+        *tried = None;
+    }
+    let _ = std::fs::remove_file(path);
+    false
 }
 
 /// True while a game that has a mode of its own is running.
@@ -51,8 +67,11 @@ fn sync(app: &AppHandle) -> bool {
     put_back(app, &mut applied, "the game ended or its choice changed");
     let Some(mode) = wanted else { return chosen.is_some() };
     let path = file(app);
+    if path.as_deref().is_some_and(owed) { return true; }
     // Written before Windows is told: whatever happens next, the mode it had is known.
     let swapped = swap_mode(mode, |before| if let Some(path) = &path { let _ = write_down(path, before); });
+    // Windows refused it everywhere: nothing is owed. Kept, the note would undo the same mode chosen by hand later.
+    if !swapped.changed() { if let Some(path) = &path { let _ = std::fs::remove_file(path); } }
     crate::log::info(&format!("power mode: {mode} while the game runs{}", if swapped.changed() { "" } else { ", nothing to change" }));
     *applied = Some(swapped);
     true

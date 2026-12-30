@@ -16,12 +16,12 @@ import { openGameDetails, openSignIn, useStore } from "../../store";
 import type { Game } from "../../types";
 import { OptionsSheet, SHEET_ICONS, type SheetRow } from "../ui/OptionsSheet";
 import { useColumns } from "./columns";
-import { libraryByTitle, ROWS_STEP, rowsDrawn, xboxLine, type XboxFriend } from "./friendsRules";
+import { libraryByTitle, offerXboxMessages, ROWS_STEP, rowsDrawn, xboxLine, type XboxFriend } from "./friendsRules";
 import { useXboxFriendsOn } from "./open";
 import { CallDock, FriendBones, FriendColumn, FriendFace, FriendRow, FriendState, presenceText, type Leave, type RowPerson } from "./parts";
 import { openGameBar, readXboxFriends, useXboxFriends } from "./xbox";
 import { XboxMessagesStage, xboxRowPerson } from "./XboxChat"; // Core 3.5.0 (tour 14)
-import { eternalSettings, useEternal } from "../settings";
+import { eternalSettings, setEternal, useEternal } from "../settings";
 import { api, isTauri } from "../../api"; import { errorText } from "../../i18n"; import { toast } from "../../store"; import { core } from "../coreApi";
 import { PARTY_LEVELS, partyProgram, type MicApp, type MixerRow } from "../party/xboxParty"; // 3.4.0 (tour 36)
 
@@ -42,6 +42,8 @@ export function XboxPane({ active, priority, embedded }: {
   const feed = useXboxFriends(active && signedIn, root);
   const messagesOn = useEternal("xboxMessages") === true && !embedded; // the Control Center's card keeps the plain list
   const lastPlayed = useEternal("xboxLastPlayed") !== false;
+  // Core 4.0.0 (his 3.5.0 tour 8, "Messages not integrated"): until he chooses, the page's first row offers to turn messages on.
+  const offer = offerXboxMessages({ signedIn, messages: useEternal("xboxMessages"), asked: useEternal("xboxMessagesAsked"), embedded: !!embedded });
   const games = useStore((state) => state.games);
   const [drawn, setDrawn] = useState(ROWS_STEP);
   const [sheet, setSheet] = useState<XboxFriend | null>(null);
@@ -103,6 +105,7 @@ export function XboxPane({ active, priority, embedded }: {
     <div className="core-fr-stage is-friends">
       <FriendColumn id="list" area="list">
         <SetupScroll label={t("Friends")} frameClassName="is-panel-list core-fr-frame" className="core-fr-scroll">
+          {offer && <MessagesOffer />}
           {friends ? all.length ? <>
             <h3 className="core-fr-label">{t("Online, {count}", { count: online.length })}</h3>
             {online.length ? rows(online, 0) : <p className="core-fr-none">{t("Nobody's on right now")}</p>}
@@ -135,6 +138,24 @@ export function XboxPane({ active, priority, embedded }: {
     <OptionsSheet open={!!sheet} title={sheet?.name} context="Xbox" sections={[{ rows: sheet ? sheetRows(sheet) : [] }]} onClose={() => setSheet(null)}
       priority={embedded ? priority + 5 : undefined} host={embedded ? root.current?.ownerDocument : undefined} />
   </div>;
+}
+
+/** Core 4.0.0 (tour 8): "Turn on messages" (the same switch as Settings › Accounts › Xbox messages in Core), then a quiet
+ *  "Not now" that hides the offer for good; either is his choice, and the row doesn't come back. */
+function MessagesOffer() {
+  const choose = (on: boolean) => {
+    void api.log("info", `[core:friends] Xbox page: messages ${on ? "turned on" : "not now"} from the page's first row`);
+    void setEternal(on ? { xboxMessages: true, xboxMessagesAsked: true } : { xboxMessagesAsked: true }).catch((error) => toast(errorText(error), "warn"));
+  };
+  return <>
+    <button type="button" className="core-fr-bar core-fr-offer" data-fr-item="" data-fr-key="messages-on" data-fr-hint="Turn on" onClick={() => choose(true)}>
+      <span className="core-fr-bar-icon" aria-hidden="true">{SHEET_ICONS.note}</span>
+      <span className="core-fr-copy"><strong>{t("Turn on messages")}</strong><small>{t("Read and answer Xbox messages here. Uses your Xbox sign-in")}</small></span>
+    </button>
+    <button type="button" className="core-fr-bar core-fr-offer is-quiet" data-fr-item="" data-fr-key="messages-later" data-fr-hint="Select" onClick={() => choose(false)}>
+      <span className="core-fr-copy"><strong>{t("Not now")}</strong><small>{t("Settings › Accounts has it later")}</small></span>
+    </button>
+  </>;
 }
 
 /** Core 3.4.0 (tour 36, a safe attempt): while an Xbox party program uses the mic, its volume and his mic's mute, right here.

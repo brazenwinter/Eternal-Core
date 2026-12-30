@@ -5,6 +5,7 @@ import { errorText, t } from "../i18n";
 import { finishAfterYouTubeBackRelease, Layer, useInput, type Action } from "../input";
 import { closeYouTubeSite, useStore } from "../store";
 import { AsterLoader } from "./AsterLoader";
+import { youtubeX } from "../eternal/youtube/YouTubeSheet"; // Core 4.0.0
 import "./youtube-site.css";
 
 const priority = Layer.modal + 6;
@@ -131,10 +132,11 @@ export function YouTubeSite({ suspended, preview }: { suspended: boolean; previe
   useInput((action, _, phase, origin) => {
     if (phase === "release" || exiting.current) return "silent";
     if (action === "b" && !ready) closeYouTubeSite();
+    else if (action === "x" && ready && youtubeX()) return "silent"; // Core 4.0.0 (M35Skip): X is the page's one sheet (eternal/youtube/YouTubeSheet.tsx)
     else if (action === "a" && failure) retry();
     else if (Object.hasOwn(siteActions, action)) run(siteActions[action as keyof typeof siteActions], origin === "browserPad");
     return "silent";
-  }, priority, !suspended, (action: Action) => ready && ["up", "down", "left", "right"].includes(action));
+  }, priority, !suspended && !preview, (action: Action) => ready && ["up", "down", "left", "right"].includes(action));
 
   return <section ref={dialog} tabIndex={-1} className="youtube-site" data-suspended={suspended || undefined}
     inert={suspended} role="dialog" aria-modal={suspended ? undefined : true} aria-label="YouTube">

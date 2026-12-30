@@ -144,8 +144,11 @@ fn apply(request: &Request) -> Result<(), ()> {
         for id in &request.ids {
             if let Ok(key) = machine.open_subkey_with_flags(format!(r"{INSTALLS}\{id}"), KEY_READ | installs_view) {
                 let current: String = key.get_value("InstallDir").unwrap_or_default();
-                let elsewhere = !current.trim().is_empty() && !same_folder(&current, &request.dir)
-                    && Path::new(&current.replace('/', "\\")).join("uplay_install.state").is_file();
+                let place = current.trim().replace('/', "\\");
+                // A drive that is not there now says nothing about the game on it.
+                let away = Path::new(&place).ancestors().last().is_some_and(|root| root.has_root() && !root.is_dir());
+                let elsewhere = !place.is_empty() && !same_folder(&current, &request.dir)
+                    && (away || Path::new(&place).join("uplay_install.state").is_file());
                 if elsewhere { return Err(()); }
             }
         }

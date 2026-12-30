@@ -92,7 +92,7 @@
   /* Match the crossfade between the top-bar logo images. */
   --accent-fade-duration: 340ms;
   --accent-fade-ease: cubic-bezier(.22, .61, .36, 1);
-  transition: --accent var(--accent-fade-duration) var(--accent-fade-ease);
+  /* --accent itself fades in accentFade.ts: a transition here worked out the whole page forty times for each colour. */
   --aster-catalog-fade-height: 8rem;
   --shell-header-height: 7rem;
   --shell-header-right: 4.5rem;
@@ -185,8 +185,8 @@ html[data-mouse-idle] :is(.cc-fullscreen, .cc-fullscreen *, .app.is-ambient, .ap
 /* Physical motion clears the idle flags. Keep the actual splash cursor-free through its exit,
    without affecting the launcher dialogs, dashboard or layout preview. */
 html[data-shows~="launch-fade"][data-shows~="launch-fade"]:not(#shown):not([data-shows~="launch-fade-steam-dialog-shade"][data-shows~="launch-fade-steam-dialog-shade"]), html[data-shows~="launch-fade"][data-shows~="launch-fade"]:not(#shown):not([data-shows~="launch-fade-steam-dialog-shade"][data-shows~="launch-fade-steam-dialog-shade"]) body,
-html :is(.app > .launch-fade:not(:has(> .steam-dialog-shade)), [data-hide-launch-pointer]),
-html :is(.app > .launch-fade:not(:has(> .steam-dialog-shade)), [data-hide-launch-pointer]) * {
+html:not([data-shows~="launch-fade-steam-dialog-shade"]) .app > .launch-fade, html:not([data-shows~="launch-fade-steam-dialog-shade"]) .app > .launch-fade *,
+html [data-hide-launch-pointer][data-hide-launch-pointer][data-hide-launch-pointer], html [data-hide-launch-pointer][data-hide-launch-pointer][data-hide-launch-pointer] * {
   cursor: none !important;
 }
 /* A click wave can already be in progress when the player presses Play. */

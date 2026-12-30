@@ -1,22 +1,46 @@
-/* Core 3.4.0 (Tour31Shop): AMOLED black, gunmetal at rest, crimson for the step he is on. Sizes in vh so the line is the
-   drawing's 56 px at 1080p on any screen. Transform and opacity only for motion. */
-html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; cursor: none;
+/* Core 4.0.0 (drawing 69, T35Shop): AMOLED black, the drawing's sizes at 1080p. The window is the line itself (128 px at 1080p),
+   so --u is one drawing pixel at any screen size. Transform and opacity only for motion. */
+html, body { margin: 0; height: 100%; background: #000; color: #f4f4f1; overflow: hidden; cursor: none;
   font-family: "Google Sans Flex", "Segoe UI Variable Text", "Segoe UI", sans-serif; }
-.bar { box-sizing: border-box; height: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  padding: 0 2.2vh; gap: 2vh; border-bottom: .1vh solid #23282E; }
-.what { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
-.what strong { font-size: 2vh; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.what span { font-size: 1.45vh; color: rgba(255,255,255,.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.steps { display: flex; gap: 2.6vh; list-style: none; margin: 0; padding: 0; font-size: 1.6vh; color: rgba(255,255,255,.5); }
-.steps li { display: flex; align-items: center; gap: .8vh; position: relative; transition: color 200ms cubic-bezier(.2,0,0,1); }
-.steps .n { display: inline-grid; place-items: center; width: 2.4vh; height: 2.4vh; border-radius: 50%; border: .12vh solid #23282E;
-  font-size: 1.3vh; transition: transform 200ms cubic-bezier(.2,0,0,1); }
-.steps li.done { color: rgba(255,255,255,.78); }
-.steps li.done .n { background: #23282E; }
-.steps li.now { color: #fff; }
-.steps li.now .n { background: var(--accent, #E0314A); border-color: transparent; transform: scale(1.08); }
-.steps li.now::after { content: ""; position: absolute; left: 0; right: 0; bottom: -.9vh; height: .2vh; background: #fff;
-  transform-origin: left; animation: line 240ms cubic-bezier(.2,0,0,1) both; }
-@keyframes line { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
-time { justify-self: end; font-size: 1.7vh; color: rgba(255,255,255,.78); font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .steps li, .steps .n { transition: none; } .steps li.now::after { animation: none; } }
+:root { --u: calc(100vh / 128); --accent: #E0314A; }
+.bar { box-sizing: border-box; height: 100%; display: flex; align-items: center; padding: 0 calc(var(--u) * 104);
+  border-bottom: calc(var(--u) * 1.5) solid rgb(244 244 241 / .14); }
+.art { flex: none; width: calc(var(--u) * 156); height: calc(var(--u) * 88); border-radius: calc(var(--u) * 14); overflow: hidden;
+  background: #0b0b0c; margin-right: calc(var(--u) * 24); }
+.art img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity 240ms cubic-bezier(.2,0,0,1); }
+.art img.on { opacity: 1; }
+.art.none { display: none; }
+.what { position: relative; display: flex; flex-direction: column; min-width: 0; width: calc(var(--u) * 380); line-height: 1.25; flex: none; }
+.what strong { font-size: calc(var(--u) * 34); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.what span { font-size: calc(var(--u) * 23); font-weight: 600; color: rgb(244 244 241 / .72); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; transition: opacity 200ms cubic-bezier(.2,0,0,1), transform 200ms cubic-bezier(.2,0,0,1); }
+.what .note { position: absolute; left: 0; right: 0; bottom: 0; color: #f4f4f1; opacity: 0; transform: translateY(30%); }
+.what.noting #detail { opacity: 0; transform: translateY(-30%); }
+.what.noting .note { opacity: 1; transform: none; }
+.price { flex: none; min-width: calc(var(--u) * 200); margin-left: calc(var(--u) * 26); font-size: calc(var(--u) * 46); font-weight: 700;
+  letter-spacing: -.02em; white-space: nowrap; }
+.steps { display: flex; gap: calc(var(--u) * 34); list-style: none; margin: 0 0 0 calc(var(--u) * 40); padding: 0; flex: none;
+  font-size: calc(var(--u) * 23); font-weight: 650; color: rgb(244 244 241 / .58); }
+.steps li { display: flex; align-items: center; gap: calc(var(--u) * 10); transition: color 240ms cubic-bezier(.2,0,0,1); white-space: nowrap; }
+.steps .n { position: relative; display: inline-grid; place-items: center; width: calc(var(--u) * 32); height: calc(var(--u) * 32);
+  border-radius: 50%; box-shadow: inset 0 0 0 calc(var(--u) * 2) rgb(244 244 241 / .3); font-size: calc(var(--u) * 19); font-weight: 700; }
+.steps .n::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #f4f4f1; transform: scale(0); opacity: 0;
+  transition: transform 240ms cubic-bezier(.16,1,.3,1), opacity 160ms linear; z-index: -1; }
+.steps .n { z-index: 0; }
+.steps li.done { color: rgb(244 244 241 / .78); }
+.steps li.done .n { box-shadow: inset 0 0 0 calc(var(--u) * 2) rgb(244 244 241 / .55); }
+.steps li.now { color: #f4f4f1; }
+.steps li.now .n { color: #0b0b0c; box-shadow: none; }
+.steps li.now .n::before { transform: scale(1); opacity: 1; }
+.go { margin-left: auto; flex: none; display: flex; align-items: center; gap: calc(var(--u) * 16); height: calc(var(--u) * 68);
+  padding: 0 calc(var(--u) * 28) 0 calc(var(--u) * 24); border-radius: calc(var(--u) * 18); background: #f4f4f1; color: #0b0b0c;
+  font-size: calc(var(--u) * 25); font-weight: 650; white-space: nowrap; transition: transform 180ms cubic-bezier(.2,0,0,1); }
+.go svg { width: calc(var(--u) * 26); height: calc(var(--u) * 26); }
+.go.pulse { animation: pulse 420ms cubic-bezier(.2,0,0,1); }
+@keyframes pulse { 0% { transform: scale(1); } 35% { transform: scale(.95); } 100% { transform: scale(1); } }
+/* With Windows' animations turned off, everything fades instead. */
+@media (prefers-reduced-motion: reduce) {
+  .what span, .steps .n::before { transition: opacity 160ms linear; }
+  .what .note, .what.noting #detail, .steps .n::before { transform: none; }
+  .go.pulse { animation: none; }
+}

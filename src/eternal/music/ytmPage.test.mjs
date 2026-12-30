@@ -72,3 +72,22 @@ test("an episode carries its resume point and whether it is a video", async () =
   const show = await bridge.call("show", { id: "MPSPshow1" });
   assert.deepEqual(plain(show.episodes.map((episode) => [episode.start, episode.video])), [[905, true], [1800, false], [0, false]]);
 });
+
+// Core 4.0.0 (his 3.5.0 tour 14): Up next, X, then A saves it as a playlist.
+test("Up next saves as a private playlist by YouTube Music's own create, uploads in it where YouTube Music takes them", async () => {
+  const A = "aaaaaaaaaaa", B = "bbbbbbbbbbb", U = "uuuuuuuuuuu";
+  const taken = page({ browse: (body) => ({ playlistId: "PLmade1" }) });
+  const answer = await taken.bridge.call("savePlaylist", { title: "Saturday, January 9", videoIds: [A, U, B, "bad"], uploads: [U] });
+  assert.deepEqual(plain(answer), { saved: true, count: 3, leftOut: 0, playlistId: "PLmade1" });
+  assert.equal(taken.sent[0].path, "/playlist/create");
+  assert.deepEqual(plain(taken.sent[0].body), { title: "Saturday, January 9", description: "", privacyStatus: "PRIVATE", videoIds: [A, U, B] });
+  // YouTube Music turns the list down with an upload in it: made again without, and the answer says one was left out.
+  const refused = page({ browse: (body) => { if (body.videoIds.includes(U)) throw new Error("400"); return { playlistId: "PLmade2" }; } });
+  const second = await refused.bridge.call("savePlaylist", { title: "Saturday, January 9", videoIds: [A, U, B], uploads: [U] });
+  assert.deepEqual(plain(second), { saved: true, count: 2, leftOut: 1, playlistId: "PLmade2" });
+  assert.deepEqual(plain(refused.sent.at(-1).body.videoIds), [A, B]);
+  // Nothing to save, nothing sent.
+  const empty = page();
+  assert.equal((await empty.bridge.call("savePlaylist", { title: "x", videoIds: [] })).saved, false);
+  assert.equal(empty.sent.length, 0);
+});

@@ -4,6 +4,8 @@
 // (A opens the Bluetooth panel, where every pad's battery is). They come into Aster's Quick settings through the doors
 // Sound, Microphone and Bluetooth already use (audioMenu.tsx: the tiles' ids, `coreQuickControls` for the Display and
 // System groups), so pins, Show all and reordering treat them like any other tile.
+// Core 4.0.0 (board M40Night): Sleep is the one tile with its own X. A sleeps now; X sets "sleep when downloads finish", or
+// cancels it (`x` on the control; the card and Start's Quick settings ask `coreTileX` before X's usual job).
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -20,11 +22,17 @@ import { core } from "../coreApi";
 import { shortDeviceName } from "./audioNames";
 import { openBluetoothPanel, useBluetoothDevices } from "./bluetoothPanel";
 import "./quick23.css";
+import "./quick40.css"; // Core 4.0.0 (room slice): Night mode and Sleep after downloads
+import { sleepNowFromTile, toggleNightMode, toggleSleepAfterDownloads, useSleepAfter } from "../screens/room/actions";
+import { eternalSettings } from "../settings";
+import { pendingDownloads } from "../screens/room/roomRules.ts";
+import { downloadsNow } from "../screens/room/actions";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
 
 export const CORE_EXTRA_PINS = {
   power: "core-power", output: "core-output", gameMode: "core-gamemode", autoHdr: "core-autohdr", vrr: "core-vrr",
   network: "core-network", pads: "core-pads",
+  night: "core-night", sleepAfter: "core-sleep-after", // Core 4.0.0 (room slice, board M40Night)
 } as const;
 export type ExtraPin = (typeof CORE_EXTRA_PINS)[keyof typeof CORE_EXTRA_PINS];
 export const CORE_EXTRA_PIN_IDS = Object.values(CORE_EXTRA_PINS) as string[];
@@ -98,7 +106,9 @@ async function nextPlan() {
   } catch (error) { notify(errorText(error), "warn"); void readAll(); }
 }
 
-type Control = { id: string; label: string; icon: string; kind: "action"; detail?: string; run: () => void };
+type Control = { id: string; label: string; icon: string; kind: "action"; detail?: string; run: () => void;
+  /** Core 4.0.0: X does this instead of moving or pinning the tile (only Sleep has one). */
+  x?: () => void };
 
 const onOff = (value: boolean | null | undefined) => value == null ? "–" : t(value ? "On" : "Off");
 const planName = (power: PowerStatus | null) => power?.plans.find((plan) => plan.id === power.activePlan)?.name ?? null;
@@ -126,6 +136,11 @@ export function coreQuickControls(group: "display" | "system", quick?: Quick | n
       run: () => void setExtra(CORE_EXTRA_PINS.gameMode, "game_mode", !value(CORE_EXTRA_PINS.gameMode, extras?.gameMode)) },
     { id: CORE_EXTRA_PINS.network, label: t("Network"), icon: "networkLink", kind: "action", detail: networkText(network, quick), run: () => void readNetwork() },
     { id: CORE_EXTRA_PINS.pads, label: t("Controllers"), icon: "gamepad", kind: "action", detail: padBatteries() || t("None on"), run: () => openBluetoothPanel() },
+    // Core 4.0.0 (room slice, board M40Night): two small ones for late evenings.
+    { id: CORE_EXTRA_PINS.night, label: t("Night mode"), icon: "audioWave", kind: "action", detail: onOff(eternalSettings().nightMode), run: () => void toggleNightMode() },
+    // A sleeps now (Sleep's meaning in the Control Center); X on Sleep: sleep when downloads finish, or cancel it.
+    { id: CORE_EXTRA_PINS.sleepAfter, label: t("Sleep"), icon: "gamingMode", kind: "action",
+      detail: useSleepAfter.getState().armedAt ? t("After downloads") : t("Off"), run: () => void sleepNowFromTile(), x: () => toggleSleepAfterDownloads() },
   ];
 }
 
@@ -154,7 +169,24 @@ const LINES: Partial<Record<ExtraPin, (state: State) => string | null>> = {
   [CORE_EXTRA_PINS.autoHdr]: () => t("For games made without HDR"),
   [CORE_EXTRA_PINS.vrr]: () => t("Smoother windowed games"),
   [CORE_EXTRA_PINS.network]: () => t("A reads it again"),
+  [CORE_EXTRA_PINS.night]: () => eternalSettings().nightMode ? t("Off by itself in the morning") : t("Loud parts sink, voices rise"),
+  [CORE_EXTRA_PINS.sleepAfter]: () => sleepTileLine(!!useSleepAfter.getState().armedAt, pendingDownloads(downloadsNow.rows).length),
 };
+
+/** The Sleep tile's quiet line: what A and X do now (board M40Night: "Sleep when downloads finish: X on Sleep"). */
+export function sleepTileLine(armed: boolean, pending: number): string {
+  if (armed) return t("Any button cancels");
+  return pending ? t("A now, X when downloads finish") : t("A sleeps now");
+}
+
+/** Core 4.0.0: X on a tile that has its own X (Sleep). Runs it and says so; false: X does its usual job (move or pin). */
+export function coreTileX(id: string, quick?: Quick | null): boolean {
+  if (id !== CORE_EXTRA_PINS.sleepAfter) return false;
+  const x = coreQuickControls("system", quick).find((control) => control.id === id)?.x;
+  if (!x) return false;
+  x();
+  return true;
+}
 
 export function CoreExtraTile({ id, device, focused, dashboard, onFocus, activate }: {
   id: ExtraPin; device: QuickDevice; focused?: boolean; dashboard?: boolean; onFocus?: () => void; activate: () => void;
@@ -163,6 +195,8 @@ export function CoreExtraTile({ id, device, focused, dashboard, onFocus, activat
   const state = useQuickExtras();
   useEffect(() => { if (dashboard) placeProposedOnce(); }, [dashboard]);
   useControllerBatteries(); // the Controllers tile follows the batteries
+  useSleepAfter(); // Core 4.0.0: the Sleep tile follows the watch
+  useStore((s) => s.settings?.aster?.eternal?.nightMode); // Core 4.0.0: the Night mode tile follows the setting
   const bluetooth = useBluetoothDevices(id === CORE_EXTRA_PINS.pads);
   const control = [...coreQuickControls("display", device.quick), ...coreQuickControls("system", device.quick), ...outputControl(device)].find((entry) => entry.id === id);
   if (!control) return null;
@@ -219,4 +253,17 @@ export function placeProposedOnce() {
   const settings = useStore.getState().settings;
   if (!settings || settings.aster?.coreQuickPins23 || !lastPins) return;
   void patchAster({ quickPins: lastPins, coreQuickPins23: true }).catch(quiet("settings", "the quick settings' pins weren't saved"));
+}
+
+/** Core 4.0.0 (room slice, board M40Night "What it does", motion 84 "Night mode"): loud parts sink and quiet ones rise, one
+ *  after the other. Shown under Quick settings while the Night mode tile has the focus. */
+const NIGHT_BARS = [0.9, 0.25, 0.7, 0.2, 1, 0.3, 0.8, 0.22, 0.95, 0.28, 0.75, 0.24];
+export function NightPicture({ on }: { on: boolean }) {
+  return <div className={`core-night-picture${on ? " is-on" : ""}`} aria-label={t("What it does")}>
+    <span className="core-night-label"><b>{t("Without it")}</b><b>{t("Night mode")}</b></span>
+    <div className="core-night-bars">{NIGHT_BARS.map((loud, n) => {
+      const calm = 0.45 + (loud - 0.6) * 0.35;
+      return <i key={n} style={{ ["--loud" as string]: loud, ["--calm" as string]: calm, ["--n" as string]: n }} />;
+    })}</div>
+  </div>;
 }

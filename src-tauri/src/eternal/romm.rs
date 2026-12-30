@@ -624,6 +624,14 @@ pub async fn install(app: tauri::AppHandle, address: String, id: u64) -> Result<
                 !canceled(id)
             }).await
         }.await;
+        // Core 4.0.0 (his 29 Dec note): an Xbox 360 package with no extension is checked as the library's scan checks it.
+        let result = match result {
+            Ok(()) if game.console == "xbox360" => {
+                let path = file.clone();
+                tauri::async_runtime::spawn_blocking(move || super::romm_files::xbox360_check(&path)).await.unwrap_or_else(|error| Err(error.to_string()))
+            }
+            other => other,
+        };
         match &result {
             Ok(()) => log(&format!("install {id}: file ready at {}", file.display())),
             Err(error) if error == CANCELED => log(&format!("install {id}: canceled")),

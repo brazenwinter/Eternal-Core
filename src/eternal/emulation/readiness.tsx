@@ -22,6 +22,7 @@ import { quiet } from "../notices/problem";
 import { consolesToCheck, playLabel, actionLabel, readySummary, type ReadyState } from "./readinessRules";
 import { consoleShortName, tileName } from "./consoleShort";
 import { openCoreMove, setUpConsole } from "./coreSetup"; // Core 3.2.0 (tour E3/E5)
+import { gameFileGone } from "./romGone"; // Core 4.0.0: a game whose file went while Core ran
 
 export type ConsoleReady = { console: string; name: string; state: ReadyState; line: string; emulator: string | null; profileId: string | null };
 export type PlayCheck = { blocking: boolean; note: string | null; line: string | null };
@@ -170,9 +171,12 @@ export function usePlayCheck(game: Game | null | undefined): PlayCheck | undefin
   useEffect(() => {
     if (!id || !isTauri) return;
     let live = true;
-    void core<PlayCheck>("emulation_play_check", { id }).then((found) => {
-      if (live) useReadiness.setState((state) => ({ checks: { ...state.checks, [id]: found } }));
-    }).catch(quiet("emulation", "the Play check didn't run"));
+    // Core 4.0.0 (his 29 Dec Xbox 360 note): a game whose file went while Core ran leaves first (romGone.ts), and its page
+    // moves to the RomM server's tile with Install.
+    void gameFileGone(useStore.getState().games.find((entry) => entry.id === id)).then((gone) => gone ? undefined
+      : core<PlayCheck>("emulation_play_check", { id }).then((found) => {
+        if (live) useReadiness.setState((state) => ({ checks: { ...state.checks, [id]: found } }));
+      })).catch(quiet("emulation", "the Play check didn't run"));
     return () => { live = false; };
   }, [id]);
   return check;

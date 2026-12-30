@@ -1,0 +1,112 @@
+/* Core 4.0.0 (board M40Page): Now, drawn at 1920 by 1080. var(--u) is one board pixel on any monitor; var(--px) is the same
+   for letters, times his size (setting dockScale, room's setup). Main lines 74 px and up, second lines 42 to 54, nothing under
+   40 (sizes.test.mjs reads this file). The bottom 96 px stay free for the strip. Beside a game nothing here moves. */
+.dock-now { position: absolute; inset: 0 0 calc(96 * var(--u)) 0; }
+.dock-now-clock { position: absolute; left: calc(96 * var(--u)); top: calc(150 * var(--u)); display: flex; align-items: baseline;
+  gap: calc(20 * var(--u)); font-variant-numeric: tabular-nums; line-height: 1; }
+.dock-now-clock b { font-size: calc(250 * var(--px)); font-weight: 700; letter-spacing: -.04em; }
+.dock-now-clock i { font-style: normal; font-size: calc(75 * var(--px)); font-weight: 650; color: var(--dock-ink-2); }
+.dock-now.is-home .dock-now-clock b { font-size: calc(230 * var(--px)); }
+.dock-now.is-home .dock-now-clock i { font-size: calc(69 * var(--px)); }
+.dock-now-clock.is-small { position: static; }
+.dock-now-clock.is-small b { font-size: calc(74 * var(--px)); font-weight: 650; }
+.dock-now-clock.is-small i { font-size: calc(44 * var(--px)); }
+
+/* Beside a game */
+.dock-now-game { position: absolute; left: calc(100 * var(--u)); top: calc(452 * var(--u)); margin: 0; max-width: calc(1040 * var(--u));
+  font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-cheevos { position: absolute; right: calc(96 * var(--u)); top: calc(176 * var(--u)); width: calc(640 * var(--u)); text-align: right; }
+.dock-now-cheevos b { display: block; font-size: calc(128 * var(--px)); line-height: 1.25; font-weight: 700; letter-spacing: -.02em; }
+.dock-now-cheevos span { display: block; font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); }
+.dock-now-cheevos em { display: block; margin-top: calc(16 * var(--u)); font-style: normal; font-size: calc(46 * var(--px)); line-height: 1.25; font-weight: 600;
+  color: var(--dock-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-bar { position: relative; height: calc(12 * var(--u)); border-radius: calc(6 * var(--u)); background: rgb(244 244 241 / .22); overflow: hidden; }
+.dock-now-bar i { position: absolute; inset: 0; background: #f4f4f1; border-radius: inherit; transform-origin: 0 50%; }
+.dock-now-bar.is-cheevos { height: calc(16 * var(--u)); border-radius: calc(8 * var(--u)); margin-top: calc(26 * var(--u)); background: rgb(244 244 241 / .2); }
+
+.dock-now-music, .dock-now-friends { position: absolute; top: calc(600 * var(--u)); height: calc(320 * var(--u)); border-radius: calc(36 * var(--u));
+  background: rgb(0 0 0 / .55); box-shadow: inset 0 0 0 calc(2.5 * var(--u)) rgb(244 244 241 / .16); }
+.dock-now-music { left: calc(96 * var(--u)); width: calc(1030 * var(--u)); }
+.dock-now-music > img, .dock-now-music > .dock-now-cover { position: absolute; left: calc(35 * var(--u)); top: calc(35 * var(--u)); width: calc(250 * var(--u));
+  height: calc(250 * var(--u)); border-radius: calc(26 * var(--u)); object-fit: cover; }
+.dock-now-music > strong { position: absolute; left: calc(330 * var(--u)); right: calc(40 * var(--u)); top: calc(42 * var(--u)); font-size: calc(76 * var(--px));
+  line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-music > span { position: absolute; left: calc(330 * var(--u)); right: calc(40 * var(--u)); top: calc(144 * var(--u)); font-size: calc(50 * var(--px));
+  line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-music > .dock-now-bar { position: absolute; left: calc(330 * var(--u)); top: calc(262 * var(--u)); width: calc(650 * var(--u)); }
+.dock-now-music.is-focus, .dock-now-tile.is-focus, .dock-now-song.is-focus, .dock-now-times.is-focus { box-shadow: 0 0 0 calc(7 * var(--u)) var(--dock-ring), 0 0 calc(50 * var(--u)) var(--dock-ring-glow); }
+.dock-now-friends { left: calc(1160 * var(--u)); width: calc(664 * var(--u)); }
+.dock-now-friend { position: absolute; left: 0; right: 0; height: calc(104 * var(--u)); }
+.dock-now-friend:nth-child(1) { top: calc(34 * var(--u)); }
+.dock-now-friend:nth-child(2) { top: calc(180 * var(--u)); }
+.dock-now-friend .dock-face { left: calc(36 * var(--u)); top: 0; }
+.dock-now-friend strong { position: absolute; left: calc(174 * var(--u)); right: calc(30 * var(--u)); top: calc(-8 * var(--u)); font-size: calc(58 * var(--px));
+  line-height: 1.1; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-friend span { position: absolute; left: calc(174 * var(--u)); right: calc(30 * var(--u)); top: calc(58 * var(--u)); font-size: calc(42 * var(--px));
+  line-height: 1.25; font-weight: 600; color: var(--dock-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-friends .dock-quiet { position: absolute; left: calc(36 * var(--u)); top: calc(120 * var(--u)); margin: 0; }
+
+/* A face: 104 px, a green dot for someone who is on */
+.dock-face { position: absolute; width: calc(104 * var(--u)); height: calc(104 * var(--u)); border-radius: 50%; background: #23282E; display: grid;
+  place-items: center; font-size: calc(48 * var(--px)); font-weight: 700; }
+.dock-face img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.dock-face i { position: absolute; left: calc(77.5 * var(--u)); top: calc(77.5 * var(--u)); width: calc(31.2 * var(--u)); height: calc(31.2 * var(--u));
+  border-radius: 50%; background: #4fd58b; box-shadow: 0 0 0 calc(4.7 * var(--u)) #000; }
+
+/* With no game */
+.dock-now-day { position: absolute; right: calc(96 * var(--u)); top: calc(172 * var(--u)); width: calc(900 * var(--u)); text-align: right; }
+.dock-now-day b { display: block; font-size: calc(78 * var(--px)); line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-day span { display: block; margin-top: calc(14 * var(--u)); font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); }
+.dock-now-day strong { display: block; margin-top: calc(12 * var(--u)); font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 600; }
+.dock-now-song { position: absolute; left: calc(96 * var(--u)); top: calc(446 * var(--u)); right: calc(96 * var(--u)); height: calc(120 * var(--u)); border-radius: calc(22 * var(--u)); }
+.dock-now-song > img, .dock-now-song > .dock-now-cover { position: absolute; left: 0; top: 0; width: calc(120 * var(--u)); height: calc(120 * var(--u));
+  border-radius: calc(22 * var(--u)); object-fit: cover; }
+.dock-now-song strong { position: absolute; left: calc(150 * var(--u)); top: 0; right: 0; font-size: calc(62 * var(--px)); line-height: 1.25; font-weight: 650;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-song span { position: absolute; left: calc(150 * var(--u)); top: calc(78 * var(--u)); right: 0; font-size: calc(42 * var(--px)); line-height: 1.25;
+  font-weight: 600; color: var(--dock-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-tiles { position: absolute; left: calc(96 * var(--u)); right: calc(96 * var(--u)); top: calc(630 * var(--u)); height: calc(290 * var(--u));
+  display: grid; grid-template-columns: repeat(3, calc(552 * var(--u))); gap: calc(36 * var(--u)); }
+.dock-now-tiles.is-windows { top: calc(600 * var(--u)); height: calc(320 * var(--u)); }
+.dock-now-tile { position: relative; border-radius: calc(36 * var(--u)); overflow: visible; background: #23282E; }
+.dock-now-tile > img, .dock-now-tile > .dock-now-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; opacity: .55; }
+.dock-now-tile strong { position: absolute; left: calc(38 * var(--u)); right: calc(38 * var(--u)); bottom: calc(96 * var(--u)); font-size: calc(62 * var(--px));
+  line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 calc(2 * var(--u)) calc(12 * var(--u)) rgb(0 0 0 / .6); }
+.dock-now-tile span { position: absolute; left: calc(38 * var(--u)); right: calc(38 * var(--u)); bottom: calc(32 * var(--u)); font-size: calc(44 * var(--px));
+  line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-now-cover { display: block; background: linear-gradient(150deg, #3a1a2a, #12141a); }
+
+/* The short white line under the focused thing (Core's focus) */
+.dock-now .dock-line { position: absolute; left: calc(40 * var(--u)); bottom: calc(22 * var(--u)); width: calc(70 * var(--u)); height: calc(7 * var(--u));
+  border-radius: calc(4 * var(--u)); background: #fff; }
+
+/* A game starting */
+.dock-now-launch { position: absolute; inset: 0; display: grid; align-content: center; padding: 0 calc(96 * var(--u)); }
+.dock-now-art { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: .22; mask-image: linear-gradient(90deg, transparent, #000 60%); }
+.dock-now-launch h1 { position: relative; margin: 0; font-size: calc(110 * var(--px)); line-height: 1.1; font-weight: 700; }
+.dock-now-launch p { position: relative; margin: calc(18 * var(--u)) 0 0; font-size: calc(54 * var(--px)); font-weight: 600; color: var(--dock-ink-2); }
+
+/* A film on the TV */
+.dock-now-film, .dock-now-lyrics { position: absolute; inset: calc(120 * var(--u)) calc(96 * var(--u)) 0 calc(96 * var(--u)); }
+.dock-now-film h1 { margin: calc(40 * var(--u)) 0 0; font-size: calc(110 * var(--px)); line-height: 1.1; font-weight: 700; }
+.dock-now-film > p { margin: calc(16 * var(--u)) 0 0; font-size: calc(54 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); }
+.dock-now-times { position: relative; display: inline-flex; flex-direction: column; gap: calc(8 * var(--u)); margin-top: calc(48 * var(--u));
+  padding: calc(18 * var(--u)) calc(28 * var(--u)); border-radius: calc(26 * var(--u)); }
+.dock-now-times strong { font-size: calc(74 * var(--px)); line-height: 1.2; font-weight: 700; }
+.dock-now-times span { font-size: calc(50 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); }
+.dock-now-next { margin-top: calc(40 * var(--u)); }
+
+/* A song alone: its words, line by line */
+.dock-now-lyrics { display: flex; gap: calc(80 * var(--u)); align-items: center; }
+.dock-now-lyrics > img, .dock-now-lyrics > .dock-now-cover { width: calc(440 * var(--u)); height: calc(440 * var(--u)); border-radius: calc(26 * var(--u)); object-fit: cover; flex: none; }
+.dock-now-lyrics > div { min-width: 0; }
+.dock-now-lyrics h1 { margin: calc(24 * var(--u)) 0 0; font-size: calc(92 * var(--px)); line-height: 1.1; font-weight: 700; }
+.dock-now-lyrics p { margin: calc(10 * var(--u)) 0 0; font-size: calc(54 * var(--px)); font-weight: 600; color: var(--dock-ink-2); }
+.dock-now-line { margin-top: calc(48 * var(--u)); display: flex; flex-direction: column; gap: calc(14 * var(--u));
+  animation: dock-now-line var(--core-dur-3) var(--core-ease-out) both; }
+.dock-now-line strong { font-size: calc(74 * var(--px)); line-height: 1.2; font-weight: 700; }
+.dock-now-line span { font-size: calc(48 * var(--px)); line-height: 1.25; color: rgb(244 244 241 / .45); }
+.dock-now.is-still .dock-now-line { animation: none; }
+@keyframes dock-now-line { from { opacity: 0; transform: translateY(calc(14 * var(--u) * var(--core-travel, 1))); } }
+
+.dock-now-idle { position: absolute; inset: 0; opacity: .35; }

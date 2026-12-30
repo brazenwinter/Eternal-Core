@@ -23,7 +23,7 @@
   font-size: .95rem; font-weight: 650; color: rgb(244 244 241 / .62); pointer-events: none; }
 .core-cw-peek-arrow { font-size: .8rem; }
 .app.is-ambient ~ .core-cw-peek, .app.is-ambient .core-cw-peek { opacity: 0; }
-.core-cw { position: fixed; z-index: 27; left: 0; right: 0; bottom: 0; padding: 1.6rem 4.5rem 1.4rem var(--pad-x, 6.5rem);
+.core-cw { position: fixed; z-index: 27; left: 0; right: 0; bottom: 0; padding: 1.6rem 4.5rem 2.6rem var(--pad-x, 6.5rem); /* 4.0.0 (tour 3): room under the last line */
   background: linear-gradient(0deg, #000 0%, rgb(0 0 0 / .92) 70%, transparent 100%); animation: core-cw-rise var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
 .core-cw[data-reduced] { animation: core-cw-fade-in var(--core-dur-2, 200ms) ease both; }
 .core-cw.is-closing { animation: core-cw-sink var(--core-dur-3, 320ms) var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)) both; pointer-events: none; }
@@ -80,3 +80,24 @@
   :root:not(.core-aster-mode) .bg.bg-home .bg-trailer-layer { transition: opacity .6s ease; }
   :root:not(.core-aster-mode) .bg.bg-home .bg-shade { transition: opacity 1.6s var(--ease), transform 1.6s var(--ease); }
 }
+
+/* Core 4.0.0 (his 3.5.0 tour, item 3, proven at his TV's 1280x720: the row lifted the stage so far that the game's name ran
+   into the Core logo, the rows almost touched, and the last game kept its white outline beside the red one). While the row is
+   up: the game's name and logo fade away (fast, 200 ms; they come back with Home's own slow fade when it sinks), the games row
+   dims and drops its outline, and the room goes between the two rows (2rem, continueWatching.tsx CW_GAP_REM) and under the
+   row's last line (its foot, above). Opacity only, on Core's tokens; Aster mode keeps Aster's Home. */
+:root.core-cw-up:not(.core-aster-mode) .home > .hero-layer { opacity: 0;
+  transition: opacity var(--core-dur-2, 200ms) var(--core-ease-std, ease), translate var(--core-dur-3) var(--core-ease-std); }
+:root.core-cw-up:not(.core-aster-mode) .home > .shelf { opacity: .38;
+  transition: opacity var(--core-dur-2, 200ms) var(--core-ease-std, ease), translate var(--core-dur-3) var(--core-ease-std); }
+:root.core-cw-up:not(.core-aster-mode) .home > .shelf .cover.is-focused .cover-frame { box-shadow: none; }
+:root.core-cw-up:not(.core-aster-mode) .home > .shelf .cover.is-focused::before,
+:root.core-cw-up:not(.core-aster-mode) .home > .shelf .cover.is-focused::after { opacity: 0; }
+
+/* Core 4.0.0 (drawing 43): a YouTube card in the row: its picture, YouTube's own mark, the time left on the picture, and
+   "YouTube · channel" under the title. */
+.core-cw-card.is-youtube .core-cw-art img.core-cw-art-wide { object-position: 50% 50%; }
+.core-cw-mark { position: absolute; left: .75rem; top: .7rem; width: 1.6rem; height: 1.6rem; color: #FF0033; filter: drop-shadow(0 1px .3rem rgb(0 0 0 / .5)); }
+.core-cw-mark svg { width: 100%; height: 100%; fill: currentColor; }
+.core-cw-left { position: absolute; right: .75rem; bottom: 1.2rem; padding: 0 .45rem; height: 1.45rem; line-height: 1.45rem; border-radius: .4375rem;
+  background: rgb(0 0 0 / .72); font-size: .95rem; font-weight: 700; color: #f4f4f1; }

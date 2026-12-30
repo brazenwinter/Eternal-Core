@@ -348,7 +348,7 @@ export interface AsterSettings {
   outputDisplay?: string;
   /** While Gaming Mode is on, `outputDisplay` is Windows' main display; the one before comes back on leaving. */
   outputMainInGaming?: boolean;
-  /** Games whose window Aster leaves untouched (anti-cheat or compatibility). Off by default. */
+  /** The player's choice for Aster Vision in a game: true is off, false is on also with an anti-cheat. Absent: on, off with one. */
   gameCompositorOff?: Record<string, boolean>;
   /** The performance overlay over the games (performance_overlay.rs). Absent: off. */
   performanceOverlay?: "off" | "full" | "usage" | "graph" | "fps";

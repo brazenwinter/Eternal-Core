@@ -56,6 +56,7 @@ import { useReducedMotionSetting } from "../shell/marks";
 import { toggleMicMute, useMic } from "../system/mic";
 import { MicOffIcon } from "../system/micBadge";
 import { runScreensCommand } from "../screens/voice"; // Core 3.3.0 (R3)
+import { findForVoice, guideOpenForVoice, jumpForVoice } from "../guides/dockFeeder"; // Core 4.0.0 (guide slice)
 import { closeMatches, COMMAND_LABELS, matchCommand, OPEN_AFTER_MS, volumeAfter, type Command, type Library, type LibraryEntry } from "../voice/commands";
 import { chooseMicDevice, downloadVoiceModel, micDevices, refreshVoiceModel, useVoiceModel } from "../voice/model";
 import { cardSizeLine, endChoice, levelBars, listeningHead, listeningLine, mutedHint, otherMic, otherMicLabel, shortMicName, shownPhase,
@@ -186,6 +187,7 @@ function voiceLibrary(): Library {
       lastPlayed: game.lastPlayed ?? null, app: !isGame(game) })),
     suspended: suspendedGames().map((game) => ({ id: game.id, title: game.title })),
     running: gamesRunning(state).map((entry) => entry.id),
+    guideOpen: guideOpenForVoice(), // Core 4.0.0 (guide slice, M40Guide)
   };
 }
 
@@ -369,7 +371,17 @@ function runCommand(command: Command, words: string) {
       void runScreensCommand(command).then((line) => done(words, t(line.text), line.note ? t(line.note) : null));
       return;
     }
+    case "guide": { // Core 4.0.0 (guide slice, M40Guide): the guide open on the monitor, searched on the PC
+      const line = command.action === "jump" ? jumpForVoice() ?? t("There's nothing to jump to just now, sir.") : findForVoice(command.words);
+      done(words, t(line), null);
+      return;
+    }
     case "refused": return; // askJarvis says the guard line
+    case "page": { // Core 4.0.0 (drawing 44): Apps left Orbit; Jarvis still opens it
+      close();
+      useStore.setState({ view: command.page, detailsId: null, overlay: null });
+      return;
+    }
   }
 }
 // ——— end of commands

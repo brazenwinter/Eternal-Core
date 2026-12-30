@@ -401,7 +401,7 @@ html:not([data-pointer-navigation]) .spotify-browse .gp-rail[data-home-shelf] .h
 .spotify-browse .spotify-section > h2 + .gp-rail[data-home-shelf] { margin-block-start: calc(var(--spotify-title-gap) - var(--spotify-rail-top)); }
 .spotify-browse .gp-rail[data-home-shelf] { padding-block: var(--spotify-rail-top) var(--spotify-rail-bottom); scroll-padding-block: var(--spotify-rail-top); }
 /* A list of tracks ends with the same room as a shelf, so every category is as far from the next. */
-.spotify-browse .spotify-section:has(> .spotify-track-list) { padding-block-end: var(--spotify-rail-bottom); }
+.spotify-browse .spotify-section.has-tracks { padding-block-end: var(--spotify-rail-bottom); }
 
 /* Covers fade in once loaded, over the loading waves; a cover never paints half-loaded. */
 .spotify-browse .music-provider-item-art > img { opacity: 0; transition: opacity .38s cubic-bezier(.2, .7, .2, 1); }
@@ -459,7 +459,7 @@ html:not([data-pointer-navigation]) .spotify-browse .gp-rail[data-home-shelf] .h
    from its title, at the scroll padding. Whatever sits above that title (the player, the end of
    the previous row) fades out completely there instead of leaving a strip of itself under the
    tabs; at the top of the page nothing is masked and the player shows whole. */
-.music-provider-page-scroll.has-before:has(.spotify-section > .gp-rail[data-home-shelf]) {
+.music-provider-page-scroll.has-before[data-shows~="home-shelves"][data-shows~="home-shelves"] {
   mask-image: linear-gradient(to bottom, transparent calc(max(24px, 2.6rem) - max(8px, .7rem)), #000 max(24px, 2.6rem),
     #000 calc(100% - .95rem), var(--setup-scroll-after, #000));
 }

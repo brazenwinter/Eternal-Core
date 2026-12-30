@@ -894,8 +894,13 @@ fn end_player(app: &AppHandle, why: &str) {
 
 // ---- The game's sound, lower while the video plays ------------------------------------------------------------------
 
-/// The game keeps this share of its own level while picture in picture plays.
+/// The game keeps this share of its own level while picture in picture plays, until the card's "Which is louder" says
+/// otherwise (Core 4.0.0, tour 19: [`pip_game_share`]; before 4.0.0 this was the only level).
 const DUCKED: f32 = 0.3;
+
+/// Core 4.0.0 (his 3.5.0 tour 19, drawing 72, "Film or game: one line decides which is louder"): the game's share of its
+/// own level, from 0.02 to 1 (1: as it is). Pure.
+pub(crate) fn game_share(share: f32) -> f32 { if share.is_finite() { share.clamp(0.02, 1.0) } else { DUCKED } }
 
 /// One lowering: the level before, the level Core set, and the program (3.4.0: kept by its path too, duck_pending.rs).
 #[derive(Clone)]
@@ -905,6 +910,8 @@ struct Lowered { before: f32, set: f32, exe: Option<String> }
 struct Duck {
     on: bool,
     serial: u64,
+    /// Core 4.0.0 (tour 19): the game's share now (None: DUCKED).
+    share: Option<f32>,
     /// Folders of the games running (lower case), from the page's library.
     dirs: Vec<String>,
     /// Per process.
@@ -954,6 +961,27 @@ pub(crate) fn duck(on: bool, dirs: Vec<String>) {
     });
 }
 
+/// Core 4.0.0 (tour 19): the card's "Which is louder" moved: games lowered now go to `share` of their own level at
+/// once (each keeps the level it had before, for the put-back and for duck_pending.rs if it closes meanwhile), and games
+/// lowered later follow. Off a worker thread, under the pass lock.
+#[tauri::command]
+pub(crate) async fn pip_game_share(share: f32) {
+    let share = game_share(share);
+    let changed = duck_state(|duck| { let was = duck.share; duck.share = Some(share); was.is_none_or(|was| (was - share).abs() > 0.005) });
+    if !changed { return; }
+    let _ = serial(move || {
+        let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
+        let lowered: Vec<(u32, Lowered)> = duck_state(|duck| duck.lowered.iter().map(|(pid, entry)| (*pid, entry.clone())).collect());
+        for (pid, entry) in lowered {
+            let set = entry.before * share;
+            super::mixer::set_pid_volume(pid, set);
+            duck_state(|duck| { if let Some(kept) = duck.lowered.get_mut(&pid) { kept.set = set; } });
+            if let Some(exe) = &entry.exe { super::duck_pending::remember(exe, super::duck_pending::Kept { before: entry.before, set }); }
+        }
+        crate::log::info(&format!("[core:pip] which is louder: the game at {:.0}% of its own level", share * 100.0));
+    }).await;
+}
+
 /// Off: each lowered game goes back, under the pass lock; a quick reopen meanwhile keeps them (the new watch counts them
 /// as lowered already). A game that has closed stays kept by its path until it comes back.
 fn bring_back() {
@@ -995,7 +1023,7 @@ fn lower_new_sessions(serial: u64) {
         // kept from then, not the lowered one (3.3.0 lowered it again, to about 9%).
         let kept = path.as_deref().and_then(super::duck_pending::kept).filter(|kept| (session.level - kept.set).abs() < 0.02);
         let before = kept.map_or(session.level, |kept| kept.before);
-        let set = before * DUCKED;
+        let set = before * duck_state(|duck| duck.share.unwrap_or(DUCKED));
         super::mixer::set_pid_volume(session.pid, set);
         duck_state(|duck| { duck.lowered.insert(session.pid, Lowered { before, set, exe: path.clone() }); });
         if let Some(exe) = &path { super::duck_pending::remember(exe, super::duck_pending::Kept { before, set }); }
@@ -1007,6 +1035,16 @@ fn lower_new_sessions(serial: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_is_louder_sets_the_games_share_within_bounds() {
+        // Core 4.0.0 (tour 19): 1 is the game as it is; never fully silent; nonsense falls back to the old level.
+        assert_eq!(game_share(1.0), 1.0);
+        assert_eq!(game_share(1.4), 1.0);
+        assert_eq!(game_share(0.0), 0.02);
+        assert_eq!(game_share(0.6), 0.6);
+        assert_eq!(game_share(f32::NAN), DUCKED);
+    }
 
     #[test]
     fn a_glide_sets_the_size_once_and_then_only_moves() {

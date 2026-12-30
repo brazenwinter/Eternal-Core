@@ -4,19 +4,26 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Core</title>
-    <!-- Core 3.4.0 (boards Tour31Shop, M34Browser): Core's top line over a shop opened inside Core: the game, its price at
-         this shop and the three steps (Sign in, Pay, Your key). Rust fills it in (eternal/shop_window.rs); no IPC. -->
+    <!-- Core 4.0.0 (drawing 69, T35Shop): Core's line over a shop opened inside Core: the game's picture and name, its price
+         here ("Steam key · 25% off", "$44.99"), where he is (1 The game, 2 Basket, 3 Pay, 4 Your key) and Go to Buy (Start),
+         which only takes the ring to the shop's own button. Rust fills it in (eternal/shop_window.rs); no IPC. -->
     <link rel="stylesheet" href="./shop-bar.css">
   </head>
   <body>
     <header class="bar" aria-live="polite">
-      <div class="what"><strong id="game"></strong><span id="offer"></span></div>
+      <div class="art"><img id="art" alt=""></div>
+      <div class="what"><strong id="game"></strong><span id="detail"></span><span id="note" class="note"></span></div>
+      <b id="price" class="price"></b>
       <ol class="steps" id="steps">
-        <li data-step="1"><span class="n">1</span>Sign in</li>
-        <li data-step="2"><span class="n">2</span>Pay</li>
-        <li data-step="3"><span class="n">3</span>Your key</li>
+        <li data-step="1"><span class="n">1</span>The game</li>
+        <li data-step="2"><span class="n">2</span>Basket</li>
+        <li data-step="3"><span class="n">3</span>Pay</li>
+        <li data-step="4"><span class="n">4</span>Your key</li>
       </ol>
-      <time id="clock"></time>
+      <div class="go" id="go">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l1 12H4z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>
+        <span>Go to Buy</span>
+      </div>
     </header>
     <script src="./shop-bar.js"></script>
   </body>

@@ -442,6 +442,32 @@
       actions: [{ action: "ACTION_ADD_VIDEO", addedVideoId: id, dedupeOption: "DEDUPE_OPTION_SKIP" }] });
     return String(answer?.status ?? "").includes("SUCCEEDED") || !!answer?.playlistEditResults;
   }
+  /** Core 4.0.0 (his 3.5.0 tour 14, "Keep a good queue"): saves Up next as a new private playlist in your YouTube Music,
+   *  with YouTube Music's own create (the Save to playlist dialog's New playlist). Only on his press. Your uploads go in
+   *  with the rest; if YouTube Music turns the list down with them in it, it is made once more without them and the
+   *  answer says how many were left out. Never changes or removes anything already there. */
+  async function savePlaylist({ title, videoIds, uploads }) {
+    const name = clip(String(title ?? ""), 150);
+    const ids = (Array.isArray(videoIds) ? videoIds : []).filter((id) => ID.test(id ?? "")).slice(0, 500);
+    const mine = new Set((Array.isArray(uploads) ? uploads : []).filter((id) => ID.test(id ?? "")));
+    if (!name || !ids.length) return { saved: false, count: 0, leftOut: 0, why: "nothing" };
+    if (!signedIn()) return { saved: false, count: 0, leftOut: 0, why: "signed-out" };
+    const create = async (list) => {
+      const answer = await api("/playlist/create", { title: name, description: "", privacyStatus: "PRIVATE", videoIds: list });
+      const id = String(answer?.playlistId ?? "");
+      return /^[0-9A-Za-z_-]{2,150}$/.test(id) ? id : null;
+    };
+    let first = null;
+    try { const id = await create(ids); if (id) return { saved: true, count: ids.length, leftOut: 0, playlistId: id }; }
+    catch (error) { first = error; }
+    const plain = ids.filter((id) => !mine.has(id));
+    if (mine.size && plain.length && plain.length < ids.length) {
+      const id = await create(plain);
+      if (id) return { saved: true, count: plain.length, leftOut: ids.length - plain.length, playlistId: id };
+    }
+    if (first) throw first;
+    return { saved: false, count: 0, leftOut: 0, why: "no-answer" };
+  }
   /** The song's credits as YouTube Music shows them (performers, writers, producers, source), from its watch page's
    *  Credits tab (a browse id starting MPTC). Plain lines; null when YouTube Music has none for the song. */
   async function credits({ id }) {
@@ -663,7 +689,7 @@
 
   // 2.4.0: playing moved to YouTube Music's own player (ytm_player.js); the page's /player answer and the 2.3.0 upload
   // driver (pageLoad, pageState, pageControl) are gone.
-  const calls = { next, speedDial, historyDays, home, explore, podcasts, show, info, lyrics, rate, save, playlists, addToPlaylist, credits,
+  const calls = { next, speedDial, historyDays, home, explore, podcasts, show, info, lyrics, rate, save, playlists, addToPlaylist, savePlaylist, credits,
     libraryPage, collection, search,
     ready: () => ({ ready: !!app() && !!window.ytcfg, signedIn: signedIn() }) };
   window.__coreYtm = {

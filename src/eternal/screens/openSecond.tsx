@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { isTauri } from "../../api";
 import { t } from "../../i18n";
 import { notify } from "../../notifications";
-import { launch, toast, useStore } from "../../store";
+import { gamesRunning, launch, toast, useStore } from "../../store";
 import type { Game } from "../../types";
 import { core } from "../coreApi";
 import { coreLog } from "../downloads/log";
@@ -46,10 +46,35 @@ export function useSecondScreenItem(game: Game | null, close: () => void): Item 
     run: () => { close(); void openGameOnSecond(game); } };
 }
 
+/** Core 4.0.0 (board M40Motion, "From the TV to the monitor"): what he sends to the monitor leaves by the TV's lower edge and
+ *  comes in at the monitor's top (the dock draws its half, "core-dock-arrive"). Never beside a game. Each plays once; with
+ *  Windows' animations off it only fades. */
+export function sendDown(title: string) {
+  if (typeof document === "undefined" || gamesRunning(useStore.getState()).length) return;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const card = document.createElement("div");
+  card.setAttribute("aria-hidden", "true");
+  card.textContent = title;
+  Object.assign(card.style, { position: "fixed", left: "50%", bottom: "14vh", maxWidth: "60vw", padding: "2.2vh 3.6vh", borderRadius: "2.4vh",
+    background: "#23282E", color: "#f4f4f1", font: "700 3.4vh/1.25 inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+    boxShadow: "inset 0 0 0 2px rgb(244 244 241 / .18)", pointerEvents: "none", zIndex: "2147483000", transform: "translateX(-50%)" });
+  document.body.append(card);
+  const leave = reduced
+    ? [{ opacity: 1 }, { opacity: 1, offset: .25 }, { opacity: 0 }]
+    : [{ transform: "translate(-50%, 0)" }, { transform: "translate(-50%, 0)", offset: .25 }, { transform: "translate(-50%, 60vh)" }];
+  const done = () => card.remove();
+  // 25% of the loop at rest, then 520 ms down past the edge (cubic-bezier(.4, 0, 1, 1)), as the board.
+  const motion = card.animate(leave, { duration: 690, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" });
+  motion.onfinish = done;
+  window.setTimeout(done, 2000);
+  void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("core-dock", "core-dock-arrive", { title })).catch(() => {});
+}
+
 export async function openGameOnSecond(game: Game) {
   try {
     await core("core_second_arm", { gameId: game.id });
     useSecondOpen.setState({ armed: game.id });
+    sendDown(game.name);
     await launch(game);
   } catch (error) { toast(t(String(error)), "warn"); }
 }
@@ -93,6 +118,7 @@ function filmStarted() {
     return;
   }
   coreLog("info", `[core:second] ${armed.title}: into picture in picture, then onto the monitor`);
+  sendDown(armed.title);
   const onState = (event: Event) => {
     const state = (event as CustomEvent<PipState>).detail;
     if (!state?.active) return;

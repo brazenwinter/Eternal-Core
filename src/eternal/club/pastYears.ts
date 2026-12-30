@@ -37,16 +37,44 @@ export function newestFocus(years: readonly PastYear<unknown>[]): PastFocus {
   return { year: 0, pick: Math.max(0, (years[0]?.games.length ?? 1) - 1), months: false };
 }
 
-/** The month a pick sits in, from the year's month index. */
-function monthOf(year: PastYear<unknown>, pick: number): number {
+/** The month a pick sits in, from the year's month index (-1 in "Earlier", which has no months). */
+export function monthOf(year: PastYear<unknown>, pick: number): number {
   let found = -1;
   year.months.forEach((index, month) => { if (index !== null && index <= pick) found = month; });
   return found;
 }
 
+/** Core 4.0.0 (his 3.5.0 tour 7, "Past picks: buggy"): the cover in `year` nearest to `month` (the one under the same month,
+ *  else the closest month either side, the earlier on a tie), so Down lands straight under where the focus was. A year
+ *  without months ("Earlier") keeps the same place along the row, as far as it reaches. */
+export function nearestPick(year: PastYear<unknown>, month: number, pick: number): number {
+  if (!year.games.length) return 0;
+  if (month < 0 || year.months.every((index) => index === null)) return Math.min(pick, year.games.length - 1);
+  let best = 0;
+  let bestDistance = Infinity;
+  for (let index = 0; index < year.games.length; index++) {
+    const distance = Math.abs(monthOf(year, index) - month);
+    if (distance < bestDistance) { best = index; bestDistance = distance; }
+  }
+  return best;
+}
+
+/** Core 4.0.0: each month with its covers under it, January to December, for drawing the year: a month without a pick
+ *  has none (it is drawn narrow, so the months stay in order and each sits over its own covers). */
+export function monthColumns(year: PastYear<unknown>): { month: number; picks: number[] }[] {
+  if (!year.year) return [];
+  return year.months.map((first, month) => {
+    if (first === null) return { month, picks: [] };
+    const picks: number[] = [];
+    for (let index = first; index < year.games.length && monthOf(year, index) === month; index++) picks.push(index);
+    return { month, picks };
+  });
+}
+
 /** Pure: one press on Past picks. On the covers left and right move pick by pick and up goes to the months; on the months
  *  left and right jump month by month (the covers and the picture follow), down goes back to the covers, and up again
- *  changes year (to the newer one). Down from the covers goes to the next (older) year's months. Null at an edge. */
+ *  changes year (to the newer one). 4.0.0 (tour 7): Down from the covers goes straight to the nearest cover in the next
+ *  (older) year, never to its months and its first pick. Null at an edge. */
 export function movePastYears(years: readonly PastYear<unknown>[], at: PastFocus, press: "up" | "down" | "left" | "right"): PastFocus | null {
   const year = years[at.year];
   if (!year) return null;
@@ -55,7 +83,7 @@ export function movePastYears(years: readonly PastYear<unknown>[], at: PastFocus
     if (press === "right") return at.pick < year.games.length - 1 ? { ...at, pick: at.pick + 1 } : null;
     if (press === "up") return year.year ? { ...at, months: true } : (at.year > 0 ? { year: at.year - 1, pick: 0, months: true } : null);
     const older = years[at.year + 1];
-    return older ? { year: at.year + 1, pick: 0, months: !!older.year } : null;
+    return older ? { year: at.year + 1, pick: nearestPick(older, monthOf(year, at.pick), at.pick), months: false } : null;
   }
   if (press === "down") return { ...at, months: false };
   if (press === "up") {

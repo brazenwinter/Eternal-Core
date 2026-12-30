@@ -90,7 +90,7 @@ test("tour 32: the card over the Control Center is gone; the notice is kept, Wat
   assert.match(read("../activities/ActivitiesPage.tsx"), /liveNoticeAction\(selected\.notice\)\)\s*hints\.push\(\["a", liveNoticeAction/, "the A hint says Watch");
   const scores = read("./scores.ts");
   assert.match(scores, /const pair = gameTeams\(programme, channel \?\? undefined\)/, "only a real game of two teams gets a notice");
-  assert.match(scores, /brand: LIVE_GAME_BRAND, eventId: gameEvent\(game\.teams, game\.start\)/);
+  assert.match(scores, /brand: LIVE_GAME_BRAND, eventId: gameEvent\(teams, first\.start\)/); // Core 4.0.0 (tour 25): one notice for games that start together
   assert.match(scores, /if \(!prefs\.liveTvSports \|\| !prefs\.liveTvTab\) return;/, "Sports or the tab off: no notices");
   assert.doesNotMatch(scores, /Home, then A/, "the notice no longer sends him to the Control Center");
 });

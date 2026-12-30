@@ -145,7 +145,7 @@ export function GuideView({ game, latest, back, leave, priority, read }: {
       <div className="core-np-section">
         <div className="core-np-section-head"><b>{t("Walkthrough")}</b><span>{t("YouTube · picks up where you stopped")}</span></div>
         {videos === null ? <p className="core-np-quiet">{t("Looking for a walkthrough…")}</p>
-          : !video ? <p className="core-np-quiet">{failed ? t("YouTube didn't answer. Try again in a bit.") : t("No walkthrough found for this one.")}</p>
+          : !video ? <p className="core-np-quiet">{failed ? t("YouTube didn't answer. Try again in a bit.") : t("No walkthrough picked for this one yet.")}</p>
           : <div className="core-np-walk">
             <button type="button" tabIndex={-1} className={`core-np-video${focused("video")}`} onClick={() => watch(progress.chapter)}>
               <span className="core-np-video-art"><Img srcs={[`https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`]} /><span className="core-np-chip">YouTube</span></span>
@@ -154,7 +154,7 @@ export function GuideView({ game, latest, back, leave, priority, read }: {
                 {progress.chapter != null && chapters[progress.chapter] && <small className="core-np-resume">{t("Resume at {time}", { time: clock(chapters[progress.chapter].at) })}</small>}
               </span>
             </button>
-            <div className="core-np-chapters">
+            {chapters.length > 0 && <div className="core-np-chapters">
               {chapters.map((chapter, index) => <button key={index} type="button" tabIndex={-1}
                 className={`core-np-chapter${focused(`chapter:${index}`)}${progress.chapter != null && index < progress.chapter ? " is-done" : ""}${where?.index === index ? " is-here" : ""}`}
                 onClick={() => watch(index)}>
@@ -162,7 +162,7 @@ export function GuideView({ game, latest, back, leave, priority, read }: {
                 {where?.index === index && <span className="core-np-here">{t("You are here")}</span>}
                 <time>{clock(chapter.at)}</time>
               </button>)}
-            </div>
+            </div>}
           </div>}
       </div>
       {(guides === null || guides.length > 0) && <div className="core-np-section">

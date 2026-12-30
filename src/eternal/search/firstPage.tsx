@@ -25,8 +25,11 @@ import { openMusicPage } from "../music/nav";
 import { useMusicMemory, type MusicRef } from "../music/state";
 import { gameDetail, settingsByLabel, type Found, type GroupId } from "./sources";
 import { gameRows, lastUsedApps, notStarted, playedWhen, SETTINGS_FIRST, sizeText, type PanelRow } from "./tabRules";
+import { refreshYouTube, useYouTube } from "../youtube/youtube"; // Core 4.0.0 (drawing 43)
+import { channelLine, clock, freshHidden, minutesLeft, shown } from "../youtube/rules";
+import { eternalSettings } from "../settings";
 
-export type FirstSection = { id: string; title: string; shape: "covers" | "posters" | "prices" | "tiles" | "rows"; items: Found[] };
+export type FirstSection = { id: string; title: string; shape: "covers" | "posters" | "prices" | "tiles" | "rows" | "videos"; items: Found[] };
 
 const WEEKDAYS = () => [t("Sunday"), t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday")];
 const WHEN = () => ({ today: t("Today"), yesterday: t("Yesterday"), lastWeek: t("Last week"), weeks: t("{n} weeks ago"), days: WEEKDAYS() });
@@ -50,6 +53,9 @@ export function useFirstPage(group: GroupId | "all", show: boolean, games: Game[
   const profile = useServiceLinks((state) => state.stremioProfile);
   const wished = useLoaded(show && group === "store", () => (wishlist ??= steamWishlist().catch(() => { wishlist = null; return [] as Game[]; })));
   const hot = useLoaded(show && group === "watch", () => (popular ??= getCatalog(CINEMETA, { id: "top", type: "movie" }).catch(() => { popular = null; return [] as Meta[]; })));
+  // Core 4.0.0 (drawing 43): YouTube's tab before typing: his unfinished videos, then Watch later (youtube.ts reads them).
+  const tubeLists = useYouTube((state) => state.lists);
+  useEffect(() => { if (show && group === "youtube") void refreshYouTube(); }, [show, group]);
   return useMemo((): FirstSection[] => {
     if (!show) return [];
     const now = Date.now();
@@ -85,8 +91,15 @@ export function useFirstPage(group: GroupId | "all", show: boolean, games: Game[
         { id: "hot", title: t("Popular now"), shape: "posters" as const, items: top }].filter((section) => section.items.length);
     }
     if (group === "settings") return [{ id: "settings", title: t("Often changed"), shape: "rows", items: settingsByLabel(SETTINGS_FIRST) }];
+    if (group === "youtube") {
+      const lists = shown(tubeLists, freshHidden(eternalSettings().youtubeHidden, now));
+      const keep = lists.keep.slice(0, 8).map((video): Found => ({ group: "youtube", key: `fp:keep:${video.id}`, video, detail: video.channel }));
+      const later = lists.later.slice(0, 8).map((video): Found => ({ group: "youtube", key: `fp:later:${video.id}`, video, detail: channelLine(video) }));
+      return [{ id: "keep", title: t("Keep watching"), shape: "videos" as const, items: keep },
+        { id: "later", title: t("Watch later"), shape: "videos" as const, items: later }].filter((section) => section.items.length);
+    }
     return [];
-  }, [show, group, games, wished, hot, profile]);
+  }, [show, group, games, wished, hot, profile, tubeLists]);
 }
 
 export type PanelData = { key: string; title: string; line: string; art: string[]; rows: PanelRow[]; actions: [button: "a" | "x", label: string][] };
@@ -123,6 +136,14 @@ export function panelFor(found: Found | undefined, playsOnA: boolean): PanelData
       actions: [["a", found.key.startsWith("fp:keep:") ? t("Resume") : t("Open")]] };
   }
   if (found.group === "music") return { key: found.key, title: found.title, line: found.detail, art: found.art ? [found.art] : [], rows: [], actions: [["a", t("Play")]] };
+  if (found.group === "youtube") {
+    const video = found.video;
+    const keep = found.key.startsWith("fp:keep:");
+    const rows: PanelRow[] = video.seconds > 0 ? [{ label: t("Length"), value: clock(video.seconds) }] : [];
+    if (keep) rows.push({ label: t("Left"), value: t("{m} min", { m: minutesLeft(video) }) });
+    return { key: found.key, title: video.title, line: channelLine(video), art: video.thumb ? [video.thumb] : [], rows,
+      actions: [["a", keep ? t("Resume") : t("Play")]] };
+  }
   return null;
 }
 

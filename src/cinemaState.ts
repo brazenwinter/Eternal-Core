@@ -95,9 +95,10 @@ function reconcileFullscreen() {
  * player it is on — local, Spotify (Connect or the desktop app) or YouTube Music.
  */
 function stopMusicForFilm() {
-  void import("./music").then(({ stopTrack }) => stopTrack()).catch(() => {});
+  // Core 4.0.0 (tour 13): Core's own players pause and carry on after the film (eternal/music/musicHold.ts, with the
+  // switch in Settings › Music); the stop is logged with who asked for it. It stopped for good before.
+  void import("./eternal/music/musicHold").then(({ holdMusic }) => holdMusic("film")).catch(() => {});
   if (!isTauri) return;
-  void import("./youtubeMusic").then(({ youtubeMusicPlayer }) => youtubeMusicPlayer({ action: "pause" })).catch(() => {});
   void import("./asterApi").then(async ({ mediaSession }) => {
     const connect = await mediaSession(undefined, false, "spotifyConnect").catch(() => null);
     if (connect?.playing) await mediaSession("pause", false, "spotifyConnect").catch(() => {});
@@ -116,6 +117,8 @@ export function useCinemaFullscreen(open: boolean) {
     return () => {
       useCinemaScreens.setState(state => ({ count: state.count - 1 }));
       if (isTauri) reconcileFullscreen();
+      // Core 4.0.0 (tour 13): the last film closed: his song carries on where it was.
+      if (!useCinemaScreens.getState().count) void import("./eternal/music/musicHold").then(({ releaseMusic }) => releaseMusic("film")).catch(() => {});
     };
   }, [open]);
 }

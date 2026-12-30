@@ -28,8 +28,9 @@ const PICTURE: u8 = 4;
 
 /// Without a first frame by now the old rule decides.
 const FIRST: Duration = Duration::from_millis(1500);
-/// A game that draws one flat colour this long is shown all the same: its first scene may be a dark one.
-const FLAT_LIMIT: Duration = Duration::from_secs(20);
+/// A game that draws one flat colour this long is shown all the same: its first scene may be a dark one. Twenty seconds
+/// kept Burnout 3 covered for eleven while it was already running (Andrea, 28 Dec: «non lascia spazio alla finestra del gioco»).
+const FLAT_LIMIT: Duration = Duration::from_secs(6);
 /// One that draws nothing at all is loading.
 const STILL_LIMIT: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_millis(50);
@@ -196,6 +197,15 @@ impl Sight {
         self.eye.as_ref().is_some_and(|eye| eye.window == window as isize) && self.state() == Some(PICTURE)
     }
 
+    /// Whether this window shows its picture, or nothing yet. None when Aster cannot tell.
+    pub(super) fn sees(&self, window: HWND) -> Option<bool> {
+        match self.state().filter(|_| self.eye.as_ref().is_some_and(|eye| eye.window == window as isize))? {
+            PICTURE => Some(true),
+            STILL | FLAT => Some(false),
+            _ => None,
+        }
+    }
+
     /// Asked when everything else is ready: the launch window stays while the game has nothing to show.
     pub(super) fn waits(&mut self, id: &str, now: Instant) -> bool {
         let Some(state) = self.state() else { return false };
@@ -237,8 +247,8 @@ fn the_launch_window_waits_for_a_picture_and_never_for_ever() {
     let s = Duration::from_secs;
     assert!(waits(STILL, s(90), Duration::ZERO), "still loading");
     assert!(!waits(STILL, s(120), Duration::ZERO));
-    assert!(waits(FLAT, s(300), s(19)));
-    assert!(!waits(FLAT, s(20), s(20)), "a dark first scene is shown");
+    assert!(waits(FLAT, s(300), s(5)));
+    assert!(!waits(FLAT, s(6), s(6)), "a dark first scene is shown");
     assert!(waits(STARTING, s(1), Duration::ZERO) && !waits(STARTING, s(2), Duration::ZERO));
     for state in [BLIND, PICTURE] { assert!(!waits(state, Duration::ZERO, Duration::ZERO)); }
 }

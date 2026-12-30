@@ -554,11 +554,17 @@ async fn refresh_counts(app: &AppHandle, account: u64) {
     if changed { let _ = app.emit("linked-library-refreshed", ()); }
 }
 
+/// Names and descriptions come in the language of the interface.
+fn achievement_language(app: &AppHandle) -> &'static str {
+    crate::steam_local_stats::steam_language(&app.state::<AppState>().user.lock().unwrap_or_else(|e| e.into_inner()).settings.language)
+}
+
 pub async fn steam_achievement_list(app: &AppHandle, appid: u32) -> Result<Vec<Achievement>, String> {
-    match steam_account_web::in_front(achievement_snapshot(app, appid, true)).await {
+    let language = achievement_language(app);
+    match steam_account_web::in_front(achievement_snapshot(app, appid, true, language)).await {
         Ok((id, list, confirmed)) if current(app) == (true, Some(id)) => {
             let list = player_achievements(list, confirmed)?;
-            if confirmed { saved::save_list(id, appid, &list); }
+            if confirmed { saved::save_list(id, appid, language, &list); }
             Ok(list)
         }
         Ok(_) => Err(STEAM_NOT_SIGNED_IN.into()),
@@ -602,7 +608,7 @@ fn no_achievements(appid: u32, page: &Value) -> bool {
 }
 
 pub(crate) async fn steam_achievement_snapshot(app: &AppHandle, appid: u32) -> Result<(u64, Vec<Achievement>, bool), String> {
-    achievement_snapshot(app, appid, false).await
+    achievement_snapshot(app, appid, false, achievement_language(app)).await
 }
 
 /// The player's last confirmed list for a game, shown while Steam is asked again. Without one,
@@ -610,34 +616,44 @@ pub(crate) async fn steam_achievement_snapshot(app: &AppHandle, appid: u32) -> R
 /// confirmed: they may be behind a game played on another device.
 pub(crate) fn cached_steam_achievements(app: &AppHandle, appid: u32, confirmed: Option<&Achievements>) -> Option<Vec<Achievement>> {
     let (true, Some(account)) = current(app) else { return None };
-    saved::list(account, appid).or_else(|| {
+    let language = achievement_language(app);
+    saved::list(account, appid, language).or_else(|| {
         let confirmed = confirmed?;
-        let list = crate::steam_local_stats::local_list(appid, account)?;
+        let list = crate::steam_local_stats::local_list(appid, account, language)?;
         let unlocked = list.iter().filter(|item| item.unlocked).count() as u32;
         (confirmed.unlocked == unlocked && confirmed.total == list.len() as u32).then_some(list)
     })
+    // The list an earlier version kept, in English: better than none until Steam answers in the player's language.
+    .or_else(|| saved::list(account, appid, "english"))
 }
 
-async fn achievement_snapshot(app: &AppHandle, appid: u32, recover: bool) -> Result<(u64, Vec<Achievement>, bool), String> {
-    match snapshot_from(app, appid, recover, true).await? {
-        Some(found) => Ok(found),
+async fn achievement_snapshot(app: &AppHandle, appid: u32, recover: bool, language: &str) -> Result<(u64, Vec<Achievement>, bool), String> {
+    let found = match snapshot_from(app, appid, recover, true, language).await? {
+        Some(found) => found,
         // The saved definitions are older than the player's record: read them from Steam.
-        None => snapshot_from(app, appid, recover, false).await?.ok_or_else(|| STEAM_NO_ANSWER.into()),
+        None => snapshot_from(app, appid, recover, false, language).await?.ok_or_else(|| STEAM_NO_ANSWER.to_string())?,
+    };
+    // Without Steam's own keys a shared picture is told apart by its title, and a translation can give two the same one.
+    if !found.2 && !found.1.is_empty() && language != "english" {
+        if let Ok(Some(english)) = snapshot_from(app, appid, false, true, "english").await {
+            if english.2 { return Ok(english); }
+        }
     }
+    Ok(found)
 }
 
 /// Definitions saved in the last hours are used without the store read, so a page waits for one
 /// hidden window instead of two. Older ones stand in only when Steam doesn't answer.
-async fn saved_or_read_definitions(app: &AppHandle, appid: u32, recover: bool, use_saved: bool) -> Result<(Option<u64>, Vec<u8>), String> {
-    let kept = if use_saved { saved::schema(appid) } else { None };
+async fn saved_or_read_definitions(app: &AppHandle, appid: u32, recover: bool, use_saved: bool, language: &str) -> Result<(Option<u64>, Vec<u8>), String> {
+    let kept = if use_saved { saved::schema(appid, language) } else { None };
     if let Some((bytes, _)) = kept.as_ref().filter(|(_, age)| *age < saved::SCHEMA_FRESH) {
         return Ok((None, bytes.clone()));
     }
-    let read = read_linked(app, Site::Store, recover, vec![Call::schema(appid)?]).await
+    let read = read_linked(app, Site::Store, recover, vec![Call::schema(appid, language)?]).await
         .and_then(|(id, reply)| Ok((id, one_answer(reply)?)));
     match read {
         Ok((id, bytes)) => {
-            if !rows(&bytes, 10)?.is_empty() { saved::save_schema(appid, &bytes); }
+            if !rows(&bytes, 10)?.is_empty() { saved::save_schema(appid, language, &bytes); }
             Ok((Some(id), bytes))
         }
         Err(error) if error == STEAM_NO_ANSWER || error == super::STEAM_TOO_LONG => match kept {
@@ -649,17 +665,17 @@ async fn saved_or_read_definitions(app: &AppHandle, appid: u32, recover: bool, u
 }
 
 /// None when saved definitions turned out older than the player's record.
-async fn snapshot_from(app: &AppHandle, appid: u32, recover: bool, use_saved: bool)
+async fn snapshot_from(app: &AppHandle, appid: u32, recover: bool, use_saved: bool, language: &str)
     -> Result<Option<(u64, Vec<Achievement>, bool)>, String>
 {
-    let (id, schema) = saved_or_read_definitions(app, appid, recover, use_saved).await?;
+    let (id, schema) = saved_or_read_definitions(app, appid, recover, use_saved, language).await?;
     // Without the store read, the sign-in recovery belongs to the first community read.
     let mut recover = recover && id.is_none();
     let definitions = match rows(&schema, 10) {
         Ok(definitions) => definitions,
         // A saved copy that no longer reads is dropped and asked for again.
         Err(_) if id.is_none() => {
-            saved::forget_schema(appid);
+            saved::forget_schema(appid, language);
             return Ok(None);
         }
         Err(error) => return Err(error),
@@ -697,7 +713,7 @@ async fn snapshot_from(app: &AppHandle, appid: u32, recover: bool, use_saved: bo
         if id.is_some_and(|id| id != player) { return Err(STEAM_EXPIRED.into()); }
         if let Ok(bytes) = one_answer(result) {
             if id.is_none() && schema_hash(&schema, 32)?.zip(schema_hash(&bytes, 24)?).is_some_and(|(a, b)| a != b) {
-                saved::forget_schema(appid);
+                saved::forget_schema(appid, language);
                 return Ok(None);
             }
             if let Some(list) = keyed_achievements(appid, &records, &schema, &bytes)? {
@@ -705,7 +721,7 @@ async fn snapshot_from(app: &AppHandle, appid: u32, recover: bool, use_saved: bo
             }
         }
     }
-    let (community_id, earned) = read_linked(app, Site::Community, recover, vec![Call::earned(appid)?]).await?;
+    let (community_id, earned) = read_linked(app, Site::Community, recover, vec![Call::earned(appid, language)?]).await?;
     if id.is_some_and(|id| id != community_id) { return Err(STEAM_EXPIRED.into()); }
     let (list, confirmed) = legacy_snapshot(appid, &records, &one_answer(earned)?)?;
     Ok(Some((community_id, list, confirmed)))

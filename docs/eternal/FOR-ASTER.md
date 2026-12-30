@@ -1227,3 +1227,52 @@ N0757, N1011). Each fix is marked in the code with its note number. Rust can't b
 - **N1141** src/views/StreamingTab.tsx: StreamingTab: leaving a title or opening another drops a waiting Play and an armed autoplay.
 - **N1142** src/views/StreamingTab.tsx: StreamingTab: leaving Streaming while a torrent loads also stops the next-episode chain.
 - **N1143** src/views/StreamingTab.tsx: StreamingTab: Retry from the player keeps the sources page and the add-on subtitles.
+
+## 117. Found while merging Aster 1.3.5 and 1.3.6 (Aster 1.3.6, Core 4.0.0)
+
+- **guide.rs, the pad that only DirectInput reads (issue 68).** With DirectInput left out, `!pads.is_empty()` counts any
+  pad as read, a virtual one too (Steam Input's, a ViGEm pad). While one is connected, a real pad that only DirectInput
+  sees is never noticed, and DirectInput stays off at every start of that version. Core counts only pads that are not
+  virtual: `pads.values().any(|pad| !pad.identity.is_virtual())`.
+- **store.rs `keep_previous`.** A minute after start it copies user.json over `user.previous.json` whatever it holds. After
+  a start that came up on blank settings (a valid but emptied file), the last good copy is replaced by the blank one, and
+  the repair the copy exists for has nothing left to go back to. Core skips the copy when the file looks reset next to the
+  copy (`settings_recovery::file_worse_than`, the rule it uses for its own `user.json.prev`).
+- **display_modes.rs `restore_game_hdr`.** When the game's screen is off or away as the game ends (a TV turned off first),
+  the note waits for the next start or the next game: nothing tries again while Aster runs, and HDR stays as the game left
+  it for the rest of the evening. Core tries again every 5 s for 3 minutes (`retry_game_hdr`), then leaves it to the note.
+- **lib.rs `load_steam_details`.** The freshness test now asks for `antiCheat`, which no page saved before 1.3.5 has: the
+  first look at each game after updating fetches its Steam page again, one burst for a whole library.
+
+
+## 118. Found in his 3.5.0 tour (Core 4.0.0, system)
+
+- **lossless_scaling.rs, Lossless Scaling's own program open.** `lossless_scaling_scale` and `game_started` refuse while
+  the program is running (PROGRAM_OPEN), and the page's notice only says the change didn't happen. For anyone whose
+  Lossless Scaling starts with Windows, every press is refused. Core closes the program quietly first (WM_CLOSE, then
+  ends it if it doesn't go), opens it again minimised when the game ends, and where it can't close it (the program runs
+  as administrator) scales with the program's own shortcut key beside it and says why.
+- **Hidden WebView2 windows made on the main thread.** Creating a WebviewWindow from a sync command or the main thread
+  (Aster's own hidden page reads do this for every read) waits for WebView2 inside a nested message loop on the main
+  thread; with several of them going, the whole window stops answering for 4 to 7 s. The stacks of his three holds were
+  all this wait (GetMessageA under CallWindowProcW). Make such windows once and keep them, or make them from an async
+  command so the wait doesn't hold the page.
+
+## 119. Every Stremio row draws again when the Control Center opens (Aster 1.3.6, Core 4.0.0, stremio)
+
+- **src/views/StreamingTab.tsx, the page's `active` handed to every row.** `CinemaShelf` and `TopTenShelf` take the page's
+  `active`, and each card gets an `onPreview` that flips between a function and `undefined` with it. Opening the Control
+  Center (or anything that makes the page inactive) hands every row and every card new props, so the whole page draws again
+  in the panel's first frames (his log: the Control Center over Stremio at 41 fps, lowest 5 to 8, against 61 elsewhere).
+  Core gives each row only whether it holds the focus and the page takes input (`rowFocus(active, focused, row)`, "" for
+  every other row) and one stable preview callback, so a move draws only the row it leaves and the row it reaches.
+
+## 120. A ROM deleted while Aster runs still says Play until the next start (Aster 1.3.6, Core 4.0.0)
+- **Settings.tsx "Refresh library" (`refreshEmulatedLibrary()`)** asks `refresh_emulation_library` without `prune`, so only
+  the start-up refresh (`startupEmulationUpdate`, `prune: true`) takes out games whose file is gone. A game whose ROM is
+  deleted or moved while Aster runs stays installed and says Play until the next start, even after the player's own refresh.
+  Core passes `prune: true` there; the prune keeps its own safety (`RomCheck::gone`: only a file gone under a ROM folder that
+  is there, games parked with their hours by `moves::park`).
+- **emulators.rs `Profile::reads_format` / `disc_formats`.** A Xenia profile set up by hand reads only the formats saved with
+  it, so a package renamed `.god` (1.3.5's own case) isn't listed by the refresh unless `god` was saved too. Core lets a
+  Xenia profile always read `god` (`opens_packages`).

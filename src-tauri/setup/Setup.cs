@@ -2591,7 +2591,8 @@ namespace Aster.Setup {
     private const string GoSuffix = "-leave", DoneSuffix = "-leave-done";
     private const int Patience = 240000;
     // What says which changes there are, for each part of --leave.
-    private static readonly string[] Notes = { "optiscaler.json", "nvidia-dlss.json", "audio-control.json", "device-sounds-windows.txt", "power-mode-before.txt", "main-display-before.txt" };
+    private static readonly string[] Notes = { "optiscaler.json", "nvidia-dlss.json", "audio-control.json", "device-sounds-windows.txt", "power-mode-before.txt", "main-display-before.txt",
+      "game-hdr-before.txt", "power-limit.json" };
     private readonly string folder, root, request;
     private EventWaitHandle go, done;
 

@@ -31,7 +31,7 @@
 // The order: Needs you (until he answers), Now (downloads, installs, the song playing), then the rest by day with alike
 // notices folded into one row that A opens. 752 px at 1080p; "Hold R3 for everything" at its foot.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { activityOriginVersion, subscribeActivityOrigins, takeActivityOrigin } from "../../activityFlights";
 import { FlyingActivity, type Flight } from "../../components/Activities";
@@ -69,9 +69,11 @@ import { traceMove } from "../look/motionTrace";
 import { useStore } from "../../store";
 import { usePlayerState } from "../music/playerEngine";
 import { foldCount } from "../activities/sortRules";
-import { dropRows } from "../activities/dropRows";
+import { dropItems, dropRows } from "../activities/dropRows";
 import { FoldContent, foldTitle, groupHeading, groupRows, MusicContent } from "../activities/groups";
 import { handUpToAbove, useDropTop } from "../activities/dropTop";
+import { realClock } from "../activities/clockProbe"; // Core 4.0.0 (tour 4)
+import { keepDropPictures } from "../activities/dropPictures"; // Core 4.0.0 (tour 4)
 
 const priority = Layer.modal + 3;
 /** 3.5.0 (his 3.4.0 tour 7, T34Activities "It drops and fades as one"): the page dims over the box's own 0.3 s drop, on its
@@ -101,7 +103,8 @@ const QUIET_LINES = ["All quiet, sir. Nothing running, nothing new.", "Nothing t
 
 /** 3.3.0 (A1): one line on what the top bar's clock shows a given time after the drop starts closing. */
 function logClockLook(at: number) {
-  const clock = document.querySelector<HTMLElement>(".topbar .topbar-clock");
+  // 4.0.0 (tour 4): the bar's own clock, never the drop's copy of it (activities/clockProbe.ts).
+  const clock = realClock(document.querySelectorAll<HTMLElement>(".topbar .topbar-clock"));
   if (!clock) { void api.log("info", `[core:activities] clock after close +${at} ms: no clock in the bar`); return; }
   const style = getComputedStyle(clock);
   const box = clock.getBoundingClientRect();
@@ -209,6 +212,13 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
     if (!drawn || reduced) return;
     traceMove("drop", { el: panel.current, what: closing ? "close" : "open" });
   }, [drawn, closing]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 4.0.0 (tour 4): five pictures of the drop opening and closing for the next tour report, on his PC (dropPictures.ts).
+  // The close's two are not cancelled when the box goes: the second is taken after it, to show what was left behind.
+  useEffect(() => {
+    if (!drawn) return;
+    const cancel = keepDropPictures(closing ? "close" : "open");
+    return closing ? undefined : cancel;
+  }, [drawn, closing]);
   // 3.4.0 (tour 19, M34Activities: "The clock, where it always is"): the bar's clock is never hidden. 3.3.0 hid it the moment
   // the box was drawn while the plate was still fading in, so the time dimmed and came back. Its exact copy on the plate
   // covers it once the plate is up, and the bar's own shows through while the plate fades either way.
@@ -254,14 +264,19 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
     toggle();
   }); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (active && !opened && performance.now() - waitingToOpen.current < 1200) { waitingToOpen.current = 0; open(); }
+    // 4.0.0 (code check N0533): 0 means no request, so the first 1.2 s after the page loads never opens it by itself.
+    if (active && !opened && waitingToOpen.current > 0 && performance.now() - waitingToOpen.current < 1200) { waitingToOpen.current = 0; open(); }
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   // The full page takes over from the drop-down.
   useEffect(() => { if (pageOpen && opened) { setOpened(false); model.setConfirmation(undefined); } }, [pageOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Opening marks every notice as seen once the panel closes again (the dot shows while it's open).
+  // 4.0.0 (code check N0532): only on a real close, never on mount (a notice that came before a restart stays new).
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (opened) return;
+    if (opened) { wasOpen.current = true; return; }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
     const latest = history[0]?.at ?? 0;
     if (latest > seenUntil) { setSeenUntil(latest); markNoticesSeen(latest); }
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -434,34 +449,36 @@ export function CoreActivities({ active: fallbackActive }: { active: boolean }) 
       <div className="core-drop-body">
         <ScoreGames active={shown && !confirmation && !sheet} priority={priority + .5} onLeave={close} />{/* Core 3.4.0 (M34Score) */}
         {entries.length ? <div ref={list} role="list" aria-label={label} className="activity-list core-activity-list">
-          {showing.flatMap((row, index) => {
-            const heading = index === 0 || showing[index - 1].heading !== row.heading
-              ? [<div key={`h:${row.heading}:${row.id}`} className="core-activity-heading" role="presentation">
+          {dropItems(showing, (row) => row.heading).map((item) => {
+            // 4.0.0 (tour 4): a heading arrives with the row under it (the same --core-row-i), never before it over an empty box.
+            const row = item.row;
+            const order = { "--core-row-i": item.order } as CSSProperties;
+            if (item.kind === "heading") return <div key={`h:${row.heading}:${row.id}`} className="core-activity-heading" role="presentation" style={order}>
                 <span>{headingWord(row.heading)}</span>
                 {row.heading === "needs" && needsCount > 0 && <span className="core-activity-count">{needsCount}</span>}
-              </div>] : [];
+              </div>;
             const focusedHere = selectedRow?.id === row.id && !focusAbove; // 3.4.0: one ring, also with Tonight's games above
             const entry = row.entry;
             if (!entry) {
               const opened = !!row.fold && openFolds.includes(row.id);
-              return [...heading, <div key={row.id} className="activity-row-frame">
+              return <div key={row.id} className="activity-row-frame" style={order}>
                 <button type="button" data-id={row.id} className={`activity-row aster-row core-activity-row${row.fold ? " is-fold" : " is-music"}${opened ? " is-open" : ""}${focusedHere ? " is-focused" : ""}${foldLeaving?.id === row.id ? (foldLeaving.side < 0 ? " is-leaving-left" : " is-leaving-right") : ""}`}
                   aria-label={row.fold ? foldTitle(row.fold) : song ? `${song.title}, ${song.artist ?? ""}` : t("Music")} aria-expanded={row.fold ? opened : undefined}
                   onFocus={() => setFocused(row.id)} onClick={() => row.fold ? toggleFold(row.id) : (close(), useStore.setState({ view: "music", detailsId: null }))}>
                   {row.fold ? <FoldContent fold={row.fold} /> : song ? <MusicContent title={song.title} artist={song.artist ?? ""} art={song.art ?? null}
                     position={song.position} paused={song.state === "paused"} /> : null}
                 </button>
-              </div>];
+              </div>;
             }
             const fresh = entry.kind === "notice" && entry.notice.at > seenUntil;
-            return [...heading, <div key={row.id} className={`activity-row-frame${row.member ? " is-member" : ""}`}>
+            return <div key={row.id} className={`activity-row-frame${row.member ? " is-member" : ""}`} style={order}>
               <button type="button" data-id={row.id} data-notice={entry.kind === "notice" || undefined}
                 className={`activity-row aster-row core-activity-row${focusedHere ? " is-focused" : ""}${fresh ? " is-new" : ""}${leaveClass(entry)}`}
                 aria-label={rowLabel(entry)} aria-disabled={entry.kind === "update" && !entry.game.actionable || undefined}
                 onFocus={() => setFocused(row.id)} onClick={() => { if (!swipe.swiped()) model.activate(entry); }} {...swipe.handlers(entry)}>
                 <EntryContent entry={entry} seenUntil={seenUntil} twoLine focused={focusedHere} />
               </button>
-            </div>];
+            </div>;
           })}
           <div className="core-activity-more is-one-line">
             {more > 0 ? `${t("{n} more", { n: more })} · ` : ""}{t("Hold")} <span className="core-activity-more-key">R3</span> {t("for everything")}

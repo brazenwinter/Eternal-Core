@@ -10,7 +10,7 @@
 // Pins live in Core's own settings (eternal.discordPins), each with the Discord account it was pinned on, so another
 // account's pins never show.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { t } from "../../i18n";
+import { t, errorText } from "../../i18n";
 import { useInput } from "../../input";
 import { toast, useStore } from "../../store";
 import { api } from "../../api";
@@ -26,6 +26,7 @@ import { guardDiscordChannels } from "../discordGuard";
 import { eternalSettings, setEternal, useEternal } from "../settings";
 import { useWidgetOptions, WidgetOptionsSheet, type SheetRow } from "./options";
 import "./discordPins.css";
+import { useAfterOpen } from "./openSteps"; // Core 4.0.0 (tour 26): first reads after the open motion
 
 export type CoreDiscordPinKind = "friend" | "group" | "server" | "text" | "voice";
 /** One pin. `id`: the conversation (friend, group), the server, or the channel; `guild`: a channel's server. */
@@ -53,14 +54,15 @@ export function shownPins(saved: readonly CoreDiscordPin[], asterLinks: DiscordL
   return [...mine, ...friends];
 }
 
-/** Pins a place, or unpins it when it's pinned. Answers whether it is pinned now. */
-export async function toggleDiscordPin(pin: CoreDiscordPin): Promise<boolean> {
-  if (!validPin(pin)) return false;
+/** Pins a place, or unpins it when it's pinned. Answers whether it is pinned now, or null when nothing changed (4.0.0,
+ *  code check N0335: a thirteenth pin is refused, and no "Unpinned" follows the refusal). */
+export async function toggleDiscordPin(pin: CoreDiscordPin): Promise<boolean | null> {
+  if (!validPin(pin)) return null;
   const saved = eternalSettings().discordPins;
   const links = useStore.getState().settings?.aster?.discordLinks ?? [];
   const here = saved.some((entry) => samePin(entry, pin)) || links.some((link) => link.id === pin.id && (pin.kind === "friend" || pin.kind === "group"));
   if (here) { await unpin(pin); return false; }
-  if (saved.length >= MAX_PINS) { toast(t("Twelve pins is the most. Unpin one first."), "warn"); return false; }
+  if (saved.length >= MAX_PINS) { toast(t("Twelve pins is the most. Unpin one first."), "warn"); return null; }
   await setEternal({ discordPins: [...saved, { ...pin, name: pin.name.slice(0, 100) }] });
   api.log("info", `[core:discord] pinned a ${pin.kind}`);
   return true;
@@ -76,6 +78,9 @@ async function unpin(pin: CoreDiscordPin) {
 }
 
 /** Moves a pin one place left or right in the order shown; the whole shown order is kept from then on. */
+/** 4.0.0 (code check N0336): a pin change that couldn't be saved says so. */
+const saveFailed = (error: unknown) => toast(errorText(error), "warn");
+
 async function movePin(shown: CoreDiscordPin[], pin: CoreDiscordPin, step: -1 | 1) {
   const at = shown.findIndex((entry) => samePin(entry, pin));
   const to = at + step;
@@ -139,23 +144,25 @@ async function readChannels(guild: string) {
 }
 function useWatchPinnedChannels(guilds: string[], on: boolean) {
   const key = guilds.join(",");
+  const settled = useAfterOpen(); // 4.0.0 (tour 26)
   useEffect(() => {
-    if (!on || !key) return;
+    if (!on || !key || !settled) return;
     let live = true;
     const all = key.split(",");
     const tick = async () => { for (const guild of all) { if (!live) return; await readChannels(guild); } };
     void tick();
     const timer = window.setInterval(() => void tick(), 20_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [key, on]);
+  }, [key, on, settled]);
 }
 
 /** The last message of the text channel in focus, read again every 15 s while it stays in focus. */
 function useLastMessage(pin: CoreDiscordPin | undefined, on: boolean) {
   const [last, setLast] = useState<{ key: string; author: string; text: string; time?: string } | null>(null);
   const key = pin?.kind === "text" && pin.guild ? pin.guild + "/" + pin.id : "";
+  const settled = useAfterOpen(); // 4.0.0 (tour 26)
   useEffect(() => {
-    if (!on || !key || !pin?.guild) return;
+    if (!on || !key || !pin?.guild || !settled) return;
     let live = true;
     const read = () => void discordApi<DiscordMessages>("messages", { guild: pin.guild, channel: pin.id }).then((answer) => {
       const message = answer?.channel === pin.id ? answer.messages?.at(-1) : undefined;
@@ -166,7 +173,7 @@ function useLastMessage(pin: CoreDiscordPin | undefined, on: boolean) {
     read();
     const timer = window.setInterval(read, 15_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [key, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, on, settled]); // eslint-disable-line react-hooks/exhaustive-deps
   return last?.key === key ? last : null;
 }
 
@@ -236,9 +243,9 @@ export function CoreDiscordCard({ state, conversations, active, leave, priority 
 
   const options = useWidgetOptions("discord", active, priority);
   const rows: SheetRow[] = focused ? [
-    { id: "unpin", title: t("Unpin"), icon: <DiscordIcon name="pin" />, press: () => void unpin(focused.pin) },
-    { id: "left", title: t("Move left"), disabled: views[0] === focused, stay: true, press: () => void movePin(pins, focused.pin, -1) },
-    { id: "right", title: t("Move right"), disabled: views[views.length - 1] === focused, stay: true, press: () => void movePin(pins, focused.pin, 1) },
+    { id: "unpin", title: t("Unpin"), icon: <DiscordIcon name="pin" />, press: () => void unpin(focused.pin).catch(saveFailed) }, // 4.0.0 (N0336)
+    { id: "left", title: t("Move left"), disabled: views[0] === focused, stay: true, press: () => void movePin(pins, focused.pin, -1).catch(saveFailed) },
+    { id: "right", title: t("Move right"), disabled: views[views.length - 1] === focused, stay: true, press: () => void movePin(pins, focused.pin, 1).catch(saveFailed) },
     { id: "open", title: t("Open in Discord"), icon: <DiscordMark />, press: () => {
       const pin = focused.pin;
       leave(() => { if (pin.kind === "friend" || pin.kind === "group") { queueDiscordConversation(pin.id); openDiscordTab(); }
@@ -380,7 +387,7 @@ export function CoreDiscordPinOptions({ root, priority, active, places }: {
   const close = () => { setSheet(null); if (sheet.row.isConnected) sheet.row.focus({ preventScroll: true }); };
   return <WidgetOptionsSheet title={t("Options")} meta={title} anchor={root} priority={priority + 2} onClose={close} rows={[
     { id: "pin", title: t(pinned ? "Unpin from Control Center" : "Pin to Control Center"), icon: <DiscordIcon name="pin" />,
-      press: () => void toggleDiscordPin(pin).then((now) => toast(t(now ? "Pinned to Control Center" : "Unpinned"), "good", "discord")) },
+      press: () => void toggleDiscordPin(pin).then((now) => { if (now !== null) toast(t(now ? "Pinned to Control Center" : "Unpinned"), "good", "discord"); }, saveFailed) },
     { id: "browser", title: t("Open in a browser"), icon: <DiscordIcon name="globe" />, disabled: !pinPlace(pin), press: () => {
       const place = pinPlace(pin);
       if (place) void openDiscordLink(place);

@@ -1,0 +1,98 @@
+/* Core 4.0.0 (guide slice, boards M40Guide, M40Map right side, M40Motion "Reading a guide"): the monitor's Guide page, drawn
+   at 1920 by 1080. --gu is one board pixel (the host's --u when it sets one), --gp the same for letters times his size
+   (--dock-scale, set by Setup). Guide text 52 px, about 60 letters a line (30em at an average letter of half its size), headings
+   88 px, other headings 64 px, second lines 42 px: nothing under 40 px. The bottom 96 px stay free for the strip. AMOLED black,
+   no filled boxes on the page but the drawing's faint spoiler band; the crimson ring and the short white line mark focus.
+   Beside a game (.is-still) nothing moves. Transform and opacity only; Reduce Motion keeps the fades (--core-travel 0). */
+.guide-page { --gu: var(--u, min(calc(100vh / 1080), calc(100vw / 1920))); --gp: var(--px, calc(var(--gu) * var(--dock-scale, 1)));
+  --guide-ring: var(--dock-accent, #E0314A); --guide-glide: 520ms cubic-bezier(.16, 1, .3, 1);
+  position: absolute; inset: 0 0 calc(96 * var(--gu)) 0; color: #f4f4f1; overflow: hidden; }
+
+/* Reading */
+.guide-reader { position: absolute; inset: 0; }
+.guide-viewport { position: absolute; left: 0; right: calc(120 * var(--gu)); top: calc(176 * var(--gu)); bottom: 0; overflow: hidden; }
+.guide-column { position: relative; padding: 0 0 calc(400 * var(--gu)) calc(96 * var(--gu)); will-change: transform;
+  transition: transform var(--guide-glide); }
+.guide-reader.is-still .guide-column, .guide-reader.is-still .guide-dots b { transition: none; }
+.guide-part { position: relative; padding-bottom: calc(44 * var(--gu)); }
+.guide-h { margin: 0 0 calc(24 * var(--gu)); font-size: calc(64 * var(--gp)); line-height: 1.25; font-weight: 700; color: rgb(244 244 241 / .58);
+  max-width: calc(1650 * var(--gu)); letter-spacing: -.01em; transition: color var(--core-dur-2, 200ms) var(--core-ease-std, ease); }
+.guide-part.is-current > .guide-h, .guide-list > .guide-h { font-size: calc(88 * var(--gp)); color: #f4f4f1; letter-spacing: -.02em; }
+.guide-reader.is-still .guide-h { transition: none; }
+.guide-part.is-focus > .guide-h { text-decoration: underline; text-decoration-color: #fff; text-decoration-thickness: calc(7 * var(--gu));
+  text-underline-offset: calc(18 * var(--gu)); }
+.guide-p { margin: 0 0 calc(28 * var(--gu)); max-width: 30em; font-size: calc(52 * var(--gp)); line-height: 1.42; font-weight: 500;
+  color: rgb(244 244 241 / .9); overflow-wrap: anywhere; }
+.guide-p.is-strong { font-weight: 700; color: #f4f4f1; }
+.guide-li { padding-left: 1em; text-indent: -.7em; }
+.guide-li::before { content: "·  "; color: rgb(244 244 241 / .58); }
+.guide-row { display: flex; flex-wrap: wrap; column-gap: 1em; }
+.guide-row span + span { color: rgb(244 244 241 / .72); }
+.guide-img { display: block; max-width: calc(1500 * var(--gu)); max-height: calc(620 * var(--gu)); margin: 0 0 calc(28 * var(--gu)); border-radius: calc(12 * var(--gu)); }
+.guide-credit { margin: calc(-8 * var(--gu)) 0 calc(36 * var(--gu)); font-size: calc(42 * var(--gp)); line-height: 1.25; font-weight: 600; color: rgb(244 244 241 / .58); max-width: 34em; }
+.guide-end { margin-top: calc(40 * var(--gu)); }
+
+/* A spoiler: closed until A, in the drawing's faint band; the ring when it's the stop in focus. */
+.guide-spoiler { position: relative; width: calc(1650 * var(--gu)); margin: 0 0 calc(36 * var(--gu)); border-radius: calc(30 * var(--gu));
+  background: rgb(244 244 241 / .07); }
+.guide-spoiler::after { content: ""; position: absolute; inset: calc(-8 * var(--gu)); border-radius: calc(38 * var(--gu)); pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 calc(7 * var(--gu)) var(--guide-ring), 0 0 calc(50 * var(--gu)) rgb(224 49 74 / .4);
+  transition: opacity 200ms cubic-bezier(.2, .8, .2, 1); }
+.guide-spoiler.is-focus::after { opacity: 1; }
+.guide-reader.is-still .guide-spoiler::after { transition: none; }
+.guide-spoiler-closed { position: relative; display: flex; align-items: center; min-height: calc(108 * var(--gu)); padding: 0 calc(48 * var(--gu)) 0 calc(124 * var(--gu)); }
+.guide-spoiler-icon { position: absolute; left: calc(40 * var(--gu)); width: calc(56 * var(--gu)); height: calc(56 * var(--gu)); color: rgb(244 244 241 / .72); }
+.guide-spoiler-closed strong { flex: 1; min-width: 0; font-size: calc(50 * var(--gp)); line-height: 1.25; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide-spoiler-closed em { font-style: normal; font-size: calc(44 * var(--gp)); font-weight: 600; color: rgb(244 244 241 / .58); margin-left: calc(32 * var(--gu)); }
+.guide-spoiler-body { padding: calc(22 * var(--gu)) calc(44 * var(--gu)) calc(4 * var(--gu));
+  animation: guide-unfold 420ms cubic-bezier(.16, 1, .3, 1) both; }
+.guide-spoiler-body .guide-p { font-size: calc(50 * var(--gp)); }
+@keyframes guide-unfold { from { opacity: 0; transform: translate3d(0, calc(-50 * var(--gu) * var(--core-travel, 1)), 0); } }
+.guide-reader.is-still .guide-spoiler-body { animation: none; }
+.guide-focus-line { position: absolute; left: calc(40 * var(--gu)); bottom: calc(14 * var(--gu)); width: calc(70 * var(--gu)); height: calc(7 * var(--gu));
+  border-radius: calc(4 * var(--gu)); background: #fff; opacity: 0; transition: opacity 200ms cubic-bezier(.2, .8, .2, 1); }
+.guide-spoiler.is-focus .guide-focus-line, .guide-option.is-focus .guide-focus-line { opacity: 1; }
+.guide-reader.is-still .guide-focus-line, .guide-list.is-still .guide-focus-line { transition: none; }
+
+/* The dots: one per heading, the part in focus crimson; the dot glides with the page. */
+.guide-dots { position: absolute; right: calc(72 * var(--gu)); top: calc(190 * var(--gu)); width: calc(24 * var(--gu));
+  display: flex; flex-direction: column; align-items: center; gap: calc(100 * var(--gu)); }
+.guide-dots i { display: block; width: calc(12 * var(--gu)); height: calc(12 * var(--gu)); border-radius: 50%; background: rgb(244 244 241 / .35); }
+.guide-dots i.is-on { opacity: 0; }
+.guide-dots b { position: absolute; left: 0; top: calc(-6 * var(--gu)); width: calc(24 * var(--gu)); height: calc(24 * var(--gu)); border-radius: 50%;
+  background: var(--guide-ring); transition: transform var(--guide-glide); }
+
+/* What there is for this game */
+.guide-list { position: absolute; inset: calc(176 * var(--gu)) 0 0 0; padding: 0 calc(88 * var(--gu)) 0 calc(96 * var(--gu)); }
+.guide-list > .guide-h { margin-bottom: calc(14 * var(--gu)); }
+.guide-option { position: relative; height: calc(182 * var(--gu)); margin: 0 0 calc(12 * var(--gu)) calc(-8 * var(--gu)); border-radius: calc(38 * var(--gu));
+  padding-left: calc(146 * var(--gu)); display: flex; flex-direction: column; justify-content: center; }
+.guide-option + .guide-option::before { content: ""; position: absolute; left: calc(16 * var(--gu)); right: calc(16 * var(--gu)); top: calc(-8 * var(--gu));
+  height: calc(2 * var(--gu)); background: rgb(244 244 241 / .12); }
+.guide-option.is-focus::before, .guide-option.is-focus + .guide-option::before { opacity: 0; }
+.guide-option::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 calc(7 * var(--gu)) var(--guide-ring), 0 0 calc(50 * var(--gu)) rgb(224 49 74 / .4); transition: opacity 200ms cubic-bezier(.2, .8, .2, 1); }
+.guide-option.is-focus::after { opacity: 1; }
+.guide-list.is-still .guide-option::after { transition: none; }
+.guide-option-icon { position: absolute; left: calc(48 * var(--gu)); top: 50%; width: calc(64 * var(--gu)); height: calc(64 * var(--gu)); margin-top: calc(-32 * var(--gu)); color: rgb(244 244 241 / .72); }
+.guide-option strong { font-size: calc(54 * var(--gp)); line-height: 1.25; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: calc(380 * var(--gu)); }
+.guide-option span { font-size: calc(42 * var(--gp)); line-height: 1.25; font-weight: 600; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: calc(380 * var(--gu)); }
+.guide-option em { position: absolute; right: calc(44 * var(--gu)); top: 50%; transform: translateY(-50%); font-style: normal; font-size: calc(50 * var(--gp)); font-weight: 650; white-space: nowrap; }
+.guide-option .guide-focus-line { left: calc(48 * var(--gu)); bottom: calc(22 * var(--gu)); }
+.guide-quiet { margin: calc(24 * var(--gu)) 0 0; font-size: calc(46 * var(--gp)); line-height: 1.3; font-weight: 600; color: rgb(244 244 241 / .58); max-width: 30em; }
+
+/* The manual: the booklet's pages side by side; R2 makes it bigger, the right stick moves around. */
+.guide-manual { position: absolute; inset: 0; background: #050506; }
+.guide-manual-count { position: absolute; right: calc(96 * var(--gu)); top: calc(52 * var(--gu)); margin: 0; font-size: calc(50 * var(--gp)); font-weight: 650; color: rgb(244 244 241 / .72); z-index: 2; }
+.guide-manual-stage { position: absolute; left: 0; right: 0; top: calc(170 * var(--gu)); bottom: calc(14 * var(--gu)); display: flex; justify-content: center; gap: calc(20 * var(--gu));
+  transform-origin: 50% 40%; transition: transform var(--core-dur-3, 320ms) var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)); }
+.guide-manual.is-still .guide-manual-stage { transition: none; }
+.guide-manual-sheet { height: 100%; aspect-ratio: 620 / 800; border-radius: calc(8 * var(--gu)); overflow: hidden; background: #111; box-shadow: 0 calc(20 * var(--gu)) calc(60 * var(--gu)) rgb(0 0 0 / .7); }
+.guide-manual-sheet img { display: block; width: 100%; height: 100%; object-fit: contain; background: #fff; animation: core-fade-in var(--core-dur-2, 200ms) var(--core-ease-std, ease) both; }
+.guide-manual.is-still .guide-manual-sheet img { animation: none; }
+.guide-manual-wait { display: block; width: 100%; height: 100%; }
+
+/* Jarvis's answer, for a few seconds, just above the strip's room (cyan, as Jarvis speaks elsewhere). */
+.guide-said { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: calc(14 * var(--gu)) calc(96 * var(--gu)) calc(10 * var(--gu));
+  box-shadow: inset 0 calc(4 * var(--gu)) 0 #3FD0E0; background: #000; font-size: calc(48 * var(--gp)); line-height: 1.25; font-weight: 700;
+  animation: core-fade-in var(--core-dur-2, 200ms) var(--core-ease-std, ease) both; }

@@ -411,6 +411,64 @@ export interface EternalSettings {
   liveTvHidden?: Record<string, string>;
   /** Core 3.5.0 (his 3.4.0 tour item 28): Core offered to move consoles still on old emulator copies, once, by itself. */
   coreMoveOffered?: boolean;
+  /** Core 4.0.0 (M40Page, M40Setup): the size of everything on the monitor (1 = the drawings' sizes); room's setup writes it. */
+  dockScale?: number;
+  /** Core 4.0.0 (M40Strip, X on the monitor): news in the strip, as a full card when nothing is open, or off. */
+  dockNews?: "strip" | "card" | "off";
+  /** Core 4.0.0 (M40Strip): chat in the strip: messages to him (direct and mentions), all chat, or none. */
+  dockChat?: "direct" | "all" | "off";
+  /** Core 4.0.0 (M40Strip): the page a game opens on: the last used in that game, achievements or guides. */
+  dockFirstPage?: "last" | "achievements" | "guide";
+  /** Core 4.0.0 (M40Strip): the monitor's page he used last in each game (game id: page id). */
+  dockLastPage?: Record<string, string>;
+  /** Core 4.0.0 (play, M40Gauges): the port Core listens on for Forza's Data Out (any but 5200 to 5300); 0 turns the gauges off. */
+  forzaPort?: number;
+  /** Core 4.0.0 (play): the port the first numbers ever arrived on, so the "Turn on Data Out" step shows only until then. */
+  forzaSeenPort?: number;
+  /** Core 4.0.0 (play, M40Missable): missable achievements already warned about ("<game id>:<name>"), newest last. */
+  missableSeen?: string[];
+  /** Core 4.0.0 (M40Guide): where he was in each game's guide on the monitor (game id → guide page, part, offset). */
+  guidePlace?: Record<string, { page: string; part: number; offset: number; at: number }>;
+  /** Core 4.0.0 (M40Guide): what he read last per game on the monitor's Guide page, which it opens on. */
+  guideLastKind?: Record<string, "ra" | "manual">;
+  /** Core 4.0.0 (room slice, board M40Setup; dockScale above is the one size, set from setup/setupRules.ts DOCK_SCALES):
+   *  where the monitor stands, its refresh after the set-up (60 or 120, never above), the
+   *  monitors already set up (by id), dark during films (M40Light), and dimming together with the TV in the evening. */
+  monitorSide?: "below" | "left" | "right";
+  monitorHz?: number;
+  monitorSetupDone?: string[];
+  monitorFilmDark?: boolean;
+  monitorEvening?: boolean;
+  /** Core 4.0.0 (room slice, board M40Night): night mode (films, live TV, YouTube) and when it turns itself off (Unix ms). */
+  nightMode?: boolean;
+  nightModeOffAt?: number;
+  /** Core 4.0.0 (tour 13): after a film or a game, the song that stopped for it carries on where it was (music/musicHold.ts). */
+  musicResume?: boolean;
+  /** Core 4.0.0 (tour 14, drawing 72): a skip fades the sound over a third of a second; the name changes at once. */
+  musicFades?: boolean;
+  /** Core 4.0.0 (tour 19, drawing 72): picture in picture's corner and size kept per game (by game id), and the one used
+   *  last (`last`), which a new game starts with (media/pipGames.ts). */
+  pipPlaces?: Record<string, { corner: "top-left" | "top-right" | "bottom-left" | "bottom-right"; size: "small" | "medium" | "large" }> | null;
+  /** Core 4.0.0 (tour 19): which is louder while picture in picture plays over a game, per game: 0 the film, 100 the
+   *  game, 50 both as they are (media/pipGames.ts). */
+  pipBalance?: Record<string, number> | null;
+  /** Core 4.0.0 (drawing 71): Stremio's "How long have you got?" pick, remembered. */
+  stremioTimeFilter?: "any" | "30" | "60" | "film";
+  /** Core 4.0.0 (drawing 71): X on the new rows: titles he said "Not this one" to, and finished titles "More like" mustn't start from (Stremio ids "movie:tt…"). */
+  stremioNotThis?: { titles: string[]; bases: string[] };
+  /** Core 4.0.0 (drawing 45 M35Skip): YouTube page, X › Skip sponsors (on at first), Also skip intros, outros and reminders. */
+  youtubeSkip?: boolean;
+  youtubeAlsoSkip?: boolean;
+  /** Core 4.0.0 (drawing 44, version 1): Apps leaves Orbit; this switch puts it back (Settings › General). */
+  appsInOrbit?: boolean;
+  /** Core 4.0.0 (drawing 43): the YouTube page's last tab, and videos he said aren't of interest (id → when, kept 30 days at most). */
+  youtubeTab?: "home" | "subscriptions" | "later" | "all";
+  youtubeHidden?: Record<string, number>;
+  /** Core 4.0.0 (his 3.5.0 tour 8, "Messages not integrated"): he chose about Xbox messages (turned them on or off, or "Not
+   *  now" on the Xbox page's first row), so the page stops offering "Turn on messages". */
+  xboxMessagesAsked?: boolean;
+  /** Core 4.0.0 (tour 5): saved emulators whose program is gone that he told Health to forget ("Forget it"), by profile id. */
+  healthForgotten?: string[];
 }
 
 export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
@@ -608,6 +666,36 @@ export const ETERNAL_DEFAULTS: Required<EternalSettings> = {
   liveTvSportsOff: [],
   liveTvHidden: {},
   coreMoveOffered: false,
+  dockScale: 1,
+  dockNews: "strip",
+  dockChat: "direct",
+  dockFirstPage: "last",
+  dockLastPage: {},
+  forzaPort: 5685,
+  forzaSeenPort: 0,
+  missableSeen: [],
+  guidePlace: {},
+  guideLastKind: {},
+  monitorSide: "below",
+  monitorHz: 0,
+  monitorSetupDone: [],
+  monitorFilmDark: true,
+  monitorEvening: true,
+  nightMode: false,
+  nightModeOffAt: 0,
+  musicResume: true,
+  musicFades: true,
+  pipPlaces: null,
+  pipBalance: null,
+  stremioTimeFilter: "any",
+  stremioNotThis: { titles: [], bases: [] },
+  youtubeSkip: true,
+  youtubeAlsoSkip: false,
+  appsInOrbit: false,
+  youtubeTab: "home",
+  youtubeHidden: {},
+  xboxMessagesAsked: false,
+  healthForgotten: [],
 };
 
 export function eternalSettings(): Required<EternalSettings> {

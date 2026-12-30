@@ -306,3 +306,24 @@
 .core-sx-panel-row b.is-good { color: #5fd38a; }
 .core-sx-panel-acts { display: flex; gap: 1.75rem; margin-top: 1.5rem; font-size: 1.25rem; font-weight: 650; }
 .core-sx-panel-acts > span { display: inline-flex; align-items: center; gap: .625rem; }
+
+/* ===== Core 4.0.0 (drawing 43 M35YouTube): YouTube in Search, its own tab and a row under All. 16:9 pictures with the length,
+   the title and "channel · when", as on Core's YouTube page; the row shows four at a smaller size. ===== */
+.core-sv { all: unset; position: relative; flex: none; display: flex; flex-direction: column; width: 24.875rem; cursor: pointer; color: #f4f4f1; }
+.core-sv.is-small { width: 19rem; }
+.core-sv-art { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 1.125rem; overflow: hidden; background: #000;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); }
+.core-sv-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-sv-badge { position: absolute; right: .75rem; bottom: .75rem; padding: 0 .45rem; height: 1.466rem; line-height: 1.466rem; border-radius: .4375rem;
+  background: rgb(0 0 0 / .72); font-size: .9775rem; font-weight: 700; }
+.core-sv-title { margin-top: .875rem; font-size: 1.4375rem; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sv.is-small .core-sv-title { font-size: 1.25rem; }
+.core-sv-sub { margin-top: .1rem; font-size: 1.12rem; font-weight: 550; color: rgb(244 244 241 / .58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sv.is-focused .core-sv-art { box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-sv.is-focused .core-sv-art::after { content: ""; position: absolute; left: 1.25rem; bottom: .5625rem; width: 2.125rem; height: 3px; border-radius: 999px; background: #fff; }
+.core-sx-grid.is-videos { gap: 2.5rem 2.5rem; }
+/* "apps" typed: the Apps page as its own first result (Apps left Orbit, drawing 44). A thin outline, the ring when focused. */
+.core-s-page { all: unset; position: relative; display: flex; align-items: center; gap: 1.5rem; margin-bottom: 1.5rem; padding: 1.25rem 1.75rem; border-radius: 1.25rem;
+  box-shadow: inset 0 0 0 1.5px rgb(244 244 241 / .14); cursor: pointer; color: #f4f4f1; }
+.core-s-page.is-focused { box-shadow: 0 0 0 3px var(--ui-accent, #E0314A), 0 0 1.375rem var(--ui-accent-glow, rgb(224 49 74 / .35)); }
+.core-s-page-icon svg { width: 3rem; height: 3rem; fill: none; stroke: currentColor; stroke-width: 1.8; }

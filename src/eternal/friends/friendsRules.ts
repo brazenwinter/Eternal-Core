@@ -298,3 +298,9 @@ export const ROWS_STEP = 60;
 export function rowsDrawn(drawn: number, at: number, total: number): number {
   return at < drawn - 15 || drawn >= total ? drawn : Math.min(total, drawn + ROWS_STEP);
 }
+
+/** Core 4.0.0 (his 3.5.0 tour 8, "Messages not integrated"): the Xbox page's first row offers "Turn on messages" until he
+ *  chooses (on, off in Settings, or "Not now"), only while he is signed in to Xbox, and never in the Control Center's card. */
+export function offerXboxMessages(state: { signedIn: boolean; messages: boolean | undefined; asked: boolean | undefined; embedded: boolean }): boolean {
+  return state.signedIn && !state.embedded && state.messages !== true && state.asked !== true;
+}

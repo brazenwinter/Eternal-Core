@@ -132,13 +132,18 @@ pub(super) async fn read() -> Result<(String, Vec<Game>), String> {
     Err("Account linking unavailable".into())
 }
 
+/// GOG's name for an interface language of Aster.
+pub(super) fn locale(language: &str) -> &'static str {
+    if language == "zh-CN" { "zh-Hans" } else { crate::steam_local_stats::locale(language) }
+}
+
 pub(super) async fn achievements(account: String, game: String, language: String) -> Result<Vec<crate::model::Achievement>, String> {
     #[cfg(windows)]
     if let Some(path) = database_path() {
         return tokio::task::spawn_blocking(move || {
             let db = crate::library::sqlite::Database::read_only(&path)?;
             let key = format!("gog_{game}");
-            let locale = language.split(['-', '_']).next().unwrap_or("en");
+            let (exact, base) = (locale(&language), language.split(['-', '_']).next().unwrap_or("en"));
             let mut seen = std::collections::HashSet::new();
             db.query_args(c"SELECT a.apikey,l.name,l.description,a.imageUnlockedUrl,a.imageLockedUrl,
                 u.isUnlocked,strftime('%s',u.unlockTime),a.rarity,a.isVisible
@@ -147,8 +152,8 @@ pub(super) async fn achievements(account: String, game: String, language: String
                 LEFT JOIN UserAchievements u ON u.gameReleaseKey=a.gameReleaseKey AND u.apikey=a.apikey AND u.userId=r.userId
                 JOIN LocalizedAchievements l ON l.gameReleaseKey=a.gameReleaseKey AND l.apikey=a.apikey
                 JOIN Languages g ON l.languageId=g.id
-                WHERE r.releaseKey=? AND r.userId=? ORDER BY a.apikey, (substr(g.code,1,2)=?) DESC,
-                (g.code='en-US') DESC, g.id", &[&key,&account,locale], |row| {
+                WHERE r.releaseKey=? AND r.userId=? ORDER BY a.apikey, (g.code=?) DESC, (substr(g.code,1,2)=?) DESC,
+                (g.code='en-US') DESC, g.id", &[&key,&account,exact,base], |row| {
                     let id = row.text(0)?;
                     if !seen.insert(id.to_owned()) { return None; }
                     let unlocked = row.text(5) == Some("1");

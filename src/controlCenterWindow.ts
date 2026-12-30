@@ -1,3 +1,4 @@
+import { finalAccent } from "./accentFade";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { invoke, restoreGuide, trackGuidePresentation } from "./asterApi";
@@ -142,6 +143,9 @@ export async function makeControlCenterWindow(ticket: number, onClosed: () => vo
   const shell = document.documentElement;
   page.documentElement.lang = shell.lang;
   page.documentElement.setAttribute("style", shell.getAttribute("style") ?? "");
+  // The style is copied once: a colour halfway through its fade would stay for as long as the panel is open.
+  const accent = finalAccent();
+  if (accent) page.documentElement.style.setProperty("--accent", accent);
   const app = document.querySelector<HTMLElement>(".app");
   // Aster is idle and without focus behind the game, this window is not. The mark is the one surfaceMarks.ts writes
   // in Aster's own window: the hints here are read over the Control Center, not over the Home's art.

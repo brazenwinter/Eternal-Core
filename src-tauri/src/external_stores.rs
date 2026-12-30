@@ -1058,7 +1058,7 @@ async fn gog_achievements(state: &AppState, game: &Game) -> Result<Vec<Achieveme
     let Some(app) = gog_title_app(http, &game.source_id).await? else { return Ok(Vec::new()) };
     let session = gog_achievement_session(state, http, &app).await?;
     let address = format!("https://gameplay.gog.com/clients/{}/users/{}/achievements", app.client, session.user);
-    let locale = epic::locale(&state.user.lock().unwrap().settings.language);
+    let mut locale = galaxy::locale(&state.user.lock().unwrap().settings.language);
     let mut results = Vec::new();
     let mut ids = HashSet::new();
     let mut pages = HashSet::new();
@@ -1070,6 +1070,8 @@ async fn gog_achievements(state: &AppState, game: &Game) -> Result<Vec<Achieveme
         if let Some(token) = &page { request = request.query(&[("page_token", token)]); }
         let mut response = request.send().await.map_err(|_| GOG_ACHIEVEMENT_ERROR)?;
         if response.status() == reqwest::StatusCode::NOT_FOUND && page.is_none() { break; }
+        // A language GOG doesn't take is never what hides the list.
+        if response.status() == reqwest::StatusCode::BAD_REQUEST && page.is_none() && locale != "en-US" { locale = "en-US"; continue; }
         if !response.status().is_success() { return Err(GOG_ACHIEVEMENT_ERROR.into()); }
         let bytes = response_bytes(&mut response, REQUEST_LIMIT).await.map_err(|_| GOG_ACHIEVEMENT_ERROR)?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| GOG_ACHIEVEMENT_ERROR)?;

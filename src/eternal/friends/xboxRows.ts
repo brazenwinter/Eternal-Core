@@ -10,7 +10,7 @@ export function xboxMessageRows() {
   return [
     { kind: "toggle" as const, id: "core-xbox-messages", label: t("Xbox messages in Core"),
       detail: t("Uses your Xbox sign-in. Microsoft may close this way in"), value: settings.xboxMessages === true,
-      set: (xboxMessages: boolean) => void setEternal({ xboxMessages }) },
+      set: (xboxMessages: boolean) => void setEternal({ xboxMessages, xboxMessagesAsked: true }) }, // 4.0.0: a choice either way
     { kind: "toggle" as const, id: "core-xbox-last-played", label: t("Last game each friend played"),
       value: settings.xboxLastPlayed !== false, set: (xboxLastPlayed: boolean) => void setEternal({ xboxLastPlayed }) },
   ];

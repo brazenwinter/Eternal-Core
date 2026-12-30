@@ -4,8 +4,12 @@
  * A selector such as `.app:has(.window-dashboard)` makes the engine work the whole page out again every time
  * anything is added anywhere in it: in the library that was each new row of covers, 4-8 ms a time. So conditions
  * on the page's outer elements never use `:has()`: they are listed here, looked up when the page changes
- * and read back as `.app[data-shows~="window-dashboard"]`. Repeating the attribute, or adding `:not(#shown)`,
+ * (or the tab, the dialog and the music page inside it) and read back as `.app[data-shows~="window-dashboard"]`. Repeating the attribute, or adding `:not(#shown)`,
  * keeps the weight the condition had among the other rules. `:has()` stays fine on small, inner elements.
+ *
+ * It is worse than its own cost: once one page-sized element is watched by any `:has()`, everything that any other
+ * `:has()` rule mentions, a cover taking the selection included, works out the whole page again. Three such rules made
+ * every press in Spotify cost 20-35 ms (surfaceMarks.test.mjs keeps them out).
  */
 const MARKS: Record<string, [name: string, selector: string][]> = {
   ".app": [
@@ -45,6 +49,7 @@ const MARKS: Record<string, [name: string, selector: string][]> = {
     ["top-cc-fullscreen-data-covers-background", ":scope > .cc-fullscreen[data-covers-background]"],
     ["top-cinema-player", ":scope > .cinema-player"],
     ["top-cinema-player-data-controls-hidden", ":scope > .cinema-player[data-controls-hidden]"],
+    ["top-game-veil-is-on", ":scope > .game-veil.is-on"],
     ["top-hintbar", ":scope > .hintbar"],
     ["top-launch-fade", ":scope > .launch-fade"],
     ["top-news-reader", ":scope > .news-reader"],
@@ -57,6 +62,18 @@ const MARKS: Record<string, [name: string, selector: string][]> = {
   ".view": [
     ["top-cinema-hero-backdrop", ":scope > .cinema-hero-backdrop"],
     ["top-news-tab-view-cc-news-tile-data-lean-glow", ":scope > .news-tab-view .cc-news-tile[data-lean-glow]"],
+  ],
+  ".aster-tab-page, .aster-modal": [
+    ["aster-view-search", ".aster-view-search"],
+    ["emulation-setup-art-is-profiles", ".emulation-setup-art.is-profiles"],
+    ["is-login", ".is-login"],
+    ["top-windows-update-hero", ":scope > .windows-update-hero"],
+  ],
+  ".cinema-scroll": [
+    ["top-cinema-download-wheel", ":scope > .cinema-download-wheel"],
+  ],
+  ".music-provider-page-scroll": [
+    ["home-shelves", ".spotify-section > .gp-rail[data-home-shelf]"],
   ],
   "body": [
     ["data-review-artwork-picker", "[data-review-artwork-picker]"],
@@ -89,8 +106,9 @@ function look() {
   }
 }
 
-// Covers come and go by the row while the library scrolls, and nothing listed here is ever among them.
-const inGrid = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(".library-windowed-grid") != null;
+// Covers and rows come, go and take the selection while a page scrolls, and nothing listed here is ever among them.
+const TILES = ".library-windowed-grid, .cinema-rail, .cinema-grid, .spotify-shelf, .music-provider-grid, .spotify-track-list, .music-bp-shelf-rows, .music-bp-library-grid, .music-bp-command-rows";
+const inGrid = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(TILES) != null;
 
 /** Keeps the marks right from now on. They change before the next frame is drawn, with the page itself. */
 export function watchSurfaces() {

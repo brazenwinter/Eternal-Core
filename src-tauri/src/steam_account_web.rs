@@ -105,10 +105,11 @@ impl Call {
         })
     }
 
-    pub(super) fn schema(appid: u32) -> Result<Self, String> {
+    /// Steam answers in English, row by row, what the game doesn't have in `language`.
+    pub(super) fn schema(appid: u32, language: &str) -> Result<Self, String> {
         Self::new("GetGameAchievements", false, false, |out| {
             out.write_uint32(1, appid)?;
-            out.write_string(2, "english")
+            out.write_string(2, language)
         })
     }
 
@@ -116,9 +117,9 @@ impl Call {
         Self::new("GetUserAchievements", true, false, |out| out.write_uint32(2, appid))
     }
 
-    pub(super) fn earned(appid: u32) -> Result<Self, String> {
+    pub(super) fn earned(appid: u32, language: &str) -> Result<Self, String> {
         Self::new("GetTopAchievementsForGames", true, false, |out| {
-            out.write_string(2, "english")?;
+            out.write_string(2, language)?;
             out.write_uint32(3, 1000)?;
             out.write_uint32(4, appid)
         })

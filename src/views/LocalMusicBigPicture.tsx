@@ -24,7 +24,7 @@ import { MusicHomeBackdropFrame, useMusicHomeImage, type MusicHeroItem } from ".
 import { ShelfRail } from "../components/ShelfRail";
 import { useRowScroll } from "../rowScroll";
 import { musicFolders } from "../homeMedia";
-import { topActionScroll, useGridColumns, useScrollFocus } from "../hooks";
+import { topActionScroll, useGridColumns, useHandler, useScrollFocus } from "../hooks";
 import { locale, t } from "../i18n";
 import { useScreenEntry, useSettled } from "../motion";
 import { Layer, useInput } from "../input";
@@ -152,6 +152,36 @@ const LocalMusicShelfTile = memo(function LocalMusicShelfTile({ id, title, detai
     data-music-row={id} data-local-music-home-tile={id} title={title} subtitle={detail}
     art={<ShelfCover track={track} portrait={portrait} focused={focused} />} />;
 });
+
+/** Two readings of the same row: what is drawn is the same, whatever it runs. */
+function sameCommand(a: Command, b: Command) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Command>;
+  for (const key of keys) if (key !== "run" && a[key] !== b[key]) return false;
+  return true;
+}
+
+/** A track of a list or a cover of the library. Moving the selection draws again only the one that loses it and the one that takes it. */
+const LibraryItem = memo(function LibraryItem({ item, layout, focused, onSelect, onRun }: {
+  item: Command; layout?: Group["layout"]; focused: boolean; onSelect: (id: string) => void; onRun: (id: string) => void;
+}) {
+  const framed = layout === "shelf" || layout === "grid";
+  const props = { "data-music-row": item.id, onFocus: () => onSelect(item.id), onClick: () => onRun(item.id) };
+  const leading = commandPicture(item, framed);
+  if (!layout) return <PanelRowButton focused={focused} row={item}
+    leading={item.position === undefined ? leading : <><span className="music-bp-track-number">{item.position}</span>{leading}</>}
+    className="music-bp-command" {...props} />;
+  return <button type="button" className={`cover music-bp-tile${focused ? " is-focused" : ""}`} {...props}>
+    {leading}
+    <span className="music-bp-command-text"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
+  </button>;
+}, (before, after) => before.focused === after.focused && before.layout === after.layout && before.onSelect === after.onSelect
+  && before.onRun === after.onRun && sameCommand(before.item, after.item));
+
+function commandPicture(item: Command, framed: boolean) {
+  return item.portrait !== undefined ? <Artwork cover={item.portrait} portrait frame={framed} />
+    : item.artwork ? <TrackArtwork track={item.artwork} frame={framed} />
+    : item.icon && <span className="music-bp-command-icon" aria-hidden="true">{item.icon}</span>;
+}
 
 const LocalMusicShelf = memo(function LocalMusicShelf({ group, focus }: {
   group: Group;
@@ -866,27 +896,17 @@ export function LocalMusicBigPicture({ active, selectedFolderId, setHomeWaiting 
     : loading ? null : folderEmpty ? t("No audio files found")
     : tab === "search" && query.trim() && !searched.length && !foundAlbums.length && !foundArtists.length ? t("No matches") : null);
   const emptyPlaylists = libraryRoot && librarySection === "playlists" && path && !loading && !loadError && !folderEmpty && !playlists.length;
+  const selectItem = useHandler(rememberFocus);
+  const runItem = useHandler((id: string) => {
+    rememberFocus(id);
+    for (const { rows } of groups) for (const item of rows) if (item.id === id) return item.run();
+  });
   const displayCommand = (item: Command, layout?: Group["layout"], primary = false) => {
     const selected = focused?.id === item.id;
-    const focusItem = () => rememberFocus(item.id);
-    const props = {
-      "data-music-row": item.id, onFocus: focusItem,
-      onClick: () => { focusItem(); item.run(); },
-    };
-    const framed = layout === "shelf" || layout === "grid";
-    const leading = item.portrait !== undefined ? <Artwork cover={item.portrait} portrait frame={framed} />
-      : item.artwork ? <TrackArtwork track={item.artwork} frame={framed} />
-      : item.icon && <span className="music-bp-command-icon" aria-hidden="true">{item.icon}</span>;
     if (primary) return <SetupAction key={item.id} compact focused={selected} className="music-bp-detail-action"
-      {...props}>{leading}{item.label}</SetupAction>;
-    if (!layout) return <PanelRowButton key={item.id} focused={selected} row={item}
-      leading={item.position === undefined ? leading : <><span className="music-bp-track-number">{item.position}</span>{leading}</>}
-      className="music-bp-command" {...props} />;
-    return <button key={item.id} type="button" className={`cover music-bp-tile${selected ? " is-focused" : ""}`}
-      {...props}>
-      {leading}
-      <span className="music-bp-command-text"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
-    </button>;
+      data-music-row={item.id} onFocus={() => rememberFocus(item.id)} onClick={() => { rememberFocus(item.id); item.run(); }}>
+      {commandPicture(item, false)}{item.label}</SetupAction>;
+    return <LibraryItem key={item.id} item={item} layout={layout} focused={selected} onSelect={selectItem} onRun={runItem} />;
   };
   const groupSection = ({ heading, layout, rows: groupRows, loadMore }: Group, i: number) => {
     const selection = groupRows.some(({ id }) => id === focused?.id) ? focused?.id : undefined;
@@ -907,7 +927,7 @@ export function LocalMusicBigPicture({ active, selectedFolderId, setHomeWaiting 
   const feature = tab === "home";
   const homeHero = feature && revealed && groups.some(({ layout, rows }) => layout === "shelf" && rows.length > 0);
   // Keep the full-size artwork and title still until the navigation settles.
-  const settledHero = useSettled(focused?.id, 120);
+  const settledHero = useSettled(feature ? focused?.id : undefined, 120);
   const heroGroup = groups.find(({ layout, rows }) => layout === "shelf" && rows.some(({ id }) => id === settledHero))
     ?? groups.find(({ layout, rows }) => layout === "shelf" && rows.length > 0);
   const heroCommand = heroGroup?.rows.find(({ id }) => id === settledHero) ?? heroGroup?.rows[0];

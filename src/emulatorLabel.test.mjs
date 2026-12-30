@@ -33,6 +33,7 @@ test("the console includes its core exactly once", () => {
   assert.equal(label(n64), "RetroArch - Nintendo 64 - Mupen64Plus-Next");
   assert.equal(label(ra("fbneo", "fbneo_libretro")), "RetroArch - Arcade (FinalBurn Neo)");
   assert.equal(label(ra("scummvm", "scummvm_libretro")), "RetroArch - ScummVM");
+  assert.equal(label(ra("saturn", "mednafen_saturn_libretro")), "RetroArch - SEGA Saturn - Beetle Saturn");
   assert.equal(label(ra("n64", "64_libretro")), "RetroArch - Nintendo 64 - 64");
   assert.equal(label(dolphin), "Dolphin");
 });

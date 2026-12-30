@@ -21,6 +21,7 @@ import { core } from "../coreApi";
 import { placeBeside } from "./cc22";
 import "./widgets22.css";
 import { quiet } from "../notices/problem"; // Core 3.0.0 (M6): failures that mattered are logged, not swallowed
+import { useAfterOpen } from "./openSteps"; // Core 4.0.0 (tour 26): first reads after the open motion
 
 declare module "../../types" {
   interface AsterSettings {
@@ -65,6 +66,9 @@ async function read(pads = true) {
 // Read once when Core starts (main window only), so Quick settings already knows whether to show the tile.
 if (isTauri && typeof window !== "undefined" && !new URLSearchParams(location.search).get("overlay")) {
   window.setTimeout(() => void read(false), 2500);
+  // 4.0.0 (code check N0334): a radio not found (not ready yet, or an adapter plugged in later) is looked for again each
+  // minute, so the tile isn't missing for the rest of the session.
+  window.setInterval(() => { if (useBluetooth.getState().radio?.present === false && !document.hidden) void read(false); }, 60_000);
 }
 
 /** Whether Quick settings should offer the tile: not on a PC without a radio (unknown counts as yes until read). */
@@ -79,10 +83,12 @@ export async function toggleBluetooth() {
   if (state.radio.disabled) { notify(t("Bluetooth is off in Windows itself, so Core can't turn it on from here."), "info"); return; }
   const on = !state.radio.on;
   if (!on) {
+    // 4.0.0 (code check N1245): whether the question was on screen is read at the press, before the wait.
+    const armed = Date.now() <= state.armedUntil;
     // Fresh look at what's on it: the pad in hand would drop.
     const pads = await api.connectedControllers().then((list) => list.filter((pad) => pad.connection === "bluetooth"), () => state.pads);
     useBluetooth.setState({ pads });
-    if (pads.length && Date.now() > useBluetooth.getState().armedUntil) {
+    if (pads.length && !armed) {
       useBluetooth.setState({ armedUntil: Date.now() + ASK_MS });
       const who = pads.length === 1 ? padName(pads[0]) : t("{n} controllers", { n: pads.length });
       notify(t("{who} is on Bluetooth and would drop. Press Bluetooth again to turn it off anyway.", { who }), "info");
@@ -142,11 +148,13 @@ export function BluetoothTile({ focused, dashboard, onFocus, activate }: {
     if (!repeat) void toggleBluetooth();
     return "silent";
   }, Layer.update + 12, !!dashboard && !!radio?.present && (hasFocus || !!focused));
+  const settled = useAfterOpen(); // 4.0.0 (tour 26): the last state shows at once, the first read waits for the rise
   useEffect(() => {
+    if (!settled) return;
     void read();
     const timer = window.setInterval(() => void read(), 5000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [settled]);
   useEffect(() => { if (dashboard && radio?.present) placeOnce(); }, [dashboard, radio?.present]);
   if (radio && !radio.present) return null;
   const on = switching ?? !!radio?.on;

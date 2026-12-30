@@ -303,10 +303,126 @@ pub fn toggle(app: &tauri::AppHandle, game: Option<String>, delay_ms: u64, wait_
     Ok(scaling.is_some())
 }
 
-/// The game closed: Lossless Scaling stops with it, so Core forgets it.
+/// The game closed: Lossless Scaling stops with it, so Core forgets it. Core 4.0.0 (code check N0149): a scaling started without a
+/// game name (kept as "") is forgotten with any game that closes.
 pub fn forget(game: &str) {
     let mut scaling = SCALING.lock().unwrap_or_else(|e| e.into_inner());
-    if scaling.as_deref() == Some(game) { *scaling = None; }
+    if scaling.as_deref() == Some(game) || scaling.as_deref() == Some("") { *scaling = None; }
+}
+
+/// Core 4.0.0: the game Core believes the shortcut way scales now, if any.
+pub fn scaling_game() -> Option<String> { SCALING.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+// ——— Core 4.0.0 (his 3.5.0 tour, item 18: Lossless Scaling in Quick Resume) ———
+// 3.5.0's direct way (Aster's lossless_scaling.rs runs Lossless Scaling's own library) refused while Lossless Scaling itself was
+// open, and his starts with Windows, so the button on the running game's card never worked (twice at 6:11 PM, Red Dead
+// Redemption), and the notice said Core had no reason. Now Core closes Lossless Scaling quietly first and opens it again,
+// minimised, once the scaling ends. Where it can't be closed (it runs as administrator and Core doesn't), Core uses the older
+// way beside it, its shortcut key, as 3.4.0 did.
+
+/// What `make_room` found.
+#[derive(Debug, PartialEq)]
+pub enum Room {
+    /// Lossless Scaling wasn't open.
+    Free,
+    /// Core closed it, and opens it again when the scaling ends.
+    Closed,
+    /// It stays open; the reason, in plain words. The shortcut way goes on beside it.
+    Kept(String),
+}
+
+/// Pure: what to do when Lossless Scaling's own program is open. `admin_mismatch`: it runs as administrator and Core doesn't,
+/// so Windows won't let Core close it.
+pub fn room_plan(open: bool, admin_mismatch: bool) -> Result<bool, String> {
+    if !open { return Ok(false); }
+    if admin_mismatch {
+        return Err("Lossless Scaling runs as administrator, so Core can't close it. Core uses its shortcut instead".into());
+    }
+    Ok(true)
+}
+
+/// Whether Core closed Lossless Scaling for its direct way, so it opens it again afterwards.
+static CLOSED_BY_CORE: Mutex<bool> = Mutex::new(false);
+
+/// Makes room for the direct way: closes Lossless Scaling's own program quietly (its window asked to close first, then the
+/// process ended if it stays), never when it runs as administrator. Blocking: call from a worker thread.
+pub fn make_room() -> Room {
+    let pids = crate::eternal::procs::pids_named(EXE);
+    let mismatch = !pids.is_empty() && !elevated(None).unwrap_or(false) && pids.iter().any(|pid| elevated(Some(*pid)) != Some(false));
+    match room_plan(!pids.is_empty(), mismatch) {
+        Ok(false) => Room::Free,
+        Err(reason) => { crate::log::info(&format!("[core:lossless] its own program stays open: {reason}")); Room::Kept(reason) }
+        Ok(true) => {
+            close_quietly(&pids);
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < deadline && running_pid().is_some() { std::thread::sleep(Duration::from_millis(200)); }
+            if running_pid().is_some() {
+                crate::log::warn("[core:lossless] its own program didn't close; Core uses its shortcut beside it");
+                return Room::Kept("Lossless Scaling didn't close, so Core uses its shortcut instead".into());
+            }
+            *CLOSED_BY_CORE.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            *SCALING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            crate::log::info("[core:lossless] closed its own program quietly for the direct way; it comes back when the scaling ends");
+            Room::Closed
+        }
+    }
+}
+
+/// The scaling ended (the game closed, or he turned it off): Lossless Scaling opens again, minimised, if Core closed it.
+pub fn give_back() {
+    let mut closed = CLOSED_BY_CORE.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::mem::take(&mut *closed) || running_pid().is_some() { return; }
+    drop(closed);
+    match exe_path().ok_or_else(|| "it isn't installed".to_owned()).and_then(|exe| start_minimised(&exe)) {
+        Ok(()) => crate::log::info("[core:lossless] its own program is open again, minimised, as it was"),
+        Err(error) => crate::log::warn(&format!("[core:lossless] its own program didn't open again: {error}")),
+    }
+}
+
+#[cfg(windows)]
+fn close_quietly(pids: &[u32]) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+    unsafe extern "system" fn each(window: HWND, wanted: LPARAM) -> i32 {
+        let pids = unsafe { &*(wanted as *const Vec<u32>) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        if pids.contains(&pid) { unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }; }
+        1
+    }
+    let list: Vec<u32> = pids.to_vec();
+    unsafe { EnumWindows(Some(each), &list as *const Vec<u32> as LPARAM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    // A program that only hides in the tray on close is ended; it keeps its settings in its own file.
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    for pid in crate::eternal::procs::pids_named(EXE) {
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if handle.is_null() { continue; }
+        unsafe { TerminateProcess(handle, 0); CloseHandle(handle); }
+    }
+}
+#[cfg(not(windows))]
+fn close_quietly(_pids: &[u32]) {}
+
+/// Core 4.0.0 (tour 5): Health's "Open Lossless Scaling": its window, where its own Run as administrator switch is. Running
+/// already, Windows hands the open to the program that's there; set to start as administrator, Windows asks first.
+pub fn open_window() -> Result<(), String> {
+    let exe = exe_path().ok_or("Lossless Scaling isn't installed")?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |text: &std::ffi::OsStr| { use std::os::windows::ffi::OsStrExt; text.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>() };
+        let (file, verb) = (wide(exe.as_os_str()), wide(std::ffi::OsStr::new("open")));
+        let folder = exe.parent().map(|dir| wide(dir.as_os_str()));
+        let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(),
+            folder.as_ref().map_or(std::ptr::null(), |dir| dir.as_ptr()), SW_SHOWNORMAL) };
+        if result as usize > 32 { crate::log::info("[core:health] opened Lossless Scaling for its administrator switch"); Ok(()) }
+        else { Err("Couldn't open Lossless Scaling".into()) }
+    }
+    #[cfg(not(windows))]
+    { let _ = exe; Err("Lossless Scaling needs Windows".into()) }
 }
 
 #[cfg(test)]
@@ -330,6 +446,28 @@ mod tests {
         assert!(!settings.start_as_admin);
         let other = parse_settings(xml, &["aster.exe".into()]).unwrap();
         assert!(!other.profile_matches_core);
+    }
+
+    #[test]
+    fn its_own_program_open_is_never_a_refusal_without_a_reason() {
+        // Core 4.0.0 (tour 18): his starts with Windows; 3.5.0 refused every press while it was open.
+        assert_eq!(room_plan(false, false), Ok(false), "not open: nothing to do");
+        assert_eq!(room_plan(false, true), Ok(false));
+        assert_eq!(room_plan(true, false), Ok(true), "open: Core closes it quietly first");
+        let kept = room_plan(true, true).unwrap_err();
+        assert!(kept.contains("administrator") && kept.contains("shortcut"), "kept open: the real reason and the old way: {kept}");
+    }
+
+    #[test]
+    fn a_nameless_scaling_is_forgotten_with_the_game() {
+        *SCALING.lock().unwrap() = Some(String::new());
+        forget("steam:1");
+        assert_eq!(scaling_game(), None);
+        *SCALING.lock().unwrap() = Some("steam:2".into());
+        forget("steam:1");
+        assert_eq!(scaling_game().as_deref(), Some("steam:2"));
+        forget("steam:2");
+        assert_eq!(scaling_game(), None);
     }
 
     #[test]

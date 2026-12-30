@@ -46,6 +46,8 @@ import { useSongLyrics } from "./lyricsSource"; // 3.1.0 (U3)
 import { TimedLyrics } from "./TimedLyrics";
 import { usePlainScroll } from "./plainScroll"; // 3.2.0 (M3)
 import { closeLyricsView, useLyricsView } from "./lyricsView";
+import { saveUpNext } from "./playerEngine"; // 4.0.0 (tour 14)
+import { playlistName } from "./upNextPlaylist";
 import "./core-music31.css";
 import { LINE } from "./focus/rows";
 import { useSeekLine } from "../media/useSeekLine"; // 3.5.0 (tour 20, drawing 62 T34Seek)
@@ -225,6 +227,13 @@ export function FullPlayer({ active, openSheet, back }: { active: boolean; openS
       ...(queueIndex > 0 ? [{ id: "up", label: t("Move up"), icon: SHEET_ICONS.move, run: () => atKey(focusedKey, (index) => { if (index > 0) { player.moveInQueue(index, index - 1); focus(`fp:q:${index - 1}`); } }) }] : []),
       ...(queueIndex < queue.length - 1 ? [{ id: "down", label: t("Move down"), icon: SHEET_ICONS.move, run: () => atKey(focusedKey, (index) => { if (index < latestQueue.current.length - 1) { player.moveInQueue(index, index + 1); focus(`fp:q:${index + 1}`); } }) }] : []),
       { id: "remove", label: t("Remove from Up next"), icon: SHEET_ICONS.trash, danger: true, run: () => atKey(focusedKey, (index) => player.removeFromQueue(index)) },
+    ] : []),
+    // 4.0.0 (tour 14, board T35Extras "Keep a good queue"): Up next, X, then A. Only on his press; YouTube Music's own
+    // songs only (the backup player and files have no playlists to save to).
+    ...(current?.source === "ytm" && queue.length > 0 && (panel || onQueue) ? [
+      { id: "saveplaylist", label: t("Save as a playlist"), icon: SHEET_ICONS.list,
+        sub: t("In your YouTube Music. Named “{name}”. You can rename it later.", { name: playlistName(new Date()) }),
+        run: () => saveUpNext() },
     ] : []),
   ];
   // 3.1.0 (U2): the song's own 13 rows come from the Music tab (songSheet.tsx), for the song playing or the Up next song

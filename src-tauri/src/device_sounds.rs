@@ -180,7 +180,15 @@ pub fn start(data: &Path) {
     let saved_path = data.join(SAVED);
     // Still there: Aster ended before putting Windows' back, and what it holds is still Windows' own choice.
     let saved: Vec<Saved> = match std::fs::read_to_string(&saved_path) {
-        Ok(text) => decode(&text),
+        Ok(text) => {
+            let mut saved = decode(&text);
+            // Aster 1.3.5: chosen by the person after Aster was ended: that is what comes back now. Core 4.0.0: the record is
+            // written again below with this session's mark, so Aster's own write here is left out.
+            for value in &mut saved { if let Some(now) = read(&value.event).filter(|now| !is_ours(now)) { *value = now; } }
+            saved.retain(|value| !is_silent(&value.bytes));
+            if saved.is_empty() { let _ = std::fs::remove_file(&saved_path); return; }
+            saved
+        }
         // Core 3.5.0 (Aster 1.3.0): a record that is there but can't be read holds Windows' own choice; reading the sounds
         // again as if there were none would let Aster's take its place for good.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => EVENTS.iter().filter_map(|(event, _)| read(event)).filter(|value| !is_silent(&value.bytes)).collect(),
@@ -220,6 +228,14 @@ pub fn stop() {
     if !restore(&path, Some(&token)) { crate::log::warn("device sounds: Windows' own could not all be put back; the guard or the next start will retry"); }
 }
 
+/// Whether Windows still has Aster's own file for this event.
+#[cfg(windows)]
+fn is_ours(value: &Saved) -> bool {
+    let units: Vec<u16> = value.bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).take_while(|unit| *unit != 0).collect();
+    let path = String::from_utf16_lossy(&units).replace('/', "\\").to_lowercase();
+    EVENTS.iter().any(|(event, file)| *event == value.event && path.ends_with(&format!("\\sounds\\{file}")))
+}
+
 /// Windows' own sounds back, from the file written at start; the file goes once all are back. `token`: only a
 /// record this session still owns (an older record without a mark is anyone's).
 #[cfg(windows)]
@@ -229,7 +245,11 @@ pub fn restore(saved_path: &Path, token: Option<&str>) -> bool {
     let owned = |text: &str| token.is_none_or(|token| owner_of(text).is_none_or(|owner| owner == token));
     if !owned(&text) { crate::log::info("device sounds: a newer Aster owns the saved sounds now; left to it"); return false; }
     let mut all = true;
-    for value in decode(&text) { all &= write(&value.event, value.kind, value.bytes); }
+    for value in decode(&text) {
+        // Aster 1.3.5: changed meanwhile by the person: theirs stays.
+        if read(&value.event).is_some_and(|now| !is_ours(&now)) { continue; }
+        all &= write(&value.event, value.kind, value.bytes);
+    }
     // Read again just before it goes: a newer session may have taken it over meanwhile.
     if all && std::fs::read_to_string(saved_path).is_ok_and(|now| owned(&now)) { let _ = std::fs::remove_file(saved_path); }
     all

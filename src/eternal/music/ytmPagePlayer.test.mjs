@@ -529,3 +529,124 @@ test("3.3.0 review: a fade gives the video back the level the player had put on 
   p.driver.run("control", { action: "gain", value: 1 });
   assert.deepEqual([p.player.volume, video.volume], [100, 0.52]);
 });
+
+// ---- Core 4.0.0 (his 3.5.0 tour 12 and 13): Core's list is the only one ----
+
+test("goto's plan: the queue's own pick only where the queue follows the song playing and holds it", () => {
+  const map = pure();
+  const items = [renderer(A, { selected: true }), renderer(B), renderer(C)];
+  assert.deepEqual(plain(map.gotoPlan({ items, playingId: A, target: C })), { kind: "queue", at: 2 });
+  assert.deepEqual(plain(map.gotoPlan({ items, playingId: A, target: A })), { kind: "here" });
+  // His log's case: the song playing isn't in YouTube Music's queue (a leftover list): by its id, never a pick.
+  assert.deepEqual(plain(map.gotoPlan({ items, playingId: D, target: B })), { kind: "list" });
+  // Not in the queue at all: by its id.
+  assert.deepEqual(plain(map.gotoPlan({ items, playingId: A, target: D })), { kind: "list" });
+  assert.deepEqual(plain(map.gotoPlan({ items, playingId: A, target: "bad" })), { kind: "none" });
+  // The queue reports whether it follows the song playing.
+  assert.equal(map.queueOf(items, A).follows, true);
+  assert.equal(map.queueOf(items, D).follows, false);
+});
+
+test("Next plays the song Core names even when YouTube Music's queue doesn't hold the song playing: no radio", async () => {
+  // A leftover list in YouTube Music's queue; the song playing (D) isn't in it.
+  const p = page({ playing: D, radio: [R] });
+  p.queue.push(renderer(R, { selected: true }), renderer(A));
+  p.driver.run("goto", { id: B, list: [{ id: D }, { id: B, title: "Song b" }, { id: C }], index: 1, what: "next" });
+  // YouTube Music's own navigation to B, by its id; never the radio, never the player's own next.
+  assert.equal(p.navigations.at(-1).endpoint.watchEndpoint.videoId, B);
+  assert.equal(p.fetched.filter((entry) => entry.path === "/next").length, 0);
+  assert.deepEqual(p.clicks, []);
+  assert.equal(p.driver.peek({}).step.way, "goto-list");
+  // It starts; the app's own radio after it gives way to the rest of Core's list.
+  p.player.video = B;
+  p.queue.length = 0;
+  p.queue.push(renderer(B, { selected: true }), renderer(R));
+  p.fire("onStateChange", 1);
+  for (let round = 0; round < 6; round++) await settle();
+  // Core's list first; a radio joins only after its last song (the radio that follows a list).
+  assert.deepEqual(p.ids().slice(0, 2), [B, C]);
+  p.timers.find((timer) => timer.ms === 6000).run();
+  assert.equal(p.driver.peek({}).step.result, "moved");
+});
+
+test("Next inside YouTube Music's own queue is the queue's own pick of the song Core named", () => {
+  const p = page({ playing: A });
+  p.queue.push(renderer(A, { selected: true }), renderer(B), renderer(C));
+  p.driver.run("goto", { id: C, list: [{ id: A }, { id: B }, { id: C }], index: 2, what: "next" });
+  assert.equal(p.player.video, C);
+  assert.equal(p.navigations.length, 0);
+  p.timers.find((timer) => timer.ms === 1500).run();
+  assert.equal(p.driver.peek({}).step.result, "moved");
+  assert.match(p.driver.peek({ ring: true }).ring.join("\n"), new RegExp(`asked ${C}, playing ${C}`));
+});
+
+test("a song that ends outside YouTube Music's queue starts the next song in Core's list", async () => {
+  const map = pure();
+  // The plan: the queue's next item where the queue follows; else Core's songs still to come; else nothing.
+  const items = [renderer(A, { selected: true }), renderer(B)];
+  assert.deepEqual(plain(map.endedPlan({ items, playingId: A, repeat: "off", tail: [C] })), { kind: "queue", at: 1, target: B });
+  assert.deepEqual(plain(map.endedPlan({ items, playingId: D, repeat: "off", tail: [C] })), { kind: "list", target: C });
+  assert.deepEqual(plain(map.endedPlan({ items, playingId: D, repeat: "off", tail: [] })), { kind: "none" });
+  assert.deepEqual(plain(map.endedPlan({ items, playingId: A, repeat: "one", tail: [C] })), { kind: "none" });
+  assert.deepEqual(plain(map.endedPlan({ items, playingId: A, held: true, tail: [C] })), { kind: "none" });
+  // The driver: D plays outside the queue with Core's C still to come; D ends and nothing starts.
+  const p = page({ playing: R });
+  p.driver.run("playList", { list: [{ id: D }, { id: C }], index: 0, token: 3 });
+  p.player.video = D;
+  p.queue.push(renderer(R, { selected: true }));
+  p.fire("onStateChange", 1);
+  for (let round = 0; round < 6; round++) await settle(); // the queue never takes D: Core's C stays to come
+  p.player.state = 0;
+  p.fire("onStateChange", 0);
+  p.timers.filter((timer) => timer.ms === 1500).at(-1).run();
+  assert.equal(p.navigations.at(-1).endpoint.watchEndpoint.videoId, C);
+  const ended = p.posted.find((message) => message.kind === "ended");
+  assert.deepEqual([ended.from, ended.to, ended.way], [D, C, "list"]);
+});
+
+// ---- Core 4.0.0 (his 3.5.0 tour 14): the skip fade ----
+
+test("the skip fade's steps land on the level asked for at exactly its time, a third of a second here", () => {
+  const map = pure();
+  const down = map.fadeSteps(1, 0, 333);
+  assert.equal(down.at(-1).at, 333);
+  assert.equal(down.at(-1).gain, 0);
+  assert.ok(down.every((step, at) => at === 0 || step.gain <= down[at - 1].gain));
+  assert.ok(down.every((step, at) => at === 0 || step.at > down[at - 1].at));
+  const up = map.fadeSteps(0.4, 1, 333);
+  assert.equal(up.at(-1).gain, 1);
+  assert.equal(JSON.stringify(map.fadeSteps(1, 0, 0)), JSON.stringify([{ at: 0, gain: 0 }]));
+});
+
+test("a skip lowers the song, and the song asked for comes up over a third of a second once it plays", async () => {
+  const p = page({ playing: A, silent: true });
+  const video = { volume: 0.5, addEventListener() {} };
+  p.player.querySelector = () => video;
+  p.queue.push(renderer(A, { selected: true }), renderer(B), renderer(C));
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  assert.equal(p.driver.run("control", { action: "skipFade", value: 0, ms: 333 }), true);
+  await wait(420);
+  assert.equal(video.volume, 0);
+  const began = Date.now();
+  p.driver.run("goto", { id: B, list: [{ id: A }, { id: B }, { id: C }], index: 1, what: "next", fadeIn: 333 });
+  assert.equal(p.player.video, B);
+  await wait(120);
+  assert.ok(video.volume > 0 && video.volume < 0.5, `part way up at ${Date.now() - began} ms: ${video.volume}`);
+  await wait(320);
+  assert.equal(video.volume, 0.5);
+});
+
+test("a pause during a skip fade puts the level back in full; the launch fade is never taken over", async () => {
+  const p = page({ playing: A, silent: true });
+  const video = { volume: 0.5, addEventListener() {} };
+  p.player.querySelector = () => video;
+  p.driver.run("control", { action: "skipFade", value: 0, ms: 0 });
+  await settle();
+  assert.equal(video.volume, 0);
+  p.driver.run("control", { action: "pause" });
+  assert.equal(video.volume, 0.5);
+  // The launch music's fade holds the level: a skip plays at once with no fade of its own.
+  p.driver.run("control", { action: "gain", value: 0.5 });
+  assert.equal(p.driver.run("control", { action: "skipFade", value: 0, ms: 333 }), false);
+  assert.equal(video.volume, 0.25);
+});

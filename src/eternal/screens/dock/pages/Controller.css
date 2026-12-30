@@ -1,0 +1,14 @@
+/* Core 4.0.0 (play slice, board M40Map, left side): the controller map, drawn at 1920 by 1080 (the page variables are in
+   Achievements.css's .play-page, repeated here so either file stands alone). Button names 42 px, the game's names 54 px; the
+   lines thin and quiet. It stands still beside a game: nothing here moves. */
+.play-page.play-map { --pu: var(--u, calc(100vh / 1080)); --pp: var(--px, calc(var(--pu) * var(--dock-scale, 1)));
+  position: absolute; inset: 0 0 calc(96 * var(--pu)) 0; color: #f4f4f1; overflow: hidden; }
+.play-map-picture { position: absolute; object-fit: contain; pointer-events: none; }
+.play-map-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.play-map-lines path { stroke: rgb(244 244 241 / .3); stroke-width: 3; fill: none; vector-effect: non-scaling-stroke; }
+.play-map-lines circle { fill: #f4f4f1; }
+.play-map-line { position: absolute; display: flex; align-items: baseline; gap: calc(24 * var(--pu)); white-space: nowrap; max-width: calc(440 * var(--pu)); }
+.play-map-line.is-left { left: calc(96 * var(--pu)); }
+.play-map-line.is-right { right: calc(96 * var(--pu)); flex-direction: row-reverse; }
+.play-map-line span { font-size: calc(42 * var(--pp)); line-height: 1.25; font-weight: 700; color: var(--dock-ink-3, rgb(244 244 241 / .58)); }
+.play-map-line strong { font-size: calc(54 * var(--pp)); line-height: 1.25; font-weight: 650; overflow: hidden; text-overflow: ellipsis; }

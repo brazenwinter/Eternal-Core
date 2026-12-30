@@ -51,7 +51,7 @@ function lab() {
   const ignore=()=>{},store={loaded:true,updating:false,overlay:"menu"};
   const api=runInNewContext(stripTypeScriptTypes(body.replace(/^export /gm,"")),{
     URL,AbortController,previousPopupFocus:{current:null},HTMLElement:class{},document,window,Event,performance:{now:()=>1},Promise,setTimeout:ignore,flushSync:op=>op(),
-    markControlCenterStep:ignore,invoke:async()=>true,trackGuidePresentation:ignore,
+    finalAccent:ignore,markControlCenterStep:ignore,invoke:async()=>true,trackGuidePresentation:ignore,
     useLayoutEffect(effect){cleanup=effect()},restoreGuide:ignore,logDashboard:ignore,waitForNavigation:ignore,
     pausePad:ignore,bindInputWindow:ignore,scheduleInputFrame:ignore,markActivity(){events.push("press")},wake:()=>true,
     setDashboardPresent:ignore,setAsterDashboardFrame:ignore,setDashboardEntry:ignore,markNativeGuidePresentation:ignore,

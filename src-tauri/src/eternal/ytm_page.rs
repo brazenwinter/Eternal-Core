@@ -307,6 +307,31 @@ pub(crate) async fn ytm_add_to_playlist(app: AppHandle, id: String, playlist_id:
     Ok(answer)
 }
 
+/// Core 4.0.0 (his 3.5.0 tour 14): saves Up next as a new private playlist in his YouTube Music, named `title` (the
+/// day's date), only on his press. `uploads` are the ids among `video_ids` that are his uploads: if YouTube Music won't
+/// take the list with them, it is made without them and the answer counts them (`leftOut`). Logs counts only, never the
+/// songs.
+#[tauri::command]
+pub(crate) async fn ytm_save_playlist(app: AppHandle, title: String, video_ids: Vec<String>, uploads: Vec<String>) -> Result<Value, String> {
+    let (title, video_ids, uploads) = playlist_args(&title, video_ids, uploads).ok_or_else(|| "youtube-music-content".to_string())?;
+    let answer = logged(&app, "savePlaylist", json!({ "title": title, "videoIds": video_ids, "uploads": uploads }), Duration::from_secs(30)).await?;
+    let count = answer["count"].as_u64().unwrap_or(0);
+    let left = answer["leftOut"].as_u64().unwrap_or(0);
+    crate::log::info(&format!("[core:music] Up next: {}", if answer["saved"].as_bool() == Some(true) {
+        format!("saved as a playlist in YouTube Music, {count} songs{}", if left > 0 { format!(" ({left} uploads left out: YouTube Music wouldn't take them)") } else { String::new() })
+    } else { format!("not saved as a playlist ({})", answer["why"].as_str().unwrap_or("no answer")) }));
+    Ok(answer)
+}
+
+/// The checked arguments for `ytm_save_playlist`: a short plain name and at most 500 song ids (uploads only among them).
+fn playlist_args(title: &str, video_ids: Vec<String>, uploads: Vec<String>) -> Option<(String, Vec<String>, Vec<String>)> {
+    let title: String = title.trim().chars().filter(|c| !c.is_control()).take(150).collect();
+    let ids: Vec<String> = video_ids.into_iter().filter(|id| good_video(id)).take(500).collect();
+    if title.is_empty() || ids.is_empty() { return None; }
+    let uploads = uploads.into_iter().filter(|id| ids.contains(id)).collect();
+    Some((title, ids, uploads))
+}
+
 /// Core 3.1.0 (U2): the song's credits, as YouTube Music lists them.
 #[tauri::command]
 pub(crate) async fn ytm_credits(app: AppHandle, id: String) -> Result<Value, String> {
@@ -399,5 +424,15 @@ mod tests {
         assert!(!good_params("a b"));
         assert!(!good_params("\"); alert(1); //"));
         assert!(!good_params(&"a".repeat(401)));
+    }
+    #[test]
+    fn saving_up_next_takes_a_plain_name_and_song_ids_only() {
+        let (title, ids, uploads) = playlist_args("  Saturday, January 9\n", vec!["dQw4w9WgXcQ".into(), "bad id".into(), "abcdefghijk".into()], vec!["abcdefghijk".into(), "zzzzzzzzzzz".into()]).unwrap();
+        assert_eq!(title, "Saturday, January 9");
+        assert_eq!(ids, vec!["dQw4w9WgXcQ".to_string(), "abcdefghijk".to_string()]);
+        assert_eq!(uploads, vec!["abcdefghijk".to_string()]);
+        assert!(playlist_args("", vec!["dQw4w9WgXcQ".into()], vec![]).is_none());
+        assert!(playlist_args("Saturday", vec!["nope".into()], vec![]).is_none());
+        assert_eq!(playlist_args("Saturday", vec!["dQw4w9WgXcQ".into(); 600], vec![]).unwrap().1.len(), 500);
     }
 }

@@ -184,6 +184,11 @@ export function useLoadingSweep(root: RefObject<HTMLElement | null>, active: boo
       const centre = -half + (width + 2 * half) * smoothstep((now % SWEEP_PERIOD) / SWEEP_PERIOD);
       const visible = Array.from(bones, bone => ({ bone, box: bone.getBoundingClientRect() })).filter(({ box }) =>
         box.width > 0 && box.height > 0 && box.right > 0 && box.bottom > 0 && box.left < width && box.top < height);
+      // Only covers far below are waiting: nothing to light, and measuring them again can wait too.
+      if (!visible.length) {
+        timer = window.setTimeout(() => { frame = requestAnimationFrame(sweep); }, 250);
+        return;
+      }
       for (const { bone, box } of visible) {
         if (bone.matches(ROUND_BONES)) {
           const near = Math.max(0, 1 - Math.abs(centre - (box.left + box.width / 2)) / half);

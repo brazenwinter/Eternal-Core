@@ -41,7 +41,7 @@ fn identity_path(root: &Path, binary: &Path, rom: &Path) -> Option<PathBuf> {
 }
 
 fn expected_module(rom: &Path) -> Option<String> {
-    if rom.extension()?.eq_ignore_ascii_case("xex") {
+    if rom.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xex")) {
         return Some(rom.file_name()?.to_str()?.to_ascii_lowercase());
     }
     Some("default.xex".into())

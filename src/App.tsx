@@ -64,6 +64,7 @@ import { cancelPreloads, loadImage, logoSrc, Priority } from "./artLoader";
 import { publishRuntimeMode, refreshRuntimeMode, useRuntimeMode } from "./runtimeMode";
 import { dateText } from "./clock";
 import { updateRuntimeIcon } from "./runtimeIcon";
+import { fadeAccent } from "./accentFade";
 import { useFocusedTileAccent, useInterfaceAccent } from "./artworkAccent";
 import { setPadLight } from "./padLight";
 import { beginGuideExit, invoke, presentGuide, restoreGuide, stremioStatus } from "./asterApi";
@@ -99,6 +100,8 @@ import { runShell } from "./eternal/controls/shortcuts"; // Core 3.0.0: a tap of
 import { coreSaverChosen } from "./eternal/motion/saver"; // Core
 import { coreMarksOn } from "./eternal/shell/marks"; // Core 2.2.0: View tap
 import { ASTER_STARTUP, MOTION_WHATEVER_WINDOWS_SAYS } from "./eternal/asterGuards"; // Core 3.3.0: Aster's own questions at start
+import { offOrbitPage } from "./eternal/tabs"; // Core 4.0.0: Apps leaves Orbit, still a page
+import { useYouTubeSheetFrame } from "./eternal/youtube/YouTubeSheet"; // Core 4.0.0 (M35Skip)
 /** Core 3.4.0 (N0609): the longest the welcome waits for the account checks before Core is usable. */
 const STARTUP_SERVICES_CAP = 8000;
 
@@ -871,9 +874,10 @@ export function App() {
   const discordMusicHold = useDiscordMusicHold(incomingCall);
   const noticesVisible = useNotifications((s) => s.banners.length > 0);
   const [renderedNotices, setRenderedNotices] = useState(false);
+  const youtubeSheetFrame = useYouTubeSheetFrame(); // Core 4.0.0 (M35Skip): X's sheet; the video steps aside to its left
   const youtubePreview = useMemo(() => dashboard && youtubeDashboardFrame && !noticesVisible && !incomingCall && !renderedNotices ? {
     x: youtubeDashboardFrame.left, y: youtubeDashboardFrame.top, width: youtubeDashboardFrame.width, height: youtubeDashboardFrame.height,
-  } : undefined, [dashboard, youtubeDashboardFrame, noticesVisible, incomingCall, renderedNotices]);
+  } : youtubeSheetFrame, [dashboard, youtubeDashboardFrame, noticesVisible, incomingCall, renderedNotices, youtubeSheetFrame]);
   const navigationOnScreen = useRef(false);
   const selectedSection = useRef<typeof view | null>(null);
   const shellGuideActive = useRef(false);
@@ -1135,7 +1139,7 @@ export function App() {
   useEffect(() => {
     if (!loaded || !startupServicesSettled) return;
     const order = tabOrder();
-    if (!order.includes(view) && !mediaFromHome && !(view === "home" && navigationGuidePending)) {
+    if (!order.includes(view) && !offOrbitPage(view) && !mediaFromHome && !(view === "home" && navigationGuidePending)) { // Core 4.0.0: Apps stays open out of Orbit
       useStore.setState({ view: order[0], detailsId: null, detailsBackToSearch: false });
     }
   }, [view, prefs, sources, accounts, links, mediaFromHome, loaded, startupServicesSettled, navigationGuidePending, emulationAvailable]);
@@ -1450,7 +1454,7 @@ export function App() {
   const padHaptics = useStore((s) => s.settings?.aster?.padHaptics !== false);
   useEffect(() => { setPadHaptics(padHaptics); }, [padHaptics]);
   useEffect(() => {
-    document.documentElement.style.setProperty("--accent", accent);
+    fadeAccent(accent, coverAccent);
     updateRuntimeIcon(accent);
     // Andrea, 14 Dec: the DualSense light bar takes the accent colour, the automatic one too, as it changes.
     setPadLight(accent);
@@ -1500,7 +1504,8 @@ export function App() {
   const settled = useSettledView(view, viewActive); // Core 3.3.0 (tour Motion): settle.ts
   const on = (id: string) => tabOn(id, view, settled.shown, settled.tabsActive);
   const coreOverCovered = !!overlay || musicFullscreen || !!menuGame || youtubeInFront; // Core 2.2.0: Forge and Core Control work over a game page too
-  useFocusedTileAccent(view, viewActive && ["apps", "music", "spotify", "youtubeMusic", "streaming"].includes(view));
+  const coverAccent = viewActive && ["apps", "music", "spotify", "youtubeMusic", "streaming"].includes(view);
+  useFocusedTileAccent(view, coverAccent);
   const navigationAvailable = loaded && !setup && !launching && !license.request && !updateShown && !welcomeVisible &&
     !introPlaying && !cinemaPlayerOpen && !newsReaderOpen && !incomingCall && !emulationLoading && !textEntry;
   const shellShortcuts = navigationAvailable && viewActive;

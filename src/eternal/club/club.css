@@ -402,3 +402,29 @@
 .core-club-py-years { padding-inline: 8px; margin-inline: -8px; }
 .core-club-py-months { grid-template-columns: 12.125rem repeat(12, minmax(0, 1fr)); align-items: center; }
 .core-club-py-months > span { justify-self: center; text-align: center; white-space: nowrap; }
+
+/* Core 4.0.0 (his 3.5.0 tour 7, "Past picks: buggy"): nothing flashes on a press and each month sits over its own covers.
+   - The wide picture: a new one fades in over the one before (ClubTab.tsx PastArt), so the screen never goes dark between
+     two picks; the box itself melts in once, when the page opens.
+   - The title changes in place (it keeps its one slide-in, on opening).
+   - The year's name stands over its row, and the row is the twelve months in order, each with its covers under it (two picks
+     in one month side by side); a month without a pick is a narrow, dimmer label, so the months keep their order and none
+     floats over another month's cover. The months scroll with the covers. */
+.core-club-py-art { animation: core-club-py-melt var(--core-dur-4, 600ms) var(--core-ease-out) both; }
+.core-club-py-art > img { opacity: 0; animation: none; transition: opacity var(--core-dur-3, 300ms) var(--core-ease-out); }
+.core-club-py-art > img.is-shown { opacity: .62; }
+.core-club-py-year { gap: .75rem; }
+.core-club-py-head { margin: 0; font-size: 2.125rem; font-weight: 700; color: #f4f4f1; }
+.core-club-py-year:not(.is-here) .core-club-py-head { color: rgb(244 244 241 / .58); }
+.core-club-py-strip { align-items: flex-start; }
+.core-club-py-month { flex: none; display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.core-club-py-month.is-empty { width: 4.5rem; }
+.core-club-py-label { position: relative; align-self: flex-start; padding-left: .125rem; font-size: 1.4375rem; font-weight: 650; line-height: 1.25;
+  color: rgb(244 244 241 / .72); white-space: nowrap; transition: color var(--core-dur-2) var(--core-ease-out); }
+.core-club-py-month.is-empty > .core-club-py-label { color: rgb(244 244 241 / .4); }
+.core-club-py-label.is-now { color: #f4f4f1; }
+.core-club-py-label.is-focused::after { content: ""; position: absolute; inset: -.375rem -.75rem; border-radius: .625rem;
+  box-shadow: 0 0 0 3px var(--core-accent, #E0314A); animation: core-club-py-mark var(--core-dur-2) var(--core-ease-out) both; }
+.core-club-py-year:not(.is-here) .core-club-py-label { color: rgb(244 244 241 / .4); }
+.core-club-py-covers { display: flex; gap: 1.375rem; }
+@media (prefers-reduced-motion: reduce) { .core-club-py-art > img { transition: none; } }

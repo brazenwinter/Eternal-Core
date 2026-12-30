@@ -424,8 +424,8 @@ html[data-pointer-navigation] .music-bp .gp-rail.music-bp-shelf-rows { scroll-sn
 @keyframes music-track-in { from { opacity: .35; transform: translateY(4px); } }
 .music-bp-player-cover .music-bp-art { width: 100%; border-color: color-mix(in srgb, var(--player-ink) 17%, transparent); }
 .music-bp-player-cover .music-bp-cover-link { position: absolute; inset: 0; z-index: 3; background: transparent; outline: none; }
-html:not([data-pointer-navigation]) .music-bp-player-cover:has(.music-bp-cover-link:is(.is-focused,:focus-visible)) .music-bp-art,
-html[data-pointer-navigation] .music-bp-player-cover:has(.music-bp-cover-link:hover) .music-bp-art {
+html:not([data-pointer-navigation]) .music-bp-player-cover.has-link.is-picked .music-bp-art,
+html[data-pointer-navigation] .music-bp-player-cover.has-link:hover .music-bp-art {
   outline: 2px solid var(--player-focus);
   outline-offset: 1px;
   box-shadow: 0 0 .85rem color-mix(in srgb, var(--player-focus) 42%, transparent);

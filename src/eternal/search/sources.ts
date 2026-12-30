@@ -14,14 +14,20 @@ import type { SourceEntry } from "../emulation/sources";
 import { useRommLibrary } from "../romm/rommLibrary";
 import { coreSearchMatch } from "../search";
 import { storeSearchList } from "./storeOwned"; // 3.0.0 (B6)
+import { typoMatches } from "./typoRules"; // 4.0.0: forgiving search
+import { isTauri } from "../../api";
+import { core } from "../coreApi";
+import { channelLine, type YtVideo } from "../youtube/rules";
 import type { SettingsCategory as AsterCategory } from "../../settingsRoute";
 /** Settings › Controllers and Settings › MCP are Core's own categories (Settings.tsx lists them; the route type predates them). */
 export type SettingsCategory = AsterCategory | "controllers" | "mcp";
 
-export type GroupId = "games" | "apps" | "store" | "music" | "watch" | "settings" | "sources" | "jarvis";
+export type GroupId = "games" | "apps" | "store" | "music" | "watch" | "youtube" | "settings" | "sources" | "jarvis";
 export const GROUPS: { id: GroupId | "all"; label: string }[] = [
   { id: "all", label: "All" }, { id: "games", label: "Games" }, { id: "apps", label: "Apps" }, { id: "store", label: "Store" },
-  { id: "music", label: "Music" }, { id: "watch", label: "Watch" }, { id: "settings", label: "Settings" },
+  { id: "music", label: "Music" }, { id: "watch", label: "Watch" },
+  { id: "youtube", label: "YouTube" }, // Core 4.0.0 (drawing 43): YouTube's own search, in Core's profile
+  { id: "settings", label: "Settings" },
   // Files on the places he added in Settings › Emulation › My sources; the chip shows only when he has some.
   { id: "sources", label: "Sources" }, { id: "jarvis", label: "Jarvis" },
 ];
@@ -30,6 +36,7 @@ export type Found =
   | { group: "games" | "apps" | "store"; key: string; game: Game; detail: string; owned?: boolean }
   | { group: "music"; key: string; track: Track; title: string; detail: string; art?: string | null }
   | { group: "watch"; key: string; meta: Meta; detail: string }
+  | { group: "youtube"; key: string; video: YtVideo; detail: string }
   | { group: "settings"; key: string; label: string; detail: string; category: SettingsCategory; row?: string }
   | { group: "sources"; key: string; entry: SourceEntry; detail: string };
 
@@ -58,7 +65,10 @@ export function localGames(query: string): { games: Found[]; apps: Found[] } {
   const romm = useRommLibrary.getState().tiles.filter((game) => !seen.has(game.id) && matches(game, text));
   // Installed and recently played first.
   const rank = (game: Game) => (game.installed ? 2 : 0) + (game.lastPlayed ? 1 : 0);
-  const games = [...own.filter(isGame).sort((a, b) => rank(b) - rank(a)), ...romm, ...pass]
+  // Core 4.0.0: a name typed with a typo still finds the game, after every plain match (never instead of one).
+  romm.forEach((game) => seen.add(game.id));
+  const typos = typoMatches([...state.games.filter((game) => !game.hidden && isGame(game)), ...useRommLibrary.getState().tiles], text, seen, rank);
+  const games = [...own.filter(isGame).sort((a, b) => rank(b) - rank(a)), ...romm, ...pass, ...typos]
     .map((game): Found => ({ group: "games", key: game.id, game, detail: gameDetail(game) }));
   const apps = own.filter((game) => !isGame(game)).map((game): Found => ({ group: "apps", key: game.id, game, detail: t("App") }));
   return { games, apps };
@@ -77,11 +87,23 @@ export async function music(query: string): Promise<Found[]> {
   const folders = musicFolders(useStore.getState().settings?.aster).map((folder) => folder.path);
   if (!folders.length) return [];
   const key = JSON.stringify(folders);
-  if (tracks?.key !== key) tracks = { key, list: loadMusicFolders(folders).then(({ items }) => items.flatMap((item) => item.local ? [item.local] : [])).catch(() => []) };
+  // 4.0.0 (code check N0525): a read that failed is asked again next time, instead of hiding music from search until restart.
+  if (tracks?.key !== key) {
+    const mine: { key: string; list: Promise<Track[]> } = { key, list: loadMusicFolders(folders).then(({ items }) => items.flatMap((item) => item.local ? [item.local] : []))
+      .catch(() => { if (tracks === mine) tracks = null; return []; }) };
+    tracks = mine;
+  }
   const list = await tracks.list;
   return list.filter((track) => hasWords([track.title, track.artist, track.album].filter(Boolean).join(" "), query)).slice(0, 30)
     .map((track): Found => ({ group: "music", key: track.path, track, title: track.title || track.path.split(/[\\/]/).pop() || track.path,
       detail: [track.artist, track.album].filter(Boolean).join(" · "), art: track.cover }));
+}
+
+/** Core 4.0.0 (drawing 43): videos YouTube's own search page finds, read in Core's own signed-in profile (youtube_lists.rs). */
+export async function youtube(query: string): Promise<Found[]> {
+  if (!isTauri) return [];
+  const list = await core<YtVideo[]>("youtube_search", { query: query.trim() }).catch(() => [] as YtVideo[]);
+  return list.map((video): Found => ({ group: "youtube", key: `yt:${video.id}`, video, detail: channelLine(video) }));
 }
 
 /** Films and series by name, from Cinemeta (Stremio's own catalog, no account needed). */

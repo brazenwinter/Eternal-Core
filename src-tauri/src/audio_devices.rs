@@ -268,6 +268,12 @@ fn read_audio_control(file: &std::path::Path) -> Result<AudioControl, String> {
     }
 }
 
+/// Only what is still as Aster left it goes back: a value changed meanwhile is the person's.
+#[cfg(windows)]
+fn exclusive_back(now: [Option<u32>; 2], original: [Option<u32>; 2]) -> [Option<u32>; 2] {
+    [0, 1].map(|at| if now[at] == Some(0) { original[at].or(Some(1)) } else { now[at].or(Some(1)) })
+}
+
 #[cfg(windows)]
 fn audio_control_apply(preference: Option<bool>) -> Result<bool, String> {
     static UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -282,9 +288,7 @@ fn audio_control_apply(preference: Option<bool>) -> Result<bool, String> {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        let temp = file.with_extension(format!("{}.new", std::process::id()));
-        std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
-        crate::emulator_bios::publish_file(&temp, &file, true).map_err(|error| error.to_string())
+        crate::store::write_whole(&file, &bytes).map_err(|error| error.to_string())
     };
     let mut failed = false;
     saved.opted_out = !on;
@@ -312,7 +316,7 @@ fn audio_control_apply(preference: Option<bool>) -> Result<bool, String> {
         save(&saved)?;
         for (id, values) in &state {
             let Some(original) = saved.originals.get(id) else { continue };
-            let back = [original[0].or(Some(1)), original[1].or(Some(1))];
+            let back = exclusive_back(*values, *original);
             if *values == back || windows_audio::exclusive_set(id, back).is_ok() {
                 saved.originals.remove(id);
             } else {
@@ -347,7 +351,14 @@ pub(crate) fn leave(data: &std::path::Path) {
     let Ok(mut saved) = read_audio_control(&file) else { return };
     if saved.originals.is_empty() { return; }
     // Those that are not connected now too: no Aster will be there when they come back.
-    saved.originals.retain(|id, original| windows_audio::exclusive_set(id, [original[0].or(Some(1)), original[1].or(Some(1))]).is_err());
+    // Core 4.0.0: Core's exclusive_state answers an error when Windows can't list the outputs; then nothing is changed.
+    let Ok(listed) = windows_audio::exclusive_state() else { return };
+    let state: ExclusiveOutputs = listed.into_iter().collect();
+    saved.originals.retain(|id, original| {
+        let now = state.get(id).copied().unwrap_or([Some(0); 2]);
+        let back = exclusive_back(now, *original);
+        now != back && windows_audio::exclusive_set(id, back).is_err()
+    });
     if let Ok(bytes) = serde_json::to_vec(&saved) { let _ = crate::store::write_whole(&file, &bytes); }
 }
 

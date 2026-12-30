@@ -14,6 +14,7 @@ import { useMusicPlayerVolume } from "../music/playerVolume";
 import { CorePanel, type PanelRow } from "./panel";
 import { useMixerGames, usePipMixerRow } from "../media/mixerApps"; // 2.0.0 (media): games by name, the Player row
 import { Img } from "../../components/Img";
+import { useAfterOpen } from "./openSteps"; // Core 4.0.0 (tour 26): first reads after the open motion
 
 const STEP = 2;
 
@@ -71,8 +72,9 @@ export function useMixer(on: boolean) {
   const drafts = useRef(new Map<string, number>());
   const writing = useRef(false);
   const queued = useRef(new Map<string, { pids: number[]; level: number }>());
+  const settled = useAfterOpen(); // 4.0.0 (tour 26)
   useEffect(() => {
-    if (!on) return;
+    if (!on || !settled) return;
     let live = true;
     const read = () => {
       if (writing.current || document.hidden) return;
@@ -81,7 +83,7 @@ export function useMixer(on: boolean) {
     read();
     const timer = window.setInterval(read, 3000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [on]);
+  }, [on, settled]);
   const flush = async () => {
     if (writing.current) return;
     writing.current = true;

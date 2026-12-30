@@ -21,6 +21,13 @@
 //!
 //! Core 3.3.0: a "Core's own starts" section, each start's marks and what Core's processes held after 2 and 10 minutes, from
 //! the `[core:startup]` lines (boot_report.rs).
+//!
+//! Core 4.0.0 (his 3.5.0 tour 4, "Activities: Still bugged"): `activities pictures/`, five JPEG pictures of Core's own page
+//! while the Activities drop last opened (three) and closed (two), so the next look at that menu isn't a guess. The page asks
+//! for each (src/eternal/activities/dropPictures.ts, one set a minute at most); WebView2 takes it of the main page only
+//! (DevTools' Page.captureScreenshot: never the screen, a game or another window) and it is kept in Core's own Tour reports
+//! folder until the next set replaces it. Pictures can't be scrubbed like text: they show what the menu showed, and stay
+//! on this PC like the rest of the report.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -727,19 +734,22 @@ async fn self_checks(app: &AppHandle, health: Option<Value>, music: Option<Value
     let screens = { let app = app.clone(); tauri::async_runtime::spawn_blocking(move || super::two_screens::report(&app)).await.unwrap_or_default() };
     json!({ "screens": screens, "saved": saved, "version": app.package_info().version.to_string(), "health": health, "windows": windows,
         "downloads": downloads, "music": music, "voice": voice, "steamQuiet": steam_quiet, "shops": shops,
-        "documents": documents })
+        "documents": documents,
+        "forza": super::forza::report() }) // Core 4.0.0 (play, M40Gauges; wired at the join): the gauges' port and their 60 s check
 }
 
-fn write_zip(target: &Path, entries: &[(String, String)]) -> Result<(), String> {
+fn write_zip(target: &Path, entries: &[(String, String)], pictures: &[(String, Vec<u8>)]) -> Result<(), String> {
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
     let part = target.with_extension("zip.part");
     let file = std::fs::File::create(&part).map_err(|error| format!("Couldn't write in Documents ({error})"))?;
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut filled: Result<(), String> = Ok(());
-    for (name, text) in entries {
-        if let Err(error) = zip.start_file(name.as_str(), options) { filled = Err(error.to_string()); break; }
-        if let Err(error) = zip.write_all(text.as_bytes()) { filled = Err(error.to_string()); break; }
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored); // JPEG is packed already
+    for (name, bytes, how) in entries.iter().map(|(name, text)| (name, text.as_bytes(), options))
+        .chain(pictures.iter().map(|(name, bytes)| (name, bytes.as_slice(), stored))) {
+        if let Err(error) = zip.start_file(name.as_str(), how) { filled = Err(error.to_string()); break; }
+        if let Err(error) = zip.write_all(bytes) { filled = Err(error.to_string()); break; }
     }
     let written = filled.and_then(|()| zip.finish().map(|_| ()).map_err(|error| error.to_string()));
     if let Err(error) = written {
@@ -802,6 +812,7 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
         let (pads, changed_pads) = scrub_text(&super::pad_check::report_text());
         scrubbed += changed_pads;
         entries.push(("controller-checks.txt".into(), pads));
+        { let (hangs, changed) = scrub_text(&super::hang_watch::report_text()); scrubbed += changed; entries.push(("hangs.txt".into(), hangs)); } // Core 4.0.0 (tour 27)
         let files = entries.len() + 1;
         let lines: usize = entries.iter().map(|(_, text)| text.lines().count()).sum();
         let about = format!("Core {version} tour report\r\nSaved {saved} on this PC. Core sends it nowhere.\r\n\r\nFiles:\r\n{}\r\n\r\n\
@@ -809,7 +820,14 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
             every web address. {scrubbed} of {lines} lines had something taken out.\r\n",
             entries.iter().map(|(name, text)| format!("  {name} ({} lines)", text.lines().count())).collect::<Vec<_>>().join("\r\n"));
         entries.insert(0, ("about this report.txt".into(), about));
-        write_zip(&target, &entries)?;
+        // Core 4.0.0 (tour 4): the Activities drop's last five pictures, when there are any.
+        let pictures = drop_pictures(&folder);
+        if !pictures.is_empty() {
+            entries.push(("activities pictures.txt".into(), format!("{} pictures of Core's own page as the Activities menu last opened and closed, \
+                taken on this PC by Core's window itself (never the screen or a game). Kept here, sent nowhere.\r\n", pictures.len())));
+        }
+        let files = files + pictures.len() + usize::from(!pictures.is_empty());
+        write_zip(&target, &entries, &pictures)?;
         Ok(TourReport { path: target.to_string_lossy().into_owned(), files, scrubbed })
     }).await.map_err(|_| "Couldn't save the report".to_owned())?;
     match &report {
@@ -819,9 +837,135 @@ pub async fn core_tour_report(app: AppHandle, health: Option<Value>, music: Opti
     report
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Core 4.0.0 (tour 4): the Activities drop's pictures.
+
+/// The folder inside Tour reports that holds the latest set.
+const PICTURES: &str = "Activities pictures";
+/// A picture bigger than this isn't kept (a 1280-wide JPEG is far smaller).
+const MAX_PICTURE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Pure: a picture's name as the page sends it ("1 open +0 ms"): a number 1 to 5, open or close, and a time. Anything else
+/// is refused, so the name can never reach outside the folder.
+pub fn picture_name_ok(name: &str) -> bool {
+    let mut parts = name.split(' ');
+    let (Some(number), Some(movement), Some(time), Some("ms"), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
+    matches!(number, "1" | "2" | "3" | "4" | "5") && matches!(movement, "open" | "close")
+        && time.strip_prefix('+').is_some_and(|ms| !ms.is_empty() && ms.len() <= 4 && ms.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Pure: DevTools' screenshot parameters: a JPEG of the page as it is, scaled so it is at most about 1280 pixels wide.
+pub fn screenshot_params(width: f64, height: f64, scale: f64) -> Value {
+    let clamp = |value: f64, low: f64, high: f64| if value.is_finite() { value.clamp(low, high) } else { low };
+    json!({ "format": "jpeg", "quality": 70, "captureBeyondViewport": false, "optimizeForSpeed": true,
+        "clip": { "x": 0, "y": 0, "width": clamp(width, 320.0, 7680.0), "height": clamp(height, 240.0, 4320.0), "scale": clamp(scale, 0.1, 1.0) } })
+}
+
+/// Pure: the JPEG in DevTools' answer (`{ "data": "<base64>" }`), when it is one and isn't too big.
+pub fn picture_bytes(answer: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let json: Value = serde_json::from_str(answer).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(json.get("data")?.as_str()?).ok()?;
+    (bytes.len() <= MAX_PICTURE_BYTES && bytes.starts_with(&[0xFF, 0xD8])).then_some(bytes)
+}
+
+/// The latest set, in order, for the report: `activities pictures/1 open +0 ms.jpg` and so on.
+fn drop_pictures(reports: &Path) -> Vec<(String, Vec<u8>)> {
+    let folder = reports.join(PICTURES);
+    let mut names: Vec<String> = std::fs::read_dir(&folder).map(|list| list.flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.strip_suffix(".jpg").is_some_and(picture_name_ok)).collect()).unwrap_or_default();
+    names.sort();
+    names.into_iter().filter_map(|name| {
+        let bytes = std::fs::read(folder.join(&name)).ok().filter(|bytes| bytes.len() <= MAX_PICTURE_BYTES)?;
+        Some((format!("activities pictures/{name}"), bytes))
+    }).collect()
+}
+
+/// Keeps one picture (off the main thread): a new set's first picture clears the last set's files first.
+fn keep_picture(name: String, bytes: Vec<u8>) {
+    std::thread::spawn(move || {
+        let Some(reports) = crate::eternal::core_folders::tour_reports() else { return };
+        let folder = reports.join(PICTURES);
+        if std::fs::create_dir_all(&folder).is_err() { return; }
+        if name.starts_with("1 ") {
+            // Only the pictures this folder holds by our own names (Core's own scratch, never his files).
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                if entry.file_name().to_str().and_then(|file| file.strip_suffix(".jpg")).is_some_and(picture_name_ok) { let _ = std::fs::remove_file(entry.path()); }
+            }
+        }
+        let target = folder.join(format!("{name}.jpg"));
+        let part = folder.join(format!("{name}.jpg.part"));
+        let written = std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, &target));
+        match written {
+            Ok(()) => crate::log::info(&format!("[core:activities] picture kept for the tour report: {name} ({} KB)", bytes.len() / 1024)),
+            Err(error) => { let _ = std::fs::remove_file(&part); crate::log::warn(&format!("[core:activities] picture not kept: {name} ({error})")); }
+        }
+    });
+}
+
+/// The page asks for one picture of itself (dropPictures.ts). Async and never waits on the main thread: WebView2 answers
+/// later on its own callback, and the file is written on a thread of its own.
+#[tauri::command]
+pub async fn core_activities_picture(app: AppHandle, name: String, width: f64, height: f64, scale: f64) -> Result<(), String> {
+    if !picture_name_ok(&name) { return Err("not a picture name".into()); }
+    let Some(page) = crate::eternal::window_lookup::main_page(&app) else { return Err("no main page".into()) };
+    take_picture(&page, name, screenshot_params(width, height, scale));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn take_picture(page: &tauri::Webview, name: String, params: Value) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::{w, HSTRING};
+    let failed = name.clone();
+    let scheduled = page.with_webview(move |view| unsafe {
+        let Ok(core) = view.controller().CoreWebView2() else { return };
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+            match result.ok().and_then(|()| picture_bytes(&answer)) {
+                Some(bytes) => keep_picture(name, bytes),
+                None => crate::log::info(&format!("[core:activities] picture not taken: {name}")),
+            }
+            Ok(())
+        }));
+        let _ = core.CallDevToolsProtocolMethod(w!("Page.captureScreenshot"), &HSTRING::from(params.to_string()), &handler);
+    });
+    if scheduled.is_err() { crate::log::info(&format!("[core:activities] picture not taken: {failed} (no page)")); }
+}
+
+#[cfg(not(windows))]
+fn take_picture(_: &tauri::Webview, _: String, _: Value) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_drops_picture_names_are_kept() {
+        assert!(picture_name_ok("1 open +0 ms") && picture_name_ok("3 open +330 ms") && picture_name_ok("5 close +300 ms"));
+        for bad in ["6 open +0 ms", "1 opened +0 ms", "1 open 0 ms", "1 open +0", "../1 open +0 ms", "1 open +0 ms x", "1 open +12345 ms", ""] {
+            assert!(!picture_name_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_screenshot_is_a_scaled_jpeg_of_the_page() {
+        let params = screenshot_params(3840.0, 2160.0, 1280.0 / 3840.0);
+        assert_eq!(params["format"], "jpeg");
+        assert_eq!(params["captureBeyondViewport"], false);
+        assert!((params["clip"]["scale"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-9);
+        assert_eq!(screenshot_params(f64::NAN, 10.0, 9.0)["clip"]["scale"], 1.0);
+    }
+
+    #[test]
+    fn only_a_jpeg_answer_is_kept() {
+        use base64::Engine as _;
+        let jpeg = base64::engine::general_purpose::STANDARD.encode([0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
+        assert_eq!(picture_bytes(&format!(r#"{{"data":"{jpeg}"}}"#)).map(|bytes| bytes.len()), Some(6));
+        let png = base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G']);
+        assert!(picture_bytes(&format!(r#"{{"data":"{png}"}}"#)).is_none());
+        assert!(picture_bytes("not json").is_none());
+    }
 
     fn s(line: &str) -> String { scrub_line(line).into_owned() }
 

@@ -270,6 +270,30 @@
     },
     {
       "preset": "retroarch",
+      "requirement": "sega_101.bin",
+      "files": [
+        {
+          "name": "sega_101.bin",
+          "source": "bios/Sega/Saturn/SAT_1.01-(J).bin",
+          "size": 524288,
+          "sha256": "dcfef4b99605f872b6c3b6d05c045385cdea3d1b702906a0ed930df7bcb7deac"
+        }
+      ]
+    },
+    {
+      "preset": "retroarch",
+      "requirement": "mpr-17933.bin",
+      "files": [
+        {
+          "name": "mpr-17933.bin",
+          "source": "bios/Sega/Saturn/SAT_1.00-(U+E).bin",
+          "size": 524288,
+          "sha256": "96e106f740ab448cf89f0dd49dfbac7fe5391cb6bd6e14ad5e3061c13330266f"
+        }
+      ]
+    },
+    {
+      "preset": "retroarch",
       "requirement": "bios_CD_U.bin",
       "files": [
         {

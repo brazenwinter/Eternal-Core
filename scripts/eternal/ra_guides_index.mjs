@@ -1,0 +1,82 @@
+// Core 4.0.0 (guide slice, board M40Guide): builds src/eternal/guides/raIndex.ts, the list of page names in the
+// RetroAchievements guides wiki (github.com/RetroAchievements/guides, GPL-3.0). Only the names, the game ids the pages
+// link and the console each console page files them under are kept here; the guides themselves are read at run time
+// (src-tauri/src/eternal/ra_guides.rs) and credited on every page with their author and a link.
+//
+// Run by hand when the wiki has grown, with a clone of the wiki made in its own empty folder:
+//   git clone --depth 1 https://github.com/RetroAchievements/guides.wiki.git <folder>
+//   node scripts/eternal/ra_guides_index.mjs <folder>
+// Reads Markdown only; runs nothing from the clone.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const folder = process.argv[2];
+if (!folder) { console.error("usage: node scripts/eternal/ra_guides_index.mjs <wiki clone>"); process.exit(1); }
+
+/** The wiki's console pages (its sidebar), with Core's console id (src-tauri/src/emulation_catalog.rs) where Core has one. */
+const CONSOLE_PAGES = {
+  "NES": "nes", "Famicom-Disk-System": "fds", "SNES": "snes", "Nintendo-64": "n64", "GameCube": "gc", "Wii": "wii",
+  "Game-Boy": "gb", "Game-Boy-Color": "gbc", "Game-Boy-Advance": "gba", "Nintendo-DS": "nds", "Nintendo-DSi": "nds",
+  "Pokemon-Mini": null, "Virtual-Boy": null, "Atari-2600": null, "Atari-7800": null, "Atari-Jaguar": null,
+  "Atari-Jaguar-CD": null, "Atari-Lynx": null, "PlayStation": "ps1", "PlayStation-2": "ps2", "PlayStation-Portable": "psp",
+  "SG-1000": null, "Master-System": "master-system", "Mega-Drive": "mega-drive", "Sega-CD": "sega-cd", "32X": null,
+  "Saturn": "saturn", "Dreamcast": "dreamcast", "Game-Gear": null, "PC-Engine": null, "PC-Engine-CD": null, "PC-88": null,
+  "PC-FX": null, "Neo-Geo-CD": null, "Neo-Geo-Pocket": null, "3DO-Interactive-Multiplayer": null, "Amstrad-CPC": null,
+  "Apple-II": null, "Arcade": "arcade", "Arcadia-2001": null, "Arduboy": null, "ColecoVision": null,
+  "Elektor-TV-Games-Computer": null, "Fairchild-Channel-F": null, "Intellivision": null, "Interton-VC-4000": null,
+  "Magnavox-Odyssey-2": null, "Mega-Duck": null, "MSX": null, "Standalone": null, "Uzebox": null, "Vectrex": null,
+  "WASM-4": null, "Watara-Supervision": null, "WonderSwan": null,
+};
+/** Pages that are about the wiki, not a game. */
+const NOT_GUIDES = new Set(["Home", "_Sidebar", "_Footer", "Misc.-Pages", "WIP-Guides", "Achievement-Block-Templates",
+  "Achievement-Guide-Template-(Full)", "Achievement-Guide-Template-(Simple)", "Template-(RAGuides)"]);
+
+const decode = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
+const files = readdirSync(folder).filter((name) => name.endsWith(".md"));
+const pages = new Map(files.map((name) => [name.slice(0, -3), { ids: new Set(), consoles: new Set() }]));
+
+// 1. Each console page's table: the guide's page and the RetroAchievements game it is for.
+for (const [page, console] of Object.entries(CONSOLE_PAGES)) {
+  const file = join(folder, `${page}.md`);
+  let text = "";
+  try { text = readFileSync(file, "utf8"); } catch { continue; }
+  for (const line of text.split("\n")) {
+    // The guide's link: its address may hold brackets of its own ("Okami-(PlayStation-2)"), so it ends at the cell's end.
+    const link = /\]\((?:https:\/\/github\.com\/RetroAchievements\/guides\/wiki\/)?([^\s#|]+?)\)\s*(?=\||$)/.exec(line);
+    if (!link || link[1].startsWith("http")) continue;
+    const name = decode(link[1]);
+    const entry = pages.get(name);
+    if (!entry) continue;
+    if (console) entry.consoles.add(console);
+    const game = /retroachievements\.org\/game\/(\d+)/.exec(line);
+    if (game) entry.ids.add(Number(game[1]));
+  }
+}
+
+// 2. The game pages each guide links itself (the first three: a guide may also link its subsets).
+for (const [name, entry] of pages) {
+  if (NOT_GUIDES.has(name) || name in CONSOLE_PAGES || /template/i.test(name)) continue;
+  const text = readFileSync(join(folder, `${name}.md`), "utf8");
+  const own = [...text.matchAll(/retroachievements\.org\/game\/(\d+)/g)].map((match) => Number(match[1]));
+  for (const id of [...new Set(own)].slice(0, 3)) entry.ids.add(id);
+  entry.linked = own.length > 0;
+}
+
+const rows = [...pages].filter(([name]) => !NOT_GUIDES.has(name) && !(name in CONSOLE_PAGES) && !/template/i.test(name))
+  .map(([name, entry]) => ({ p: name, g: [...entry.ids].slice(0, 6), c: [...entry.consoles][0] ?? null, l: entry.linked ? 1 : 0 }))
+  .sort((a, b) => a.p.localeCompare(b.p));
+
+const linked = rows.filter((row) => row.l).length;
+const withIds = rows.filter((row) => row.g.length).length;
+const body = rows.map((row) => `  [${JSON.stringify(row.p)}, ${JSON.stringify(row.g)}, ${JSON.stringify(row.c)}, ${row.l}],`).join("\n");
+writeFileSync(join(import.meta.dirname, "../../src/eternal/guides/raIndex.ts"),
+`// Core 4.0.0: generated by scripts/eternal/ra_guides_index.mjs from the RetroAchievements guides wiki
+// (github.com/RetroAchievements/guides, GPL-3.0). Page names only: the guides are read at run time and credited on every page.
+// ${rows.length} guide pages; ${linked} link their own game page; ${withIds} have a RetroAchievements game id from their page or a console page.
+// Each row: [page name, RetroAchievements game ids, Core console id or null, 1 when the page links its game itself].
+export type RaIndexRow = [string, number[], string | null, number];
+export const RA_GUIDE_INDEX: RaIndexRow[] = [
+${body}
+];
+`);
+console.log(`${rows.length} pages, ${linked} link their game, ${withIds} with a game id`);

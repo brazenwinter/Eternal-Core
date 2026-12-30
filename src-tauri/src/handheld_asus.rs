@@ -42,28 +42,33 @@ fn send(device: &OwnedHandle, method: u32, id: u32, value: u32) -> Option<u32> {
     (ok != 0).then(|| u32::from_le_bytes([output[0], output[1], output[2], output[3]]))
 }
 
-/// The device marks a setting it has with one bit above the value; anything else is not an answer.
-fn decode(raw: u32) -> Option<u32> { (raw & 0x1_0000 != 0 && raw & !0x1_FFFF == 0).then_some(raw & 0xFFFF) }
+/// The device marks a setting it has with one bit above the value; what it does not know comes back negative.
+fn decode(raw: u32) -> Option<u32> { (raw & 0x1_0000 != 0 && raw < 0x8000_0000).then_some(raw & 0xFFFF) }
 
 fn get(device: &OwnedHandle, id: u32) -> Option<u32> { decode(send(device, READ, id, 0)?) }
 
 fn set(device: &OwnedHandle, id: u32, value: u32) -> Option<()> { (send(device, WRITE, id, value)? == 1).then_some(()) }
 
+/// A limit the device has and does not tell is a zero here. Neither G-Helper nor Handheld Companion ever read the three back, and
+/// Linux keeps its own copy of what it wrote: a device that takes a limit must not lose its row for not repeating it.
 fn watts(device: &OwnedHandle) -> Option<[u32; 3]> {
     let mut rails = [0; 3];
-    for (value, id) in rails.iter_mut().zip(RAILS) { *value = get(device, id).filter(|watts| (1..=255).contains(watts))?; }
+    for (value, id) in rails.iter_mut().zip(RAILS) { *value = Some(get(device, id)?).filter(|watts| *watts <= 255).unwrap_or(0); }
     Some(rails)
 }
 
 /// The boosts never go under what the model takes for them, however low the limit itself is.
 fn rails(watts: u32, boost: [u32; 2]) -> [u32; 3] { [watts, watts.max(boost[0]), watts.max(boost[1])] }
 
-/// Stops at the first refusal. Done only when the device reads all three back.
+/// Whether what the device says is what was asked. A number it does not tell says nothing against it: it accepted the write.
+fn agrees(now: [u32; 3], asked: [u32; 3]) -> bool { now.iter().zip(asked).all(|(now, asked)| *now == 0 || *now == asked) }
+
+/// Stops at the first refusal. Done when the device reads all three back, where it tells them.
 fn write(device: &OwnedHandle, rails: [u32; 3]) -> Option<()> {
     if !rails.iter().all(|watts| (1..=255).contains(watts)) { return None; }
     for (id, watts) in RAILS.into_iter().zip(rails) { set(device, id, watts)?; }
     for _ in 0..4 {
-        if watts(device) == Some(rails) { return Some(()); }
+        if watts(device).is_some_and(|now| agrees(now, rails)) { return Some(()); }
         std::thread::sleep(Duration::from_millis(50));
     }
     None
@@ -77,7 +82,15 @@ pub(crate) fn perform(limits: Limits, boost: [u32; 2], order: Order) -> Option<R
         Order::Limit(watts) => write(&device, rails(watts.clamp(limits.min, max), boost))?,
         Order::Rails(values) => write(&device, values)?,
         // Balanced, turbo or silent. Choosing one makes the firmware set its own three limits again.
-        Order::Mode(mode) => if mode <= 2 { set(&device, PROFILE, mode)? } else { return None },
+        Order::Mode(mode) => {
+            if mode > 2 { return None; }
+            // Chosen again, the same profile can leave the numbers as they are. Where they cannot be read, another one goes first.
+            if watts(&device).is_some_and(|now| now.contains(&0)) {
+                set(&device, PROFILE, if mode == 0 { 2 } else { 0 })?;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            set(&device, PROFILE, mode)?
+        }
         // Aster never drives the charge of an Ally: nothing says what the device has now.
         Order::Charge(_) => return None,
     }
@@ -103,7 +116,8 @@ mod tests {
     fn only_a_marked_answer_is_a_value() {
         assert_eq!(decode(0x1_000F), Some(15));
         assert_eq!(decode(0x1_0000), Some(0));
-        for raw in [0, 15, 0xFFFF_FFFE, 0x3_000F, 0x8001_000F] { assert_eq!(decode(raw), None, "{raw:#x}"); }
+        for raw in [0, 15, 0xFFFF_FFFE, 0x8001_000F] { assert_eq!(decode(raw), None, "{raw:#x}"); }
+        assert!(agrees([10, 15, 15], [10, 15, 15]) && agrees([0; 3], [10, 15, 15]) && !agrees([0, 25, 0], [10, 15, 15]));
     }
 
     #[test]

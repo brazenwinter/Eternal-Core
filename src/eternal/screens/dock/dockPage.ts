@@ -15,3 +15,11 @@ export function playersAfter(players: readonly number[], moved: { player: number
   const others = players.filter((player) => player !== moved.player);
   return moved.screen === "monitor" && !moved.stays ? [...others, moved.player] : others;
 }
+
+/** Core 4.0.0 (board M40Strip, X › "Keep this page here / Until you let it go"): the monitor's page he keeps, for this run of
+ *  Core (DockHands.tsx sets it on the dock's ask; DockFeed.tsx sends it with the feed, so it stays while the window comes and
+ *  goes). null: none. */
+export const useDockKept = create<{ page: string | null }>(() => ({ page: null }));
+
+/** Core 4.0.0 (code check N1413): the dock's window says it listens ("core-dock-ready"); each sender sends again at once. */
+export const useDockReady = create<{ at: number }>(() => ({ at: 0 }));

@@ -43,14 +43,16 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
   }, Layer.modal + 1, !sheet && !space);
   const sheetRows: SheetRow[] = [
     { id: "check", label: t("Check again"), sub: t("Every check, now"), icon: SHEET_ICONS.refresh, run: () => { setArmed(null); void checkHealth(); } },
-    ...(focused?.keep ? [{ id: "keep", label: t("Keep it this way"), sub: focused.title, icon: SHEET_ICONS.check, run: () => { void focused.keep!().then(checkHealth); } }] : []),
+    ...(focused?.keep ? [{ id: "keep", label: t("Keep it this way"), sub: focused.title, icon: SHEET_ICONS.check, run: () => { void focused.keep!().then(() => checkHealth(true)); } }] : []),
   ];
-  const press = async (row: HealthRow) => {
-    if (!row.fix || fixing) return;
-    if (row.fix.confirm && armed !== row.id) { setArmed(row.id); return; }
+  const press = async (row: HealthRow, which: "fix" | "alt" = "fix") => {
+    const fix = which === "alt" ? row.alt : row.fix;
+    const key = which === "alt" ? `${row.id}:alt` : row.id;
+    if (!fix || fixing) return;
+    if (fix.confirm && armed !== key) { setArmed(key); return; }
     setArmed(null);
-    setFixing(row.id);
-    try { await runFix(row); } finally { setFixing(null); }
+    setFixing(key);
+    try { await runFix(row, which); } finally { setFixing(null); }
   };
   const list: PanelRow[] = [];
   if (quick.length > 1) list.push({ id: "core-health-quick", label: t("Fix the {n} quick ones", { n: quick.length }),
@@ -69,6 +71,13 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
       readOnly: !row.fix || row.state === "ok" ? true : undefined,
       run: row.fix && row.state !== "ok" ? () => void press(row) : undefined,
     }));
+    // Core 4.0.0 (tour 5): the second button (Forget it) is a row of its own under its check.
+    for (const row of inGroup.filter((item) => item.alt && item.state !== "ok")) {
+      const at = list.findIndex((item) => item.id === `core-health-${row.id}`);
+      list.splice(at + 1, 0, { id: `core-health-${row.id}-alt`, label: row.alt!.label, detail: row.title,
+        value: fixing === `${row.id}:alt` ? t("Working…") : <PanelRowAction label={armed === `${row.id}:alt` && row.alt!.confirm ? row.alt!.confirm : row.alt!.label} />,
+        run: () => void press(row, "alt") });
+    }
   }
   list.push(...musicRows);
   // Core 3.5.0 (drawing 51, A13System): one place for all of it, each row cleared alone. Moves to Storage in 4.4.0.
@@ -96,7 +105,7 @@ export function HealthPage({ onClose }: { onClose: () => void }) {
     <small>{at ? t("{ok} of {n} OK · checked {time}, and again after every wake", { ok: rows.filter((row) => row.state === "ok").length, n: rows.length, time: at }) : t("Checking…")}</small></span></span>;
   return <>
     <SettingsPopup label={t("Health")} heading={t("Health")} intro={intro} rows={list} extraHints={hints} active={!sheet && !space}
-      onFocusRow={(id) => setFocus(id.replace(/^core-health-/, ""))} onClose={onClose} className="core-health-page" />
+      onFocusRow={(id) => setFocus(id.replace(/^core-health-/, "").replace(/-alt$/, ""))} onClose={onClose} className="core-health-page" />
     {space && <FreeSpacePage onClose={() => setSpace(false)} />}
     <OptionsSheet open={sheet} title={t("Health")} context={focused?.title} sections={[{ rows: sheetRows }]} onClose={() => setSheet(false)} priority={Layer.modal + 6} />
   </>;

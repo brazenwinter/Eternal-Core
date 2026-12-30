@@ -19,6 +19,8 @@ pub struct Item {
     pub hardcore: bool,
     /// Share of the game's players who have it, in percent.
     pub rarity: Option<f32>,
+    /// Core 4.0.0 (board M40Missable): RetroAchievements marks it as one you can miss (its type "missable").
+    pub missable: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -36,9 +38,14 @@ fn read(data: &Value) -> Extras {
         let hardcore = row.get("DateEarnedHardcore").and_then(Value::as_str).is_some_and(|date| !date.is_empty());
         let rarity = players.and_then(|players| row.get("NumAwarded").and_then(number)
             .map(|awarded| ((awarded / players * 100.0).clamp(0.0, 100.0) * 10.0).round() as f32 / 10.0));
-        Some(Item { title, hardcore, rarity })
+        Some(Item { title, hardcore, rarity, missable: is_missable(row) })
     }).take(3000).collect()).unwrap_or_default();
     Extras { items }
+}
+
+/// Core 4.0.0: an achievement's type, as RetroAchievements writes it ("type" in a game's list, "Type" in its progression).
+pub fn is_missable(row: &Value) -> bool {
+    ["type", "Type"].iter().any(|key| row.get(*key).and_then(Value::as_str).is_some_and(|kind| kind.eq_ignore_ascii_case("missable")))
 }
 
 /// RetroAchievements writes counts as numbers or as strings, depending on the route.
@@ -68,7 +75,7 @@ mod tests {
     fn reads_hardcore_unlocks_and_shares_of_players() {
         let data = json!({ "ID": 1, "NumDistinctPlayers": "200", "Achievements": {
             "1": { "Title": "First", "NumAwarded": 150, "DateEarnedHardcore": "2026-12-01 10:00:00", "DateEarned": "2026-12-01 10:00:00" },
-            "2": { "Title": "Second", "NumAwarded": "5", "DateEarned": "2026-12-02 10:00:00" },
+            "2": { "Title": "Second", "NumAwarded": "5", "DateEarned": "2026-12-02 10:00:00", "type": "missable" },
         }});
         remember("custom:emu-1", &data);
         let extras = extras("custom:emu-1").unwrap();
@@ -78,5 +85,6 @@ mod tests {
         let second = extras.items.iter().find(|item| item.title == "Second").unwrap();
         assert!(!second.hardcore);
         assert_eq!(second.rarity, Some(2.5));
+        assert!(second.missable && !first.missable, "Core 4.0.0: the missable mark is read");
     }
 }

@@ -1,7 +1,10 @@
-// Guides for the game being played (1.4.0, T13NowPlaying): a chaptered walkthrough video from YouTube and
-// Steam Community guides, read by Core's Rust side (src-tauri/src/eternal/guides.rs) from the public pages,
-// with no sign-in and no key. Each answer is kept for a day; what you picked (the video, the chapter you
-// reached) is kept per game so the walkthrough picks up where you stopped.
+// Guides for the game being played (1.4.0, T13NowPlaying): a walkthrough video and Steam Community guides, read by
+// Core's Rust side (src-tauri/src/eternal/guides.rs) with no sign-in and no key. Each answer is kept for a day; what you
+// picked (the video, the chapter you reached) is kept per game so the walkthrough picks up where you stopped.
+//
+// Core 4.0.0 (YouTube's policy, second-screen-design-4.0.0.md): Core no longer reads YouTube's search or watch pages.
+// A walkthrough is the video he picked before or one his open guide links; it plays in YouTube's own player on the TV,
+// its name comes from YouTube's oEmbed answer, and nothing YouTube gave is kept longer than 30 days (MONTH).
 import { core } from "../coreApi";
 import type { Game } from "../../types";
 
@@ -12,6 +15,8 @@ export type GuideSection = { title: string; text: string };
 export type GuideText = { title: string; sections: GuideSection[] };
 
 const DAY = 24 * 3600 * 1000;
+/** YouTube's limit on keeping what its services gave: 30 days. */
+export const MONTH = 30 * DAY;
 const memory = new Map<string, Promise<unknown>>();
 
 const PREFIX = "core.guides.v1:";
@@ -56,17 +61,34 @@ function remembered<T>(key: string, ask: () => Promise<T>): Promise<T> {
   return request;
 }
 
-const query = (game: Game) => `${game.name.replace(/[™®©]/g, "").trim()} full walkthrough`;
-export const walkthroughs = (game: Game) => remembered(`videos:${game.id}`, () => core<GuideVideo[]>("guide_videos", { query: query(game) }));
-export const chaptersOf = (video: string) => remembered(`chapters:${video}`, () => core<GuideChapter[]>("guide_chapters", { video }));
+/** Core 4.0.0: walkthrough videos a guide links, per game (set when a guide opens on the monitor; kept for this run). */
+const linkedVideos = new Map<string, string[]>();
+export function setGuideVideos(gameId: string, ids: string[]) { linkedVideos.set(gameId, ids.slice(0, 5)); }
+
+/** The video ids Core knows for a game: the one he picked (within 30 days), then those his guide links. */
+export function knownVideoIds(game: Pick<Game, "id">, now = Date.now()): string[] {
+  const picked = guideProgress(game, now).video;
+  return [...new Set([...(picked ? [picked] : []), ...(linkedVideos.get(game.id) ?? [])])].slice(0, 6);
+}
+export const walkthroughs = (game: Game) => {
+  const ids = knownVideoIds(game);
+  if (!ids.length) return Promise.resolve([] as GuideVideo[]);
+  return remembered(`videos:${ids.join(",")}`, () => core<GuideVideo[]>("guide_videos", { ids }));
+};
+/** Core 4.0.0: chapters came from YouTube's watch pages, which Core no longer reads; a walkthrough has none now. */
+export const chaptersOf = (_video: string): Promise<GuideChapter[]> => Promise.resolve([]);
 export const communityGuides = (appid: number) => remembered(`steam:${appid}`, () => core<CommunityGuide[]>("guide_list", { appid }));
 export const readGuide = (id: string) => remembered(`guide:${id}`, () => core<GuideText>("guide_read", { id }));
 
 /** Per game: the video picked and the chapter reached. */
 type Progress = { video?: string; chapter?: number; at?: number };
-const progressKey = (game: Game) => "core.guides.progress:" + game.id;
-export function guideProgress(game: Game): Progress {
-  try { return JSON.parse(localStorage.getItem(progressKey(game)) ?? "{}") as Progress; } catch { return {}; }
+const progressKey = (game: Pick<Game, "id">) => "core.guides.progress:" + game.id;
+/** Core 4.0.0: a video picked more than 30 days ago is forgotten (YouTube's limit). */
+export function freshProgress(progress: Progress, now = Date.now()): Progress {
+  return progress.at && now - progress.at > MONTH ? {} : progress;
+}
+export function guideProgress(game: Pick<Game, "id">, now = Date.now()): Progress {
+  try { return freshProgress(JSON.parse(localStorage.getItem(progressKey(game)) ?? "{}") as Progress, now); } catch { return {}; }
 }
 export function saveGuideProgress(game: Game, progress: Progress) {
   store(progressKey(game), JSON.stringify({ ...guideProgress(game), ...progress, at: Date.now() }));

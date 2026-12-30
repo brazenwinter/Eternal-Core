@@ -13,6 +13,7 @@ import { desktopToolsRows } from "../desktop"; // Core 2.0.0: Show desktop / Bac
 import { isSteamUtility } from "../utilities";
 import { useRuntimeMode } from "../../runtimeMode";
 import { CorePanel } from "./panel";
+import { useAfterOpen } from "./openSteps"; // Core 4.0.0 (tour 26): first reads after the open motion
 
 type Leave = (action: () => void, restore?: boolean, showMain?: boolean) => void;
 type Tool = { id: string; name: string; icon: string; game?: Game };
@@ -29,11 +30,12 @@ let known: string[] | null = null;
 function useTools(): Tool[] {
   const games = useStore((state) => state.games);
   const [installed, setInstalled] = useState<string[] | null>(known);
+  const settled = useAfterOpen(); // 4.0.0 (tour 26)
   useEffect(() => {
-    if (known || !isTauri) return;
+    if (known || !isTauri || !settled) return;
     void core<string[]>("tools_installed", { tools: SYSTEM.map((tool) => tool.id) })
       .then((list) => { known = list; setInstalled(list); }, () => setInstalled(SYSTEM.map((tool) => tool.id).filter((id) => id !== "amd-software")));
-  }, []);
+  }, [settled]);
   return useMemo(() => [
     ...games.filter((game) => isSteamUtility(game) && game.installed && !game.hidden)
       .sort((a, b) => a.name.localeCompare(b.name))

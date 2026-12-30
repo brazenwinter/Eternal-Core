@@ -6,7 +6,7 @@ import { searchAssociationOptions, type AssociationCandidate } from "../gameAsso
 import { useScrollFocus } from "../hooks";
 import { t } from "../i18n";
 import { Layer, useInput } from "../input";
-import { replaceAssociatedGames, toast } from "../store";
+import { flushSettings, readMovedGames, replaceAssociatedGames, toast } from "../store";
 import type { Game } from "../types";
 import { AsterIcon } from "./AsterIcon";
 import { AsterLoader } from "./AsterLoader";
@@ -154,10 +154,13 @@ export function GameAssociationPicker({ game, onClose, onSaved, onPick, associat
     if (onPick) return onPick(association, covers);
     setSaving(true);
     try {
+      if (platform) await flushSettings().catch(() => {});
       const games = platform ? await setEmulatedGameAssociation(game.id, association ? Number(association.key) : null,
           association && lookup && lookup !== platform ? lookup : undefined)
         : await setGameAssociation(game.id, association);
       replaceAssociatedGames(games, [game.id]);
+      // The backend keeps the choice by ROM: a later save from this page must not drop it.
+      if (platform) void readMovedGames();
       if (onSaved) onSaved(association);
       else onClose();
     } catch {

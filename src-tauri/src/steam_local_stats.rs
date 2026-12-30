@@ -163,17 +163,18 @@ fn icon_file(appid: u32, display: &Node, key: &str) -> Option<String> {
 }
 
 /// A game's whole list as the Steam client keeps it on this PC: the definitions from its schema
-/// file, the unlocks from the player's stats file. English, as the web read is. None unless both
-/// files are there and readable; a game never played on this PC has no stats file.
-pub(crate) fn local_list(appid: u32, account: u64) -> Option<Vec<crate::model::Achievement>> {
+/// file, the unlocks from the player's stats file. In `language` where the game has it, else in English,
+/// as the web read is. None unless both files are there and readable; a game never played on this PC
+/// has no stats file.
+pub(crate) fn local_list(appid: u32, account: u64, language: &str) -> Option<Vec<crate::model::Achievement>> {
     let dir = crate::library::steam::steam_root()?.join("appcache").join("stats");
     let schema = read(&dir.join(format!("UserGameStatsSchema_{appid}.bin")))?;
     let stats = read(&dir.join(format!("UserGameStats_{}_{appid}.bin", Watch::account_number(account))))?;
     stats.get("cache")?;
-    Some(listed(&schema, &stats, appid)).filter(|list| !list.is_empty())
+    Some(listed(&schema, &stats, appid, language)).filter(|list| !list.is_empty())
 }
 
-fn listed(schema: &Node, stats: &Node, appid: u32) -> Vec<crate::model::Achievement> {
+fn listed(schema: &Node, stats: &Node, appid: u32, language: &str) -> Vec<crate::model::Achievement> {
     let earned = unlocked(stats);
     let mut list = Vec::new();
     let Some(defined) = schema.items().first().and_then(|(_, node)| node.get("stats")) else { return list };
@@ -181,14 +182,14 @@ fn listed(schema: &Node, stats: &Node, appid: u32) -> Vec<crate::model::Achievem
         let Some(bits) = node.get("bits") else { continue };
         for (bit, entry) in bits.items() {
             let Some(display) = entry.get("display") else { continue };
-            let Some(name) = localized(display.get("name"), "english").map(str::trim).filter(|name| !name.is_empty()) else { continue };
+            let Some(name) = localized(display.get("name"), language).map(str::trim).filter(|name| !name.is_empty()) else { continue };
             let at = earned.get(&(stat.clone(), bit.clone())).copied();
             let icon = if at.is_some() { icon_file(appid, display, "icon") }
                 else { icon_file(appid, display, "icon_gray").or_else(|| icon_file(appid, display, "icon")) };
             list.push(crate::model::Achievement {
                 provider_id: entry.get("name").and_then(Node::text).filter(|id| !id.is_empty()).map(str::to_owned),
                 name: name.to_owned(),
-                description: localized(display.get("desc"), "english").unwrap_or_default().trim().to_owned(),
+                description: localized(display.get("desc"), language).unwrap_or_default().trim().to_owned(),
                 icon,
                 unlocked: at.is_some(),
                 unlocked_at: at,
@@ -213,6 +214,18 @@ pub fn steam_language(language: &str) -> &'static str {
         "pl" => "polish", "pt-BR" => "brazilian", "pt-PT" => "portuguese", "ro" => "romanian", "sv" => "swedish", "th" => "thai",
         "tr" => "turkish", "uk" => "ukrainian", "vi" => "vietnamese", "zh-CN" => "schinese",
         _ => "english",
+    }
+}
+
+/// The other stores' name for an interface language of Aster: a language and its country.
+pub(crate) fn locale(language: &str) -> &'static str {
+    match language {
+        "it" => "it-IT", "fr" => "fr-FR", "de" => "de-DE", "es" => "es-ES", "ru" => "ru-RU",
+        "bg" => "bg-BG", "cs" => "cs-CZ", "da" => "da-DK", "el" => "el-GR", "es-419" => "es-MX", "fi" => "fi-FI",
+        "hu" => "hu-HU", "id" => "id-ID", "ja" => "ja-JP", "ko" => "ko-KR", "nb" => "nb-NO", "nl" => "nl-NL",
+        "pl" => "pl-PL", "pt-BR" => "pt-BR", "pt-PT" => "pt-PT", "ro" => "ro-RO", "sv" => "sv-SE", "th" => "th-TH",
+        "tr" => "tr-TR", "uk" => "uk-UA", "vi" => "vi-VN", "zh-CN" => "zh-CN",
+        _ => "en-US",
     }
 }
 
@@ -489,7 +502,8 @@ mod tests {
         let stats = Node::Map(vec![("cache".into(), Node::Map(vec![
             ("1".into(), Node::Map(vec![("AchievementTimes".into(), times)])),
         ]))]);
-        let list = listed(&schema, &stats, 2698940);
+        assert_eq!(listed(&schema, &stats, 2698940, "italian")[0].name, "Tra i più grandi");
+        let list = listed(&schema, &stats, 2698940, "german");
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].provider_id.as_deref(), list[0].unlocked, list[0].unlocked_at), (Some("Ach_23"), true, Some(1_700_000_000)));
         assert_eq!((list[1].provider_id.as_deref(), list[1].unlocked), (Some("Ach_22"), false));

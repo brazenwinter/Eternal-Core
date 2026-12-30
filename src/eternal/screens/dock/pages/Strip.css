@@ -1,0 +1,49 @@
+/* Core 4.0.0 (board M40Strip; M40Motion "News in the strip", "Three messages become one"; M40Motion2 "One you can miss"):
+   the strip, 96 px along the monitor's foot, black with a thin crimson line (amber for one you can miss). It slides up in
+   420 ms, waits, and slides away in 300 ms; it never flashes. In Core each plays once; with Windows' animations off
+   (--core-travel 0) everything fades. */
+.dock-strip { position: absolute; left: 0; right: 0; bottom: 0; height: calc(96 * var(--u)); background: #000; z-index: 30;
+  box-shadow: inset 0 calc(4 * var(--u)) 0 var(--dock-accent); display: flex; align-items: center; gap: calc(28 * var(--u));
+  padding: calc(4 * var(--u)) calc(96 * var(--u)) 0; box-sizing: border-box; overflow: hidden;
+  animation: dock-strip-in 420ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+.dock-strip.is-missable { box-shadow: inset 0 calc(4 * var(--u)) 0 #F5B84B; }
+.dock-strip.is-leaving { animation: dock-strip-out 300ms var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)) both; }
+.dock-strip.is-steady { animation: none; }
+@keyframes dock-strip-in { from { opacity: 0; transform: translateY(calc(96 * var(--u) * var(--core-travel, 1))); } }
+@keyframes dock-strip-out { to { opacity: 0; transform: translateY(calc(96 * var(--u) * var(--core-travel, 1))); } }
+
+.dock-strip-faces { position: relative; display: flex; flex: none; }
+.dock-strip-faces > span + span { margin-left: calc(-22 * var(--u)); }
+.dock-strip-faces > span.is-second { animation: dock-strip-face 400ms cubic-bezier(.3, 1.45, .5, 1) both; }
+@keyframes dock-strip-face { from { opacity: 0; transform: translateX(calc(-120 * var(--u) * var(--core-travel, 1))) scale(.7); } }
+.dock-strip-face { display: grid; place-items: center; width: calc(70 * var(--u)); height: calc(70 * var(--u)); border-radius: 50%; background: #23282E;
+  font-size: calc(44 * var(--px)); font-weight: 700; overflow: hidden; box-shadow: 0 0 0 calc(4 * var(--u)) #000; }
+.dock-strip-face img { width: 100%; height: 100%; object-fit: cover; }
+.dock-strip-icon { flex: none; display: grid; place-items: center; width: calc(64 * var(--u)); height: calc(64 * var(--u)); color: #f4f4f1; }
+.dock-strip-icon svg { width: 100%; height: 100%; }
+.dock-strip.is-missable .dock-strip-icon { color: #F5B84B; animation: dock-strip-shake 340ms var(--core-ease-std, cubic-bezier(.2, .8, .2, 1)) 440ms both; }
+@keyframes dock-strip-shake {
+  0% { transform: none; }
+  30% { transform: rotate(calc(-14deg * var(--core-travel, 1))); }
+  65% { transform: rotate(calc(12deg * var(--core-travel, 1))); }
+  100% { transform: none; } }
+.dock-strip-words { display: flex; align-items: baseline; gap: calc(24 * var(--u)); min-width: 0; white-space: nowrap;
+  animation: dock-strip-roll 380ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
+@keyframes dock-strip-roll { from { opacity: 0; transform: translateY(calc(40 * var(--u) * var(--core-travel, 1))); } }
+.dock-strip-words strong { flex: none; font-size: calc(48 * var(--px)); font-weight: 700; }
+.dock-strip-words span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(48 * var(--px)); font-weight: 550; color: var(--dock-ink-2); }
+
+/* Nothing open: a full card, ten seconds, then the page comes back */
+.dock-card { position: absolute; inset: 0; z-index: 35; background: rgb(0 0 0 / .72); animation: dock-card-in var(--core-dur-3, 320ms) var(--core-ease-out) both; }
+.dock-card.is-still { animation: none; }
+@keyframes dock-card-in { from { opacity: 0; } }
+.dock-card-box { position: absolute; left: calc(150 * var(--u)); top: calc(210 * var(--u)); width: calc(1620 * var(--u)); height: calc(600 * var(--u));
+  border-radius: calc(36 * var(--u)); background: #000; box-shadow: inset 0 0 0 calc(2.5 * var(--u)) rgb(244 244 241 / .16); }
+.dock-card-box > .dock-strip-face, .dock-card-icon { position: absolute; left: calc(80 * var(--u)); top: calc(90 * var(--u)); width: calc(260 * var(--u));
+  height: calc(260 * var(--u)); font-size: calc(110 * var(--px)); }
+.dock-card-icon { display: grid; place-items: center; color: #f4f4f1; }
+.dock-card-icon svg { width: 70%; height: 70%; }
+.dock-card-words { position: absolute; left: calc(410 * var(--u)); right: calc(80 * var(--u)); top: calc(80 * var(--u)); }
+.dock-card-words strong { display: block; font-size: calc(120 * var(--px)); line-height: 1.2; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-card-words span { display: block; margin-top: calc(24 * var(--u)); font-size: calc(66 * var(--px)); line-height: 1.3; font-weight: 600;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

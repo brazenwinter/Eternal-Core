@@ -130,7 +130,7 @@ pub(super) fn connection_cooldown() -> Option<ReadError> {
         .filter(|(until, _)| *until > Instant::now()).map(|(_, error)| error)
 }
 
-/// The store's language for Aster's interface language.
+/// The store's language for Aster's interface language: the ones Epic's store is in, English for the others.
 pub(super) fn locale(language: &str) -> &'static str {
     match language {
         "it" => "it-IT",
@@ -138,6 +138,14 @@ pub(super) fn locale(language: &str) -> &'static str {
         "de" => "de-DE",
         "es" => "es-ES",
         "ru" => "ru-RU",
+        "es-419" => "es-MX",
+        "ja" => "ja",
+        "ko" => "ko",
+        "pl" => "pl",
+        "pt-BR" => "pt-BR",
+        "th" => "th",
+        "tr" => "tr",
+        "zh-CN" => "zh-CN",
         _ => "en-US",
     }
 }
@@ -204,7 +212,16 @@ async fn read_private_list(http: &Client, access: &str, account: &str, namespace
     {
         return Err(error);
     }
-    let (definitions, progress) = (definitions?, progress?);
+    let (mut definitions, progress) = (definitions?, progress?);
+    // A game without this language never shows its internal names: English is read instead.
+    let nameless = |row: &Value| ["unlockedDisplayName", "lockedDisplayName"].iter()
+        .all(|key| row["achievement"][*key].as_str().is_none_or(|name| name.trim().is_empty()));
+    if locale != "en-US" && definitions.pointer("/data/Achievement/productAchievementsRecordBySandbox/achievements")
+        .and_then(Value::as_array).is_some_and(|rows| rows.iter().any(nameless))
+    {
+        let english = json!({ "query": DEFINITIONS, "variables": { "sandboxId": namespace, "locale": "en-US" } });
+        if let Ok(found) = store_query(http, access, &english).await { definitions = found; }
+    }
     let result = parse_private(&definitions, &progress);
     // Record only the kind of reply. Never include player, game, headers or response data.
     if result.is_err() {

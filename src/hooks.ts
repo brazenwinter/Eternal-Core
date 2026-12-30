@@ -44,19 +44,18 @@ const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select, textarea
 
 /** Whether `el` sits on the first or the last row of focusable controls inside `box`. */
 function verticalEdge(box: HTMLElement, rect: DOMRect): "top" | "bottom" | null {
-  let first = Infinity;
-  let last = -Infinity;
+  const tolerance = Math.max(4, rect.height * 0.25);
+  let any = false, first = true, last = true;
+  // Something clearly above and something clearly below: the answer is known without measuring the rest of a long page.
   for (const node of box.querySelectorAll<HTMLElement>(FOCUSABLE)) {
     const r = node.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    first = Math.min(first, r.top);
-    last = Math.max(last, r.bottom);
+    any = true;
+    if (r.top < rect.top - tolerance) first = false;
+    if (r.bottom > rect.bottom + tolerance) last = false;
+    if (!first && !last) return null;
   }
-  if (!Number.isFinite(first)) return null;
-  const tolerance = Math.max(4, rect.height * 0.25);
-  if (rect.top <= first + tolerance) return "top";
-  if (rect.bottom >= last - tolerance) return "bottom";
-  return null;
+  return !any ? null : first ? "top" : last ? "bottom" : null;
 }
 
 export function useScrollFocus(

@@ -297,6 +297,15 @@ pub async fn custom_achievements(state: &AppState, mut game: Game) -> Result<Vec
     retro_list(&data, id)
 }
 
+/// Core 4.0.0 (eternal/missable.rs): the game's progression on RetroAchievements (each achievement's type and the median play
+/// time to unlock it), through his existing sign-in. https://api-docs.retroachievements.org/v1/get-game-progression
+pub(crate) async fn core_game_progression(state: &AppState, game: &Game) -> Result<Value, String> {
+    let (_, key, id) = retro_context(state, game).await?;
+    let data = read_answer(client()?.get(format!("{API}/API_GetGameProgression.php")).query(&[("y", &key)]).query(&[("i", id)])).await?;
+    if data.get("ID").and_then(Value::as_u64) != Some(u64::from(id)) { return Err("RetroAchievements game ID did not match".into()); }
+    Ok(data)
+}
+
 pub(crate) fn notification_provider(game: &Game) -> Option<&'static str> {
     match Provider::for_game(game) {
         Some(Provider::Rpcs3) => Some("rpcs3"),

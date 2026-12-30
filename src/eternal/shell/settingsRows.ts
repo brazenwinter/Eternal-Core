@@ -8,7 +8,11 @@ type ToggleRow = { kind: "toggle"; id: string; label: string; detail?: string; v
 export function shellTabRows(): ToggleRow[] {
   return [{ kind: "toggle", id: "core-tab-names", label: t("Show tab names"),
     detail: t("In Orbit, the Library and Emulation, every tab shows its name. Off, only the tab you're on does; the rest are icons."),
-    value: eternalSettings().showTabNames, set: (showTabNames) => void setEternal({ showTabNames }) }];
+    value: eternalSettings().showTabNames, set: (showTabNames) => void setEternal({ showTabNames }) },
+  // Core 4.0.0 (drawing 44, version 1): Apps left Orbit when YouTube got its own page; this puts it back.
+  { kind: "toggle", id: "core-apps-in-orbit", label: t("Apps in Orbit"),
+    detail: t("Off, Apps opens from Search (Y, then \"apps\"), from Jarvis, or from an app you pinned on Home. Everything in it keeps its place."),
+    value: eternalSettings().appsInOrbit === true, set: (appsInOrbit) => void setEternal({ appsInOrbit }) }];
 }
 
 /** Before Core's own display rows (OLED black, starfield). */

@@ -460,6 +460,7 @@ fn apply(app: &AppHandle, enabled: bool) {
 fn detect_desktop_return(app: AppHandle) {
     std::thread::spawn(move || {
         let mut next_retire = Instant::now();
+        let mut retaken = 0;
         while ACTIVE.load(Ordering::Acquire) {
             std::thread::sleep(std::time::Duration::from_millis(500));
             if !crate::shell_mode::desktop_open() { continue; }
@@ -477,6 +478,23 @@ fn detect_desktop_return(app: AppHandle) {
                     }
                     continue;
                 }
+                // Nobody asked for this desktop: Explorer crashed and Windows started it again. Not for ever, if it keeps crashing.
+                if retaken < 3 && crate::shell_mode::explorer_crashed() {
+                    retaken += 1;
+                    crate::log::warn("shell: Explorer crashed during Gaming Mode and Windows opened its desktop again");
+                    match crate::shell_mode::retake_desktop() {
+                        Ok(()) if !crate::shell_mode::desktop_open() => {
+                            crate::log::info(&format!("shell: that desktop left again, staying in Gaming Mode time={retaken}"));
+                            // Something may have been set for the desktop while it was there.
+                            sync(&app);
+                            continue;
+                        }
+                        Ok(()) => {}
+                        Err(error) => crate::log::warn(&format!("shell: that desktop did not leave: {error}")),
+                    }
+                }
+                // Gone meanwhile: nothing has returned, and Aster keeps the session with its way back armed.
+                if !crate::shell_mode::desktop_open() && crate::shell_mode::take_over_desktop().is_ok() { sync(&app); continue; }
                 crate::log::info("shell: Windows desktop has returned during Gaming Mode");
                 // An Explorer that comes back for a game must not put the lock screen over it.
                 let idle = app.state::<crate::store::AppState>().running.try_lock().is_ok_and(|running| running.is_empty())

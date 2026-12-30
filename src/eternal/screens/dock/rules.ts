@@ -28,7 +28,18 @@ export type DockFeed = {
   trouble: { title: string; line: string } | null;
   /** The game look's colour, taken from the last game's art (a CSS colour). */
   tint: string | null;
+  /** Core 4.0.0 (M40Page, M40Strip): the size he picked (setting dockScale, 1 at first), his three X settings, the game on the
+   *  TV (its id, never for an adult game), the page he used last in it, and a page he keeps (X › Keep this page here). The
+   *  dock's window keeps no settings of its own, so they come with the feed. */
+  scale?: number;
+  news?: "strip" | "card" | "off";
+  chat?: "direct" | "all" | "off";
+  firstPage?: DockFirst;
+  gameId?: string | null;
+  lastPage?: string | null;
+  kept?: string | null;
 };
+export type DockFirst = "last" | "achievements" | "guide";
 
 export const DIM_AFTER_MS = 10 * 60_000;
 export const BLACK_AFTER_MS = 30 * 60_000;
@@ -154,6 +165,9 @@ export function dockStops(page: DockPage | "launch", extra: Pick<DockExtra, "win
   if (page === "game") return [cards, extra.windows.map((window) => `window:${window.id}`)].filter((row) => row.length > 0);
   if (page === "home") return [cards, (extra.start ?? []).map((game) => `start:${game.id}`)].filter((row) => row.length > 0);
   if (page === "stremio") return [["film"]];
+  // 4.0.0 review: a song alone (its words line by line) is all music card: Left and Right skip and A pauses there too, since
+  // L1 and R1 no longer skip songs on the monitor.
+  if (page === "music") return [["music"]];
   return [];
 }
 
@@ -242,3 +256,158 @@ export function tintFrom(r: number, g: number, b: number): string {
 
 /** Pure: two feeds that would draw the same (the main window sends only changes, at most once a second). */
 export function sameFeed(a: DockFeed | null, b: DockFeed): boolean { return !!a && JSON.stringify(a) === JSON.stringify(b); }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Core 4.0.0 (boards M40Page, M40Strip, T35Monitor; his yes of 29 Dec): the monitor as pages with marks along the top. The
+// host (Dock.tsx) owns L1/R1 (pages), B (back to Now), X (the keep-this-page sheet) and Home twice; every other press goes to
+// the page first (pages/contract.ts).
+
+/** The marks in order: now 0, friends 10, notices 20, achievements 30, guide 40, controller 50, gauges 60; follow and setup
+ *  (100 and up) are never marks. Each page's own `shows` decides (Gauges only with data). */
+export function dockMarks<P extends { id: string; order: number; shows: (context: { besideGame: boolean; hasData: boolean; film: boolean }) => boolean }>(
+  pages: readonly P[], context: { besideGame: boolean; film: boolean }, hasData: (id: string) => boolean): string[] {
+  return [...pages].filter((page) => page.order < 100 && page.shows({ ...context, hasData: hasData(page.id) }))
+    .sort((a, b) => a.order - b.order).map((page) => page.id);
+}
+
+/** Pure: L1 (-1) or R1 (+1) from a mark, round the ends. A page that isn't a mark (any more) starts from Now. */
+export function stepMark(marks: readonly string[], current: string, side: number): string {
+  if (!marks.length) return current;
+  const at = marks.indexOf(current);
+  if (at < 0) return marks[0];
+  return marks[(at + (side < 0 ? -1 : 1) + marks.length) % marks.length];
+}
+
+/** Pure (his yes, 29 Dec): on the monitor L1 and R1 move between pages and never skip songs; Left and Right on the music card
+ *  do. The action the main window runs (DockHands.tsx), or null. */
+export function musicPress(press: string, onMusicCard: boolean): "music:previous" | "music:next" | "music:toggle" | null {
+  if (!onMusicCard) return null;
+  if (press === "left") return "music:previous";
+  if (press === "right") return "music:next";
+  if (press === "a") return "music:toggle";
+  return null;
+}
+
+/** Pure (M40Strip "First page"): the page a game opens on. "Last used": what he used last in that game, else achievements when
+ *  the game has ones he can miss, else the guide; "Achievements" and "Guides" go there when the page is there. Else Now. */
+export function firstPage(input: { setting: DockFirst; last: string | null | undefined; marks: readonly string[]; missable: boolean }): string {
+  const has = (id: string | null | undefined): id is string => !!id && input.marks.includes(id);
+  if (input.setting === "achievements" && has("achievements")) return "achievements";
+  if (input.setting === "guide" && has("guide")) return "guide";
+  if (input.setting === "last") {
+    if (has(input.last)) return input.last;
+    if (input.missable && has("achievements")) return "achievements";
+    if (has("guide")) return "guide";
+  }
+  return "now";
+}
+
+/** Whether a page's data says the game has achievements he can miss (play's achievements page: a `missable` list, or a
+ *  `hasMissable` flag). Anything else counts as none. */
+export function dataHasMissable(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const value = data as { missable?: unknown; hasMissable?: unknown };
+  return value.hasMissable === true || (Array.isArray(value.missable) && value.missable.length > 0);
+}
+
+/** The monitor's light from the room slice (channel "core-dock-room"): dark during a film, dimmed, and the dark layer's
+ *  strength when the monitor doesn't answer over the cable. */
+export type DockRoom = { dark: boolean; dimmed: boolean; overlay: number };
+
+/** Pure (M40Light): what the host draws. A page he keeps wins over a film's darkness: it stays, dimmed. */
+export function roomLook(room: Partial<DockRoom> | null | undefined, kept: boolean): { black: boolean; dimmed: boolean; overlay: number } {
+  const overlay = Math.min(1, Math.max(0, Number(room?.overlay) || 0));
+  if (room?.dark && !kept) return { black: true, dimmed: false, overlay };
+  return { black: false, dimmed: !!room?.dark || !!room?.dimmed, overlay };
+}
+
+/** Pure (M40Strip): nothing he opened is showing, so a full card may cover the page. Now with a game, Home, music or the idle
+ *  clock is "nothing open"; a film, a kept page and every other page are open. */
+export function nothingOpen(input: { page: string; feedPage: DockPage | "launch" | ""; kept: string | null | undefined }): boolean {
+  return input.page === "now" && !input.kept && input.feedPage !== "stremio" && input.feedPage !== "launch";
+}
+
+/** A friend on the monitor's Friends page (board T35Monitor). `message`: Core can send them a message from here (Steam's chat,
+ *  Xbox messages when they're on); `join`: their game lets him join (Core reads no such sign today, so it stays false). */
+export type DockFriendNet = "steam" | "xbox" | "discord";
+export type DockFriend = { key: string; net: DockFriendNet; name: string; avatar: string | null; line: string; playing: boolean;
+  message: boolean; join: boolean };
+export type DockFriendsData = {
+  friends: DockFriend[];
+  /** Other chat waiting: a dot on the Friends mark. */
+  dot: boolean;
+  /** The last message sent from the monitor ("Sent"), or why it wasn't. */
+  sent: { key: string; ok: boolean; text: string; at: number } | null;
+  /** "Say it": the friend being listened for, and the words heard (waiting for "Send it"). */
+  listening: string | null;
+  heard: { key: string; text: string } | null;
+};
+export const NO_FRIENDS: DockFriendsData = { friends: [], dot: false, sent: null, listening: null, heard: null };
+
+/** Pure: "On Steam". */
+export function netLine(net: DockFriendNet): string { return net === "steam" ? "On Steam" : net === "xbox" ? "On Xbox" : "On Discord"; }
+
+/** Pure (T35Monitor): what he can do with a friend, in order: Message, Join on the TV (only when their game allows it), Open on
+ *  the TV. A network with no way to send from here offers only Open on the TV. */
+export function friendActs(friend: Pick<DockFriend, "message" | "join">): ("message" | "join" | "open")[] {
+  return [...(friend.message ? ["message" as const] : []), ...(friend.join ? ["join" as const] : []), "open"];
+}
+export const ACT_LABELS = { message: "Message", join: "Join on the TV", open: "Open on the TV" } as const;
+
+/** T35Monitor's quick replies, then speaking and typing. */
+export const DOCK_QUICK_REPLIES = ["On my way", "Give me 10 min", "Not tonight"] as const;
+
+/** Pure: playing first, then by name; at most twelve. */
+export function friendOrder<F extends { name: string; playing: boolean }>(friends: readonly F[], most = 12): F[] {
+  return [...friends].sort((a, b) => Number(b.playing) - Number(a.playing) || a.name.localeCompare(b.name)).slice(0, most);
+}
+
+/** Pure: the first row of a window of `size` rows that keeps row `at` in sight. */
+export function windowStart(at: number, start: number, size: number, count: number): number {
+  if (count <= size) return 0;
+  if (at < start) return at;
+  if (at >= start + size) return at - size + 1;
+  return Math.min(start, count - size);
+}
+
+/** A notice on the monitor's Notices page: A does it. */
+export type DockNoticeAct = "start" | "answer" | "see" | "watch" | "open";
+export type DockNotice = { id: string; title: string; line: string; act: DockNoticeAct; word: string; friend: string | null; gameId: string | null };
+export type DockNoticesData = { notices: DockNotice[] };
+export const NO_NOTICES: DockNoticesData = { notices: [] };
+
+/** Pure (T35Monitor): what A does with a notice, from what Core knows of it. A finished install starts the game, a message is
+ *  answered here, an achievement is seen here, a game on TV is watched; anything else opens Activities on the TV. */
+export function noticeAct(notice: { category: string; media?: { kind?: string; gameId?: string; eventId?: string; brand?: string } | null; tone?: string }):
+  { act: DockNoticeAct; word: string } {
+  const kind = notice.media?.kind;
+  if (kind === "message" || kind === "invite") return { act: "answer", word: "Answer" };
+  if (notice.category === "achievements" || kind === "achievement") return { act: "see", word: "See it" };
+  if (notice.category === "installs" && notice.media?.gameId && notice.tone !== "warn") return { act: "start", word: "Start it" };
+  if (notice.media?.brand === "livetv" || /^(score|game):/.test(notice.media?.eventId ?? "")) return { act: "watch", word: "Watch" };
+  return { act: "open", word: "See it" };
+}
+
+/** Pure (M40Page): the stops on Now in his hands. Beside a game: the music card, then (Down) the open windows. With no game:
+ *  the music card, then the three games to start. A film: its pause and time line. A song alone: the music card. */
+export function nowStops(page: DockPage | "launch" | "", windows: readonly { id: string }[], start: readonly { id: string }[]): string[][] {
+  if (page === "game") return [["music"], windows.map((window) => `window:${window.id}`)].filter((row) => row.length > 0);
+  if (page === "home") return [["music"], start.map((game) => `start:${game.id}`)].filter((row) => row.length > 0);
+  if (page === "stremio") return [["film"]];
+  // 4.0.0 review: a song alone (its words line by line) is all music card: Left and Right skip and A pauses there too, since
+  // L1 and R1 no longer skip songs on the monitor.
+  if (page === "music") return [["music"]];
+  return [];
+}
+
+/** Pure (M40Strip X sheet): the next value of one of his three settings, round. */
+export const NEWS_CHOICES = ["strip", "card", "off"] as const;
+export const CHAT_CHOICES = ["direct", "all", "off"] as const;
+export const FIRST_CHOICES = ["last", "achievements", "guide"] as const;
+export function nextChoice<T extends string>(choices: readonly T[], current: T | undefined): T {
+  const at = current ? choices.indexOf(current) : -1;
+  return choices[(at + 1) % choices.length];
+}
+export const NEWS_WORDS: Record<(typeof NEWS_CHOICES)[number], string> = { strip: "In the strip", card: "As a full card", off: "Off" };
+export const CHAT_WORDS: Record<(typeof CHAT_CHOICES)[number], string> = { direct: "Messages to you", all: "All chat", off: "Off" };
+export const FIRST_WORDS: Record<(typeof FIRST_CHOICES)[number], string> = { last: "Last used", achievements: "Achievements", guide: "Guides" };

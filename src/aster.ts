@@ -113,7 +113,7 @@ export function tabOptions(settings: Settings | null, accounts: AccountsStatus |
 
 export function tabsFor(settings: Settings | null, accounts: AccountsStatus | null, links: ServiceLinks, emulated = false) {
   const options = tabOptions(settings, accounts, links, emulated);
-  const shown = zoneTabs(options.filter((tab) => tab.available && tab.visible), settings?.aster?.eternal?.asterMode); // Core: Orbit's three zones
+  const shown = zoneTabs(options.filter((tab) => tab.available && tab.visible), settings?.aster?.eternal?.asterMode, settings?.aster?.eternal?.appsInOrbit); // Core: Orbit's three zones; 4.0.0: Apps out of Orbit
   if (shown.some((tab) => !tab.required)) return shown;
   const home = options.find((tab) => tab.id === "home")!;
   return [{ ...home, visible: true }, ...shown];

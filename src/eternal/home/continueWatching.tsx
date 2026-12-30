@@ -29,14 +29,23 @@ import { followShows, freshShow } from "../streams/showEpisodes";
 import { freshFirst } from "../streams/episodesLeftRules";
 import { readSimklPlaces, refreshSimkl, useSimkl } from "../streams/simkl";
 import { cinemetaPoster, mergeSimkl, simklPageOf, type SimklPlace } from "../streams/simklRules";
+import { AsterIcon } from "../../components/AsterIcon";
+import { refreshYouTube, playYouTube, useYouTube } from "../youtube/youtube"; // Core 4.0.0 (drawing 43): YouTube joins the row
+import { freshHidden, minutesLeft, shown as shownYouTube, watchedAt, type YtVideo } from "../youtube/rules";
+
+/** Core 4.0.0 (drawing 43): one card in the row, Stremio's or YouTube's, with when it was last watched. */
+type Item = { kind: "stremio"; key: string; entry: ContinueEntry; at: number } | { kind: "youtube"; key: string; video: YtVideo; at: number };
+
+/** 4.0.0 (his 3.5.0 tour, item 3): the room between Home's games and the row while it is up, in rem. */
+export const CW_GAP_REM = 2;
 
 const simklShell = (place: SimklPlace, imdb: string): WatchMeta => ({ id: imdb, type: place.kind, name: place.title, poster: cinemetaPoster(imdb) });
 
-const useRow = create<{ open: boolean; index: number; list: ContinueEntry[]; known: Readonly<Record<string, WatchMeta>> }>(() => ({ open: false, index: 0, list: [], known: {} }));
+const useRow = create<{ open: boolean; index: number; list: ContinueEntry[]; known: Readonly<Record<string, WatchMeta>>; count: number }>(() => ({ open: false, index: 0, list: [], known: {}, count: 0 }));
 
 /** Home's shelf (or the Holiday picks row), Down at its edge: opens Continue watching when there's anything in it. */
 export function coreContinueDown(): boolean {
-  if (!useRow.getState().list.length) return false;
+  if (!useRow.getState().count) return false;
   useRow.setState({ open: true, index: 0 });
   return true;
 }
@@ -97,11 +106,29 @@ function left(entry: ContinueEntry) {
   return h ? t("{h} h {m} min left", { h, m }) : t("{m} min left", { m });
 }
 
+/** Core 4.0.0 (drawing 43): a YouTube card plays in YouTube's own player, at the second he left. */
+function openVideo(video: YtVideo) {
+  useRow.setState({ open: false });
+  playYouTube(video, true);
+}
+
 export function HomeContinue({ active }: { active: boolean }) {
   const enabled = useEternal("homeContinue") !== false;
   const profile = useServiceLinks((state) => state.stremioProfile);
   const onHome = useStore((state) => state.view === "home" && !state.detailsId && !state.overlay);
   const { open: wanted, index: rawIndex, list, known } = useRow();
+  // Core 4.0.0 (drawing 43): his unfinished YouTube videos join the row (read from YouTube's own pages, youtube.ts).
+  const tubeLists = useYouTube((state) => state.lists);
+  const hiddenTube = useEternal("youtubeHidden");
+  useEffect(() => { if (onHome && enabled) void refreshYouTube(); }, [onHome, enabled]);
+  const items = useMemo((): Item[] => {
+    const now = Date.now();
+    const tube = shownYouTube(tubeLists, freshHidden(hiddenTube, now)).keep.slice(0, 6)
+      .map((video, position): Item => ({ kind: "youtube", key: `youtube:${video.id}`, video, at: watchedAt(video.section, position, now) }));
+    const films = list.map((entry): Item => ({ kind: "stremio", key: `${entry.meta.type}:${entry.meta.id}`, entry, at: entry.updated }));
+    return [...films, ...tube].sort((a, b) => b.at - a.at);
+  }, [list, tubeLists, hiddenTube]);
+  useEffect(() => { useRow.setState({ count: items.length }); }, [items.length]);
   const [sheet, setSheet] = useState(false);
   const reduced = useReducedMotionSetting();
   // Core 3.4.0 (Simkl): Home coming into view is a visible action: Simkl's saved places are asked for, at most every 20 minutes.
@@ -119,23 +146,25 @@ export function HomeContinue({ active }: { active: boolean }) {
     }
   }, [onHome, profile, enabled, simklPlaces]);
   useEffect(() => { if (!onHome && useRow.getState().open) useRow.setState({ open: false }); }, [onHome]);
-  const open = wanted && onHome && list.length > 0;
-  const index = Math.min(rawIndex, Math.max(0, list.length - 1));
-  const current = list[index];
+  const open = wanted && onHome && items.length > 0;
+  const index = Math.min(rawIndex, Math.max(0, items.length - 1));
+  const item = items[index];
+  const current = item?.kind === "stremio" ? item.entry : undefined;
+  const currentVideo = item?.kind === "youtube" ? item.video : undefined;
   const close = () => { setSheet(false); useRow.setState({ open: false }); };
   // Simkl's rule: a title shown from Simkl's data links to its Simkl page.
   const simklPage = current ? simklPageOf(simklPlaces, current.meta.id) : null;
 
   const live = active && open && !sheet;
   useMeanings("screen", {
-    select: () => { if (current) openTitle(current); },
+    select: () => { if (current) openTitle(current); else if (currentVideo) openVideo(currentVideo); },
     back: close,
     options: () => setSheet(true),
   }, Layer.view + 2, live);
   useInput((action) => {
     switch (action) {
       case "left": return index > 0 ? useRow.setState({ index: index - 1 }) : "edge";
-      case "right": return index < list.length - 1 ? useRow.setState({ index: index + 1 }) : "edge";
+      case "right": return index < items.length - 1 ? useRow.setState({ index: index + 1 }) : "edge";
       case "up": return close();
       case "down": return "edge";
       default: return false;
@@ -150,6 +179,8 @@ export function HomeContinue({ active }: { active: boolean }) {
     if (open) { setShown(true); setClosing(false); }
     else if (shown) setClosing(true);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 4.0.0 (code check N0415): leaving Home mid-sink ends the sink, so coming back never replays it.
+  useEffect(() => { if (!onHome) { setShown(false); setClosing(false); } }, [onHome]);
   const visible = open || shown;
   // 3.1.0 (3.0.0 tour H1, board Tour30Home): while the row is up, Home's art, hero and shelf slide up together by the
   // row's height (home/continue.css reads --core-cw-lift under .core-cw-up), so the games are never under the row; B or Up
@@ -162,15 +193,33 @@ export function HomeContinue({ active }: { active: boolean }) {
     const shelf = document.querySelector<HTMLElement>(".home .shelf");
     const rowBottom = parseFloat(getComputedStyle(row).bottom) || 0;
     const shelfBottom = shelf ? parseFloat(getComputedStyle(shelf).bottom) || 0 : 0;
-    const lift = stageLift({ rowHeight: row.offsetHeight, rowBottom, shelfBottom });
+    // 4.0.0 (his 3.5.0 tour, item 3): room between the two rows (2rem), as the row's foot now has room under its last line too.
+    const rem = parseFloat(getComputedStyle(root).fontSize) || 16;
+    const lift = stageLift({ rowHeight: row.offsetHeight, rowBottom, shelfBottom, gap: CW_GAP_REM * rem });
     root.style.setProperty("--core-cw-lift", `${lift}px`);
     root.classList.add("core-cw-up");
     api.log("info", `[core:home] continue watching up: Home's stage lifted ${lift} px (row ${row.offsetHeight} px from ${Math.round(rowBottom)} px, shelf ended ${Math.round(shelfBottom)} px up)`);
-  }, [open, list.length]);
+  }, [open, items.length]);
   useEffect(() => () => document.documentElement.classList.remove("core-cw-up"), []);
-  const cards = useMemo(() => list.map((entry, position) => {
+  const cards = useMemo(() => items.map((card, position) => {
+    if (card.kind === "youtube") {
+      const video = card.video;
+      return <button key={card.key} type="button" className={`core-cw-card is-youtube${position === index ? " is-focused" : ""}`}
+        onClick={() => openVideo(video)} onMouseEnter={() => useRow.setState({ index: position })}>
+        <span className="core-cw-art">
+          <Img className="core-cw-art-wide" srcs={[video.thumb, `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`].filter((src): src is string => !!src)}
+            fallback={<span className="core-cw-art-none" aria-hidden="true">{video.title}</span>} />
+          <span className="core-cw-mark" aria-hidden="true"><AsterIcon name="youtube" /></span>
+          <span className="core-cw-left">{t("{m} min left", { m: minutesLeft(video) })}</span>
+          <span className="core-cw-progress" aria-hidden="true"><b style={{ width: `${Math.round((video.progress ?? 0) * 100)}%` }} /></span>
+        </span>
+        <span className="core-cw-name">{video.title}</span>
+        <span className="core-cw-sub">{["YouTube", video.channel].filter(Boolean).join(" · ")}</span>
+      </button>;
+    }
+    const entry = card.entry;
     const series = entry.meta.type === "series";
-    return <button key={`${entry.meta.type}:${entry.meta.id}`} type="button" className={`core-cw-card${position === index ? " is-focused" : ""}`}
+    return <button key={card.key} type="button" className={`core-cw-card${position === index ? " is-focused" : ""}`}
       onClick={() => openTitle(entry)} onMouseEnter={() => useRow.setState({ index: position })}>
       <span className="core-cw-art">
         <TileArt entry={entry} known={known[`${entry.meta.type}:${entry.meta.id}`]} />
@@ -180,19 +229,21 @@ export function HomeContinue({ active }: { active: boolean }) {
       <span className="core-cw-name">{entry.meta.name}</span>
       <span className="core-cw-sub">{series && entry.title && entry.title !== entry.meta.name ? `${entry.title} · ${left(entry)}` : left(entry)}</span>
     </button>;
-  }), [list, index, known]);
-  if (!enabled || !onHome || !list.length) return null;
+  }), [items, index, known]);
+  if (!enabled || !onHome || !items.length) return null;
   return <>
     {!visible && <div className="core-cw-peek" aria-hidden="true">{t("Continue watching")}<span className="core-cw-peek-arrow">▾</span></div>}
     {visible && <section ref={rowRef} className={`core-cw${closing && !open ? " is-closing" : ""}`} data-reduced={reduced || undefined} aria-label={t("Continue watching")}
       inert={!open} onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && closing && !open) { setShown(false); setClosing(false); }
       }}>
-      <header className="core-cw-head"><h2>{t("Continue watching")}</h2><span>{t("From Stremio")}</span></header>
+      <header className="core-cw-head"><h2>{t("Continue watching")}</h2><span>{items.some((card) => card.kind === "youtube") ? t("From Stremio and YouTube") : t("From Stremio")}</span></header>
       <div className="core-cw-row"><div className="core-cw-track" style={{ translate: `${-Math.max(0, index - 3) * 20.375}rem 0` }}>{cards}</div></div>
     </section>}
-    <OptionsSheet open={sheet} context={current?.meta.name ?? t("Continue watching")} onClose={() => setSheet(false)} sections={[{ rows: [
+    <OptionsSheet open={sheet} context={current?.meta.name ?? currentVideo?.title ?? t("Continue watching")} onClose={() => setSheet(false)} sections={[{ rows: [
       ...(current ? [{ id: "watch", label: t("Watch"), sub: t("Opens it in Streaming, where you left off"), icon: SHEET_ICONS.play, run: () => openTitle(current) }] : []),
+      ...(currentVideo ? [{ id: "watch-yt", label: t("Watch"), sub: t("In YouTube's own player, where you left off"), icon: SHEET_ICONS.play, run: () => openVideo(currentVideo) },
+        { id: "youtube", label: t("Go to YouTube"), icon: SHEET_ICONS.library, chevron: true, run: () => { close(); useStore.setState({ view: "youtube", detailsId: null }); } }] : []),
       { id: "streaming", label: t("Go to Streaming"), icon: SHEET_ICONS.library, chevron: true, run: () => { close(); useStore.setState({ view: "streaming", detailsId: null }); } },
       ...(simklPage ? [{ id: "simkl", label: t("See it on Simkl"), sub: t("Its page at Simkl, where your Nuvio place came from"), icon: SHEET_ICONS.external,
         run: () => { close(); void api.openUrl(simklPage).catch(() => undefined); } }] : []),

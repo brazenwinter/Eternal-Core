@@ -27,16 +27,18 @@ test("a page's site follows the same rule as Rust's site_of", () => {
   assert.match(read(SRC + "shop_window.rs"), /\("www\.gamebillet\.com", "gamebillet\.com"\), \("us\.gamesplanet\.com", "gamesplanet\.com"\)/);
 });
 
-test("item 16: every shop Core knows has a search address, checked for the game on its page", () => {
+test("item 16 (4.0.0: item 9): every shop Core knows has a search address, looked through for the game in the shop window", () => {
   const keyshops = read(SRC + "keyshops.rs");
   const homes = keyshops.slice(keyshops.indexOf("const SHOP_HOMES"), keyshops.indexOf("];", keyshops.indexOf("const SHOP_HOMES")));
   const rows = [...homes.matchAll(/\("(\w+)", "[^"]+", "[^"]+", "([^"]+)"\)/g)];
   assert.ok(rows.length >= 16, `${rows.length} shops`);
   for (const [, key, search] of rows) assert.ok(search.includes("{q}") && search.startsWith("https://"), `${key}: ${search}`);
   assert.match(keyshops, /"https:\/\/www\.gamebillet\.com\/search\?q=\{q\}"/);
+  // Core 4.0.0 (3.5.0 tour, item 9): the hidden test went; the shop window looks for the game and says when it falls back.
   const check = read(SRC + "shop_check.rs");
-  assert.match(check, /working_found\(&answer\.search, &answer\.found\)/);
-  assert.match(check, /didn't find games here, so here's its home page/);
+  assert.doesNotMatch(check, /WebviewWindowBuilder|status_of|found_script/, "no hidden window any more");
+  assert.match(check, /didn't show it, so here's its front page/);
+  assert.match(read(SRC + "buy.rs"), /super::shop_window::open_find\(&app, job, visit\)/);
 });
 
 test("item 17: autoconsent is DuckDuckGo's file unchanged, refuses by default and ships with its licence", () => {
@@ -92,18 +94,20 @@ test("item 18: the ring reaches boxes on top, starts on the main button, lives i
   assert.match(js, /showPopover\(\)/);
   assert.match(js, /el\.shadowRoot && el !== host\) yield\* links\(el\.shadowRoot\)/);
   assert.match(js, /document\.elementFromPoint\(x, y\)/);
-  assert.match(js, /function mainButton\(\)/);
-  assert.match(js, /add to \(cart\|basket\|bag\)/);
+  // Core 4.0.0: the main button is the shop's own Buy, read by its words (shop_site.js).
+  assert.match(js, /const el = p\.buy\[0\] \|\| p\.pay\[0\] \|\| p\.results\[0\]/);
+  assert.match(read(SRC + "shop_site.js"), /add to \(cart\|basket\|bag\)/);
   assert.match(js, /Ads and cookie prompts/);
   assert.match(js, /Allowed here/);
   assert.match(js, /tell\(blocking\(\) \? "site:allow" : "site:block"\)/);
   assert.match(js, /page\(event\.key === "BrowserBack" \? -1 : 1\)/);
+  assert.match(js, /jump\(event\.key === "AudioVolumeDown" \? -1 : 1\)/);
   assert.doesNotMatch(js, /\u2014/, "no em dashes in Core's words");
   assert.doesNotMatch(js, /\.value\s*=|\.click\(\)|form\.submit|fetch\(/, "never fills, presses or sends anything on the page");
   // The page script parses as the function Rust wraps it in.
   assert.equal(typeof new Function(`return (${js}\n)`)(), "function");
   const rust = read(SRC + "shop_window.rs");
   assert.match(rust, /pub fn back\(hwnd: usize\) -> bool/);
-  assert.match(rust, /0xA6 => -1, 0xA7 => 1/);
+  assert.match(rust, /0xA6 => "page\(-1\)", 0xA7 => "page\(1\)", 0xAE => "jump\(-1\)", 0xAF => "jump\(1\)"/);
   assert.match(read("../../../src-tauri/src/login_window.rs"), /crate::eternal::shop_window::back\(hwnd as usize\)/);
 });

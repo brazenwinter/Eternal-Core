@@ -82,6 +82,7 @@ function harness() {
     t: text => text,
     toast() {},
     useStore: store,
+    finalAccent: () => undefined,
     markControlCenterStep: step => steps.push(step),
     bindPanelInput: () => () => {},
     window: {

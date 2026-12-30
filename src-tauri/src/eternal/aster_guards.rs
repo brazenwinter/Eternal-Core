@@ -60,6 +60,44 @@ mod panel_tests {
 /// the BIOS folder. The sweep itself stays on: it hands those local files to each emulator.
 pub const WEB_BIOS_DOWNLOAD: bool = false;
 
+/// Aster 1.3.5 moves Saturn games in .chd (which Mednafen can't open) to RetroArch, and downloads RetroArch and its Saturn
+/// core for them by itself, at start and before a launch (saturn_chd.rs `prepare`). Off in Core: the games move only once
+/// RetroArch with its Saturn core is already on this PC (he installs it from Settings › Emulation); until then a launch says
+/// what is missing. System files still come only from his RomM or his BIOS folder (`WEB_BIOS_DOWNLOAD`).
+pub const SATURN_RETROARCH_BY_ITSELF: bool = false;
+
+/// Aster 1.3.5 looks for an anti-cheat at every game launch (in_game.rs `look_at`, from launcher.rs): it reads the game's
+/// folder and asks Steam's store page online, even with Aster Vision off. Off in Core: the shared anti-cheat check
+/// (eternal/anticheat.rs) reads Steam's own file on the PC and decides for Aster Vision and OptiScaler alike.
+pub const ASTER_ANTICHEAT_LOOK: bool = false;
+
+/// Aster 1.3.6 makes every OptiScaler choice made by hand an automatic one, once (optiscaler.rs `START_OVER`, at start),
+/// and takes it out of those games while its switch for every game is off. Off in Core: choices made by hand stay his.
+pub const OPTISCALER_START_OVER: bool = false;
+
+/// Aster 1.3.5 asks a game that minimized itself back to the front (guide.rs `watch_game_return` after the Control Center,
+/// launch_curtain.rs `Minimized` under the launch screen). Never a game Core has suspended (eternal/resume.rs), and never
+/// one whose window is on another screen than Core's own (the monitor under the TV, eternal/second_open.rs).
+#[cfg(windows)]
+pub fn may_bring_back(window: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
+    let mut pid = 0;
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(window, &mut pid) };
+    if pid == 0 { return false; }
+    if crate::eternal::resume::parked_pid(pid) {
+        crate::log::info("[core:aster] a suspended game minimized itself; it stays where it is");
+        return false;
+    }
+    let Some(main) = crate::eternal::resume::app().and_then(crate::eternal::window_lookup::main_window).and_then(|main| main.hwnd().ok()) else { return true };
+    // A minimized window is placed by where it was before it was minimized.
+    let (here, there) = unsafe { (MonitorFromWindow(main.0 as _, MONITOR_DEFAULTTONULL), MonitorFromWindow(window, MONITOR_DEFAULTTONULL)) };
+    if !here.is_null() && !there.is_null() && here != there {
+        crate::log::info("[core:aster] a game on the other screen minimized itself; it stays where it is");
+        return false;
+    }
+    true
+}
+
 /// Aster 1.1 moves every original Xbox setup from xemu to xbased at start, without asking (xbased_setup.rs
 /// `migrate_in_background`). Off in Core: new setups get xbased, an xemu one keeps playing until he asks for the move
 /// (`xbased_setup::move_when_asked`).

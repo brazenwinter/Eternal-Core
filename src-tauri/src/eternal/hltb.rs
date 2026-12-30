@@ -237,12 +237,22 @@ async fn find_path(state: &mut State) -> Vec<String> {
     let mut paths = Vec::new();
     if let Some(path) = state.path.clone() { paths.push(path); }
     if paths.is_empty() {
-        if let Ok(html) = get_text(state, BASE).await {
-            for script in chunk_scripts(&html) {
-                if let Ok(text) = get_text(state, &script).await {
+        // Core 4.0.0 (his 3.5.0 tour 28): what the site's scripts said is logged, so a tour shows whether the call moved
+        // somewhere Core can't follow (every guess then answers with a page, as on 29 Dec) or the scripts couldn't be read.
+        let mut read = 0usize;
+        match get_text(state, BASE).await {
+            Ok(html) => {
+                let scripts = chunk_scripts(&html);
+                for script in &scripts {
+                    let Ok(text) = get_text(state, script).await else { continue };
+                    read += 1;
                     if let Some(path) = search_path_from_script(&text) { paths.push(path); break; }
                 }
+                if paths.is_empty() {
+                    crate::log::info(&format!("[core] hltb: the site's scripts named no search call ({read} of {} read); trying the known paths", scripts.len()));
+                }
             }
+            Err(()) => crate::log::info("[core] hltb: the site's front page couldn't be read; trying the known paths"),
         }
     }
     for path in SEARCH_PATHS { if !paths.iter().any(|p| p == path) { paths.push(path.to_owned()); } }
@@ -388,42 +398,68 @@ pub async fn rest(duration: Duration) {
     state.path = None;
 }
 
+/// Core 4.0.0 (code check N0111): the longest one direct lookup may take (scripts, tokens and searches together). After it
+/// the call rests like any other failure and the search page (hltb_page.rs) answers sooner.
+const LOOKUP_LIMIT: Duration = Duration::from_secs(30);
+
 /// Times for a game: `Ok(None)` when HowLongToBeat has none for it, `Err` when the site can't be read
 /// right now (so the frontend asks again later instead of remembering a miss).
 pub async fn lookup(name: &str, app_id: Option<u32>) -> Result<Option<HltbTimes>, String> {
+    match tokio::time::timeout(LOOKUP_LIMIT, lookup_within(name, app_id)).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            // The timed-out lookup has let go of the lock: rest the call as after any failure.
+            let mut state = STATE.lock().await;
+            state.paused_until = Some(Instant::now() + PAUSE);
+            state.path = None;
+            crate::log::warn(&format!("[core] hltb miss: {name}: the site took longer than {} s", LOOKUP_LIMIT.as_secs()));
+            Err("the site took too long".into())
+        }
+    }
+}
+
+async fn lookup_within(name: &str, app_id: Option<u32>) -> Result<Option<HltbTimes>, String> {
     let mut state = STATE.lock().await;
     if state.paused_until.is_some_and(|until| Instant::now() < until) { return Err("paused after the site refused".into()); }
     let mut reasons = Vec::new();
-    for path in find_path(&mut state).await {
-        let terms = |name: &str| normalize(name).split(' ').filter(|t| !t.is_empty()).map(str::to_owned).collect::<Vec<_>>();
-        match search(&mut state, &path, &terms(name)).await {
-            Ok(rows) => {
-                state.path = Some(path.clone());
-                if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) { return Ok(Some(times)); }
-                for shorter in fallback_names(name) {
-                    // 3.4.0 (N0108): a shorter-name search that fails is an error, never "no times", so nothing is
-                    // remembered as a miss while the site is down.
-                    let rows = match search(&mut state, &path, &terms(&shorter)).await {
-                        Ok(rows) => rows,
-                        Err(reason) => {
-                            crate::log::warn(&format!("[core] hltb: {name}: the shorter search ({shorter}) failed ({reason})"));
-                            return Err(reason);
+    // Core 4.0.0 (code check N0110): a remembered path that fails sends Core back to the site's scripts once, before the rest.
+    let mut reread = state.path.is_none();
+    loop {
+        let mut stopped = false;
+        for path in find_path(&mut state).await {
+            let terms = |name: &str| normalize(name).split(' ').filter(|t| !t.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+            match search(&mut state, &path, &terms(name)).await {
+                Ok(rows) => {
+                    state.path = Some(path.clone());
+                    if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) { return Ok(Some(times)); }
+                    for shorter in fallback_names(name) {
+                        // 3.4.0 (N0108): a shorter-name search that fails is an error, never "no times", so nothing is
+                        // remembered as a miss while the site is down.
+                        let rows = match search(&mut state, &path, &terms(&shorter)).await {
+                            Ok(rows) => rows,
+                            Err(reason) => {
+                                crate::log::warn(&format!("[core] hltb: {name}: the shorter search ({shorter}) failed ({reason})"));
+                                return Err(reason);
+                            }
+                        };
+                        if let Some(times) = pick_row(&rows, &shorter, app_id).and_then(times_from_row) {
+                            crate::log::info(&format!("[core] hltb: {name} found as {shorter}"));
+                            return Ok(Some(times));
                         }
-                    };
-                    if let Some(times) = pick_row(&rows, &shorter, app_id).and_then(times_from_row) {
-                        crate::log::info(&format!("[core] hltb: {name} found as {shorter}"));
-                        return Ok(Some(times));
                     }
+                    crate::log::info(&format!("[core] hltb miss: {name}: {} rows, none matched", rows.len()));
+                    return Ok(None);
                 }
-                crate::log::info(&format!("[core] hltb miss: {name}: {} rows, none matched", rows.len()));
-                return Ok(None);
-            }
-            Err(reason) => {
-                let stop = is_bot_check(&reason);
-                reasons.push(reason);
-                if stop { break; }
+                Err(reason) => {
+                    let stop = is_bot_check(&reason);
+                    reasons.push(reason);
+                    if stop { stopped = true; break; }
+                }
             }
         }
+        if stopped || reread { break; }
+        reread = true;
+        state.path = None;
     }
     state.paused_until = Some(Instant::now() + PAUSE);
     state.path = None;

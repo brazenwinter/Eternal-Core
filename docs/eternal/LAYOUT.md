@@ -1794,3 +1794,36 @@ Aster 1.3.0 merged first (UPSTREAM.md "3.5.0: Aster 1.3.0 merged"), then nine sl
 - Lows: no new files (126 low notes fixed in place).
 - Join: one watch-the-game path (the live slice's `liveNoticeAction` / `runLiveNotice` in `activities/model.tsx`, `ActivitiesPage.tsx`,
   `shell/CoreActivities.tsx`; the pages slice's opener registry `activities/noticeOpen.ts` folded into it); `activities/watchNotice.test.mjs`.
+
+## Core 4.0.0, slice by slice (build/4.0-join; full notes: core-4.0.0-notes.md)
+
+Aster 1.3.6 merged first (UPSTREAM.md "4.0.0: Aster 1.3.6 merged"), then ten slices on top, joined on build/4.0-join. Paths
+under `src/eternal/` and `src-tauri/src/eternal/` unless they say otherwise.
+
+- The monitor's pages (contract, host, registries): `screens/dock/pages/contract.ts` (the page contract, one file),
+  `screens/dock/pages/index.ts` (`DOCK_PAGES`), `screens/dock/feeders.ts` (`DOCK_FEEDERS`), `screens/dock/pages/host.ts` (the dock's
+  own page context), `screens/dock/strip.ts` + `pages/Strip.tsx` (the strip), `screens/dock/news.ts` (notices into the strip).
+- Dock's pages: `screens/dock/pages/Now.tsx`, `Friends.tsx`, `Notices.tsx`.
+- Play: `achievements/missable.ts` + `dockFeeder.ts` + `pages/Achievements.tsx` (missable achievements), `achievements/controllerMap.ts`
+  + `pages/Controller.tsx` with `button_names.rs` (the game's button names), `forza.rs` + `achievements/gaugesModel.ts` + `forzaGame.ts`
+  + `forzaRows.ts` + `pages/Gauges.tsx` (Forza's gauges), `missable.rs` (RetroAchievements' progression).
+- Guide: `ra_guides.rs` + `guides/raIndex.ts` (made by `scripts/eternal/ra_guides_index.mjs`) + `guides/raMatch.ts` + `guides/markdown.ts`
+  (RetroAchievements guides), `guides/dockFeeder.ts` + `guideFeed.ts` + `reading.ts` + `dockTypes.ts` + `pages/Guide.tsx` (the Guide page,
+  manuals, "Jump to this part?").
+- Room: `screens/room/RoomLayer.tsx` + `roomRules.ts` + `state.ts` + `actions.ts` (light, night mode, sleep after downloads),
+  `screens/room/follow.ts` + `followRules.ts` + `pages/Follow.tsx` (the monitor follows), `screens/setup/MonitorSetup.tsx` + `setupRules.ts`
+  + `pages/Setup.tsx` (set-up), `screens/roomFeeder.ts` + `screens/room/paced.ts`, `monitor_room.rs` + `yt_night.js`.
+- Music: `music/oneList.ts` (one song list), `music/musicHold.ts` + `musicHoldRules.ts` (carry on after a film or a game),
+  `music/skipFade.ts`, `music/upNextPlaylist.ts`, `music/settingsRows.ts`, `media/pipGames.ts` (picture in picture per game).
+- Shops: no new modules (`shop_check.rs`, `shop_window.rs/.js`, `shop_site.js`, `shop_cookies.js`, `public/shop-bar.*` rebuilt).
+- Stremio: `streams/fitRules.ts` + `FitRows.tsx` + `finished.ts` (How long have you got?, More like it, after the credits).
+- YouTube: `youtube/YouTubePage.tsx` + `youtube.ts` + `rules.ts` with `youtube_lists.rs` (the page and its lists), `youtube_page.rs` +
+  `yt_skip.js` + `sponsorblock.rs` + `youtube/YouTubeSheet.tsx` (SponsorBlock and the X sheet), `search/typoRules.ts` (typo search).
+- Pages: `activities/clockProbe.ts`, `activities/dropPictures.ts` + `dropPictureRules.ts`, `controlCenter/openSteps.ts` +
+  `openStepsRules.ts`, `libraryAhead.ts`.
+- System: `hang_watch.rs` + `system/hangWatch.ts` + `hangRules.ts` (holds over 2 s), `lossless_room.rs` + `lossless/reasons.ts`,
+  `system/healthFixRules.ts`.
+- X360: `rom_gone.rs` (declared in Aster's `emulators.rs` as `core_rom_gone`; command `emulation_file_gone`) +
+  `emulation/romGone.ts` + `romGoneRules.ts` (games whose file is gone leave the library while Core runs; Xbox 360 packages
+  from RomM).
+- Join: `screens/dock/join.test.mjs` (the seams between the host and the other slices' pages and feeders).

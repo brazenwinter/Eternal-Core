@@ -148,7 +148,7 @@ export function readSavedAchievements(id: string, source: Game["source"]): Promi
 export function readAchievementList(id: string, source: Game["source"], allowPublicCatalog: boolean, refresh = false): Promise<AchievementRead> {
   const game = gameById(id);
   if (game && emulatedAchievements(game)) {
-    const key = `${keyOf(id)}|${currentRevision(id)}`;
+    const key = `${keyOf(id)}|${currentRevision(id)}|${useStore.getState().settings?.language ?? ""}`;
     const cached = emulatedAchievementReads.get(key);
     if (cached && (cached.expires === Infinity || (!refresh && cached.expires > Date.now()))) return cached.request;
     for (const [k, item] of emulatedAchievementReads) {
@@ -159,23 +159,26 @@ export function readAchievementList(id: string, source: Game["source"], allowPub
     emulatedAchievementReads.set(key, item);
     return item.request;
   }
+  const language = useStore.getState().settings?.language ?? "";
   if (source === "steam") {
+    const key = `${id}|${language}`;
     // The Home hero, the page and the Guide can ask for one game together: one read answers them all.
-    const active = steamAchievementReads.get(id);
+    const active = steamAchievementReads.get(key);
     if (active) return active;
     const request: Promise<AchievementRead> = loadAchievementList(id, api.getAchievements(id), false)
-      .finally(() => { if (steamAchievementReads.get(id) === request) steamAchievementReads.delete(id); });
-    steamAchievementReads.set(id, request);
+      .finally(() => { if (steamAchievementReads.get(key) === request) steamAchievementReads.delete(key); });
+    steamAchievementReads.set(key, request);
     return request;
   }
   if (source !== "epic") return loadAchievementList(id, api.getAchievements(id), false);
-  const key = `${id}|${allowPublicCatalog}`;
+  const personalKey = `${id}|${language}`;
+  const key = `${personalKey}|${allowPublicCatalog}`;
   const active = epicAchievementReads.get(key);
   if (active) return active;
-  let personal = epicPersonalReads.get(id);
+  let personal = epicPersonalReads.get(personalKey);
   if (!personal) {
-    personal = api.getAchievements(id).finally(() => epicPersonalReads.delete(id));
-    epicPersonalReads.set(id, personal);
+    personal = api.getAchievements(id).finally(() => epicPersonalReads.delete(personalKey));
+    epicPersonalReads.set(personalKey, personal);
   }
   const request = loadAchievementList(id, personal, allowPublicCatalog).finally(() => epicAchievementReads.delete(key));
   epicAchievementReads.set(key, request);

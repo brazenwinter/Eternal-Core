@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { useStore } from "../../store";
 import { reportProblem, settingNotSaved } from "../notices/problem";
+import { losslessWhy } from "../lossless/reasons"; // Core 4.0.0 (tour 18)
 import type { Game } from "../../types";
 import { useRadeonControls } from "../../components/amdControls";
 import { core } from "../coreApi";
@@ -209,7 +210,7 @@ export function useNowPlayingTiles(game: Game): QuickTile[] {
     else void writeProfile(game, choice, true);
   }
   function directFailed(error: unknown) {
-    reportProblem({ area: "perf", what: t("Lossless Scaling didn't change for {game}", { game: game.name }), error });
+    reportProblem({ area: "perf", what: t("Lossless Scaling didn't change for {game}", { game: game.name }), why: losslessWhy(error) && t(losslessWhy(error)!), error }); // Core 4.0.0 (tour 18): the real reason
     void refreshLosslessDirect(game.id);
   }
 

@@ -19,9 +19,10 @@ test("the shop page script draws only Core's own layer, needs real presses and c
   assert.doesNotMatch(rust, /refuses_embedded\(next\) \{[^}]*open_site_window/, "a refused sign-in asks first");
 });
 
-test("Core's top line has the drawing's three steps and no script of its own beyond the file", () => {
+test("Core's top line has the drawing's four steps and no script of its own beyond the file", () => {
   const html = read("../../../public/shop-bar.html");
-  for (const step of ["Sign in", "Pay", "Your key"]) assert.ok(html.includes(step), step);
+  // Core 4.0.0 (drawing 69): 1 The game, 2 Basket, 3 Pay, 4 Your key, and Go to Buy.
+  for (const step of ["The game", "Basket", "Pay", "Your key", "Go to Buy"]) assert.ok(html.includes(step), step);
   assert.doesNotMatch(html, /<script>/, "no inline script (Core's CSP)");
 });
 

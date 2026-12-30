@@ -389,6 +389,7 @@ pub fn leave() {
         device_sounds::restore(&folders.data().join(device_sounds::SAVED), None); // Core: uninstalling, any record
         game_power::leave(folders.data());
         display_modes::leave(folders.data());
+        handheld::leave(folders.data());
     }
     nvidia_controls::dlss::leave_all(folders.data());
     let _ = std::fs::write(report, left.iter().map(|path| format!("{}\n", path.display())).collect::<String>());
@@ -672,6 +673,9 @@ fn rescan(app: &AppHandle, local_only: bool) {
         user.apps.clone()
     };
     let shown = apps::installed(&list, &entries);
+    if handheld::board().is_some() {
+        log::info(&format!("handheld: the maker's program is among the apps: {}", shown.iter().any(|app| handheld::maker_app(&app.name))));
+    }
     if shown.len() < entries.len() {
         log::info(&format!("apps: {} not installed any more", entries.len() - shown.len()));
     }
@@ -2091,7 +2095,7 @@ async fn load_steam_details(state: &AppState, appid: u32, language: &str, progre
     // Details cached before trailers existed lack the key and are fetched again. Steam now and
     // then answers without the trailers, so a missing one is checked again once per run.
     static RECHECKED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-    let fresh = |d: &&Value| d.get("descriptionVersion").and_then(Value::as_u64) == Some(2) && d.get("steamVideoVersion").and_then(Value::as_u64) == Some(2) && d.get("language").and_then(Value::as_str).unwrap_or("english") == language && d.get("videos").is_some() && d.get("userScore").is_some() && d.get("familySafe").is_some() && d.get("online").is_some() && match d.get("trailer") {
+    let fresh = |d: &&Value| d.get("descriptionVersion").and_then(Value::as_u64) == Some(2) && d.get("steamVideoVersion").and_then(Value::as_u64) == Some(2) && d.get("language").and_then(Value::as_str).unwrap_or("english") == language && d.get("videos").is_some() && d.get("userScore").is_some() && d.get("familySafe").is_some() && d.get("online").is_some() && d.get("antiCheat").is_some() && match d.get("trailer") {
         None => false,
         Some(Value::Null) => {
             let mut rechecked = RECHECKED.lock().unwrap();
@@ -4105,10 +4109,19 @@ pub fn run() {
             if !isolated_qa { volume_watch::start(app.handle().clone()); }
             if !isolated_qa { audio_devices::watch_devices(app.handle().clone()); }
             art_shrink::start();
+            {
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    app.state::<AppState>().keep_previous();
+                });
+            }
             if !isolated_qa { art_cleanup::start(app.handle().clone()); }
             if !isolated_qa { art_warm::start(app.handle().clone()); }
             if !isolated_qa { playtime_sync::start(app.handle()); }
             if !isolated_qa { game_power::start(app.handle()); }
+            #[cfg(windows)]
+            if !isolated_qa { display_modes::start(); }
             if !isolated_qa { handheld::start(app.handle()); }
             if !isolated_qa { optiscaler::start(app.handle()); }
             #[cfg(windows)]
@@ -4155,6 +4168,7 @@ pub fn run() {
             emulator_portable::update_in_background(app.handle().clone());
             if eternal::aster_guards::ASKS_PCGAMINGWIKI_ABOUT_EVERY_GAME { dualsense_support::watch(app.handle().clone()); } // Core: off
             emulators::xbased_setup::migrate_in_background(app.handle().clone());
+            if !isolated_qa { emulators::saturn_chd::start(app.handle().clone()); }
             widescreen_patches::refresh_in_background(app.handle().clone());
             bios_folder::watch(app.handle().clone());
             #[cfg(windows)]
@@ -4636,6 +4650,8 @@ pub fn run() {
             in_game::in_game_set,
             #[cfg(windows)]
             in_game::in_game_again,
+            #[cfg(windows)]
+            in_game::in_game_guarded,
             nvidia_controls::nvidia_controls_set,
             nvidia_controls::dlss::nvidia_dlss_status,
             nvidia_controls::dlss::nvidia_dlss_set,

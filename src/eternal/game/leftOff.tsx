@@ -55,9 +55,10 @@ export function useWalkthroughRow(game: Game | null): WalkthroughRow | null {
       saveGuideProgress(game, { video: part.video, chapter: part.index });
       useStore.setState({ youtubeSiteOpen: true, youtubeSiteBackground: false, youtubeSiteVideo: part.video, overlay: null });
     };
+    // 4.0.0 (join): walkthroughs have no chapters now (guides.ts chaptersOf), so without one the row names no part.
     const where = t("Part {n}", { n: part.index + 1 });
     return { id: "core-walkthrough", label: t("Walkthrough"), icon: BOOK, run,
-      sub: part.chapter ? t("{part} · {chapter}", { part: where, chapter: part.chapter.title }) : t("{part}, where you stopped", { part: where }) };
+      sub: part.chapter ? t("{part} · {chapter}", { part: where, chapter: part.chapter.title }) : t("Where you stopped") };
   }, [on, game, part]);
 }
 

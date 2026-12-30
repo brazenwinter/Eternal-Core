@@ -718,7 +718,7 @@ pub use native::{desktop_open, launcher, lock_after_gaming_mode, open_desktop, r
 #[cfg(windows)]
 pub(crate) use native::{game_desktop, forget_game_desktop, open_game_desktop};
 #[cfg(windows)]
-pub(crate) use live::retire_game_desktop;
+pub(crate) use live::{explorer_crashed, retake_desktop, retire_game_desktop};
 
 #[cfg(windows)]
 mod live;

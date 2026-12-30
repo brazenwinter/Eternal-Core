@@ -17,6 +17,13 @@ use windows_sys::Win32::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scale { Auto, Fit, Integer, Own }
 
+/// Andrea, 28 Dec: the inside of Eden's window is 1.81 to 1 instead of 1.78, and Luigi's Mansion 3 was played whole at 3840x2123 with a
+/// thin black strip above and below. So close to the TV's proportions, the window is the TV's.
+fn whole(screen: RECT, place: RECT) -> RECT {
+    let nearly = |own: i32, all: i32| i64::from(all - own) * 100 <= i64::from(all) * 3;
+    if nearly(place.right - place.left, screen.right - screen.left) && nearly(place.bottom - place.top, screen.bottom - screen.top) { screen } else { place }
+}
+
 fn extent(screen: RECT, original: (i32, i32), mode: Scale) -> Option<RECT> {
     let (w, h) = (screen.right.checked_sub(screen.left)?, screen.bottom.checked_sub(screen.top)?);
     let (x, y) = original;
@@ -34,7 +41,7 @@ fn extent(screen: RECT, original: (i32, i32), mode: Scale) -> Option<RECT> {
         let almost_full = i64::from(x * factor) * 10 >= i64::from(w) * 9
             || i64::from(y * factor) * 10 >= i64::from(h) * 9;
         let mode = if factor >= 2 && almost_full { Scale::Integer } else { Scale::Fit };
-        return extent(screen, original, mode);
+        return extent(screen, original, mode).map(|place| whole(screen, place));
     }
     let (width, height) = if mode == Scale::Integer && factor > 0 {
         (x * factor, y * factor)
@@ -46,7 +53,8 @@ fn extent(screen: RECT, original: (i32, i32), mode: Scale) -> Option<RECT> {
     if width < 320 || height < 180 { return None; }
     let left = screen.left + (w - width) / 2;
     let top = screen.top + (h - height) / 2;
-    Some(RECT { left, top, right: left + width, bottom: top + height })
+    let place = RECT { left, top, right: left + width, bottom: top + height };
+    Some(if mode == Scale::Fit { whole(screen, place) } else { place })
 }
 
 #[derive(Clone, Copy)]
@@ -58,8 +66,55 @@ struct View {
     matte: isize,
     /// Shown at the size of its own picture since then, and how it was shown before (nothing: only for this).
     own: Option<(Instant, Option<(Scale, (i32, i32))>)>,
+    /// It has been shown like that, also if its picture has changed since.
+    small: bool,
 }
 static VIEWS: LazyLock<Mutex<HashMap<isize, View>>> = LazyLock::new(Default::default);
+
+impl View {
+    /// A small window of its own size in the first minutes of a launch: it may be the game's start panel, with «Play» in it.
+    fn may_be_a_start_panel(&self) -> bool { self.small && self.launch.elapsed() < Duration::from_secs(180) }
+}
+
+/// Andrea, 28 Dec (Miles Morales): «Play» closes the start panel, the black behind it ended with it, and for a second what
+/// is under it was in sight until the game's real window opened. The black stays until then, over whatever Windows puts
+/// in front meanwhile, and then behind that window while it takes its place. A game that is closing keeps it no longer
+/// than its process, and what the player goes to is never covered.
+fn between_windows(matte: HWND, id: WindowId) {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    let since = Instant::now();
+    unsafe { SetWindowPos(matte, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW); }
+    let born = crate::launch_curtain::live_process_creation;
+    let input = crate::guide::input_without_pad();
+    let mut next: Option<(HWND, u128)> = None;
+    // The first window in front that is not the game's: Windows' choice as the panel closes, not the player's.
+    let mut given: HWND = null_mut();
+    while since.elapsed() < PATIENCE {
+        unsafe {
+            // What Windows sends to every window is answered meanwhile.
+            let mut msg = MSG::default();
+            PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+            let front = GetForegroundWindow();
+            let mut owner = 0;
+            if !front.is_null() { GetWindowThreadProcessId(front, &mut owner); }
+            // The panel can be a program of its own, that starts the game's.
+            let game = owner == id.process.pid || born(owner).is_some_and(|born| born > id.process.created);
+            if given.is_null() && !game { given = front; }
+            if game && IsWindowVisible(front) != 0 && IsIconic(front) == 0 {
+                // A small window can come before the real one: the black follows it.
+                if next.is_none_or(|(window, _)| window != front) {
+                    next = Some((front, next.map_or_else(|| since.elapsed().as_millis(), |(_, at)| at)));
+                    SetWindowPos(matte, front, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
+            } else if born(id.process.pid) != Some(id.process.created) { break; }
+            // Yet another program in front, after a key or the mouse: the player went there.
+            else if next.is_none() && !game && owner != 0 && owner != std::process::id() && front != given
+                && front != GetShellWindow() && crate::guide::input_without_pad() != input { break; }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    crate::log::info(&format!("game pid={} closed its first window, black for {} ms, next_window_ms={:?}", id.process.pid, since.elapsed().as_millis(), next.map(|(_, at)| at)));
+}
 const REFRESH: u32 = WM_APP + 37;
 const CLASS: *const u16 = windows_sys::core::w!("Aster.Emulator.Background");
 
@@ -110,6 +165,7 @@ pub(super) fn own(source: HWND, id: WindowId, picture: (i32, i32)) -> Option<REC
         if let Some(active) = views.get_mut(&(source as isize)).filter(|active| active.id == id) {
             let before = active.own.map_or(Some((active.mode, active.original)), |(_, before)| before);
             active.own = Some((Instant::now(), before));
+            active.small = true;
             (active.mode, active.original) = (Scale::Own, picture);
             return Some(place);
         }
@@ -128,7 +184,7 @@ pub(crate) fn at_own_size(source: HWND) -> bool {
 
 /// The window is on its way to that size: its old one says nothing.
 pub(super) fn resting(source: HWND) -> bool {
-    LazyLock::get(&VIEWS).is_some() && view(source).and_then(|active| active.own).is_some_and(|(since, _)| since.elapsed() < Duration::from_secs(1))
+    LazyLock::get(&VIEWS).is_some() && view(source).and_then(|active| active.own).is_some_and(|(since, _)| since.elapsed() < Duration::from_secs(2))
 }
 
 /// Shown again as it was before `own`.
@@ -201,16 +257,26 @@ fn open(source: HWND, id: WindowId, original: (i32, i32), mode: Scale, launch: I
         let _dpi = FrameDpi::physical();
         let source = handle as HWND;
         let Some(matte) = create_matte() else { return; };
-        let active = View { id, original, mode, launch, matte: matte as isize, own };
+        let active = View { id, original, mode, launch, matte: matte as isize, own, small: own.is_some() };
         if position(source, matte, &active) {
             VIEWS.lock().unwrap_or_else(|e| e.into_inner()).insert(handle, active);
             if tx.send(()).is_ok() {
                 let mut msg = MSG::default();
+                let mut quick = false;
                 unsafe {
                     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
                         if msg.message == WM_TIMER || msg.message == REFRESH {
-                            if !view(source).is_some_and(|v| v.matte == active.matte)
-                                || !position(source, matte, &active) { break; }
+                            let Some(now) = view(source).filter(|v| v.matte == active.matte) else { break };
+                            let panel = now.may_be_a_start_panel();
+                            // Hidden first and destroyed later, as Windows does.
+                            if panel && IsWindowVisible(source) == 0 && IsWindowVisible(matte) != 0 {
+                                // Under the launch window there is nothing to cover.
+                                if crate::launch_curtain::covered().is_none() { between_windows(matte, active.id); }
+                                if IsWindow(source) == 0 { break; }
+                            }
+                            // Looked at more often, so that its end is noticed at once.
+                            if panel != quick { quick = panel; SetTimer(matte, 1, if quick { 30 } else { 500 }, None); }
+                            if !position(source, matte, &active) { break; }
                         } else { DispatchMessageW(&msg); }
                     }
                 }
@@ -317,7 +383,7 @@ mod tests {
             let id = WindowId::read(source).unwrap();
             let launch = Instant::now();
             let mut pending = Pending {launch, source: Some(source as isize)};
-            let active = View { id, original: (640, 480), mode: Scale::Integer, launch, matte: matte as isize, own: None };
+            let active = View { id, original: (640, 480), mode: Scale::Integer, launch, matte: matte as isize, own: None, small: false };
             VIEWS.lock().unwrap().insert(source as isize, active);
             for (w, h) in [(1280,720), (3840,2160), (1920,1080)] {
                 let m = RECT {left:0, top:0, right:w, bottom:h};
@@ -370,6 +436,18 @@ mod tests {
         assert_eq!(edges(extent(tv, (640,500), Scale::Auto).unwrap()), [640,80,3200,2080]);
         assert_eq!(edges(extent(hd, (640,480), Scale::Auto).unwrap()), [240,0,1680,1080]);
         assert_eq!(edges(extent(hd, (1920,1440), Scale::Auto).unwrap()), [240,0,1680,1080]);
+    }
+
+    #[test]
+    fn a_window_nearly_of_the_tvs_proportions_fills_it() {
+        let tv = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+        for size in [(3616, 2070), (3600, 1990), (854, 480), (1366, 768), (1280, 700)] {
+            assert_eq!(edges(extent(tv, size, Scale::Auto).unwrap()), edges(tv), "{size:?}");
+        }
+        // Another shape keeps its own, and a size of its own is never touched.
+        assert_eq!(edges(extent(tv, (1920, 1200), Scale::Auto).unwrap()), [192, 0, 3648, 2160]);
+        assert_eq!(edges(extent(tv, (3800, 2140), Scale::Own).unwrap()), [20, 10, 3820, 2150]);
+        assert_eq!(edges(extent(tv, (1280, 700), Scale::Integer).unwrap()), [0, 30, 3840, 2130]);
     }
 
     #[test]

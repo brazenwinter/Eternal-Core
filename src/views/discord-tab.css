@@ -9,7 +9,7 @@
   --dc-pad: max(10px, 1rem);
   gap: max(12px, 1.25rem);
 }
-.aster-tab-page.discord-tab:not(.is-embedded):not(:has(.is-login)) { inset-block-start: calc(var(--ui-topbar-height) + .65rem); }
+.aster-tab-page.discord-tab:not(.is-embedded):not([data-shows~="is-login"]) { inset-block-start: calc(var(--ui-topbar-height) + .65rem); }
 .discord-tab > .filter-rail { flex: none; }
 :where(.discord-tab) :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: start; cursor: pointer; }
 :where(.discord-tab) :where(h1, h2, h3, p) { margin: 0; }

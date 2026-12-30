@@ -37,8 +37,10 @@ import { InstallSheet } from "./devices/InstallSheet"; // Core 3.3.0 (T25Install
 import { StoreSavesPage } from "./saves/StoreSaves"; // Core 3.3.0 (T25CloudSave)
 import { MoveFromEmuDeck } from "./emulation/MoveFromEmuDeck"; // Core 3.2.0 (tour E5, board Tour31Cores)
 import { DockFeed } from "./screens/dock/DockFeed"; // Core 3.3.0 (S3, Tour32Dock)
+import { YouTubeSheet } from "./youtube/YouTubeSheet"; // Core 4.0.0 (M35Skip): X on Core's YouTube page
 
 type Host = ComponentType<{ selected: boolean; keepAlive?: boolean; children: (selected: boolean, setWaiting: (waiting: boolean) => void) => ReactNode }>;
+import { RoomLayer } from "./screens/room/RoomLayer"; // Core 4.0.0 (room slice)
 
 const ClubTab = lazy(() => import("./club/ClubTab").then((module) => ({ default: memo(module.ClubTab) }) /* 3.3.0 (tour Motion): memo, kept alive */));
 const MediaPage = lazy(() => import("./media/MediaPage").then((module) => ({ default: module.MediaPage })));
@@ -47,6 +49,7 @@ const AchievementsPage = lazy(() => import("./achievements/AchievementsPage").th
 const ControlPage = lazy(() => import("./control/ControlPage").then((module) => ({ default: module.ControlPage }))); // Core 2.0.0
 const QuickResumePage = lazy(() => import("./resume/QuickResumePage").then((module) => ({ default: module.QuickResumePage }))); // Core 2.4.0
 const StoreTab = lazy(() => import("./storefront/StoreTab").then((module) => ({ default: memo(module.StoreTab) }))); // Core 2.5.0
+const YouTubePage = lazy(() => import("./youtube/YouTubePage").then((module) => ({ default: module.YouTubePage }))); // Core 4.0.0 (drawing 43)
 
 /** `Host` is App's own view wrapper (OnDemandView), so Core's tabs fade in and out like Aster's. */
 /** `covered`: something sits over every page (the Control Center, a game's menu, full-screen music, YouTube). Forge
@@ -67,6 +70,7 @@ export function CoreViews({ view, active, covered = !active, Host }: { view: str
   return <>
     <Host keepAlive selected={view === "club"}>{(selected) => <ClubTab active={active && selected && !achievements} />}</Host>
     <Host keepAlive selected={view === "store"}>{(selected) => <Suspense fallback={null}><StoreTab active={active && selected && !achievements} /></Suspense>}</Host>{/* 2.5.0: the one Store (storefront/) */}
+    <Host keepAlive selected={view === "youtube"}>{(selected) => <Suspense fallback={null}><YouTubePage active={active && selected && !achievements} /></Suspense>}</Host>{/* 4.0.0: Core's own YouTube page (youtube/) */}
     <CoreGamePages />{/* 1.4.0: Game settings and DLC, from a game's Options (under Buy, which opens over them) */}
     <CoreBuy active={buyActive} />
     <CoreMotionLayer active={active} />{/* 1.4.0: sleep, Warp's close, the screensaver, Canon Events (motion/) */}
@@ -99,6 +103,8 @@ export function CoreViews({ view, active, covered = !active, Host }: { view: str
     <StoreSavesPage />{/* 3.3.0: a store game's save backups, from its Options (saves/, board T25CloudSave) */}
     <DirectLayer />{/* 3.3.0: direct downloads: Steam's QR sign-in, the word before Ubisoft's, the one game to try (devices/) */}
     <MoveFromEmuDeck />{/* 3.2.0: Move from EmuDeck to Core, each console on Core's own checked copy (emulation/, board Tour31Cores) */}
+    <YouTubeSheet />{/* 4.0.0: X on Core's YouTube page, one sheet (youtube/, board M35Skip) */}
     <DockFeed />{/* 3.3.0: the dock on the monitor under the TV, only while the monitor is there (screens/dock/, board Tour32Dock) */}
+    <RoomLayer />{/* 4.0.0 (room slice): follow, set-up, dark for films, evening brightness, night mode, sleep after downloads */}
   </>;
 }

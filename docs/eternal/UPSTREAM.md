@@ -98,6 +98,7 @@ check for `eternal` in the repo's branch protection (a repo setting, Vonn's call
 | 3.3.0 | 1.2.0 (Aster's `main` at b7cf8d4, 1.1 and 1.2 in one commit) |
 | 3.4.0 | 1.2.0 |
 | 3.5.0 | 1.3.0 (313c8fd, tag and `main`) |
+| 4.0.0 (Mark IV) | 1.3.6 (fbfcaa2, tag; holds 1.3.5. Not Aster's `main`: 5d1e047 after it adds only 45 MB of unused voice recordings) |
 
 A patch version is based on the same Aster as its minor version.
 
@@ -1915,7 +1916,9 @@ lows), `src-tauri/src/launcher.rs` (pages, lows).
   `src/views/Details.tsx`: Update goes beside Play, after it, in Core; Aster mode keeps it first.
   `src-tauri/src/eternal/aster_guards.rs`: `vision_held` (the first minute of Aster Vision's frame rate comparison).
 - lows (126 low notes of the 27 Dec code check, one line each in core-3.5.0-notes.md; FOR-ASTER 116): `src-tauri/src/achievement_links.rs`, `src-tauri/src/amazon_download.rs`, `src-tauri/src/amazon_games.rs`, `src-tauri/src/app_hints.rs`, `src-tauri/src/apps.rs`, `src-tauri/src/art_shrink.rs`, `src-tauri/src/audio_devices.rs`, `src-tauri/src/aurelia_library.rs`, `src-tauri/src/bios_folder.rs`, `src-tauri/src/cover_cache.rs`, `src-tauri/src/dolphin_pads.rs`, `src-tauri/src/dualsense_xbox.rs`, `src-tauri/src/eden_setup.rs`, `src-tauri/src/emulation_review_artwork.rs`, `src-tauri/src/emulator_maintenance.rs`, `src-tauri/src/emulator_portable.rs`, `src-tauri/src/emulators.rs`, `src-tauri/src/gaming_mode.rs`, `src-tauri/src/gog_move.rs`, `src-tauri/src/guide.rs`, `src-tauri/src/launch_curtain.rs`, `src-tauri/src/launcher.rs`, `src-tauri/src/launcher_signals.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/library/steam.rs`, `src-tauri/src/library/watch.rs`, `src-tauri/src/linked_folders.rs`, `src-tauri/src/local_metadata.rs`, `src-tauri/src/native_cursor.rs`, `src-tauri/src/notice_overlay.rs`, `src-tauri/src/replaced_media.rs`, `src-tauri/src/rom_discovery.rs`, `src-tauri/src/rpcs3_patches.rs`, `src-tauri/src/steam_account_web.rs`, `src-tauri/src/store.rs`, `src-tauri/src/store_game_move.rs`, `src-tauri/src/store_game_operations.rs`, `src-tauri/src/ubisoft_installs.rs`, `src-tauri/src/window_maximizer.rs`, `src-tauri/src/xbased_game_improvements.rs`, `src-tauri/src/xbox360_pad.rs`, `src-tauri/src/youtube_music.rs`, `src/App.tsx`, `src/aster.ts`, `src/asterApi.ts`, `src/components/AchievementList.tsx`, `src/components/ArtPicker.tsx`, `src/components/AsterCredits.tsx`, `src/components/Background.tsx`, `src/components/ControlCenterCarousel.tsx`, `src/components/ControlCenterMusic.tsx`, `src/components/ControlCenterMusicLibrary.tsx`, `src/components/GameFolderImport.tsx`, `src/components/GameQuickMenu.tsx`, `src/components/GameTheme.tsx`, `src/components/InterfaceMusic.tsx`, `src/components/NewsReader.tsx`, `src/components/NoticeOverlay.tsx`, `src/components/QuickMenu.tsx`, `src/components/SetupEmulation.tsx`, `src/components/SteamFriendsWidget.tsx`, `src/components/SystemMonitor.tsx`, `src/components/WeatherWidget.tsx`, `src/components/WindowDashboard.tsx`, `src/discord.ts`, `src/input.ts`, `src/lyrics.ts`, `src/notifications.ts`, `src/store.ts`, `src/storeUpdates.ts`, `src/views/MediaTab.tsx`, `src/views/Settings.tsx`, `src/views/Setup.tsx`, `src/views/StreamingTab.tsx`.
-- join: none of Aster's files beyond the above. The watch-the-game notice runs through the live slice's hooks in Core's own
+- join: none of Aster's files beyond the above.
+- whole-build review: `src/components/QuickSettingsControls.tsx` (`QuickSettingsPreview`'s X handler: one import change and one
+  line calling `coreTileX`, so X on the Sleep tile sets sleep after downloads instead of starting a move). The watch-the-game notice runs through the live slice's hooks in Core's own
   Activities files; the score chip joins the music mark above the Activities drop in `src/eternal/shell/core-activities.css`.
 - adult (adult games, drawing 61): `src/views/Settings.tsx`: in `rows.map` a `coreSettingsNode` hook (the Show / Cover / Hide
   pill and the rules card) and at the top of `onRow` a `coreRowStep` hook (moving inside that pill); `src/components/Cover.tsx`:
@@ -1927,3 +1930,101 @@ lows), `src-tauri/src/launcher.rs` (pages, lows).
   `game_of` tags adult Store rows; `src-tauri/src/emulation_metadata.rs`: LaunchBox's ESRB field (index `ASTERLB6`);
   `src-tauri/src/metadata_sources.rs`: the page's `esrb`; `src-tauri/src/log.rs`: `write` passes every line through
   `eternal::adult::hide_adult`.
+
+## 4.0.0: Aster 1.3.6 merged
+
+Aster 1.3.5 (a25a29a) and 1.3.6 (fbfcaa2) are sorted in [aster-sorting/1.3.5.md](aster-sorting/1.3.5.md) and
+[aster-sorting/1.3.6.md](aster-sorting/1.3.6.md), signed off by Vonn on 29 Dec 2026 6:57 PM ET, and merged with
+`git merge --no-ff fbfcaa2` (the tag 1.3.6, never Aster's `main`) on top of Core 3.5.0 (eac45cf4): 21 files, 49 places in
+conflict (the sorting file counted 47). Lines this merge needed are marked `Core 4.0.0` (or `Aster 1.3.5` where Aster's code was moved beside Core's).
+Category 3 is on [LATER-FROM-ASTER.md](LATER-FROM-ASTER.md). Everything above still holds unless its entry says otherwise.
+
+### What 1.3.5 and 1.3.6 brought that Core switches off or guards
+
+`src-tauri/src/eternal/aster_guards.rs`:
+
+| Switch | What it keeps off | Asked by |
+|---|---|---|
+| `ASTER_ANTICHEAT_LOOK` (false) | Aster's look for an anti-cheat at every launch (`in_game::look_at`: the game's folder, then Steam's store page online, even with Aster Vision off). Core's shared check (eternal/anticheat.rs) decides. | `launcher.rs` (the call), `in_game.rs` `look_at` (first line) |
+| `aster_vision_now` (3.5.0) | Aster's new rule that a game is left out only by its own anti-cheat look: `in_game::left_out` is Core's rule (his switch per game, the shared check), plus any game Aster's `refused` already found guarded. `leads` (the launch screen by the game's picture) keeps Core's condition. | `in_game.rs` (`left_out`, `leads`, `look_for_game`) |
+| `SATURN_RETROARCH_BY_ITSELF` (false) | Aster's download of RetroArch and its Saturn core for Saturn games in .chd, at start and before a launch. The games move only once RetroArch with the core is installed; a launch says what is missing. | `saturn_chd.rs` (`prepare`, `before_launch`) |
+| `WEB_BIOS_DOWNLOAD` (false, 3.5.0) | Aster's new web BIOS rows (retrobios-downloads.json: Saturn) stay unread. | `bios_folder.rs` |
+| `OPTISCALER_START_OVER` (false) | Aster 1.3.6's one-time change of every OptiScaler choice made by hand into an automatic one (and its removal from those games). | `optiscaler.rs` `start` |
+| `may_bring_back` | Aster's return of a game that minimized itself, for a game Core has suspended (eternal/resume.rs `parked_pid`) or one whose window is on another screen than Core's (the monitor). | `guide.rs` `watch_game_return`, `launch_curtain.rs` `Minimized::look` |
+
+Aster's OptiScaler anti-cheat block came along (category 2) with Core's shared check in place of Aster's question to
+Steam's store page (`optiscaler.rs` `guard`); Core's own block in `choose` stays first. Aster Vision and Windows' automatic
+sign-in stay off as in 3.5.0; the adult-games rules (src/eternal/adult/, `log.rs` `hide_adult`) were not touched.
+
+### Must be right (and how it was kept)
+
+- `display_modes.rs`: Aster's HDR note on disk (`game-hdr-before.txt`, `give_hdr_back`, `start`) beside Core 3.4.0's wait
+  for a screen that is off: `restore_game_hdr` gives HDR back from the note and, when the game's screen isn't there, puts
+  the change back in the slot and retries for 3 minutes (`retry_game_hdr`); the note stays for the next start. Windows'
+  main display: Core's streaming wait and "kept to try again" with Aster's "the person chose another meanwhile".
+- `guide.rs`: Aster's pads thread ("Aster pads", `read_pads`; SDL started on it, slow DirectInput left out next start)
+  with Core's hints (Wii off in SDL, Steam Controller on, GameInput on), Core Control's motion reader on the same thread,
+  and Core's pad connect lines and XInput slot rule. A virtual pad no longer counts as reading a DirectInput pad (FOR-ASTER 117).
+- `src/control-center.css`: Core's rules on the page's marks (`surfaceMarks.ts`) instead of `:has()`; Aster's five style
+  files came fixed. `src/surfaceMarks.test.mjs` passes.
+- `store.rs`: Aster's repair from `user.previous.json` when user.json is damaged or missing, after Core's own copies
+  (settings_recovery.rs `on_start`); Core's read of `user.json.prev` when the file is locked; `keep_previous` never copies
+  a file that looks reset over a good copy (FOR-ASTER 117).
+
+### New hotspots
+
+- `src-tauri/src/in_game.rs` `left_out` (Core's rule) and `look_at` (switched off).
+- `src-tauri/src/optiscaler.rs` `guard` (Core's anti-cheat check) and `start` (`OPTISCALER_START_OVER`).
+- `src-tauri/src/saturn_chd.rs` `prepare`, `before_launch` (`SATURN_RETROARCH_BY_ITSELF`).
+- `src-tauri/src/launch_curtain.rs`: Aster's keeper and gate (`launch_curtain/keeper.rs`, `gate.rs`) own the launch
+  window; Core's `lift_pip` after `Layer::show` and after `keep_above` (which still answers whether it raised), Core's
+  covered launchers in `over_the_launch`, Core's first painted frame before the reveal unless Aster's limits say leave.
+- `src-tauri/src/emulators.rs`: Forge's patched copy first, then Aster's first .cue track for PCSX2; Core's Xbox 360 branch
+  in `scan` beside Aster's `.god`; `ARCHIVE_CARTRIDGES` (rom_discovery.rs) and `ARCHIVE_MEMBERS` (rom_signatures.rs) gain
+  SNES and Mega Drive.
+- `src-tauri/src/device_sounds.rs`: Aster's "chosen by the person meanwhile" in `start` and `restore`, with Core's record
+  owner token.
+- `src-tauri/src/guide.rs` `watch_game_return`, `launch_curtain.rs` `Minimized::look`: `may_bring_back`.
+
+### Second screen (3.5.0 tour, item 1)
+
+`src-tauri/capabilities/core-dock.json` gains `core:event:allow-emit-to`: the dock's presses reach the main window again.
+`src/eternal/system/windowPermissions.mjs` and its test read every window built on Core's page (Rust), its component
+(main.tsx, overlays.tsx) and the code it uses, and fail when a capability file doesn't allow a Tauri call that code makes.
+
+
+### 4.0.0 join: Aster files each slice changed (build/4.0-join)
+
+Every slice of Core 4.0.0 started from the merge above (build/4.0-merge 66a8789c). The files below are Aster's; keep each
+change when Aster reworks the file (FOR-ASTER 118 to 120 say what and why where the fault is Aster's own).
+
+Touched by more than one slice (the join kept every change): `src/views/StreamingTab.tsx` (stremio, room; room's follow hook
+re-applied over stremio's hero store), `src/views/Library.tsx` (room, pages), `src-tauri/src/site_viewer.rs` (youtube, room;
+room's night script is one entry of `youtube_page::scripts`).
+
+- dock: `src-tauri/src/guide.rs`: the dock's pad hook passes all six axes (`dock_pad.rs` reads triggers and the right stick).
+- play: `src-tauri/src/achievement_links.rs`: `core_game_progression` (9 lines, beside `custom_achievements`) for RetroAchievements'
+  game progression with his existing key.
+- guide: `src-tauri/Cargo.toml`: the `windows` crate's `Data_Pdf` feature (a RomM manual's pages drawn by Windows' own PDF reader).
+- room: `src/views/Library.tsx` (`useFollowFocus` after `const i = ...`), `src/views/StreamingTab.tsx` (`useFollowFocus` on the home
+  title), `src-tauri/src/site_viewer.rs` (through `youtube_page::scripts`, see youtube).
+- music: `src/cinemaState.ts`: `stopMusicForFilm` holds the music (`holdMusic("film")`) instead of stopping it, and
+  `useCinemaFullscreen`'s cleanup releases it when the last film closes.
+- shops: none of Aster's files (`public/shop-bar.html/.css/.js` are Core's own).
+- stremio (FOR-ASTER 119): `src/views/StreamingTab.tsx` (rows without the page's `active`, `rowFocus`, one preview callback, the hero
+  store `useHomeHero` with `HomeHeroBackdrop`/`HomeHeroTitle`, the two new rows, the X sheet, the after-credits panel, finished
+  titles in `closePlayer` and `markWatched`), `src/views/CinemaExtras.tsx` (`CinemaBackdropTrailer`: paused while he moves, idle
+  teardown; `useNamedPeople`).
+- youtube: `src-tauri/src/site_viewer.rs` (init scripts from `youtube_page::scripts(app)`, attach through `youtube_page::attach`),
+  `src/components/YouTubeSite.tsx` (X opens Core's sheet; input off while the preview shows), `src/App.tsx` (two imports,
+  `youtubeSheetFrame`, the redirect lets an off-Orbit page stay open via `offOrbitPage`), `src/aster.ts` (`zoneTabs` gets
+  `appsInOrbit`).
+- pages: `src/controlCenterTrace.ts` (one import, a line in `markControlCenterRequest` and one in `traceControlCenterFrames`),
+  `src/views/Library.tsx` (one import, one effect: the neighbour tabs' covers), `src/control-center.css` (one rule appended:
+  `.cc-fullscreen.is-open { contain: layout style; }`).
+- system (FOR-ASTER 118): `src-tauri/src/lossless_scaling.rs` (the PROGRAM_OPEN refusal gone; three one-line hooks to
+  `eternal/lossless.rs` `make_room` / `give_back`), `src-tauri/external-binaries.json` (the voice model's new pin).
+- x360 (FOR-ASTER 120): `src-tauri/src/emulators.rs` (one `#[path]` module line, `core_rom_gone`; `Profile::reads_format` one
+  line; new `Profile::opens_packages`; `disc_formats` one chain; one test), `src/views/Settings.tsx` (Refresh library passes
+  `{ prune: true }`), `src/store.ts` (`launchSelected`, one dynamic import inside the existing Core route block).
+- join: none of Aster's files beyond the above.

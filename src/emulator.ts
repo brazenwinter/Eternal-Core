@@ -74,7 +74,7 @@ declare module "./types" {
 }
 
 export const emulatorPresets: EmulatorPreset[] = [
-  { id: "retroarch", name: "RetroArch", system: "Multiple systems", extensions: [], arguments: ["-L", "", "{rom}"], kind: "files",
+  { id: "retroarch", name: "RetroArch", system: "NES · SNES · Game Boy · N64 · DS · Master System · Mega Drive · SEGA CD", extensions: [], arguments: ["-L", "", "{rom}"], kind: "files",
     download: "https://www.retroarch.com/?page=platforms", guide: "https://docs.libretro.com/guides/download-cores/" },
   { id: "dolphin", name: "Dolphin", system: "GameCube · Wii", extensions: ["iso", "gcm", "gcz", "rvz", "wbfs", "wia", "ciso", "dol", "elf"],
     arguments: ["--batch", "--exec", "{rom}"], kind: "files", download: "https://dolphin-emu.org/download/" },
@@ -86,9 +86,9 @@ export const emulatorPresets: EmulatorPreset[] = [
     arguments: ["-f", "-g", "{rom}"], kind: "files", download: "https://eden-emu.dev/downloads/" },
   { id: "vita3k", name: "Vita3K", system: "PlayStation Vita", extensions: ["vpk", "bin"],
     arguments: ["--frontend", "sdl", "-F", "--keep-config", "-r", "{rom}"], kind: "files", download: "https://vita3k.org/download.html" },
-  { id: "mednafen", name: "Mednafen", system: "Saturn", extensions: ["cue", "chd", "ccd", "iso", "bin", "m3u", "m3u8"],
+  { id: "mednafen", name: "Mednafen", system: "Saturn", extensions: ["cue", "chd", "ccd", "m3u"],
     arguments: ["-video.fs", "1", "{rom}"], kind: "files", download: "https://mednafen.github.io/releases/" },
-  { id: "pcsx2", name: "PCSX2", system: "PlayStation 2", extensions: ["iso", "chd", "cso", "bin", "cue", "img", "mdf", "nrg", "gz"],
+  { id: "pcsx2", name: "PCSX2", system: "PlayStation 2", extensions: ["iso", "chd", "cso", "bin", "cue", "img", "mdf", "nrg", "gz", "zso"],
     arguments: ["-fullscreen", "-batch", "--", "{rom}"], kind: "files", download: "https://pcsx2.net/downloads/" },
   { id: "rpcs3", name: "RPCS3", system: "PlayStation 3", extensions: ["bin", "iso"],
     arguments: ["{rom}"], kind: "rpcs3", download: "https://rpcs3.net/download", guide: "https://rpcs3.net/quickstart" },
@@ -99,7 +99,7 @@ export const emulatorPresets: EmulatorPreset[] = [
     arguments: ["--fullscreen", "{rom}"], kind: "files", download: "https://www.ppsspp.org/download/" },
   { id: "mgba", name: "mGBA", system: "Game Boy · Game Boy Color · Game Boy Advance", extensions: ["gb", "gbc", "gba"],
     arguments: ["{rom}"], kind: "files", download: "https://mgba.io/downloads.html" },
-  { id: "mesen", name: "Mesen", system: "NES · SNES", extensions: ["nes", "fds", "sfc", "smc"],
+  { id: "mesen", name: "Mesen", system: "NES · SNES", extensions: ["nes", "fds", "sfc", "smc", "zip"],
     arguments: ["{rom}"], kind: "files", download: "https://www.mesen.ca/" },
   { id: "snes9x", name: "Snes9x", system: "Super Nintendo", extensions: ["sfc", "smc", "fig", "swc", "jma", "zip"],
     arguments: ["{rom}"], kind: "files", download: "https://github.com/snes9xgit/snes9x/releases" },
@@ -118,13 +118,16 @@ export const emulatorPresets: EmulatorPreset[] = [
   // Core 3.3.0: xemu stays for an Xbox already set up with it: nothing moves to xbased by itself (eternal/aster_guards.rs).
   { id: "xemu", name: "xemu", system: "XBOX", extensions: ["iso"],
     arguments: ["-full-screen", "-dvd_path", "{rom}"], kind: "files", download: "https://xemu.app/docs/", guide: "https://xemu.app/docs/required-files/" },
-  { id: "xenia", name: "Xenia", system: "XBOX 360", extensions: ["iso", "xex"],
+  { id: "xenia", name: "Xenia", system: "XBOX 360", extensions: ["iso", "xex", "god"],
     arguments: ["{rom}"], kind: "files", download: "https://xenia.jp/download/" },
   { id: "mame", name: "MAME", system: "Arcade", extensions: ["zip", "7z"],
     arguments: ["{romName}", "-rompath", "{romDir};roms"], kind: "files", download: "https://www.mamedev.org/release.html",
     guide: "https://docs.mamedev.org/" },
   { id: "custom", name: "", system: "", extensions: [], arguments: ["{rom}"], kind: "files" },
 ];
+
+/** A game file's format. Only an Xbox 360 package reaches the interface without one: Rust has read its header. */
+export const romFormat = (path: string) => /\.([^.\\/]+)$/.exec(path)?.[1].toLowerCase() ?? "god";
 
 function nativeProfile({ id, name, executable, extensions, arguments: args, kind, preset }: EmulatorProfile): EmulatorProfile {
   const nativePreset = preset === "eden" || preset === "vita3k" || (preset === "retroarch" && extensions.some(ext => /^\.?gba$/i.test(ext.trim())))

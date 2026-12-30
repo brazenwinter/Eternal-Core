@@ -403,7 +403,8 @@ pub fn monitor_do(app: &AppHandle, action: &str, value: Option<Value>) -> Result
                 }
                 "wake" => {
                     let ok = handles.write(0xD6, 0x01);
-                    known(&lower.device, |known| known.asleep = false);
+                    // Core 4.0.0 (N0212): only a wake that worked forgets that the monitor sleeps; a failed one is tried again.
+                    if ok { known(&lower.device, |known| known.asleep = false); }
                     crate::log::info(&format!("[core:screens] monitor: wake {}", if ok { "done" } else { "refused" }));
                     if !ok { return Err("refused".into()); }
                 }
@@ -414,6 +415,22 @@ pub fn monitor_do(app: &AppHandle, action: &str, value: Option<Value>) -> Result
     }
     #[cfg(not(windows))]
     { let _ = (lower, action, value); Err("Windows only".into()) }
+}
+
+/// Core 4.0.0 (room slice, drawing 80): one brightness value over the cable, nothing read back (monitor_room.rs keeps the
+/// pace: at most every 300 ms, never the same value twice). Ok(false): the monitor doesn't answer over the cable.
+pub fn write_brightness(app: &AppHandle, level: u32) -> Result<bool, String> {
+    let lower = super::two_screens::layout(app).lower.ok_or("The monitor isn't on")?;
+    #[cfg(windows)]
+    {
+        let _cable = CABLE.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(handles) = hmonitor_of(&lower.device).and_then(ddc::Handles::of) else { return Ok(false) };
+        let max = handles.read(0x10).map(|(_, max)| max.max(1));
+        let Some(max) = max else { return Ok(false) };
+        Ok(handles.write(0x10, level.min(max)))
+    }
+    #[cfg(not(windows))]
+    { let _ = (lower, level); Ok(false) }
 }
 
 /// Core 3.3.0 (review): the lower screen went away (two_screens.rs's watch). Put to sleep by cable and gone from Windows with it,

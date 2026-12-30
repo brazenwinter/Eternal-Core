@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { DEFAULT_ACCENT } from "./aster";
 import { asterModeAccent } from "./eternal/shell/marks";
 import { useStore, type View } from "./store";
+import { playerMoving } from "./accentFade";
 import { accentForImage } from "./util";
 
 type ActiveArtwork = { view: View; request: symbol; color: string };
@@ -16,6 +17,14 @@ const mediaServiceAccent: Partial<Record<View, string>> = {
   xboxstore: "#107c10",
   steam: "#2a475e",
 };
+
+/** Runs once the player has stopped on something: a colour that changes while covers go by makes the page stutter. */
+function whenStill(run: () => void) {
+  let timer = 0;
+  const wait = (ms: number) => { timer = window.setTimeout(() => { if (playerMoving()) wait(60); else run(); }, ms); };
+  wait(90);
+  return () => window.clearTimeout(timer);
+}
 
 function sample(source: string) {
   const previous = samples.get(source);
@@ -62,12 +71,12 @@ export function useVisibleArtworkAccent(view: View, source: string | null | unde
     if (!active || !automatic || !source) return;
     let current = true;
     const request = Symbol();
-    const timer = window.setTimeout(() => {
+    const stop = whenStill(() => {
       void sample(source).then((color) => { if (current && color) useArtwork.setState({ selected: { request, view, color } }); });
-    }, 90);
+    });
     return () => {
       current = false;
-      window.clearTimeout(timer);
+      stop();
       if (useArtwork.getState().selected?.request === request) useArtwork.setState({ selected: null });
     };
   }, [active, automatic, source, view]);
@@ -86,11 +95,11 @@ export function useFocusedTileAccent(view: View, active: boolean) {
     if (!root) return;
     const request = Symbol();
     let source = "";
-    let timer = 0;
+    let stop = () => {};
     let current = true;
     const read = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
+      stop();
+      stop = whenStill(() => {
         const focused = root.querySelector<HTMLElement>(".is-focused");
         const image = focused?.matches("img") ? focused as HTMLImageElement : focused?.querySelector<HTMLImageElement>("img");
         const next = image?.currentSrc || image?.src || "";
@@ -99,14 +108,14 @@ export function useFocusedTileAccent(view: View, active: boolean) {
         void sample(next).then((color) => {
           if (current && color && source === next) useArtwork.setState({ selected: { request, view, color } });
         });
-      }, 90);
+      });
     };
     read();
     const observer = new MutationObserver(read);
     observer.observe(root, { subtree: true, attributes: true, attributeFilter: ["class", "src"] });
     return () => {
       current = false;
-      window.clearTimeout(timer);
+      stop();
       observer.disconnect();
       if (useArtwork.getState().selected?.request === request) useArtwork.setState({ selected: null });
     };

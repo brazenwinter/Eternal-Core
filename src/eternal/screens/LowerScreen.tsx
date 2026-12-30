@@ -18,13 +18,32 @@ import { lowerChoices, twoScreenRowsShow } from "./secondRules.ts";
 type Row = { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
   | { kind: "button"; id: string; label: string; description: string; run: () => void;
       choices: { selected: string; options: { id: string; label: string }[]; choose: (value: string) => void; display?: string } }
+  | { kind: "button"; id: string; label: string; detail?: string; value?: string; run: () => void }
   | { kind: "group"; label: string };
+
+/** Core 4.0.0 (room slice, boards M40Setup and M40Light): Settings › Video › Screens, only while the monitor is there. The
+ *  set-up again, dark during films, and dimming together with the TV in the evening. */
+export function monitorRoomRows(): Row[] {
+  if (!useSecond.getState().layout?.lower) return [];
+  const settings = eternalSettings();
+  const save = (change: Parameters<typeof setEternal>[0]) => void setEternal(change).catch(() => toast(t("Couldn't save that"), "warn"));
+  const sides: Record<string, string> = { below: "Below the TV", left: "On the left", right: "On the right" };
+  return [
+    { kind: "group", label: t("Monitor") },
+    { kind: "button", id: "core-monitor-setup", label: t("Set up the monitor"), detail: t("Where it is, how big the words are, and the rest by itself"),
+      value: t(sides[settings.monitorSide] ?? "Below the TV"), run: () => void import("./setup/MonitorSetup").then(({ openMonitorSetup }) => openMonitorSetup()) },
+    { kind: "toggle", id: "core-monitor-film-dark", label: t("Dark during films"), detail: t("Off: the film's page stays there, as before"),
+      value: settings.monitorFilmDark, set: (monitorFilmDark) => save({ monitorFilmDark }) },
+    { kind: "toggle", id: "core-monitor-evening", label: t("Dims in the evening"), detail: t("Together with the TV, in small steps"),
+      value: settings.monitorEvening, set: (monitorEvening) => save({ monitorEvening }) },
+  ];
+}
 
 /** Under the picture in Settings › Video. Nothing without a second screen. */
 export function lowerScreenRows(): Row[] {
   const layout = useSecond.getState().layout;
   const settings = eternalSettings();
-  if (!twoScreenRowsShow(layout, settings.lowerScreen)) return [];
+  if (!twoScreenRowsShow(layout, settings.lowerScreen)) return monitorRoomRows();
   const names = screenNames(layout?.screens ?? []);
   const choices = lowerChoices(layout, settings.lowerScreen, names);
   const on = settings.twoScreens;
@@ -47,6 +66,7 @@ export function lowerScreenRows(): Row[] {
         detail: t("Which screen goes on the TV. Wii U always keeps the GamePad below"),
         value: settings.twoScreensSwap, set: (twoScreensSwap: boolean) => save({ twoScreensSwap }) },
     ] : []),
+    ...monitorRoomRows(), // Core 4.0.0 (room slice)
   ];
 }
 

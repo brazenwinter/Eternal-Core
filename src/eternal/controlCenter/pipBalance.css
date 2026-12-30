@@ -1,0 +1,40 @@
+/* Core 4.0.0 (his 3.5.0 tour 19, drawing 72 T35Extras): picture in picture over a game. "Which is louder": one line from
+   Film to Game, a mark at its middle, a fill from the middle to the knob in the accent; the knob glides (transform only,
+   the shared motion tokens; with animations off it moves at once). The place line under it says where the film goes back
+   to over this game. No filled grey boxes: thin lines only (page frame rules). */
+.core-pb { position: relative; display: grid; gap: .35rem; padding: .55rem .75rem .6rem; border-radius: .75rem; }
+.core-pb.is-focused { box-shadow: var(--ui-focus); }
+.core-pb::after {
+  content: ""; position: absolute; left: 50%; bottom: .2rem; translate: -50% 0; width: var(--core-focus-line-width, 2.2rem);
+  height: var(--core-focus-line-height, 2px); border-radius: 999px; background: var(--core-focus-line, #fff); opacity: 0;
+  transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, ease-out);
+}
+.core-pb.is-focused::after { opacity: 1; }
+.core-pb-title { font-size: .78rem; font-weight: 700; color: rgb(244 244 241 / .58); }
+.core-pb-ends { display: flex; justify-content: space-between; padding: 0 .8rem; font-size: .95rem; font-weight: 650; color: #f4f4f1; }
+.core-pb-line { position: relative; height: .5rem; margin: .55rem .2rem .35rem; border-radius: .25rem; background: rgb(244 244 241 / .18); }
+.core-pb-middle { position: absolute; left: 50%; top: -.42rem; width: 3px; height: 1.34rem; margin-left: -1.5px; border-radius: 2px; background: rgb(244 244 241 / .5); }
+.core-pb-fill {
+  position: absolute; left: 50%; top: 0; width: 50%; height: 100%; border-radius: .25rem; background: var(--ui-accent, #E0314A);
+  transform-origin: 0 50%; transform: scaleX(calc((var(--core-pb-at, .5) - .5) * 2));
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-out, ease-out);
+}
+.core-pb-knob {
+  position: absolute; inset: -.6rem 0; pointer-events: none;
+  transform: translateX(calc((var(--core-pb-at, .5) - .5) * 100%));
+  transition: transform var(--core-dur-2, 200ms) var(--core-ease-out, ease-out);
+}
+.core-pb-knob::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 1.45rem; height: 1.45rem; margin: -.725rem 0 0 -.725rem; border-radius: 50%;
+  background: #f4f4f1; box-shadow: 0 0 0 .22rem var(--ui-accent, #E0314A), 0 0 .9rem rgb(224 49 74 / .45);
+}
+.core-pb-words { justify-self: center; font-size: .98rem; font-weight: 650; color: #f4f4f1; }
+.core-pb-place {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem .75rem .55rem;
+  border-bottom: 1px solid rgb(244 244 241 / .11);
+}
+.core-pb-place span { display: grid; gap: .1rem; }
+.core-pb-place strong { font-size: .92rem; font-weight: 650; color: #f4f4f1; }
+.core-pb-place small { font-size: .7rem; font-weight: 550; color: rgb(244 244 241 / .58); }
+.core-pb-place em { font-style: normal; font-size: .8rem; font-weight: 650; color: rgb(244 244 241 / .72); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .core-pb-fill, .core-pb-knob { transition: none; } }

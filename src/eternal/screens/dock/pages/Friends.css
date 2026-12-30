@@ -1,0 +1,35 @@
+/* Core 4.0.0 (board T35Monitor, at M40Page's sizes): Friends on the monitor. Four rows on the left, what he can do on the right.
+   Nothing under 40 px at 1080p; the bottom 96 px stay free for the strip; the marks sit above 176. */
+.dock-friends { position: absolute; inset: 0 0 calc(96 * var(--u)) 0; }
+.dock-friends-none { position: absolute; left: calc(96 * var(--u)); top: calc(200 * var(--u)); margin: 0; }
+.dock-friends-list { position: absolute; left: calc(80 * var(--u)); top: calc(176 * var(--u)); width: calc(800 * var(--u)); display: grid;
+  grid-auto-rows: calc(180 * var(--u)); gap: calc(20 * var(--u)); }
+.dock-friends-row { position: relative; border-radius: calc(30 * var(--u)); }
+.dock-friends-row.is-here { background: rgb(244 244 241 / .08); }
+.dock-friends-row.is-focus { box-shadow: 0 0 0 calc(7 * var(--u)) var(--dock-ring), 0 0 calc(50 * var(--u)) var(--dock-ring-glow); }
+.dock-friends-row .dock-face { left: calc(30 * var(--u)); top: calc(38 * var(--u)); }
+.dock-friends-row strong { position: absolute; left: calc(164 * var(--u)); right: calc(30 * var(--u)); top: calc(30 * var(--u)); font-size: calc(58 * var(--px));
+  line-height: 1.15; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-friends-row > span:not(.dock-face) { position: absolute; left: calc(164 * var(--u)); right: calc(30 * var(--u)); top: calc(102 * var(--u));
+  font-size: calc(42 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-friends-row .dock-line, .dock-friends-act .dock-line { position: absolute; left: calc(40 * var(--u)); bottom: calc(14 * var(--u)); width: calc(70 * var(--u));
+  height: calc(7 * var(--u)); border-radius: calc(4 * var(--u)); background: #fff; }
+
+.dock-friends-side { position: absolute; left: calc(1000 * var(--u)); right: calc(96 * var(--u)); top: calc(176 * var(--u)); bottom: 0;
+  border-left: calc(2 * var(--u)) solid rgb(244 244 241 / .12); padding-left: calc(64 * var(--u)); margin-left: calc(-64 * var(--u)); }
+.dock-friends-side h2 { margin: 0; font-size: calc(74 * var(--px)); line-height: 1.2; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-friends-side p { margin: calc(8 * var(--u)) 0 0; font-size: calc(46 * var(--px)); line-height: 1.25; font-weight: 600; color: var(--dock-ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-friends-side p.is-net { font-size: calc(42 * var(--px)); color: var(--dock-ink-3); }
+.dock-friends-sent { color: #4fd58b !important; }
+.dock-friends-sent.is-bad { color: #FF8A9C !important; }
+.dock-friends-heard { color: #f4f4f1 !important; padding: calc(12 * var(--u)) calc(28 * var(--u)); border-radius: calc(32 * var(--u)); background: rgb(63 208 224 / .16);
+  display: inline-block; max-width: 100%; box-sizing: border-box; }
+.dock-friends-acts { position: absolute; left: calc(64 * var(--u)); right: 0; bottom: calc(24 * var(--u)); display: grid; grid-auto-rows: calc(112 * var(--u));
+  gap: calc(20 * var(--u)); }
+.dock-friends-acts.is-message { grid-auto-rows: calc(104 * var(--u)); gap: calc(14 * var(--u)); }
+.dock-friends-act { position: relative; display: flex; align-items: center; padding: 0 calc(40 * var(--u)); border-radius: calc(26 * var(--u));
+  background: rgb(244 244 241 / .09); font-size: calc(48 * var(--px)); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-friends-act.is-first { background: #f4f4f1; color: #0b0b0c; }
+.dock-friends-act.is-focus { box-shadow: 0 0 0 calc(7 * var(--u)) var(--dock-ring), 0 0 calc(50 * var(--u)) var(--dock-ring-glow); }
+.dock-friends:not(.is-still) .dock-friends-row, .dock-friends:not(.is-still) .dock-friends-act { transition: box-shadow var(--core-dur-1) var(--core-ease-out); }

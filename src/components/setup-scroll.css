@@ -1,3 +1,7 @@
+/* Only the page itself reads these. Inherited, they made the engine work out everything inside the page again
+   at the first and at the last step of every scroll: 30 ms with a few hundred covers. */
+@property --setup-scroll-before { syntax: "<color>"; inherits: false; initial-value: #000; }
+@property --setup-scroll-after { syntax: "<color>"; inherits: false; initial-value: #000; }
 .setup-scroll-frame { position: relative; min-width: 0; }
 .setup-scroll-frame.is-panel-list { display: flex; flex: 1 1 auto; min-height: 0; }
 .is-panel-list > .setup-scroll-viewport { flex: 1 1 auto; min-width: 0; scrollbar-width: none; margin-inline: 0; }

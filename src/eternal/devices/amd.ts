@@ -8,11 +8,14 @@ import { errorText, t } from "../../i18n";
 import { toast } from "../../store";
 import { core } from "../coreApi";
 import type { DeviceRow } from "./controllers";
-import { newestWords, type AmdNewest } from "./amdRules";
+import { newerToTell, newestWords, watchWords, type AmdNewest, type AmdWatch } from "./amdRules";
+import { api } from "../../api";
+import { notify } from "../../notifications";
 
 export type AmdDriver = { name: string; version: string | null; driverVersion: string | null; software: boolean; date?: string | null };
-export const useAmdDriver = create<{ driver: AmdDriver | null; read: boolean; newest: AmdNewest | null; checking: boolean }>(() =>
-  ({ driver: null, read: false, newest: null, checking: false }));
+export const useAmdDriver = create<{ driver: AmdDriver | null; read: boolean; newest: AmdNewest | null; checking: boolean;
+  /** Core 4.0.0 (tour 22): AMD Software followed after he opened it (amd_driver.rs Watch). */
+  watch: AmdWatch | null }>(() => ({ driver: null, read: false, newest: null, checking: false, watch: null }));
 
 /** Core 3.5.0 (item 31): looks for the newest driver, once per press. */
 export async function checkAmdNewest() {
@@ -30,13 +33,50 @@ export async function refreshAmdDriver() {
 }
 
 export function openAmdSoftware() {
-  void core("amd_software_open").catch((error) => toast(errorText(error), "warn"));
+  // Core 4.0.0 (tour 22): once it's open, Core follows the install (installing, then updated or restart to finish).
+  void core("amd_software_open")
+    .then(() => core("amd_watch_start", { target: useAmdDriver.getState().newest?.version ?? null }))
+    .catch((error) => toast(errorText(error), "warn"));
+}
+
+const TOLD_KEY = "core.amdToldVersions";
+let watching = false;
+/** Core 4.0.0 (tour 22): started once (health.ts): the watch's changes, one look at AMD's page a day, and one quiet notice per
+ *  newer driver. When the watch ends updated, the row's driver is read again. */
+export function watchAmdDriver() {
+  if (!isTauri || watching) return;
+  watching = true;
+  void core<AmdWatch>("amd_watch_state").then((watch) => useAmdDriver.setState({ watch })).catch(() => undefined);
+  void import("@tauri-apps/api/event").then(({ listen }) => listen<AmdWatch>("core-amd-watch", ({ payload }) => {
+    const before = useAmdDriver.getState().watch?.phase;
+    useAmdDriver.setState({ watch: payload });
+    if (payload.phase !== before) api.log("info", `[core:driver] row follows AMD Software: ${payload.phase}`);
+    if (payload.phase === "updated" && before !== "updated") {
+      useAmdDriver.setState({ read: false });
+      void refreshAmdDriver();
+      if (payload.version) notify(t("Graphics driver updated to {version}", { version: payload.version }), "good", "system", false, { silent: true });
+    }
+  })).catch(() => undefined);
+  const look = async () => {
+    await refreshAmdDriver();
+    if (!useAmdDriver.getState().driver) return;
+    await checkAmdNewest();
+    let told: string[] = [];
+    try { told = JSON.parse(localStorage.getItem(TOLD_KEY) ?? "[]"); } catch { /* fresh */ }
+    const version = newerToTell(useAmdDriver.getState().newest, told);
+    if (!version) return;
+    localStorage.setItem(TOLD_KEY, JSON.stringify([...told, version].slice(-10)));
+    api.log("info", `[core:driver] a newer driver is out (${version}); one quiet notice`);
+    notify(t("Graphics driver {version} is out", { version }), "info", "system", false, { silent: true, detail: t("AMD Software installs it. Settings › System") });
+  };
+  window.setTimeout(() => void look(), 5 * 60_000);
+  window.setInterval(() => void look(), 24 * 3600_000);
 }
 
 export function amdRows(): DeviceRow[] {
-  const { driver, newest, checking } = useAmdDriver.getState();
+  const { driver, newest, checking, watch } = useAmdDriver.getState();
   if (!driver) return [];
-  const words = newestWords(newest, checking);
+  const words = watchWords(watch, Date.now() / 1000) ?? newestWords(newest, checking); // Core 4.0.0 (tour 22): follows AMD Software
   const installed = [driver.driverVersion && t("Driver {version}", { version: driver.driverVersion }), driver.date].filter(Boolean).join(" · ");
   return [
     { kind: "group", label: t("Graphics card") },

@@ -994,6 +994,14 @@ fn family_rating_for_store_game(game: &Value) -> bool {
     })
 }
 
+/// Whether Steam's page of the game says VAC. None without an answer; a game without a page any more says no.
+pub(crate) async fn steam_anti_cheat(appid: u32) -> Option<bool> {
+    let answer = get_json(client().get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", appid.to_string()), ("filters", "categories".to_string())])).await?;
+    let page = answer.get(appid.to_string())?;
+    Some(page.get("success")?.as_bool()? && page.get("data").is_some_and(|data| listed(data, "categories", 8)))
+}
+
 /// Description, genres, screenshots and the trailer from the Steam store.
 pub async fn steam_details(appid: u32, language: &str) -> Option<Value> {
     steam_details_progressive(appid, language, None).await
@@ -1045,6 +1053,8 @@ fn steam_details_page(appid: u32, language: &str, response: &Value) -> Option<Va
         "videos": videos(d),
         "features": features(d),
         "online": online_only(d),
+        // Steam's own mark for VAC, which leaves no file in the game's folder.
+        "antiCheat": listed(d, "categories", 8),
         "language": language,
     });
     (!crate::local_metadata::is_blank(&page)).then_some(page)

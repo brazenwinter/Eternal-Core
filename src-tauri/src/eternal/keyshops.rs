@@ -88,9 +88,13 @@ const SEARCH_ALTERNATES: &[(&str, &[&str])] = &[
 pub fn plain_key(shop: &str) -> Option<String> { home_of(shop).map(|(key, ..)| (*key).to_owned()) }
 
 /// Core 3.2.0: Core's name for a shop in its table.
+/// Core 4.0.0 (join): the hidden shop check that used it is gone (shops slice); kept for the table's own test.
+#[cfg(test)]
 pub fn shown_name(shop: &str) -> Option<&'static str> { home_of(shop).map(|(_, shown, ..)| *shown) }
 
 /// Core 3.2.0: every shop in the table, for the check once per build.
+/// Core 4.0.0 (join): the hidden shop check that used it is gone (shops slice); kept for the table's own test.
+#[cfg(test)]
 pub fn all_keys() -> Vec<&'static str> { SHOP_HOMES.iter().map(|(key, ..)| *key).collect() }
 
 /// Every search address Core knows for a shop, in the order tried.
@@ -110,6 +114,8 @@ fn clean_title(title: Option<&str>) -> String {
 }
 
 /// Core 3.2.0 (T1): what the shop check loads for a shop: its search addresses for the probe game, and its home page.
+/// Core 4.0.0 (join): the hidden shop check that used it is gone (shops slice); kept for the table's own test.
+#[cfg(test)]
 pub fn check_addresses(key: &str, probe: &str) -> Option<(Vec<String>, String)> {
     let (_, _, domain, search) = SHOP_HOMES.iter().find(|(k, ..)| *k == key)?;
     let home = if search.contains("{q}") { format!("https://www.{domain}/") } else { (*search).to_owned() };
@@ -117,12 +123,23 @@ pub fn check_addresses(key: &str, probe: &str) -> Option<(Vec<String>, String)> 
 }
 
 /// Core 3.2.0 (T1): the shop's n-th search address for a game (the one the check found working).
+/// Core 4.0.0 (join): the hidden shop check that used it is gone (shops slice); kept for the table's own test.
+#[cfg(test)]
 pub fn search_at(shop: &str, n: usize, title: Option<&str>) -> Option<String> {
     let (key, ..) = home_of(shop)?;
     let search = *searches_of(key).get(n)?;
     let title = clean_title(title);
     let url = if title.is_empty() { return home_page(shop) } else { fill(search, &title) };
     shop_page(&url, shop).then_some(url)
+}
+
+/// Core 4.0.0 (3.5.0 tour, item 9): every search address Core knows for a game at a shop, in the order they're tried in Core's
+/// own shop window (shop_check.rs looks in that same window for the game's page). Empty without a title or a search address.
+pub fn search_addresses(shop: &str, title: Option<&str>) -> Vec<String> {
+    let Some((key, ..)) = home_of(shop) else { return Vec::new() };
+    let title = clean_title(title);
+    if title.is_empty() { return Vec::new(); }
+    searches_of(key).iter().map(|search| fill(search, &title)).filter(|url| shop_page(url, shop)).collect()
 }
 
 /// Core 3.2.0 (T1): the shop's home page (where its search was refused).
@@ -237,5 +254,14 @@ mod tests {
         assert_eq!(plain_key("Green Man Gaming").as_deref(), Some("greenmangaming"));
         assert_eq!(shown_name("GreenManGaming"), Some("Green Man Gaming"));
         assert!(all_keys().contains(&"fanatical"));
+        // Core 4.0.0 (item 9): the addresses the shop window tries in turn, all on the shop's own site.
+        assert_eq!(search_addresses("GameBillet", Some("Portal 2\u{2122}")), vec!["https://www.gamebillet.com/search?q=Portal+2",
+            "https://www.gamebillet.com/search?adv=true&q=Portal+2"]);
+        assert!(search_addresses("GameBillet", None).is_empty());
+        assert!(search_addresses("Unknown Shop", Some("Portal 2")).is_empty());
+        for key in all_keys() {
+            let urls = search_addresses(key, Some("Tide Runner II"));
+            assert!(!urls.is_empty() && urls.iter().all(|url| shop_page(url, key)), "{key}: {urls:?}");
+        }
     }
 }

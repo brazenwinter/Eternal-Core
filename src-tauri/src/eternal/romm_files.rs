@@ -228,7 +228,36 @@ pub(crate) fn main_file(game: &[RomFile]) -> Option<&RomFile> {
     game.iter().filter(|file| file.name.eq_ignore_ascii_case("EBOOT.BIN"))
         .min_by_key(|file| (!file.relative.to_string_lossy().to_ascii_uppercase().contains("USRDIR"), file.relative.components().count()))
         .or_else(|| biggest(&SHEETS)).or_else(|| biggest(&IMAGES))
+        .or_else(|| xbox360_package_file(game))
         .or_else(|| game.iter().max_by_key(|file| file.size.unwrap_or(0)))
+}
+
+/// Core 4.0.0 (his 29 Dec "Xbox 360 games … wont install from romm"): a Games on Demand game kept as a folder, its package
+/// file (no extension) beside a `<name>.data` folder of parts. The package is what Xenia and the library start, never the
+/// biggest part (`Data0000…`, which has no extension either).
+fn xbox360_package_file(game: &[RomFile]) -> Option<&RomFile> {
+    let key = |path: &Path| path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    game.iter().filter(|file| file.relative.extension().is_none()).find(|file| {
+        let parts = format!("{}.data/", key(&file.relative));
+        game.iter().any(|other| key(&other.relative).starts_with(&parts))
+    })
+}
+
+/// Core 4.0.0: an Xbox 360 file with no extension that came from RomM is checked as the library's scan checks it
+/// (rom_discovery.rs `xbox360_download`): a game package (arcade, Games on Demand or a demo, not an update, DLC or save),
+/// with all of its parts. Any other file (an .iso) is left to the refresh as before. Nothing is deleted either way.
+pub(crate) fn xbox360_check(path: &Path) -> Result<(), String> {
+    if path.extension().is_some() { return Ok(()); }
+    let Some((name, title)) = crate::emulators::rom_discovery::xbox360_download(path) else {
+        warn(&format!("Xbox 360 file {}: not a game package (an update, DLC or save?), kept as it is", path.display()));
+        return Err("RomM's file isn't an Xbox 360 game package: it may be an update, DLC or a save".into());
+    };
+    if !crate::xenia_achievements::package_complete(path) {
+        warn(&format!("Xbox 360 package {title}: parts missing in its .data folder, kept as it is"));
+        return Err(format!("{name} came without all of its parts: try Install again"));
+    }
+    log(&format!("Xbox 360 package {title}: a complete game package"));
+    Ok(())
 }
 
 // ——— Hashes ———
@@ -356,6 +385,7 @@ pub(crate) async fn fetch(url: &str, target: &Path, size: Option<u64>, hashes: &
     for attempt in 1..=2 {
         let mut tries = 0;
         loop {
+            let before = tokio::fs::metadata(&part).await.map(|meta| meta.len()).unwrap_or(0);
             match stream(url, &part, size, progress).await {
                 Ok(true) => break,
                 Ok(false) => { tries += 1; }
@@ -363,6 +393,8 @@ pub(crate) async fn fetch(url: &str, target: &Path, size: Option<u64>, hashes: &
                 Err(error) if error == BROKE => { tries += 1; }
                 Err(error) => return Err(error),
             }
+            // N0204 (Core 4.0.0): only breaks in a row with nothing new stop it; a break after more arrived counts as the first.
+            if tokio::fs::metadata(&part).await.map(|meta| meta.len()).unwrap_or(0) > before { tries = 1; }
             if tries >= 4 { warn(&format!("{label}: the download kept breaking off; Install picks up where it stopped")); return Err(BROKE.into()); }
             let wait = [3u64, 10, 30][(tries - 1).min(2)];
             log(&format!("{label}: broke off, picking up again in {wait} s (try {tries})"));
@@ -675,6 +707,11 @@ pub(crate) async fn install_game(base: &str, settings: &crate::store::Settings, 
         else if let Some(own) = &own_list { folder.join(own) }
         else if let Some((_, first)) = disc_list.first() { folder.join(first) }
         else { folder.join(main_file(&plan.game).map(|file| file.relative.clone()).unwrap_or_default()) };
+    // Core 4.0.0: an Xbox 360 package is checked before the library is asked for it.
+    if console == "xbox360" {
+        let file = launch.clone();
+        tauri::async_runtime::spawn_blocking(move || xbox360_check(&file)).await.map_err(|error| error.to_string())??;
+    }
     // Updates and DLC where the emulator reads them.
     let extras = if plan.extras.is_empty() { Vec::new() } else {
         let profile = crate::emulators::core_romm::profile_for(settings, console);
@@ -700,11 +737,47 @@ pub(crate) async fn detail(base: &str, id: u64) -> Result<Value, String> {
     }
 }
 
+// ——— Manuals (Core 4.0.0, guide slice, board M40Map) ———
+// Read only. The install above still leaves manuals on the server; the monitor's Guide page reads one from there.
+
+/// A file is a manual when RomM's category, or its first folder on older RomM, says so.
+pub(crate) fn is_manual(file: &RomFile) -> bool {
+    let named = file.category.as_deref().map(str::to_ascii_lowercase);
+    let folder = file.relative.components().next().filter(|_| file.relative.components().count() > 1)
+        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase());
+    matches!(named.as_deref().or(folder.as_deref()), Some("manual" | "manuals"))
+}
+
+/// The game's manual among its files on the server: a PDF only (never a game file), the biggest when there are several.
+pub(crate) fn manual_file(rom: &Value) -> Option<RomFile> {
+    files_of(rom).into_iter().filter(|file| is_manual(file) && ext(&file.relative) == "pdf")
+        .max_by_key(|file| file.size.unwrap_or(0))
+}
+
+/// RomM's own manual (fetched from ScreenScraper into its resources, `path_manual`), as a path under its resources.
+pub(crate) fn manual_resource(rom: &Value) -> Option<String> {
+    let path = rom.get("path_manual").and_then(Value::as_str)?.trim().replace('\\', "/");
+    let path = path.trim_start_matches('/');
+    let plain = !path.is_empty() && path.len() <= 400 && path.to_ascii_lowercase().ends_with(".pdf")
+        && path.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'));
+    plain.then(|| path.to_string())
+}
+
+/// The address of RomM's own manual (its resources are served under /assets/romm/resources/).
+pub(crate) fn manual_resource_url(base: &str, path: &str) -> String {
+    const PART: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_');
+    let encoded: Vec<String> = path.split('/').map(|part| percent_encoding::utf8_percent_encode(part, PART).to_string()).collect();
+    format!("{base}/assets/romm/resources/{}", encoded.join("/"))
+}
+
 /// The disc list and discs Core made for a game folder, from its marker (for the game page and Change disc).
 pub(crate) fn marker_near(rom_path: &Path) -> Option<Marker> {
-    let folder = rom_path.parent()?;
-    let text = std::fs::read_to_string(folder.join(MARKER)).ok()?;
-    serde_json::from_str(&text).ok()
+    // N0205 (Core 4.0.0): the marker sits in the game's top folder, which can be a few folders above the file it starts from
+    // (a PS3 game's PS3_GAME\USRDIR\EBOOT.BIN, an Xbox 360 package under <title id>\<type>). Looked for up to four up.
+    rom_path.ancestors().skip(1).take(4).find_map(|folder| {
+        let text = std::fs::read_to_string(folder.join(MARKER)).ok()?;
+        serde_json::from_str(&text).ok()
+    })
 }
 
 #[cfg(test)]
@@ -769,6 +842,25 @@ mod tests {
     }
 
     #[test]
+    fn the_manual_is_read_from_its_own_files_only() {
+        let rom = json!({"fs_path": "ps1/roms", "fs_name": "Game (USA)", "files": [
+            {"id": 1, "file_name": "Game (USA).cue", "full_path": "ps1/roms/Game (USA)/Game (USA).cue", "category": null},
+            {"id": 2, "file_name": "manual.pdf", "full_path": "ps1/roms/Game (USA)/manual/manual.pdf", "category": "manual"},
+            {"id": 3, "file_name": "map.pdf", "full_path": "ps1/roms/Game (USA)/manuals/map.pdf", "file_size_bytes": 99},
+            {"id": 4, "file_name": "readme.pdf", "full_path": "ps1/roms/Game (USA)/readme.pdf"},
+            {"id": 5, "file_name": "manual.txt", "full_path": "ps1/roms/Game (USA)/manual/manual.txt", "category": "manual"}]});
+        let manual = manual_file(&rom).unwrap();
+        assert_eq!(manual.id, 3); // the biggest PDF in a manual folder; never the game's cue, a loose PDF or a text file
+        assert!(manual_file(&json!({"fs_path": "x", "fs_name": "y", "files": [{"id": 1, "file_name": "Game.iso"}]})).is_none());
+        // The install still leaves manuals on the server.
+        assert_eq!(plan(files_of(&rom)).left, 3);
+        assert_eq!(manual_resource(&json!({"path_manual": "roms/12/345/manual/345.pdf"})).as_deref(), Some("roms/12/345/manual/345.pdf"));
+        assert!(manual_resource(&json!({"path_manual": "../../etc/passwd.pdf"})).is_none());
+        assert!(manual_resource(&json!({"path_manual": "roms/1/game.iso"})).is_none());
+        assert_eq!(manual_resource_url("http://romm.local", "roms/12/345/manual/345.pdf"), "http://romm.local/assets/romm/resources/roms/12/345/manual/345.pdf");
+    }
+
+    #[test]
     fn disc_numbers_read_every_common_form() {
         assert_eq!(disc_number("Final Fantasy VII (USA) (Disc 2).cue"), Some(2));
         assert_eq!(disc_number("Metal Gear Solid (Disc 1 of 2).chd"), Some(1));
@@ -811,6 +903,68 @@ mod tests {
         let ps2 = plan(vec![file(1, "Game (Disc 2).iso", None), file(2, "Game (Disc 1).iso", None)]);
         assert_eq!(probe_name(&ps2, None), "Game (Disc 1).iso");
         assert_eq!(probe_name(&ps2, Some("Game.m3u")), "Game.m3u");
+    }
+
+    #[test]
+    fn a_games_on_demand_folder_starts_from_its_package_not_its_biggest_part() {
+        // Core 4.0.0 (his 29 Dec note): the package (no extension) beside its .data folder of parts, as RomM keeps it.
+        let mut parts = vec![file(1, "4D5307E6/00007000/ABCDEF0123", None)];
+        for (id, part) in [(2u64, "Data0000"), (3, "Data0001")] {
+            let mut big = file(id, &format!("4D5307E6/00007000/ABCDEF0123.data/{part}"), None);
+            big.size = Some(170_000_000);
+            parts.push(big);
+        }
+        let god = plan(parts);
+        assert_eq!(probe_name(&god, None), "ABCDEF0123");
+        assert_eq!(main_file(&god.game).map(|file| file.id), Some(1));
+        // A single arcade package is itself the game; an .iso game is as before.
+        assert_eq!(probe_name(&plan(vec![file(1, "4D5307E6/000D0000/5841128F", None)]), None), "5841128F");
+        assert_eq!(probe_name(&plan(vec![file(1, "Halo 3 (USA).iso", None), file(2, "readme.txt", None)]), None), "Halo 3 (USA).iso");
+    }
+
+    #[test]
+    fn an_xbox_360_download_is_checked_like_the_scan_checks_it() {
+        let root = std::env::temp_dir().join(format!("core-x360-check-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let package = |name: &str, kind: u32, parts: u32| {
+            let mut bytes = vec![0u8; 0xA000];
+            bytes[..4].copy_from_slice(b"CON ");
+            bytes[0x344..0x348].copy_from_slice(&kind.to_be_bytes());
+            bytes[0x360..0x364].copy_from_slice(&0x4D5307E6u32.to_be_bytes());
+            bytes[0x39D..0x3A1].copy_from_slice(&parts.to_be_bytes());
+            bytes[0x3A9..0x3AD].copy_from_slice(&1u32.to_be_bytes());
+            let path = root.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Games on Demand with both of its parts: a game.
+        let god = package("ABCDEF0123", 0x0000_7000, 2);
+        std::fs::create_dir(root.join("ABCDEF0123.data")).unwrap();
+        std::fs::write(root.join("ABCDEF0123.data").join("Data0000"), [1u8; 16]).unwrap();
+        assert!(xbox360_check(&god).is_err(), "one part of two");
+        std::fs::write(root.join("ABCDEF0123.data").join("Data0001"), [1u8; 16]).unwrap();
+        assert!(xbox360_check(&god).is_ok());
+        // DLC (000B0000) is never a game; it stays on disk.
+        let dlc = package("0123ABCDEF", 0x000B_0000, 0);
+        assert!(xbox360_check(&dlc).is_err() && dlc.is_file());
+        // An .iso is the refresh's to read, as today.
+        assert!(xbox360_check(&root.join("Halo 3.iso")).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_marker_is_found_from_a_file_a_few_folders_down() {
+        let root = std::env::temp_dir().join(format!("core-romm-marker-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let game = root.join("Game");
+        let deep = game.join("PS3_GAME").join("USRDIR");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(game.join(MARKER), r#"{"rom":7,"console":"ps3","files":3,"playlist":null,"discs":0}"#).unwrap();
+        assert_eq!(marker_near(&deep.join("EBOOT.BIN")).map(|marker| marker.rom), Some(7));
+        assert_eq!(marker_near(&game.join("game.iso")).map(|marker| marker.rom), Some(7));
+        assert!(marker_near(&root.join("Other.iso")).is_none(), "a file beside the game folder isn't the game");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

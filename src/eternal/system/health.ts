@@ -9,6 +9,8 @@ import { chosenScreen } from "../screens/chosen"; // 3.3.0: the screen chosen fo
 import { readDisplayModes, previewDisplayMode, finishDisplayMode, setDisplayHdr } from "../../displayModes";
 import { discoverEmulators, emulatorPresets, installEmulator, type SavedEmulatorProfile } from "../../emulator";
 import { missingNames, type Dead } from "../emulation/missingRules"; // Core 3.5.0 (tour 28)
+import { consolesOf, coreTargetFor, installerPreset } from "../emulation/coreSetupRules"; // Core 4.0.0 (tour 5): Set up
+import { goneTargets, type GoneTarget } from "./healthFixRules"; // Core 4.0.0 (tour 5)
 import { errorText, t } from "../../i18n";
 import { notify } from "../../notifications";
 import { openAsterSettings } from "../../settingsRoute";
@@ -23,6 +25,8 @@ export type HealthState = "ok" | "warn" | "bad" | "unknown";
 export type HealthGroup = "display" | "signin" | "controllers" | "pc" | "apps";
 export type HealthFix = { label: string; quick?: boolean; confirm?: string; run: () => Promise<unknown> };
 export type HealthRow = { id: string; group: HealthGroup; state: HealthState; title: string; detail: string; fix?: HealthFix;
+  /** Core 4.0.0 (tour 5): a second button beside the fix, e.g. "Forget it" next to "Set up". */
+  alt?: HealthFix;
   /** Y on the row: keep what's there now as the normal state (the picture, the sound output). */
   keep?: () => Promise<unknown> };
 
@@ -151,7 +155,11 @@ function systemRows(health: SystemHealth | null, shell: boolean | null): HealthR
     : health.steamRunning ? { id: "steam", group: "apps", state: "ok", title: "Steam", detail: t("Running") }
     : { id: "steam", group: "apps", state: "warn", title: "Steam", detail: t("Not running"), fix: fixWith("steam", t("Start Steam"), { quick: true }) });
   rows.push(!health.losslessInstalled ? { id: "lossless", group: "apps", state: "unknown", title: "Lossless Scaling", detail: t("Not installed") }
-    : health.losslessAdminMismatch ? { id: "lossless", group: "apps", state: "warn", title: "Lossless Scaling", detail: t("Runs as administrator: Windows may drop Core's key press") }
+    // Core 4.0.0 (tour 5): a row Jarvis lists gets a press that does something. Core can't change how Lossless Scaling starts
+    // (it never writes that program's settings), so the press opens Lossless Scaling, where its own switch is.
+    : health.losslessAdminMismatch ? { id: "lossless", group: "apps", state: "warn", title: "Lossless Scaling",
+      detail: t("Runs as administrator, so Windows may drop Core's key press. In its settings, turn off Run as administrator"),
+      fix: fixWith("lossless-open", t("Open Lossless Scaling"), { confirm: t("Press again: it opens over Core") }) }
     : { id: "lossless", group: "apps", state: "ok", title: "Lossless Scaling", detail: t("Found") });
   return rows;
 }
@@ -172,10 +180,19 @@ async function emulatorRows(): Promise<HealthRow[]> {
     const dead = gone.length ? await core<Dead[]>("emu_dead_emulators").catch(() => [] as Dead[]) : [];
     const copies = gone.length ? await core<{ preset: string; installed: boolean }[]>("emu_core_copies").catch(() => []) : [];
     const present = new Set([...found.map((emulator) => emulator.preset), ...copies.filter((copy) => copy.installed).map((copy) => copy.preset)]);
-    const missing = missingNames(gone.map((profile) => ({ id: profile.id, preset: profile.preset, name: profile.name || profile.preset })), dead, present,
+    // Core 4.0.0 (tour 5): the ones he told Health to forget aren't missing any more (their saved entry stays as it is).
+    const forgotten = new Set(eternalSettings().healthForgotten);
+    const kept = gone.filter((profile) => !forgotten.has(profile.id));
+    const missing = missingNames(kept.map((profile) => ({ id: profile.id, preset: profile.preset, name: profile.name || profile.preset })), dead, present,
       (preset) => emulatorPresets.find((entry) => entry.id === preset)?.name ?? preset);
+    // Core 4.0.0 (tour 5, his "Emulator found but not set up, no way to fix"): Set up puts Core's own checked copy of the
+    // console's usual emulator in (xbased for his old xemu, as 3.4.0 decided) through Core's set-up path; Forget it stops asking.
+    const targets = goneTargets(kept.map((profile) => ({ id: profile.id, preset: profile.preset, consoles: consolesOf(profile) })), dead, present,
+      (console, preset) => !!coreTargetFor(console, preset), installerPreset);
     const rows: HealthRow[] = [missing.length
-      ? { id: "emulators", group: "apps", state: "warn", title: t("Emulators"), detail: t("Set up but not found: {names}", { names: list(missing) }) }
+      ? { id: "emulators", group: "apps", state: "warn", title: t("Emulators"), detail: t("Set up but not found: {names}", { names: list(missing) }),
+        fix: targets.length ? { label: t("Set up"), run: () => setUpGone(targets) } : undefined,
+        alt: { label: t("Forget it"), run: () => setEternal({ healthForgotten: [...new Set([...eternalSettings().healthForgotten, ...kept.map((profile) => profile.id)])] }) } }
       : { id: "emulators", group: "apps", state: names.length ? "ok" : "unknown", title: t("Emulators"),
         detail: names.length ? t("{n} found: {names}", { n: names.length, names: list(names) }) : t("None found") }];
     const cemu = found.some((emulator) => emulator.preset === "cemu") || profiles.some((profile) => profile.preset === "cemu" && foundPaths.has(path(profile.executable)));
@@ -188,9 +205,28 @@ async function emulatorRows(): Promise<HealthRow[]> {
   }
 }
 
+/** Core 4.0.0 (tour 5): Set up for emulators that are gone, one console after another. Core's own copy goes in first, so the set-up
+ *  turns the gone entry into Core's copy in place (its game folder kept) instead of adding a second one (coreSetup.ts). */
+async function setUpGone(targets: readonly GoneTarget[]) {
+  const { refreshCoreCopies, setUpConsole } = await import("../emulation/coreSetup");
+  for (const target of targets) {
+    api.log("info", `[core:health] set up: ${target.console} with Core's ${target.preset}`);
+    const copy = (await refreshCoreCopies()).find((entry) => entry.preset === target.preset);
+    if (copy && !copy.installed) await installEmulator(target.preset, true);
+    await setUpConsole({ console: target.console, name: target.console, state: "emulator", line: "", emulator: target.preset, profileId: target.id });
+  }
+}
+
+/** Core 4.0.0 (tour 5): Core's own "Connect to RomM" page (a code to approve in RomM). He signs in there; Core never does. */
+async function openRommSignIn() {
+  const { openPair } = await import("../saves/screens");
+  openPair();
+}
+
 async function rommRow(): Promise<HealthRow[]> {
   if (!eternalSettings().rommUrl) return [];
-  if (!rommReady()) return [{ id: "romm", group: "apps", state: "warn", title: "RomM", detail: t("Add your RomM sign-in in Settings › Emulation") }];
+  if (!rommReady()) return [{ id: "romm", group: "apps", state: "warn", title: "RomM", detail: t("Core isn't signed in to your RomM"),
+    fix: { label: t("Sign in"), run: openRommSignIn } }];
   const started = performance.now();
   await refreshRommPlatforms();
   const { error } = useRomm.getState();
@@ -247,7 +283,13 @@ function controllerRow(): HealthRow[] {
 // ——— Running the checks ———
 
 let running: Promise<HealthRow[]> | null = null;
-export function checkHealth(): Promise<HealthRow[]> {
+/** `fresh`: after a fix, a check already under way may have read the PC before the fix, so this waits for it and checks again
+ *  (code check N0571, N1402). */
+export async function checkHealth(fresh = false): Promise<HealthRow[]> {
+  if (running && fresh) await running.catch(() => undefined);
+  return startCheck();
+}
+function startCheck(): Promise<HealthRow[]> {
   if (running) return running;
   useHealth.setState({ running: true });
   running = (async () => {
@@ -265,15 +307,17 @@ export function checkHealth(): Promise<HealthRow[]> {
   return running;
 }
 
-export async function runFix(row: HealthRow) {
-  if (!row.fix) return;
+export async function runFix(row: HealthRow, which: "fix" | "alt" = "fix") {
+  const fix = which === "alt" ? row.alt : row.fix;
+  if (!fix) return;
   try {
-    await row.fix.run();
-    if (row.id !== "cemu") toast(t("Done"), "good");
+    await fix.run();
+    // Core 4.0.0: a press that only opens a page (RomM's sign-in, Lossless Scaling) or starts a set-up of its own says nothing here.
+    if (row.id !== "cemu" && (which === "alt" || (row.id !== "romm" && row.id !== "lossless" && row.id !== "emulators"))) toast(t("Done"), "good");
   } catch (error) {
     toast(errorText(error), "warn");
   }
-  await checkHealth();
+  await checkHealth(true);
 }
 
 /** The quick fixes (sound, the picture, the clock, setup screens, Steam), all at once. */
@@ -281,7 +325,7 @@ export async function fixQuickOnes() {
   for (const row of useHealth.getState().rows.filter((row) => row.state !== "ok" && row.fix?.quick)) {
     try { await row.fix!.run(); } catch (error) { toast(errorText(error), "warn"); }
   }
-  await checkHealth();
+  await checkHealth(true);
 }
 
 export const problems = (rows: HealthRow[]) => rows.filter((row) => row.state === "warn" || row.state === "bad");
@@ -311,6 +355,9 @@ function noticeProblems(rows: HealthRow[]) {
 /** Started once: a check a minute and a half after Core starts, every six hours, and after the PC wakes. */
 export function watchHealth() {
   if (!isTauri) return;
+  // Core 4.0.0: the page's hang watch (tour 27) and the Radeon driver's daily look and install watch (tour 22) start here too.
+  void import("./hangWatch").then(({ watchPageHangs }) => watchPageHangs());
+  void import("../devices/amd").then(({ watchAmdDriver }) => watchAmdDriver());
   const run = () => void checkHealth().then(noticeProblems).catch(quiet("health", "the health check didn't run"));
   window.setTimeout(run, 90_000);
   window.setInterval(run, 6 * 3600_000);

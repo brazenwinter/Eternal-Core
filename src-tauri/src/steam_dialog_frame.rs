@@ -141,6 +141,8 @@ pub struct Frame {
     /// The player chose for good, in the game's Properties, how this game starts: only then does Aster
     /// answer Steam's question about it. Otherwise Steam's own window asks (Andrea, 24 Dec).
     preset: bool,
+    /// The window that could not be read and was handed to the player.
+    unread: Option<Target>,
 }
 
 impl Frame {
@@ -150,6 +152,7 @@ impl Frame {
             .and_then(|way| way.get("always")).is_some_and(|always| always.is_string());
         Self {
             preset,
+            unread: None,
             app: app.clone(),
             id: id.into(),
             game: game.into(),
@@ -203,6 +206,15 @@ impl Frame {
             }
         }
         if phase == Phase::Native { Mode::Shown(window) } else { Mode::Covered(window) }
+    }
+
+    /// Steam's window is in front for the player because it can't be read. Steam's log may name its question seconds later:
+    /// reading it again would take the window away and give it back (Andrea, 28 Dec, LEGO Indiana Jones 2). Not for the
+    /// question about how to start the game, when the answer is already known: that one is read through Steam's page.
+    pub fn with_the_player(&self) -> bool {
+        !(self.asks_options && self.preset && crate::steam_update_client::available()) && self.unread.is_some() && self.unread == self.target
+            && self.target.is_some_and(Target::is_live)
+            && ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|state| state.target == self.unread && state.notice.phase == Phase::Native)
     }
 
     pub fn awaiting_response(&self) -> bool {
@@ -389,6 +401,7 @@ impl Frame {
                     self.read_failing = None;
                     let why = if error == Failure::Unsupported { format!("not readable: {}", crate::steam_dialog_uia::why_unsupported()) }
                         else { format!("not readable ({error:?})") };
+                    self.unread = Some(target);
                     native(state, &self.id, &why);
                 }
             }

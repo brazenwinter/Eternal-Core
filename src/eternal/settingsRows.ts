@@ -31,6 +31,7 @@ import { hdrRows } from "./game/hdr"; // Core 2.1.0: Keep HDR on
 import { quickResumeRows } from "./resume/settingsRows"; // Core 2.1.0: Quick Resume
 import { micRows } from "./system/micRows"; // Core 2.5.0: the controller's mic
 import { withScreenRows } from "./screens/state"; // Core 3.3.0 (T25Screen)
+import { dockSettingsRows } from "./screens/dock/dockRows"; // Core 4.0.0 (M40Strip): the monitor's three settings
 import { runThroughRows } from "./controls/runThroughRow"; // Core 3.0.0: M5
 import { forgeLegacyRows } from "./forge/legacyImport"; // Core 3.0.0 (R3): bring Forge Legacy's mods over again
 import { emuFixRows } from "./emulation/emuFixes"; // Core 3.0.0: the small emulation fixes
@@ -38,12 +39,13 @@ import { pairRows, ps2Rows, saveRows } from "./saves/rows";
 import { useSaves } from "./saves/api";
 import { VERSIONS_FLOW } from "./emulation/emulatorVersions";
 import { FOUR_K_FLOW } from "./perf/fourKRules"; // Core 3.4.0
-import { ytPictureRows } from "./perf/ytPicture"; // Core 3.4.0 (M34Sharper): the YouTube trial
 import { versionState } from "./emulation/consoleModel"; // Core 3.1.0: saves, pairing, versions, PS2 card
 import { readinessRows } from "./emulation/readiness"; // Core 3.1.0: Consoles, ready or what each lacks
 import { lightsRows } from "./lights/lightsRows"; // Core 3.2.0 (board M32Lights)
 import { adultSettingsRows } from "./adult/settingsRows"; // Core 3.5.0 (drawing 61)
 import { SIMKL_FLOW, useSimkl } from "./streams/simkl"; // Core 3.4.0
+import { forzaRows } from "./achievements/forzaRows"; // Core 4.0.0 (play, M40Gauges)
+import { musicRows } from "./music/settingsRows"; // Core 4.0.0 (tour 13, 14)
 
 type CoreRow =
   | { kind: "toggle"; id: string; label: string; detail?: string; value: boolean; set: (value: boolean) => void }
@@ -268,6 +270,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
     value: libraryTabsLabel(eternalSettings() as never) || undefined, run: () => setFlow("core:library-tabs") }] satisfies CoreRow[] as unknown as R[])];
 
   if (category === "video" && coreMarksOn()) out = withScreenRows(out); // 3.3.0 (T25Screen): the screen first, one place to choose it
+  if (category === "video" && coreMarksOn()) out = [...out, ...(dockSettingsRows() as unknown as R[])]; // 4.0.0 (M40Strip): News, Chat, First page
   out = withMotionRows(category, out, setFlow); // 1.4.0: screensaver, Warp, Canon Events, LG TV, sleep, launchers (motion/settingsRows.ts)
   if (category === "emulation") out = [...out, ...(gameEmulationRows(setFlow) as unknown as R[])]; // 1.4.0: box art, save before closing
   // 2.0.0: Customization gathers its rows from Game themes, General (Warp), Gaming Mode (launchers) and Emulation (box art).
@@ -308,7 +311,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
   if (category === "cinema") out = [...out, ...(liveTvRows(setFlow) as unknown as R[])];
   if (category === "video" && coreMarksOn()) insert("hdr", hdrRows()); // 2.1.0: Keep HDR on; 3.3.0: right under HDR
   if (category === "video") out = [...out, ...([{ kind: "button", id: "core-four-k", label: t("4K 120"), detail: t("The games you play most: what Core fills in, and what stays yours"), run: () => setFlow(FOUR_K_FLOW) }] satisfies CoreRow[] as unknown as R[])]; // Core 3.4.0 (board M34FourKGames)
-  if (category === "video") out = [...out, ...(ytPictureRows() satisfies CoreRow[] as unknown as R[])]; // Core 3.4.0 (M34Sharper): YouTube HDR and Sharper, a trial
+  if (category === "video") out = [...out, ...(forzaRows() satisfies CoreRow[] as unknown as R[])]; // Core 4.0.0 (play, M40Gauges): the Forza gauges' port
   if (category === "center" && coreMarksOn()) out = [...out, ...([{ kind: "group", label: t("Games") }, { kind: "toggle", id: "core-pause-under-panel",
     label: t("Pause the game under the Control Center"), detail: t("The game stops while the Control Center is open, and goes on when it closes. Never with an anti-cheat."),
     value: eternalSettings().pauseUnderPanel === true, set: (pauseUnderPanel) => void setEternal({ pauseUnderPanel }) }] satisfies CoreRow[] as unknown as R[])]; // 3.3.0
@@ -331,6 +334,7 @@ export function coreSettingsRows<R extends AnyRow>(category: string, rows: R[], 
       detail: clubName ? undefined : t("As the club's leaderboard shows it, to mark your rank and crowns. No sign-in."),
       value: clubName || undefined, run: () => setFlow("core:club-name") }] satisfies CoreRow[] as unknown as R[])];
   }
+  if (category === "music") out = [...out, ...(musicRows() satisfies CoreRow[] as unknown as R[])]; // Core 4.0.0 (tour 13, 14): carry on after a film or a game; fades
   return out;
 }
 

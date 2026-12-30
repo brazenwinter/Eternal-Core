@@ -25,12 +25,15 @@ import { monitorDo, useSecond } from "../second";
 import { useSecondOpen } from "../openSecond";
 import { useTwoScreenGame } from "../LowerScreen";
 import { notify } from "../../../notifications";
-import { useDockHands, useDockPage } from "./dockPage";
+import { useDockHands, useDockKept, useDockPage, useDockReady } from "./dockPage";
+import { DOCK_FEEDERS } from "./feeders.ts"; // Core 4.0.0: every slice's feeder for the monitor's pages
 import { DockHands } from "./DockHands"; // Core 3.4.0 (tour 10 to 12, M34Dock)
 import { isAdult } from "../../adult/adult"; // Core 3.5.0
 import { dockDraws, dockRefusal, dockShows, dockWord, endsAt, idleStage, pickPage, sameFeed, timeLeft, troubleShows, type DockFeed as Feed, type DockLook, type DockPin } from "./rules.ts";
 
-export type DockGate = { passed: boolean; cost: number | null; game: string | null; at: number | null };
+export type DockGate = { passed: boolean; cost: number | null; game: string | null; at: number | null;
+  /** Core 4.0.0 (tour 23): a check that couldn't measure will be tried once more in the next game (dock.rs). */
+  retry?: boolean };
 export const useDock = create<{ gate: DockGate | null; shown: boolean; measuring: boolean }>(() => ({ gate: null, shown: false, measuring: false }));
 
 export async function refreshDockGate() {
@@ -39,11 +42,12 @@ export async function refreshDockGate() {
   if (gate) useDock.setState({ gate });
 }
 
-/** The 60 second check beside the game in front (the Screens card's row). */
-export async function measureDock(): Promise<DockGate> {
+/** The 60 second check beside the game in front (the Screens card's row). Core 4.0.0 (tour 23): `autoSession`, the game
+ *  session the check runs by itself in; Rust allows that once per game, and once more in the next game when it couldn't measure. */
+export async function measureDock(autoSession?: string): Promise<DockGate> {
   useDock.setState({ measuring: true });
   try {
-    const gate = await core<DockGate>("core_dock_measure");
+    const gate = await core<DockGate>("core_dock_measure", autoSession ? { autoSession } : {});
     useDock.setState({ gate });
     return gate;
   } finally { useDock.setState({ measuring: false }); }
@@ -78,6 +82,13 @@ function DockLive() {
   const on = useEternal("dock");
   const pin = useEternal("dockPin") as DockPin;
   const look = useEternal("dockLook") as DockLook;
+  // Core 4.0.0 (M40Page, M40Strip): his size and his three X settings, and the page he keeps, go with the feed.
+  const scale = useEternal("dockScale");
+  const news = useEternal("dockNews");
+  const chat = useEternal("dockChat");
+  const firstPage = useEternal("dockFirstPage");
+  const lastPages = useEternal("dockLastPage");
+  const kept = useDockKept((state) => state.page);
   const gate = useDock((state) => state.gate);
   const running = useStore((state) => state.running);
   const games = useStore((state) => state.games);
@@ -142,6 +153,8 @@ function DockLive() {
     void import("@tauri-apps/api/event").then(({ listen }) => Promise.all([
       listen<DockGate>("core-dock-gate", ({ payload }) => useDock.setState({ gate: payload })),
       listen<{ shown: boolean }>("core-dock", ({ payload }) => useDock.setState({ shown: !!payload?.shown })),
+      // Core 4.0.0 (code check N1413): the dock's window listens now; what was sent before it did is sent again at once.
+      listen("core-dock-ready", () => { sent.current = null; useDockReady.setState({ at: Date.now() }); setTick((value) => value + 1); }),
     ])).then((stops) => { const stop = () => stops.forEach((each) => each()); if (live) off = stop; else stop(); }, () => {});
     return () => { live = false; off(); };
   }, []);
@@ -157,6 +170,14 @@ function DockLive() {
     if (!draws) return;
     const timer = window.setInterval(() => setTick((value) => value + 1), SEND_MS);
     return () => window.clearInterval(timer);
+  }, [draws]);
+  // Core 4.0.0 (the page contract, point 5): every slice's feeder runs while the dock is shown, and stops with it.
+  useEffect(() => {
+    if (!draws) return;
+    const stops = DOCK_FEEDERS.map((start) => {
+      try { return start(() => useDock.getState().shown); } catch (error) { coreLog("warn", `[core:dock] a feeder didn't start: ${String(error)}`); return () => {}; }
+    });
+    return () => stops.forEach((stop) => { try { stop(); } catch { /* already stopped */ } });
   }, [draws]);
 
   useEffect(() => {
@@ -192,6 +213,9 @@ function DockLive() {
         : mpvFull ? { title: t("Playing on the TV"), detail: null, left: null, ends: null, next: null, nextIn: null } : null,
       trouble: trouble && troubleShows(trouble.at, now.getTime()) ? { title: trouble.title, line: trouble.line } : null,
       tint: null,
+      // Core 4.0.0: the game's id (never an adult game's), the page he used last in it, his settings and the page he keeps.
+      scale: typeof scale === "number" && scale > 0 ? scale : 1, news, chat, firstPage,
+      gameId: shownGame && beside ? shownGame.id : null, lastPage: shownGame && beside ? lastPages?.[shownGame.id] ?? null : null, kept,
     };
     useSecond.setState({ dockWord: t(dockWord(page, !!pin && page === pin)) });
     if (useDockPage.getState().page !== page) useDockPage.setState({ page }); // 3.4.0 (M34Bar): the top bar's cover-only look
@@ -206,7 +230,7 @@ function DockLive() {
     sent.current = feed;
     lastSent.current = Date.now();
     void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("core-dock", "core-dock-feed", feed)).catch(() => {});
-  }, [draws, tick, pin, look, beside, game, session, player, pip, weather, suspended, reading, trouble, hour12, games, lyrics, mpvFull, hands]);
+  }, [draws, tick, pin, look, beside, game, session, player, pip, weather, suspended, reading, trouble, hour12, games, lyrics, mpvFull, hands, scale, news, chat, firstPage, lastPages, kept]);
   return null;
 }
 

@@ -32,6 +32,11 @@ pub struct SystemHealth {
     pub clock_offset: Option<i64>,
 }
 
+/// Core 4.0.0 (N0113): the devices asked for that Windows still doesn't let wake the PC.
+fn still_unarmed(asked: &[String], armed: &[String]) -> Vec<String> {
+    asked.iter().filter(|name| !name.contains('"') && !armed.contains(name)).cloned().collect()
+}
+
 /// Names that point at a controller, its receiver or the Bluetooth radio, never a hub, keyboard or mouse.
 fn controllerish(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -74,15 +79,24 @@ mod native {
     }
 
     /// A short console command with no window, its output as text (at most 10 seconds).
+    /// Core 4.0.0 (code check N0112): the reading happens on a helper thread, but the process stays here, so one that hangs is
+    /// ended at the time limit instead of staying behind with its waiting thread.
     pub fn output(program: &str, args: &[&str]) -> Option<String> {
-        let child = std::process::Command::new(program).args(args).creation_flags(NO_WINDOW)
+        use std::io::Read;
+        let mut child = std::process::Command::new(program).args(args).creation_flags(NO_WINDOW)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
             .spawn().ok()?;
+        let mut stdout = child.stdout.take()?;
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
-        let output = rx.recv_timeout(std::time::Duration::from_secs(10)).ok()?.ok()?;
-        let bytes = &output.stdout[..output.stdout.len().min(256 * 1024)];
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.by_ref().take(256 * 1024).read_to_end(&mut bytes);
+            let _ = tx.send(bytes);
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(bytes) => { let _ = child.wait(); Some(String::from_utf8_lossy(&bytes).into_owned()) }
+            Err(_) => { let _ = child.kill(); let _ = child.wait(); None }
+        }
     }
 
     /// Runs `program` with `args` as administrator (Windows asks first) and waits up to two minutes.
@@ -253,8 +267,14 @@ fn fix_now(id: &str) -> Result<(), String> {
             let commands: Vec<String> = possible.iter().filter(|name| !name.contains('"'))
                 .map(|name| format!("powercfg /deviceenablewake \"{name}\"")).collect();
             if commands.is_empty() { return Err("Windows offers no controller to wake the PC".into()); }
-            native::elevated("cmd.exe", &format!("/c {}", commands.join(" & ")))
+            native::elevated("cmd.exe", &format!("/c {}", commands.join(" & ")))?;
+            // Core 4.0.0 (code check N0113): cmd answers with the last command's code only, so Core looks again.
+            let (armed, _) = wake_lists();
+            let refused = still_unarmed(&possible, armed.as_deref().unwrap_or(&[]));
+            if refused.is_empty() { Ok(()) } else { Err(format!("Windows didn't let {} wake the PC", refused.join(", "))) }
         }
+        // Core 4.0.0 (tour 5): Lossless Scaling runs as administrator; Core opens it so he can switch that off in its settings.
+        "lossless-open" => super::lossless::open_window(),
         _ => Err("Unknown fix".into()),
     }
 }
@@ -272,5 +292,13 @@ mod tests {
         assert!(!super::controllerish("USB Root Hub (USB 3.0)"));
         assert!(!super::controllerish("HID Keyboard Device"));
         assert!(!super::controllerish("Realtek PCIe GbE Family Controller"));
+    }
+
+    #[test]
+    fn the_wake_fix_names_every_device_still_refused() {
+        // Core 4.0.0 (code check N0113): cmd's code is only the last command's.
+        let asked = vec!["Xbox Wireless Adapter".to_owned(), "8BitDo Receiver".to_owned()];
+        assert_eq!(super::still_unarmed(&asked, &["8BitDo Receiver".to_owned()]), vec!["Xbox Wireless Adapter".to_owned()]);
+        assert!(super::still_unarmed(&asked, &asked).is_empty());
     }
 }

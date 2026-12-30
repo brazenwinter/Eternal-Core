@@ -89,7 +89,7 @@ fn tuck_steam(hwnd: HWND) -> bool {
 /// Explorer, so Aster asks the same. For this Windows session only, nothing is saved, and Explorer wants
 /// the same arrangement when the desktop returns.
 fn hide_minimized_bars(asked: &mut bool) {
-    if !crate::gaming_mode::active() { *asked = false; return; }
+    if !crate::gaming_mode::active() || crate::shell_mode::desktop_open() { *asked = false; return; }
     if *asked { return; }
     *asked = true;
     let mut metrics: MINIMIZEDMETRICS = unsafe { std::mem::zeroed() };

@@ -19,6 +19,8 @@ export type Library = {
   suspended?: { id: string; title: string }[];
   /** Running games, oldest first (the last is the one in front). */
   running?: string[];
+  /** Core 4.0.0 (M40Guide): a guide is open on the monitor, so "where's…" questions are looked up in it, on the PC. */
+  guideOpen?: boolean;
 };
 
 /** Settings pages a voice can open (Aster's categories, plus Core's Controllers). */
@@ -39,13 +41,18 @@ export type Command =
   /** 3.3.0 (R3, Tour32Screens): the TV and the monitor without a remote ("turn the TV on", "TV volume 20", "monitor off"). */
   | { kind: "screens"; target: "tv" | "monitor"; action: "on" | "off" | "screenOff" | "mute" | "unmute" | "volume"; level?: number }
   /** Locks, doors, the garage, the alarm: never by voice; the guard line says the phone handles those. */
-  | { kind: "refused" };
+  | { kind: "refused" }
+  /** 4.0.0 (M40Guide): find something in the guide open on the monitor ("where's the second key?"), or take "Jump to this part?". */
+  | { kind: "guide"; action: "find" | "jump"; words: string }
+  /** Core 4.0.0 (drawing 44): "open apps": Apps left Orbit, Jarvis still opens it. */
+  | { kind: "page"; page: "apps" };
 
 /** What the log says for each kind (the kind, never the words): "[core:voice] command: open game (matched on the PC)". */
 export const COMMAND_LABELS: Record<Command["kind"], string> = {
   openGame: "open game", resumeGame: "resume game", closeGame: "close game (asks first)", music: "music", volume: "volume",
   mic: "mic", screenshot: "screenshot", search: "search", settings: "settings page", refused: "refused (security)",
-  chooseGame: "three close matches", screens: "tv or monitor",
+  chooseGame: "three close matches", screens: "tv or monitor", guide: "the open guide",
+  page: "open a page",
 };
 
 // ——— Words into a plain form ———
@@ -250,6 +257,10 @@ export function matchCommand(words: string, library: Library): Command | null {
   if (!text) return null;
   if (securityWords(text)) return { kind: "refused" };
 
+  // 4.0.0 (M40Guide): the guide open on the monitor (only while one is open; nothing leaves the PC).
+  const guide = library.guideOpen ? guideCommand(text) : null;
+  if (guide) return guide;
+
   // Music.
   if (/^(?:pause|stop|pause it|stop it|pause the music|stop the music|pause the song|stop the song|pause music|stop music|mute the music)$/.test(text))
     return { kind: "music", action: "pause" };
@@ -323,6 +334,7 @@ export function matchCommand(words: string, library: Library): Command | null {
     const target = open[1];
     const page = settingsPage(target);
     if (page) return page;
+    if (/^(?:the |my )?(?:apps|applications|app page|apps page)$/.test(target)) return { kind: "page", page: "apps" }; // Core 4.0.0 (drawing 44)
     if (/^(?:the )?(?:music|song|songs)$/.test(target)) return { kind: "music", action: "play" };
     // 3.2.0: sure of the name, it opens; not sure, the close matches to pick from (never just the nearest).
     const { sure, options } = closeMatches(target, library.games);
@@ -367,3 +379,15 @@ export function screensCommand(text: string): Command | null {
   if (new RegExp(`^(?:turn ${monitor} on|turn on ${monitor}|${monitor} on|wake ${monitor}|wake up ${monitor})$`).test(text)) return { kind: "screens", target: "monitor", action: "on" };
   return null;
 }
+
+/** 4.0.0 (M40Guide): "where's the second key?", "how do I get past the bell", "find the lantern in the guide", and "jump
+ *  there" / "go there" for "Jump to this part?". Only asked while a guide is open on the monitor. */
+export function guideCommand(text: string): Command | null {
+  if (/^(?:yes )?(?:jump|go|take me) (?:there|to (?:it|that part|this part))$|^jump to this part$/.test(text)) return { kind: "guide", action: "jump", words: text };
+  const find = /^(?:where s|wheres|where is|where are|where do i find|where can i find|how do i (?:find|get|reach|beat|open|get past)) (.+?)(?: in (?:the|this) guide)?$/.exec(text)
+    ?? /^(?:find|look up) (.+) in (?:the|this) guide$/.exec(text)
+    ?? /^(?:what does|what do) (?:the|this) guide say about (.+)$/.exec(text);
+  if (!find) return null;
+  return { kind: "guide", action: "find", words: find[1] };
+}
+

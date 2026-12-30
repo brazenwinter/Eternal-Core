@@ -196,7 +196,11 @@ pub async fn lookup(app: &AppHandle, name: &str, app_id: Option<u32>) -> Result<
     let closing = Closing(hidden_window(app, first)?);
     let window = &closing.0;
     let (rows, mut last_url) = rows_for(window, None).await?;
-    if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) { return Ok(Some(times)); }
+    if let Some(times) = pick_row(&rows, name, app_id).and_then(times_from_row) {
+        // Core 4.0.0 (his 3.5.0 tour 28): a find is logged too, so a tour shows the page answering where the call couldn't.
+        crate::log::info(&format!("[core] hltb page: {name} found ({} results read)", rows.len()));
+        return Ok(Some(times));
+    }
     for shorter in fallback_names(name) {
         let Some(url) = search_url(&shorter) else { continue };
         // 3.4.0 (N0108): a shorter search that can't be read is an error, never "no times".

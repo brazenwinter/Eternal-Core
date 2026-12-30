@@ -1,8 +1,9 @@
 //! Buy (Core 1.3.0, reworked in 1.4.0 and 2.1.0): the ways to pay for a Steam store game, each on the seller's own
 //! page. Core never fills in payment details and never signs in anywhere.
 //!
-//! - Core 3.2.0 (T1): Core's own shop address goes through shop_check.rs first: the search page where the shop answers it this
-//!   build, else the shop's home page and a line in Core ("… wouldn't open its search, so here's its home page").
+//! - Core 4.0.0 (3.5.0 tour, item 9): Core's own shop address is the shop's own search for the game, opened in Core's shop
+//!   window, which looks there for the game's page and opens it when there's exactly one (shop_check.rs). The hidden check of
+//!   3.2.0 to 3.5.0 is gone. Coming back to the same game at the same shop opens the page he left there (item 11).
 //! - "Cheapest • <shop>": an official shop that sells Steam keys (itad.rs, keyshops.rs). Core 2.1.0 opens
 //!   IsThereAnyDeal's own deal link in its own Edge app window, opened and adopted like a website on the Apps tab
 //!   (launcher::open_site_window). Core 3.1.0 (T1): without that link, the shop's own search page for the game from
@@ -83,22 +84,10 @@ fn shop_url(appid: u32, shop: &Shop, name: Option<&str>, title: Option<&str>) ->
     }
 }
 
-pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<String>, title: Option<String>, price: Option<String>) -> Result<(), String> {
+pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<String>, title: Option<String>, price: Option<String>, cut: Option<u32>) -> Result<(), String> {
     let name: Option<String> = name.map(|name| name.chars().take(40).collect());
     let title: Option<String> = title.map(|title| title.chars().take(120).collect());
-    let (mut url, shown, own) = shop_url(appid, &shop, name.as_deref(), title.as_deref()).ok_or("Core has no page for that shop yet")?;
-    // Core 3.2.0 (T1): Core's own address for a shop (not IsThereAnyDeal's link) goes through the shop check: the search page
-    // where the shop answers it, else its home page with a line in Core.
-    if shop == Shop::Store && own {
-        if let Some((checked, line)) = super::shop_check::pick(&app, &shown, title.as_deref()).await {
-            url = checked;
-            if let Some(line) = line {
-                crate::log::info(&format!("[core:store] buy: {shown} refused its search this build; opening its home page"));
-                use tauri::Emitter;
-                let _ = app.emit_to("main", "core-buy-note", line);
-            }
-        }
-    }
+    let (url, shown, own) = shop_url(appid, &shop, name.as_deref(), title.as_deref()).ok_or("Core has no page for that shop yet")?;
     let id = format!("core-buy:{}:{appid}", if shop == Shop::Keys { "keys" } else { "store" });
     let host = tauri::Url::parse(&url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
     // Core 3.2.0 (T1): the path too (never the query), so the log shows which address was opened.
@@ -107,12 +96,35 @@ pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<Stri
     if shop == Shop::Store && super::keyshops::shop_page(&url, &shown) {
         crate::log::info(&format!("[core] buy: opened {host} (shop's own page)"));
     }
+    // Core 4.0.0 (drawing 69): the top line's game, price, "Steam key · 25% off" and the game's picture.
+    let visit = visit_for(appid, &shop, &shown, title.as_deref(), price.as_deref(), cut);
+    // Core 4.0.0 (item 9): Core's own address for a shop is its search for the game; the shop window looks there for the game's
+    // page. Item 11: the page he left at this shop for this game comes back instead.
+    let opened = if shop == Shop::Store && own {
+        let key = super::keyshops::plain_key(&shown);
+        let place = key.as_deref().zip(title.as_deref()).and_then(|(key, title)| super::shop_window::place_for(key, title))
+            .filter(|place| super::keyshops::shop_page(place, &shown));
+        let searches = super::keyshops::search_addresses(&shown, title.as_deref());
+        match (key, place) {
+            (Some(_), Some(place)) => {
+                let at = tauri::Url::parse(&place).ok().map(|url| format!("{}{}", url.host_str().unwrap_or_default(), url.path())).unwrap_or_default();
+                crate::log::info(&format!("[core:shop] back to the page he left at {shown} ({at})"));
+                super::shop_window::open(&app, &place, visit)
+            }
+            (Some(key), None) if !searches.is_empty() => {
+                let urls = super::shop_check::addresses(&key, searches);
+                let home = super::keyshops::home_page(&shown).unwrap_or_else(|| url.clone());
+                let job = super::shop_check::Job { key, shown: shown.clone(), title: title.clone().unwrap_or_default(), urls, at: 0, home, done: false };
+                super::shop_window::open_find(&app, job, visit)
+            }
+            _ => super::shop_window::open(&app, &url, visit),
+        }
+    } else {
+        super::shop_window::open(&app, &url, visit)
+    };
     // Core 3.4.0 (board M34Browser): the shop opens inside Core, in its own window and profile (shop_window.rs). Edge, as
     // before, only when Core's window can't be made.
-    // Core 3.4.0 (Tour31Shop): the top line's second line, "$29.99 at Northwind Keys".
-    let price: Option<String> = price.map(|price| price.chars().filter(|ch| !ch.is_control()).take(24).collect());
-    let offer = match price.as_deref() { Some(price) if !price.is_empty() => format!("{price} at {shown}"), _ => shown.clone() };
-    match super::shop_window::open(&app, &url, title.as_deref().unwrap_or(&shown), &offer) {
+    match opened {
         Ok(()) => { crate::log::info("[core] buy: the shop is open inside Core"); return Ok(()); }
         Err(error) => crate::log::warn(&format!("[core] buy: Core's shop window didn't open ({error}); Edge instead")),
     }
@@ -128,6 +140,27 @@ pub async fn open_shop(app: AppHandle, appid: u32, shop: Shop, name: Option<Stri
     }
     #[cfg(not(windows))]
     { let _ = (app, url, id); Err("Only on Windows".into()) }
+}
+
+/// Pure: the second line of Core's top line (drawing 69: "Steam key · 25% off").
+pub fn detail_line(shop: &Shop, shown: &str, cut: Option<u32>) -> String {
+    match (shop, cut.filter(|cut| (1..100).contains(cut))) {
+        (Shop::Keys, _) => "Key sites on gg.deals".to_owned(),
+        (Shop::Store, Some(cut)) => format!("Steam key \u{b7} {cut}% off"),
+        (Shop::Store, None) => format!("Steam key at {shown}"),
+    }
+}
+
+/// What the shop window's top line shows (Core 4.0.0, drawing 69).
+fn visit_for(appid: u32, shop: &Shop, shown: &str, title: Option<&str>, price: Option<&str>, cut: Option<u32>) -> super::shop_window::Visit {
+    let price: String = price.unwrap_or_default().chars().filter(|ch| !ch.is_control()).take(24).collect();
+    super::shop_window::Visit {
+        game: title.unwrap_or(shown).to_owned(),
+        detail: detail_line(shop, shown, cut),
+        price,
+        art: (appid > 0).then(|| format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg")),
+        shop: shown.to_owned(),
+    }
 }
 
 /// Buy › Steam (Core 2.5.0): the game's, DLC's or bundle's page in Core's own store window, always. Big Picture is gone
@@ -186,5 +219,9 @@ mod tests {
         assert!(!super::ggdeals_page("https://gg.deals.evil.example/game/x/"));
         assert_eq!(super::ggdeals_search(Some("Portal 2\u{2122}")), "https://gg.deals/search/?title=Portal+2");
         assert_eq!(super::Shop::parse("keys"), Some(super::Shop::Keys));
+        // Core 4.0.0 (drawing 69): the top line's second line.
+        assert_eq!(super::detail_line(&super::Shop::Store, "GameBillet", Some(25)), "Steam key \u{b7} 25% off");
+        assert_eq!(super::detail_line(&super::Shop::Store, "GameBillet", Some(0)), "Steam key at GameBillet");
+        assert_eq!(super::detail_line(&super::Shop::Keys, "gg.deals", Some(40)), "Key sites on gg.deals");
     }
 }

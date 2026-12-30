@@ -57,11 +57,13 @@ pub(crate) fn target(settings: &crate::store::Settings, platform: &str, file_nam
         }
     }
     // Why not: no emulator for the console, one that doesn't open the file, or one without a folder.
-    let extension = Path::new(file_name).extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    // Core 4.0.0 (his 29 Dec note): asked the same way as the refresh above (listed_format): a file with no extension is an
+    // Xbox 360 package, never "." files.
+    let extension = listed_format(file_name);
     let set_up = set_up_for(settings, console);
     let named = |profile: &Profile| (profile.preset.clone(), if profile.name.trim().is_empty() { profile.preset.clone() } else { profile.name.clone() });
     let Some(first) = set_up.first() else { return Target::NeedsEmulator(installer_preset(console.default_emulator)) };
-    match set_up.iter().find(|profile| profile.kind == "rpcs3" || profile.reads_format(extension)) {
+    match set_up.iter().find(|profile| profile.kind == "rpcs3" || profile.reads_format(&extension)) {
         Some(profile) => { let (preset, name) = named(profile); Target::NoFolder(preset, name) }
         None => { let (preset, name) = named(first); Target::CantOpen(preset, name) }
     }
@@ -188,6 +190,34 @@ pub(crate) fn disc_paths(setup: &GameSetup) -> Vec<PathBuf> {
             .map(|line| parent.join(line)).collect();
     }
     numbered_discs(&setup.rom, &setup.formats).into_iter().map(|disc| PathBuf::from(disc.path)).collect()
+}
+
+#[cfg(test)]
+mod xbox360_target_tests {
+    use super::{target, Target};
+
+    #[test]
+    fn an_xbox_360_package_with_no_extension_goes_to_xenias_folder() {
+        // Core 4.0.0 (his 29 Dec "wont install from romm"): Xenia set up by hand with .iso and .xex only.
+        let root = std::env::temp_dir().join(format!("core-x360-target-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let folder = root.join("xbox360");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = root.join("xenia_canary.exe");
+        std::fs::write(&program, []).unwrap();
+        let settings = crate::store::Settings {
+            aster: Some(serde_json::json!({ "emulatorProfiles": [{
+                "id": "x360", "name": "Xenia", "executable": program, "extensions": ["iso", "xex"], "kind": "files",
+                "preset": "xenia", "arguments": ["{rom}"], "folder": folder, "platform": "xbox360",
+            }] })),
+            ..Default::default()
+        };
+        let ready = |name: &str| matches!(target(&settings, "xbox360", name), Target::Ready(_));
+        assert!(ready("ABCDEF0123"), "a package with no extension");
+        assert!(ready("Halo 3 (USA).iso"), "an .iso as today");
+        assert!(matches!(target(&settings, "xbox360", "Halo 3.zip"), Target::CantOpen(..)), "a zip Xenia doesn't open");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(test)]

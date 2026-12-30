@@ -56,6 +56,7 @@ import { EmulationTexturesDownload } from "../components/EmulationTexturesDownlo
 import { previewScreensaver } from "../screensaverPreview";
 import { EMULATION_AUDIO_LABELS, EMULATION_AUDIO_LAYOUTS } from "../components/EmulationAudio";
 import { EmulationTextureManager } from "../components/EmulationTextureManager";
+import { AsterLoader } from "../components/AsterLoader";
 import { OptiScalerManager } from "../components/OptiScalerManager";
 import { useOptiScaler } from "../optiScaler";
 import { useInGame } from "../inGame";
@@ -365,7 +366,7 @@ export function Settings({ active }: { active: boolean }) {
   const [choiceFocus, setChoiceFocus] = useState("");
   const [flow, updateFlow] = useState<Flow>(null);
   // Read again when its list of games closes.
-  const opti = useOptiScaler(ASTER_OPTISCALER_ROWS && active && category === "video" && flow !== "optiscaler", true);
+  const opti = useOptiScaler(ASTER_OPTISCALER_ROWS && active && category === "video" && flow !== "optiscaler");
   const inGame = useInGame(active && category === "video");
   const controllerDriverRows = useControllerDriverRows();
   const asterRelease = useAsterUpdate((state) => state.phase === "available" || state.phase === "installed" ? state.release : null);
@@ -936,7 +937,7 @@ export function Settings({ active }: { active: boolean }) {
       ...(prefs?.emulation && !prefs.emulation.libraryRemoved ? [
         { kind: "group", label: t("Automatic ROM folder updates at startup") } as Row,
         // Andrea, 10 Dec (E26): the emulation library's updating in one section of its own, «Refresh library» first.
-        ...(isTauri ? [{ kind: "button", id: "emulation-library-refresh", label: t("Refresh library"), run: () => void refreshEmulatedLibrary() } as Row] : []),
+        ...(isTauri ? [{ kind: "button", id: "emulation-library-refresh", label: t("Refresh library"), run: () => void refreshEmulatedLibrary({ prune: true }) /* Core 4.0.0: games whose file is gone leave, as at start-up */ } as Row] : []),
         // Andrea, 10 Dec (E80): here the consoles' names only, as text, in order of name.
         ...emulationPlatforms.slice().sort((a, b) => t(emulationConsoleName(a)).localeCompare(t(emulationConsoleName(b)), locale()))
           .map((platform): Row => ({ kind: "toggle", id: "emu-auto-" + platform,
@@ -1150,7 +1151,10 @@ export function Settings({ active }: { active: boolean }) {
       ...(ASTER_OPTISCALER_ROWS && opti.overview ? [{ kind: "group", label: "OptiScaler" } as const,
         { kind: "toggle", id: "optiscaler-auto", label: t("Turn on OptiScaler automatically"),
           detail: opti.overview.downloading ? t("Setting up OptiScaler. The first time it is downloaded (70 MB).") : undefined, value: opti.overview.auto || opti.overview.downloading, set: (on: boolean) => void opti.setAuto(on) } as Row,
-        { kind: "button", id: "optiscaler-games", label: t("Games with OptiScaler"), value: String(opti.overview.games.filter(({ on }) => on).length),
+        { kind: "button", id: "optiscaler-games", label: t("Games with OptiScaler"),
+          // The eye beside the number while more games are being found, as in the list.
+          value: opti.overview.reading ? <AsterLoader caption={String(opti.overview.games.filter(({ on }) => on).length)} delay={200} />
+            : String(opti.overview.games.filter(({ on }) => on).length),
           run: () => setFlow("optiscaler") } as Row] : []),
       ...(nvidia.length ? [{ kind: "group", label: "NVIDIA" } as const, ...nvidia.map((control): Row => control.toggle
         ? { kind: "toggle", id: control.id, label: control.label, value: control.value === "1", set: (next) => control.select(next ? "1" : "0") }

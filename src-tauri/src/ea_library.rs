@@ -347,16 +347,28 @@ pub(crate) async fn achievement_snapshot(app: &AppHandle, offer: &str) -> Result
         return Err(SIGN_IN.into());
     }
     let (token, kept) = background_token(app, false).await?;
-    match achievements_with(&token, offer).await {
+    let language = app.state::<crate::store::AppState>().user.lock().unwrap().settings.language.clone();
+    let locale = achievement_locale(&language);
+    match achievements_with(&token, offer, locale).await {
         Err(_) if kept => {
             forget_token();
-            achievements_with(&background_token(app, true).await?.0, offer).await
+            achievements_with(&background_token(app, true).await?.0, offer, locale).await
         }
         other => other,
     }
 }
 
-async fn achievements_with(token: &str, offer: &str) -> Result<AchievementSnapshot, String> {
+/// The EA app's own codes for the languages it is in, English for the others.
+fn achievement_locale(language: &str) -> &str {
+    match language {
+        "it" | "fr" | "de" | "es" | "ru" | "cs" | "da" | "fi" | "id" | "ja" | "ko" | "nb" | "nl" | "pl" | "sv" | "th" | "tr" | "vi" => language,
+        "es-419" => "es-mx", "pt-BR" => "pt-br", "pt-PT" => "pt", "zh-CN" => "zh-hans",
+        _ => ENGLISH,
+    }
+}
+const ENGLISH: &str = "US";
+
+async fn achievements_with(token: &str, offer: &str, locale: &str) -> Result<AchievementSnapshot, String> {
     let http = crate::external_stores::client()?;
     let identity = crate::external_stores::json(
         http.post(OWNED)
@@ -369,14 +381,22 @@ async fn achievements_with(token: &str, offer: &str) -> Result<AchievementSnapsh
         .and_then(Value::as_str)
         .ok_or(ERROR)?;
     let query = "query GetAchievements($offerId:String!,$playerPsd:String!,$locale:Locale!){achievements(offerId:$offerId,playerPsd:$playerPsd,showHidden:true,locale:$locale){id achievements{id name description awardCount date}}}";
-    let data = crate::external_stores::json(
-        http.post(OWNED)
-            .bearer_auth(&token)
-            .json(&json!({"operationName":"GetAchievements","query":query,
-            "variables":{"offerId":offer,"playerPsd":player,"locale":"US"}})),
-    )
-    .await?;
-    Ok(AchievementSnapshot { player: player.into(), rows: achievement_rows(&data)? })
+    let read = |locale: String| async move {
+        let data = crate::external_stores::json(
+            http.post(OWNED)
+                .bearer_auth(&token)
+                .json(&json!({"operationName":"GetAchievements","query":query,
+                "variables":{"offerId":offer,"playerPsd":player,"locale":locale}})),
+        )
+        .await?;
+        achievement_rows(&data)
+    };
+    let mut rows = read(locale.to_owned()).await;
+    // A language EA has nothing in never costs the player the list.
+    if locale != ENGLISH && rows.as_ref().map_or(true, |rows| rows.is_empty() || rows.iter().any(|row| row.item.name.trim().is_empty())) {
+        rows = read(ENGLISH.to_owned()).await;
+    }
+    Ok(AchievementSnapshot { player: player.into(), rows: rows? })
 }
 
 pub(crate) async fn disconnect(app: &AppHandle) -> Result<(), String> {

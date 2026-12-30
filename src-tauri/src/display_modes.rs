@@ -491,6 +491,7 @@ mod native {
 
     /// Aster is being uninstalled: the screen that was Windows' main one, when an Aster that was ended could not give it back.
     pub(crate) fn leave(data: &std::path::Path) {
+        give_hdr_back(&data.join(HDR_NOTE));
         let file = data.join("main-display-before.txt");
         let Ok(id) = std::fs::read_to_string(&file) else { return };
         let list = screens();
@@ -520,7 +521,11 @@ mod native {
                 if before.is_none() {
                     let Some(main) = list.iter().find(|screen| screen.primary) else { return };
                     *before = Some(main.id.clone());
-                    let _ = crate::store::write_whole(&file, main.id.as_bytes());
+                    if let Err(error) = crate::store::write_whole(&file, main.id.as_bytes()) {
+                        crate::log::warn(&format!("display: the main display could not be written down, left as it is ({error})"));
+                        *before = None;
+                        return;
+                    }
                 }
                 let done = make_main(&list, target);
                 crate::log::info(&format!("display: «{}» made Windows' main display for Gaming Mode: {}", target.name, if done { "done" } else { "Windows refused" }));
@@ -539,16 +544,14 @@ mod native {
                     crate::log::info("display: the screen that was Windows' main display is not connected; kept to give back later");
                     return;
                 };
-                if old.primary {
-                    *before = None;
-                    let _ = std::fs::remove_file(&file);
-                    return;
-                }
-                let done = make_main(&list, old);
-                if done {
-                    *before = None;
-                    let _ = std::fs::remove_file(&file);
-                }
+                // Aster 1.3.5: neither the old one nor Aster's is the main one: the person chose another meanwhile. Core 3.4.0 (N0710):
+                // forgotten only once it is main again (or he chose another); Windows refusing keeps it to try again.
+                let other = !old.primary && destination(app).as_deref()
+                    .and_then(|ours| list.iter().find(|screen| same_screen(&screen.id, ours))).is_some_and(|ours| !ours.primary);
+                let back = !old.primary && !other;
+                let done = !back || make_main(&list, old);
+                if done { *before = None; let _ = std::fs::remove_file(&file); }
+                if !back { return; }
                 crate::log::info(&format!("display: «{}» is Windows' main display again: {}", old.name, if done { "done" } else { "Windows refused; kept to try again" }));
                 done
             }
@@ -560,7 +563,62 @@ mod native {
 
     // Only the launch that changed HDR owns its restoration. Never retain monitor handles
     // across a mode change; rediscover the exact physical output on exit.
+    // On the disk too, before Windows is told: after a crash or a power cut the next start gives it back.
     struct GameChange { display: String, original: bool }
+    const HDR_NOTE: &str = "game-hdr-before.txt";
+    fn hdr_note() -> std::path::PathBuf { crate::paths::get().data().join(HDR_NOTE) }
+
+    /// Two lines for each screen: "1" or "0" for the HDR it had before a game, then the screen. A screen that is
+    /// away keeps its own, and never stops the others.
+    fn read_hdr_note(note: &std::path::Path) -> std::io::Result<Vec<(String, String)>> {
+        match std::fs::read_to_string(note) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().collect();
+                Ok(lines.chunks_exact(2).map(|one| (one[0].to_owned(), one[1].trim().to_owned())).collect())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_hdr_note(note: &std::path::Path, owed: &[(String, String)]) -> std::io::Result<()> {
+        if owed.is_empty() {
+            return match std::fs::remove_file(note) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            };
+        }
+        let text: String = owed.iter().map(|(original, display)| format!("{original}\n{display}\n")).collect();
+        crate::store::write_whole(note, text.as_bytes())
+    }
+
+    /// The HDR Windows had before a game, from the note. True when nothing is left to give back.
+    fn give_hdr_back(note: &std::path::Path) -> bool {
+        let Ok(mut owed) = read_hdr_note(note) else { return false };
+        let before = owed.len();
+        if before > 0 {
+            let list = screens();
+            owed.retain(|(original, display)| {
+                let back = || {
+                    let target = list.iter().find(|screen| same_screen(&screen.id, display))?.hdr_target.as_ref()?;
+                    let (current, kind) = hdr_state(target)?;
+                    let original = original == "1";
+                    Some(current == original || set_color_state(target, kind, original))
+                };
+                !back().unwrap_or(false)
+            });
+        }
+        if (owed.len() < before || owed.is_empty()) && write_hdr_note(note, &owed).is_err() { return false; }
+        owed.is_empty()
+    }
+
+    /// At the start: what an Aster that did not end by itself could not give back.
+    pub(crate) fn start() {
+        std::thread::spawn(|| {
+            let Ok(slot) = GAME_HDR.lock() else { return };
+            if slot.is_none() && !give_hdr_back(&hdr_note()) { crate::log::warn("HDR: the one from before the last game is not back yet"); }
+        });
+    }
     static GAME_HDR: Mutex<Option<GameChange>> = Mutex::new(None);
 
     pub(crate) struct GameHdr;
@@ -577,23 +635,25 @@ mod native {
         if let Some(trial) = preview.as_mut().filter(|trial| trial.display == change.display) {
             if let DisplayChange::Hdr { original, .. } = &mut trial.change {
                 *original = change.original;
+                if let Ok(mut owed) = read_hdr_note(&hdr_note()) {
+                    owed.retain(|(_, display)| !same_screen(display, &change.display));
+                    let _ = write_hdr_note(&hdr_note(), &owed);
+                }
                 return;
             }
         }
-        let list = screens();
-        let Some(target) = active_screen(&list, Some(&change.display)).ok().and_then(|s| s.hdr_target) else {
-            // Core 3.4.0 (code check N0711): the TV is off or not found yet. The change goes back in the slot (a new game's HDR
-            // waits while it is there) and is tried again for a few minutes, instead of being lost with HDR left on.
-            crate::log::warn("[core:display] the game's screen isn't there to put HDR back; trying again as screens come back");
-            if let Ok(mut slot) = GAME_HDR.lock() { if slot.is_none() { *slot = Some(change); } }
-            retry_game_hdr();
+        // Aster 1.3.5: the HDR from before the game is on the disk too; a screen that is off or away keeps the note, and the
+        // next start or game gives it back.
+        if give_hdr_back(&hdr_note()) { return; }
+        // Core 3.4.0 (code check N0711): the TV is off or not found yet. The change goes back in the slot (a new game's HDR
+        // waits while it is there) and is tried again for a few minutes, instead of waiting for the next start.
+        if active_screen(&screens(), Some(&change.display)).ok().and_then(|s| s.hdr_target).is_some() {
+            crate::log::warn("HDR: the original display does not take it back yet");
             return;
-        };
-        if let Some((current, kind)) = hdr_state(&target) {
-            if current != change.original && !set_color_state(&target, kind, change.original) {
-                crate::log::warn("HDR: Windows rejected restoration on the original display");
-            }
         }
+        crate::log::warn("[core:display] the game's screen isn't there to put HDR back; trying again as screens come back");
+        if let Ok(mut slot) = GAME_HDR.lock() { if slot.is_none() { *slot = Some(change); } }
+        retry_game_hdr();
     }
 
     /// Core 3.4.0 (N0711): one background retry at a time, every 5 s for up to 3 minutes, while a game's HDR change waits.
@@ -636,12 +696,21 @@ mod native {
         let preview = PREVIEW.lock().ok()?;
         let mut slot = GAME_HDR.lock().ok()?;
         if preview.is_some() || slot.is_some() { return None; }
+        give_hdr_back(&hdr_note());
         let list = screens();
         let screen = output_screen(&list, destination(app).as_deref())?;
         let target = screen.hdr_target.as_ref()?;
         let (original, kind) = hdr_state(target)?;
         if original == enabled { return None; }
+        let note = hdr_note();
+        let mut owed = read_hdr_note(&note).ok()?;
+        // Not given back yet on this very screen: what it shows now is not what it had.
+        if owed.iter().any(|(_, display)| same_screen(display, &screen.id)) { return None; }
+        owed.push((u8::from(original).to_string(), screen.id.clone()));
+        if write_hdr_note(&note, &owed).is_err() { return None; }
         if !set_color_state(target, kind, enabled) {
+            owed.pop();
+            let _ = write_hdr_note(&note, &owed);
             crate::log::warn("HDR: Windows rejected the per-game setting");
             return None;
         }
@@ -708,7 +777,7 @@ mod native {
 }
 
 #[cfg(windows)]
-pub(crate) use native::{apply_destination, core_screens, destination, game_hdr, hdr_on, leave, on_hdmi, position_window, same_screen, sync_main}; // Core: core_screens, same_screen
+pub(crate) use native::{apply_destination, core_screens, destination, game_hdr, hdr_on, leave, on_hdmi, position_window, same_screen, start, sync_main}; // Core: core_screens, same_screen
 
 /// Physical output pixels, independent of the emulator's internal rendering scale.
 pub(crate) fn launch_resolution(app: &tauri::AppHandle) -> Option<(u32, u32)> {

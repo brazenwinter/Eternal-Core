@@ -222,6 +222,16 @@ pub mod sharper; // Core 3.4.0 (M34Sharper): Anime4K for Stremio, the YouTube HD
 pub mod launcher_tv; // Core 3.4.0 (tour 10): a launcher that opens on the monitor goes to the TV, under the launch screen
 pub mod disc_ids; // Core 3.5.0 (tour 29): GameCube and Wii disc IDs from .ciso and .gcz files
 pub mod adult; // Core 3.5.0 (tour 2, drawing 61): adult games found, kept from friends (Steam, Discord, Xbox)
+pub mod forza; // Core 4.0.0 (play, M40Gauges): Forza Horizon 6's Data Out, gauges straight to the monitor
+pub mod missable; // Core 4.0.0 (play, M40Missable): RetroAchievements' missable marks and median unlock times
+pub mod button_names; // Core 4.0.0 (play, M40Map): the game's names for its buttons, from Steam's layouts
+pub mod ra_guides; // Core 4.0.0 (guide slice, M40Guide): RetroAchievements' guides, read and kept in Core's folder
+pub mod monitor_room; // Core 4.0.0 (room slice, drawings 79, 80, 82): brightness steps, 60/120 Hz, sleep after downloads, YouTube night mode
+pub mod sponsorblock; // Core 4.0.0 (M35Skip): sponsor reads skipped on Core's YouTube page (hash-prefix lookup)
+pub mod youtube_lists; // Core 4.0.0 (M35YouTube): the YouTube page's lists, read from YouTube's own pages in Core's profile
+pub mod youtube_page; // Core 4.0.0 (M35YouTube, M35Skip): Core's scripts in its YouTube page, one line each
+pub mod lossless_room; // Core 4.0.0 (tour 18): Lossless Scaling's own program closed quietly for the direct way, or its shortcut beside it
+pub mod hang_watch; // Core 4.0.0 (tour 27): every main-thread or page hold over 2 s, recorded for the tour report
 
 /// GitHub repository the in-app updater (aster_update.rs) reads releases from.
 pub const UPDATE_REPOSITORY: &str = "M2Eternity/Eternal-Core";
@@ -361,9 +371,9 @@ async fn store_rotation_list(store: String, list: String, country: Option<String
 /// Buy › the cheapest store ("store") or the key site ("keys"), in an Edge app window; `name` is the shop Buy showed,
 /// `title` the game's name (for the shop's search page when Core has no direct link; Core 2.0.0).
 #[tauri::command]
-async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>, title: Option<String>, price: Option<String>) -> Result<(), String> {
+async fn buy_at_shop(app: AppHandle, appid: u32, shop: String, name: Option<String>, title: Option<String>, price: Option<String>, cut: Option<u32>) -> Result<(), String> {
     let shop = buy::Shop::parse(&shop).ok_or("Unknown shop")?;
-    buy::open_shop(app, appid, shop, name, title, price).await // Core 3.4.0: the price for Core's top line
+    buy::open_shop(app, appid, shop, name, title, price, cut).await // Core 3.4.0: the price for Core's top line; 4.0.0: its cut too
 }
 
 /// Steam's "Activate a product" in Core's own store window, with the key filled in when there is one. The key is
@@ -528,6 +538,15 @@ async fn emulation_readiness(app: AppHandle, consoles: Vec<String>) -> Vec<readi
 #[tauri::command]
 async fn emulation_play_check(app: AppHandle, id: String) -> readiness::PlayCheck {
     readiness::play_check(&app, &id).await
+}
+
+/// Core 4.0.0 (his 29 Dec "Xbox 360 games are showing up as play instead of install"): the emulated games whose file is gone
+/// while their console's folder is there leave the library, hours and pictures kept (emulators.rs core_rom_gone). `id`: one
+/// game (its page opened or Play pressed); none: every emulated game. Answers the ids it took out, without "custom:".
+#[tauri::command]
+async fn emulation_file_gone(app: AppHandle, id: Option<String>) -> Vec<String> {
+    let only = id.map(|id| id.strip_prefix("custom:").unwrap_or(&id).to_owned());
+    crate::emulators::core_rom_gone::park_gone(&app, only.as_deref()).await
 }
 
 /// Core 3.1.0 (item 4): the console's BIOS files from his RomM, one press.
@@ -949,17 +968,31 @@ async fn steam_input_open(appid: u32) -> Result<(), String> {
     crate::launcher::open_external(&format!("steam://controllerconfig/{appid}"))
 }
 
+/// Core 4.0.0: the names of walkthrough videos Core already knows (YouTube's oEmbed; no page is read any more).
 #[tauri::command]
-async fn guide_videos(query: String) -> Result<Vec<guides::Video>, String> { guides::videos(&query).await }
-
-#[tauri::command]
-async fn guide_chapters(video: String) -> Result<Vec<guides::Chapter>, String> { guides::chapters(&video).await }
+async fn guide_videos(ids: Vec<String>) -> Result<Vec<guides::Video>, String> { guides::videos(&ids).await }
 
 #[tauri::command]
 async fn guide_list(appid: u32) -> Result<Vec<guides::Guide>, String> { guides::list(appid).await }
 
 #[tauri::command]
 async fn guide_read(id: String) -> Result<guides::GuideText, String> { guides::read(&id).await }
+
+/// Core 4.0.0 (M40Guide): one RetroAchievements guide page (Markdown), from Core's copy or GitHub.
+#[tauri::command]
+async fn ra_guide_page(name: String, refresh: Option<bool>) -> Result<ra_guides::RaPage, String> { ra_guides::page(&name, refresh.unwrap_or(false)).await }
+
+/// Core 4.0.0 (M40Map): the game's own manual on his RomM server, if it has one (read only).
+#[tauri::command]
+async fn guide_manual(app: AppHandle, game_id: String, address: String) -> Result<Option<guides::Manual>, String> {
+    guides::manual(&app, &game_id, &address).await
+}
+
+/// Core 4.0.0 (M40Map): one page of that manual as a picture in Core's folder.
+#[tauri::command]
+async fn guide_manual_page(app: AppHandle, rom: u64, page: u32, width: u32) -> Result<String, String> {
+    guides::manual_page(&app, rom, page, width).await
+}
 // Core 1.4.0, the game page (src/eternal/game).
 
 /// A game's DLC: every one Steam's store lists, with what the player owns and has on from Steam itself.
@@ -1563,7 +1596,7 @@ pub fn init() -> TauriPlugin<Wry> {
             warp_settings, launchers_mark, launchers_after_game,
             lgtv_discover, lgtv_pair, lgtv_status, lgtv_forget, lgtv_wake, lgtv_sleep, lgtv_switch, lgtv_turn_on,
             fps_status, fps_setup, fps_reading, perf_overlay_set, opti_state, opti_install, opti_remove, opti_configure,
-            lossless_profile_save, steam_input_open, guide_videos, guide_chapters, guide_list, guide_read,
+            lossless_profile_save, steam_input_open, guide_videos, guide_list, guide_read,
             steam_dlc_list, steam_dlc_switch, steam_download_cancel, steam_controller_layout, launch_skip_known, rom_to_recycle_bin, steam_uninstall_window,
             launcher_override_cmd::launcher_override_get, launcher_override_cmd::launcher_override_set, launcher_override_cmd::launcher_override_clear,
             launcher_override_cmd::launcher_pick_program,
@@ -1668,7 +1701,15 @@ pub fn init() -> TauriPlugin<Wry> {
             dated_log_add, dated_log_starts,
             ytm_page::ytm_history_days,
             pip_youtube_time, skip_preview::stremio_skip_want,
-            adult::adult_found, adult::adult_ids_set, adult::adult_steam_private, adult::adult_friends_before, adult::adult_friends_after])
+            adult::adult_found, adult::adult_ids_set, adult::adult_steam_private, adult::adult_friends_before, adult::adult_friends_after,
+            forza::core_forza_listen, forza::core_forza_stop, forza::core_forza_state, forza::core_forza_gate, missable::core_missable_progression, button_names::core_button_names,
+            ra_guide_page, guide_manual, guide_manual_page,
+            monitor_room::core_monitor_brightness_soft, monitor_room::core_monitor_try_hz, monitor_room::core_sleep_watch, monitor_room::core_night_youtube,
+            ytm_player::ytm_goto, ytm_player::ytm_skip_fade, pip::pip_game_share, ytm_page::ytm_save_playlist,
+            youtube_lists::youtube_lists, youtube_lists::youtube_search, youtube_lists::youtube_list_act, youtube_page::youtube_resume_next, youtube_page::youtube_skip_refresh,
+            tour_report::core_activities_picture,
+            amd_driver::amd_watch_start, amd_driver::amd_watch_state, hang_watch::core_hang_note,
+            emulation_file_gone])
         .setup(|app, _api| {
             adult::at_start(app); // Core 3.5.0: Discord and Xbox put back if a crash left them put away for an adult game
             core_folders::start(); // Core 3.2.0: copies what Core saved in Documents into its own folder, once (never OneDrive)
@@ -1690,6 +1731,8 @@ pub fn init() -> TauriPlugin<Wry> {
             optiscaler::start(app); // Core 3.3.0: frame generation set before 3.3.0 moves to the keys OptiScaler reads now, once per game
             two_screens::start(app); // Core 3.3.0: the lower screen followed (on, off, renumbered); its pieces come back to the TV
             duck_pending::start(); // Core 3.4.0 (code check 54): levels lowered for a game that closed while lowered come back
+            hang_watch::start(app); // Core 4.0.0 (tour 27): holds over 2 s recorded, with the windows opened meanwhile
+            amd_driver::watch(app.clone(), None); // Core 4.0.0 (tour 22): a driver watch a restart interrupted carries on
             Ok(())
         })
         .build()

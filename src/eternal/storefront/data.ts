@@ -140,17 +140,27 @@ export async function loadPrices(game: Game, force = false) {
   const kept = state.prices[appid];
   if (state.loading[appid] || (!force && kept && Date.now() - kept.at < KEEP_MS)) return;
   useStorePrices.setState((s) => ({ loading: { ...s.loading, [appid]: true } }));
-  // Which keys are set is read once per run (it used to wait for Settings to open, so prices didn't show until then).
-  if (!useCoreSecrets.getState().loaded) await refreshCoreSecrets();
   let found: AllPrices = { itad: null, ggdeals: null, problems: [] };
+  let failed = false;
   try {
+    // Which keys are set is read once per run (it used to wait for Settings to open, so prices didn't show until then).
+    // 4.0.0 (code check N0542): inside the try, so a failed read can't leave the game on "Reading prices…".
+    if (!useCoreSecrets.getState().loaded) await refreshCoreSecrets();
     // Always asked (Core 2.0.0): CheapShark needs no key, so the cheapest official shop shows without one.
     found = await core<AllPrices>("store_prices", { appid, country: country() });
   } catch (error) {
     console.warn("[core] store prices", error);
     found = { itad: null, ggdeals: null, problems: [errorText(error)] };
+    failed = true;
   } finally {
-    useStorePrices.setState((s) => ({ prices: { ...s.prices, [appid]: combine(game, found) }, loading: { ...s.loading, [appid]: false } }));
+    // 4.0.0 (code check N0541, N1430): a failed read keeps the good prices already here, and with none it is asked again a
+    // minute later instead of standing for 30 minutes as a real answer.
+    useStorePrices.setState((s) => {
+      const known = s.prices[appid];
+      const answer = failed && known && !known.problems.length ? known
+        : failed ? { ...combine(game, found), at: Date.now() - KEEP_MS + 60_000 } : combine(game, found);
+      return { prices: { ...s.prices, [appid]: answer }, loading: { ...s.loading, [appid]: false } };
+    });
   }
 }
 
@@ -272,7 +282,7 @@ async function runOk(command: string, args: Record<string, unknown>): Promise<bo
   catch (error) { toast(errorText(error), "warn"); return false; }
 }
 
-export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string, price?: string) {
+export async function buyAtShop(game: Game, shop: "store" | "keys", name?: string, price?: string, cut?: number) {
   const extra = useBuy.getState().extra;
   useBuy.setState({ game: null, extra: {} });
   const page = `core-buy:${shop}:${game.steamAppId}`;
@@ -280,7 +290,8 @@ export async function buyAtShop(game: Game, shop: "store" | "keys", name?: strin
   if (game.steamAppId != null && (extra.parent || extra.package)) shopExtras.set(game.steamAppId, extra);
   growFromPress(); // 3.4.0 (board M34Motion3): the page grows from the press while Core's shop window opens
   // N1427: a page that didn't open isn't watched for an hour. 3.4.0 (perf slice): the price on Core's top line.
-  if (!(await runOk("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name), price: price ?? null }))) {
+  if (!(await runOk("buy_at_shop", { appid: game.steamAppId, shop, name: name && name !== "gg.deals" ? name : null, title: shownName(game.name), price: price ?? null,
+    cut: cut != null && cut > 0 && cut < 100 ? Math.round(cut) : null }))) { // 4.0.0 (drawing 69): "Steam key · 25% off" on the top line
     shopPages.delete(page);
     return;
   }

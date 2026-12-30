@@ -19,7 +19,14 @@ const MODEL_K: u32 = 11;
 
 /// What the game's profile said by itself before Aster changed it; None where it said nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct Before { over: Option<u32>, preset: Option<u32> }
+struct Before {
+    over: Option<u32>,
+    preset: Option<u32>,
+    /// The other way round: the override was the person's own, made in NVIDIA's app for one, and it was switched off here.
+    /// It comes back as it was when it is switched on again, with the model they had chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
+}
 type Journal = BTreeMap<String, Before>;
 
 /// A journal that can't be read is not an empty one: nothing is changed then.
@@ -302,7 +309,13 @@ mod driver {
                 let units: Vec<u16> = name.encode_utf16().collect();
                 text.get_mut(..units.len()).filter(|_| units.len() < 2048).ok_or(REJECTED)?.copy_from_slice(&units);
                 let mut profile = null_mut();
+                if before.off && unsafe { (self.named)(self.session.0, text.as_ptr(), &mut profile) } == 0 && !profile.is_null() {
+                    if self.own(profile, OVERRIDE)? != Some(1) { self.put(profile, OVERRIDE, before.over)?; }
+                    return Ok(());
+                }
                 if unsafe { (self.named)(self.session.0, text.as_ptr(), &mut profile) } != 0 || profile.is_null() { return Err(REJECTED); }
+                // Another model since: the person made this profile theirs.
+                if self.own(profile, PRESET)?.is_some_and(|model| model != RECOMMENDED && model != MODEL_K) { return Ok(()); }
                 if self.own(profile, OVERRIDE)? == Some(1) { self.put(profile, OVERRIDE, before.over)?; }
                 if matches!(self.own(profile, PRESET)?, Some(RECOMMENDED | MODEL_K)) { self.put(profile, PRESET, before.preset)?; }
                 Ok(())
@@ -319,35 +332,65 @@ mod driver {
             let (profile, name) = self.profile(programs).ok_or(REJECTED)?;
             if self.is_on(profile)? == on { return Ok(on); }
             let mut journal = read_journal(file)?;
+            let entry = journal.get(&name).copied();
+            let undone = |journal: &mut Journal, error: &'static str| {
+                match entry { Some(before) => { journal.insert(name.clone(), before); } None => { journal.remove(&name); } }
+                let _ = save_journal(file, journal);
+                error
+            };
+            // Whether the journal still has something to say about this profile afterwards.
+            let mut keep = true;
             if on {
-                // An entry already there is the older truth: the NVIDIA app can take the override away by itself.
-                let added = !journal.contains_key(&name);
-                if added {
-                    journal.insert(name.clone(), Before { over: self.own(profile, OVERRIDE)?, preset: self.own(profile, PRESET)? });
-                    save_journal(file, &journal)?;
+                if let Some(before) = entry.filter(|before| before.off) {
+                    self.put(profile, OVERRIDE, before.over)?;
+                    keep = !self.is_on(profile)?;
                 }
-                let changed = self.put(profile, OVERRIDE, Some(1)).and_then(|()| self.put(profile, PRESET, Some(self.preset)))
-                    .and_then(|()| self.save());
-                if let Err(error) = changed {
-                    if added { journal.remove(&name); let _ = save_journal(file, &journal); }
-                    return Err(error);
+                if !keep {
+                    self.save()?;
+                } else {
+                    // An entry already there is the older truth (the NVIDIA app can take the override away by itself), except
+                    // for what the person chose since.
+                    let (over, preset) = (self.own(profile, OVERRIDE)?, self.own(profile, PRESET)?);
+                    let before = match entry.filter(|before| !before.off) {
+                        None => Before { over, preset, off: false },
+                        Some(old) => Before { over: over.or(old.over), off: false,
+                            preset: match preset { None | Some(RECOMMENDED | MODEL_K) => old.preset, chosen => chosen } },
+                    };
+                    journal.insert(name.clone(), before);
+                    save_journal(file, &journal)?;
+                    self.put(profile, OVERRIDE, Some(1)).and_then(|()| self.put(profile, PRESET, Some(self.preset)))
+                        .and_then(|()| self.save()).map_err(|error| undone(&mut journal, error))?;
                 }
             } else {
-                let before = journal.get(&name).copied().unwrap_or_default();
-                self.put(profile, OVERRIDE, before.over)?;
-                self.put(profile, PRESET, before.preset)?;
-                // Off is off, also where the driver's own profile turns it on.
-                if self.is_on(profile)? { self.put(profile, OVERRIDE, Some(0))?; }
-                self.save()?;
+                // Without an entry of Aster's the override is the person's: only the switch is touched, never the model they chose.
+                let theirs = self.own(profile, PRESET)?.is_some_and(|model| model != RECOMMENDED && model != MODEL_K);
+                let aster = entry.filter(|before| !before.off && !theirs);
+                let mut before = match aster {
+                    Some(before) => before,
+                    None => Before { over: self.own(profile, OVERRIDE)?, preset: self.own(profile, PRESET)?, off: false },
+                };
+                self.put(profile, OVERRIDE, aster.and_then(|before| before.over))?;
+                if aster.is_some() && matches!(self.own(profile, PRESET)?, Some(RECOMMENDED | MODEL_K)) { self.put(profile, PRESET, before.preset)?; }
+                // Off is off, also where the driver's own profile or the one of all games turns it on.
+                let elsewhere = self.is_on(profile)?;
+                if elsewhere { self.put(profile, OVERRIDE, Some(0))?; }
+                keep = aster.is_none() || elsewhere;
+                if keep {
+                    before.off = true;
+                    journal.insert(name.clone(), before);
+                    save_journal(file, &journal)?;
+                }
+                self.save().map_err(|error| undone(&mut journal, error))?;
             }
             // Read again from the driver's file: only what it kept counts.
             if unsafe { (self.load)(self.session.0) } != 0 { return Err(REJECTED); }
             let kept = self.is_on(self.profile(programs).ok_or(REJECTED)?.0)?;
             if kept != on { return Err(REJECTED); }
-            if !on && journal.remove(&name).is_some() && save_journal(file, &journal).is_err() {
+            if !keep && journal.remove(&name).is_some() && save_journal(file, &journal).is_err() {
                 crate::log::warn("dlss: the driver's former values could not be forgotten");
             }
-            crate::log::info(if on { "dlss: newest version asked of the NVIDIA driver for a game" } else { "dlss: a game's NVIDIA profile is as it was" });
+            crate::log::info(if on { "dlss: newest version asked of the NVIDIA driver for a game" }
+                else if keep { "dlss: the override of a game's NVIDIA profile is off" } else { "dlss: a game's NVIDIA profile is as it was" });
             Ok(kept)
         }
     }
@@ -391,8 +434,11 @@ mod tests {
 
         let file = root.join("nvidia-dlss.json");
         assert_eq!(read_journal(&file), Ok(Journal::new()));
-        let journal = Journal::from([("Game".to_owned(), Before { over: None, preset: Some(10) })]);
+        let journal = Journal::from([("Game".to_owned(), Before { over: None, preset: Some(10), off: false }),
+            ("Their own".to_owned(), Before { over: Some(1), preset: Some(13), off: true })]);
         save_journal(&file, &journal).unwrap();
+        // The file of 1.3.0 says nothing about `off`: every entry in it is Aster's.
+        assert_eq!(serde_json::from_str::<Journal>(r#"{"Game":{"over":null,"preset":10}}"#).unwrap()["Game"], journal["Game"]);
         assert_eq!(read_journal(&file), Ok(journal));
         std::fs::write(&file, b"{").unwrap();
         assert!(read_journal(&file).is_err());

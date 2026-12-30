@@ -75,6 +75,9 @@ const groups: readonly { title: string; items: readonly Credit[] }[] = [
     { projects: [project("Lutris", "https://github.com/lutris/lutris")], by: "Lutris team" },
     { projects: [project("Deezer", "https://www.deezer.com/"), project("TheAudioDB", "https://www.theaudiodb.com/"), project("MusicBrainz", "https://musicbrainz.org/")] },
     { projects: [project("Wikimedia Commons", "https://commons.wikimedia.org/"), project("Wikipedia", "https://www.wikipedia.org/"), project("Wikidata", "https://www.wikidata.org/")] },
+    // Core 4.0.0: the YouTube page's sponsor times (CC BY-NC-SA 4.0) and the monitor's game guides (GPL-3.0), as CREDITS.md says
+    { projects: [project("SponsorBlock", "https://sponsor.ajay.app/"), project("RetroAchievements guides", "https://github.com/RetroAchievements/guides/wiki")],
+      by: "Ajay Ramachandran · the guides' authors" },
     { projects: [project("MangoHud", "https://github.com/flightlessmango/MangoHud"), project("ReShade", "https://github.com/crosire/reshade"),
       project("Vulkan Loader", "https://github.com/KhronosGroup/Vulkan-Loader")], by: "flightlessmango · crosire · Khronos Group" },
     { projects: [project("G-Helper", "https://github.com/seerge/g-helper"), project("Panel de Control", "https://github.com/Hooandee/panel-de-control"),

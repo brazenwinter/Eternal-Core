@@ -226,6 +226,13 @@ export function useRommServerTiles(enabled: boolean, active: boolean, emulated: 
   const placed = useRommLibrary((state) => state.placed);
   const versions = useRommLibrary((state) => state.versions);
   useEffect(() => { if (active && shown) void refreshRommLibrary(); }, [active, shown]);
+  // Core 4.0.0 (his 29 Dec Xbox 360 note): Emulation opened looks at every game's file (romGone.ts), so a game his script
+  // sent to the server and deleted here gives its place back to this tile, with Install.
+  useEffect(() => {
+    if (!active || !enabled) return;
+    void import("../emulation/romGone").then((gone) => { gone.watchGameFiles(); return gone.checkAllGameFiles(); })
+      .catch(quiet("emulation", "the look at the game files didn't run"));
+  }, [active, enabled]);
   return useMemo(() => {
     if (!shown || !tiles.length) return NONE;
     const ready = emulated.filter((game) => !isRommServerGame(game) && game.installed && !game.hidden);
@@ -259,6 +266,13 @@ export function useRommServerTiles(enabled: boolean, active: boolean, emulated: 
   }, [shown, tiles, games, placed, versions, shown ? emulated : NONE]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/** Core 4.0.0: the server's tile for a library game whose file just went (same console, the same title either way). */
+export function serverTileFor(game: Game): Game | undefined {
+  const keys = new Set([titleKey(game.name), sameGameKey(game.name)]);
+  return useRommLibrary.getState().tiles.find((tile) => tile.emulationPlatform === game.emulationPlatform
+    && (keys.has(titleKey(tile.name)) || keys.has(sameGameKey(tile.name))));
+}
+
 /** Emulation is set up at all (Aster's library exists and has an emulator). */
 function emulationReady() {
   const aster = useStore.getState().settings?.aster;
@@ -270,6 +284,9 @@ const emulatorName = (preset: string) => emulatorPresets.find((entry) => entry.i
 /** One line on what the console's emulator lacks, with Aster's real menu path. */
 export function missingLine(missing: Missing) {
   const name = missing.name || emulatorName(missing.emulator);
+  // Core 4.0.0: a file with no extension (an Xbox 360 package) read "doesn't open . files".
+  if (missing.kind === "format" && !missing.extension)
+    return t("{emulator} doesn't open this kind of file: pick one that does in Settings › Emulation", { emulator: name });
   if (missing.kind === "format")
     return t("{emulator} doesn't open .{ext} files: pick one that does in Settings › Emulation", { emulator: name, ext: missing.extension });
   // Core 3.4.0: the choice this pointed to is gone (upstream removed it); Core makes the folder when the console is set up.
@@ -376,9 +393,11 @@ function poll() {
 export async function scanConsoleQuietly(console: string): Promise<number> {
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
+      // Core 4.0.0 (his 29 Dec Xbox 360 note): the console's games whose file is gone leave the library here too (the
+      // start-up prune's own rule: only under a folder that is there), so a game sent to the server stops saying Play.
       const result = await invoke<{ added: number; partial: boolean; removed?: number }>("refresh_emulation_library",
-        { scanId: crypto.randomUUID(), platforms: [console], prune: false });
-      rommLog(`scan ${console}: ${result.added} added${result.partial ? " (partial)" : ""}`);
+        { scanId: crypto.randomUUID(), platforms: [console], prune: true });
+      rommLog(`scan ${console}: ${result.added} added${result.removed ? `, ${result.removed} left (file gone)` : ""}${result.partial ? " (partial)" : ""}`);
       await refreshLibrary();
       return result.added;
     } catch (error) {

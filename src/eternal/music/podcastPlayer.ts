@@ -2,6 +2,7 @@
 // at the end, the chosen speed. Starting an episode stops the songs; starting songs pauses the episode.
 import { create } from "zustand";
 import { core } from "../coreApi";
+import { api } from "../../api";
 import { stopTrack } from "../../music";
 import { onUserMusicStarted } from "../../userMusicPlayback";
 import { youtubeMusicPlayer } from "../../youtubeMusic";
@@ -84,9 +85,14 @@ export function playEpisode(episode: NowEpisode) {
   const player = element();
   stopTrack();
   void youtubeMusicPlayer({ action: "pause" }).catch(() => undefined);
+  void api.log("info", "[core:music] stop: a podcast episode started (a song playing pauses)"); // Core 4.0.0 (tour 13): who asked
   const memory = useMusicMemory.getState();
   const saved = memory.progress[episode.id];
-  const resume = saved && !memory.played[episode.id] && (!saved.duration || saved.position < saved.duration - 20) ? saved.position : 0;
+  // 4.0.0 (code check N0489): progress saved after the played mark (a replay stopped halfway) resumes; the mark goes.
+  const playedAt = memory.played[episode.id];
+  const newer = !!saved && !!playedAt && Number(saved.at ?? 0) > playedAt;
+  if (newer) markPlayed(episode.id, false);
+  const resume = saved && (!playedAt || newer) && (!saved.duration || saved.position < saved.duration - 20) ? saved.position : 0;
   if (usePodcastPlayer.getState().episode?.id !== episode.id || player.getAttribute("src") !== episode.audio || player.error) {
     player.src = episode.audio;
     player.currentTime = resume;

@@ -15,7 +15,7 @@ import { useBestMatchAutoplay } from "../eternal/streams/autoplay"; // Core 2.2.
 import { usePipLandsHome } from "../eternal/streams/pipHome"; // Core 2.2.0: View + Menu in Streaming lands on Home
 import { CoreLiveTv } from "../eternal/livetv/LiveTv";
 import { useLiveRequest } from "../eternal/livetv/liveRequest"; // Core 3.4.0: a game opened from the score or a notice
-import { useEternal } from "../eternal/settings"; // Core 3.5.0 (tour 26): the Live TV tab can be turned off
+import { setEternal, useEternal } from "../eternal/settings"; // Core 3.5.0 (tour 26): the Live TV tab can be turned off
 import { useCoreMarks } from "../eternal/shell/marks"; // Core 1.4.0: the Streaming tab's new look (src/eternal/watch)
 import { DISCOVER_FILTERS, GENRE_TINT, WATCH_GENRES, bytesText, clockTime, discoverHeading, onWatchlist, readRecentSearches, rememberRecentSearch, storageLine, timeLeft, useDiscoverPreset, useOpenTitleRequests, whereYouStopped, type DiscoverFilter, type LibraryFilter } from "../eternal/watch/watch";
 import { CoreWayRow, WatchCaption, WatchFilterStrip, WatchHeading, WatchMore, WatchOptions, WatchPill, WatchRemoveConfirm } from "../eternal/watch/WatchParts";
@@ -28,7 +28,7 @@ import { AsterSearching } from "../components/AsterSearching";
 import { useServiceLinks } from "../serviceLinks";
 import { adoptLegacyCinemaLibrary, readCinemaAccount, saveCinemaAccount } from "../cinemaState";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion, type HTMLMotionProps } from "motion/react";
-import { api, toSrc } from "../api";
+import { api, isTauri, toSrc } from "../api";
 import { scrollGridTarget, scrollGridTo, stopGridScroll, topActionScroll } from "../hooks";
 import { useScreenEntry } from "../motion";
 import { patchAster } from "../aster";
@@ -69,6 +69,11 @@ import { qualityWord } from "../eternal/streams/WaysHero";
 import { serverBusyUntil } from "../eternal/streams/busyServers";
 import { readSimklPlaces, refreshSimkl, simklScrobbler, useSimkl } from "../eternal/streams/simkl"; // Core 3.4.0
 import { cinemetaPoster, mergeSimkl, type SimklPlace } from "../eternal/streams/simklRules";
+// Core 4.0.0 (drawing 71, tour items 16 and 17): the two new rows, the screen after the credits, the redraw rule.
+import { FIT_CHIPS, FIT_OFFER_ID, FIT_ROW, FinishedPanel, LIKE_ROW, TimeFitRow, finishedFrom, finishedLine, fitChipId, fitSheetRows, likeHeading, useMoreLike, type FitItem } from "../eternal/streams/FitRows";
+import { addNotThis, afterCredits, dropBase, finishedAt, fitFilterOf, fitPool, fitRow, isFinale, lengthSeconds, likeBase, notThisOf, rowFocus, secondsLeft, type FitFilter } from "../eternal/streams/fitRules";
+import { loadFinished, noteFinished, useFinished } from "../eternal/streams/finished";
+import { create } from "zustand";
 import "../eternal/streams/discover.css";
 import { CINEMETA, cachedPublicCatalog, cachedPublicManifest, cachedTitleMetadata, getCatalog, getCatalogPage, getManifest, getTitleMetadata, getStreams, getSubtitles, resumeTime, safeMediaUrl, stremioArtwork, type Catalog, type CatalogFacet, type CatalogPage, type Manifest, type Meta, type Stream, type Subtitle, type TitleMetadataResult, type Video } from "../stremio";
 import { nextCinemaFocus } from "./cinemaFocus";
@@ -76,6 +81,7 @@ import "./cinema.css";
 import "./streaming-tab.css";
 import { CinemaLoading, CinemaPlayer, type CinemaArtwork, type CinemaPlaying } from "./CinemaPlayer";
 import { CinemaBackdropTrailer, CinemaCollection, CinemaPeople, CinemaReviews, creditPeople, trailerId, useNamedPeople, usePersonTitles, useTitleExtras, type CreditedPerson, type CinemaSagaPart } from "./CinemaExtras";
+import { useFollowFocus } from "../eternal/screens/room/follow"; // Core 4.0.0 (room slice, M40Follow)
 
 const defaultAddons = [CINEMETA];
 const cinemetaManifestId = "com.linvo.cinemeta";
@@ -246,6 +252,7 @@ const shelfId = (shelf: Shelf) => JSON.stringify([shelf.addon.manifest.id, shelf
 const shelfResourceId = (shelf: Shelf) => JSON.stringify([shelf.addon.url, shelfId(shelf)]);
 const isPriorityCollection = (name: string) => /\b(featured|trending|popular|new|netflix|in evidenza|più popolari|novità)\b/i.test(name.replace(/[_-]+/g, " "));
 const kindLabel = (kind: string) => c(kind === "series" ? "Series" : "Films");
+const NO_FINISHED: never[] = [];
 const homeRailId = (focus: string) => focus.startsWith("history:") ? "history" : focus.slice(0, focus.lastIndexOf("|"));
 
 function catalogFacet(catalog: Catalog) {
@@ -572,9 +579,14 @@ function useWarmNeighbours(enabled: boolean, focusedId: string, group: string, i
 }
 
 /** One row of Home (or of search results). Memoised: a row the selection neither enters nor leaves isn't rendered again. */
-const CinemaShelf = memo(function CinemaShelf({ title, subtitle, group, items, history = false, active, focusedId, rememberedId, savedIds, onOpen, onFocusId, onPreview, onMore, progressive }: {
-  title: string; subtitle?: string; group: string; items: CinemaItem[]; history?: boolean; active: boolean;
-  /** The focus when it is in this row, "" otherwise. */
+// Core 4.0.0 (his 3.5.0 tour, item 16: Stremio drew 44 frames a second where the same menu draws 115, and the Control
+// Center over it 6): a row no longer takes the page's `active`, nor a callback that changes with it. Opening the Control
+// Center made the page inactive, which handed every row and every card new props, so all of them were drawn again in the
+// panel's first frames. Now a row hears only its own focus (rowFocus: "" unless he's in it and the page takes input), so a
+// move draws the row it leaves and the row it reaches, and in each only the card that loses the focus and the one that gets it.
+const CinemaShelf = memo(function CinemaShelf({ title, subtitle, group, items, history = false, focusedId, rememberedId, savedIds, onOpen, onFocusId, onPreview, onMore, progressive }: {
+  title: string; subtitle?: string; group: string; items: CinemaItem[]; history?: boolean;
+  /** The focus when it is in this row and the page takes input, "" otherwise (rowFocus). */
   focusedId: string; savedIds: Set<string>; onOpen: OpenCard; onFocusId: (id: string) => void;
   rememberedId?: string;
   onPreview?: (item: CinemaItem) => void;
@@ -587,21 +599,21 @@ const CinemaShelf = memo(function CinemaShelf({ title, subtitle, group, items, h
   });
   const visibleCount = progressive ? Math.min(items.length, limit) : items.length;
   const requestMore = useCallback(() => {
-    if (!active) return;
+    if (!focusedId) return;
     if (visibleCount < items.length) setLimit(visibleCount + 24);
     if (visibleCount + 24 >= items.length) onMore?.(group);
-  }, [active, visibleCount, items.length, onMore, group]);
+  }, [focusedId, visibleCount, items.length, onMore, group]);
   const hasMore = visibleCount < items.length || !!onMore;
-  useWarmNeighbours(active && !history, focusedId, group, items); // Core 3.5.0 (note 23)
+  useWarmNeighbours(!history, focusedId, group, items); // Core 3.5.0 (note 23)
   useEffect(() => {
-    if (!active || !focusedId || !hasMore) return;
+    if (!focusedId || !hasMore) return;
     if (items.slice(Math.max(0, visibleCount - 6), visibleCount).some((item) => focusedId === `${group}|${cinemaId(item)}`)) requestMore();
-  }, [active, focusedId, group, items, visibleCount, hasMore, requestMore]);
+  }, [focusedId, group, items, visibleCount, hasMore, requestMore]);
   return <section className="cinema-shelf" data-cinema-home-rail={group}>
     <h2>{title}{subtitle && <small>{subtitle}</small>}</h2>
     <ShelfRail homeLayout className="cinema-rail" focusKey={focusedId} onNearEnd={hasMore ? requestMore : undefined}>{items.slice(0, visibleCount).map((item) => {
       const id = history ? `history:${cinemaId(item)}` : `${group}|${cinemaId(item)}`;
-      return <CinemaCard key={id} item={item} id={id} focused={active && id === focusedId} saved={savedIds.has(cinemaId(item))}
+      return <CinemaCard key={id} item={item} id={id} focused={id === focusedId} saved={savedIds.has(cinemaId(item))}
         progress={history ? item as CinemaHistory : undefined} onOpen={onOpen} onFocusId={onFocusId} onPreview={onPreview} opens={!history} />;
     })}</ShelfRail>
   </section>;
@@ -609,12 +621,12 @@ const CinemaShelf = memo(function CinemaShelf({ title, subtitle, group, items, h
 
 /** Core 3.4.0 (drawing 27, board M34Top10): a Top 10 row. Each poster has its rank as a big hairline number half behind
  *  it, and a mark when it climbed (green), fell (quiet) or is new since the day before. */
-const TopTenShelf = memo(function TopTenShelf({ type, title, group, items, active, focusedId, savedIds, onOpen, onFocusId, onPreview }: {
-  type: "series" | "movie"; title: string; group: string; items: CinemaItem[]; active: boolean; focusedId: string; savedIds: Set<string>;
+const TopTenShelf = memo(function TopTenShelf({ type, title, group, items, focusedId, savedIds, onOpen, onFocusId, onPreview }: {
+  type: "series" | "movie"; title: string; group: string; items: CinemaItem[]; focusedId: string; savedIds: Set<string>;
   onOpen: OpenCard; onFocusId: (id: string) => void; onPreview?: (item: CinemaItem) => void;
 }) {
   const marks = useTopMarks(type, items.map(cinemaId));
-  useWarmNeighbours(active, focusedId, group, items); // Core 3.5.0 (note 23)
+  useWarmNeighbours(true, focusedId, group, items); // Core 3.5.0 (note 23); Core 4.0.0: focusedId is "" when inactive
   const [openId, setOpenId] = useState("");
   const onWide = useCallback((id: string, open: boolean) => setOpenId((now) => open ? id : now === id ? "" : now), []);
   return <section className="cinema-shelf core-top10" data-cinema-home-rail={group}>
@@ -624,14 +636,56 @@ const TopTenShelf = memo(function TopTenShelf({ type, title, group, items, activ
       // Core 3.5.0 (his 3.4.0 tour, note 35: "Top 10 rows stop scrolling"): the row's track moves to the focused child of
       // its track, and here that's the cell around the poster, not the poster: the cell carries the focus mark, so the row
       // follows all the way to number 10 (it stopped at about 6, where the posters left the screen).
-      const here = active && id === focusedId;
+      const here = id === focusedId;
       return <span key={id} className={"core-top10-cell" + (openId === id ? " is-open" : "") + (here ? " is-focused" : "")} style={{ "--i": rank } as CSSProperties}>
         <span className="core-top10-num" aria-hidden="true">{rank + 1}</span>
-        <CinemaCard item={item} id={id} focused={active && id === focusedId} saved={savedIds.has(cinemaId(item))}
+        <CinemaCard item={item} id={id} focused={here} saved={savedIds.has(cinemaId(item))}
           onOpen={onOpen} onFocusId={onFocusId} onPreview={onPreview} mark={marks[rank]} opens onWide={onWide} />
       </span>;
     })}</ShelfRail>
   </section>;
+});
+
+// Core 4.0.0 (tour item 16): the hero's title details live in a small store of their own. They arrive 270 ms after he stops on
+// a poster, the same moment the poster opens (posterOpen.ts, 250 ms); in 3.5.0 they were the page's own state, so the whole
+// page (every hook of StreamingProfile) ran again twice in the middle of the opening. Now only the hero's backdrop and its
+// title, which read the store, are drawn again.
+const useHomeHero = create<{ hero?: Hero }>(() => ({}));
+const setHomeHero = (next: Hero | ((previous?: Hero) => Hero)) =>
+  useHomeHero.setState((state) => ({ hero: typeof next === "function" ? next(state.hero) : next }));
+const useSelectedHero = (key: string | undefined) => useHomeHero((state) => key && state.hero?.key === key ? state.hero : undefined);
+function heroTitleOf(meta: Meta | undefined, origin: string, selected: Hero | undefined) {
+  const details = meta && (selected?.details ?? cachedTitleMetadata(origin, meta));
+  return { details, title: details?.meta ?? meta };
+}
+
+/** The one backdrop of Home, a title and its sources (CinemaHeroBackdrop), fed from the hero store on Home. */
+const HomeHeroBackdrop = memo(function HomeHeroBackdrop({ active, shown, homeMeta, homeOrigin, homeMetaKey, onDetail, detailSource, detailTrailer, trailers }: {
+  active: boolean; shown: boolean; homeMeta?: Meta; homeOrigin: string; homeMetaKey?: string;
+  /** On a title's page (or its sources): its own background and trailer. */ onDetail: boolean; detailSource?: string | null; detailTrailer?: string;
+  /** Background trailers may play now (the setting is on, nothing covers the page, no film is playing). */ trailers: boolean;
+}) {
+  const selected = useSelectedHero(homeMetaKey);
+  const { title } = heroTitleOf(homeMeta, homeOrigin, selected);
+  const background = stremioArtwork(title?.background ?? homeMeta?.background, "background", backdropPixels);
+  const homeBackdrop = selected || (background && decodedArtwork.has(background)) ? background : null;
+  const trailer = !trailers ? undefined : onDetail ? detailTrailer : selected && title ? trailerId(title) : undefined;
+  return <CinemaHeroBackdrop active={active} shown={shown} homePending={homeMeta ? selected?.details === undefined : undefined}
+    source={onDetail ? detailSource ?? null : homeBackdrop ?? null} trailer={trailer} />;
+});
+
+/** Home's title over the backdrop: logo, one line of facts and the description, cross-faded per title. */
+const HomeHeroTitle = memo(function HomeHeroTitle({ homeMeta, homeOrigin, homeMetaKey }: { homeMeta?: Meta; homeOrigin: string; homeMetaKey?: string }) {
+  const selected = useSelectedHero(homeMetaKey);
+  const { details, title } = heroTitleOf(homeMeta, homeOrigin, selected);
+  return <AnimatePresence initial={false} mode="wait">
+    {title && <motion.div key={homeMetaKey} className="cinema-hero-title" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: { duration: .1, ease: "easeIn" } }}
+      transition={{ duration: heroFade(), ease: "easeOut" }} data-hero-id={title.id}>
+      {/* Core 3.5.0 (drawing 56, note 21): the logo, one line of facts and the description; where he is shows once, under its card. */}
+      <TitleMetadata meta={title} home logoAbsent={details?.logoAbsent ?? false} />
+    </motion.div>}
+  </AnimatePresence>;
 });
 
 // App keeps this tab mounted once opened (keepAlive), so coming back never rebuilds or re-lays it out.
@@ -710,7 +764,6 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const retryShelfAfter = useRef(new Map<string, number>());
   const [homeResults, setHomeResults] = useState(() => warmHome(configured));
   const homeFailed = useRef(new Set<string>());
-  const [hero, setHero] = useState<Hero>();
   const [hoveredHomeItem, setHoveredHomeItem] = useState<CinemaItem>();
   const [homeLimit, setHomeLimit] = useState(homeBatchSize * 2);
   const homeEnd = useRef<HTMLDivElement>(null);
@@ -784,6 +837,8 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [removing, setRemoving] = useState<CinemaItem | null>(null);
   const [itemSheet, setItemSheet] = useState(false); // Core 2.3.0: X's Options for the focused title or download
+  const [fitSheet, setFitSheet] = useState<string | null>(null); // Core 4.0.0 (drawing 71): X on a title in the new rows
+  const [donePanel, setDonePanel] = useState<{ name: string } | null>(null); // Core 4.0.0 (drawing 71): after the credits
   const [titleSheet, setTitleSheet] = useState<{ item: CinemaItem; episode?: Video } | null>(null); // Core 2.4.0: X on a show or film
   // Core 3.5.0 (code check N1140): the tile's sheet that opened the folder picker, so the picker goes back to it and never
   // leaves a title's Options to open by itself later.
@@ -793,7 +848,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   // worked out where their content is known, further down, and fed back here).
   const [sectionModal, setSectionModal] = useState(false);
   const [wayModal, setWayModal] = useState(false);
-  const modal = !!(itemSheet || titleSheet || searchTyping || (sectionMenu && sectionModal) || extrasPopup || personPopup || folderPicker || downloadAction || torrentLoading || (wayDetails !== undefined && wayModal) || removing);
+  const modal = !!(itemSheet || fitSheet || donePanel || titleSheet || searchTyping || (sectionMenu && sectionModal) || extrasPopup || personPopup || folderPicker || downloadAction || torrentLoading || (wayDetails !== undefined && wayModal) || removing);
 
   // Core 3.4.0 (code check N1136): add-ons whose manifest couldn't be read (network not up yet after boot or wake) are
   // asked again 20 s later while the tab is shown, instead of staying missing until Core restarts.
@@ -1070,6 +1125,40 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const freshKey = useShowEpisodes((state) => Object.keys(state.known).length + ":" + Object.keys(state.watched).length);
   const viewing = useMemo(() => core ? freshFirst(viewingByTime, (entry) => freshShow(entry.meta.id)) : viewingByTime,
     [core, viewingByTime, freshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Core 4.0.0 (drawing 71, tour item 17): "How long have you got?" and "More like …" under Continue watching (fitRules.ts,
+  // FitRows.tsx). Finished titles (finished.ts, and films his Stremio account counts as watched) never come back in them.
+  useEffect(() => { loadFinished(profile); }, [profile]);
+  const finishedList = useFinished((state) => state.profile === profile ? state.list : NO_FINISHED);
+  const notThisSetting = useEternal("stremioNotThis");
+  const notThis = useMemo(() => notThisOf(notThisSetting), [notThisSetting]);
+  const savedFilter = fitFilterOf(useEternal("stremioTimeFilter"));
+  const [fitFilter, setFitFilter] = useState<FitFilter>(savedFilter);
+  useEffect(() => setFitFilter(savedFilter), [savedFilter]);
+  useEffect(() => { // saved a second after the last pick, so moving along the chips writes the settings once
+    if (fitFilter === savedFilter) return;
+    const timer = window.setTimeout(() => void setEternal({ stremioTimeFilter: fitFilter }), 1000);
+    return () => window.clearTimeout(timer);
+  }, [fitFilter, savedFilter]);
+  useEffect(() => { homeRailFocus.current.set(FIT_CHIPS, fitChipId(fitFilter)); }, [fitFilter]); // Down onto the chips lands on the pick
+  const finishedIds = useMemo(() => new Set([...finishedList.map((item) => item.id),
+    ...account.filter((item) => item.type === "movie" && (item.timesWatched ?? 0) > 0 && !item.position).map((item) => cinemaId({ meta: item as Meta }))]),
+  [finishedList, account]);
+  const fitItems = useMemo(() => {
+    const begun = viewing.map((entry): FitItem => {
+      const partial = entry.duration > 0 && entry.position > 0;
+      return { id: cinemaId(entry), type: entry.meta.type, begun: true, partial, position: entry.position, duration: entry.duration,
+        seconds: partial ? secondsLeft(entry.position, entry.duration) : lengthSeconds(entry.meta.runtime), updated: entry.updated, item: entry,
+        videoId: entry.meta.type === "series" ? entry.videoId : undefined,
+        video: entry.meta.type === "series" && entry.videoId ? { id: entry.videoId, title: entry.videoTitle } : undefined };
+    });
+    const rest = saved.map((item): FitItem => ({ id: cinemaId(item), type: item.meta.type, begun: false, partial: false, position: 0, duration: 0,
+      seconds: lengthSeconds(item.meta.runtime), item }));
+    return fitPool(begun, rest, finishedIds, notThis);
+  }, [viewing, saved, finishedIds, notThis]);
+  const fitShown = useMemo(() => fitRow(fitItems, fitFilter), [fitItems, fitFilter]);
+  const baseTitle = useMemo(() => likeBase(finishedList, notThis), [finishedList, notThis]);
+  const likeExclude = useMemo(() => new Set([...finishedIds, ...viewing.map(cinemaId)]), [finishedIds, viewing]);
+  const { items: likeItems, ready: likeReady } = useMoreLike(core ? baseTitle : null, addons, likeExclude, notThis);
   const playingId = (meta: Meta, video?: Video | null) => video?.id ?? meta.id;
   const remoteItem = ({ meta }: CinemaItem) => ({ id: meta.id, type: meta.type, name: meta.name, poster: meta.poster });
   const isSaved = (item: CinemaItem) => savedIds.has(cinemaId(item));
@@ -1394,6 +1483,16 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     scrobbler.current = null;
     const progress = lastProgress.current;
     if (playing && progress) record(playing, progress.position, progress.duration, true);
+    // Core 4.0.0 (drawing 71): a film or a show's last episode watched past its credits is finished: it leaves the new rows
+    // for good, "More like" starts from it, and the screen after the credits shows what's close to it (B goes home).
+    if (core && current && playing && progress && finishedAt(progress.position, progress.duration)) {
+      const finale = current.meta.type === "series" && isFinale(current.meta.videos, playing.id, Date.now());
+      if (afterCredits(current.meta.type, finale)) {
+        noteFinished(profile, finishedFrom(current.meta, Date.now()));
+        setDonePanel({ name: current.meta.name });
+        if (isTauri) void api.log("info", `[core:streams] finished ${current.meta.type === "series" ? "the last episode of " : ""}${current.meta.name}; after the credits: more like it`);
+      }
+    }
     if (current?.meta.type === "series" && playerBack === "detail") {
       restoringDetailFocus.current = remembered.current[`detail:${cinemaId(current)}`] || (episode ? `episode:${episode.id}` : "save");
     }
@@ -1648,27 +1747,29 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
 
   const highlighted = viewing.find((item) => focused === `history:${cinemaId(item)}`);
   const catalogFocus = homeRows.find(({ group }) => focused.startsWith(`${group}|`));
-  const homeFocus = highlighted ?? catalogFocus?.items.find((item) => focused === `${catalogFocus.group}|${cinemaId(item)}`);
+  const fitFocus = focused.startsWith(`${FIT_ROW}|`) ? fitShown.items.find((entry) => focused === `${FIT_ROW}|${entry.id}`)?.item : undefined;
+  const likeFocus = focused.startsWith(`${LIKE_ROW}|`) ? likeItems.find((item) => focused === `${LIKE_ROW}|${cinemaId(item)}`) : undefined;
+  const homeFocus = highlighted ?? catalogFocus?.items.find((item) => focused === `${catalogFocus.group}|${cinemaId(item)}`) ?? fitFocus ?? likeFocus;
   const homeItem = section === "home" && !route
     ? hoveredHomeItem ?? homeFocus ?? viewing[0] ?? shelvesContent[0]?.items[0] : undefined;
   const homeMeta = homeItem?.meta;
   const homeOrigin = homeItem?.addon ?? defaultMetaOrigin;
   const homeMetaKey = homeMeta && JSON.stringify([homeOrigin, homeMeta.type, homeMeta.id]);
-  const selectedHero = homeMetaKey && hero?.key === homeMetaKey ? hero : undefined;
-  const homeDetails = homeMeta && (selectedHero?.details ?? cachedTitleMetadata(homeOrigin, homeMeta));
-  const homeTitle = homeDetails?.meta ?? homeMeta;
-  const homeBackground = stremioArtwork(homeTitle?.background ?? homeMeta?.background, "background", backdropPixels);
-  const homeBackdrop = selectedHero || (homeBackground && decodedArtwork.has(homeBackground)) ? homeBackground : null;
+  // Core 4.0.0 (room, re-applied at the join): the monitor follows the title he rests on. The hero's details now live in the
+  // hero store (stremio slice); read once here, without subscribing, so StreamingProfile isn't drawn again when they land.
+  const followHero = useHomeHero.getState().hero;
+  const homeTitle = homeMeta ? heroTitleOf(homeMeta, homeOrigin, homeMetaKey && followHero?.key === homeMetaKey ? followHero : undefined).title : undefined;
+  useFollowFocus(active && homeFocus && homeTitle ? { kind: "film", meta: homeFocus === homeItem ? homeTitle : homeFocus.meta, stopped: highlighted as { position: number; duration: number; updated: number } | undefined } : null); // Core 4.0.0 (room)
   // Catalogue logos are available immediately. Keep the existing delay for an uncached backdrop.
   useEffect(() => {
     if (!active || !homeMeta || !homeMetaKey) return;
     let live = true;
     const delay = window.setTimeout(() => {
-      setHero((previous) => previous?.key === homeMetaKey ? previous : { key: homeMetaKey });
+      setHomeHero((previous) => previous?.key === homeMetaKey ? previous : { key: homeMetaKey });
       void getTitleMetadata(homeOrigin, homeMeta).then((details) => {
-        if (live) setHero({ key: homeMetaKey, details });
+        if (live) setHomeHero({ key: homeMetaKey, details });
       }, () => {
-        if (live) setHero({ key: homeMetaKey, details: null });
+        if (live) setHomeHero({ key: homeMetaKey, details: null });
       });
     }, 270);
     return () => { live = false; window.clearTimeout(delay); };
@@ -1946,7 +2047,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       }
     } else if (focused) setFocused("");
   }, [active, scene, modal, busy, section, genre, kind, discoveryShelf, provider, activeSeason, activeDownloadSeason, jobs.length, saved.length, libraryType, librarySort, viewing.length, activeDiscovery?.items.length, searchResults.length, shelvesContent, matchingSources, episode?.id,
-    preset.items.length, discoverFilter, watchlistOnly]); // Core 1.4.0
+    preset.items.length, discoverFilter, watchlistOnly, fitShown.items.length, likeItems.length]); // Core 1.4.0; 4.0.0: the new rows
   const back = () => {
     if (route === "sources") {
       // Back to the list, on the same episode, where the list was.
@@ -1993,6 +2094,7 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     if (action === "menu" && core && current && (route === "detail" || route === "sources")) { setTitleOptions(true); return; } // Core 2.3.0
     if (action === "menu" && sectionHasMenu) { setSectionMenu(true); return; }
     if (action === "x" && core && route !== "detail" && route !== "sources") { // Core 2.3.0: X opens this item's Options
+      if (!route && section === "home" && homeFocus && (fitFocus || likeFocus)) { setFitSheet(focused); return; } // Core 4.0.0 (drawing 71)
       const title = highlighted ?? itemFromFocus; // Core 2.4.0: a show or film: the whole title's Options
       if (title) { setTitleSheet({ item: title }); return; }
       if (!itemRows().length) return false;
@@ -2031,6 +2133,18 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       if (!core && (route === "detail" && !isSeries || route === "sources") && sourceId && streams.length) return ways.step(action === "rb" ? 1 : -1); // Core: quality (2.1.0: not in Core's look)
       if (route) return false;
       return nextSection(action === "rb" ? 1 : -1);
+    }
+    // Core 4.0.0 (drawing 71): left and right along the time chips go chip to chip (the next one is picked as it's reached),
+    // without measuring every card on the page; the "Show …" offer has nothing beside it.
+    if (scene === "home" && (action === "left" || action === "right") && (focused.startsWith(`${FIT_CHIPS}|`) || focused === FIT_OFFER_ID)) {
+      if (focused === FIT_OFFER_ID) return "edge";
+      const chips = Array.from(viewport.current?.querySelectorAll<HTMLElement>(`[data-cinema-home-rail="${FIT_CHIPS}"] > [data-cinema-focus]`) ?? []);
+      const next = chips[chips.findIndex((chip) => chip.dataset.cinemaFocus === focused) + (action === "right" ? 1 : -1)];
+      if (!next?.dataset.cinemaFocus) return "edge";
+      setDirection(action[0]);
+      remember(next.dataset.cinemaFocus);
+      next.focus({ preventScroll: true });
+      return;
     }
     if (scene === "home" && (action === "left" || action === "right") && focused) {
       const activeCard = viewport.current?.ownerDocument.activeElement;
@@ -2135,19 +2249,49 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
   const pill = (id: string, label: string, run: () => void, selected: boolean, count?: number) => <WatchPill key={id} id={id} label={label}
     count={count} active={selected} focused={active && focused === id} onFocusId={remember} onSelect={run} />;
   // The tiles' callbacks never change, so a memoised tile is rendered again only when its own state does.
-  const cardActions = useRef({ openItem, remember });
-  cardActions.current = { openItem, remember };
+  const cardActions = useRef({ openItem, remember, focused, preview: false });
+  cardActions.current = { openItem, remember, focused, preview: active && scene === "home" };
   const openCard = useCallback<OpenCard>((item, video) => cardActions.current.openItem(item, video), []);
   const focusCard = useCallback((id: string) => cardActions.current.remember(id), []);
+  // Core 4.0.0 (tour item 16): one callback for every row's mouse preview, whatever the page's state (see CinemaShelf).
+  const previewHome = useCallback((item: CinemaItem) => { if (cardActions.current.preview) setHoveredHomeItem(item); }, []);
+  // Core 4.0.0 (drawing 71): a pick on the chips; from the "Show …" offer, the focus goes to the chip it picked.
+  const pickFit = useCallback((next: FitFilter) => {
+    setFitFilter(next);
+    if (cardActions.current.focused !== FIT_OFFER_ID) return;
+    const chip = fitChipId(next);
+    cardActions.current.remember(chip);
+    requestAnimationFrame(() => viewport.current?.querySelector<HTMLElement>(`[data-cinema-focus="${CSS.escape(chip)}"]`)?.focus({ preventScroll: true }));
+  }, []);
+  /** Before a title leaves a row (X), the focus steps to the card beside it. */
+  const stepOff = (id: string) => {
+    const node = viewport.current?.querySelector<HTMLElement>(`[data-cinema-focus="${CSS.escape(id)}"]`);
+    const sibling = (node?.nextElementSibling ?? node?.previousElementSibling) as HTMLElement | null | undefined;
+    const next = sibling?.dataset.cinemaFocus ?? fitChipId(fitFilter);
+    remember(next);
+    requestAnimationFrame(() => viewport.current?.querySelector<HTMLElement>(`[data-cinema-focus="${CSS.escape(next)}"]`)?.focus({ preventScroll: true }));
+  };
+  const fitSheetItem = !fitSheet ? undefined : fitSheet.startsWith(`${FIT_ROW}|`)
+    ? fitItems.find((entry) => fitSheet === `${FIT_ROW}|${entry.id}`)?.item
+    : likeItems.find((item) => fitSheet === `${LIKE_ROW}|${cinemaId(item)}`);
+  const fitRows = (): SheetRow[] => {
+    const item = fitSheetItem;
+    if (!item || !fitSheet) return [];
+    const where = fitSheet;
+    return fitSheetRows({ likeRow: where.startsWith(`${LIKE_ROW}|`), base: baseTitle,
+      notThis: () => { stepOff(where); void setEternal({ stremioNotThis: addNotThis(notThis, cinemaId(item)) }); },
+      dropBase: () => { if (!baseTitle) return; stepOff(where); void setEternal({ stremioNotThis: dropBase(notThis, baseTitle.id) }); },
+      options: () => { setFitSheet(null); setTitleSheet({ item }); } });
+  };
   const card = (item: CinemaItem, group: string) => {
     const id = `${group}|${cinemaId(item)}`;
     return <CinemaCard key={id} item={item} id={id} focused={active && id === focused} saved={savedIds.has(cinemaId(item))}
       libraryProfile={group === "saved" ? profile : undefined} onOpen={openCard} onFocusId={focusCard} />;
   };
   const rail = (title: string, group: string, items: CinemaItem[], subtitle?: string, history = false, canFetchMore?: boolean) => <CinemaShelf key={group}
-    title={title} subtitle={subtitle} group={group} items={items} history={history} active={active}
-    focusedId={homeRailId(focused) === group ? focused : ""} savedIds={savedIds} onOpen={openCard} onFocusId={focusCard}
-    onPreview={active && scene === "home" ? setHoveredHomeItem : undefined}
+    title={title} subtitle={subtitle} group={group} items={items} history={history}
+    focusedId={rowFocus(active, focused, group, homeRailId)} savedIds={savedIds} onOpen={openCard} onFocusId={focusCard}
+    onPreview={previewHome}
     progressive={canFetchMore !== undefined} rememberedId={canFetchMore !== undefined ? homeRailFocus.current.get(group) : undefined}
     onMore={canFetchMore ? loadMoreShelf : undefined} />;
   const discoveredItems = activeDiscovery?.items ?? [];
@@ -2254,8 +2398,6 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       if (targetBounds.top < viewportBounds.top || targetBounds.bottom > viewportBounds.bottom) revealCinemaFocus(box, target);
     }
   };
-  const backdropTrailer = !backdropTrailers || modal || route === "player" ? undefined
-    : detailMeta ? trailerId(detailMeta) : selectedHero ? trailerId(homeTitle) : undefined;
   function downloadTitle(job: CinemaDownload) {
     return cinemaEpisodeDownload(job) ? job.media?.title ?? job.title.split(" · ")[0] : job.media?.title ?? job.title;
   }
@@ -2376,7 +2518,10 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       saveCinemaWatched(profile, next);
       return next;
     });
-    if (!after) { removeHistory(item); return; }
+    if (!after) { // Core 4.0.0 (drawing 71): a film or a show's last episode marked watched is finished
+      if (core) noteFinished(profile, finishedFrom(item.meta, Date.now()));
+      removeHistory(item); return;
+    }
     const entry: CinemaHistory = { ...item, videoId: after.id, videoTitle: after.title || after.name || item.meta.name, position: 0, duration: 0, updated: Date.now() };
     setHistory((previous) => {
       const next = [entry, ...previous.filter((other) => cinemaId(other) !== id)].slice(0, 70);
@@ -2492,9 +2637,10 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
     <CinemaLogoGlow />
     {visitedLibrary.current && createPortal(shownSaved.map(item => card(item, "saved")), libraryGrid)}
     {/* Always mounted: Home, a title and its sources share one backdrop, which stays still between them. */}
-    <CinemaHeroBackdrop active={active} shown={!!detailMeta || !route && section === "home"}
-      homePending={homeItem ? selectedHero?.details === undefined : undefined}
-      source={detailMeta ? stremioArtwork(detailMeta.background, "background", backdropPixels) : homeBackdrop} trailer={backdropTrailer} />
+    <HomeHeroBackdrop active={active} shown={!!detailMeta || !route && section === "home"} homeMeta={homeItem ? homeMeta : undefined} homeOrigin={homeOrigin}
+      homeMetaKey={homeItem ? homeMetaKey : undefined} trailers={backdropTrailers && !modal && route !== "player"}
+      onDetail={!!detailMeta} detailSource={detailMeta ? stremioArtwork(detailMeta.background, "background", backdropPixels) : undefined}
+      detailTrailer={detailMeta ? trailerId(detailMeta) : undefined} />
     {route === "player" && playing ?
       <CinemaPlayer key={`${playing.id}|${playing.url}`} data={playing} active={active} onClose={closePlayer} seekSeconds={seekSeconds}
         shoulderSeekSeconds={shoulderSeekSeconds}
@@ -2531,23 +2677,20 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
           </div>}
         {/* Home keeps the title's place from the first frame, so the rows never move down when it arrives. */}
         {!route && section === "home" && <div className="cinema-hero-titles">
-          <AnimatePresence initial={false} mode="wait">
-            {homeTitle && <motion.div key={homeMetaKey} className="cinema-hero-title" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: .1, ease: "easeIn" } }}
-              transition={{ duration: heroFade(), ease: "easeOut" }} data-hero-id={homeTitle.id}>
-              {/* Core 3.5.0 (drawing 56, note 21): the logo, one line of facts and the description; where he is shows once, under its card. */}
-              <TitleMetadata meta={homeTitle} home logoAbsent={homeDetails?.logoAbsent ?? false} />
-            </motion.div>}
-          </AnimatePresence>
+          <HomeHeroTitle homeMeta={homeMeta} homeOrigin={homeOrigin} homeMetaKey={homeMetaKey} />
         </div>}
         {!route && section === "livetv" ? <CoreLiveTv active={active && !modal} tabActive={active} /> : /* Core: Live TV */
         <SetupScroll className="cinema-scroll" key={!route && section === "downloads" ? section : scene} viewportRef={viewport} frameClassName="is-panel-list cinema-scroll-frame" label={title}>
           {!route && section === "home" && <>
             {/* Core 3.5.0 (note 25): no count of titles beside Continue watching. */}
             {viewing.length > 0 && rail(c("Continue watching"), "history", viewing, undefined, true)}
+            {/* Core 4.0.0 (drawing 71): the two new rows under Continue watching */}
+            {core && fitItems.length > 0 && <TimeFitRow row={fitShown} chipFocus={rowFocus(active, focused, FIT_CHIPS, homeRailId)}
+              cardFocus={rowFocus(active, focused, FIT_ROW, homeRailId)} onPick={pickFit} onFocusId={focusCard} onOpen={openCard} />}
+            {core && baseTitle && likeItems.length > 0 && rail(likeHeading(baseTitle.name), LIKE_ROW, likeItems, finishedLine(baseTitle.at))}
             {homeRows.map(({ group, label, items, nextOffset, top }) => top
-              ? <TopTenShelf key={group} type={top} title={label} group={group} items={items} active={active} focusedId={homeRailId(focused) === group ? focused : ""}
-                savedIds={savedIds} onOpen={openCard} onFocusId={focusCard} onPreview={active && scene === "home" ? setHoveredHomeItem : undefined} />
+              ? <TopTenShelf key={group} type={top} title={label} group={group} items={items} focusedId={rowFocus(active, focused, group, homeRailId)}
+                savedIds={savedIds} onOpen={openCard} onFocusId={focusCard} onPreview={previewHome} />
               : rail(label, group, items, undefined, false, nextOffset !== null))}
             {!shelvesContent.length && boardReady && <p className="aster-panel-copy">{t("No titles found")}</p>}
             {homeLimit < homePlan.length && <div className="cinema-home-end" ref={homeEnd} aria-hidden="true" />}
@@ -2797,6 +2940,10 @@ function StreamingProfile({ active, profile, setHomeWaiting }: { active: boolean
       folder: downloadFolder, pickFolder: () => { folderFromSheet.current = null; setTitleOptions(false); setFolderPicker("core"); },
       inLibrary: isSaved(current), toggleLibrary: () => saveItem(current), playBest: playBestNow,
     }} />}{/* Core 2.3.0: Start on a title (board T22Stremio) */}
+    {core && fitSheet && <OptionsSheet open context={fitSheetItem?.meta.name} sections={[{ rows: fitRows() }]} onClose={() => setFitSheet(null)} />}{/* Core 4.0.0 */}
+    {core && donePanel && route !== "player" && <FinishedPanel name={donePanel.name} items={likeItems} ready={likeReady} active={active && !fitSheet && !titleSheet}
+      onOpen={(item) => { setDonePanel(null); openItem(item); }} onHome={() => { setDonePanel(null); go(null); setSection("home"); }}
+      onNotThis={(item) => void setEternal({ stremioNotThis: addNotThis(notThis, cinemaId(item)) })} />}
     {core && itemSheet && <OptionsSheet open context={itemFromFocus?.meta.name ?? highlighted?.meta.name} sections={[{ rows: itemRows() }]} onClose={() => setItemSheet(false)} />}{/* Core 2.3.0 */}
     {core && titleSheetHost && <TitleSheet open={active} host={titleSheetHost} onClose={() => setTitleSheet(null)} />}{/* Core 2.4.0: X on a whole show or film */}
     {removing && <WatchRemoveConfirm name={removing.meta.name} onRemove={() => { if (isSaved(removing)) saveItem(removing); }} onClose={() => setRemoving(null)} />}{/* Core 1.4.0 */}

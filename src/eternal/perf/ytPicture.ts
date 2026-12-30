@@ -1,6 +1,6 @@
 // Core 3.4.0 (board M34Sharper, YouTube): HDR for ordinary video and a sharper picture, a trial, both off at first. The
 // pass itself runs inside Core's YouTube page (src-tauri/src/eternal/yt_picture.js); this file holds the two switches
-// (Settings › Video, labelled as a trial) and writes the page's minute-by-minute cost into the log beside the game that
+// (since 4.0.0 in the YouTube page's X sheet, youtube/YouTubeSheet.tsx; they left Settings › Video) and writes the page's minute-by-minute cost into the log beside the game that
 // is running, so the trial on his PC can say whether it runs well. If it doesn't, it doesn't ship.
 import { api, isTauri } from "../../api";
 import { patchAster } from "../../aster";
@@ -28,18 +28,6 @@ export async function setYtPicture(change: { hdr?: boolean; sharper?: boolean })
   try { await patchAster({ coreYouTubePicture: next }); }
   catch (error) { settingNotSaved(t("YouTube's picture"), () => setYtPicture(change), error, "yt-picture"); return; }
   if (isTauri) void core<boolean>("yt_picture_set", next).catch(() => {});
-}
-
-/** Settings › Video: the two switches, each working without the other. */
-export function ytPictureRows() {
-  const now = ytPicture();
-  return [
-    { kind: "group" as const, label: t("YouTube, a trial") },
-    { kind: "toggle" as const, id: "core-yt-hdr", label: t("HDR for ordinary video"), detail: t("Brighter lights and deeper color. A video made in HDR is left alone."),
-      value: now.hdr, set: (value: boolean) => void setYtPicture({ hdr: value }) },
-    { kind: "toggle" as const, id: "core-yt-sharper", label: t("Sharper picture"), detail: t("Below 4K only. Its cost beside a game goes in the log."),
-      value: now.sharper, set: (value: boolean) => void setYtPicture({ sharper: value }) },
-  ];
 }
 
 let watching = false;

@@ -1,0 +1,61 @@
+/* Core 4.0.0 (play slice, board M40Gauges; loop "Forza's gauges" in M40Motion2, 5.2 s): drawn at 1920 by 1080. The revs bar's
+   30 segments light in 60 ms each (white to 19, amber to 26, red for the last four); at red the gear turns red, rises 120 px and
+   fades in 140 ms, and the next one comes up from 150 px below with one small overshoot in 320 ms. Only transform and opacity
+   move. The race row sits 40 px higher than drawn, so the bottom 96 px stay free for the strip. */
+.play-page.play-gauges { --pu: var(--u, calc(100vh / 1080)); --pp: var(--px, calc(var(--pu) * var(--dock-scale, 1)));
+  position: absolute; inset: 0 0 calc(96 * var(--pu)) 0; color: #f4f4f1; overflow: hidden; font-variant-numeric: tabular-nums; }
+
+.play-gauge-revs { position: absolute; left: calc(96 * var(--pu)); top: calc(60 * var(--pu)); display: flex; gap: calc(10 * var(--pu)); }
+.play-gauge-revs i { position: relative; width: calc(47.6 * var(--pu)); height: calc(120 * var(--pu)); border-radius: calc(10 * var(--pu));
+  background: rgb(244 244 241 / .12); overflow: hidden; }
+.play-gauge-revs u { position: absolute; inset: 0; border-radius: inherit; opacity: 0; background: #f4f4f1; transition: opacity 60ms linear; }
+.play-gauge-revs i:nth-child(n+20) u { background: #F5B84B; }
+.play-gauge-revs i:nth-child(n+27) u { background: #E0314A; }
+.play-gauge-revs i:not(.is-off) u { opacity: 1; }
+
+.play-gauge-speed b, .play-gauge-gear b { position: absolute; top: calc(232 * var(--pu)); font-size: calc(470 * var(--pp)); line-height: 1; font-weight: 700; }
+.play-gauge-speed b { left: calc(96 * var(--pu)); letter-spacing: -.05em; }
+.play-gauge-speed span, .play-gauge-gear span { position: absolute; top: calc(694 * var(--pu)); font-size: calc(80 * var(--pp)); line-height: 1.25;
+  font-weight: 650; color: var(--dock-ink-2, rgb(244 244 241 / .72)); }
+.play-gauge-speed span { left: calc(110 * var(--pu)); }
+.play-gauge-gear b { right: calc(96 * var(--pu)); text-align: right; }
+.play-gauge-gear b.is-red { color: #E0314A; }
+.play-gauge-gear span { right: calc(96 * var(--pu)); }
+.play-gauge-gear b.is-leaving { animation: play-gear-out 140ms cubic-bezier(.4, 0, 1, 1) both; }
+.play-gauge-gear b.is-coming { animation: play-gear-in 320ms cubic-bezier(.3, 1.45, .5, 1) both; }
+@keyframes play-gear-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(calc(-120 * var(--pu))); } }
+@keyframes play-gear-in { from { opacity: 0; transform: translateY(calc(150 * var(--pu))); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  @keyframes play-gear-out { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes play-gear-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+.play-gauge-tires i { position: absolute; width: calc(84 * var(--pu)); height: calc(170 * var(--pu)); border-radius: calc(26 * var(--pu));
+  background: rgb(244 244 241 / .06); box-shadow: inset 0 0 0 calc(9 * var(--pu)) #4fd58b; }
+.play-gauge-tires i:nth-child(1) { left: calc(1070 * var(--pu)); top: calc(250 * var(--pu)); }
+.play-gauge-tires i:nth-child(2) { left: calc(1220 * var(--pu)); top: calc(250 * var(--pu)); }
+.play-gauge-tires i:nth-child(3) { left: calc(1070 * var(--pu)); top: calc(470 * var(--pu)); }
+.play-gauge-tires i:nth-child(4) { left: calc(1220 * var(--pu)); top: calc(470 * var(--pu)); }
+.play-gauge-tires i.is-warm { box-shadow: inset 0 0 0 calc(9 * var(--pu)) #F5B84B; }
+.play-gauge-tires i.is-hot { box-shadow: inset 0 0 0 calc(9 * var(--pu)) #E0314A; }
+.play-gauge-tires span { position: absolute; left: calc(1098.8 * var(--pu)); width: calc(176.3 * var(--pu)); top: calc(694 * var(--pu)); text-align: center;
+  font-size: calc(64 * var(--pp)); line-height: 1.25; font-weight: 650; color: var(--dock-ink-2, rgb(244 244 241 / .72)); }
+
+.play-gauge-race > b, .play-gauge-race .is-best b { position: absolute; top: calc(820 * var(--pu)); font-size: calc(76 * var(--pp)); line-height: 1.25; font-weight: 700; white-space: nowrap; }
+.play-gauge-race .is-lap { left: calc(96 * var(--pu)); }
+.play-gauge-race .is-position { left: 0; right: 0; text-align: center; }
+.play-gauge-race .is-best b { right: calc(96 * var(--pu)); }
+.play-gauge-race .is-best span { position: absolute; right: calc(96 * var(--pu)); top: calc(912 * var(--pu)); font-size: calc(44 * var(--pp)); line-height: 1.25;
+  font-weight: 600; color: var(--dock-ink-3, rgb(244 244 241 / .58)); }
+
+/* The one step in the game, until the numbers arrive */
+.play-gauge-setup { position: absolute; inset: 0; }
+.play-gauge-setup h1 { position: absolute; left: calc(96 * var(--pu)); top: calc(80 * var(--pu)); margin: 0; font-size: calc(80 * var(--pp)); line-height: 1.25; font-weight: 700; }
+.play-gauge-setup p { position: absolute; left: calc(98 * var(--pu)); top: calc(190 * var(--pu)); margin: 0; font-size: calc(50 * var(--pp)); line-height: 1.25;
+  font-weight: 550; color: var(--dock-ink-2, rgb(244 244 241 / .72)); }
+.play-gauge-setup ol { position: absolute; left: calc(96 * var(--pu)); right: calc(96 * var(--pu)); top: calc(330 * var(--pu)); margin: 0; padding: 0; list-style: none; }
+.play-gauge-setup li { position: relative; display: flex; align-items: baseline; height: calc(150 * var(--pu)); font-size: calc(64 * var(--pp)); line-height: 1.25; }
+.play-gauge-setup li + li::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-38 * var(--pu)); height: calc(2 * var(--pu)); background: rgb(244 244 241 / .12); }
+.play-gauge-setup li b { width: calc(94 * var(--pu)); font-weight: 700; color: #E0314A; }
+.play-gauge-setup li strong { font-weight: 650; }
+.play-gauge-setup li em { margin-left: auto; font-style: normal; font-weight: 700; }

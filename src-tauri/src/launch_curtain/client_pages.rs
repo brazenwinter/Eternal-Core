@@ -6,20 +6,25 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Page { SignIn, BattleNet, EaLibrary, Store }
+enum Page { SignIn, BattleNet, EaLibrary, Store, RockstarSignIn, Rockstar }
 
 /// With the game's program running, its client in front has nothing to ask. Never for longer than this.
 const LONGEST: Duration = Duration::from_secs(90);
 
 impl Page {
-    /// Nothing is looked at before this. Battle.net's automatic sign-in was gone in under four seconds.
+    fn signs_in(self) -> bool { matches!(self, Page::SignIn | Page::RockstarSignIn) }
+
+    /// Nothing is looked at before this. Battle.net's automatic sign-in was gone in under four seconds. Rockstar's took eight at
+    /// most in six launches of Andrea's, and seven to nine more went by before it started the game.
     fn settles(self) -> Duration {
-        Duration::from_secs(match self { Page::SignIn => 6, Page::BattleNet | Page::EaLibrary => 5, Page::Store => 10 })
+        Duration::from_secs(match self { Page::SignIn => 6, Page::BattleNet | Page::EaLibrary => 5, Page::Store => 10,
+            Page::RockstarSignIn => 9, Page::Rockstar => 12 })
     }
 
     /// After this long the page is taken for a question.
     fn patience(self) -> Duration {
-        Duration::from_secs(match self { Page::SignIn => 6, Page::BattleNet => 20, Page::EaLibrary => 12, Page::Store => 45 })
+        Duration::from_secs(match self { Page::SignIn => 6, Page::BattleNet => 20, Page::EaLibrary => 12, Page::Store => 45,
+            Page::RockstarSignIn => 9, Page::Rockstar => 20 })
     }
 }
 
@@ -39,8 +44,10 @@ pub(super) fn draws_its_own(name: &str) -> bool { ubisoft_ui(name) || store_clie
 fn page_of(name: &str, title: &str, ea_library: bool, shown: bool) -> Option<Page> {
     let title = title.trim().to_lowercase();
     if name == "battle.net.exe" && sign_in_title(&title) { return Some(Page::SignIn); }
+    if name == "socialclubhelper.exe" && sign_in_title(&title) { return Some(Page::RockstarSignIn); }
     if shown { return None; }
     match name {
+        "socialclubhelper.exe" if title == "rockstar games launcher" => Some(Page::Rockstar),
         "battle.net.exe" if title == "battle.net" => Some(Page::BattleNet),
         "eadesktop.exe" if ea_library => Some(Page::EaLibrary),
         _ => store_client(name).then_some(Page::Store),
@@ -49,8 +56,10 @@ fn page_of(name: &str, title: &str, ea_library: bool, shown: bool) -> Option<Pag
 
 fn stays_under(page: Page, there: Duration, game_alive: impl FnOnce() -> bool, asks: impl FnOnce() -> bool) -> bool {
     if there < page.settles() { return true; }
-    if page == Page::SignIn { return false; }
-    if there < LONGEST && game_alive() { return true; }
+    if page.signs_in() { return false; }
+    // Rockstar's launcher starts the game's program and can still ask something, about the saves for one: a field to write in is
+    // never kept under the launch window.
+    if there < LONGEST && game_alive() { return page != Page::Rockstar || !asks(); }
     !asks() && there < page.patience()
 }
 
@@ -66,10 +75,10 @@ pub(super) fn waits(target: &Target, hwnd: HWND, pid: u32, name: &str) -> bool {
     let known = seen.iter().position(|page| page.window == hwnd as isize && page.pid == pid);
     // Once shown it stays shown for this launch.
     if known.is_some_and(|at| seen[at].shown) { return false; }
-    let shown = seen.iter().any(|page| page.pid == pid && page.shown && page.page != Page::SignIn);
+    let shown = seen.iter().any(|page| page.pid == pid && page.shown && !page.page.signs_in());
     let Some(page) = page_of(name, &crate::launcher::window_title(hwnd), name == "eadesktop.exe" && connect_home(hwnd), shown)
         else { return false };
-    if page != Page::SignIn && interactive_window(hwnd) { return false; }
+    if !page.signs_in() && interactive_window(hwnd) { return false; }
     let at = match known {
         Some(at) if seen[at].page == page && now.saturating_duration_since(seen[at].looked) <= FRESH => at,
         _ => {
@@ -85,7 +94,10 @@ pub(super) fn waits(target: &Target, hwnd: HWND, pid: u32, name: &str) -> bool {
     let alive = &mut entry.alive;
     let under = stays_under(page, there, || match *alive {
         Some((at, answer)) if now.saturating_duration_since(at) < FRESH => answer,
-        _ => { let answer = game_process_alive(target); *alive = Some((now, answer)); answer }
+        _ => { 
+            // Rockstar's own starter lives in the game's folder and is there from the first moment: it is not the game.
+            let answer = if page == Page::Rockstar { own_process_alive(target, clients::launcher_image) } else { game_process_alive(target) };
+            *alive = Some((now, answer)); answer }
     }, || asks_for_text(hwnd));
     if !under {
         entry.shown = true;
@@ -141,6 +153,9 @@ fn a_clients_own_pages_are_told_from_the_ones_the_player_opened() {
     assert_eq!(page_of("eadesktop.exe", "EA", false, false), None, "the small windows have their own rule");
     assert_eq!(page_of("epicgameslauncher.exe", "Epic Games Launcher", false, false), Some(Page::Store));
     assert_eq!(page_of("upc.exe", "Ubisoft Connect", false, false), None);
+    assert_eq!(page_of("socialclubhelper.exe", "Rockstar Games - Accedi", false, false), Some(Page::RockstarSignIn));
+    assert_eq!(page_of("socialclubhelper.exe", "Rockstar Games Launcher", false, false), Some(Page::Rockstar));
+    assert_eq!(page_of("socialclubhelper.exe", "Rockstar Games Launcher", false, true), None);
 }
 
 #[test]
@@ -157,6 +172,11 @@ fn a_clients_page_is_held_while_it_works_and_never_for_good() {
     assert!(stays_under(Page::BattleNet, s(30), yes, never), "the game is loading");
     assert!(!stays_under(Page::BattleNet, s(90), never, no));
     assert!(!stays_under(Page::Store, s(10), no, yes), "a sign-in");
+    // Red Dead Redemption 2: signed in after four seconds, the game's program eight seconds later, its window at twenty-three.
+    assert!(stays_under(Page::RockstarSignIn, s(8), never, never) && !stays_under(Page::RockstarSignIn, s(9), never, never));
+    assert!(stays_under(Page::Rockstar, s(11), never, never) && stays_under(Page::Rockstar, s(23), yes, no));
+    assert!(!stays_under(Page::Rockstar, s(23), yes, yes), "it asks while the game's program is there");
+    assert!(!stays_under(Page::Rockstar, s(12), no, yes) && !stays_under(Page::Rockstar, s(20), no, no), "a question about the saves");
     assert!(stays_under(Page::Store, s(44), no, no) && !stays_under(Page::Store, s(45), no, no));
 }
 

@@ -13,3 +13,17 @@ export function dropRows<R>(entries: readonly R[], focused: number, lastStart: n
   const showing = entries.slice(start, start + room);
   return { start, showing, more: Math.max(0, entries.length - start - showing.length) };
 }
+
+/** Core 4.0.0 (his 3.5.0 tour 4, "Still bugged": while it opens, day headings showed before their rows, over an empty box):
+ *  the drop's list in drawing order, each heading carrying the order of the row under it, so the two arrive together (the
+ *  opening's stagger reads `order`, core-activities.css). A heading is drawn above the first row of each run of one heading. */
+export type DropItem<R> = { kind: "heading"; heading: string; row: R; order: number } | { kind: "row"; row: R; order: number };
+export function dropItems<R>(showing: readonly R[], headingOf: (row: R) => string): DropItem<R>[] {
+  const out: DropItem<R>[] = [];
+  showing.forEach((row, order) => {
+    const heading = headingOf(row);
+    if (order === 0 || headingOf(showing[order - 1]) !== heading) out.push({ kind: "heading", heading, row, order });
+    out.push({ kind: "row", row, order });
+  });
+  return out;
+}

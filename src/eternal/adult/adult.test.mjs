@@ -188,4 +188,7 @@ test("review: Aster Vision, uBlock Origin Lite and autoconsent are in the in-app
   assert.match(credits, /lozaza\("Aster Vision", "Aster"\)/);
   assert.match(credits, /project\("uBlock Origin Lite", "https:\/\/github\.com\/uBlockOrigin\/uBOL-home"\)/);
   assert.match(credits, /project\("autoconsent", "https:\/\/github\.com\/duckduckgo\/autoconsent"\)/);
+  // Core 4.0.0 review: SponsorBlock's data (CC BY-NC-SA 4.0) and the RetroAchievements guides (GPL-3.0) in the app's credits too.
+  assert.match(credits, /project\("SponsorBlock", "https:\/\/sponsor\.ajay\.app\/"\)/);
+  assert.match(credits, /project\("RetroAchievements guides", "https:\/\/github\.com\/RetroAchievements\/guides\/wiki"\)/);
 });

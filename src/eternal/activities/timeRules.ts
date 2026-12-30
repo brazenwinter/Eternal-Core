@@ -36,10 +36,12 @@ export function dayLabel(key: string, now: number, locale?: string) {
     year: year === new Date(now).getFullYear() ? undefined : "numeric" });
 }
 
-/** The time at a row's right: its clock time, and for the focused row of today how long ago ("3:00 AM · 1 min ago"). */
-export function rowWhen(at: number, now: number, options: { format: ClockFormat; focused?: boolean; ago: (at: number) => string; locale?: string }) {
+/** The time at a row's right: its clock time, and for the focused row of today how long ago ("3:00 AM · 1 min ago").
+ *  Core 4.0.0 (his 3.5.0 tour 4, "Still bugged"): `short` keeps it to the clock time even on the focused row, so the title
+ *  keeps the room (the drop's rows are narrow: "11:18 PM · 12 min ago" left the focused title the least of it). */
+export function rowWhen(at: number, now: number, options: { format: ClockFormat; focused?: boolean; short?: boolean; ago: (at: number) => string; locale?: string }) {
   const time = clockTime(at, options.format, options.locale);
-  return options.focused && daysAgo(at, now) === 0 ? `${time} · ${options.ago(at)}` : time;
+  return options.focused && !options.short && daysAgo(at, now) === 0 ? `${time} · ${options.ago(at)}` : time;
 }
 
 /** The clock header's lines: "3:01 AM" and "Tuesday, December 22". */

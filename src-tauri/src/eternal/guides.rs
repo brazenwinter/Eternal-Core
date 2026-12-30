@@ -1,8 +1,10 @@
-//! Guides for the game being played (Core 1.4.0, the Now playing card's guide): a walkthrough video from
-//! YouTube's public search, its chapters, and Steam Community guides, read from the public pages the way a
-//! browser would, with no sign-in, no key and nothing stored here (the frontend keeps answers for a day).
-//! Every reading is best effort: a page that changed shape gives an empty answer, never an error to the
-//! player beyond "nothing found".
+//! Guides for the game being played (Core 1.4.0, the Now playing card's guide): Steam Community guides, read from the
+//! public pages with no sign-in and no key, and (Core 4.0.0) the names of the walkthrough videos Core knows, from
+//! YouTube's own oEmbed answer. Core 4.0.0 stopped reading YouTube's search and watch pages with a browser's name
+//! (YouTube's policy): walkthroughs play in YouTube's own player on the TV. Core 4.0.0 also reads the game's own manual
+//! from his RomM server (read only) and draws its pages for the monitor's Guide page with Windows' own PDF reader.
+//! Every reading is best effort: a page that changed shape gives an empty answer, never an error to the player beyond
+//! "nothing found".
 
 use serde::Serialize;
 use serde_json::Value;
@@ -21,10 +23,6 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::bui
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Video { pub id: String, pub title: String, pub channel: Option<String>, pub seconds: Option<u64> }
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Chapter { pub title: String, pub at: u64 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -51,110 +49,47 @@ fn video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// The JSON object a YouTube page assigns to `name` (ytInitialData, ytInitialPlayerResponse).
-fn embedded_json(html: &str, name: &str) -> Option<Value> {
-    let start = html.find(&format!("{name} = ")).map(|at| at + name.len() + 3)
-        .or_else(|| html.find(&format!("{name}=")).map(|at| at + name.len() + 1))?;
-    let rest = html[start..].trim_start();
-    serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()
+// ——— Walkthrough videos (Core 4.0.0) ———
+// YouTube's policy (second-screen-design-4.0.0.md): no changed or hidden player, stored data 30 days at most. Core no
+// longer reads YouTube's search or watch pages with a browser's name. A walkthrough is a video he picked before or one a
+// guide links; it plays in YouTube's own player on the TV (Core's YouTube page), and its name comes from YouTube's own
+// oEmbed answer (title and channel, nothing else), which the front end keeps for at most 30 days.
+
+static OEMBED: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder()
+    .user_agent(concat!("Core/", env!("CARGO_PKG_VERSION")))
+    .timeout(Duration::from_secs(10))
+    .build()
+    .unwrap_or_default());
+
+/// YouTube's oEmbed address for one video.
+pub fn oembed_url(id: &str) -> Option<String> {
+    video_id(id).then(|| format!("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{id}"))
 }
 
-/// Every object under `value` that has `key`, depth first, at most `max`.
-fn objects_with<'a>(value: &'a Value, key: &str, out: &mut Vec<&'a Value>, max: usize) {
-    if out.len() >= max { return; }
-    match value {
-        Value::Object(map) => {
-            if let Some(found) = map.get(key) { out.push(found); }
-            for child in map.values() { objects_with(child, key, out, max); }
-        }
-        Value::Array(items) => for item in items { objects_with(item, key, out, max); },
-        _ => {}
+/// Title and channel from an oEmbed answer.
+pub fn read_oembed(id: &str, answer: &Value) -> Option<Video> {
+    let title = answer.get("title")?.as_str()?.trim();
+    if title.is_empty() { return None; }
+    Some(Video {
+        id: id.to_string(),
+        title: title.chars().take(200).collect(),
+        channel: answer.get("author_name").and_then(Value::as_str).map(|name| name.trim().chars().take(80).collect()).filter(|name: &String| !name.is_empty()),
+        seconds: None,
+    })
+}
+
+/// The names of the walkthrough videos Core already knows (at most six), from YouTube's oEmbed. A video YouTube doesn't
+/// name (removed, private) is left out.
+pub async fn videos(ids: &[String]) -> Result<Vec<Video>, String> {
+    let mut out = Vec::new();
+    for id in ids.iter().filter(|id| video_id(id)).take(6) {
+        let Some(url) = oembed_url(id) else { continue };
+        let Ok(response) = OEMBED.get(url).send().await else { continue };
+        if !response.status().is_success() { continue; }
+        let Ok(answer) = response.json::<Value>().await else { continue };
+        if let Some(video) = read_oembed(id, &answer) { out.push(video); }
     }
-}
-
-fn text_of(value: &Value) -> Option<String> {
-    if let Some(simple) = value.get("simpleText").and_then(Value::as_str) { return Some(simple.trim().to_string()); }
-    let runs = value.get("runs")?.as_array()?;
-    let joined: String = runs.iter().filter_map(|run| run.get("text").and_then(Value::as_str)).collect();
-    let joined = joined.trim().to_string();
-    (!joined.is_empty()).then_some(joined)
-}
-
-/// "3:58:00" → 14280.
-fn clock_seconds(text: &str) -> Option<u64> {
-    let parts: Vec<u64> = text.trim().split(':').map(|part| part.trim().parse::<u64>().ok()).collect::<Option<_>>()?;
-    if parts.is_empty() || parts.len() > 3 { return None; }
-    Some(parts.iter().fold(0, |total, part| total * 60 + part))
-}
-
-fn parse_search(html: &str) -> Vec<Video> {
-    let Some(data) = embedded_json(html, "ytInitialData") else { return Vec::new() };
-    let mut renderers = Vec::new();
-    objects_with(&data, "videoRenderer", &mut renderers, 40);
-    let mut videos: Vec<Video> = renderers.into_iter().filter_map(|renderer| {
-        let id = renderer.get("videoId")?.as_str()?;
-        if !video_id(id) { return None; }
-        Some(Video {
-            id: id.to_string(),
-            title: renderer.get("title").and_then(text_of)?.chars().take(200).collect(),
-            channel: renderer.get("ownerText").or_else(|| renderer.get("longBylineText")).and_then(text_of).map(|name| name.chars().take(80).collect()),
-            seconds: renderer.get("lengthText").and_then(text_of).and_then(|text| clock_seconds(&text)),
-        })
-    }).collect();
-    videos.dedup_by(|a, b| a.id == b.id);
-    // A walkthrough runs long: prefer the videos of an hour or more, in YouTube's order.
-    videos.sort_by_key(|video| if video.seconds.unwrap_or(0) >= 3600 { 0 } else if video.seconds.unwrap_or(0) >= 900 { 1 } else { 2 });
-    videos.truncate(6);
-    videos
-}
-
-pub async fn videos(query: &str) -> Result<Vec<Video>, String> {
-    let query: String = query.chars().filter(|ch| !ch.is_control()).take(120).collect();
-    if query.trim().is_empty() { return Ok(Vec::new()); }
-    let url = reqwest::Url::parse_with_params("https://www.youtube.com/results", &[("search_query", query.as_str())])
-        .map_err(|error| error.to_string())?;
-    Ok(parse_search(&page(url.as_str()).await?))
-}
-
-/// "12:34 Title" lines of a description, when the video has no chapter list of its own.
-fn description_chapters(text: &str) -> Vec<Chapter> {
-    let mut chapters = Vec::new();
-    for line in text.lines() {
-        let line = line.trim().trim_start_matches(['-', '•', '*', '(', '[']).trim();
-        let Some(end) = line.find(|ch: char| !(ch.is_ascii_digit() || ch == ':')) else { continue };
-        let (stamp, rest) = line.split_at(end);
-        if !stamp.contains(':') { continue; }
-        let Some(at) = clock_seconds(stamp) else { continue };
-        let title = rest.trim_start_matches([')', ']', ' ', '-', '–', '—', ':', '|']).trim();
-        if title.is_empty() { continue; }
-        if chapters.last().is_some_and(|last: &Chapter| last.at >= at) { continue; }
-        chapters.push(Chapter { title: title.chars().take(120).collect(), at });
-    }
-    if chapters.len() >= 3 { chapters } else { Vec::new() }
-}
-
-fn parse_watch(html: &str) -> Vec<Chapter> {
-    if let Some(data) = embedded_json(html, "ytInitialData") {
-        let mut found = Vec::new();
-        objects_with(&data, "chapterRenderer", &mut found, 400);
-        let chapters: Vec<Chapter> = found.into_iter().filter_map(|chapter| Some(Chapter {
-            title: chapter.get("title").and_then(text_of)?.chars().take(120).collect(),
-            at: chapter.get("timeRangeStartMillis")?.as_u64()? / 1000,
-        })).collect();
-        if chapters.len() >= 2 {
-            let mut unique: Vec<Chapter> = Vec::new();
-            for chapter in chapters { if !unique.iter().any(|seen| seen.at == chapter.at) { unique.push(chapter); } }
-            return unique;
-        }
-    }
-    embedded_json(html, "ytInitialPlayerResponse")
-        .and_then(|player| player.get("videoDetails")?.get("shortDescription")?.as_str().map(description_chapters))
-        .unwrap_or_default()
-}
-
-pub async fn chapters(video: &str) -> Result<Vec<Chapter>, String> {
-    if !video_id(video) { return Err("Not a video".into()); }
-    Ok(parse_watch(&page(&format!("https://www.youtube.com/watch?v={video}&hl=en")).await?))
+    Ok(out)
 }
 
 fn clean(text: &str) -> String { text.split_whitespace().collect::<Vec<_>>().join(" ") }
@@ -250,26 +185,185 @@ pub async fn read(id: &str) -> Result<GuideText, String> {
     Ok(parse_guide(&page(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}&l=english")).await?))
 }
 
+// ——— The game's own manual from his RomM server (Core 4.0.0, board M40Map) ———
+// Read only: the PDF is copied once into Core's own folder (`<Core>\Guides\Manuals`, never OneDrive) and its pages are
+// drawn there as pictures by Windows' own PDF reader (Windows.Data.Pdf), which the monitor's page shows. Nothing on the
+// server is changed, and only a file RomM files as a manual (or RomM's own manual) is ever read: never a game file.
+
+/// A manual Core found for a game: the RomM game it belongs to and its page count.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Manual { pub rom: u64, pub pages: u32 }
+
+static MANUALS: std::sync::Mutex<Vec<(String, Option<Manual>)>> = std::sync::Mutex::new(Vec::new());
+
+fn manuals_dir() -> Option<std::path::PathBuf> {
+    let dir = super::core_folders::root()?.join("Guides").join("Manuals");
+    (!super::core_folders::is_onedrive(&dir)).then_some(dir)
+}
+
+/// Where a manual's copy and its drawn pages go.
+pub fn manual_pdf_in(dir: &std::path::Path, rom: u64) -> std::path::PathBuf { dir.join(format!("{rom}.pdf")) }
+pub fn manual_page_in(dir: &std::path::Path, rom: u64, page: u32, width: u32) -> std::path::PathBuf {
+    dir.join(rom.to_string()).join(format!("{page}-{width}.png"))
+}
+/// Page widths the monitor asks for: a page at 1080p, and the same page made bigger with R2.
+pub fn page_width(asked: u32) -> u32 { asked.clamp(400, 2400) / 100 * 100 }
+
+/// The RomM game a library game came from: the marker Core wrote beside a multi-file game, else the server's single
+/// file of the same name for the same console.
+pub fn rom_for(file_name: &str, console: &str, marker: Option<u64>, server: &[(u64, String, String)]) -> Option<u64> {
+    marker.or_else(|| server.iter().find(|(_, name, on)| on == console && name.eq_ignore_ascii_case(file_name)).map(|(id, _, _)| *id))
+}
+
+async fn find_manual(app: &tauri::AppHandle, game_id: &str, address: &str) -> Result<Option<Manual>, String> {
+    use tauri::Manager;
+    let (rom_path, console) = {
+        let state = app.state::<crate::store::AppState>();
+        let Some(game) = crate::find_game(&state, game_id) else { return Ok(None) };
+        if game.source != "custom" { return Ok(None); }
+        let user = state.user.lock().map_err(|_| "busy".to_string())?;
+        let Some(entry) = user.custom.iter().find(|entry| entry.id == game.source_id) else { return Ok(None) };
+        let Some(path) = entry.rom_path.clone() else { return Ok(None) };
+        (path, game.emulation_platform.clone().unwrap_or_default())
+    };
+    let base = super::romm::server(address)?;
+    super::romm::authorization()?;
+    let path = std::path::Path::new(&rom_path);
+    let file_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let marker = super::romm_files::marker_near(path).map(|marker| marker.rom);
+    let server: Vec<(u64, String, String)> = if marker.is_some() { Vec::new() } else {
+        super::romm::games(&base, false).await?.into_iter().map(|game| (game.id, game.file_name, game.console)).collect()
+    };
+    let Some(rom) = rom_for(&file_name, &console, marker, &server) else { return Ok(None) };
+    let detail = super::romm_files::detail(&base, rom).await?;
+    let (url, size, hashes) = if let Some(file) = super::romm_files::manual_file(&detail) {
+        (super::romm_files::file_url(&base, rom, &file), file.size, file.hashes.clone())
+    } else if let Some(resource) = super::romm_files::manual_resource(&detail) {
+        (super::romm_files::manual_resource_url(&base, &resource), None, super::romm_files::Hashes::default())
+    } else {
+        crate::log::info(&format!("[core:guide] manual: RomM game {rom} has none"));
+        return Ok(None);
+    };
+    let dir = manuals_dir().ok_or("Core's folder isn't there")?;
+    let pdf = manual_pdf_in(&dir, rom);
+    if !tokio::fs::metadata(&pdf).await.is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+        let label = format!("manual for RomM game {rom}");
+        super::romm_files::fetch(&url, &pdf, size, &hashes, &label, &mut |_: u64| true).await?;
+    }
+    let counted = pdf.clone();
+    let pages = tauri::async_runtime::spawn_blocking(move || pdf_pages::count(&counted)).await.map_err(|_| "busy".to_string())??;
+    crate::log::info(&format!("[core:guide] manual: RomM game {rom}, {pages} pages"));
+    Ok((pages > 0).then_some(Manual { rom, pages }))
+}
+
+/// The manual of a library game, if his RomM has one (asked once per game per run).
+pub async fn manual(app: &tauri::AppHandle, game_id: &str, address: &str) -> Result<Option<Manual>, String> {
+    if let Some((_, known)) = MANUALS.lock().ok().and_then(|list| list.iter().find(|(id, _)| id == game_id).cloned()) { return Ok(known); }
+    let found = find_manual(app, game_id, address).await?;
+    if let Ok(mut list) = MANUALS.lock() {
+        list.retain(|(id, _)| id != game_id);
+        list.push((game_id.to_string(), found.clone()));
+        if list.len() > 64 { list.remove(0); }
+    }
+    Ok(found)
+}
+
+/// One page of a manual Core copied, drawn `width` pixels wide; the picture's path (allowed for the pages' frame).
+pub async fn manual_page(app: &tauri::AppHandle, rom: u64, page: u32, width: u32) -> Result<String, String> {
+    use tauri::Manager;
+    let known = MANUALS.lock().ok().is_some_and(|list| list.iter().any(|(_, manual)| manual.as_ref().is_some_and(|manual| manual.rom == rom && page < manual.pages)));
+    if !known { return Err("That page isn't there".into()); }
+    let dir = manuals_dir().ok_or("Core's folder isn't there")?;
+    let width = page_width(width);
+    let (pdf, png) = (manual_pdf_in(&dir, rom), manual_page_in(&dir, rom, page, width));
+    if !png.is_file() {
+        let target = png.clone();
+        tauri::async_runtime::spawn_blocking(move || pdf_pages::draw(&pdf, page, width, &target)).await.map_err(|_| "busy".to_string())??;
+    }
+    app.asset_protocol_scope().allow_file(&png).map_err(|error| error.to_string())?;
+    Ok(png.to_string_lossy().into_owned())
+}
+
+#[cfg(windows)]
+mod pdf_pages {
+    use std::path::Path;
+    use windows::core::HSTRING;
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::FileAccessMode;
+    use windows::Storage::Streams::{DataReader, FileRandomAccessStream, InMemoryRandomAccessStream};
+
+    fn open(pdf: &Path) -> windows::core::Result<PdfDocument> {
+        let stream = FileRandomAccessStream::OpenAsync(&HSTRING::from(pdf.as_os_str()), FileAccessMode::Read)?.join()?;
+        PdfDocument::LoadFromStreamAsync(&stream)?.join()
+    }
+
+    pub fn count(pdf: &Path) -> Result<u32, String> {
+        open(pdf).and_then(|document| document.PageCount()).map_err(|error| format!("Windows couldn't read the manual ({})", error.code()))
+    }
+
+    pub fn draw(pdf: &Path, page: u32, width: u32, target: &Path) -> Result<(), String> {
+        let run = || -> windows::core::Result<Vec<u8>> {
+            let document = open(pdf)?;
+            let page = document.GetPage(page)?;
+            let options = PdfPageRenderOptions::new()?;
+            options.SetDestinationWidth(width)?;
+            let out = InMemoryRandomAccessStream::new()?;
+            page.RenderWithOptionsToStreamAsync(&out, &options)?.join()?;
+            let size = out.Size()? as u32;
+            let reader = DataReader::CreateDataReader(&out.GetInputStreamAt(0)?)?;
+            reader.LoadAsync(size)?.join()?;
+            let mut bytes = vec![0u8; size as usize];
+            reader.ReadBytes(&mut bytes)?;
+            Ok(bytes)
+        };
+        let bytes = run().map_err(|error| format!("Windows couldn't draw the page ({})", error.code()))?;
+        if bytes.is_empty() { return Err("Windows drew an empty page".into()); }
+        if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
+        let temp = target.with_extension("png.tmp");
+        std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
+        std::fs::rename(&temp, target).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+mod pdf_pages {
+    use std::path::Path;
+    pub fn count(_pdf: &Path) -> Result<u32, String> { Err("Manuals are read on Windows".into()) }
+    pub fn draw(_pdf: &Path, _page: u32, _width: u32, _target: &Path) -> Result<(), String> { Err("Manuals are read on Windows".into()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn reads_clocks_and_description_chapters() {
-        assert_eq!(clock_seconds("3:58:00"), Some(14280));
-        assert_eq!(clock_seconds("12:05"), Some(725));
-        let chapters = description_chapters("Intro\n0:00 Start\n12:30 Back to Vectera\n1:02:30 - Into the Unknown\nThanks!");
-        assert_eq!(chapters.len(), 3);
-        assert_eq!(chapters[2], Chapter { title: "Into the Unknown".into(), at: 3750 });
+    fn walkthroughs_are_named_by_youtubes_oembed_only() {
+        assert_eq!(oembed_url("abcdefghijk").as_deref(),
+            Some("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk"));
+        assert!(oembed_url("bad").is_none());
+        assert!(oembed_url("abc/efghijk").is_none());
+        let answer = serde_json::json!({"title": "Lantern Keep full walkthrough", "author_name": "Someone", "html": "<iframe></iframe>"});
+        let video = read_oembed("abcdefghijk", &answer).unwrap();
+        assert_eq!(video.title, "Lantern Keep full walkthrough");
+        assert_eq!(video.channel.as_deref(), Some("Someone"));
+        assert!(read_oembed("abcdefghijk", &serde_json::json!({"title": " "})).is_none());
     }
 
     #[test]
-    fn reads_a_search_page() {
-        let html = r#"<script>var ytInitialData = {"contents":{"list":[{"videoRenderer":{"videoId":"abcdefghijk","title":{"runs":[{"text":"Starfield full walkthrough"}]},"ownerText":{"runs":[{"text":"Someone"}]},"lengthText":{"simpleText":"3:58:00"}}},{"videoRenderer":{"videoId":"bad"}}]}};</script>"#;
-        let videos = parse_search(html);
-        assert_eq!(videos.len(), 1);
-        assert_eq!(videos[0].seconds, Some(14280));
-        assert_eq!(videos[0].channel.as_deref(), Some("Someone"));
+    fn a_manual_is_found_by_its_marker_or_its_file_and_drawn_in_cores_folder() {
+        let server = vec![(7, "Game (USA).chd".to_string(), "ps1".to_string()), (8, "Game (USA).chd".to_string(), "saturn".to_string())];
+        assert_eq!(rom_for("Game (USA).chd", "saturn", None, &server), Some(8));
+        assert_eq!(rom_for("game (usa).CHD", "ps1", None, &server), Some(7));
+        assert_eq!(rom_for("Other.chd", "ps1", None, &server), None);
+        assert_eq!(rom_for("Game.m3u", "ps1", Some(42), &server), Some(42));
+        let dir = std::path::Path::new(r"C:\Users\v\AppData\Local\Core\Guides\Manuals");
+        assert_eq!(manual_pdf_in(dir, 42), dir.join("42.pdf"));
+        assert_eq!(manual_page_in(dir, 42, 5, 1200), dir.join("42").join("5-1200.png"));
+        assert!(!super::super::core_folders::in_onedrive(dir, &[]));
+        assert_eq!(page_width(10), 400);
+        assert_eq!(page_width(1234), 1200);
+        assert_eq!(page_width(9000), 2400);
     }
 
     #[test]

@@ -225,8 +225,8 @@ fn scan_stores(settings: &Settings, steam_profile: Option<u64>, wanted: &(dyn Fn
 }
 
 pub fn custom_game(c: &CustomGame) -> Game {
-    let size = c.rom_path.as_deref().and_then(|path| std::fs::metadata(path).ok())
-        .filter(|entry| entry.is_file()).map(|entry| entry.len());
+    let size = c.rom_path.as_deref().and_then(|path| std::fs::metadata(path).ok().filter(|entry| entry.is_file())
+        .map(|entry| crate::xenia_achievements::game_size(Path::new(path), entry.len())));
     custom_game_of_size(c, size)
 }
 

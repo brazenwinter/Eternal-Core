@@ -56,23 +56,29 @@ fn board_of(maker: &str, product: &str, board_maker: &str, board: &str) -> Optio
     let [maker, product, board_maker, board] = [maker, product, board_maker, board].map(|text| text.trim().to_uppercase());
     let limits = |min, battery, charger| Limits { min, battery, charger };
     // ASUS names itself on every desktop board too: only the code of the handheld itself counts.
-    if board_maker.starts_with("ASUS") && board.starts_with("RC7") {
-        return Some(if board.starts_with("RC71") || board.starts_with("RC72") { Board::Asus(limits(7, 25, 30), [15, 15]) }
-            else if board.starts_with("RC73XA") { Board::Asus(limits(7, 25, 35), [14, 19]) }
-            // RC73YA confirmed 5 W to Panel de Control while it went on drawing about 20.
+    let code = if board.starts_with("RC7") { board.as_str() } else { product.split([' ', '_']).find(|word| word.starts_with("RC7")).unwrap_or_default() };
+    if (board_maker.starts_with("ASUS") || maker.starts_with("ASUS")) && !code.is_empty() {
+        return Some(if code.starts_with("RC71") || code.starts_with("RC72") { Board::Asus(limits(7, 25, 30), [15, 15]) }
+            else if code.starts_with("RC73XA") || code.starts_with("RC74XA") { Board::Asus(limits(7, 25, 35), [14, 19]) }
+            // The ROG Xbox Ally went on drawing about 20 W when Panel de Control asked for 5: under what the firmware takes for the
+            // boosts it keeps its own numbers. With the boosts of the X it is asked for nothing it refuses, up to ASUS' own 20 W.
+            else if code.starts_with("RC73YA") { Board::Asus(limits(7, 20, 20), [14, 19]) }
             else { Board::Programs });
     }
     if maker == "LENOVO" {
         return match product.as_str() {
             "83E1" => Some(Board::Lenovo(limits(5, 30, 30))),
-            "83L3" | "83N6" => Some(Board::Lenovo(limits(5, 33, 40))),
+            "83L3" | "83N6" | "83Q2" | "83Q3" => Some(Board::Lenovo(limits(5, 33, 40))),
             "83N0" | "83N1" => Some(Board::Lenovo(limits(5, 30, 35))),
             _ => None,
         };
     }
     if maker.starts_with("MICRO-STAR") { return product.contains("CLAW").then_some(Board::Programs); }
-    if maker.starts_with("ZOTAC") { return product.contains("GAMING ZONE").then_some(Board::Programs); }
-    ["AYANEO", "AYADEVICE", "GPD", "ONE-NETBOOK", "ONEXPLAYER", "AOKZOE"].iter().any(|name| maker.starts_with(name)).then_some(Board::Programs)
+    // The Zone is also sold under its factory's name, with its board as the only word of what it is.
+    if [&maker, &board_maker].iter().any(|name| name.starts_with("ZOTAC") || name.starts_with("PC PARTNER")) {
+        return (product.contains("GAMING ZONE") || board == "G0A1W").then_some(Board::Programs);
+    }
+    ["AYA", "GPD", "ONE-NETBOOK", "ONEXPLAYER", "AOKZOE"].iter().any(|name| maker.starts_with(name)).then_some(Board::Programs)
 }
 
 /// Read once: a PC does not become another one while Aster runs.
@@ -101,7 +107,7 @@ fn on_charger() -> bool {
 fn on_charger() -> bool { false }
 
 /// The makers' programs by their Start menu names, and the one people put in their place.
-const PROGRAMS: [&str; 6] = ["armoury crate", "legion space", "msi center m", "ayaspace", "onexconsole", "handheld companion"];
+const PROGRAMS: [&str; 7] = ["armoury crate", "legion space", "msi center m", "ayaspace", "onexconsole", "one launcher", "handheld companion"];
 
 fn named_as_maker_app(name: &str) -> bool {
     let name = name.trim().to_lowercase();
@@ -138,7 +144,7 @@ pub(crate) async fn handheld_set_charge(on: bool) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(move || power::set_charge(on)).await.ok().flatten().ok_or_else(|| CHARGE_REFUSED.into())
 }
 
-pub(crate) use power::{sleeping, start, stop, woke};
+pub(crate) use power::{leave, sleeping, start, stop, woke};
 
 #[cfg(not(windows))]
 mod power {
@@ -148,6 +154,7 @@ mod power {
     pub(super) fn set_limit(_: Option<u32>) -> Option<Status> { None }
     pub(super) fn set_charge(_: bool) -> Option<Status> { None }
     pub(crate) fn start(_: &tauri::AppHandle) {}
+    pub(crate) fn leave(_: &std::path::Path) {}
     pub(crate) fn stop() {}
     pub(crate) fn sleeping() {}
     pub(crate) fn woke() {}
@@ -220,21 +227,32 @@ mod power {
         match (board, now.mode) {
             (Board::Lenovo(_), None) => false,
             (Board::Lenovo(_), Some(mode)) if mode != lenovo::CUSTOM => true,
+            // An Ally may have the three limits without telling them (handheld_asus.rs).
+            (Board::Asus(..), _) => true,
             _ => written.is_none() || limit.rails.iter().all(|watts| *watts > 0),
         }
     }
 
     /// Whether the device still has what Aster gave it.
-    fn held(board: Board, now: &Reading, written: Option<[u32; 3]>) -> bool {
+    fn held(board: Board, now: &Reading, mode: Option<u32>, written: Option<[u32; 3]>) -> bool {
         // On a Legion Go the numbers stay readable in every profile and count in one.
         (!matches!(board, Board::Lenovo(_)) || now.mode == Some(lenovo::CUSTOM))
-            && written.is_none_or(|rails| now.limit.is_some_and(|limit| limit.rails == rails))
+            && written.is_none_or(|rails| now.limit.is_some_and(|limit| match board {
+                // Not told by an Ally: another profile chosen meanwhile is what shows that something else set them.
+                Board::Asus(..) => limit.rails.iter().zip(rails).all(|(now, given)| *now == given || *now == 0)
+                    && (now.mode == mode || !limit.rails.contains(&0)),
+                _ => limit.rails == rails,
+            }))
     }
 
     /// How the device goes back: the profile it was in, which brings its own limits, or the three numbers it had.
     fn way_back(board: Board, before: &Applied) -> Order {
         match board {
-            Board::Asus(..) => match before.mode { Some(mode) if mode <= 2 => Order::Mode(mode), _ => Order::Rails(before.rails) },
+            Board::Asus(..) => match before.mode {
+                Some(mode) if mode <= 2 => Order::Mode(mode),
+                _ if before.rails.iter().all(|watts| *watts > 0) => Order::Rails(before.rails),
+                _ => Order::Mode(0),
+            },
             _ if before.mode == Some(lenovo::CUSTOM) && before.rails.iter().all(|watts| *watts > 0) => Order::Rails(before.rails),
             _ => Order::Mode(lenovo::plain_profile(before.mode)),
         }
@@ -248,6 +266,34 @@ mod power {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fresh()),
             Err(error) => Err(error),
         }
+    }
+
+    /// Gives the device what it had. False: something else changed it, and it is left. None: it did not answer or accept.
+    fn undo(board: Board, applied: &Applied, patience: Duration, blind: impl FnOnce()) -> Option<bool> {
+        let now = device(board, Order::Read, patience).filter(|now| known(board, now, applied.written))?;
+        if !held(board, &now, applied.mode, applied.written) { return Some(false); }
+        // An Ally that does not tell its numbers goes through another profile: ended halfway, nobody knows whose it is.
+        if matches!(board, Board::Asus(..)) && now.limit.is_some_and(|limit| limit.rails.contains(&0)) { blind(); }
+        let mut after = device(board, way_back(board, applied), patience);
+        // The firmware kept the numbers when its profile was chosen again.
+        if matches!(board, Board::Asus(..)) && applied.rails.iter().all(|watts| *watts > 0)
+            && after.is_some_and(|after| after.limit.is_some_and(|limit| !limit.rails.contains(&0)) && held(board, &after, applied.mode, applied.written)) {
+            after = device(board, Order::Rails(applied.rails), patience);
+        }
+        after.map(|_| true)
+    }
+
+    /// Aster is being uninstalled: the maker's limits, when an Aster that was ended could not give them back.
+    pub(crate) fn leave(data: &Path) {
+        let Some(board) = board().filter(|board| *board != Board::Programs) else { return };
+        let file = data.join("power-limit.json");
+        let Ok(mut note) = read_note(&file, kind(board)) else { return };
+        let Some(applied) = note.applied else { return };
+        let Some(ours) = undo(board, &applied, PATIENCE, || {}) else { return };
+        note.applied = None;
+        if !ours && applied.written.is_some() { note.chosen = None; }
+        if note.chosen.is_none() { let _ = std::fs::remove_file(&file); }
+        else if let Ok(bytes) = serde_json::to_vec(&note) { let _ = write_whole(&file, &bytes); }
     }
 
     impl Work {
@@ -273,7 +319,7 @@ mod power {
             // Moving the slider again keeps what the device had before the first move.
             // The custom profile of a Legion Go is Aster's doing: with other numbers in it, the profile before is still the
             // one to go back to.
-            let before = old.filter(|applied| held(self.board, &now, applied.written)
+            let before = old.filter(|applied| held(self.board, &now, applied.mode, applied.written)
                     || (matches!(self.board, Board::Lenovo(_)) && now.mode == Some(lenovo::CUSTOM)))
                 .unwrap_or(Applied { mode: now.mode, rails: limit.rails, written: None });
             self.note.applied = Some(Applied { written: None, ..before });
@@ -296,17 +342,14 @@ mod power {
         fn give_back(&mut self, why: &str, patience: Duration) {
             let Some(applied) = self.note.applied else { return };
             // What the device did not take back stays written down: the next start tries again.
-            let late = || crate::log::warn(&format!("handheld: the maker's limits are not back yet ({why})"));
-            let Some(now) = device(self.board, Order::Read, patience).filter(|now| known(self.board, now, applied.written)) else { return late() };
-            let ours = held(self.board, &now, applied.written);
-            if ours {
-                let mut after = device(self.board, way_back(self.board, &applied), patience);
-                // The firmware kept the numbers when its profile was chosen again.
-                if matches!(self.board, Board::Asus(..)) && after.is_some_and(|after| held(self.board, &after, applied.written)) {
-                    after = device(self.board, Order::Rails(applied.rails), patience);
-                }
-                if after.is_none() { return late(); }
-            }
+            let back = undo(self.board, &applied, patience, || {
+                self.note.applied = Some(Applied { written: None, ..applied });
+                self.save();
+            });
+            let Some(ours) = back else { return crate::log::warn(&format!("handheld: the maker's limits are not back yet ({why})")) };
+            // Changed by the person or by the maker's program: the next start must not write over it. Not when it is the
+            // charger that changed it, nor when the device refused Aster's before anything was written.
+            if !ours && applied.written.is_some() && on_charger() == CHARGER.load(Ordering::Acquire) { self.note.chosen = None; }
             self.note.applied = None;
             self.save();
             crate::log::info(&format!("handheld: {} ({why})", if ours { "the maker's limits are back" } else { "the limit was changed by something else, left as it is" }));
@@ -315,7 +358,7 @@ mod power {
         /// Something else set the limit: the player's goes back to «Automatic» and nothing is written over it.
         fn step_aside(&mut self, now: &Reading) -> bool {
             let Some(applied) = self.note.applied else { return false };
-            if applied.written.is_none() || !known(self.board, now, applied.written) || held(self.board, now, applied.written) { return false; }
+            if applied.written.is_none() || !known(self.board, now, applied.written) || held(self.board, now, applied.mode, applied.written) { return false; }
             // The firmware changes it with the charger, and Aster is about to answer to that.
             if on_charger() != CHARGER.load(Ordering::Acquire) { return false; }
             self.note.applied = None;
@@ -431,7 +474,9 @@ mod power {
     }
 
     pub(crate) fn start(app: &AppHandle) {
-        let Some(board @ (Board::Asus(..) | Board::Lenovo(_))) = board() else { return };
+        let Some(board) = board() else { return };
+        crate::log::info(&format!("handheld: {board:?}"));
+        if board == Board::Programs { return; }
         let Some(state) = app.try_state::<AppState>() else { return };
         let file = state.dir().join("power-limit.json");
         let note = match read_note(&file, kind(board)) {
@@ -439,7 +484,6 @@ mod power {
             // Written over, it could take away the only word of what the device had before.
             Err(error) => return crate::log::warn(&format!("handheld: the power limit written down cannot be read, left alone this time ({error})")),
         };
-        crate::log::info(&format!("handheld: {board:?}"));
         let waiting = note.chosen.is_some() || note.applied.is_some();
         *lock() = Some(Work { app: app.clone(), file, board, note });
         follow_charger();
@@ -516,8 +560,13 @@ mod power {
 
         #[test]
         fn a_limit_changed_by_something_else_is_not_asters() {
+            let held = |board, now: &Reading, written| held(board, now, Some(0), written);
             assert!(held(ally(), &reading(Some(0), [10, 15, 15]), Some([10, 15, 15])));
             assert!(!held(ally(), &reading(Some(0), [18, 25, 30]), Some([10, 15, 15])));
+            // An Ally that does not tell its numbers: the profile says whether something else changed them.
+            assert!(held(ally(), &reading(Some(0), [0; 3]), Some([0; 3])));
+            assert!(!held(ally(), &reading(Some(1), [0; 3]), Some([0; 3])));
+            assert!(!held(legion(), &reading(Some(lenovo::CUSTOM), [0; 3]), Some([10; 3])));
             // Ended in the middle of a write: it is put back whatever it reads.
             assert!(held(ally(), &reading(Some(0), [10, 25, 30]), None));
             // On a Legion Go the numbers are still there after somebody chose another profile.
@@ -545,6 +594,7 @@ mod power {
             // A manual profile brings no limits of its own.
             assert_eq!(way_back(ally(), &before(Some(4), [18, 25, 30])), Order::Rails([18, 25, 30]));
             assert_eq!(way_back(ally(), &before(None, [18, 25, 30])), Order::Rails([18, 25, 30]));
+            assert_eq!(way_back(ally(), &before(None, [0; 3])), Order::Mode(0));
             assert_eq!(way_back(legion(), &before(Some(3), [0; 3])), Order::Mode(3));
             assert_eq!(way_back(legion(), &before(Some(lenovo::CUSTOM), [20, 25, 30])), Order::Rails([20, 25, 30]));
             // Never a zero, never the profile these models do not support.
@@ -602,18 +652,22 @@ mod tests {
         assert_eq!(watts("RC71L"), Some((Limits { min: 7, battery: 25, charger: 30 }, [15, 15])));
         assert_eq!(watts("RC72LA"), watts("RC71L"));
         assert_eq!(watts("RC73XA"), Some((Limits { min: 7, battery: 25, charger: 35 }, [14, 19])));
-        // Its answers were not true: its program only.
-        assert_eq!(board_of(ASUS, "", ASUS, "RC73YA"), Some(Board::Programs));
-        for product in ["83E1", "83L3", "83N6", "83N0", "83N1"] { assert!(matches!(board_of("LENOVO", product, "LENOVO", ""), Some(Board::Lenovo(_))), "{product}"); }
+        assert_eq!(watts("RC74XA"), watts("RC73XA"));
+        assert_eq!(watts("RC73YA"), Some((Limits { min: 7, battery: 20, charger: 20 }, [14, 19])));
+        // The code is in the name of the PC too. One nobody has measured yet has its program only.
+        assert_eq!(board_of(ASUS, "ROG Xbox Ally RC73YA_RC73YA", "", ""), board_of(ASUS, "", ASUS, "RC73YA"));
+        assert_eq!(board_of(ASUS, "", ASUS, "RC75XA"), Some(Board::Programs));
+        for product in ["83E1", "83L3", "83N6", "83Q2", "83Q3", "83N0", "83N1"] { assert!(matches!(board_of("LENOVO", product, "LENOVO", ""), Some(Board::Lenovo(_))), "{product}"); }
         for (maker, product) in [("Micro-Star International Co., Ltd.", "Claw 8 AI+ A2VM"), ("AYANEO", "AYANEO 2S"), ("GPD", "G1618-04"),
             ("ONE-NETBOOK", "ONEXPLAYER X1 A"), ("AOKZOE", "AOKZOE A1 Pro"), ("ZOTAC", "ZOTAC GAMING ZONE")] {
             assert_eq!(board_of(maker, product, maker, ""), Some(Board::Programs), "{product}");
         }
+        assert_eq!(board_of("PC Partner Limited", "", "PC Partner Limited", "G0A1W"), Some(Board::Programs));
     }
 
     #[test]
     fn the_range_of_every_model_makes_sense() {
-        for (maker, product, board) in [("ASUS", "", "RC71L"), ("ASUS", "", "RC72LA"), ("ASUS", "", "RC73XA"), ("LENOVO", "83E1", ""), ("LENOVO", "83L3", ""), ("LENOVO", "83N0", "")] {
+        for (maker, product, board) in [("ASUS", "", "RC71L"), ("ASUS", "", "RC72LA"), ("ASUS", "", "RC73XA"), ("ASUS", "", "RC73YA"), ("LENOVO", "83E1", ""), ("LENOVO", "83L3", ""), ("LENOVO", "83N0", "")] {
             let Some(Board::Asus(limits, _) | Board::Lenovo(limits)) = board_of(maker, product, maker, board) else { panic!("{product}{board}") };
             assert!(limits.min >= 5 && limits.min < limits.battery && limits.battery <= limits.charger && limits.charger <= 40);
         }
@@ -621,7 +675,7 @@ mod tests {
 
     #[test]
     fn a_makers_program_is_known_by_its_whole_name() {
-        for name in ["Armoury Crate", "Armoury Crate SE", " armoury crate se ", "Legion Space", "MSI Center M", "AYASpace", "OneXConsole", "Handheld Companion"] {
+        for name in ["Armoury Crate", "Armoury Crate SE", " armoury crate se ", "Legion Space", "MSI Center M", "AYASpace", "OneXConsole", "One Launcher", "Handheld Companion"] {
             assert!(named_as_maker_app(name), "{name}");
         }
         for name in ["Armoury Cratex", "MSI Center", "MSI Center Master", "Legion", "Lenovo Legion Space", ""] { assert!(!named_as_maker_app(name), "{name}"); }

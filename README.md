@@ -1,12 +1,14 @@
 <div align="center">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/logo-light.svg"><img src="docs/readme/logo-dark.svg" width="240" alt="Aster"></picture>
 <br><br>
-<a href="https://github.com/LoZazaMastro/Aster/releases/latest/download/Aster-Setup.exe"><img src="docs/readme/button-download.png" height="30" alt="Download for Windows"></a>&nbsp;<a href="https://ko-fi.com/lozazamastro"><img src="docs/readme/button-kofi.png" height="30" alt="Support on Ko-fi"></a>
+<a href="https://github.com/LoZazaMastro/Aster/releases/latest/download/Aster-Setup.exe"><img src="docs/readme/button-download.png" height="30" alt="Download"></a>&nbsp;<a href="https://lozazamastro.github.io/Aster/guide/"><img src="docs/readme/button-guide.png" height="30" alt="User guide"></a>&nbsp;<a href="https://ko-fi.com/lozazamastro"><img src="docs/readme/button-kofi.png" height="30" alt="Support on Ko-fi"></a>
+<br><br>
+<a href="#aster-vision">Aster Vision</a> · <a href="#control-center">Control Center</a> · <a href="#controllers">Controllers</a> · <a href="#stores">Stores</a> · <a href="#performance">Performance</a> · <a href="#gaming-mode">Gaming Mode</a> · <a href="#emulation">Emulation</a> · <a href="#music">Music and films</a>
 </div>
 
 <br>
 
-<img src="docs/readme/aster.svg" width="100%" alt="Aster. The console your PC was hiding.">
+<p><a id="top" href="https://lozazamastro.github.io/Aster/"><img src="docs/readme/top.svg" width="100%" align="top" alt="The console your PC was hiding."></a><a id="aster-vision" href="https://lozazamastro.github.io/Aster/guide/aster-vision/"><img src="docs/readme/aster-vision.svg" width="100%" align="top" alt="Aster Vision. Aster, inside the game."></a><a id="windows" href="https://lozazamastro.github.io/Aster/guide/control-center/"><img src="docs/readme/windows.svg" width="100%" align="top" alt="See everything you have open."></a><a id="play" href="https://lozazamastro.github.io/Aster/guide/library/"><img src="docs/readme/play.svg" width="100%" align="top" alt="To play, you just press A."></a><a id="control-center" href="https://lozazamastro.github.io/Aster/guide/control-center/"><img src="docs/readme/control-center.svg" width="100%" align="top" alt="Press Home, and the game waits for you."></a><a id="controllers" href="https://lozazamastro.github.io/Aster/guide/controller/"><img src="docs/readme/controllers.svg" width="100%" align="top" alt="Every game works with your controller."></a><a id="stores" href="https://lozazamastro.github.io/Aster/guide/library/"><img src="docs/readme/stores.svg" width="100%" align="top" alt="Every store. One shelf."></a><a id="game-page" href="https://lozazamastro.github.io/Aster/guide/library/"><img src="docs/readme/game-page.svg" width="100%" align="top" alt="And each one has its own page."></a><a id="performance" href="https://lozazamastro.github.io/Aster/guide/performance/"><img src="docs/readme/performance.svg" width="100%" align="top" alt="If you want more frames, you just add them."></a><a id="gaming-mode" href="https://lozazamastro.github.io/Aster/guide/gaming-mode/"><img src="docs/readme/gaming-mode.svg" width="100%" align="top" alt="Turn on the PC, and you're already in Aster."></a><a id="emulation" href="https://lozazamastro.github.io/Aster/guide/emulation/"><img src="docs/readme/emulation.svg" width="100%" align="top" alt="Your old games have a place here too."></a><a id="music" href="https://lozazamastro.github.io/Aster/guide/music/"><img src="docs/readme/music.svg" width="100%" align="top" alt="When you're not playing, there's everything else."></a><a id="end" href="https://lozazamastro.github.io/Aster/"><img src="docs/readme/end.svg" width="100%" align="top" alt="Free. Open source. Yours."></a></p>
 
 <br>
 
@@ -107,7 +109,7 @@ Browse films and series, view title details and select a stream to play in Aster
 <br>
 
 <div align="center">
-<a href="https://github.com/LoZazaMastro/Aster/releases/latest/download/Aster-Setup.exe"><img src="docs/readme/button-download.png" height="30" alt="Download for Windows"></a>&nbsp;<a href="https://ko-fi.com/lozazamastro"><img src="docs/readme/button-kofi.png" height="30" alt="Support on Ko-fi"></a>
+<a href="https://github.com/LoZazaMastro/Aster/releases/latest/download/Aster-Setup.exe"><img src="docs/readme/button-download.png" height="30" alt="Download"></a>&nbsp;<a href="https://lozazamastro.github.io/Aster/guide/"><img src="docs/readme/button-guide.png" height="30" alt="User guide"></a>&nbsp;<a href="https://ko-fi.com/lozazamastro"><img src="docs/readme/button-kofi.png" height="30" alt="Support on Ko-fi"></a>
 </div>
 
 <br>

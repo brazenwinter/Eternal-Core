@@ -15,7 +15,9 @@ import type { QuickDevice } from "../../components/QuickSettingsControls";
 import { HoldRing, usePressHold } from "../hold";
 import { CONFIRM_MS, WidgetOptionsSheet, useWidgetOptions, type SheetRow } from "./options";
 import "./widgets23.css";
-import { sendPipCommand, sendPipVolume, usePipState, PIP_COMMAND_EVENT, type PipState } from "../media/pip";
+import { sendPipBalance, sendPipCommand, sendPipVolume, usePipState, PIP_COMMAND_EVENT, type PipState } from "../media/pip";
+import { BALANCE_STEP, balanceLine, balanceZone, placeWords } from "../media/pipGames"; // Core 4.0.0 (tour 19, drawing 72)
+import "./pipBalance.css";
 import { setEternal, useEternal } from "../settings";
 import { useStore } from "../../store";
 import { usePipDockSlot } from "./pipDock";
@@ -281,7 +283,10 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
   const upNext = upNextRows(known
     .map((item, index) => ({ ...item, id: item.id ?? `row${index}`, episode: item.id })), pip.nextIn != null ? `${pip.nextIn} s` : playsIn(pip.position, pip.duration));
   const tiles = ["corner", "size", "subtitles", "audio", "volume", "autoplay"];
-  const grid = [["seek"], ["back10", "play", "fwd10", "next"], tiles.slice(0, 3), tiles.slice(3), ...upNext.map((item) => [`up:${item.id}`])];
+  // Core 4.0.0 (tour 19, drawing 72): over a game, "Which is louder" (Film … Game) under the buttons; Left and Right move it.
+  const overGame = pip.game !== undefined;
+  const balance = pip.balance ?? 50;
+  const grid = [["seek"], ["back10", "play", "fwd10", "next"], ...(overGame ? [["balance"]] : []), tiles.slice(0, 3), tiles.slice(3), ...upNext.map((item) => [`up:${item.id}`])];
   const press = (id: string) => {
     if (id.startsWith("up:")) {
       const item = upNext.find((row) => `up:${row.id}` === id);
@@ -306,6 +311,7 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
     if (action === "home") return false;
     if (action === "lt" || action === "rt") { sendPipVolume(Math.max(0, Math.min(100, volume + (action === "lt" ? -STEP : STEP)))); return "silent"; }
     if (at === "seek" && (action === "left" || action === "right")) { sendPipCommand(action === "left" ? "back-10" : "forward-10"); return "silent"; }
+    if (at === "balance" && (action === "left" || action === "right")) { sendPipBalance(balance + (action === "left" ? -BALANCE_STEP : BALANCE_STEP)); return "silent"; }
     if (at === "volume" && (action === "left" || action === "right") && repeat) { sendPipVolume(Math.max(0, Math.min(100, volume + (action === "left" ? -STEP : STEP)))); return "silent"; }
     return "grid";
   } });
@@ -313,7 +319,7 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
   const sideList = useKeepInView(focus);
   const progress = pip.duration ? Math.max(0, Math.min(100, 100 * (pip.position ?? 0) / pip.duration)) : 0;
   const hints: PanelHint[] = pip.nextIn != null ? [["a", focus === "next" ? "Play it now" : "Press"], ["b", "Cancel the next episode"]]
-    : [["a", "Press"], ["dpadx", focus === "seek" ? "10 s" : "Move"], ["lt", "Volume"], ["b", "Back"]];
+    : [["a", "Press"], ["dpadx", focus === "seek" ? "10 s" : focus === "balance" ? "Film or game" : "Move"], ["lt", "Volume"], ["b", "Back"]];
   return <XPanel title={t("Player")} meta={pip.detail ? `${pip.detail} · ${t("picture in picture")}` : t("Picture in picture")} extended={extended} priority={priority} hints={hints}>
     <div className="core-px" style={{ "--core-pip-aspect": String(pip.aspect ?? 4 / 3) } as React.CSSProperties}>
       <div className="core-px-art">
@@ -333,6 +339,8 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
           <Tb id="fwd10" focus={focus} label={t("10 seconds on")} icon={ICONS.fwd10} onPress={press} />
           <Tb id="next" focus={focus} label={t("Next episode")} icon={ICONS.next} disabled={!canNext} onPress={press} />
         </div>
+        {overGame && <BalanceRow value={balance} focused={focus === "balance"} />}
+        {overGame && pip.corner && pip.size && <PlaceLine pip={pip} />}
         <div className="core-vt-grid">
           <ValueTile id="corner" label="Corner" value={pip.corner ? t(CORNER_NAMES[pip.corner]) : "–"} icon={ICONS.corner} focused={focus === "corner"} onPress={() => press("corner")} />
           <ValueTile id="size" label="Size" value={pip.size ? t(SIZE_NAMES[pip.size]) : "–"} icon={ICONS.scale} focused={focus === "size"} onPress={() => press("size")} />
@@ -359,6 +367,26 @@ function VideoExtended({ pip, back, priority, extended }: { pip: PipMore; back: 
       </div>
     </div>
   </XPanel>;
+}
+
+/** Core 4.0.0 (tour 19, drawing 72): "Which is louder". One line from Film to Game with a mark at its middle; the knob
+ *  glides (transform only) and the words under it say where it is. */
+function BalanceRow({ value, focused }: { value: number; focused: boolean }) {
+  const zone = balanceZone(value);
+  return <div className={`core-pb${focused ? " is-focused" : ""}`} data-core-focus="balance" data-zone={zone}>
+    <span className="core-pb-title">{t("Which is louder")}</span>
+    <div className="core-pb-ends"><span>{t("Film")}</span><span>{t("Game")}</span></div>
+    <div className="core-pb-line" style={{ "--core-pb-at": String(value / 100) } as React.CSSProperties}>
+      <i className="core-pb-middle" /><i className="core-pb-fill" /><b className="core-pb-knob" />
+    </div>
+    <span className="core-pb-words">{t(balanceLine(value))}</span>
+  </div>;
+}
+
+/** Core 4.0.0 (tour 19): where it sits over this game: "Kept for Ember Reach", "Top left, small". */
+function PlaceLine({ pip }: { pip: PipMore }) {
+  const words = placeWords({ corner: pip.corner!, size: pip.size! }, !!pip.placeKept, pip.game ?? null);
+  return <div className="core-pb-place"><span><strong>{t("Place")}</strong><small>{words.title}</small></span><em>{words.value}</em></div>;
 }
 
 function MusicExtended({ back, leave, device, priority, extended }: { back: () => void; leave: Leave; device: QuickDevice; priority: number; extended: boolean }) {

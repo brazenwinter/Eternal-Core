@@ -1,0 +1,84 @@
+/* Core 4.0.0 (drawing 71, board T35Stremio, measured at 1080p; 1rem = 16px there). FitRows.tsx.
+   "How long have you got?" 44 px bold; chips 58 px tall, 26 px in from their sides, 25 px text at 58 % white, the picked
+   one filled at 14 % white in full white, the focused one with the outline 4 px outside it (3 px, the accent, a soft glow);
+   the wide cards and their lines are Continue watching's (continue-card.css). "More like" is a normal row; its "You finished
+   it on Tuesday" is 24 px at 58 % white. Motion: the board's own keyframes, transform and opacity only. */
+.cinema-shelf.core-fit { display: grid; }
+.cinema-shelf.core-fit > h2.core-fit-title { font-size: 2.75rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
+.core-fit-chips { display: flex; gap: 1rem; margin-block-start: .9375rem; padding: .25rem .25rem .25rem 0; }
+.core-fit-chip {
+  position: relative; height: 3.625rem; padding: 0 1.625rem; border: 0; border-radius: 1.8125rem; background: transparent;
+  font: inherit; font-size: 1.5625rem; font-weight: 650; line-height: 1; color: rgb(244 244 241 / .58); white-space: nowrap;
+  transition: color var(--core-dur-1, 120ms) var(--core-ease-std, ease), background-color var(--core-dur-1, 120ms) var(--core-ease-std, ease);
+}
+.core-fit-chip.is-picked { background: rgb(244 244 241 / .14); color: #f4f4f1; }
+.core-fit-chip-text { position: relative; }
+.core-fit-ring {
+  position: absolute; inset: -.25rem; border-radius: calc(1.8125rem + .25rem); pointer-events: none; opacity: 0;
+  box-shadow: var(--core-ring, 0 0 0 3px var(--accent, #E0314A)), 0 0 1.5rem color-mix(in srgb, var(--accent, #E0314A) 35%, transparent);
+  transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, ease-out);
+}
+.core-fit-chip.is-focused .core-fit-ring { opacity: 1; }
+.core-fit-row { margin-block-start: 2.375rem; }
+
+/* A pick refills the row: the old cards lift away 26 px in 160 ms (ease in) a tenth of a second after it, the new ones rise
+   44 px into place in 400 ms (.16, 1, .3, 1), 70 ms apart. */
+.core-fit-row[data-phase="leaving"] :is(.core-fit-card, .core-fit-none) {
+  animation: core-fit-leave 160ms var(--core-ease-in, cubic-bezier(.4, 0, 1, 1)) 100ms both;
+}
+.core-fit-row[data-phase="arriving"] :is(.core-fit-card, .core-fit-none) {
+  animation: core-fit-arrive 400ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) calc(min(var(--i, 0), 8) * 70ms) both;
+}
+@keyframes core-fit-leave { to { opacity: 0; transform: translate3d(0, -1.625rem, 0); } }
+@keyframes core-fit-arrive { from { opacity: 0; transform: translate3d(0, 2.75rem, 0); } }
+
+/* Nothing fits: the row says so, and offers the next length up. */
+.core-fit-none { display: flex; align-items: center; gap: 1.5rem; min-height: 14.5rem; }
+.core-fit-none > p { margin: 0; font-size: 1.75rem; font-weight: 600; color: rgb(244 244 241 / .72); }
+.core-fit-offer {
+  height: 3.625rem; padding: 0 1.625rem; border: 0; border-radius: 1.8125rem; background: rgb(244 244 241 / .14);
+  font: inherit; font-size: 1.5625rem; font-weight: 650; color: #f4f4f1;
+}
+.core-fit-offer.is-focused { box-shadow: var(--core-ring, 0 0 0 3px var(--accent, #E0314A)); }
+
+/* "More like": the line beside the title. */
+.cinema-page[data-core-watch] [data-cinema-home-rail="core:like"] h2 small { font-size: 1.5rem; font-weight: 600; color: rgb(244 244 241 / .58); }
+
+/* The screen after the credits: over the film's last picture, a dark shade (94 % at the bottom fifth to 50 % at the top),
+   a green check (64 px) and "You finished <title>" (68 px), "More like it" (44 px, 72 % white), four posters 400 x 600 with
+   24 px corners, 40 px apart. It fades in (320 ms) and the posters rise into place, 70 ms apart. */
+.core-done { position: fixed; inset: 0; z-index: 60; padding: 7rem 6.875rem 0; color: #f4f4f1;
+  animation: core-fade-in var(--core-dur-3, 320ms) var(--core-ease-out, ease-out) both; }
+.core-done-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, rgb(0 0 0 / .94) 20%, rgb(0 0 0 / .5)); }
+.core-done-head { display: flex; align-items: center; gap: 1.375rem; }
+.core-done-check { width: 4rem; height: 4rem; flex: none; color: #4fd58b; }
+.core-done-head > h1 { margin: 0; font-size: 4.25rem; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
+.core-done-sub { margin: 2.25rem 0 0 .375rem; font-size: 2.75rem; font-weight: 650; line-height: 1.25; color: rgb(244 244 241 / .72); }
+.core-done-posters { display: flex; gap: 2.5rem; margin: 1.75rem 0 0 .375rem; }
+.core-done-poster {
+  position: relative; width: 25rem; aspect-ratio: 2 / 3; padding: 0; border: 0; border-radius: 1.5rem; overflow: hidden; background: #000;
+  animation: core-fit-arrive 400ms var(--core-ease-out, cubic-bezier(.16, 1, .3, 1)) calc(120ms + var(--i, 0) * 70ms) both;
+}
+.core-done-poster .cinema-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.core-done-poster strong { display: block; padding: 1rem; font-size: 2rem; }
+.core-done-poster::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: inset 0 0 0 3px var(--accent, #E0314A); transition: opacity var(--core-dur-1, 120ms) var(--core-ease-out, ease-out);
+}
+.core-done-poster.is-focused::after { opacity: 1; }
+
+/* With Windows' animations off, everything fades instead. */
+@media (prefers-reduced-motion: reduce) {
+  .core-fit-row[data-phase="leaving"] :is(.core-fit-card, .core-fit-none) { animation: core-fit-fade-out 160ms var(--core-ease-in, ease-in) both; }
+  .core-fit-row[data-phase="arriving"] :is(.core-fit-card, .core-fit-none) { animation: core-fade-in 220ms var(--core-ease-out, ease-out) both; }
+  .core-done-poster { animation: core-fade-in 220ms var(--core-ease-out, ease-out) both; }
+}
+:root[data-animations-off] .core-fit-row[data-phase] :is(.core-fit-card, .core-fit-none),
+:root[data-animations-off] .core-done-poster { animation: none; }
+@keyframes core-fit-fade-out { to { opacity: 0; } }
+
+/* Core 4.0.0 (his 3.5.0 tour, item 16): rows below the screen wait. The browser skips their layout and painting until they
+   come near the screen (content-visibility), so a press that changes the page lays out what he sees, not every row of
+   Home; a row keeps its last real height once drawn (contain-intrinsic-size: auto), so nothing jumps when it comes back.
+   The time row's chips draw their outline outside the row, so that row is left as it is. */
+.cinema-scroll .cinema-shelf:not(.core-fit) { content-visibility: auto; contain-intrinsic-size: auto 25rem; }

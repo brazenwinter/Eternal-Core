@@ -426,3 +426,22 @@
 /* Narrower rows: titles and their second line keep to one line each. */
 .core-activity-drop .core-activity-row .activity-title, .core-activity-drop .core-activity-row .activity-row-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-activity-drop .core-activity-heading { padding-left: 1.375rem; }
+
+/* ===== Core 4.0.0 (his 3.5.0 tour 4, "Activities: Still bugged") =====
+   - A day's heading arrives with the row under it: both read the row's place (--core-row-i, CoreActivities.tsx dropItems),
+     so no heading shows over an empty box while its row is still to come (3.5.0 staggered by child number, headings counted
+     as children and never animated).
+   - The header gets room: the date line and the countdown no longer sit tight under the clock, and the rule under them
+     stands a little further off the first row.
+   - An opened group's small pictures sit on their row's middle, not low. */
+@media (prefers-reduced-motion: no-preference) {
+  .core-activity-drop.is-opening .core-activity-list > :is(.activity-row-frame, .core-activity-heading) {
+    animation: core-drop-row-in 180ms var(--core-drop-ease-open) backwards;
+    animation-delay: calc(var(--core-stagger) * var(--core-row-i, 0));
+  }
+}
+.core-activity-drop .core-drophead.is-lines { padding-top: .375rem; }
+.core-activity-drop .core-drophead-canon { margin-top: .375rem; }
+.core-activity-drop .core-drop-progress { margin-top: .875rem; }
+.core-activity-drop .activity-row-frame.is-member .core-activity-row { align-items: center; }
+.core-activity-drop .activity-row-frame.is-member .activity-art { align-self: center; margin-block: 0; aspect-ratio: auto; }

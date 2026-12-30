@@ -452,10 +452,13 @@ pub(crate) fn compositor_off_for(pid: u32) -> bool {
 }
 
 /// The player's choice as it is now, not as it was at the launch: it also counts for a game that is already running.
-pub(crate) fn compositor_off_now(app: &AppHandle, id: &str) -> bool {
+pub(crate) fn compositor_off_now(app: &AppHandle, id: &str) -> bool { compositor_choice(app, id) == Some(true) }
+
+/// None where the player has chosen nothing: a «no» or a «yes» of theirs is worth more than anything Aster thinks.
+pub(crate) fn compositor_choice(app: &AppHandle, id: &str) -> Option<bool> {
     app.state::<AppState>().user.lock().unwrap_or_else(|error| error.into_inner()).settings.aster.as_ref()
         .and_then(|prefs| prefs.get("gameCompositorOff")).and_then(|games| games.get(id))
-        .and_then(serde_json::Value::as_bool).unwrap_or(false)
+        .and_then(serde_json::Value::as_bool)
 }
 
 fn remember_compositor_choice(id: &str, off: bool) {
@@ -909,6 +912,9 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
     // Core 2.0.0: Core Control hides the real pads and plugs in its virtual ones before the game starts; when it
     // takes the game, Aster's own DualSense-as-Xbox pad below stays out of the way.
     #[cfg(windows)]
+    // Aster 1.3.5's look for an anti-cheat at every launch (it asks Steam's store page online, even with Aster Vision off) stays
+    // off in Core (aster_guards::ASTER_ANTICHEAT_LOOK); Core's shared check (eternal/anticheat.rs) reads Steam's own file instead.
+    if resolved.is_none() && crate::eternal::aster_guards::ASTER_ANTICHEAT_LOOK { crate::in_game::look_at(app, &game.id); }
     // Core 3.4.0: an emulated game started on the TV takes every controller back from the monitor first. Core 3.5.0 (tour 3,
     // T34Dock): every game started on the TV does, PC games too.
     #[cfg(windows)]

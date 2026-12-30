@@ -1,15 +1,22 @@
 // Core 3.4.0 (boards M34Browser, Tour31Browser, Tour31Shop): the controller inside a shop opened in Core's window.
-// Injected by eternal/shop_window.rs (wrapped with shop_site.js's coreSite). Core draws its ring, its prompt and its options
-// in a closed layer of its own on top and never presses, fills in or buys anything on the page by itself.
-//   D-pad (arrow keys from Core's controller): the ring jumps link to link; the pointer follows it, so A presses it.
+// Injected by eternal/shop_window.rs (wrapped with shop_site.js: coreSite and each shop's parts). Core draws its ring, its prompt
+// and its options in a closed layer of its own on top and never presses, fills in or buys anything on the page by itself.
+//   D-pad (arrow keys from Core's controller): the ring jumps; the pointer follows it, so A presses it.
 //   X (a right click from Core's controller): this shop's options, one sheet from the right (Core 3.5.0).
 //   A sign-in that refuses Core's window (Google, Apple): "Open it in Edge / Stay here" instead of Edge by itself.
-// Core 3.5.0 (3.4.0 tour, item 18):
-//   - The ring reaches boxes laid over the page (a cookie prompt, a dialog, a shadow root) and skips links they cover.
-//   - It starts on the page's main button (Buy, Add to cart, else the biggest button in view) once the page has loaded.
-//   - It lives in the browser's top layer, above any dialog of the shop's, with styles a shop's own rules can't change.
-//   - L1 / R1 move a page (Rust sends page(-1/1)); B goes back a page, then closes (Rust, shop_window::back).
-//   - X opens the options: Open in Edge, and Ads and cookie prompts for this site (blocked, or allowed if a shop misbehaves).
+// Core 3.5.0 (3.4.0 tour, item 18): the ring reaches boxes laid over the page and skips links they cover; it lives in the
+// browser's top layer with styles a shop's own rules can't change; L1 / R1 move a page; B goes back a page, then closes (Rust).
+// Core 4.0.0 (3.5.0 tour, items 9 and 11; drawing 69, T35Shop):
+//   - find(): on the search Core opened for the game, looks for the game's page among the results until the list has
+//     settled, and tells Core: exactly one ("one"), several or only near names ("many", the ring on the first), nothing
+//     ("none"), or the shop opened the game's own page by itself ("here"). Core opens the one (shop_check.rs).
+//   - The ring stops only where it matters: search, results, editions, basket, buy and pay; the rest is skipped. It looks in
+//     the same group first (editions, results) and lets the page scroll when nothing lies that way. Where Core finds none of
+//     these parts it works as in 3.5.0 (every link); X's sheet lets it visit every link.
+//   - L2 / R2 (Rust: the volume keys they send) jump between search, the game and the basket. Start is Go to Buy: the ring
+//     goes to the shop's own Buy (or checkout) button wherever the shop put it, and he still presses it.
+//   - In a text box the keyboard opens by itself (Core's keyboard, from Windows' focus); Core keeps the box in the top part of
+//     the page so the keyboard sits beside it, never over it. Up and Down leave the box.
 // Messages to Core carry this window's own token, which no script of the page can read.
 (token, accent, state) => {
   if (window.top !== window || window.__coreShop) return;
@@ -19,9 +26,12 @@
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const allowed = Array.isArray(state && state.allowed) ? state.allowed : [];
   const site = coreSite(location.hostname);
+  const shop = coreShop(location.hostname);
   const blocking = () => allowed.indexOf(site) < 0;
 
   let host = null, root = null, ring = null, prompt = null, sheet = null, focused = null, choice = 0, moved = false;
+  // Core 4.0.0: X's sheet › Visit every link (for this window), and the game Core is looking for.
+  let every = false, title = "";
   const HOST_STYLE = "all:initial !important;display:block !important;position:fixed !important;inset:0 !important;" +
     "width:100vw !important;height:100vh !important;max-width:none !important;max-height:none !important;margin:0 !important;" +
     "padding:0 !important;border:0 !important;background:transparent !important;overflow:visible !important;" +
@@ -48,10 +58,12 @@
       host = document.createElement("core-shop-layer");
       host.setAttribute("popover", "manual");
       root = host.attachShadow({ mode: "closed" });
+      // Core 4.0.0 (drawing 69): the ring is 3 px of the accent with a soft glow, 6 px out from what it marks, and glides to the
+      // next stop in 190 ms (the board's curve). With Windows' animations off it moves at once and only fades.
       root.innerHTML = `<style>
       :host{all:initial}
-      .ring{position:fixed;border:3px solid ${accent};border-radius:10px;box-shadow:0 0 0 2px #000,0 0 18px ${accent}88;opacity:0;
-        transition:transform 160ms cubic-bezier(.2,0,0,1),opacity 120ms linear;transform-origin:0 0;left:0;top:0;pointer-events:none;
+      .ring{position:fixed;border:3px solid ${accent};border-radius:16px;box-shadow:0 0 24px ${accent}59;opacity:0;
+        transition:transform 190ms cubic-bezier(.16,1,.3,1),opacity 150ms linear;transform-origin:0 0;left:0;top:0;pointer-events:none;
         box-sizing:border-box}
       .ring.on{opacity:1}
       .dim{position:fixed;inset:0;background:rgba(0,0,0,.72);display:grid;place-items:center;pointer-events:auto;opacity:0;
@@ -84,7 +96,7 @@
       .opt.f{background:${accent};color:#000}
       .opt.f b i,.opt.f span{color:rgba(0,0,0,.72)}
       .opt.f::after{content:"";position:absolute;left:18px;width:28px;bottom:-7px;height:2px;background:#fff;border-radius:2px}
-      ${reduce ? ".ring,.dim,.card,.shade,.sheet{transition:none}" : ""}
+      ${reduce ? ".ring{transition:opacity 120ms linear}.dim,.card,.shade,.sheet{transition:opacity 120ms linear}.card,.sheet{transform:none}" : ""}
     </style><div class="ring"></div>`;
       ring = root.querySelector(".ring");
     }
@@ -96,6 +108,7 @@
   // A shop can remove or hide Core's layer: put back once a second while it is in use.
   setInterval(() => { if ((focused || prompt || sheet) && host) layer(); }, 1000);
 
+  // ---- Every link (3.5.0's ring, and Core 4.0.0's fallback and X's "Visit every link") ----------------------------------
   const LINKS = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [tabindex]:not([tabindex="-1"])';
   function visible(el) {
     const r = el.getBoundingClientRect();
@@ -138,8 +151,98 @@
     }
     return out;
   }
-  // The nearest link in the pressed direction, weighing distance across the direction twice as much as along it.
+
+  // ---- Core 4.0.0 (item 11): the parts that matter ---------------------------------------------------------------------
+  const EDITION = /\b(edition|standard|deluxe|ultimate|gold|complete|premium|definitive|goty|bundle|collector'?s?)\b/i;
+  const TEXT_TYPES = /^(text|search|email|tel|url|number|password)?$/i;
+  function q(selector) { try { return selector ? [...document.querySelectorAll(selector)] : []; } catch { return []; } }
+  // On the page and laid out (not only in view: a stop may be further down the page).
+  function shown(el) {
+    if (!el || !el.isConnected || el === host) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) !== 0 && !el.disabled;
+  }
+  function isTextBox(el) {
+    return !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && TEXT_TYPES.test(el.type || "")));
+  }
+  function label(el) {
+    return (el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+  function inMenus(el) { return !!el.closest("header, nav, footer, [role='navigation'], [role='banner'], [role='contentinfo']"); }
+  function buttonLike(el) {
+    return el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button" || (el.tagName === "INPUT" && /^(submit|button)$/i.test(el.type || ""));
+  }
+  // The shop's own buttons whose words say they buy (or go on to pay), the biggest in the page's main part first.
+  function worded(test) {
+    const out = [];
+    for (const el of q("button, a[href], [role='button'], input[type='submit'], input[type='button']")) {
+      if (!shown(el) || !buttonLike(el)) continue;
+      const text = el.tagName === "INPUT" ? (el.getAttribute("value") || "") : label(el);
+      if (!test(text)) continue;
+      const r = el.getBoundingClientRect();
+      out.push([el, r.width * r.height * (inMenus(el) ? 0.1 : 1)]);
+    }
+    return out.sort((a, b) => b[1] - a[1]).map(([el]) => el);
+  }
+  function searchPage() { return /search|find|query|[?&](q|s|query|search|keyword|term)=/i.test(location.pathname + location.search); }
+  function resultLinks() {
+    const found = title ? matchedItems() : [];
+    if (found.length) return found.map((item) => item.el);
+    if (!searchPage()) return [];
+    const pool = shop.results ? q(shop.results) : [];
+    return (pool.length ? pool : productLinks()).filter((el) => shown(el) && !inMenus(el)).slice(0, 60);
+  }
+  function editionEls(buy) {
+    const pool = [...q(shop.editions || CORE_PARTS.editions), ...q("button, a[href], [role='button']").filter((el) => EDITION.test(label(el)) && label(el).length <= 40)];
+    const out = [];
+    for (const el of pool) {
+      if (!shown(el) || inMenus(el) || out.includes(el) || el === buy) continue;
+      const group = el.closest("fieldset, [role='radiogroup'], [class*='edition' i], [class*='variant' i], [class*='option' i]") || el.parentElement;
+      const words = label(el) + " " + (group ? (group.getAttribute("aria-label") || group.className || "") : "");
+      if (el.tagName === "SELECT" ? !EDITION.test(el.textContent || "") : !EDITION.test(words)) continue;
+      out.push(el);
+    }
+    return out.slice(0, 12);
+  }
+  function parts() {
+    const buy = worded(coreBuys);
+    return {
+      search: q(shop.search || CORE_PARTS.search).filter((el) => shown(el) && isTextBox(el)).slice(0, 1),
+      results: resultLinks(),
+      editions: editionEls(buy[0]),
+      basket: q(shop.basket || CORE_PARTS.basket).filter(shown).slice(0, 1),
+      buy: buy.slice(0, 2),
+      pay: worded(corePays).slice(0, 1),
+    };
+  }
+  // A box laid over the page (a dialog, an age check): its links are the stops until it's gone.
+  function overlay() {
+    for (const el of q("dialog[open], [role='dialog'], [aria-modal='true']")) {
+      if (!shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height >= innerWidth * innerHeight * 0.2) return el;
+    }
+    return null;
+  }
+  // The stops, each with its group; null: the ring visits every link (X's choice, or no parts found here).
+  function stops() {
+    if (every) return null;
+    const box = overlay();
+    if (box) return candidates().filter(([el]) => inside(el, box)).map(([el]) => [el, "box"]);
+    return coreStopsFrom(parts(), false);
+  }
+  // The nearest stop the pressed way, inside the same group first (shop_site.js: coreNextStop). None that way: null, and the
+  // arrow scrolls the page as usual.
+  function nextStop(list, dx, dy) {
+    const from = focused && focused.isConnected ? focused.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
+    return coreNextStop(list.map(([el, kind]) => [el, kind, el.getBoundingClientRect()]), focused, from, dx, dy);
+  }
+  // 3.5.0's way: the nearest link in view the pressed way.
   function next(dx, dy) {
+    const list = stops();
+    if (list) return nextStop(list, dx, dy);
     const from = focused && focused.isConnected ? focused.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
     const fx = from.left + from.width / 2, fy = from.top + from.height / 2;
     let best = null, score = Infinity;
@@ -154,22 +257,7 @@
     }
     return best;
   }
-  // Core 3.5.0 (item 18): where the ring starts: a button that buys, else the biggest button in view; inside a box laid over
-  // the page when there is one (the hit test above already leaves out what it covers).
-  const BUY = /(add to (cart|basket|bag)|buy( now)?\b|purchase|checkout|check out|pay now|in den warenkorb|kaufen|comprar|acheter|ajouter au panier)/i;
-  function mainButton() {
-    let best = null, score = 0;
-    for (const [el, r] of candidates()) {
-      const text = (el.textContent || el.value || el.getAttribute("aria-label") || "").trim();
-      const buttonLike = el.tagName === "BUTTON" || el.getAttribute("role") === "button" || /^(submit|button)$/i.test(el.type || "");
-      const buys = BUY.test(text);
-      if (!buttonLike && !buys) continue;
-      if (el.tagName === "INPUT" && !/^(submit|button)$/i.test(el.type || "")) continue;
-      const s = r.width * r.height * (buys ? 40 : 1) * (r.top < innerHeight * 0.8 ? 1 : 0.3);
-      if (s > score) { score = s; best = el; }
-    }
-    return best;
-  }
+
   function point(r) {
     const dpr = devicePixelRatio || 1;
     tell(`point:${Math.round((r.left + r.width / 2) * dpr)},${Math.round((r.top + r.height / 2) * dpr)}`);
@@ -186,7 +274,12 @@
     focused = el;
     try { el.focus({ preventScroll: true }); } catch {}
     const r0 = el.getBoundingClientRect();
-    if (scroll && (r0.top < 60 || r0.bottom > innerHeight - 60)) el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    const behavior = reduce ? "auto" : "smooth";
+    if (isTextBox(el)) {
+      // Core's keyboard opens at the bottom of the screen for a text box (Windows' focus): the box goes to the top part.
+      const by = coreKeyboardScroll(r0, innerHeight);
+      if (by) scrollBy({ top: by, behavior });
+    } else if (scroll && (r0.top < 60 || r0.bottom > innerHeight - 60)) el.scrollIntoView({ block: "center", behavior });
     place();
     point(el.getBoundingClientRect());
     setTimeout(() => { place(); if (focused === el) point(el.getBoundingClientRect()); }, reduce ? 0 : 320); // after a smooth scroll
@@ -195,14 +288,123 @@
     const el = document.activeElement;
     return !!el && (el.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|submit|checkbox|radio|reset)$/i.test(el.type || "")));
   }
+  // A text box's own list of suggestions is open: Up and Down are the shop's there.
+  function suggesting(el) {
+    if (el.getAttribute("aria-expanded") === "true") return true;
+    return q("[role='listbox']").some(shown);
+  }
+  // Where the ring starts once the page is ready: the shop's Buy, else its checkout, else the first result (never a text box:
+  // that would bring the keyboard up by itself).
   function start() {
     if (moved || prompt || sheet || typing()) return;
-    const el = mainButton();
+    const p = parts();
+    const el = p.buy[0] || p.pay[0] || p.results[0];
     if (el) show(el, false);
   }
   // Once the page is ready, and again a moment later for shops that draw their page after it loads.
   const ready = () => { setTimeout(start, 600); setTimeout(start, 1800); };
   if (document.readyState === "complete") ready(); else addEventListener("load", ready, { once: true });
+
+  // ---- Core 4.0.0 (item 9): finding the game on the search Core opened --------------------------------------------------
+  // A link's names: its own label, a heading in it, its picture's words, its first line, and its card's heading.
+  function namesOf(el) {
+    const out = [el.getAttribute("aria-label"), el.getAttribute("title")];
+    const heading = el.querySelector("h1, h2, h3, h4, h5, [class*='title' i], [class*='name' i]");
+    if (heading) out.push(heading.textContent);
+    const picture = el.querySelector("img[alt]");
+    if (picture) out.push(picture.getAttribute("alt"));
+    out.push(String(el.innerText || el.textContent || "").split("\n").map((line) => line.trim()).find(Boolean));
+    const card = el.closest("li, article, [class*='card' i], [class*='item' i], [class*='product' i], [class*='tile' i]");
+    const cardHeading = card && card.querySelector("h1, h2, h3, h4, h5, [class*='title' i], [class*='name' i]");
+    if (cardHeading) out.push(cardHeading.textContent);
+    return out.filter((name) => name && String(name).trim()).map((name) => String(name).replace(/\s+/g, " ").trim().slice(0, 160));
+  }
+  // The best of a link's names for the game.
+  function nameFor(el) {
+    const names = namesOf(el);
+    return names.find((name) => coreSameGame(title, name) === "exact") || names.find((name) => coreSameGame(title, name)) || names[0] || "";
+  }
+  // Links to pages of this shop that can be a game's page, outside the shop's menus.
+  function productLinks() {
+    const out = [];
+    for (const a of q("a[href]")) {
+      let url;
+      try { url = new URL(a.getAttribute("href"), location.href); } catch { continue; }
+      if (url.protocol !== "https:" || coreSite(url.hostname) !== site || !coreProductPath(url.hostname, url.pathname)) continue;
+      if (!shown(a) || inMenus(a)) continue;
+      out.push(a);
+    }
+    return out;
+  }
+  function itemsFrom(elements) {
+    const out = [];
+    for (const node of elements) {
+      const a = node.matches && node.matches("a[href]") ? node : node.closest && node.closest("a[href]") || node.querySelector && node.querySelector("a[href]");
+      if (!a || !shown(a) || inMenus(a)) continue;
+      let url;
+      try { url = new URL(a.getAttribute("href"), location.href); } catch { continue; }
+      if (url.protocol !== "https:" || coreSite(url.hostname) !== site || !coreProductPath(url.hostname, url.pathname)) continue;
+      out.push({ href: url.href, name: nameFor(a), el: a });
+    }
+    return out;
+  }
+  function answerNow() {
+    const pool = shop.results ? q(shop.results) : [];
+    let answer = pool.length ? coreFindAnswer(title, itemsFrom(pool)) : { kind: "none", count: 0, first: null };
+    if (answer.kind === "none") answer = coreFindAnswer(title, itemsFrom(productLinks()));
+    return answer;
+  }
+  function matchedItems() {
+    const answer = answerNow();
+    return answer.first ? itemsFrom(productLinks()).filter((item) => coreSameGame(title, item.name)) : [];
+  }
+  // Some shops send a search with one result straight to the game's page.
+  function gamePage() {
+    return q("h1").some((h) => shown(h) && coreSameGame(title, h.textContent) === "exact") && worded(coreBuys).length > 0;
+  }
+  let finding = 0;
+  function find(ask) {
+    const wanted = String((ask && ask.title) || "").slice(0, 200);
+    if (!wanted || finding) return;
+    title = wanted;
+    const began = Date.now();
+    let last = "", same = 0;
+    // Looked for every 400 ms until the list has stayed the same for over a second, or 9 s at most (results often arrive
+    // after the page itself: 3.5.0's hidden test looked too soon).
+    finding = setInterval(() => {
+      if (gamePage()) { clearInterval(finding); tell("find:here"); setTimeout(start, 300); return; }
+      const answer = answerNow();
+      const key = `${answer.kind}:${answer.count}:${answer.href || ""}`;
+      same = key === last ? same + 1 : 0;
+      last = key;
+      if (!(answer.kind !== "none" && same >= 3) && Date.now() - began < 9000) return;
+      clearInterval(finding);
+      if (answer.kind === "one") tell(`find:one:${answer.href}`);
+      else if (answer.kind === "many") { tell(`find:many:${answer.count}`); if (answer.first && !moved) show(answer.first.el); }
+      else tell("find:none");
+    }, 400);
+  }
+
+  // ---- Core 4.0.0 (item 11): L2 / R2 and Go to Buy -----------------------------------------------------------------------
+  let lastJump = 0;
+  function jump(direction) {
+    const now = Date.now();
+    if (now - lastJump < 180 || prompt || sheet) return; // the same press can arrive twice (Rust and the page)
+    lastJump = now;
+    const order = coreJumpOrder(parts());
+    if (!order.length) return;
+    const at = coreJumpTo(order.length, order.findIndex((el) => focused && (el === focused || el.contains(focused))), direction);
+    moved = true;
+    show(order[at]);
+  }
+  // Start: the ring onto the shop's own Buy button (or, in the basket, its checkout). It never presses it.
+  function goBuy() {
+    const el = coreBuyTarget(parts());
+    if (!el) { tell("say:no-buy"); return; }
+    moved = true;
+    show(el);
+    tell("say:to-buy");
+  }
 
   function choose(n) {
     choice = n;
@@ -219,7 +421,7 @@
   }
   function answer(n) { closePrompt(); tell(n === 0 ? "open-edge" : "stay"); }
 
-  // Core 3.5.0 (items 17 and 18): X's sheet for this shop.
+  // Core 3.5.0 (items 17 and 18), 4.0.0 (item 11): X's sheet for this shop.
   function sheetRows() { return sheet ? [...sheet.querySelectorAll(".opt")] : []; }
   function chooseRow(n) {
     const rows = sheetRows();
@@ -235,6 +437,8 @@
     sheet.className = "shade";
     const on = blocking();
     sheet.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><h2>This shop</h2><p class="site"></p>
+      <button type="button" class="opt" data-do="every"><b>Visit every link <i>${every ? "On" : "Off"}</i></b>
+        <span>${every ? "Back to search, editions, basket and Buy." : "The ring stops at every link, not only where it matters."}</span></button>
       <button type="button" class="opt" data-do="edge"><b>Open in Edge</b><span>Core comes back by itself when you close it.</span></button>
       <button type="button" class="opt" data-do="site"><b>Ads and cookie prompts <i>${on ? "Blocked" : "Allowed here"}</i></b>
         <span>${on ? "Allow them if this shop misbehaves. The page opens again." : "Block them again on this site. The page opens again."}</span></button></div>`;
@@ -261,7 +465,8 @@
     if (!row) return;
     const what = row.dataset.do;
     closeSheet();
-    if (what === "edge") tell("edge");
+    if (what === "every") { every = !every; moved = true; }
+    else if (what === "edge") tell("edge");
     else if (what === "site") tell(blocking() ? "site:allow" : "site:block");
   }
 
@@ -274,8 +479,11 @@
     }
     return document.scrollingElement || document.documentElement;
   }
+  let lastPage = 0;
   function page(direction) {
-    if (prompt || sheet) return;
+    const now = Date.now();
+    if (prompt || sheet || now - lastPage < 180) return; // the same press can arrive twice (Rust and the page)
+    lastPage = now;
     const box = scroller();
     const whole = box === document.scrollingElement || box === document.documentElement;
     box.scrollBy({ top: direction * Math.round((whole ? innerHeight : box.clientHeight) * 0.85), behavior: reduce ? "auto" : "smooth" });
@@ -291,38 +499,48 @@
   addEventListener("keydown", (event) => {
     if (!event.isTrusted) return;
     const dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    const stop = () => { event.preventDefault(); event.stopImmediatePropagation(); };
     if (prompt) {
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") { choose(event.key === "ArrowLeft" ? 0 : 1); event.preventDefault(); event.stopImmediatePropagation(); }
-      else if (event.key === "Enter") { answer(choice); event.preventDefault(); event.stopImmediatePropagation(); }
-      else if (event.key === "Escape") { answer(1); event.preventDefault(); event.stopImmediatePropagation(); }
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") { choose(event.key === "ArrowLeft" ? 0 : 1); stop(); }
+      else if (event.key === "Enter") { answer(choice); stop(); }
+      else if (event.key === "Escape") { answer(1); stop(); }
       return;
     }
     if (sheet) {
       if (event.key === "ArrowUp" || event.key === "ArrowDown") chooseRow(choice + (event.key === "ArrowUp" ? -1 : 1));
       else if (event.key === "Enter") pick(choice);
       else if (event.key === "Escape" || event.key === "ArrowLeft") closeSheet();
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      stop();
       return;
     }
-    // When WebView2 hands the bumpers to the page instead of to Core (Rust), they still move a page.
-    if (event.key === "BrowserBack" || event.key === "BrowserForward") {
-      page(event.key === "BrowserBack" ? -1 : 1);
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      return;
-    }
+    // When WebView2 hands the bumpers and triggers to the page instead of to Core (Rust), they still page and jump.
+    if (event.key === "BrowserBack" || event.key === "BrowserForward") { page(event.key === "BrowserBack" ? -1 : 1); stop(); return; }
+    if (event.key === "AudioVolumeDown" || event.key === "AudioVolumeUp") { jump(event.key === "AudioVolumeDown" ? -1 : 1); stop(); return; }
+    // Start (Enter from Core's controller) outside a text box: Go to Buy. In a text box, Enter is the keyboard's own.
+    if (event.key === "Enter" && !typing() && !event.altKey && !event.ctrlKey && !event.metaKey) { goBuy(); stop(); return; }
     const d = dirs[event.key];
-    if (!d || typing() || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!d || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (typing()) {
+      // Up and Down leave a single-line text box (unless its own suggestions are open); Left and Right stay in the words.
+      const el = document.activeElement;
+      if (d[0] !== 0 || el.tagName !== "INPUT" || suggesting(el)) return;
+      try { el.blur(); } catch {}
+    }
     moved = true;
     const el = next(d[0], d[1]);
     if (!el) return; // nothing that way: the arrow scrolls the page as usual
-    event.preventDefault();
-    event.stopImmediatePropagation();
+    stop();
     show(el);
   }, true);
   addEventListener("scroll", () => { if (focused && ring) place(); }, { passive: true, capture: true });
   addEventListener("pointerdown", (event) => { if (event.isTrusted && event.button === 0 && ring && !prompt && !sheet) { ring.classList.remove("on"); moved = true; } }, true);
+  // A text box he points at himself: kept in the top part too, so the keyboard sits beside it.
+  addEventListener("focusin", (event) => {
+    const el = event.target;
+    if (!event.isTrusted || !isTextBox(el) || focused === el) return;
+    const by = coreKeyboardScroll(el.getBoundingClientRect(), innerHeight);
+    if (by) scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+  }, true);
   // X on the controller arrives as a right click: this shop's options.
   addEventListener("contextmenu", (event) => {
     if (!event.isTrusted) return;
@@ -332,15 +550,17 @@
   }, true);
 
   // Core 3.5.0 (item 17): one line in Core's log once autoconsent has answered a cookie prompt here (its own record, read in
-  // this page; nothing of the prompt is sent but the prompt maker's short name and the result).
-  let cookieTold = false;
+  // this page; nothing of the prompt is sent but the prompt maker's short name and the result). Core 4.0.0 (item 10): and how
+  // many cookie boxes shop_cookies.js hid from the first frame.
+  let cookieTold = false, hidTold = false;
   const cookieWatch = setInterval(() => {
+    const hid = Number(window.__coreCookieHid) || 0;
+    if (!hidTold && hid > 0) { hidTold = true; tell(`hid:${Math.min(hid, 999)}`); }
     const record = window.autoconsentStandalone;
     if (cookieTold || !record || !Array.isArray(record.messages)) return;
     const done = record.messages.find((m) => m && (m.type === "optOutResult" || m.type === "autoconsentDone"));
     if (!done) return;
     cookieTold = true;
-    clearInterval(cookieWatch);
     const cmp = String(done.cmp || "unknown").replace(/[^\w .-]/g, "").slice(0, 40) || "unknown";
     const result = done.type === "optOutResult" && !done.result ? "failed" : "refused";
     tell(`cookies:${result}:${cmp}`);
@@ -367,5 +587,8 @@
     // Called by Core (B, shop_window::back): the prompt or the sheet goes before the page does.
     dismiss() { if (prompt) answer(1); else closeSheet(); },
     page,
+    // Core 4.0.0: L2 / R2 (Rust), the search Core opened (Rust, after the page loads).
+    jump,
+    find,
   };
 }

@@ -18,7 +18,7 @@ import { firstOfNight, NBA_SCORES, noticeDue, onTop, remember, scoresOn, shownAt
 import { gameTeams, matchup, teamOf } from "./sports";
 import { bestChannel } from "./gamePicks";
 import { dropOldGameNotices } from "./gameNotice";
-import { gameEvent, gameLine, LIVE_GAME_BRAND, nightEvent } from "./gameNoticeRules";
+import { gameEvent, gameLine, groupTitle, LIVE_GAME_BRAND, nightEvent, sameTime, serviceKnows, shownAgain, type KnownGame } from "./gameNoticeRules";
 import { useLiveTv, type Programme } from "./liveTvData";
 import { timeText } from "../../clock";
 import { useLiveNow } from "./liveSession";
@@ -125,6 +125,21 @@ type Upcoming = { key: string; teams: string[]; start: number; title: string; le
 const told = new Set<string>();
 let nightTold = "";
 let lastRefused = 0;
+let lastAgain = 0;
+
+/** Core 4.0.0 (tour 25): each league's games as a keyed score service lists them, for telling a live guide game from a replay.
+ *  A league without a key, or whose last look failed or listed nothing, has no list (nothing is left out for it). */
+function knownGames(): Record<string, KnownGame[]> {
+  const { games, keyed, error } = useScores.getState();
+  const out: Record<string, KnownGame[]> = {};
+  for (const game of Object.values(games)) {
+    const league = game.league as "nba" | "nfl";
+    if (!keyed[league] || error[league] || !game.start) continue;
+    const teams = eternalSettings().scoreTeams.filter((id) => id.startsWith(`${league}:`) && (sideIs(game.home, teamNames(id)) || sideIs(game.away, teamNames(id))));
+    (out[league] ??= []).push({ teams: teams.length ? teams : [`${league}:?`], start: game.start });
+  }
+  return out;
+}
 
 /** His teams' games in the next few hours, from the TV guide (no key needed) and from the score services. */
 async function upcoming(now: number): Promise<Upcoming[]> {
@@ -143,6 +158,8 @@ async function upcoming(now: number): Promise<Upcoming[]> {
     const channels = new Map((useLiveTv.getState().status?.channels ?? []).map((channel) => [channel.key, channel]));
     const hidden = prefs.liveTvHidden;
     let refused = 0;
+    let again = 0; // Core 4.0.0 (tour 25): games shown again, and guide games a score service doesn't know then
+    const known = knownGames();
     for (const [key, list] of Object.entries(found)) {
       if (hidden[key]) continue; // a channel he hid plays nothing
       const channel = channels.get(key);
@@ -150,6 +167,7 @@ async function upcoming(now: number): Promise<Upcoming[]> {
         const pair = gameTeams(programme, channel ?? undefined);
         const teams = pair ? prefs.scoreTeams.filter((id) => pair.some((team) => team.id === id)) : [];
         if (!pair || !teams.length) { refused++; continue; }
+        if (shownAgain(programme) || !serviceKnows(pair.map((team) => team.id), programme.start, known[pair[0].league.id] ?? null)) { again++; continue; }
         const [first, second] = pair;
         const at = matchup(programme.subtitle)?.at ?? matchup(programme.title)?.at ?? true;
         out.push({ key: `guide:${pair.map((team) => team.id).sort().join("+")}:${Math.round(programme.start / 1800)}`, teams: pair.map((team) => team.id),
@@ -158,6 +176,7 @@ async function upcoming(now: number): Promise<Upcoming[]> {
     }
     // Code check aid: how many guide lines named a team but weren't a real game of his (counts only, never titles).
     if (refused !== lastRefused) { lastRefused = refused; if (refused) log(`guide: ${refused} line(s) named one of his teams but weren't a game of two real teams`); }
+    if (again !== lastAgain) { lastAgain = again; if (again) log(`guide: ${again} game(s) of his teams left out: shown again, or not on the score service's list at that time`); }
   }
   // One per game: the same teams within an hour are one game (the score service's name wins; a channel name is kept).
   const unique: Upcoming[] = [];
@@ -177,15 +196,19 @@ async function checkNotices() {
   if (!prefs.liveTvSports || !prefs.liveTvTab) return; // Core 3.5.0 (tour 26): Sports or the Live TV tab is off
   const now = Date.now();
   const games = await upcoming(now);
-  for (const game of games) {
-    if (told.has(game.key) || !noticeDue(game.start, now, prefs.scoreNoticeMinutes)) continue;
-    told.add(game.key);
-    const minutes = Math.max(1, Math.round((game.start * 1000 - now) / 60_000));
-    const channel = game.channel ?? bestChannel(game.teams)?.name;
-    log(`notice: one of his teams plays in ${minutes} min`);
-    const line = gameLine(game.start, Math.floor(now / 1000), clockText(game.start), channel);
-    notify(game.title, "info", "system", false, { brand: LIVE_GAME_BRAND, eventId: gameEvent(game.teams, game.start), detail: t(line.key, line.vars),
-      overGame: prefs.scoreOverGame === "small", duration: prefs.scoreOverGame === "small" ? 8000 : undefined });
+  const due = games.filter((game) => !told.has(game.key) && noticeDue(game.start, now, prefs.scoreNoticeMinutes));
+  // Core 4.0.0 (tour 25): games that start together share one notice; A plays the best channel of any of them.
+  for (const group of sameTime(due)) {
+    for (const game of group) told.add(game.key);
+    const first = group[0];
+    const minutes = Math.max(1, Math.round((first.start * 1000 - now) / 60_000));
+    const teams = [...new Set(group.flatMap((game) => game.teams))];
+    const channel = group.length === 1 ? first.channel ?? bestChannel(first.teams)?.name : undefined;
+    log(group.length === 1 ? `notice: one of his teams plays in ${minutes} min` : `notice: ${group.length} of his teams' games start together in ${minutes} min, one notice`);
+    const line = gameLine(first.start, Math.floor(now / 1000), clockText(first.start), channel);
+    const title = groupTitle(group.map((game) => game.title));
+    notify(group.length === 1 ? first.title : t(title.key, title.vars), "info", "system", false, { brand: LIVE_GAME_BRAND, eventId: gameEvent(teams, first.start),
+      detail: t(line.key, line.vars), overGame: prefs.scoreOverGame === "small", duration: prefs.scoreOverGame === "small" ? 8000 : undefined });
   }
   // The rest of the NBA: one notice a night, before the first game, never one for each game.
   if (NBA_SCORES && prefs.scoreRestOfNba) {

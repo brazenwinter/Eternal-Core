@@ -49,6 +49,17 @@ Vonn's sign-off), then move its entry to "Brought in later" below.
 | OptiScaler's switch for every game | Aster's checks nothing for anti-cheat. Core puts OptiScaler in one game at a time (aster_guards.rs `OPTISCALER_EVERY_GAME`). | Only if Vonn asks. |
 | Aster's own performance overlay button | Two overlays would run; Core's wins (aster_guards.rs `ASTER_OVERLAY`, asterGuards.ts `ASTER_OVERLAY_BUTTON`). | Core's overlay goes. |
 
+## From Aster 1.3.5 and 1.3.6 (sorted 29 Dec 2026, signed off by Vonn 29 Dec 2026 6:57 PM ET)
+
+| Change | Why it was left out | Look again when |
+|---|---|---|
+| Small fixes for the OptiScaler list in Settings | Core hides Aster's OptiScaler rows and has its own page per game. | Core's OptiScaler page is redrawn (4.2.0). |
+| OptiScaler starts over with automatic choices (code only) | It would undo choices made by hand (aster_guards.rs `OPTISCALER_START_OVER`). | Never, unless Vonn asks. |
+| A look for anti-cheat at every game launch (code only) | It asks Steam's store page online; Core reads Steam's own file on the PC (aster_guards.rs `ASTER_ANTICHEAT_LOOK`). | Core's check calls too many games unsure. |
+
+Not in any Aster release yet: 45 MB of voice recordings on Aster's main (5d1e047, 29 Dec 2026), with no code that uses them.
+Look at them when Aster releases its voice assistant.
+
 ## Brought in later
 
 | Change | From | Brought in | How |

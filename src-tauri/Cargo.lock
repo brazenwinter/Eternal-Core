@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "aster"
-version = "1.3.0"
+version = "1.3.6"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

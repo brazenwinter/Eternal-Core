@@ -1285,14 +1285,7 @@ pub(crate) fn installed_xbox_identity(dir: &str) -> (Option<u32>, Option<String>
 fn xbox_locale(app: &AppHandle) -> &'static str {
     let state = app.state::<AppState>();
     let user = state.user.lock().unwrap();
-    match user.settings.language.as_str() {
-        "it" => "it-IT",
-        "fr" => "fr-FR",
-        "de" => "de-DE",
-        "es" => "es-ES",
-        "ru" => "ru-RU",
-        _ => "en-US",
-    }
+    crate::steam_local_stats::locale(&user.settings.language)
 }
 
 pub async fn xbox_game_achievements(

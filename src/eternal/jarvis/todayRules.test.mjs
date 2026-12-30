@@ -97,7 +97,7 @@ test("the cards are on Today: X is the card's Options with Not this one; A on Yo
   const cards = read("./todayCards.tsx");
   assert.match(cards, /label: t\("Not this one"\)/);
   assert.match(cards, /t\("What your PC needs"\)/);
-  assert.match(cards, /t\("Fix each with one press"\)/);
+  assert.match(cards, /t\(pcPromise\(needs\)\)/); // Core 4.0.0 (tour 5): the line never promises a press Core can't do
   for (const line of cards.split("\n").filter((text) => text.includes("api.log("))) assert.match(line, /\[core:home\]/);
   assert.ok(!cards.includes("\u2014"));
   const tab = read("./JarvisTab.tsx");

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "core-dock",
-  "description": "Core 3.3.0 (S3): the dock on the monitor under the TV hears what the main window sends it, nothing more",
+  "description": "Core 3.3.0 (S3): the dock on the monitor under the TV hears what the main window sends it; Core 4.0.0 (3.5.0 tour, item 1): and sends the main window what its controller asks for (emitTo \"core-dock-action\"), checked by windowPermissions.test.mjs",
   "webviews": ["core-dock"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:event:allow-emit-to"]
 }

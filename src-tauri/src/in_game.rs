@@ -14,10 +14,10 @@
 //! Core: off for every game. Only a game he switched on (settings `eternal.asterVision`) and that Core's shared
 //! anti-cheat check calls clear gets it, and never an emulator (eternal/aster_guards.rs). Aster's words below are its own.
 //!
-//! Which games is the player's choice alone (Andrea, 28 Dec): the switch in Settings, and the same one in the properties
-//! of every game, on until the player turns it off, also while the game is running. An online mode, an anti-cheat, the
-//! store it comes from or its folder change nothing; `refused` only knows what cannot work. It is always done in the open:
-//! where Windows, the game or its anti-cheat says no, the game goes on without it until it is started again.
+//! Which games is the player's choice (Andrea, 28 Dec): the switch in Settings, and the same one in the properties of every
+//! game, also while the game is running. Until the player chooses, it is on, and off in a game that comes with an
+//! anti-cheat (`guarded`). An online mode or the store it comes from change nothing; `refused` only knows what cannot work.
+//! It is always done in the open: where Windows or the game says no, the game goes on without it until it is started again.
 //! A game that crashes with the library inside is left alone from then on, until the player turns either switch on again.
 //!
 //! A Windows app of the Store runs in a closed box (AppContainer): it gets a block only it and the player can open, under
@@ -98,6 +98,9 @@ struct Book {
     /// Did not ask for the screen again when it was taken away as they started: not done to them any more.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     unturned: BTreeSet<String>,
+    /// Drawn with Vulkan by an emulator, and seen doing it: the launch window waits for the first frame.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    framed: BTreeSet<String>,
     /// The screen each kept game makes for itself: with this it can be kept from its first request, and the TV never changes mode.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     own: BTreeMap<String, [u32; 3]>,
@@ -183,9 +186,17 @@ pub(crate) fn in_game_again(app: AppHandle, id: String) -> Status {
     status(&app)
 }
 
+/// Whether a choice made now is kept. A file that could not be read is tried again.
+fn writable(app: &AppHandle) -> bool {
+    BOOK.lock().unwrap_or_else(|error| error.into_inner()).take_if(|(_, safe)| !*safe);
+    book(app, |_| ());
+    BOOK.lock().unwrap_or_else(|error| error.into_inner()).as_ref().is_some_and(|(_, safe)| *safe)
+}
+
 /// Turned on, the library is loaded here first: where Windows refuses it, no game ever sees it.
 #[tauri::command(async)]
 pub(crate) fn in_game_set(app: AppHandle, on: bool) -> Result<Status, &'static str> {
+    if !writable(&app) { return Err("Could not save changes"); }
     if on && loaded().is_none() { return Err(BLOCKED); }
     if on { REFUSED.store(false, Ordering::Release); }
     book(&app, |book| {
@@ -224,6 +235,89 @@ fn forgiven(app: &AppHandle, again: &[&String]) {
     book(app, |book| for id in again { book.forgive(id); });
     CHOICES.fetch_add(1, Ordering::AcqRel);
     crate::log::info(&format!("in game: turned on again for {again:?}"));
+}
+
+// ---- Games with an anti-cheat: Aster stays out of them by itself, and the player's own choice comes first.
+
+/// What was found, for each game asked about. The second is for good: the anti-cheat was seen in the running game.
+static GUARDED: Mutex<BTreeMap<String, (bool, bool)>> = Mutex::new(BTreeMap::new());
+
+fn guard_known(id: &str) -> Option<(bool, bool)> { GUARDED.lock().unwrap_or_else(|error| error.into_inner()).get(id).copied() }
+
+fn guard_found(id: &str, guarded: bool, seen: bool) {
+    let before = GUARDED.lock().unwrap_or_else(|error| error.into_inner()).insert(id.to_owned(), (guarded, seen));
+    if guarded && !before.is_some_and(|(guarded, _)| guarded) { crate::log::info(&format!("in game: {id} is left alone, for its anti-cheat")); }
+}
+
+/// Emulated games, sites and apps have none: no folder is looked at for them.
+fn never_guarded(game: &crate::model::Game) -> bool {
+    game.is_app() || game.site.is_some() || game.emulation_platform.is_some() || game.source_id.starts_with("emu-")
+}
+
+/// VAC leaves no file, and a page kept from an older Aster does not say: Steam is asked, for this answer alone.
+/// None when Steam did not answer: that is not a «no».
+pub(crate) fn asked_of_steam(app: &AppHandle, game: &crate::model::Game, patience: Duration) -> Option<bool> {
+    let Some(appid) = game.steam_app_id.filter(|_| game.source == "steam" && !never_guarded(game)) else { return Some(false) };
+    let told = app.state::<AppState>().cache.lock().unwrap_or_else(|error| error.into_inner())
+        .details.get(&appid).is_some_and(|page| page.get("antiCheat").is_some());
+    if told { return Some(false); }
+    if patience.is_zero() { return None; }
+    tauri::async_runtime::block_on(async { tokio::time::timeout(patience, crate::art::steam_anti_cheat(appid)).await.ok().flatten() })
+}
+
+/// The game comes with an anti-cheat: in its folder, elsewhere on the PC, or by Steam's own page (VAC has no files).
+pub(crate) fn has_guard(app: &AppHandle, game: &crate::model::Game) -> bool {
+    if never_guarded(game) { return false; }
+    if game.exe_names.iter().any(|name| crate::setup_pad::watched_elsewhere(name)) { return true; }
+    if let crate::model::Launch::Exe { path, .. } = &game.launch {
+        if crate::setup_pad::anti_cheat(Path::new(path)).is_some() { return true; }
+    }
+    if game.install_dir.as_deref().is_some_and(|root| crate::setup_pad::anti_cheat_within(Path::new(root)).is_some()) { return true; }
+    game.source == "steam" && game.steam_app_id.is_some_and(|appid| app.state::<AppState>().cache.lock().unwrap_or_else(|error| error.into_inner())
+        .details.get(&appid).and_then(|page| page.get("antiCheat")).and_then(serde_json::Value::as_bool) == Some(true))
+}
+
+/// At every launch, out of its way: an update may have brought an anti-cheat, or taken it away.
+pub(crate) fn look_at(app: &AppHandle, id: &str) {
+    // Core 4.0.0: switched off (aster_guards::ASTER_ANTICHEAT_LOOK). Core reads Steam's own file on the PC instead (eternal/anticheat.rs).
+    if !crate::eternal::aster_guards::ASTER_ANTICHEAT_LOOK { return; }
+    static LOOKING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let looking = || LOOKING.lock().unwrap_or_else(|error| error.into_inner());
+    if !looking().insert(id.to_owned()) { return; }
+    let (app, own) = (app.clone(), id.to_owned());
+    let started = std::thread::Builder::new().name("anti-cheat".into()).spawn(move || {
+        if !guard_known(&own).is_some_and(|(_, seen)| seen) {
+            if let Some(game) = crate::find_game(&app.state::<AppState>(), &own) {
+                // Without an answer from Steam Aster stays out, and asks again at the next launch.
+                let guarded = has_guard(&app, &game) || asked_of_steam(&app, &game, Duration::from_secs(6)).unwrap_or_else(|| {
+                    crate::log::info(&format!("in game: Steam did not say whether {own} has an anti-cheat"));
+                    guard_known(&own).is_none_or(|(guarded, _)| guarded)
+                });
+                if !guard_known(&own).is_some_and(|(_, seen)| seen) { guard_found(&own, guarded, false); }
+            }
+        }
+        LOOKING.lock().unwrap_or_else(|error| error.into_inner()).remove(&own);
+    });
+    if started.is_err() { looking().remove(id); }
+}
+
+/// Aster stays out of this game: the player said so, or said nothing and it has an anti-cheat. Asked many times a second, also
+/// by the launch window: the folder is never looked at here, and until the answer is there Aster stays out.
+fn left_out(app: &AppHandle, id: &str) -> bool {
+    // Core 4.0.0 (Aster 1.3.5 merge): Core's own rule decides, as in 3.5.0: his switch for this game and the shared anti-cheat
+    // check (eternal/aster_guards.rs). Aster's own look (look_at, which asks Steam's store page online) is never started from
+    // here; a game Aster already found guarded (in `refused`) stays out too.
+    crate::launcher::compositor_off_now(app, id) || !crate::eternal::aster_guards::aster_vision_now(app, id)
+        || guard_known(id).is_some_and(|(guarded, _)| guarded)
+}
+
+/// For the switch in the game's properties. A «no» is looked at again: the game's page may have arrived meanwhile.
+#[tauri::command(async)]
+pub(crate) fn in_game_guarded(app: AppHandle, id: String) -> bool {
+    if guard_known(&id).is_some_and(|(guarded, _)| guarded) { return true; }
+    let found = crate::find_game(&app.state::<AppState>(), &id).is_some_and(|game| has_guard(&app, &game));
+    if found { guard_found(&id, true, false); }
+    found
 }
 
 pub(crate) fn start(app: &AppHandle) {
@@ -1007,7 +1101,7 @@ fn work(app: &AppHandle) {
             if busy {
                 // Asked before the sessions are held: two locks are never taken in two orders.
                 let ids: Vec<String> = sessions().iter().map(|session| session.id.clone()).collect();
-                let off: Vec<String> = ids.into_iter().filter(|id| crate::launcher::compositor_off_now(&app, id)).collect();
+                let off: Vec<String> = ids.into_iter().filter(|id| left_out(&app, id)).collect();
                 for session in sessions().iter_mut() { let off = off.contains(&session.id); session.tick(off); }
                 screens(&app, &off);
                 going_well(&app);
@@ -1088,7 +1182,7 @@ pub(crate) fn exclusive() -> bool {
 
 /// Whether Aster would keep this game, as far as the player and the times before say.
 fn may_keep(app: &AppHandle, id: &str) -> bool {
-    !book(app, |book| book.out.contains(id) || book.unkept.contains(id)) && !crate::launcher::compositor_off_now(app, id)
+    !book(app, |book| book.out.contains(id) || book.unkept.contains(id)) && !left_out(app, id)
 }
 
 /// The own screen of a game that has been kept before.
@@ -1096,8 +1190,20 @@ fn remembered(app: &AppHandle, id: &str) -> Option<Mode> {
     book(app, |book| book.own.get(id).copied()).filter(|_| may_keep(app, id)).map(|[width, height, hz]| Mode { width, height, hz })
 }
 
+/// The game has put the TV in a size of its own. Windows does not always call that its full screen: LEGO Indiana Jones 2 at
+/// 1024x768 was shown like that, and taken off its own screen three seconds later, in front of the player (Andrea, 28 Dec).
+fn switched(window: HWND) -> bool {
+    // A stream may set a size of its own without saving it.
+    !window.is_null() && crate::launch_curtain::covers_its_monitor(window)
+        && crate::screen_truth::modes(window).is_some_and(|(now, saved)| (now.width, now.height) != (saved.width, saved.height))
+        && !crate::gaming_mode::streaming_session()
+}
+
 /// Under its launch window every moment counts for a game that has the screen, or is about to ask for it. The others wait as ever.
-fn hurried(app: &AppHandle, id: &str) -> bool { remembered(app, id).is_some() || exclusive() && may_keep(app, id) }
+fn hurried(app: &AppHandle, id: &str) -> bool {
+    remembered(app, id).is_some()
+        || (exclusive() || switched(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() })) && may_keep(app, id)
+}
 
 /// How long the launch window stays for a game that asked for its screen the other times and has not done it yet, and for one
 /// that is being kept: the turn takes one to two seconds, the picture under one.
@@ -1137,8 +1243,9 @@ fn held() -> Option<String> {
 
 /// Asked by the launch window when everything else is ready: true while the game is about to be kept and its picture is
 /// not there yet. As gamescope does, what was on the screen stays until the new picture is whole. A game Aster stays out of
-/// is never waited for, and after one «no» there is no other wait in the same launch.
-pub(crate) fn unready(app: &AppHandle, serial: u64, id: &str, pid: u32, window: HWND) -> bool {
+/// is never waited for, and after one «no» there is no other wait in the same launch, unless the launch window stays anyway
+/// for a game that has shown nothing yet (`unseen`).
+pub(crate) fn unready(app: &AppHandle, serial: u64, id: &str, pid: u32, window: HWND, unseen: bool) -> bool {
     if !ON.load(Ordering::Acquire) { return false; }
     let now = Instant::now();
     let mut wait = WAIT.lock().unwrap_or_else(|error| error.into_inner()).clone().filter(|wait| wait.serial == serial)
@@ -1146,7 +1253,15 @@ pub(crate) fn unready(app: &AppHandle, serial: u64, id: &str, pid: u32, window: 
     if wait.over { return false; }
     let step = if may_keep(app, id) { step(app, id, pid, window) } else { Step::Never };
     wait.last = now;
+    // The game can still ask for its screen while the launch window is there for the picture.
+    if unseen && step == Step::Never {
+        wait.since = now;
+        *WAIT.lock().unwrap_or_else(|error| error.into_inner()) = Some(wait);
+        return false;
+    }
     wait.over = !stays(step, wait.since.elapsed());
+    // An emulator that does not draw with Vulkan any more: not waited for the next time.
+    if wait.over && step == Step::Working { book(app, |book| book.framed.remove(id)); }
     if wait.over && step != Step::Never { crate::log::info(&format!("in game: {id} launch window waited ms={} until={step:?}", wait.since.elapsed().as_millis())); }
     let over = wait.over;
     *WAIT.lock().unwrap_or_else(|error| error.into_inner()) = Some(wait);
@@ -1155,11 +1270,16 @@ pub(crate) fn unready(app: &AppHandle, serial: u64, id: &str, pid: u32, window: 
 
 fn step(app: &AppHandle, id: &str, pid: u32, window: HWND) -> Step {
     if crate::in_game_turn::under_way() { return Step::Turning; }
-    let (remembered, unturned) = (remembered(app, id).is_some(), book(app, |book| book.unturned.contains(id)));
+    let remembered = remembered(app, id).is_some();
+    let (unturned, framed) = book(app, |book| (book.unturned.contains(id), book.framed.contains(id)));
     let sessions = sessions();
+    if let Some(session) = sessions.iter().rev().find(|session| session.way == Way::Vulkan && session.id == id) { return first_frame(framed, session.state().0); }
     let Some(session) = sessions.iter().rev().find(|session| matches!(session.way, Way::Direct3d { pid: own, .. } if own == pid)) else {
-        return if ENTERING.load(Ordering::Acquire) == pid { Step::Working }
-            else if remembered && LEFT_OUT.load(Ordering::Acquire) != pid { Step::Coming } else { Step::Never };
+        // One that neither has the screen nor is known to ask for it is shown as it is, whatever the library is doing: Hogwarts
+        // Legacy, still loading, kept it at the door for five seconds with the picture there (Andrea, 28 Dec).
+        return if !(remembered || exclusive() || switched(window)) { Step::Never }
+            else if ENTERING.load(Ordering::Acquire) == pid { Step::Working }
+            else if LEFT_OUT.load(Ordering::Acquire) != pid { Step::Coming } else { Step::Never };
     };
     let block = session.shared.block();
     let load = |value: &AtomicI32| value.load(Ordering::Acquire);
@@ -1167,8 +1287,17 @@ fn step(app: &AppHandle, id: &str, pid: u32, window: HWND) -> Step {
     let refused = load(&block.ready) < 0 && session.screen.hdr.is_some_and(|at| at.elapsed() > TICK);
     if load(&block.keep) == 0 || refused || load(&block.state) == LEFT || session.screen.stopped.is_some() { return Step::Never; }
     if load(&block.kept) == 1 { return if crate::in_game_picture::steady(session.serial, window, session.screen.since) { Step::Ready } else { Step::Working }; }
-    if load(&block.full) == 1 || exclusive() { return if session.screen.turned || unturned || !session.starting() { Step::Never } else { Step::Working }; }
+    // Until it has seen a few frames the library cannot say whose the screen is; with Direct3D 8 it asks Windows again half a
+    // second later. Not for long: some games have these libraries and show their frames another way.
+    let inside = session.began.elapsed();
+    let early = inside < COMING * 2 && (load(&block.frames) < 3 || load(&block.api) == 8 && inside < Duration::from_millis(700));
+    if load(&block.full) == 1 || exclusive() || early && switched(window) { return if session.screen.turned || unturned || !session.starting() { Step::Never } else { Step::Working }; }
     if remembered && !session.screen.turned { Step::Coming } else { Step::Never }
+}
+
+/// An emulator has a loading screen of its own before the game's first frame (Eden, two seconds and a half).
+fn first_frame(framed: bool, state: i32) -> Step {
+    if !framed || state > FRAMES { Step::Never } else if state == FRAMES { Step::Ready } else { Step::Working }
 }
 
 /// Where the library is with its screen, for in_game_turn.rs. None once the session is over.
@@ -1244,9 +1373,15 @@ fn going_well(app: &AppHandle) {
     let mut done = Vec::new();
     for session in sessions().iter_mut().filter(|session| session.trying && session.began.elapsed() > GOING_WELL) {
         session.trying = false;
-        done.push(session.id.clone());
+        done.push((session.id.clone(), session.way == Way::Vulkan && session.state().0 == FRAMES));
     }
-    for id in done { book(app, |book| { book.tried(&id); book.known.insert(id.clone()); }); }
+    for (id, framed) in done {
+        book(app, |book| {
+            book.tried(&id);
+            if framed { book.framed.insert(id.clone()); }
+            book.known.insert(id);
+        });
+    }
 }
 
 /// The library stopped by itself in a game, or a game ended and nobody told.
@@ -1457,7 +1592,7 @@ fn look_for_game(app: &AppHandle, seen: &mut Seen) {
     // Under its launch window: one that has the screen is past its launcher, and one that went well has been here before.
     let covered = crate::launcher::game_of_window(front).is_some_and(|id| crate::launch_curtain::covered().is_some_and(|(covered, _)| covered == id) && hurried(app, &id));
     if seen.front.is_some_and(|(_, since)| since.elapsed() < if covered { Duration::ZERO } else if before { SETTLED_BEFORE } else { SETTLED }) || seen.again.is_some_and(|at| Instant::now() < at) { return; }
-    if crate::launcher::game_of_window(front).is_some_and(|id| crate::launcher::compositor_off_now(app, &id) || !crate::eternal::aster_guards::aster_vision_switched_on(app, &id)) {
+    if crate::launcher::game_of_window(front).is_some_and(|id| left_out(app, &id)) {
         // Not a last word: the choice can change while the game runs.
         seen.again = Some(Instant::now() + Duration::from_secs(2));
         return;
@@ -1543,6 +1678,14 @@ fn refused(app: &AppHandle, front: HWND, pid: u32) -> Answer {
     if narrow(pid) && program_32().is_none() { return No("it is not 64-bit") }
     let Some(modules) = modules(pid) else { return No("its libraries could not be read") };
     if let Some(why) = already_inside(&modules) { return No(why) }
+    // One that is only seen here: in the folder of the program itself, or already at work in it.
+    // At work OptiScaler stays out for good, whatever was chosen here; a file beside the program may be an old leftover.
+    let at_work = modules.iter().any(|(name, _)| crate::setup_pad::anti_cheat_name(name));
+    if at_work { crate::optiscaler::seen_at_work(app, &id); }
+    if crate::launcher::compositor_choice(app, &id).is_none() && (at_work || crate::setup_pad::anti_cheat(Path::new(&exe)).is_some()) {
+        guard_found(&id, true, true);
+        return Later("it has an anti-cheat")
+    }
     let has = |library: &str| modules.iter().any(|(name, _)| name == library);
     if !has("d3d9.dll") && !own_eight(&modules) && !(has("dxgi.dll") && ["d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d10_1.dll"].into_iter().any(has)) { return Later("no Direct3D") }
     Yes(id, program)
@@ -1862,6 +2005,9 @@ mod tests {
         assert!(stays(Step::Coming, after(1400)) && !stays(Step::Coming, after(1500)));
         assert!(stays(Step::Working, after(7900)) && !stays(Step::Working, after(8000)));
         assert!(stays(Step::Turning, after(8000)));
+        // An emulator is waited for only where its frames have been seen before.
+        assert_eq!((first_frame(false, 0), first_frame(true, 0), first_frame(true, IN_PLACE)), (Step::Never, Step::Working, Step::Working));
+        assert_eq!((first_frame(true, FRAMES), first_frame(true, LEFT)), (Step::Ready, Step::Never));
         assert!(TURN_COVERED.start < TURN.start && TURN_COVERED.end == TURN.end);
     }
 

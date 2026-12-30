@@ -53,6 +53,8 @@ import { mpvTrackList, type MpvGet } from "./mpvRead"; // 3.1.0 (F3)
 import { eternalSettings, setEternal } from "../settings";
 import { useCoreHold } from "../shell/hold";
 import { avoidBox, cornerFor, type Box, type Context } from "./pipPlace"; // Core 2.4.0
+import { balanceFor, balanceLevels, clampBalance, keepPlace, placeFor } from "./pipGames"; // Core 4.0.0 (tour 19)
+import { isAdult } from "../adult/adult"; // Core 4.0.0: an adult game is never named on the card
 import { useSecond } from "../screens/second"; // Core 3.4.0: the monitor as a place
 import { PipSeriesCopy, PIP_START_GRACE_MS, type PipEpisodeSource } from "./pipSeries";
 import type { PipCorner, PipSize, PipState } from "./pip";
@@ -139,10 +141,34 @@ const placeArgs = () => ({ ...place, spot: homeSpot() ?? undefined });
 
 /** "game" while a game's window is in front of Core (shell/hold.ts), "home" otherwise. */
 const pipContext = (): Context => useCoreHold.getState().game ? "game" : "home";
-/** The corner this context keeps (eternal.pipCorners), read again whenever the context or the settings change. */
+/** Core 4.0.0 (tour 19): the game running (the first that isn't suspended), and its name for the card (null for one Core
+ *  never names, such as an adult game). */
+function runningGame(): { id: string; name: string | null } | null {
+  const state = useStore.getState();
+  const entry = gamesRunning(state)[0];
+  if (!entry) return null;
+  const game = state.games.find((candidate) => candidate.id === entry.id);
+  return { id: entry.id, name: game && !isAdult(game) ? game.name : null };
+}
+/** Core 4.0.0 (tour 19): over a game, its place is its own (or the one used last, for a new game). */
+let placeKept = false;
+/** The corner this context keeps (eternal.pipCorners), read again whenever the context or the settings change. 4.0.0
+ *  (tour 19): over a game, the corner and the size that game keeps (eternal.pipPlaces), else the place used last. */
 function syncCorner(why: string, contextChanged = false) {
   const context = pipContext();
-  const corner = cornerFor(context, eternalSettings().pipCorners, legacyCorner);
+  const game = context === "game" ? runningGame() : null;
+  let corner = cornerFor(context, eternalSettings().pipCorners, legacyCorner);
+  let size = place.size;
+  if (game) {
+    const kept = placeFor(game.id, eternalSettings().pipPlaces, { corner, size });
+    corner = kept.corner;
+    size = kept.size;
+    placeKept = kept.kept;
+  } else placeKept = false;
+  if (size !== place.size) {
+    place = { ...place, size };
+    if (active) { api.log("info", `Core pip: ${size} (${placeKept ? "kept for this game" : "the size used last"})`); if (!big) void settle(GLIDE_MS); publish(); }
+  }
   const changed = corner !== place.corner;
   if (!changed) {
     // 3.4.0 (N1362): the place he chose with Home + the stick counts outside games only, so a change between Core and a
@@ -168,6 +194,9 @@ function watchPlace() {
   useCoreHold.subscribe((state, previous) => { if (!!state.game !== !!previous.game) syncCorner(state.game ? "a game is in front" : "Core is in front", true); });
   useStore.subscribe((state, previous) => {
     if (state.settings?.aster?.eternal?.pipCorners !== previous.settings?.aster?.eternal?.pipCorners) syncCorner("its corner changed");
+    // 4.0.0 (tour 19): another game, or its place kept: its own place and its own "Which is louder".
+    if (state.running !== previous.running || state.settings?.aster?.eternal?.pipPlaces !== previous.settings?.aster?.eternal?.pipPlaces) syncCorner("the game changed");
+    if (state.running !== previous.running || state.settings?.aster?.eternal?.pipBalance !== previous.settings?.aster?.eternal?.pipBalance) applyBalance();
   });
   // Over Core's page it keeps clear of the hint bar and any open panel (an Options sheet, or anything marked
   // data-core-pip-avoid), looked at a few times a second while it's open.
@@ -203,9 +232,16 @@ function publish() {
         source: active.detail, ...upNextState(),
         // 2.2.0: what the Player's Subtitles and Audio buttons show (undefined: nothing to switch, null: subtitles off).
         subtitles: active.report.tracks?.subtitles, audio: active.report.tracks?.audio, overVideo: overVideo || undefined,
-        episode: active.episode, monitor: monitorOn(), onMonitor }
+        episode: active.episode, monitor: monitorOn(), onMonitor, ...gameState() }
     : { active: false };
   window.dispatchEvent(new CustomEvent("core:pip-state", { detail }));
+}
+
+/** Core 4.0.0 (tour 19): over a game, what the card shows about it (its name, which is louder, whether the place is its own). */
+function gameState(): Partial<PipState> {
+  const game = runningGame();
+  if (!game) return {};
+  return { game: game.name, balance: balanceFor(game.id, eternalSettings().pipBalance), placeKept };
 }
 
 // ---- A clean title (2.1.0) ------------------------------------------------------------------------------------------
@@ -528,14 +564,16 @@ const BIG_KEEP_MS = 600;
 export async function openInPip(source: PipSource, from: string, detail?: string,
   extra?: { episode?: PipEpisode; closed?: (report: Report, resume: () => void) => void }): Promise<boolean> {
   if (!isTauri || busy) return false;
-  if (active) await closePip();
+  // 4.0.0 (code checks N0449, N1364): a video replacing another keeps the music paused: the first one's resume passes on
+  // to the new one instead of starting the music under it.
+  const carried = active ? await closePip({ handOver: true }) : undefined;
   busy = true;
   try {
     active = { source, origin: { kind: "own" }, report: { position: source.at, duration: 0, playing: true }, series: false, detail,
       episode: extra?.episode, closed: extra?.closed };
     awaitReveal(); // 3.3.0 (W1)
     resetNext();
-    active.resumeMusic = await pauseMusic();
+    active.resumeMusic = carried ?? await pauseMusic();
     stages = {};
     big = false;
     watchPlace();
@@ -700,8 +738,8 @@ export async function backToFullScreen() {
 }
 
 /** Hold B on the Player card (or in the big view): the video stops where it got to and the music carries on. */
-export async function closePip() {
-  if (!active || busy) return;
+export async function closePip(options?: { handOver?: boolean }): Promise<(() => void) | undefined> {
+  if (!active || busy) return undefined;
   busy = true;
   const was = active;
   try {
@@ -721,7 +759,9 @@ export async function closePip() {
     if (holds && was.origin.kind === "html" && was.origin.element.isConnected) was.origin.element.currentTime = report.position;
     else if (holds && was.origin.kind === "mpv") await import("../../cinemaMpv").then((mpv) => mpv.command("seek", [report.position, "absolute"])).catch(() => {});
     const resume = () => was.resumeMusic?.();
+    if (options?.handOver) { was.closed?.(report, () => undefined); return was.resumeMusic; }
     if (was.closed) was.closed(report, resume); else resume();
+    return undefined;
   } finally { busy = false; publish(); }
 }
 
@@ -736,6 +776,14 @@ async function move(change: Partial<typeof place>) {
     await setEternal({ pipCorners: { ...(eternalSettings().pipCorners ?? {}), [context]: change.corner }, ...(context === "home" ? { pipSpot: null } : {}) })
       .catch((error: unknown) => api.log("warn", `Core pip: the corner wasn't kept (${String(error).slice(0, 120)})`));
     api.log("info", `Core pip: ${change.corner} kept for ${context === "game" ? "games" : "Home"}`);
+  }
+  // 4.0.0 (tour 19): over a game, the corner and the size are that game's own, and the place a new game starts with.
+  const game = pipContext() === "game" && (change.corner || change.size) ? runningGame() : null;
+  if (game) {
+    placeKept = true;
+    await setEternal({ pipPlaces: keepPlace(eternalSettings().pipPlaces, game.id, place) })
+      .catch((error: unknown) => api.log("warn", `Core pip: the place wasn't kept for this game (${String(error).slice(0, 120)})`));
+    api.log("info", `Core pip: ${place.corner}, ${place.size} kept for this game`);
   }
   if (!big) await settle(GLIDE_MS);
   publish();
@@ -1232,7 +1280,31 @@ function duck() {
   const state = useStore.getState();
   const dirs = gamesRunning(state).map((entry) => state.games.find((game) => game.id === entry.id)?.installDir)
     .filter((dir): dir is string => !!dir);
-  void core("pip_duck", { on: true, dirs }).catch(() => {});
+  // 4.0.0 (tour 19): the game goes to the level "Which is louder" says for it (pip.rs pip_game_share), set first.
+  void applyBalance().finally(() => core("pip_duck", { on: true, dirs }).catch(() => {}));
+}
+
+/** Core 4.0.0 (tour 19, drawing 72): "Which is louder" for the game running: the game's share (pip.rs) and the film's
+ *  (the window's own volume, PipWindow.tsx). In the middle both play as they are. */
+let balanceSaid = -1;
+function applyBalance(): Promise<unknown> {
+  if (!active) return Promise.resolve();
+  const game = runningGame();
+  const value = game ? balanceFor(game.id, eternalSettings().pipBalance) : 50;
+  const levels = balanceLevels(value);
+  if (value !== balanceSaid) { balanceSaid = value; api.log("info", `[core:pip] which is louder: ${value} (film ${Math.round(levels.film * 100)}%, game ${Math.round(levels.game * 100)}%)`); }
+  void emitToPip("core-pip-command", { cmd: "balance", film: levels.film }).catch(() => {});
+  return core("pip_game_share", { share: levels.game }).catch(() => {});
+}
+
+/** Core 4.0.0 (tour 19): the card's "Which is louder" moved (0 the film, 100 the game); kept for the game running. */
+export function setPipBalance(value: number) {
+  const game = runningGame();
+  if (!active || !game) return;
+  const next = clampBalance(value);
+  void setEternal({ pipBalance: { ...(eternalSettings().pipBalance ?? {}), [game.id]: next } })
+    .catch((error: unknown) => api.log("warn", `[core:pip] which is louder wasn't kept (${String(error).slice(0, 120)})`))
+    .then(() => { void applyBalance(); publish(); });
 }
 
 function volume(level: number) {
@@ -1258,6 +1330,7 @@ function command(cmd: string, level?: number, id?: string) {
   }
   switch (cmd) {
     case "volume": if (typeof level === "number") volume(level); return;
+    case "balance": if (typeof level === "number") setPipBalance(level); return; // 4.0.0 (tour 19): "Which is louder"
     case "report": return publish();
     case "toggle": case "play-pause": return void emitToPip("core-pip-command", { cmd: "play-pause" }).catch(() => {});
     case "seek+10": case "forward-10": return void emitToPip("core-pip-command", { cmd: "seek", by: 10 }).catch(() => {});
@@ -1424,7 +1497,7 @@ export function pipBigButton(button: string) {
     case "down": flash("volume"); return volume((active.report.volume ?? 100) - 10);
     case "x": return pressBig("corner"); // meaning: options (the full-screen video exception keeps 2.1.0's corner)
     case "b-down": return ring(true); // meaning: closeThis (the ring fills while B is held)
-    case "b-cancel": return ring(false);
+    case "b-cancel": bWoke = false; return ring(false); // 4.0.0 (code check N0452): the next tap of B counts
     case "b":
       ring(false);
       if (bWoke) { bWoke = false; return; }

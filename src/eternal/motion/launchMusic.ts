@@ -18,6 +18,7 @@ import { fadeLocalMusicForPreview } from "../../music";
 import { useStore } from "../../store";
 import { youtubeMusicPlayer } from "../../youtubeMusic";
 import { setPodcastVolume, togglePodcast, usePodcastPlayer } from "../music/podcastPlayer";
+import { noteMusicHeld } from "../music/musicHold"; // Core 4.0.0 (tour 13)
 import type { PlayerNow } from "../music/source";
 import { reducedMotion } from "./common";
 import { fadeLevel, launchEnded, launchHandedOff, launchMusicAction, WARP_BACK_MS, WARP_FADE_MS, WARP_FADE_SAFETY_MS, warpMusicMode,
@@ -60,6 +61,8 @@ class Fader {
         this.resumeLocal = resume;
         this.set("faded", 0);
         log("paused for the game (files)");
+        // Core 4.0.0 (tour 13, review): files carry on after the game too; music.ts's own resume comes back with its fade.
+        if (resume) noteMusicHeld("game", look()?.id ?? state.id, "local", resume);
       });
     }
     if (this.source === "podcast") this.podcastVolume = usePodcastPlayer.getState().volume || 1;
@@ -90,6 +93,7 @@ class Fader {
     if (this.run !== run) return;
     this.set("faded", 0);
     log(`paused for the game (${this.source})`);
+    noteMusicHeld("game", look()?.id ?? state.id, this.source); // Core 4.0.0 (tour 13): it carries on when the game ends
   }
 
   /** Back to playing at its own level, quickly. */

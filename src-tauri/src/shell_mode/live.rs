@@ -23,7 +23,7 @@ use windows_sys::Win32::{
         SystemInformation::GetSystemWindowsDirectoryW,
         Threading::{
             GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
-            CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            CREATE_NO_WINDOW, GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         },
     },
     UI::WindowsAndMessaging::{FindWindowW, GetShellWindow, GetSystemMetrics, GetWindowThreadProcessId, PostMessageW, SM_SHUTTINGDOWN},
@@ -331,10 +331,58 @@ fn reopen_desktop_after_late_exit(explorer: OwnedHandle) {
 
 /// The Explorer that left its desktop for Gaming Mode while its process stayed alive.
 static LINGERING: Mutex<Option<(u32, FILETIME)>> = Mutex::new(None);
+/// The last Explorer that left its desktop to Gaming Mode, kept open to know how and when it ended.
+static LEFT_BEHIND: Mutex<Option<OwnedHandle>> = Mutex::new(None);
 
-fn start_time(handle: &OwnedHandle) -> Option<FILETIME> {
+/// A program that ends with one of Windows' error codes crashed. One closed from Task Manager ends with a small number.
+fn crash_code(code: u32) -> bool { code >= 0xC000_0000 }
+
+/// Andrea, 28 Dec: the Explorer that had left for Gaming Mode crashed in its own taskbar code while a game was closing.
+/// Windows starts another one by itself, and Aster took that desktop for the player's choice and left Gaming Mode.
+pub(crate) fn explorer_crashed() -> bool {
+    let ended = {
+        let left = LEFT_BEHIND.lock().unwrap_or_else(|error| error.into_inner());
+        left.as_ref().and_then(|handle| {
+            let mut code = 0;
+            ((unsafe { WaitForSingleObject(handle.as_raw_handle(), 1000) == WAIT_OBJECT_0 && GetExitCodeProcess(handle.as_raw_handle(), &mut code) != 0 })
+                && crash_code(code)).then(|| end_time(handle)).flatten()
+        })
+    };
+    let Some(ended) = ended else { return false };
+    // The new desktop is told apart a moment after its window is there.
+    for _ in 0..20 {
+        if let Some((_, born)) = desktop_identity() { return opened_after_crash(ended, born); }
+        if !super::desktop_open() { return false; }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Windows opens the new one within seconds of the crash. One that comes later was wanted by somebody.
+fn opened_after_crash(ended: u64, born: u64) -> bool {
+    const SECOND: u64 = 10_000_000;
+    born + 5 * SECOND >= ended && born <= ended + 60 * SECOND
+}
+
+/// Sends away the desktop Windows opened after that crash. Its taskbar comes first: it is what is asked to leave.
+pub(crate) fn retake_desktop() -> Result<(), String> {
+    let answers = wait_for_taskbar(|| unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0);
+    if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 { return Err("Windows is ending this session".into()); }
+    // One that hangs would keep every change of mode waiting while it is asked to leave.
+    if !answers { return Err("its taskbar does not answer".into()); }
+    take_over_desktop()
+}
+
+fn times(handle: &OwnedHandle) -> Option<(FILETIME, FILETIME)> {
     let (mut created, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
-    (unsafe { GetProcessTimes(handle.as_raw_handle(), &mut created, &mut exit, &mut kernel, &mut user) } != 0).then_some(created)
+    (unsafe { GetProcessTimes(handle.as_raw_handle(), &mut created, &mut exit, &mut kernel, &mut user) } != 0).then_some((created, exit))
+}
+
+fn start_time(handle: &OwnedHandle) -> Option<FILETIME> { times(handle).map(|(created, _)| created) }
+
+/// Only for a process that has ended.
+fn end_time(handle: &OwnedHandle) -> Option<u64> {
+    times(handle).map(|(_, exit)| (u64::from(exit.dwHighDateTime) << 32) | u64::from(exit.dwLowDateTime))
 }
 
 /// Whether a window of Explorer's is the user's own: an open folder, a file copy, a dialog.
@@ -451,6 +499,7 @@ pub(crate) fn retire_game_desktop(process_exit: Option<Instant>) {
                 *LINGERING.lock().unwrap_or_else(|error| error.into_inner()) = Some((explorer.identity.dwProcessId, explorer.identity.ProcessStartTime));
             }
             super::forget_game_desktop();
+            *LEFT_BEHIND.lock().unwrap_or_else(|error| error.into_inner()) = Some(explorer.handle);
             crate::log::info("shell: temporary package desktop released, staying in Gaming Mode");
         }
         Err(reason) => crate::log::warn(&format!("shell: temporary package desktop still busy ({reason})")),
@@ -520,6 +569,7 @@ pub fn take_over_desktop() -> Result<(), String> {
             if !explorer.exited() {
                 *LINGERING.lock().unwrap_or_else(|error| error.into_inner()) = Some((explorer.identity.dwProcessId, explorer.identity.ProcessStartTime));
             }
+            *LEFT_BEHIND.lock().unwrap_or_else(|error| error.into_inner()) = Some(explorer.handle);
             LIVE_SHELL.store(true, Ordering::Release);
             crate::log::info("mode: Explorer desktop stopped; Aster owns this session");
             Ok(())
@@ -565,6 +615,16 @@ mod tests {
         // Explorer's process lingers after its desktop is gone: wait longer, then go ahead.
         assert!(!released(Some(Duration::from_secs(3)), false));
         assert!(released(Some(LINGER), false));
+    }
+
+    #[test]
+    fn only_a_crashed_explorer_keeps_gaming_mode() {
+        assert!(crash_code(0xC000_0409) && crash_code(0xC000_0005));
+        assert!(!crash_code(0) && !crash_code(1), "it left by itself, or was closed from Task Manager");
+        let (second, crash) = (10_000_000, 1_000_000_000_000);
+        assert!(opened_after_crash(crash, crash + second) && opened_after_crash(crash, crash - 2 * second));
+        assert!(!opened_after_crash(crash, crash + 3600 * second), "somebody opened it an hour later");
+        assert!(!opened_after_crash(crash, crash - 60 * second), "it was already there");
     }
 
     #[test]

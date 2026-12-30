@@ -61,20 +61,22 @@ const RETROARCH_CORES: DownloadSource = DownloadSource {
     bytes: 229_761_684,
 };
 const RETROARCH_PLATFORMS: &[(&str, &str, &[&str])] = &[
-    ("sega-cd", "genesis_plus_gx_libretro.dll", &["chd", "cue"]),
+    ("sega-cd", "genesis_plus_gx_libretro.dll", &["chd", "cue", "iso"]),
+    // Only the games Mednafen cannot open (saturn_chd.rs). No format is listed, so setup keeps Saturn on Mednafen.
+    ("saturn", "mednafen_saturn_libretro.dll", &[]),
     ("fbneo", "fbneo_libretro.dll", &["zip", "7z"]),
     ("dos", "dosbox_pure_libretro.dll", &["dosz", "zip"]),
     ("scummvm", "scummvm_libretro.dll", &["scummvm"]),
     ("nes", "fceumm_libretro.dll", &["nes", "unif", "unf", "zip", "7z"]),
-    ("fds", "fceumm_libretro.dll", &["fds"]),
-    ("snes", "snes9x_libretro.dll", &["sfc", "smc", "swc", "fig"]),
+    ("fds", "fceumm_libretro.dll", &["fds", "zip", "7z"]),
+    ("snes", "snes9x_libretro.dll", &["sfc", "smc", "swc", "fig", "zip", "7z"]),
     ("gb", "mgba_libretro.dll", &["gb", "zip", "7z"]),
     ("gbc", "mgba_libretro.dll", &["gbc", "zip", "7z"]),
     ("gba", "mgba_libretro.dll", &["gba", "zip", "7z"]),
     ("n64", "mupen64plus_next_libretro.dll", &["n64", "v64", "z64", "zip", "7z"]),
     ("nds", "melondsds_libretro.dll", &["nds", "zip", "7z"]),
-    ("master-system", "genesis_plus_gx_libretro.dll", &["sms"]),
-    ("mega-drive", "genesis_plus_gx_libretro.dll", &["gen", "mdx", "md", "smd", "bin"]),
+    ("master-system", "genesis_plus_gx_libretro.dll", &["sms", "zip", "7z"]),
+    ("mega-drive", "genesis_plus_gx_libretro.dll", &["gen", "mdx", "md", "smd", "bin", "zip", "7z"]),
 ];
 
 pub(crate) fn retroarch_extensions(platform: &str) -> &'static [&'static str] {
@@ -849,7 +851,7 @@ fn build_contents(stage: &Path, package: &Package, archive: File, cores: Option<
         config.sync_all().map_err(|_| FAILED)?;
     }
     // Core 3.5.0 (code check N0750): a new RetroArch already starts on XAudio, so the one-time move off WASAPI is marked done
-    // here; WASAPI chosen before the next start then stays chosen.
+    // here; WASAPI chosen before the next start then stays chosen. (Aster 1.3.5 added the same mark; Core's line stays.)
     if package.id == "retroarch" { fs::write(contents.join(".aster-audio-xaudio"), "").map_err(|_| FAILED)?; }
     if package.id == "xbased" {
         crate::emulators::xbased_setup::initialize_portable(&contents).map_err(|_| FAILED)?;
@@ -941,6 +943,8 @@ fn shipped_folders(id: &str) -> &'static [&'static str] {
         "pcsx2" | "duckstation" => &["resources"],
         "dolphin" => &["Sys"],
         "ppsspp" => &["assets"],
+        // Aster 1.3.5: MAME's game lists and plugins too.
+        "mame" => &["hash", "plugins"],
         _ => &[],
     }
 }
@@ -988,7 +992,9 @@ fn carry_user_data_except(old: &Path, new: &Path, merge: bool, profile_root: &Pa
             if !(keeps_settings(relative) || player_data(relative, id) && !program_file(relative)) || entry.file_name() == PACKAGE_MARK
                 || shipped(relative, shipped_folders(id)) { continue; }
             fs::remove_file(&to)?;
-        } else if merge && program_file(&from) {
+        // Cores the player downloaded in RetroArch are theirs, unlike an old library of the program itself.
+        } else if merge && program_file(&from)
+            && !from.parent().and_then(Path::file_name).is_some_and(|folder| folder.eq_ignore_ascii_case("cores")) {
             continue;
         }
         // The same file under a second name: nothing is copied, so gigabytes of saves and installed games take
@@ -1084,6 +1090,8 @@ fn replace_when<G>(root: &Path, target: &Path, fresh: &Path, ready: impl FnOnce(
         flush_tree(fresh)?;
         let before = tree(target)?;
         carry_user_data_except(target, fresh, true, target, name)?;
+        // Aster 1.3.5: the settings that came along are the old ones: only the old folder knows whether they were moved to XAudio.
+        if !target.join(".aster-audio-xaudio").exists() { let _ = fs::remove_file(fresh.join(".aster-audio-xaudio")); }
         let mut receipt = OpenOptions::new().write(true).create_new(true).open(fresh.join(UPDATE_RECEIPT))?;
         receipt.write_all(backup_name.as_bytes())?;
         receipt.sync_all()?;

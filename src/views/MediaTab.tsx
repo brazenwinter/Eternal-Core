@@ -16,7 +16,7 @@ import { SetupScroll } from "../components/SetupScroll";
 import { ShelfRail } from "../components/ShelfRail";
 import { AsterListening } from "../components/AsterListening";
 import { AwaitedPicture, LoadingStack, preloadImages, SpotifyBackdrop, SpotifyHomeBackdrop, SpotifyHomeHero, useLoadingSweep, type SpotifyHeroItem, type SpotifyHomePicture } from "../components/SpotifyArtwork";
-import { topActionScroll } from "../hooks";
+import { topActionScroll, useHandler } from "../hooks";
 import { locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { useRowScroll } from "../rowScroll";
@@ -49,8 +49,12 @@ const tabs: { id: Tab; label: string }[] = [
 
 const emptyCatalog: SpotifyCatalog = { tracks: [], albums: [], artists: [], playlists: [] };
 const catalogKinds = ["tracks", "albums", "artists", "playlists"] as const;
+/** The same card for the same answer of the service, so a tile whose card did not change is not drawn again. */
+const groups = new WeakMap<SpotifyCollection, Group>();
 function remoteGroup(collection: SpotifyCollection): Group {
-  return { ...collection, id: collection.kind + ":" + collection.id, remote: collection, tracks: [] };
+  let group = groups.get(collection);
+  if (!group) groups.set(collection, group = { ...collection, id: collection.kind + ":" + collection.id, remote: collection, tracks: [] });
+  return group;
 }
 
 function totalDuration(tracks: SpotifyRecentTrack[]) {
@@ -134,21 +138,25 @@ const SpotifyShelfCover = memo(function SpotifyShelfCover({ source, preferred, p
   return coverArt(source, portrait, lazy);
 });
 
-const SpotifyHomeTile = memo(function SpotifyHomeTile({ id, item, source, focused, fresh, onFocus, onHover, onOpen }: {
+const SpotifyHomeTile = memo(function SpotifyHomeTile({ id, item, source, preferred, lazy, owner, focused, fresh, onFocus, onHover, onOpen }: {
   id: string;
   item: Group;
   source?: string | null;
+  preferred?: string | null;
+  lazy?: boolean;
+  /** Whose page the tile is on: not repeated under its title. */
+  owner?: string;
   focused: boolean;
   fresh: boolean;
   onFocus: (id: string) => void;
-  onHover: (id: string) => void;
+  onHover?: (id: string) => void;
   onOpen: (id: string, item: Group) => void;
 }) {
   return <MusicShelfTile data-provider-action={id} kind={item.kind} focused={focused} fresh={fresh}
     onFocus={() => onFocus(id)} onClick={() => onOpen(id, item)}
-    onPointerMove={(event) => { if (event.pointerType === "mouse" && (event.movementX || event.movementY)) onHover(id); }}
-    art={<SpotifyShelfCover source={source} portrait={item.kind === "artist"} />}
-    title={item.title} subtitle={item.artist && item.artist !== item.title ? item.artist : undefined} />;
+    onPointerMove={onHover && ((event) => { if (event.pointerType === "mouse" && (event.movementX || event.movementY)) onHover(id); })}
+    art={<SpotifyShelfCover source={source} preferred={preferred} portrait={item.kind === "artist"} lazy={lazy} />}
+    title={item.title} subtitle={item.artist && item.artist !== item.title && item.artist !== owner ? item.artist : undefined} />;
 });
 
 type TrackContext = { cover?: string | null; album?: boolean; owner?: string };
@@ -206,7 +214,7 @@ function SpotifyTrackList({ label, items, prefix, queue, context, shown, hasMore
     items.forEach((item, index) => { if (!at.has(item.uri)) at.set(item.uri, index); });
     return at;
   }, [items]);
-  return <section className="music-provider-result-group spotify-section" aria-label={label}>
+  return <section className="music-provider-result-group spotify-section has-tracks" aria-label={label}>
     <h2>{label}</h2>
     <div ref={list} className="music-provider-track-results spotify-track-list">{items.slice(0, shown).map((item, index) => {
       const id = prefix + ":" + item.uri + (first.get(item.uri) === index ? "" : "#" + index);
@@ -451,6 +459,15 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
   const renderedCards = new Set<string>();
   // Cards already drawn for each page: what a refresh adds is the rest.
   const seenCards = useRef(new Map<string, Set<string>>());
+  const openGroupTile = useHandler((id: string, item: Group) => {
+    setFocused(id);
+    // Core 3.5.0 (code check N1119): "Show more" belongs to the page it was asked on.
+    setHistory([...history, { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit, extraPage }]);
+    setExtraPage(0);
+    setRoute({ tab, group: item });
+    focusAt("collection-play", 0);
+  });
+  /** A tile of any page but the Home's own rows. */
   const groupButton = (item: Group, prefix: string, owner?: string) => {
     const id = prefix + ":" + item.id;
     renderedCards.add(id);
@@ -461,22 +478,12 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
     const portrait = item.kind === "artist";
     const custom = portrait ? images[artistImageKey(item.title)]?.portrait : undefined;
     const knownPortrait = portrait && !custom ? service.cardPictures(item.id)?.square : undefined;
-    return <MusicShelfTile key={id} kind={item.kind} focused={focused === id} fresh={fresh}
-      {...actionProps(id, () => {
-        // The content key is independent of which Home shelf contains the card.
-        const picture = homePicture.current;
-        const backdrop = tab === "home" && !group && picture?.key === item.id ? picture : undefined;
-        setHistory([...history, { route, focus: id, scroll: viewport.current?.scrollTop ?? 0, limit, extraPage }]);
-        setExtraPage(0);
-        setRoute({ tab, group: item, backdrop });
-        focusAt("collection-play", 0);
-      })}
-      art={<SpotifyShelfCover source={custom ?? shelfCover(item)} preferred={knownPortrait} portrait={portrait} lazy={tab === "library"} />}
-      title={item.title} subtitle={item.artist && item.artist !== item.title && item.artist !== owner ? item.artist : undefined} />;
+    return <SpotifyHomeTile key={id} id={id} item={item} owner={owner} focused={focused === id} fresh={fresh}
+      source={custom ?? shelfCover(item)} preferred={knownPortrait} lazy={tab === "library"} onFocus={setFocused} onOpen={openGroupTile} />;
   };
-  const shelf = (label: string, contents: ReactNode[]) => contents.length >= SHELF_MINIMUM &&
+  const shelf = (label: string, prefix: string, contents: ReactNode[]) => contents.length >= SHELF_MINIMUM &&
     <section className="music-provider-result-group spotify-section" aria-label={t(label)}>
-      <h2>{t(label)}</h2><ShelfRail homeLayout className="cinema-rail spotify-shelf" focusKey={focused}>{contents}</ShelfRail>
+      <h2>{t(label)}</h2><ShelfRail homeLayout className="cinema-rail spotify-shelf" focusKey={focused.startsWith(prefix + ":") ? focused : undefined}>{contents}</ShelfRail>
     </section>;
   /** «Play all» and «Shuffle play» over a list of tracks, as the local Music pages show them. */
   const playAll = (prefix: string, queue: SpotifyRecentTrack[]) => queue.length > 0 &&
@@ -724,8 +731,8 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
           disc ? t("Disc {n}", { n: disc }) : tracksLabel, tracks, "collection-track:" + (disc ?? "all"), queue,
           { cover: album ? item.cover : undefined, album, owner: artist ? item.title : album ? owner : undefined },
           sections.slice(0, index).reduce((sum, section) => sum + section.tracks.length, 0), queue.length)}</div>)}
-        {shelf("Albums", albums.map((entry) => groupButton(entry, "related", item.title)))}
-        {shelf("Playlists", playlists.map((entry) => groupButton(entry, "artist-playlists", item.title)))}
+        {shelf("Albums", "related", albums.map((entry) => groupButton(entry, "related", item.title)))}
+        {shelf("Playlists", "artist-playlists", playlists.map((entry) => groupButton(entry, "artist-playlists", item.title)))}
       </LoadingStack>
     </>;
   }
@@ -858,10 +865,10 @@ export function SpotifyTab({ active, setHomeWaiting, service = spotifyService }:
             <LoadingStack key={tab + ":" + query + ":" + filter} loaded={!!currentCatalog} placeholder={waiting()}>
               {currentCatalog && (tab === "library" ? filter === "tracks" ? <>{playAll("library-tracks", currentCatalog.value.tracks)}{trackList(t("Tracks"), currentCatalog.value.tracks, "library-tracks", currentCatalog.value.tracks)}</> :
                 <div className="music-provider-grid">{currentCatalog.value[filter].map(item => groupButton(remoteGroup(item), "library-" + filter))}</div> : <>
-                {shelf("Artists", currentCatalog.value.artists.map(item => groupButton(remoteGroup(item), "catalog-artists")))}
+                {shelf("Artists", "catalog-artists", currentCatalog.value.artists.map(item => groupButton(remoteGroup(item), "catalog-artists")))}
                 {playAll("catalog-track", currentCatalog.value.tracks)}
                 {trackList(t("Tracks"), currentCatalog.value.tracks.slice(0,10), "catalog-track", currentCatalog.value.tracks)}
-                {(["albums","playlists"] as const).map(kind => <div key={kind} className="spotify-disc">{shelf(kind === "albums" ? "Albums" : "Playlists", currentCatalog.value[kind].map(item => groupButton(remoteGroup(item), "catalog-" + kind)))}</div>)}
+                {(["albums","playlists"] as const).map(kind => <div key={kind} className="spotify-disc">{shelf(kind === "albums" ? "Albums" : "Playlists", "catalog-" + kind, currentCatalog.value[kind].map(item => groupButton(remoteGroup(item), "catalog-" + kind)))}</div>)}
               </>)}
             </LoadingStack>}
         </>}

@@ -81,6 +81,12 @@ pub(crate) fn press_line(ms: u128, what: &str, id: &str, how: &str) -> String {
     format!("[core:music] press to sound: {ms} ms, page player ({what} {id}{})", if how.is_empty() { String::new() } else { format!(", {how}") })
 }
 
+/// Core 4.0.0 (tour 12): a press line with what was asked; a different song says so plainly. Pure.
+pub(crate) fn asked_line(line: &str, asked: &str, played: &str) -> String {
+    if asked == played { format!("{line}; asked {asked}, plays {played}") }
+    else { format!("{line}; asked {asked}, plays {played} (another id: the song's other version, or not the song asked for)") }
+}
+
 /// How a start was heard (2.5.0): Core read it from the page, or the page's own message reached Core.
 pub(crate) const BY_READ: &str = "read from the page";
 pub(crate) const BY_MESSAGE: &str = "through its own message";
@@ -570,6 +576,9 @@ fn on_page(app: &AppHandle, message: Value) {
     match kind {
         "state" => {
             let now = message["now"].clone();
+            // Core 4.0.0 (code check N0289): a song that really didn't start keeps its card and its notice until the notice
+            // runs out, from a message as from a read (apply_read).
+            if now.is_null() && state.notice.as_ref().is_some_and(|(_, until)| *until > Instant::now()) && !state.now.is_null() { return; }
             let queue = message.get("queue").cloned();
             take_state(app, state, now, queue, BY_MESSAGE);
         }
@@ -582,6 +591,9 @@ fn on_page(app: &AppHandle, message: Value) {
             SIGNAL.send_modify(|signal| { if signal.started.is_none_or(|started| token > started) { signal.started = Some(token); } });
         }
         "radio" => radio_heard(&mut state, &message),
+        // Core 4.0.0 (tour 13): a song ended and nothing started after it; the page plays the next one itself.
+        "ended" => crate::log::info(&format!("[core:music] song ended: nothing started after {}; the page plays {} ({})", clip(&message["from"], 11),
+            clip(&message["to"], 11), if message["way"].as_str() == Some("queue") { "next in YouTube Music's queue" } else { "next in Core's list" })),
         "pong" => {
             let n = message["n"].as_u64().unwrap_or(0);
             drop(state);
@@ -644,7 +656,9 @@ fn take_state(app: &AppHandle, mut state: std::sync::MutexGuard<'static, State>,
     let resolved = state.press.as_ref().filter(|press| !press.by_start).and_then(|press| {
         if heard && id.is_some() && id != press.from {
             let way = if press.what == "Up next" { String::new() } else { step_way_name(&state.step_way) };
-            Some(Ok(press_line(press.at.elapsed().as_millis(), press.what, id.as_deref().unwrap_or_default(), &joined(&[way.as_str(), how]))))
+            let line = press_line(press.at.elapsed().as_millis(), press.what, id.as_deref().unwrap_or_default(), &joined(&[way.as_str(), how]));
+            // Core 4.0.0 (tour 12): each skip says what was asked and what plays.
+            Some(Ok(match press.target.as_deref() { Some(asked) => asked_line(&line, asked, id.as_deref().unwrap_or_default()), None => line }))
         } else if press.at.elapsed() > Duration::from_secs(60) {
             Some(Err(format!("[core:music] press to sound: no new song 60 s after the press ({})", press.what)))
         } else { None }
@@ -768,7 +782,9 @@ fn radio_heard(state: &mut State, radio: &Value) {
 
 /// 3.2.0 (M1): the page's way for a Next or Previous in the press line's words. Pure.
 pub(crate) fn step_way_name(way: &str) -> String {
-    match way { "queue" => "by queue", "navigation" => "by navigation", "api" => "by the player's own button", "list" => "from Core's list", _ => "" }.to_owned()
+    match way { "queue" => "by queue", "navigation" => "by navigation", "api" => "by the player's own button", "list" => "from Core's list",
+        // Core 4.0.0 (tour 12): Core named the song.
+        "goto-queue" => "picked by its id in YouTube Music's queue", "goto-list" => "asked for by its id", "goto-here" => "already playing", _ => "" }.to_owned()
 }
 
 /// 3.2.0 (M1): the line for how the page's last Next or Previous ended, once per step (None: not ended, or already
@@ -778,7 +794,7 @@ pub(crate) fn step_line(step: &Value, logged: &str) -> Option<(String, String)> 
     let key = format!("{}:{}:{}", step["at"].as_f64().unwrap_or(0.), step["what"].as_str().unwrap_or_default(), result);
     if key == logged { return None; }
     let id = |value: &Value| value.as_str().filter(|id| good_video(id)).unwrap_or("none").to_owned();
-    let what = step["what"].as_str().filter(|what| matches!(*what, "next" | "previous")).unwrap_or("next");
+    let what = step["what"].as_str().filter(|what| matches!(*what, "next" | "previous" | "up next" | "song ended")).unwrap_or("next");
     let line = match result {
         "stuck" => format!("[core:music] {what}: didn't move ({} → {} asked, way {}); Up next put back", id(&step["from"]), id(&step["to"]), step_way_name(step["way"].as_str().unwrap_or_default())),
         "restarted" => format!("[core:music] {what}: started the song again"),
@@ -1174,10 +1190,81 @@ pub(crate) async fn queue(app: &AppHandle, change: Option<Value>) -> Option<Resu
     Some(Ok((!queue.is_null()).then_some(queue)))
 }
 
+/// Core 4.0.0 (his 3.5.0 tour 12): what a "play this id" press asks for, checked. `list` is Core's own list (the shape
+/// [`songs_from`] reads), `index` the song's place in it (a list can hold a song twice), `what` the press ("next",
+/// "previous", "up next", "song ended"). None: no good song id, or `what` isn't one of those. Pure.
+pub(crate) fn goto_args(target: &str, list: &Value, index: usize, what: &str) -> Option<(Vec<Value>, usize, &'static str)> {
+    if !good_video(target) { return None; }
+    let what: &'static str = match what { "next" => "Next", "previous" => "Previous", "up next" => "Up next", "song ended" => "Song ended", _ => return None };
+    let (songs, first) = songs_from(list, target);
+    let index = if songs.get(index).and_then(|song| song["id"].as_str()) == Some(target) { index } else { first };
+    Some((songs, index, what))
+}
+
+/// The log line for a "play this id" press (Core 4.0.0, tour 12: each skip says what was asked). Pure.
+pub(crate) fn goto_line(what: &str, target: &str, from: Option<&str>, upload: bool) -> String {
+    format!("[core:music] {}: Core asks for {target}{} (from {}); YouTube Music plays it by its id", what.to_lowercase(),
+        if upload { ", an upload" } else { "" }, from.unwrap_or("nothing"))
+}
+
+/// Core 4.0.0 (his 3.5.0 tour 12, "skipping songs is buggy, like it refreshes the whole player"): Next, Previous, a
+/// song picked in Up next and a song that ended outside YouTube Music's queue all play the song Core shows, by its id,
+/// with Core's list around it. The page picks it in YouTube Music's own queue when that queue follows the song playing
+/// and holds it, else asks YouTube Music for it by its id (ytm_player.js `goto`); it never starts a radio or the
+/// player's own next while Core names a song. `fade_in`: the new song comes up over that many ms (the skip fade, 14).
+#[tauri::command]
+pub(crate) async fn ytm_goto(app: AppHandle, target: String, list: Value, index: usize, what: String, fade_in: Option<u32>) -> Result<Option<Value>, String> {
+    if backup_in_use() { return Err("youtube-music-backup".into()); }
+    let Some((songs, index, what)) = goto_args(&target, &list, index, &what) else { return Err("youtube-music-content".into()) };
+    let mut state = lock();
+    let from = state.now["videoId"].as_str().map(str::to_owned);
+    let song = songs[index].clone();
+    let upload = song["upload"].as_bool() == Some(true);
+    crate::log::info(&goto_line(what, &target, from.as_deref(), upload));
+    let press = Press::new(from, Some(target.clone()), what, false);
+    press_follow_up(&app, press.at);
+    state.press = Some(press);
+    state.step_way.clear();
+    state.notice = None;
+    let fade = fade_in.map(|ms| ms.min(2000));
+    if !run(&app, "goto", json!({ "id": target, "list": songs, "index": index, "what": what.to_lowercase(), "fadeIn": fade })) {
+        state.press = None;
+        return Err("youtube-music-content".into());
+    }
+    // The song shows at once; the page's own word follows.
+    let volume = state.now["volume"].as_f64().unwrap_or(1.);
+    let (shuffle, repeat) = (state.now["shuffle"].as_bool().unwrap_or(false), state.now["repeat"].as_str().unwrap_or("off").to_owned());
+    state.now = json!({ "id": format!("{target}#0"), "videoId": target, "title": song["title"], "artist": song["artist"], "album": null, "cover": song["art"],
+        "duration": song["seconds"].as_f64().unwrap_or(0.), "elapsed": 0., "volume": volume, "playing": true, "loading": true, "shuffle": shuffle,
+        "repeat": repeat, "canShuffle": true, "canRepeat": true, "notice": null, "upload": upload, "elsewhere": false, "ad": false, "engine": "page" });
+    let queue = json!({ "current": entry_of(&song), "next": songs[index + 1..].iter().take(200).map(entry_of).collect::<Vec<_>>(),
+        "total": songs.len() - index - 1, "follows": true });
+    state.queue = queue.clone();
+    emit(&app, &state, Some(&queue));
+    let now = state.now.clone();
+    drop(state);
+    confirm_soon(&app);
+    Ok(Some(now))
+}
+
+/// Core 4.0.0 (tour 14): the skip fade's sound. `to` 0 to 1 over `ms` (at most 2 s), on top of YouTube Music's own
+/// volume, which it never changes; 1 puts it back. Inside the page, so it stays smooth whatever Core's window is doing.
+#[tauri::command]
+pub(crate) fn ytm_skip_fade(app: AppHandle, to: f64, ms: u32) -> bool {
+    if backup_in_use() || !to.is_finite() { return false; }
+    run(&app, "control", json!({ "action": "skipFade", "value": to.clamp(0., 1.), "ms": ms.min(2000) }))
+}
+
 /// Pauses the page's song (another of Core's players started, or Core is closing).
 pub(crate) fn pause(app: &AppHandle) {
     let mut state = lock();
-    if state.playing { drop(state); run(app, "control", json!({ "action": "pause" })); return; }
+    if state.playing {
+        drop(state);
+        // Core 4.0.0 (tour 13): every stop says who asked for it.
+        crate::log::info("[core:music] stop: another of Core's players started (a file or the backup player), so YouTube Music paused");
+        run(app, "control", json!({ "action": "pause" }));
+        return;
+    }
     // Core 3.4.0 (N0284): a song still starting gives way too: its start is superseded (no retry) and the page stops, so it
     // never sounds after the other player and stops it.
     let starting = STARTING.load(Ordering::Acquire) > 0 || state.press.as_ref().is_some_and(|press| press.by_start);
@@ -1569,5 +1656,42 @@ mod tests {
         let added = optimistic_queue(&queue, &json!({ "action": "next", "uri": "/watch?v=eeeeeeeeeee", "entry": { "title": "E" } }));
         assert_eq!(ids(&added)[0], "eeeeeeeeeee#new");
         assert!(optimistic_queue(&Value::Null, &json!({ "action": "remove", "id": "b#0" })).is_null());
+    }
+
+    #[test]
+    fn a_skip_plays_the_song_core_shows_by_its_id() {
+        // Core 4.0.0 (tour 12): Next names the song; the list around it comes along, and its place picks the right copy.
+        let list = json!([
+            { "kind": "track", "path": "/watch?v=aaaaaaaaaaa", "id": "aaaaaaaaaaa", "title": "A" },
+            { "kind": "track", "path": "/watch?v=bbbbbbbbbbb", "id": "bbbbbbbbbbb", "title": "B", "upload": true },
+            { "kind": "track", "path": "/watch?v=ccccccccccc", "id": "ccccccccccc", "title": "C" },
+            { "kind": "track", "path": "/watch?v=bbbbbbbbbbb", "id": "bbbbbbbbbbb", "title": "B again" },
+        ]);
+        let (songs, index, what) = goto_args("bbbbbbbbbbb", &list, 3, "next").unwrap();
+        assert_eq!((songs.len(), index, what), (4, 3, "Next"));
+        assert_eq!(songs[index]["title"].as_str(), Some("B again"));
+        // A place that doesn't hold the song falls back to its first copy.
+        assert_eq!(goto_args("bbbbbbbbbbb", &list, 0, "previous").unwrap().1, 1);
+        assert_eq!(goto_args("ccccccccccc", &list, 2, "up next").unwrap().2, "Up next");
+        assert_eq!(goto_args("ccccccccccc", &list, 2, "song ended").unwrap().2, "Song ended");
+        // A song that isn't in the list still plays, alone.
+        let (alone, at, _) = goto_args("ddddddddddd", &list, 1, "next").unwrap();
+        assert_eq!((alone.len(), at, alone[0]["id"].as_str()), (1, 0, Some("ddddddddddd")));
+        assert!(goto_args("bad", &list, 0, "next").is_none());
+        assert!(goto_args("bbbbbbbbbbb", &list, 0, "radio").is_none());
+    }
+
+    #[test]
+    fn each_skip_says_what_was_asked_and_what_plays() {
+        assert_eq!(goto_line("Next", "bbbbbbbbbbb", Some("aaaaaaaaaaa"), false),
+            "[core:music] next: Core asks for bbbbbbbbbbb (from aaaaaaaaaaa); YouTube Music plays it by its id");
+        assert!(goto_line("Song ended", "bbbbbbbbbbb", None, true).contains("song ended: Core asks for bbbbbbbbbbb, an upload (from nothing)"));
+        let line = press_line(250, "Next", "bbbbbbbbbbb", "picked by its id in YouTube Music's queue");
+        assert!(asked_line(&line, "bbbbbbbbbbb", "bbbbbbbbbbb").ends_with("; asked bbbbbbbbbbb, plays bbbbbbbbbbb"));
+        assert!(asked_line(&line, "bbbbbbbbbbb", "ccccccccccc").contains("plays ccccccccccc (another id"));
+        assert_eq!(step_way_name("goto-list"), "asked for by its id");
+        assert_eq!(step_way_name("goto-queue"), "picked by its id in YouTube Music's queue");
+        let ended = json!({ "what": "song ended", "way": "goto-list", "from": "aaaaaaaaaaa", "to": "bbbbbbbbbbb", "at": 7., "result": "moved" });
+        assert_eq!(step_line(&ended, "").unwrap().0, "[core:music] song ended: asked for by its id, aaaaaaaaaaa → bbbbbbbbbbb");
     }
 }

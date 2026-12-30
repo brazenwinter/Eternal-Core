@@ -434,6 +434,56 @@ fn package_title(file: &mut (impl Read + Seek), end: u64) -> Option<u32> {
     checked_title(be32(&header, 0x360)?)
 }
 
+/// An Xbox 360 game kept as one package, as the console stores it: Games on Demand, Arcade, a demo. Its own name, empty when
+/// it has none; None for an update, extra content, a save, a profile or any other file.
+pub(crate) fn package_game(path: &Path) -> Option<String> {
+    let mut file = open_file(path).ok()?;
+    let end = file.metadata().ok()?.len();
+    package_title(&mut file, end)?;
+    let header = read_at(&mut file, 0, 0x1711, end)?;
+    // Nine languages of 128 characters each; the title at the end has 64.
+    let text = |offset: usize, size: usize| {
+        let units: Vec<u16> = header[offset..offset + size].chunks_exact(2)
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]])).take_while(|unit| *unit != 0).collect();
+        let text = String::from_utf16(&units).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+    };
+    Some(text(0x411, 0x100).or_else(|| text(0x1691, 0x80)).unwrap_or_default())
+}
+
+/// The numbered parts of a Games on Demand package, in the "<name>.data" folder beside it: how many, how big.
+fn package_parts(path: &Path) -> Option<(usize, u64)> {
+    let mut folder = path.as_os_str().to_owned();
+    folder.push(".data");
+    let mut parts = (0, 0);
+    for entry in fs::read_dir(folder).ok()? {
+        let entry = entry.ok()?.metadata().ok()?;
+        if entry.is_file() { parts = (parts.0 + 1, parts.1 + entry.len()); }
+    }
+    Some(parts)
+}
+
+/// Xenia refuses a Games on Demand package unless every part its header counts is there.
+pub(crate) fn package_complete(path: &Path) -> bool {
+    let read = || {
+        let mut file = open_file(path).ok()?;
+        let end = file.metadata().ok()?.len();
+        let header = read_at(&mut file, 0, 0x3AD, end)?;
+        Some((be32(&header, 0x39D)?, be32(&header, 0x3A9)?))
+    };
+    match read() {
+        Some((count, 1)) => package_parts(path).is_some_and(|(parts, _)| parts == count as usize),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The size of a game file, with the parts of a package counted.
+pub(crate) fn game_size(path: &Path, len: u64) -> u64 {
+    if path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case("god")) { return len; }
+    len + package_parts(path).map_or(0, |(_, bytes)| bytes)
+}
+
 const SECTOR_SIZE: u64 = 2048;
 const DISC_MAGIC: &[u8] = b"MICROSOFT*XBOX*MEDIA";
 

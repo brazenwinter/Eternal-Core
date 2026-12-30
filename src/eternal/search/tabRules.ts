@@ -34,6 +34,7 @@ export function nothingLine(group: string, query: string): { text: string; query
   const text: Record<string, string> = {
     all: "Nothing matches «{query}».", games: "No games match «{query}».", apps: "No apps match «{query}».",
     store: "The stores have nothing called «{query}».", music: "No music matches «{query}».", watch: "No films or shows match «{query}».",
+    youtube: "YouTube has nothing for «{query}».",
     settings: "No settings match «{query}».", sources: "Nothing on your sources matches «{query}».",
     jarvis: "Jarvis has nothing to say about «{query}» yet.",
   };

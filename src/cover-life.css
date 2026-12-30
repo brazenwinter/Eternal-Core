@@ -62,7 +62,7 @@
   html:not([data-fast-navigation]):not([data-pointer-navigation]) .cinema-page[data-dir="d"] .cinema-card.is-focused:not(.cinema-wheel-cover) .cinema-poster { animation-name: tilt-d, cover-breathe; }
   html:not([data-fast-navigation]):not([data-pointer-navigation]) .cinema-page[data-dir="u"] .cinema-card.is-focused:not(.cinema-wheel-cover) .cinema-poster { animation-name: tilt-u, cover-breathe; }
   html:not([data-fast-navigation]):not([data-pointer-navigation]) .music-provider .music-provider-grid > .music-provider-item.is-focused .music-provider-item-art,
-  html:not([data-fast-navigation]):not([data-pointer-navigation]) .music-bp-player-cover:has(> .music-bp-cover-link.is-focused) > .music-bp-art { animation: cover-breathe 5.2s ease-in-out 1s infinite; animation-play-state: var(--cover-breathe-play-state, running); }
+  html:not([data-fast-navigation]):not([data-pointer-navigation]) .music-bp-player-cover.has-link.is-picked > .music-bp-art { animation: cover-breathe 5.2s ease-in-out 1s infinite; animation-play-state: var(--cover-breathe-play-state, running); }
   /* Apps (request 98): the tile swings in from the side focus came from and breathes, as Home's covers. */
   html:not([data-fast-navigation]):not([data-pointer-navigation]) .apps-shelf[data-dir="r"] .app-tile.is-focused .app-tile-frame { animation: tilt-r 0.9s var(--ease), cover-breathe 5.2s ease-in-out 1s infinite; animation-play-state: running, var(--cover-breathe-play-state, running); }
   html:not([data-fast-navigation]):not([data-pointer-navigation]) .apps-shelf[data-dir="l"] .app-tile.is-focused .app-tile-frame { animation: tilt-l 0.9s var(--ease), cover-breathe 5.2s ease-in-out 1s infinite; animation-play-state: running, var(--cover-breathe-play-state, running); }

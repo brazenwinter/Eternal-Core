@@ -15,9 +15,29 @@ import { markerDetail, markerText, tvNoticeText, type ControllerMoved } from "./
 import { playersAfter, useDockHands } from "./dock/dockPage";
 import "./homeGlow.css";
 
+/** Core 4.0.0 (board M40Motion2, "Your controller changes screens"): the red edge drops off the TV (300 ms) as it lands on the
+ *  monitor (the dock draws that half). Only while Core's own window shows on the TV; over a game the TV draws nothing. With
+ *  Windows' animations off it only fades. */
+function dropEdge() {
+  if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const edge = document.createElement("div");
+  edge.setAttribute("aria-hidden", "true");
+  Object.assign(edge.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "2147483000",
+    boxShadow: "inset 0 0 0 8px #E0314A, inset 0 0 70px rgb(224 49 74 / .35)" });
+  document.body.append(edge);
+  const frames = reduced ? [{ opacity: 1 }, { opacity: 1, offset: .3 }, { opacity: 0 }]
+    : [{ opacity: 1, transform: "none" }, { opacity: 1, transform: "none", offset: .3 }, { opacity: 0, transform: "translateY(160px)" }];
+  const done = () => edge.remove();
+  const motion = edge.animate(frames, { duration: 430, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" });
+  motion.onfinish = done;
+  window.setTimeout(done, 1500);
+}
+
 function mark(moved: ControllerMoved) {
   const text = t(markerText(moved));
   const detail = markerDetail(moved) ? t(markerDetail(moved)) : undefined;
+  if (moved.screen === "monitor" && !moved.stays && !moved.all) dropEdge();
   if (moved.screen === "monitor" && !moved.stays && !moved.all) {
     // Reaches a dock that is already up; one that comes up for this controller shows the red edge (T34Dock) instead.
     // The dock shows it with a glow along the top for 2 s (Dock.tsx); a dock that isn't up shows nothing, so say it on the TV too.

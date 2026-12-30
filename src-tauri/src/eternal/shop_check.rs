@@ -1,84 +1,128 @@
-//! Core 3.2.0 (3.1.0 tour, T1: "cannot open page for greenman, fanatical works"). Green Man Gaming answered 406 to the search
-//! address Core opened, four times in a row, and Core couldn't tell: the page opens in his Edge, which never says what a page
-//! answered. So Core checks each shop's address itself, once per build:
+//! Core 4.0.0 (3.5.0 tour, item 9: "Store: gamebillet didn't pull up specific game"): finding the game at a shop, in the shop
+//! window itself.
 //!
-//! - A hidden Core window (WebView2, its own empty profile under Core's local WebView folder: no sign-in, nothing typed, no
-//!   cookies of his) loads each shop's search address for one known game, then its home page, and keeps the HTTP status
-//!   WebView2 reports for the navigation. Nothing on the page is clicked; a page that asks to prove you're human just
-//!   counts as refused (Core never works or goes round a check).
-//! - Core 3.5.0 (3.4.0 tour, item 16: GameBillet opened its front page, not the game): a search address counts only when its
-//!   page also lists the probe game, a link naming it, looked for for a few seconds after the page loads (the only thing
-//!   Core reads there). A shop whose search answers but never lists the game is treated like one that refused.
-//! - Where a shop has more than one search address Core knows (Green Man Gaming's moved once), the first that answers is used.
-//! - Buy then opens the search page where it answered, and the shop's home page where it didn't, with one line in Core:
-//!   "Green Man Gaming wouldn't open its search, so here's its home page". A shop not checked yet this build is checked at
-//!   the press (a few seconds at most).
-//! - Kept in `%LOCALAPPDATA%\Core\shop-check.json` (settings_guard's rules). One line in the log per run of the check:
-//!   `[core:store] shop check: greenmangaming search 406, home 200; fanatical search 200 …`. Never a query.
+//! Until 3.5.0 Core tested every shop once per build in a hidden window, searching for one known game, and kept a shop's search
+//! only when that page listed the game. The test looked before the shop had drawn its results, or in the wrong place: 13 of 16
+//! shops answered normally and were still marked as refused, so Buy opened their front page (his log, 29 Dec). The hidden test
+//! is gone (and with it code check N0210, Buy waiting on it). Now:
+//!
+//! - Buy opens the shop's own search for his game in Core's shop window (shop_window.rs), the address that found games last
+//!   time first.
+//! - Core's script in that window (shop_window.js, with each shop's parts in shop_site.js) looks for the game's page among the
+//!   results, again and again until the list has settled (up to about ten seconds): a link to the shop's own page whose name
+//!   is the game's.
+//! - Exactly one: Core opens it. Several: he picks, the ring on the first ("GameBillet lists 3 that could be it. Pick yours.").
+//!   None: the next search address the shop has used, and only after the last of them the shop's front page, which Core says
+//!   on its top line ("GameBillet's search didn't show it, so here's its front page").
+//! - Each step is one log line per shop: `[core:shop] find: gamebillet search 1 of 2 gave one match; opening www.gamebillet.com/x`.
+//!   Never a query.
+//! - What each shop's search gave last time is kept in `%LOCALAPPDATA%\Core\shop-find.json` (settings_guard's rules), so the
+//!   address that worked is tried first next time, and the tour report can say how each shop did.
+//!
+//! Core still never presses, fills in or buys anything on a shop's page: opening the game's page is a navigation of Core's own
+//! window to an address on the shop's own site.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
-use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
 
-const LABEL: &str = "core-shop-check";
-/// A game every shop sells, for the search address.
-const PROBE: &str = "Portal 2";
-const WAIT: Duration = Duration::from_secs(12);
+/// What Core's script in the shop window found on a search page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    /// Exactly one result is the game: its address.
+    One(String),
+    /// Several results could be it (the same name more than once, or only near names).
+    Many(usize),
+    /// Nothing on the page is the game.
+    None,
+    /// The shop opened the game's own page by itself (some send a search with one result straight there).
+    Here,
+}
 
-/// What one shop answered this build.
+/// Pure: the page script's answer, from its message ("one:<address>", "many:<n>", "none").
+pub fn parse_found(text: &str) -> Option<Found> {
+    if text == "none" { return Some(Found::None); }
+    if text == "here" { return Some(Found::Here); }
+    if let Some(n) = text.strip_prefix("many:") { return n.parse::<usize>().ok().filter(|n| *n > 0 && *n < 10_000).map(Found::Many); }
+    let href = text.strip_prefix("one:")?;
+    (href.len() < 2048 && href.starts_with("https://")).then(|| Found::One(href.to_owned()))
+}
+
+/// One search for one game at one shop, while its window looks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    /// The shop's key in Core's table ("gamebillet") and the name Core shows ("GameBillet").
+    pub key: String,
+    pub shown: String,
+    /// The game's name, as Buy showed it.
+    pub title: String,
+    /// The search addresses, in the order tried, each with its place in Core's own list (keyshops), and which one shows now.
+    pub urls: Vec<(usize, String)>,
+    pub at: usize,
+    /// The shop's front page: the last resort.
+    pub home: String,
+    /// Done once the game's page, a list to pick from or the front page is showing.
+    pub done: bool,
+}
+
+impl Job {
+    /// The address the window shows now.
+    pub fn current(&self) -> Option<&str> { self.urls.get(self.at).map(|(_, url)| url.as_str()) }
+    /// Its place in Core's own list of the shop's search addresses.
+    pub fn index(&self) -> Option<usize> { self.urls.get(self.at).map(|(n, _)| *n) }
+}
+
+/// What the shop window does with an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    /// Open the game's page.
+    Open(String),
+    /// Try the shop's next search address (its place in the job).
+    Try(usize),
+    /// The front page, and the line Core says on its top line.
+    Home(String),
+    /// Stay on this list, and the line Core says.
+    Stay(String),
+    /// The game's page is showing already.
+    Here,
+}
+
+/// Pure: the next step for an answer. `own` says whether the one match's address is on the shop's own site (only those open).
+pub fn next(job: &Job, found: &Found, own: bool) -> Next {
+    match found {
+        Found::Here => Next::Here,
+        Found::One(href) if own => Next::Open(href.clone()),
+        Found::Many(n) => Next::Stay(format!("{} lists {n} that could be it. Pick yours.", job.shown)),
+        // A match off the shop's own site is never opened: it counts as nothing found here.
+        Found::One(_) | Found::None if job.at + 1 < job.urls.len() => Next::Try(job.at + 1),
+        Found::One(_) | Found::None => Next::Home(format!("{}'s search didn't show it, so here's its front page", job.shown)),
+    }
+}
+
+/// Pure: the words for the log ("one match", "3 that could be it", "nothing").
+pub fn found_words(found: &Found) -> String {
+    match found { Found::Here => "the game's own page".into(), Found::One(_) => "one match".into(), Found::Many(n) => format!("{n} that could be it"), Found::None => "nothing".into() }
+}
+
+/// What a shop's search gave last time.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Answer {
-    /// The status of each search address tried, in order (0: no answer).
-    pub search: Vec<u16>,
-    pub home: u16,
-    /// Which search address works (its index in keyshops::search_addresses), None: none.
+pub struct Last {
+    /// The search address that listed the game (its place in Core's own list), None: none did yet.
     pub works: Option<usize>,
-    /// Core 3.5.0 (item 16): whether each search address's page listed the probe game, in the order tried.
-    pub found: Vec<bool>,
+    /// "one", "many", "home".
+    pub ended: String,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct Kept { version: String, shops: BTreeMap<String, Answer> }
-
-/// Pure: a status a page loads with.
-pub fn answered(status: u16) -> bool { (200..400).contains(&status) }
-
-/// Pure: which search address to use, from the statuses of those tried (the first that answered).
-pub fn working(search: &[u16]) -> Option<usize> { search.iter().position(|status| answered(*status)) }
-
-/// Pure (Core 3.5.0, item 16): the first search address that answered and whose page listed the probe game.
-pub fn working_found(search: &[u16], found: &[bool]) -> Option<usize> {
-    search.iter().enumerate().position(|(n, status)| answered(*status) && found.get(n).copied().unwrap_or(false))
-}
-
-/// Pure (Core 3.5.0, item 16): the script that asks whether a page lists the probe game: a link whose text or address names
-/// it. A heading such as "Results for Portal 2" or the search box itself doesn't count.
-pub fn found_script(probe: &str) -> String {
-    let words: Vec<String> = probe.split_whitespace().map(|word| word.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase())
-        .filter(|word| !word.is_empty()).collect();
-    let text = words.join("\\s*");
-    let slug = words.join("[-_]?");
-    format!("(() => {{ const t = /{text}/i, h = /{slug}/i; return [...document.querySelectorAll('a[href]')].some(a => t.test(a.textContent || '') || h.test(a.getAttribute('href') || '')); }})()")
-}
-
-/// Pure: the log's words for one shop ("greenmangaming search 406, home 200").
-pub fn line_for(shop: &str, answer: &Answer) -> String {
-    let search = if answer.search.is_empty() { "no search".to_owned() }
-        else { format!("search {}", answer.search.iter().enumerate().map(|(n, s)| match (*s, answer.found.get(n)) {
-            (0, _) => "no answer".to_owned(),
-            (s, Some(false)) if answered(s) => format!("{s} without the game"),
-            (s, _) => s.to_string(),
-        }).collect::<Vec<_>>().join("/")) };
-    format!("{shop} {search}, home {}", if answer.home == 0 { "no answer".to_owned() } else { answer.home.to_string() })
-}
+#[serde(default)]
+struct Kept { shops: BTreeMap<String, Last> }
 
 fn kept_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("shop-check.json"))
+    std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Core").join("shop-find.json"))
 }
 fn load() -> Kept {
     kept_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
@@ -95,201 +139,93 @@ fn save(kept: &Kept) {
     if std::fs::write(&temporary, text).is_ok() { let _ = std::fs::rename(&temporary, &path); }
 }
 
-fn version(app: &AppHandle) -> String { app.package_info().version.to_string() }
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default() }
 
-/// This build's answer for a shop, if Core checked it already.
-fn known(app: &AppHandle, plain: &str) -> Option<Answer> {
-    let kept = load();
-    (kept.version == version(app)).then(|| kept.shops.get(plain).cloned()).flatten()
+/// Pure: the order to try a shop's `count` search addresses in: the one that listed the game last time first, then the rest.
+pub fn order(last: Option<usize>, count: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = last.filter(|n| *n < count).into_iter().collect();
+    out.extend((0..count).filter(|n| Some(*n) != last));
+    out
 }
 
-fn remember(app: &AppHandle, plain: &str, answer: &Answer) {
+/// A shop's search addresses for a game (in Core's own order, keyshops::search_addresses), the one that worked last time
+/// first, each with its place in Core's list (Buy, buy.rs).
+pub fn addresses(key: &str, urls: Vec<String>) -> Vec<(usize, String)> {
+    let last = load().shops.get(key).and_then(|last| last.works);
+    order(last, urls.len()).into_iter().filter_map(|n| urls.get(n).map(|url| (n, url.clone()))).collect()
+}
+
+/// Keeps how a shop's search ended. `works` is the place in Core's own list of the address that listed the game.
+pub fn remember(key: &str, works: Option<usize>, ended: &str) {
     let mut kept = load();
-    if kept.version != version(app) { kept = Kept { version: version(app), shops: BTreeMap::new() }; }
-    kept.shops.insert(plain.to_owned(), answer.clone());
+    let previous = kept.shops.get(key).and_then(|last| last.works);
+    kept.shops.insert(key.to_owned(), Last { works: works.or(previous), ended: ended.to_owned(), at: now() });
     save(&kept);
 }
 
-/// Only one hidden page at a time.
-static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Loads one address in the hidden window and answers its HTTP status (0: no answer in time, or a network error) and, when
-/// `probe` is given and the page answered, whether it lists that game (Core 3.5.0, item 16).
-#[cfg(windows)]
-async fn status_of(app: &AppHandle, url: &str, probe: Option<&str>) -> (u16, bool) {
-    let Ok(url) = Url::parse(url) else { return (0, false) };
-    if url.scheme() != "https" { return (0, false); }
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let label = format!("{LABEL}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let Ok(blank) = Url::parse("about:blank") else { return (0, false) };
-    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
-        .title("Core").visible(false).focused(false).skip_taskbar(true).decorations(false).shadow(false)
-        .resizable(false).minimizable(false).maximizable(false).closable(false).always_on_bottom(true)
-        .position(-32000.0, -32000.0).inner_size(1280.0, 900.0).devtools(false)
-        .data_directory(crate::paths::get().webview("core-shop-check-webview"))
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
-    if let Some(args) = crate::login_window::browser_args(app) { builder = builder.additional_browser_args(args); }
-    let Ok(window) = builder.build() else { return (0, false) };
-    struct Closing(tauri::WebviewWindow);
-    impl Drop for Closing { fn drop(&mut self) { let _ = self.0.destroy(); } }
-    let window = Closing(window);
-    let (send, mut recv) = tokio::sync::mpsc::channel::<u16>(4);
-    let hooked = window.0.with_webview(move |view| unsafe {
-        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2_8};
-        use webview2_com::{take_pwstr, NavigationCompletedEventHandler};
-        use windows::core::{Interface, PWSTR};
-        let Ok(core) = view.controller().CoreWebView2() else { return };
-        if let Ok(audio) = core.cast::<ICoreWebView2_8>() { let _ = audio.SetIsMuted(true); }
-        let source_of = core.clone();
-        let mut token = 0;
-        let _ = core.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else { return Ok(()) };
-            let mut source = PWSTR::null();
-            let _ = source_of.Source(&mut source);
-            if take_pwstr(source).starts_with("about:") { return Ok(()); }
-            let mut status = 0i32;
-            if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() { let _ = args.HttpStatusCode(&mut status); }
-            let _ = send.try_send(u16::try_from(status).unwrap_or(0));
-            Ok(())
-        })), &mut token);
-    });
-    if hooked.is_err() { return (0, false); }
-    // The handler is in place before the page is asked for.
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    if window.0.navigate(url).is_err() { return (0, false); }
-    let status = tokio::time::timeout(WAIT, recv.recv()).await.ok().flatten().unwrap_or(0);
-    let Some(probe) = probe.filter(|_| answered(status)) else { return (status, false) };
-    // A shop's results often arrive after the page itself: looked for once a second, for a few seconds.
-    let script = found_script(probe);
-    for _ in 0..FOUND_TRIES {
-        tokio::time::sleep(Duration::from_millis(1000)).await;
-        if lists_game(&window.0, &script).await { return (status, true); }
-    }
-    (status, false)
-}
-#[cfg(not(windows))]
-async fn status_of(_app: &AppHandle, _url: &str, _probe: Option<&str>) -> (u16, bool) { (0, false) }
-
-/// Core 3.5.0 (item 16): how many times (a second apart) the check looks for the probe game on a search page.
-const FOUND_TRIES: usize = 6;
-
-/// Whether the hidden page lists the probe game now (the found_script's answer).
-#[cfg(windows)]
-async fn lists_game(window: &tauri::WebviewWindow, script: &str) -> bool {
-    use webview2_com::{CoTaskMemPWSTR, ExecuteScriptCompletedHandler};
-    let (ready, result) = tokio::sync::oneshot::channel::<bool>();
-    let script = script.to_owned();
-    if window.with_webview(move |view| unsafe {
-        let Ok(core) = view.controller().CoreWebView2() else { return };
-        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |status, answer| {
-            let _ = ready.send(status.is_ok() && answer == "true");
-            Ok(())
-        }));
-        let script = CoTaskMemPWSTR::from(script.as_str());
-        let _ = core.ExecuteScript(*script.as_ref().as_pcwstr(), &handler);
-    }).is_err() { return false; }
-    tokio::time::timeout(Duration::from_secs(2), result).await.ok().and_then(Result::ok).unwrap_or(false)
+/// Pure: the tour report's words for one shop ("gamebillet: search 2 found it, opened the game's page").
+pub fn line_for(shop: &str, last: &Last) -> String {
+    let search = match last.works { Some(n) => format!("search {} found it", n + 1), None => "no search found it".to_owned() };
+    let ended = match last.ended.as_str() { "one" => "opened the game's page", "many" => "showed a list to pick from", "home" => "opened the front page", _ => "not finished" };
+    format!("{shop}: {search}, {ended}")
 }
 
-/// Checks one shop now: each search address for the probe game, then its home page.
-async fn check_shop(app: &AppHandle, plain: &str) -> Option<Answer> {
-    let (searches, home) = super::keyshops::check_addresses(plain, PROBE)?;
-    let _guard = BUSY.lock().await;
-    let mut answer = Answer::default();
-    for url in &searches {
-        let (status, found) = status_of(app, url, Some(PROBE)).await;
-        answer.search.push(status);
-        answer.found.push(found);
-        // Core 3.5.0 (item 16): the next address is tried when this one answered without listing the game too.
-        if answered(status) && found { break; }
-    }
-    answer.works = working_found(&answer.search, &answer.found);
-    answer.home = status_of(app, &home, None).await.0;
-    // No answer at all (no network, or the hidden page couldn't open): not kept, so the next press or Core's next start
-    // checks again instead of treating the shop as unchecked-but-known for the rest of this build.
-    // Core 3.4.0: kept for the build only when a search worked or every address answered; a search that timed out
-    // (status 0) is asked again next time instead of being taken as a refusal.
-    if answer.works.is_some() || (answer.home != 0 && answer.search.iter().all(|status| *status != 0)) { remember(app, plain, &answer); }
-    Some(answer)
-}
+/// Core 4.0.0: nothing runs in the background any more (the hidden test went with item 9). Kept so Core's start-up call stays.
+pub fn start(_app: &AppHandle) {}
 
-/// Buy › a shop (buy.rs): the address to open for the game and, when search was refused, the line Core says. Checks the shop
-/// first when this build hasn't yet.
-pub async fn pick(app: &AppHandle, shop: &str, title: Option<&str>) -> Option<(String, Option<String>)> {
-    let plain = super::keyshops::plain_key(shop)?;
-    let answer = match known(app, &plain) { Some(answer) => Some(answer), None => check_shop(app, &plain).await };
-    let shown = super::keyshops::shown_name(shop).unwrap_or(shop).to_owned();
-    match answer {
-        // Not answered at all (no network, the check couldn't run): the first search address, as before.
-        None => super::keyshops::shop_search(shop, title).map(|url| (url, None)),
-        Some(answer) => match answer.works {
-            Some(n) => super::keyshops::search_at(shop, n, title).map(|url| (url, None)),
-            None if answer.search.iter().any(|s| *s == 0) => super::keyshops::shop_search(shop, title).map(|url| (url, None)),
-            None if answer.search.is_empty() => super::keyshops::home_page(shop).map(|url| (url, None)),
-            // Core 3.5.0 (item 16): said before the shop opens, whether its search refused or only never listed the game.
-            None if answer.search.iter().any(|s| answered(*s)) => super::keyshops::home_page(shop)
-                .map(|url| (url, Some(format!("{shown}'s search didn't find games here, so here's its home page")))),
-            None => super::keyshops::home_page(shop).map(|url| (url, Some(format!("{shown} wouldn't open its search, so here's its home page")))),
-        },
-    }
-}
-
-static SWEPT: AtomicBool = AtomicBool::new(false);
-/// Once per build, a few minutes after Core starts: every shop Core knows, one at a time, then one log line.
-pub fn start(app: &AppHandle) {
-    if SWEPT.swap(true, Ordering::AcqRel) { return; }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(240)).await;
-        if load().version == version(&app) && !load().shops.is_empty() { return; }
-        let mut lines = Vec::new();
-        for plain in super::keyshops::all_keys() {
-            if let Some(answer) = check_shop(&app, plain).await { lines.push(line_for(plain, &answer)); }
-        }
-        if !lines.is_empty() { crate::log::info(&format!("[core:store] shop check: {}", lines.join("; "))); }
-    });
-}
-
-/// For the tour report's self-checks: what each shop answered this build.
-pub fn report_lines(app: &AppHandle) -> Vec<String> {
+/// For the tour report's self-checks: how each shop's search went last time.
+pub fn report_lines(_app: &AppHandle) -> Vec<String> {
     let kept = load();
-    if kept.version != version(app) { return vec!["not run yet this build (it runs a few minutes after Core starts)".into()]; }
-    kept.shops.iter().map(|(shop, answer)| line_for(shop, answer)).collect()
+    if kept.shops.is_empty() { return vec!["no shop opened from Buy yet".into()]; }
+    kept.shops.iter().map(|(shop, last)| line_for(shop, last)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_first_search_address_that_answers_is_used() {
-        assert_eq!(working(&[406, 200]), Some(1));
-        assert_eq!(working(&[200]), Some(0));
-        assert_eq!(working(&[406, 403]), None);
-        assert_eq!(working(&[0]), None);
-        assert!(answered(301) && !answered(406) && !answered(0));
+    fn job(urls: usize, at: usize) -> Job {
+        Job { key: "gamebillet".into(), shown: "GameBillet".into(), title: "Portal 2".into(),
+            urls: (0..urls).map(|n| (n, format!("https://www.gamebillet.com/search{n}?q=Portal+2"))).collect(), at,
+            home: "https://www.gamebillet.com/".into(), done: false }
     }
 
     #[test]
-    fn the_log_line_names_statuses_never_addresses() {
-        let answer = Answer { search: vec![406, 200], home: 200, works: Some(1), found: vec![false, true] };
-        assert_eq!(line_for("greenmangaming", &answer), "greenmangaming search 406/200, home 200");
-        assert_eq!(line_for("newegg", &Answer { search: vec![], home: 0, works: None, found: vec![] }), "newegg no search, home no answer");
-        let empty = Answer { search: vec![200, 404], home: 200, works: None, found: vec![false, false] };
-        assert_eq!(line_for("gamebillet", &empty), "gamebillet search 200 without the game/404, home 200");
+    fn exactly_one_match_opens_it_and_none_or_many_falls_back_with_a_line() {
+        let href = "https://www.gamebillet.com/portal-2".to_owned();
+        assert_eq!(next(&job(2, 0), &Found::One(href.clone()), true), Next::Open(href.clone()));
+        // A match off the shop's own site never opens.
+        assert_eq!(next(&job(2, 0), &Found::One(href.clone()), false), Next::Try(1));
+        assert_eq!(next(&job(2, 0), &Found::None, true), Next::Try(1));
+        assert_eq!(next(&job(2, 1), &Found::None, true), Next::Home("GameBillet's search didn't show it, so here's its front page".into()));
+        assert_eq!(next(&job(1, 0), &Found::One(href), false), Next::Home("GameBillet's search didn't show it, so here's its front page".into()));
+        assert_eq!(next(&job(2, 0), &Found::Many(3), true), Next::Stay("GameBillet lists 3 that could be it. Pick yours.".into()));
+        assert_eq!(job(2, 1).current(), Some("https://www.gamebillet.com/search1?q=Portal+2"));
+        assert_eq!(job(2, 1).index(), Some(1));
     }
 
     #[test]
-    fn a_search_counts_only_when_its_page_lists_the_game() {
-        // Core 3.5.0 (item 16): GameBillet's front page answered 200 but never showed the game.
-        assert_eq!(working_found(&[200, 200], &[false, true]), Some(1));
-        assert_eq!(working_found(&[200], &[false]), None);
-        assert_eq!(working_found(&[406, 200], &[false, true]), Some(1));
-        assert_eq!(working_found(&[200], &[]), None);
-        let script = found_script("Portal 2");
-        assert!(script.contains("/portal\\s*2/i"), "{script}");
-        assert!(script.contains("/portal[-_]?2/i"), "{script}");
-        assert!(script.contains("a[href]"));
-        assert!(!found_script("A & B").contains('&'));
+    fn the_page_answer_is_read_strictly() {
+        assert_eq!(parse_found("none"), Some(Found::None));
+        assert_eq!(parse_found("many:3"), Some(Found::Many(3)));
+        assert_eq!(parse_found("many:0"), None);
+        assert_eq!(parse_found("one:https://www.gamebillet.com/portal-2"), Some(Found::One("https://www.gamebillet.com/portal-2".into())));
+        assert_eq!(parse_found("one:javascript:alert(1)"), None);
+        assert_eq!(parse_found("one:http://www.gamebillet.com/x"), None);
+        assert_eq!(parse_found("maybe"), None);
+        assert_eq!(parse_found("here"), Some(Found::Here));
+        assert_eq!(next(&job(2, 0), &Found::Here, false), Next::Here);
+        assert_eq!(found_words(&Found::Many(2)), "2 that could be it");
+    }
+
+    #[test]
+    fn the_address_that_worked_last_time_goes_first() {
+        assert_eq!(order(None, 3), vec![0, 1, 2]);
+        assert_eq!(order(Some(1), 3), vec![1, 0, 2]);
+        assert_eq!(order(Some(7), 2), vec![0, 1]);
+        assert_eq!(order(Some(0), 0), Vec::<usize>::new());
+        let last = Last { works: Some(1), ended: "one".into(), at: 0 };
+        assert_eq!(line_for("gamebillet", &last), "gamebillet: search 2 found it, opened the game's page");
+        assert_eq!(line_for("newegg", &Last { works: None, ended: "home".into(), at: 0 }), "newegg: no search found it, opened the front page");
     }
 }

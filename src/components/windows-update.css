@@ -40,12 +40,12 @@
 .windows-update-hero h2 { margin: 0; font-size: 2rem; line-height: 1.15; color: var(--ui-ink-1); }
 .windows-update-hero p { margin: .4rem 0 0; color: var(--ink-2); font-size: 1.15rem; line-height: 1.45; }
 
-:is(.aster-modal, .aster-tab-page):has(> .windows-update-hero) .aster-list-section-title {
+:is(.aster-modal, .aster-tab-page)[data-shows~="top-windows-update-hero"] .aster-list-section-title {
   margin-block-start: 1.35rem;
 }
 
 /* PanelList's information row renders only text. Use the same desktop glyph as AsterIcon. */
-:is(.aster-modal, .aster-tab-page):has(> .windows-update-hero) [data-panel-info^="windows:"] > .aster-row-content::before {
+:is(.aster-modal, .aster-tab-page)[data-shows~="top-windows-update-hero"] [data-panel-info^="windows:"] > .aster-row-content::before {
   content: "";
   width: 1.5rem;
   height: 1.5rem;

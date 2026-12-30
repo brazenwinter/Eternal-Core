@@ -107,10 +107,10 @@ export function useRowClock(): { format: ClockFormat; now: number } {
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   return { format, now };
 }
-/** "3:00 AM", or for the focused row of today "3:00 AM · 1 min ago". */
-function RowWhen({ at, focused }: { at: number; focused?: boolean }) {
+/** "3:00 AM", or for the focused row of today "3:00 AM · 1 min ago". 4.0.0: `short` (the drop) keeps the clock time only. */
+function RowWhen({ at, focused, short }: { at: number; focused?: boolean; short?: boolean }) {
   const { format, now } = useRowClock();
-  return <span className="core-activity-when">{rowWhen(at, now, { format, focused, ago: (when) => agoText(when, now), locale: language() })}</span>;
+  return <span className="core-activity-when">{rowWhen(at, now, { format, focused, short, ago: (when) => agoText(when, now), locale: language() })}</span>;
 }
 export function filterOf(entry: Entry): Exclude<Filter, "all"> {
   if (entry.kind === "activity") return "downloads";
@@ -224,7 +224,7 @@ export function NoticeRow({ notice, count, fresh, twoLine, focused, now }: { not
     </span>
     {liveNoticeAction(notice) ? <span className="core-activity-when is-action">{t(liveNoticeAction(notice)!)}</span>
       : notice.media?.kind === "invite" && !now ? <span className="core-activity-when is-action">{t("Answer")}</span>
-      : now ? noticeService(notice) ? <ServiceMark service={noticeService(notice)!} /> : <span className="core-activity-when">{t("Now")}</span> : <RowWhen at={notice.at} focused={focused} />}
+      : now ? noticeService(notice) ? <ServiceMark service={noticeService(notice)!} /> : <span className="core-activity-when">{t("Now")}</span> : <RowWhen at={notice.at} focused={focused} short />}
   </>;
   return <>
     {icon}

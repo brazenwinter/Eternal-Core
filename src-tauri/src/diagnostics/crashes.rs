@@ -69,6 +69,7 @@ fn inspect(xml: &str, games: &mut [game::Exit]) -> Option<Value> {
         "scummvm_libretro.dll", "fbneo_libretro.dll", "dosbox_pure_libretro.dll",
         "melondsds_libretro.dll", "mgba_libretro.dll", "mupen64plus_next_libretro.dll",
         "fceumm_libretro.dll", "snes9x_libretro.dll", "genesis_plus_gx_libretro.dll",
+        "mednafen_saturn_libretro.dll",
     ];
     fn hex(input: &str, width: usize) -> Option<String> {
         let digits = input.strip_prefix("0x").or_else(|| input.strip_prefix("0X")).unwrap_or(input);

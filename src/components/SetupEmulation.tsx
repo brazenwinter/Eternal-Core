@@ -8,7 +8,7 @@ import { api } from "../api";
 import { configuredEmulationRoots, createEmulationLibrary, emulationBiosSource, emulationCatalog, emulationPathKey as pathKey, inspectEmulationRom, startEmulationCatalogScan, uniqueEmulationRoots,
   type EmulationConsole, type EmulationGraphicsPreferences, type EmulationRom, type EmulationScanProgress } from "../emulationCatalog";
 import { biosFolderSweep, discoverEmulators, downloadTexturePacks, emulatedGameSettings, emulationTextureLibrary, emulatorPresets, folderOf, onBiosFolder,
-  openBiosFolder, persistEmulatorProfiles, type BiosFolderReport, type DiscoveredRomPlatform, type LibraryTexturePack } from "../emulator";
+  openBiosFolder, persistEmulatorProfiles, type BiosFolderReport, type DiscoveredRomPlatform, type LibraryTexturePack, romFormat } from "../emulator";
 import { useGridColumns, useScrollFocus, useWindow } from "../hooks";
 import { errorText, locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
@@ -824,10 +824,12 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
         .map((profile) => profile.discoveredFolder ?? profile.folder ?? "")
         .filter((folder) => folder && containsGame(folder)).toSorted((left, right) => right.length - left.length)[0];
       const root = folders.find(containsGame);
-      const aliases = new Set([game.platform, ...(console?.aliases ?? [])].map((alias) => alias.toLowerCase()));
+      // As the scan compares them: a folder called «megadrive» is «mega-drive».
+      const folderKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const aliases = new Set([game.platform, console?.name ?? "", ...(console?.aliases ?? [])].map(folderKey).filter(Boolean));
       let namedFolder = folderOf(game.path);
       while (namedFolder && root && pathKey(namedFolder).startsWith(pathKey(root) + "\\") &&
-        !aliases.has(pathKey(namedFolder).split("\\").at(-1) ?? "")) namedFolder = folderOf(namedFolder);
+        !aliases.has(folderKey(pathKey(namedFolder).split("\\").at(-1) ?? ""))) namedFolder = folderOf(namedFolder);
       const vitaApp = game.platform === "vita" && path.endsWith("\\eboot.bin") ? folderOf(folderOf(game.path)) : undefined;
       const installedFolder = vitaApp && pathKey(vitaApp).endsWith("\\ux0\\app") ? vitaApp : undefined;
       const folder = installedFolder ?? savedFolder ?? (namedFolder || root || folderOf(game.path));
@@ -868,7 +870,7 @@ export function SetupEmulation({ onBack, onNext, settingsEntry, searchFolder, on
             continue;
           }
           const paths = selected.slice(index).map((game) => game.path);
-          const extensions = [...new Set(paths.map((path) => path.slice(path.lastIndexOf(".") + 1).toLowerCase()))];
+          const extensions = [...new Set(paths.map(romFormat))];
           const inspectedFolder = inspected.platform.folder;
           const sourceFolder = console === "switch" && paths.every(path => pathKey(path).startsWith(pathKey(inspectedFolder) + "\\"))
             ? inspectedFolder : folder;

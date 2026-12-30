@@ -20,7 +20,7 @@ import { checkHealth, openHealthPage, runFix, useHealth } from "../system/health
 import { OptionsSheet, SHEET_ICONS, type SheetRow, type SheetSection } from "../ui/OptionsSheet";
 import { isTool } from "../utilities";
 import type { HubIcon } from "./HomeTile";
-import { addNotThis, closeToFinishing, durationWords, episodeOf, finishKey, finishLine, minutesLeft, pcCard, pcKey, pcNeeds, watchKey, watchNext,
+import { addNotThis, closeToFinishing, durationWords, episodeOf, finishKey, finishLine, minutesLeft, pcCard, pcKey, pcNeeds, pcPromise, watchKey, watchNext,
   storyLeft, type FinishGame, type PcNeed, type WatchEntry } from "./todayRules";
 import { useAchievementLists } from "../achievements/data"; // 3.4.0 (tour 22): story achievements
 
@@ -131,14 +131,15 @@ export function useNewTodayCards(active: boolean, openPc: () => void): { cards: 
         : t("{name}: {left}.", { name: game.name, left: t(line.split(" · ")[0]).toLowerCase() }) });
     }
     // Your PC needs
-    const healthRows = rows.map((row) => ({ id: row.id, title: row.title, detail: row.detail, state: row.state, fixLabel: row.fix?.label ?? null }));
+    const healthRows = rows.map((row) => ({ id: row.id, title: row.title, detail: row.detail, state: row.state, fixLabel: row.fix?.label ?? null,
+      altLabel: row.alt?.label ?? null }));
     const { needs } = pcNeeds(healthRows, drives, hidden);
     if (checked) {
       const card = pcCard(needs);
       cards.push({ id: "pc", label: t("Your PC needs"), icon: card.ok ? "check" : "bolt", value: t(card.value), detail: t(card.detail), tone: card.ok ? "ok" : "warn",
         run: openPc,
         sheet: { title: t("Your PC needs"), context: t(card.value), rows: [
-          { id: "open", label: t("What your PC needs"), sub: t("Fix each with one press"), icon: SHEET_ICONS.list, chevron: true, run: openPc },
+          { id: "open", label: t("What your PC needs"), sub: t(pcPromise(needs)), icon: SHEET_ICONS.list, chevron: true, run: openPc }, // 4.0.0 (tour 5)
           { id: "check", label: t("Check again"), sub: t("Every check, now"), icon: SHEET_ICONS.refresh, run: () => { void checkHealth(); } },
           ...(needs.length ? [{ ...notThisRow(needs.map(pcKey).join("|"), "pc needs"),
             run: () => { for (const need of needs) notThis(pcKey(need), "pc needs"); } }] : []),
@@ -174,25 +175,39 @@ export function PcNeedsSheet({ open, onClose }: { open: boolean; onClose: () => 
     if (!useBackups.getState().listing) void import("../system/backup").then(({ refreshBackups }) => refreshBackups());
     return () => { live = false; };
   }, [open]);
-  const { needs, fine } = pcNeeds(rows.map((row) => ({ id: row.id, title: row.title, detail: row.detail, state: row.state, fixLabel: row.fix?.label ?? null })),
-    drives, hidden);
-  const fix = (need: PcNeed) => {
+  const { needs, fine } = pcNeeds(rows.map((row) => ({ id: row.id, title: row.title, detail: row.detail, state: row.state, fixLabel: row.fix?.label ?? null,
+    altLabel: row.alt?.label ?? null })), drives, hidden);
+  // Core 4.0.0 (tour 5): a fix that asks for a second press (a download, a program opening over Core) asks here too.
+  const [armed, setArmed] = useState<string | null>(null);
+  useEffect(() => { if (!open) setArmed(null); }, [open]);
+  const fix = (need: PcNeed, which: "fix" | "alt" = "fix") => {
     const row = rows.find((item) => item.id === need.id);
-    log(`fix pressed (${need.id.startsWith("drive:") ? "drive" : "health"})`);
-    if (row?.fix) return void runFix(row);
+    const chosen = which === "alt" ? row?.alt : row?.fix;
+    const key = `${need.id}:${which}`;
+    if (chosen?.confirm && armed !== key) { setArmed(key); return; }
+    setArmed(null);
+    log(`${which === "alt" ? "second button" : "fix"} pressed (${need.id.startsWith("drive:") ? "drive" : need.id})`);
+    if (row && chosen) return void runFix(row, which);
     if (need.id.startsWith("drive:")) return openAsterSettings("library");
     openHealthPage();
   };
   const sections: SheetSection[] = [];
-  if (needs.length) sections.push({ rows: needs.map((need): SheetRow => ({ id: need.id, label: need.title, sub: need.detail,
-    value: need.fixLabel ?? t(need.id.startsWith("drive:") ? "Look" : "Open"), icon: need.severity === "bad" ? SHEET_ICONS.shield : SHEET_ICONS.download,
-    run: () => { fix(need); } })) });
+  const label = (need: PcNeed, which: "fix" | "alt", text: string) => {
+    const row = rows.find((item) => item.id === need.id);
+    const confirm = which === "alt" ? row?.alt?.confirm : row?.fix?.confirm;
+    return armed === `${need.id}:${which}` && confirm ? confirm : text;
+  };
+  if (needs.length) sections.push({ rows: needs.flatMap((need): SheetRow[] => [{ id: need.id, label: need.title, sub: need.detail,
+    value: need.fixLabel ? label(need, "fix", need.fixLabel) : t(need.id.startsWith("drive:") ? "Look" : "Open"),
+    icon: need.severity === "bad" ? SHEET_ICONS.shield : SHEET_ICONS.download, run: () => { fix(need); } },
+    ...(need.altLabel ? [{ id: `${need.id}:alt`, label: need.altLabel, sub: need.title, value: label(need, "alt", need.altLabel),
+      icon: SHEET_ICONS.close, run: () => { fix(need, "alt"); } } satisfies SheetRow] : [])]) });
   const good: SheetRow[] = [
     ...fine.map((item): SheetRow => ({ id: item.id, label: item.title, value: item.detail, disabled: true, run: () => {} })),
-    ...(listing?.points.length ? [{ id: "backups", label: t("Backups"), value: when(listing.points[0].at), disabled: true, run: () => {} }] : []),
+    ...(listing?.points.length ? [{ id: "backups", label: t("Backups"), value: when(listing.points[0].at * 1000), disabled: true, run: () => {} }] : []), // N1388: seconds
     ...(controllers?.length ? [{ id: "pads", label: t("Controllers"), value: controllers.slice(0, 3).join(", "), disabled: true, run: () => {} }] : []),
   ];
   if (good.length) sections.push({ title: t("All good"), rows: good });
   const note = !rows.length ? t("Core hasn't checked the PC yet. It does a minute and a half after it starts.") : !needs.length ? t("Nothing needs you, sir.") : undefined;
-  return <OptionsSheet open={open} title={t("What your PC needs")} context={t("Fix each with one press")} sections={sections} note={note} onClose={onClose} />;
+  return <OptionsSheet open={open} title={t("What your PC needs")} context={t(pcPromise(needs))} sections={sections} note={note} onClose={onClose} />;
 }

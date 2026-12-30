@@ -69,7 +69,8 @@ export function useSessionAchievements(game: Game, requested = false) { // Core:
   const supported = !isCatalog(game) && !isStoreItem(game) && achievementSource(game);
   const canLoad = supported && (requested || (game.source === "steam" || game.source === "xbox" ? !!(credentials || game.achievements) : true));
   const allowPublicCatalog = game.source === "epic" && requested;
-  const cacheKey = allowPublicCatalog ? `${game.id}|catalog` : game.id;
+  const language = useStore((state) => state.settings?.language ?? "");
+  const cacheKey = `${game.id}|${language}${allowPublicCatalog ? "|catalog" : ""}`;
   const [revision, setRevision] = useState(0);
   const session = useStore(() => game.source === "steam" ? steamAchievementSession() : 0);
   // Core 3.4.0 (code check N0985): the list is kept with the game it belongs to, so a card that stays up while the

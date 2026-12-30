@@ -17,7 +17,9 @@ export type FinishGame = { id: string; name: string; playtimeMinutes: number; la
   achievements?: { unlocked: number; total: number; percent: number } | null };
 
 /** A Health row, as health.ts gives it. */
-export type PcRow = { id: string; title: string; detail: string; state: "ok" | "warn" | "bad" | "unknown"; fixLabel?: string | null };
+export type PcRow = { id: string; title: string; detail: string; state: "ok" | "warn" | "bad" | "unknown"; fixLabel?: string | null;
+  /** Core 4.0.0 (tour 5): the second button's label (Forget it), when the row has one. */
+  altLabel?: string | null };
 /** A drive the games are on. */
 export type PcDrive = { root: string; name: string; freeBytes: number | null; totalBytes: number | null };
 
@@ -120,7 +122,7 @@ export function finishLine(pick: Pick<FinishPick, "storyLeft" | "saidSo" | "trop
 
 // ---- Your PC needs -----------------------------------------------------------------------------------------------------
 
-export type PcNeed = { id: string; title: string; detail: string; fixLabel: string | null; severity: "bad" | "warn" };
+export type PcNeed = { id: string; title: string; detail: string; fixLabel: string | null; severity: "bad" | "warn"; altLabel?: string | null };
 export type PcFine = { id: string; title: string; detail: string };
 
 /** A drive is short of room under 10 % or 40 GB free, whichever is smaller (a big drive at 9 % still has plenty). */
@@ -138,7 +140,8 @@ export function pcNeeds(rows: readonly PcRow[], drives: readonly PcDrive[], notT
   const fine: PcFine[] = [];
   for (const row of rows) {
     if (row.state === "bad" || row.state === "warn") {
-      const need: PcNeed = { id: row.id, title: row.title, detail: row.detail, fixLabel: row.fixLabel ?? null, severity: row.state };
+      const need: PcNeed = { id: row.id, title: row.title, detail: row.detail, fixLabel: row.fixLabel ?? null, severity: row.state,
+        ...(row.altLabel ? { altLabel: row.altLabel } : {}) };
       if (!hidden.has(pcKey(need))) needs.push(need);
     }
   }
@@ -161,6 +164,16 @@ export function pcCard(needs: readonly PcNeed[]): { value: string; detail: strin
   const names = needs.slice(0, 2).map((need) => need.title.charAt(0).toLowerCase() + need.title.slice(1));
   const detail = needs.length === 1 ? `${needs[0].title}: ${needs[0].detail}` : `${names.join(", and ")}${needs.length > 2 ? ", and more" : ""}`;
   return { value, detail: detail.charAt(0).toUpperCase() + detail.slice(1), ok: false };
+}
+
+/** Core 4.0.0 (his 3.5.0 tour, item 5): the sheet's line under its title never promises a press Core can't do. "Fix each with
+ *  one press" only when every need has a fix behind it; otherwise it says how many have one, or none. */
+export function pcPromise(needs: readonly Pick<PcNeed, "fixLabel">[]): string {
+  const fixable = needs.filter((need) => !!need.fixLabel).length;
+  if (!needs.length) return "Nothing needs you";
+  if (fixable === needs.length) return needs.length === 1 ? "Fix it with one press" : "Fix each with one press";
+  if (!fixable) return needs.length === 1 ? "This one is yours to look at" : "These are yours to look at";
+  return `${fixable} of ${needs.length} fix with one press`;
 }
 
 /** The heading over the briefing: the part of his day it is. */

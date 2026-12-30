@@ -5,7 +5,7 @@ const FOCUSED = [
   ".cover.is-focused .cover-frame",
   ".cinema-card.is-focused .cinema-poster",
   ".music-provider-item.is-focused > .music-provider-item-art",
-  ".music-bp-player-cover:has(> .music-bp-cover-link.is-focused) > .music-bp-art",
+  ".music-bp-player-cover.has-link.is-picked > .music-bp-art",
   ".apps-shelf .app-tile.is-focused .app-tile-frame",
 ].join(",");
 const DEAD = .2;
